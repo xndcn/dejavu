@@ -50,3 +50,35 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: DejavuSans
+      fonts:
+        - asset: assets/fonts/Inter-Regular.otf
+          weight: 400
+        - asset: assets/fonts/Inter-Italic.otf
+          weight: 400
+          style: italic
+        - asset: assets/fonts/Inter-SemiBold.otf
+          weight: 600
+        - asset: assets/fonts/Inter-SemiBoldItalic.otf
+          weight: 600
+          style: italic
+    - family: DejavuSerif
+      fonts:
+        - asset: assets/fonts/LiberationSerif-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/LiberationSerif-Italic.ttf
+          weight: 400
+          style: italic
+        - asset: assets/fonts/LiberationSerif-Bold.ttf
+          weight: 700
+    - family: DejavuMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/JetBrainsMono-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/JetBrainsMono-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/JetBrainsMono-Bold.ttf
+          weight: 700
