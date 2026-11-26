@@ -660,7 +660,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                             );
                           }
                           final thread = visible[index];
-                          return EditorialFeedRow(
+                          final row = EditorialFeedRow(
                             key: ValueKey<String>('feed_${thread.id}'),
                             thread: thread,
                             readState: _visualStateFor(thread),
@@ -699,6 +699,13 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                               );
                             },
                           );
+                          if (index < 6 && _pages.length == 1) {
+                            return _CappedStaggerEntrance(
+                              index: index,
+                              child: row,
+                            );
+                          }
+                          return row;
                         },
                       ),
                     ),
@@ -1022,6 +1029,34 @@ class _HeaderPill extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _CappedStaggerEntrance extends StatelessWidget {
+  const _CappedStaggerEntrance({required this.index, required this.child});
+
+  final int index;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    final delayMs = index * 24;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: Duration(milliseconds: 160 + delayMs),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) {
+        return Opacity(
+          opacity: value,
+          child: Transform.translate(
+            offset: Offset(0, (1 - value) * 6),
+            child: child,
+          ),
+        );
+      },
+      child: child,
     );
   }
 }

@@ -287,49 +287,60 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                         // Right-side dual anchor: reply count + lastPostAt -> LastPage()
                         Flexible(
                           flex: 6,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: widget.onOpenLastPage,
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 24),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                mainAxisAlignment: MainAxisAlignment.end,
-                                children: <Widget>[
-                                  Text(
-                                    '${t.replyCount}·',
-                                    style: type.metaMono.copyWith(
-                                      color: tokens.inkSecondary,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                    maxLines: 1,
-                                    softWrap: false,
-                                  ),
-                                  Flexible(
-                                    child: Text(
-                                      t.lastPosterName,
-                                      style: type.metaMono,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  ConstrainedBox(
-                                    constraints: const BoxConstraints(
-                                      maxWidth: 64,
-                                    ),
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      alignment: Alignment.centerRight,
-                                      child: Text(
-                                        formatLastPostTime(t.lastPostAt),
-                                        style: type.metaMono,
+                          child: Tooltip(
+                            message: '直达最新回复页',
+                            waitDuration: const Duration(milliseconds: 500),
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: widget.onOpenLastPage,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minHeight: 32,
+                                  minWidth: 44,
+                                ),
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  widthFactor: 1.0,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: <Widget>[
+                                      Text(
+                                        '${t.replyCount}·',
+                                        style: type.metaMono.copyWith(
+                                          color: tokens.inkSecondary,
+                                          fontWeight: FontWeight.w500,
+                                        ),
                                         maxLines: 1,
                                         softWrap: false,
                                       ),
-                                    ),
+                                      Flexible(
+                                        child: Text(
+                                          t.lastPosterName,
+                                          style: type.metaMono,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          maxWidth: 64,
+                                        ),
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          alignment: Alignment.centerRight,
+                                          child: Text(
+                                            formatLastPostTime(t.lastPostAt),
+                                            style: type.metaMono,
+                                            maxLines: 1,
+                                            softWrap: false,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ],
+                                ),
                               ),
                             ),
                           ),

@@ -758,137 +758,205 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                 _loadAnchor(PageNumber(_minLoadedPage), force: true),
               ),
             ),
-          // Reading Canvas
+          // Reading Canvas + Mobile Thumb-Zone Floating AI Pill
           Expanded(
-            child: _initialLoading && posts.isEmpty
-                ? _buildSkeletonCanvas(tokens)
-                : _errorMessage != null && posts.isEmpty
-                ? EditorialEmptyState(
-                    icon: FLucideIcons.wifiOff,
-                    title: _isOffline ? '离线，无法读取该页' : '加载失败',
-                    subtitle: _errorMessage,
-                    actionLabel: '重试',
-                    onAction: () => unawaited(
-                      _loadAnchor(widget.selection.locator, force: true),
-                    ),
-                  )
-                : SelectionArea(
-                    child: Scrollbar(
-                      controller: _scrollController,
-                      child: CustomScrollView(
-                        controller: _scrollController,
-                        scrollCacheExtent: const ScrollCacheExtent.viewport(
-                          1.5,
-                        ),
-                        slivers: <Widget>[
-                          if (_minLoadedPage > 1)
-                            SliverToBoxAdapter(
-                              child: Center(
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 14,
-                                  ),
-                                  child:
-                                      _loadingPages.contains(_minLoadedPage - 1)
-                                      ? const EditorialPulseSkeleton(
-                                          width: 140,
-                                          height: 16,
-                                        )
-                                      : EditorialButton(
-                                          label:
-                                              '加载上一页（第 ${_minLoadedPage - 1} 页）',
-                                          compact: true,
-                                          variant:
-                                              EditorialButtonVariant.subtle,
-                                          onPressed: _loadPreviousPage,
-                                        ),
-                                ),
-                              ),
-                            ),
-                          SuperSliverList.builder(
-                            listController: _listController,
-                            itemCount: posts.length,
-                            itemBuilder: (context, index) {
-                              final post = posts[index];
-                              final key = _postKeys.putIfAbsent(
-                                post.id,
-                                GlobalKey.new,
-                              );
-                              final isOpHero =
-                                  index == 0 &&
-                                  (_minLoadedPage == 1 || post.floor == 1);
-                              return KeyedSubtree(
-                                key: key,
-                                child: _FloorCard(
-                                  post: post,
-                                  threadTitle: _title,
-                                  boardId: _boardId,
-                                  typeLabel: _typeLabel,
-                                  replyCount:
-                                      widget.selection.replyCount ??
-                                      (posts.length - 1).clamp(0, 999999),
-                                  isOpHero: isOpHero,
-                                  isOpAuthor:
-                                      opAuthorId != null &&
-                                      post.authorId == opAuthorId,
-                                  spotlighted: _spotlightPostId == post.id,
-                                  spotlightIsAi: _spotlightIsAi,
-                                  avatarCache: ref.watch(avatarCacheProvider),
-                                  avatarUri: ref
-                                      .watch(forumAdapterProvider)
-                                      .avatarUri(post.authorId),
-                                  onLocatePost: (pid) =>
-                                      unawaited(locatePost(pid)),
-                                  onOpenImage: (tag, _) =>
-                                      _openGalleryAt(tag, posts),
-                                  onOpenPostInBrowser: () {
-                                    final uri = ref
-                                        .read(forumAdapterProvider)
-                                        .threadWebUri(
-                                          widget.selection.threadId,
-                                          postId: post.id,
-                                        );
-                                    unawaited(
-                                      launchUrl(
-                                        uri,
-                                        mode: LaunchMode.externalApplication,
-                                      ),
-                                    );
-                                  },
-                                  onCopyPlainText: () {
-                                    unawaited(
-                                      Clipboard.setData(
-                                        ClipboardData(
-                                          text: post.content.plainText(),
-                                        ),
-                                      ),
-                                    );
-                                    unawaited(HapticFeedback.lightImpact());
-                                  },
-                                  onCopyPostLink: () {
-                                    final uri = ref
-                                        .read(forumAdapterProvider)
-                                        .threadWebUri(
-                                          widget.selection.threadId,
-                                          postId: post.id,
-                                        );
-                                    unawaited(
-                                      Clipboard.setData(
-                                        ClipboardData(text: uri.toString()),
-                                      ),
-                                    );
-                                    unawaited(HapticFeedback.lightImpact());
-                                  },
-                                  imageWidgetBuilder: widget.imageWidgetBuilder,
-                                ),
-                              );
-                            },
+            child: Stack(
+              children: <Widget>[
+                Positioned.fill(
+                  child: _initialLoading && posts.isEmpty
+                      ? _buildSkeletonCanvas(tokens, type)
+                      : _errorMessage != null && posts.isEmpty
+                      ? EditorialEmptyState(
+                          icon: FLucideIcons.wifiOff,
+                          title: _isOffline ? '离线，无法读取该页' : '加载失败',
+                          subtitle: _errorMessage,
+                          actionLabel: '重试',
+                          onAction: () => unawaited(
+                            _loadAnchor(widget.selection.locator, force: true),
                           ),
-                          SliverToBoxAdapter(child: _buildFooter(tokens, type)),
-                        ],
+                        )
+                      : SelectionArea(
+                          child: Scrollbar(
+                            controller: _scrollController,
+                            child: CustomScrollView(
+                              controller: _scrollController,
+                              scrollCacheExtent:
+                                  const ScrollCacheExtent.viewport(1.5),
+                              slivers: <Widget>[
+                                if (_minLoadedPage > 1)
+                                  SliverToBoxAdapter(
+                                    child: Center(
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 14,
+                                        ),
+                                        child:
+                                            _loadingPages.contains(
+                                              _minLoadedPage - 1,
+                                            )
+                                            ? const EditorialPulseSkeleton(
+                                                width: 140,
+                                                height: 16,
+                                              )
+                                            : EditorialButton(
+                                                label:
+                                                    '加载上一页（第 ${_minLoadedPage - 1} 页）',
+                                                compact: true,
+                                                variant: EditorialButtonVariant
+                                                    .subtle,
+                                                onPressed: _loadPreviousPage,
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                SuperSliverList.builder(
+                                  listController: _listController,
+                                  itemCount: posts.length,
+                                  itemBuilder: (context, index) {
+                                    final post = posts[index];
+                                    final key = _postKeys.putIfAbsent(
+                                      post.id,
+                                      GlobalKey.new,
+                                    );
+                                    final isOpHero =
+                                        index == 0 &&
+                                        (_minLoadedPage == 1 ||
+                                            post.floor == 1);
+                                    return KeyedSubtree(
+                                      key: key,
+                                      child: _FloorCard(
+                                        post: post,
+                                        threadTitle: _title,
+                                        boardId: _boardId,
+                                        typeLabel: _typeLabel,
+                                        replyCount:
+                                            widget.selection.replyCount ??
+                                            (posts.length - 1).clamp(0, 999999),
+                                        isOpHero: isOpHero,
+                                        isOpAuthor:
+                                            opAuthorId != null &&
+                                            post.authorId == opAuthorId,
+                                        spotlighted:
+                                            _spotlightPostId == post.id,
+                                        spotlightIsAi: _spotlightIsAi,
+                                        avatarCache: ref.watch(
+                                          avatarCacheProvider,
+                                        ),
+                                        avatarUri: ref
+                                            .watch(forumAdapterProvider)
+                                            .avatarUri(post.authorId),
+                                        onLocatePost: (pid) =>
+                                            unawaited(locatePost(pid)),
+                                        onOpenImage: (tag, _) =>
+                                            _openGalleryAt(tag, posts),
+                                        onOpenPostInBrowser: () {
+                                          final uri = ref
+                                              .read(forumAdapterProvider)
+                                              .threadWebUri(
+                                                widget.selection.threadId,
+                                                postId: post.id,
+                                              );
+                                          unawaited(
+                                            launchUrl(
+                                              uri,
+                                              mode: LaunchMode
+                                                  .externalApplication,
+                                            ),
+                                          );
+                                        },
+                                        onCopyPlainText: () {
+                                          unawaited(
+                                            Clipboard.setData(
+                                              ClipboardData(
+                                                text: post.content.plainText(),
+                                              ),
+                                            ),
+                                          );
+                                          unawaited(
+                                            HapticFeedback.lightImpact(),
+                                          );
+                                        },
+                                        onCopyPostLink: () {
+                                          final uri = ref
+                                              .read(forumAdapterProvider)
+                                              .threadWebUri(
+                                                widget.selection.threadId,
+                                                postId: post.id,
+                                              );
+                                          unawaited(
+                                            Clipboard.setData(
+                                              ClipboardData(
+                                                text: uri.toString(),
+                                              ),
+                                            ),
+                                          );
+                                          unawaited(
+                                            HapticFeedback.lightImpact(),
+                                          );
+                                        },
+                                        imageWidgetBuilder:
+                                            widget.imageWidgetBuilder,
+                                      ),
+                                    );
+                                  },
+                                ),
+                                SliverToBoxAdapter(
+                                  child: _buildFooter(tokens, type),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                ),
+                if (!widget.isWide &&
+                    settings.aiEnabled &&
+                    widget.onOpenAiSummary != null)
+                  Positioned(
+                    right: 16,
+                    bottom: 18,
+                    child: SafeArea(
+                      top: false,
+                      child: DejavuSurface(
+                        elevated: true,
+                        borderRadius: DejavuThemeTokens.rPill,
+                        color: tokens.accentAi,
+                        borderColor: tokens.accentAi,
+                        child: InkWell(
+                          onTap: widget.onOpenAiSummary,
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rPill,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                const Icon(
+                                  FLucideIcons.sparkles,
+                                  size: 15,
+                                  color: Color(0xFFFCFBF8),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'AI 摘要',
+                                  style: type.uiLabel.copyWith(
+                                    color: const Color(0xFFFCFBF8),
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
+              ],
+            ),
           ),
         ],
       ),
@@ -924,7 +992,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     );
   }
 
-  Widget _buildSkeletonCanvas(DejavuThemeTokens tokens) {
+  Widget _buildSkeletonCanvas(DejavuThemeTokens tokens, DejavuTypography type) {
+    final hasKnownTitle =
+        widget.selection.initialTitle != null &&
+        widget.selection.initialTitle!.trim().isNotEmpty;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(
@@ -932,18 +1003,25 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         ),
         child: ListView(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
-          children: const <Widget>[
-            EditorialPulseSkeleton(width: 110, height: 12),
-            SizedBox(height: 12),
-            EditorialPulseSkeleton(height: 28),
-            SizedBox(height: 8),
-            EditorialPulseSkeleton(width: 240, height: 22),
-            SizedBox(height: 24),
-            EditorialPulseSkeleton(height: 14),
-            SizedBox(height: 10),
-            EditorialPulseSkeleton(height: 14),
-            SizedBox(height: 10),
-            EditorialPulseSkeleton(width: 320, height: 14),
+          children: <Widget>[
+            Text(
+              _boardId == '6' ? 'BUY & SELL' : 'DISCOVERY',
+              style: type.microCaps.copyWith(color: tokens.accentEditorial),
+            ),
+            const SizedBox(height: 10),
+            if (hasKnownTitle)
+              Text(widget.selection.initialTitle!, style: type.threadHeroTitle)
+            else ...<Widget>[
+              const EditorialPulseSkeleton(height: 28),
+              const SizedBox(height: 8),
+              const EditorialPulseSkeleton(width: 240, height: 22),
+            ],
+            const SizedBox(height: 24),
+            const EditorialPulseSkeleton(height: 14),
+            const SizedBox(height: 10),
+            const EditorialPulseSkeleton(height: 14),
+            const SizedBox(height: 10),
+            const EditorialPulseSkeleton(width: 320, height: 14),
           ],
         ),
       ),
