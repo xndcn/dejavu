@@ -1,0 +1,103 @@
+import 'models.dart';
+
+typedef TransferProgressCallback = void Function(int received, int total);
+
+sealed class PageLocator {
+  const PageLocator();
+}
+
+final class PageNumber extends PageLocator {
+  const PageNumber(this.page);
+
+  final int page;
+
+  @override
+  bool operator ==(Object other) => other is PageNumber && other.page == page;
+
+  @override
+  int get hashCode => page.hashCode;
+}
+
+final class LastPage extends PageLocator {
+  const LastPage();
+
+  @override
+  bool operator ==(Object other) => other is LastPage;
+
+  @override
+  int get hashCode => (LastPage).hashCode;
+}
+
+final class ContainingPost extends PageLocator {
+  const ContainingPost(this.postId);
+
+  final String postId;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ContainingPost && other.postId == postId;
+
+  @override
+  int get hashCode => postId.hashCode;
+}
+
+/// Forum-independent read & session contract.
+abstract interface class ForumAdapter {
+  String get siteId;
+  String get displayName;
+  Set<ForumCapability> get capabilities;
+
+  Future<Session> login(LoginRequest request);
+  Future<Session?> restoreSession();
+  Future<void> logout();
+  Stream<SessionState> get sessionChanges;
+
+  Future<List<Board>> fetchBoards();
+  Future<ThreadListPage> fetchThreadList(
+    String boardId, {
+    int page = 1,
+    ThreadListMode mode = ThreadListMode.latest,
+    TransferProgressCallback? onProgress,
+  });
+  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at);
+
+  /// Canonical web URL for "Open in browser" fallbacks and sharing.
+  Uri threadWebUri(String threadId, {String? postId});
+
+  /// Optional static avatar URL for a given user ID (null if unsupported).
+  Uri? avatarUri(String userId);
+
+  Future<void> close();
+}
+
+/// Phase-2 write contract segregated cleanly from read-only MVP adapters.
+final class ReplyRequest {
+  const ReplyRequest({
+    required this.threadId,
+    required this.body,
+    this.replyToPostId,
+  });
+
+  final String threadId;
+  final String body;
+  final String? replyToPostId;
+}
+
+final class CreateThreadRequest {
+  const CreateThreadRequest({
+    required this.boardId,
+    required this.title,
+    required this.body,
+    this.typeId,
+  });
+
+  final String boardId;
+  final String title;
+  final String body;
+  final String? typeId;
+}
+
+abstract interface class WritableForumAdapter implements ForumAdapter {
+  Future<Post> createReply(ReplyRequest request);
+  Future<ThreadSummary> createThread(CreateThreadRequest request);
+}

@@ -1,4 +1,13 @@
 /// Forum-independent domain models, canonical Content IR, and adapter contracts.
 library;
 
+export 'src/content.dart';
+export 'src/content_codec.dart';
+export 'src/content_plain_text.dart';
+export 'src/content_validate.dart';
+export 'src/exceptions.dart';
+export 'src/forum_adapter.dart';
+export 'src/models.dart';
+export 'src/trade_signal.dart';
+
 String forumCorePackageVersion() => '0.1.0';

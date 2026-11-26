@@ -1,0 +1,391 @@
+import 'package:forum_core/forum_core.dart';
+import 'package:test/test.dart';
+
+void main() {
+  group('Content IR & helpers', () {
+    test('collects referencedPostIds, images, and fallback presence', () {
+      final content = Content(<Block>[
+        QuoteBlock(
+          <Block>[
+            TextBlock(<Inline>[const TextRun('Quoted')]),
+            const ImageBlock(url: 'https://img.example.com/q.jpg'),
+          ],
+          authorName: 'alice',
+          postId: '100',
+          postedAt: DateTime.utc(2026, 11, 26, 10, 0),
+        ),
+        TextBlock(<Inline>[
+          const PostRefInline(
+            postId: '100',
+            label: '回复 1#',
+            authorName: 'alice',
+          ),
+          const TextRun(' '),
+          const PostRefInline(postId: '102', label: '回复 3#'),
+          const TextRun(' hello'),
+        ]),
+        const ImageBlock(
+          url: 'https://img.example.com/a.jpg',
+          thumbUrl: 'https://img.example.com/a.thumb.jpg',
+          attachmentId: '42',
+          width: 800,
+          height: 600,
+        ),
+        const EmbedBlock(
+          kind: EmbedKind.video,
+          platform: VideoPlatform.bilibili,
+          url: 'https://www.bilibili.com/video/BV1xx411c7mD',
+          title: 'Demo video',
+          mediaId: 'BV1xx411c7mD',
+        ),
+        const FallbackBlock(source: 'table', text: 'a\tb'),
+      ]);
+
+      expect(content.isEmpty, isFalse);
+      expect(content.referencedPostIds(), <String>['100', '102']);
+      expect(content.collectImages().length, 2);
+      expect(content.hasFallback, isTrue);
+      expect(content.validate(), isEmpty);
+    });
+
+    test('detects FallbackInline in hasFallback', () {
+      final content = Content(<Block>[
+        TextBlock(<Inline>[
+          const FallbackInline(source: 'marquee', text: 'scroll'),
+        ]),
+      ]);
+      expect(content.hasFallback, isTrue);
+      expect(
+        Content(<Block>[
+          TextBlock(<Inline>[const TextRun('clean')]),
+        ]).hasFallback,
+        isFalse,
+      );
+    });
+  });
+
+  group('ContentCodec round-trip & unknown tag fallback', () {
+    test(
+      'round-trips all 8 block types and 5 inline types deterministically',
+      () {
+        final original = Content(<Block>[
+          TextBlock(
+            <Inline>[
+              const TextRun('Plain '),
+              const TextRun(
+                'styled',
+                marks: Marks.bold | Marks.italic,
+                size: TextSize.large,
+                color: 0xFFB83E28,
+                href: 'https://example.com/#sec',
+              ),
+              const EmojiInline(
+                code: '72',
+                url: 'https://img.example.com/e.gif',
+              ),
+              const PostRefInline(
+                postId: '500',
+                label: '回复 5#',
+                authorName: 'bob',
+              ),
+              const MentionInline(userId: '7', name: 'carol'),
+              const FallbackInline(source: 'custom', text: 'raw'),
+            ],
+            heading: 2,
+            list: const ListMark(ordered: true, level: 1),
+            align: BlockAlign.center,
+          ),
+          const ImageBlock(
+            url: 'https://img.example.com/1.jpg',
+            thumbUrl: 'https://img.example.com/1.thumb.jpg',
+            attachmentId: '99',
+            width: 1200,
+            height: 800,
+          ),
+          QuoteBlock(
+            <Block>[
+              TextBlock(<Inline>[const TextRun('Inside quote')]),
+            ],
+            authorName: 'dave',
+            postId: '10',
+            postedAt: DateTime.utc(2026, 11, 26, 8, 30),
+          ),
+          const CodeBlock(code: 'void main() {}\n', language: 'dart'),
+          const FileBlock(
+            attachmentId: '12',
+            filename: 'spec.pdf',
+            sizeBytes: 2048,
+          ),
+          const EmbedBlock(
+            kind: EmbedKind.video,
+            platform: VideoPlatform.youtube,
+            url: 'https://youtu.be/dQw4w9WgXcQ',
+            title: 'YT Clip',
+            mediaId: 'dQw4w9WgXcQ',
+            thumbnailUrl: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+          ),
+          const NoticeBlock(kind: NoticeKind.blocked, text: '内容自动屏蔽'),
+          const FallbackBlock(source: 'table', text: 'c1\tc2'),
+        ]);
+
+        final json1 = ContentCodec.encode(original);
+        final decoded = ContentCodec.decode(json1);
+        final json2 = ContentCodec.encode(decoded);
+
+        expect(decoded, equals(original));
+        expect(decoded.hashCode, equals(original.hashCode));
+        expect(json2, equals(json1));
+        expect(decoded.validate(), isEmpty);
+      },
+    );
+
+    test('downgrades unknown block and inline tags without throwing', () {
+      const raw =
+          '{"v":1,"b":[["poll",{"id":1},"Vote text"],["p",[["future_tag","hello"]]]]}';
+      final decoded = ContentCodec.decode(raw);
+      expect(
+        decoded.blocks[0],
+        const FallbackBlock(source: 'poll', text: 'Vote text'),
+      );
+      expect(
+        decoded.blocks[1],
+        TextBlock(<Inline>[
+          const FallbackInline(source: 'future_tag', text: 'hello'),
+        ]),
+      );
+    });
+
+    test('rejects invalid schema versions and malformed payloads', () {
+      expect(() => ContentCodec.decode('[]'), throwsFormatException);
+      expect(
+        () => ContentCodec.decode('{"v":2,"b":[]}'),
+        throwsFormatException,
+      );
+      expect(
+        () => ContentCodec.decode('{"v":1,"b":"bad"}'),
+        throwsFormatException,
+      );
+      expect(
+        () => ContentCodec.decode('{"v":1,"b":[["p","bad"]]}'),
+        throwsFormatException,
+      );
+      expect(
+        () => ContentCodec.decode(
+          '{"v":1,"b":[["quote",[],{"t":"not-a-date"}]]}',
+        ),
+        throwsFormatException,
+      );
+      expect(
+        () => ContentCodec.decode('{"v":1,"b":[["note","bogus","hi"]]}'),
+        throwsFormatException,
+      );
+    });
+  });
+
+  group('Content validation & plainText', () {
+    test('flags canonical invariant violations', () {
+      final invalid = Content(<Block>[
+        TextBlock(<Inline>[]),
+        TextBlock(
+          <Inline>[
+            const TextRun(' leading'),
+            const TextRun(''),
+            const TextRun('a  b\t\nc\n\nd', marks: 999, href: 'ftp://bad'),
+            const TextRun('same'),
+            const TextRun('same'),
+            const EmojiInline(code: '', url: 'javascript:alert(1)'),
+            const PostRefInline(postId: '', label: ''),
+            const MentionInline(userId: '', name: ''),
+            const FallbackInline(source: '', text: 'x'),
+          ],
+          heading: 5,
+          list: const ListMark(ordered: false, level: 9),
+        ),
+        const ImageBlock(url: 'not-a-url', thumbUrl: 'file:///x'),
+        QuoteBlock(<Block>[]),
+        QuoteBlock(<Block>[
+          QuoteBlock(<Block>[
+            QuoteBlock(<Block>[
+              TextBlock(<Inline>[const TextRun('too deep')]),
+            ]),
+          ]),
+        ]),
+        const CodeBlock(code: 'a\r\nb'),
+        const FileBlock(attachmentId: '', filename: ''),
+        const EmbedBlock(
+          kind: EmbedKind.video,
+          url: 'bad',
+          thumbnailUrl: 'bad2',
+        ),
+        const NoticeBlock(kind: NoticeKind.system, text: '   '),
+        const FallbackBlock(source: '', text: 'x'),
+      ]);
+
+      final issues = invalid.validate();
+      expect(issues.length, greaterThanOrEqualTo(18));
+    });
+
+    test('renders canonical plainText across all nodes', () {
+      final content = Content(<Block>[
+        QuoteBlock(<Block>[
+          TextBlock(<Inline>[const TextRun('line1\nline2')]),
+        ]),
+        TextBlock(<Inline>[
+          const PostRefInline(postId: '1', label: '回复 1#', authorName: 'alice'),
+          const TextRun(' '),
+          const MentionInline(userId: '2', name: 'bob'),
+          const EmojiInline(code: '1'),
+          const TextRun(' ok '),
+          const FallbackInline(source: 's', text: 'fb'),
+        ]),
+        const ImageBlock(url: 'https://img.example.com/1.jpg'),
+        const FileBlock(attachmentId: '1', filename: 'a.zip'),
+        const CodeBlock(code: 'x = 1'),
+        const EmbedBlock(
+          kind: EmbedKind.video,
+          url: 'https://youtu.be/abc',
+          title: 'Clip',
+        ),
+        const NoticeBlock(kind: NoticeKind.blocked, text: '屏蔽'),
+        const FallbackBlock(source: 'table', text: 't'),
+      ]);
+
+      expect(
+        content.plainText(),
+        '> line1\n> line2\n\n'
+        '回复 1# alice @bob ok fb\n\n'
+        '[图片]\n\n'
+        '[附件: a.zip]\n\n'
+        'x = 1\n\n'
+        'Clip\n\n'
+        '屏蔽\n\n'
+        't',
+      );
+    });
+  });
+
+  group('TradeSignalExtractor & Domain Models', () {
+    test('extracts sell, buy, sold, price, and free shipping signals', () {
+      expect(
+        TradeSignalExtractor.extract('[出] ThinkPad X1 Carbon ¥4800 包邮'),
+        const TradeSignal(
+          kind: TradeKind.sell,
+          priceText: '¥4800',
+          isFreeShipping: true,
+        ),
+      );
+      expect(
+        TradeSignalExtractor.extract('求购一台 Mac mini 2500元'),
+        const TradeSignal(kind: TradeKind.buy, priceText: '¥2500'),
+      );
+      expect(
+        TradeSignalExtractor.extract('[已出] iPhone 15 Pro 5000包邮'),
+        const TradeSignal(
+          kind: TradeKind.sold,
+          priceText: '¥5000',
+          isFreeShipping: true,
+        ),
+      );
+      expect(TradeSignalExtractor.extract('普通讨论帖没有交易信息'), isNull);
+      expect(TradeSignalExtractor.extract('   '), isNull);
+    });
+
+    test('supports value equality for models, locators, and exceptions', () {
+      final now = DateTime.utc(2026, 11, 26);
+      const b1 = Board(id: '2', name: 'Discovery');
+      const b2 = Board(id: '2', name: 'Discovery');
+      expect(b1, equals(b2));
+      expect(b1.hashCode, equals(b2.hashCode));
+
+      final s1 = Session(
+        siteId: '4d4y',
+        userId: '1',
+        username: 'u',
+        restoredAt: now,
+      );
+      expect(
+        s1,
+        Session(siteId: '4d4y', userId: '1', username: 'u', restoredAt: now),
+      );
+
+      final summary = ThreadSummary(
+        id: '10',
+        boardId: '2',
+        title: 'T',
+        authorName: 'A',
+        authorId: '1',
+        createdDate: now,
+        replyCount: 3,
+        viewCount: 100,
+        lastPostAt: now,
+        lastPosterName: 'B',
+      );
+      final listPage = ThreadListPage(
+        boardId: '2',
+        page: 1,
+        totalPages: 5,
+        threads: <ThreadSummary>[summary],
+      );
+      expect(
+        listPage,
+        ThreadListPage(
+          boardId: '2',
+          page: 1,
+          totalPages: 5,
+          threads: <ThreadSummary>[summary],
+        ),
+      );
+
+      final post = Post(
+        id: '99',
+        sortKey: 99,
+        floor: 1,
+        authorName: 'A',
+        authorId: '1',
+        postedAt: now,
+        content: Content(<Block>[
+          TextBlock(<Inline>[const TextRun('hi')]),
+        ]),
+        rawHtml: '<p>hi</p>',
+        contentHash: 'abc',
+      );
+      expect(post.copyWith(isDeleted: true).isDeleted, isTrue);
+      final threadPage = ThreadPage(
+        threadId: '10',
+        title: 'T',
+        page: 1,
+        totalPages: 1,
+        posts: <Post>[post],
+      );
+      expect(
+        threadPage,
+        ThreadPage(
+          threadId: '10',
+          title: 'T',
+          page: 1,
+          totalPages: 1,
+          posts: <Post>[post],
+        ),
+      );
+
+      expect(const PageNumber(2), equals(const PageNumber(2)));
+      expect(const LastPage(), equals(const LastPage()));
+      expect(const ContainingPost('9'), equals(const ContainingPost('9')));
+      expect(
+        const AuthRequiredException().toString(),
+        contains('AuthRequiredException'),
+      );
+      expect(const ChallengeRequiredException().message, isNotEmpty);
+      expect(const RateLimitedException().message, isNotEmpty);
+      expect(const ForbiddenException().message, isNotEmpty);
+      expect(const ParseException('bad').message, 'bad');
+      expect(const NetworkException().message, isNotEmpty);
+      expect(const LoginRequest(username: 'u', password: 'p').questionId, 0);
+      expect(const ReplyRequest(threadId: '1', body: 'hi').threadId, '1');
+      expect(
+        const CreateThreadRequest(boardId: '2', title: 't', body: 'b').boardId,
+        '2',
+      );
+    });
+  });
+}
