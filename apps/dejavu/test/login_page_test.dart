@@ -1,0 +1,218 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:dejavu/core/avatar_cache.dart';
+import 'package:dejavu/core/discuz_reparser.dart';
+import 'package:dejavu/core/providers.dart';
+import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/features/auth/login_page.dart';
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _MockAuthAdapter implements ForumAdapter {
+  _MockAuthAdapter({this.onLogin, this.onRestore});
+
+  final Future<Session> Function(LoginRequest req)? onLogin;
+  final Future<Session?> Function()? onRestore;
+  final StreamController<SessionState> _sessionCtrl =
+      StreamController<SessionState>.broadcast();
+  int restoreCalls = 0;
+
+  @override
+  String get siteId => '4d4y';
+  @override
+  String get displayName => '4D4Y';
+  @override
+  Set<ForumCapability> get capabilities => const <ForumCapability>{};
+  @override
+  Stream<SessionState> get sessionChanges => _sessionCtrl.stream;
+  @override
+  Future<Session> login(LoginRequest request) => onLogin!(request);
+  @override
+  Future<Session?> restoreSession() async {
+    restoreCalls++;
+    return onRestore?.call();
+  }
+
+  @override
+  Future<void> logout() async {}
+  @override
+  Future<List<Board>> fetchBoards() async => const <Board>[];
+  @override
+  Future<ThreadListPage> fetchThreadList(
+    String boardId, {
+    int page = 1,
+    ThreadListMode mode = ThreadListMode.latest,
+    TransferProgressCallback? onProgress,
+  }) => throw UnimplementedError();
+  @override
+  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) =>
+      throw UnimplementedError();
+  @override
+  Uri threadWebUri(String threadId, {String? postId}) =>
+      Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=$threadId');
+  @override
+  Uri? avatarUri(String userId) => null;
+  @override
+  Future<void> close() => _sessionCtrl.close();
+}
+
+Future<AppDependencies> _deps(_MockAuthAdapter adapter, Directory tmp) async {
+  SharedPreferences.setMockInitialValues(<String, Object>{});
+  final prefs = await SharedPreferences.getInstance();
+  final db = DejavuDatabase(NativeDatabase.memory());
+  final scheduler = RequestScheduler(
+    minSpacing: Duration.zero,
+    maxSpacing: Duration.zero,
+  );
+  final repo = ForumRepository(
+    adapter: adapter,
+    db: db,
+    scheduler: scheduler,
+    reparser: const DiscuzIsolateReparser(useIsolate: false),
+  );
+  return AppDependencies(
+    adapter: adapter,
+    database: db,
+    scheduler: scheduler,
+    repository: repo,
+    prefetcher: Prefetcher(repo),
+    summaryStore: DriftSummaryStore(db),
+    hotRadarStore: DriftHotRadarStore(db),
+    dailyDigestStore: DriftDailyDigestStore(db),
+    usageLedger: DriftUsageLedger(db),
+    cacheEvictor: CacheEvictor(db),
+    historyPruner: HistoryPruner(db),
+    avatarCache: AvatarDiskCache(tmp),
+    prefs: prefs,
+    secretStore: MemorySecretStore(),
+    supportDirPath: tmp.path,
+  );
+}
+
+void main() {
+  testWidgets(
+    'expired login skips auto-restore, shows banner, handles error & success',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('dejavu_login_test_');
+      var shouldFail = true;
+      LoginRequest? captured;
+      final adapter = _MockAuthAdapter(
+        onLogin: (req) async {
+          captured = req;
+          if (shouldFail) throw const AuthRequiredException('密码错误');
+          return Session(
+            siteId: '4d4y',
+            userId: '1',
+            username: req.username,
+            restoredAt: DateTime.utc(2026, 11, 26),
+          );
+        },
+      );
+      final deps = await _deps(adapter, tmp);
+      addTearDown(() async {
+        deps.scheduler.close();
+        await deps.database.close();
+        await adapter.close();
+        tmp.deleteSync(recursive: true);
+      });
+
+      var authed = false;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: deps.prefs,
+                initialSecretStore: deps.secretStore,
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: LoginPage(
+              sessionExpired: true,
+              onAuthenticated: () => authed = true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(adapter.restoreCalls, 0);
+      expect(find.textContaining('登录状态已过期'), findsOneWidget);
+
+      await tester.enterText(find.byKey(const Key('login_username')), 'dx3906');
+      await tester.enterText(find.byKey(const Key('login_password')), 'wrong');
+      await tester.tap(find.text('账号启用了安全提问？（可选）'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('login_question_id')), '2');
+      await tester.enterText(find.byKey(const Key('login_answer')), 'ans');
+      await tester.tap(find.byKey(const Key('login_submit')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('密码错误'), findsOneWidget);
+      expect(captured?.questionId, 2);
+      expect(captured?.answer, 'ans');
+
+      shouldFail = false;
+      await tester.enterText(find.byKey(const Key('login_password')), '123456');
+      await tester.pump();
+      expect(find.text('密码错误'), findsNothing);
+      await tester.tap(find.byKey(const Key('login_submit')));
+      await tester.pumpAndSettle();
+
+      expect(authed, isTrue);
+    },
+  );
+
+  testWidgets('normal startup restores valid session automatically', (
+    tester,
+  ) async {
+    final tmp = Directory.systemTemp.createTempSync('dejavu_restore_test_');
+    final adapter = _MockAuthAdapter(
+      onRestore: () async => Session(
+        siteId: '4d4y',
+        userId: '1',
+        username: 'dx3906',
+        restoredAt: DateTime.utc(2026, 11, 26),
+      ),
+    );
+    final deps = await _deps(adapter, tmp);
+    addTearDown(() async {
+      deps.scheduler.close();
+      await deps.database.close();
+      await adapter.close();
+      tmp.deleteSync(recursive: true);
+    });
+
+    var authed = false;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: deps.prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+          home: LoginPage(onAuthenticated: () => authed = true),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(adapter.restoreCalls, 1);
+    expect(authed, isTrue);
+  });
+}

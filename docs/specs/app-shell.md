@@ -1,6 +1,6 @@
 # 应用外壳、窗口管理与自适应布局（`app-shell`）
 
-> 状态：M3.2 已实现（登录页 M3.3、快捷键与命令面板 M4.3 接续补齐）  
+> 状态：M3.2 & M3.3 已实现（快捷键与命令面板 M4.3 接续补齐）  
 > 核对日期：2026-11-26  
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §4–6、[`docs/interaction-spec.md`](../interaction-spec.md) §2–3
 
@@ -15,3 +15,4 @@
 | Linux 无边框标题栏与窗口约束 | [`window_chrome.dart`](../../apps/dejavu/lib/core/window_chrome.dart) | `shell_test.dart` |
 | 三档自适应壳层（单栏 / 双栏 / 可拖拽三栏） | [`adaptive_shell.dart`](../../apps/dejavu/lib/core/adaptive_shell.dart) | `shell_test.dart` |
 | 桌面端待机杂志扉页封面 | [`idle_editorial_cover.dart`](../../apps/dejavu/lib/core/idle_editorial_cover.dart) | `shell_test.dart` |
+| 建筑感登录页与缓存抢跑恢复 | [`login_page.dart`](../../apps/dejavu/lib/features/auth/login_page.dart) | `apps/dejavu/test/login_page_test.dart` |

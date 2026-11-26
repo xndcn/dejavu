@@ -1,0 +1,470 @@
+import 'dart:async';
+
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forui/forui.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/providers.dart';
+
+/// Quiet architectural login screen with cache-racing session restore.
+class LoginPage extends ConsumerStatefulWidget {
+  const LoginPage({
+    required this.onAuthenticated,
+    super.key,
+    this.sessionExpired = false,
+  });
+
+  final VoidCallback onAuthenticated;
+  final bool sessionExpired;
+
+  @override
+  ConsumerState<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends ConsumerState<LoginPage> {
+  final TextEditingController _usernameController = TextEditingController();
+  final TextEditingController _passwordController = TextEditingController();
+  final TextEditingController _questionIdController = TextEditingController();
+  final TextEditingController _answerController = TextEditingController();
+
+  bool _restoring = false;
+  bool _submitting = false;
+  bool _showSecurityQuestion = false;
+  bool _obscurePassword = true;
+  bool _navigated = false;
+  bool _observedExpired = false;
+  String? _errorMessage;
+  StreamSubscription<SessionState>? _sessionSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _usernameController.addListener(_onFieldChanged);
+    _passwordController.addListener(_onFieldChanged);
+    _questionIdController.addListener(_onFieldChanged);
+    _answerController.addListener(_onFieldChanged);
+
+    final adapter = ref.read(forumAdapterProvider);
+    _sessionSub = adapter.sessionChanges.listen((state) {
+      if (state == SessionState.expired) {
+        _observedExpired = true;
+      }
+    });
+
+    if (!widget.sessionExpired) {
+      _restoring = true;
+      unawaited(_attemptRestoreWithCacheRace());
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_sessionSub?.cancel());
+    _usernameController.dispose();
+    _passwordController.dispose();
+    _questionIdController.dispose();
+    _answerController.dispose();
+    super.dispose();
+  }
+
+  void _onFieldChanged() {
+    if (_errorMessage != null) {
+      setState(() => _errorMessage = null);
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _enterHomeOnce() {
+    if (_navigated || !mounted) return;
+    _navigated = true;
+    if (_restoring) {
+      setState(() => _restoring = false);
+    }
+    widget.onAuthenticated();
+  }
+
+  Future<void> _attemptRestoreWithCacheRace() async {
+    final adapter = ref.read(forumAdapterProvider);
+    final repo = ref.read(forumRepositoryProvider);
+
+    // Cache-racing: if Discovery page 1 is cached and not expired, enter immediately.
+    unawaited(
+      repo.hasCachedThreadList('2').then((hasCache) {
+        if (hasCache && !_observedExpired && !_navigated && mounted) {
+          _enterHomeOnce();
+        }
+      }),
+    );
+
+    try {
+      final session = await adapter.restoreSession();
+      if (!mounted) return;
+      if (session != null && !_observedExpired) {
+        _enterHomeOnce();
+        return;
+      }
+      setState(() => _restoring = false);
+    } on NetworkException {
+      if (!mounted) return;
+      _enterHomeOnce();
+    } on ForumException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _restoring = false;
+        _errorMessage = error.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _restoring = false;
+        _errorMessage = '会话恢复失败，请重新登录';
+      });
+    }
+  }
+
+  bool get _canSubmit =>
+      !_submitting &&
+      _usernameController.text.isNotEmpty &&
+      _passwordController.text.isNotEmpty;
+
+  Future<void> _submit() async {
+    if (!_canSubmit) return;
+    setState(() {
+      _submitting = true;
+      _errorMessage = null;
+    });
+
+    final adapter = ref.read(forumAdapterProvider);
+    final questionId = _showSecurityQuestion
+        ? (int.tryParse(_questionIdController.text.trim()) ?? 0)
+        : 0;
+
+    try {
+      await adapter.login(
+        LoginRequest(
+          username: _usernameController.text,
+          password: _passwordController.text,
+          questionId: questionId,
+          answer: _showSecurityQuestion ? _answerController.text : '',
+        ),
+      );
+      if (!mounted) return;
+      unawaited(HapticFeedback.lightImpact());
+      _enterHomeOnce();
+    } on ForumException catch (error) {
+      if (!mounted) return;
+      unawaited(HapticFeedback.mediumImpact());
+      setState(() {
+        _submitting = false;
+        _errorMessage = error.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _errorMessage = '网络连接失败，请稍后重试';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+
+    if (_restoring) {
+      return Scaffold(
+        backgroundColor: tokens.bgCanvas,
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text('DÉJÀ VU', style: type.masthead.copyWith(fontSize: 30)),
+              const SizedBox(height: 16),
+              const EditorialPulseSkeleton(width: 120, height: 3),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: tokens.bgCanvas,
+      body: SafeArea(
+        child: Stack(
+          children: <Widget>[
+            Positioned(
+              top: 12,
+              right: 16,
+              child: IconButton(
+                tooltip: '切换主题',
+                onPressed: () =>
+                    ref.read(appSettingsProvider.notifier).toggleThemeQuick(),
+                icon: Icon(
+                  tokens.isDark ? FLucideIcons.sun : FLucideIcons.moon,
+                  size: 18,
+                  color: tokens.inkSecondary,
+                ),
+              ),
+            ),
+            Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 32,
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 400),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Text(
+                        'A QUIET READER FOR 4D4Y',
+                        style: type.microCaps.copyWith(
+                          color: tokens.accentEditorial,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'DÉJÀ VU',
+                        style: type.masthead.copyWith(fontSize: 34),
+                      ),
+                      const SizedBox(height: 24),
+                      if (widget.sessionExpired) ...<Widget>[
+                        const ClipRRect(
+                          borderRadius: BorderRadius.all(
+                            Radius.circular(DejavuThemeTokens.rSm),
+                          ),
+                          child: EditorialStatusBanner(
+                            message: '登录状态已过期，请重新登录（已缓存阅读进度与 AI 摘要完好保留）',
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+                      DejavuSurface(
+                        elevated: true,
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            _fieldLabel('用户名', type, tokens),
+                            const SizedBox(height: 6),
+                            TextField(
+                              key: const Key('login_username'),
+                              controller: _usernameController,
+                              enabled: !_submitting,
+                              textInputAction: TextInputAction.next,
+                              style: type.uiLabel.copyWith(fontSize: 14.5),
+                              decoration: _inputDecoration(
+                                tokens,
+                                hint: '4D4Y 论坛账号',
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            _fieldLabel('密码', type, tokens),
+                            const SizedBox(height: 6),
+                            TextField(
+                              key: const Key('login_password'),
+                              controller: _passwordController,
+                              enabled: !_submitting,
+                              obscureText: _obscurePassword,
+                              textInputAction: TextInputAction.done,
+                              onSubmitted: (_) => _submit(),
+                              style: type.uiLabel.copyWith(fontSize: 14.5),
+                              decoration: _inputDecoration(
+                                tokens,
+                                hint: '输入密码',
+                                suffix: IconButton(
+                                  onPressed: () => setState(
+                                    () => _obscurePassword = !_obscurePassword,
+                                  ),
+                                  icon: Icon(
+                                    _obscurePassword
+                                        ? FLucideIcons.eye
+                                        : FLucideIcons.eyeOff,
+                                    size: 16,
+                                    color: tokens.inkTertiary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: <Widget>[
+                                Icon(
+                                  FLucideIcons.shieldCheck,
+                                  size: 13,
+                                  color: tokens.inkTertiary,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    '密码仅在内存中计算一次性摘要，绝不落盘存储',
+                                    style: type.metaMono.copyWith(fontSize: 11),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
+                            InkWell(
+                              onTap: () => setState(
+                                () => _showSecurityQuestion =
+                                    !_showSecurityQuestion,
+                              ),
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rXs,
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 4,
+                                ),
+                                child: Row(
+                                  children: <Widget>[
+                                    Icon(
+                                      _showSecurityQuestion
+                                          ? FLucideIcons.chevronDown
+                                          : FLucideIcons.chevronRight,
+                                      size: 14,
+                                      color: tokens.inkSecondary,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '账号启用了安全提问？（可选）',
+                                      style: type.uiLabel.copyWith(
+                                        fontSize: 12.5,
+                                        color: tokens.inkSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (_showSecurityQuestion) ...<Widget>[
+                              const SizedBox(height: 10),
+                              Row(
+                                children: <Widget>[
+                                  SizedBox(
+                                    width: 110,
+                                    child: TextField(
+                                      key: const Key('login_question_id'),
+                                      controller: _questionIdController,
+                                      enabled: !_submitting,
+                                      keyboardType: TextInputType.number,
+                                      style: type.uiLabel,
+                                      decoration: _inputDecoration(
+                                        tokens,
+                                        hint: '提问 ID',
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: TextField(
+                                      key: const Key('login_answer'),
+                                      controller: _answerController,
+                                      enabled: !_submitting,
+                                      style: type.uiLabel,
+                                      decoration: _inputDecoration(
+                                        tokens,
+                                        hint: '安全提问答案',
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                            if (_errorMessage != null) ...<Widget>[
+                              const SizedBox(height: 14),
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: tokens.semanticDanger.withValues(
+                                    alpha: 0.10,
+                                  ),
+                                  borderRadius: BorderRadius.circular(
+                                    DejavuThemeTokens.rSm,
+                                  ),
+                                  border: Border.all(
+                                    color: tokens.semanticDanger.withValues(
+                                      alpha: 0.30,
+                                    ),
+                                  ),
+                                ),
+                                child: Text(
+                                  _errorMessage!,
+                                  style: type.uiLabel.copyWith(
+                                    fontSize: 12.5,
+                                    color: tokens.semanticDanger,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 20),
+                            SizedBox(
+                              height: 42,
+                              child: EditorialButton(
+                                key: const Key('login_submit'),
+                                label: _submitting ? '正在登录…' : '登录 4D4Y',
+                                icon: _submitting
+                                    ? FLucideIcons.loader
+                                    : FLucideIcons.arrowRight,
+                                onPressed: _canSubmit ? _submit : null,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _fieldLabel(
+    String text,
+    DejavuTypography type,
+    DejavuThemeTokens tokens,
+  ) {
+    return Text(
+      text,
+      style: type.uiLabel.copyWith(fontSize: 12.5, color: tokens.inkSecondary),
+    );
+  }
+
+  InputDecoration _inputDecoration(
+    DejavuThemeTokens tokens, {
+    required String hint,
+    Widget? suffix,
+  }) {
+    return InputDecoration(
+      hintText: hint,
+      hintStyle: TextStyle(color: tokens.inkTertiary, fontSize: 13.5),
+      filled: true,
+      fillColor: tokens.bgSubtle,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      suffixIcon: suffix,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        borderSide: BorderSide(color: tokens.borderHairline),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        borderSide: BorderSide(color: tokens.borderHairline),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        borderSide: BorderSide(color: tokens.accentEditorial, width: 1.4),
+      ),
+    );
+  }
+}
