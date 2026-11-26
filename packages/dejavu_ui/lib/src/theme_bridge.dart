@@ -42,6 +42,7 @@ abstract final class DejavuThemeFactory {
 
     return ThemeData(
       useMaterial3: true,
+      splashFactory: InkRipple.splashFactory,
       brightness: tokens.brightness,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: tokens.bgCanvas,

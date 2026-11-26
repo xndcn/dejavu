@@ -147,5 +147,117 @@ void main() {
         },
       );
     }
+
+    testWidgets(
+      'EditorialSegmentedControl, EditorialSheetContainer, SwipeActionTile, and EditorialFloatingPill interact cleanly',
+      (tester) async {
+        var selected = 'latest';
+        var swipedStart = 0;
+        var swipedEnd = 0;
+        var pillTapped = 0;
+        var pillDismissed = 0;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, setState) {
+                  return Stack(
+                    children: <Widget>[
+                      Column(
+                        children: <Widget>[
+                          Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: EditorialSegmentedControl<String>(
+                              selected: selected,
+                              segments: const <EditorialSegment<String>>[
+                                EditorialSegment<String>(
+                                  value: 'latest',
+                                  label: '最新',
+                                ),
+                                EditorialSegment<String>(
+                                  value: 'hot',
+                                  label: '热门',
+                                ),
+                                EditorialSegment<String>(
+                                  value: 'digest',
+                                  label: '精华',
+                                ),
+                              ],
+                              onChanged: (v) => setState(() => selected = v),
+                            ),
+                          ),
+                          SwipeActionTile(
+                            startAction: SwipeActionConfig(
+                              icon: FLucideIcons.arrowDownToLine,
+                              label: '最新回复',
+                              accentColor:
+                                  DejavuThemeTokens.paper.accentEditorial,
+                              onTriggered: () => swipedStart++,
+                            ),
+                            endAction: SwipeActionConfig(
+                              icon: FLucideIcons.sparkles,
+                              label: 'AI 速览',
+                              accentColor: DejavuThemeTokens.paper.accentAi,
+                              onTriggered: () => swipedEnd++,
+                            ),
+                            child: const SizedBox(
+                              height: 64,
+                              width: double.infinity,
+                              child: Center(child: Text('可滑动帖子行')),
+                            ),
+                          ),
+                          EditorialFloatingPill(
+                            label: '有 3 条新动态 · 点击更新',
+                            icon: FLucideIcons.arrowUp,
+                            onTap: () => pillTapped++,
+                            onDismiss: () => pillDismissed++,
+                          ),
+                          const Spacer(),
+                          const EditorialSheetContainer(
+                            title: '排印工作室',
+                            subtitle: '实时生效',
+                            child: Text('字号与主题'),
+                          ),
+                        ],
+                      ),
+                      const Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: BottomChromeScrim(height: 40),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('热门'));
+        await tester.pumpAndSettle();
+        expect(selected, 'hot');
+
+        await tester.drag(find.text('可滑动帖子行'), const Offset(110, 0));
+        await tester.pumpAndSettle();
+        expect(swipedStart, 1);
+
+        await tester.drag(find.text('可滑动帖子行'), const Offset(-110, 0));
+        await tester.pumpAndSettle();
+        expect(swipedEnd, 1);
+
+        await tester.tap(find.text('有 3 条新动态 · 点击更新'));
+        await tester.pump();
+        expect(pillTapped, 1);
+
+        await tester.tap(find.byIcon(Icons.close));
+        await tester.pump();
+        expect(pillDismissed, 1);
+
+        expect(find.text('排印工作室'), findsOneWidget);
+      },
+    );
   });
 }

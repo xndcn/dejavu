@@ -1,6 +1,7 @@
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'interaction_primitives.dart';
 import 'tokens.dart';
 import 'typography.dart';
 import 'typography_fonts.dart';
@@ -324,44 +325,47 @@ class EditorialButton extends StatelessWidget {
       ),
     };
 
-    return Opacity(
-      opacity: disabled ? 0.45 : 1.0,
-      child: Material(
-        color: bg,
-        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-        child: InkWell(
-          onTap: onPressed,
+    return TactilePress(
+      enabled: !disabled,
+      child: Opacity(
+        opacity: disabled ? 0.45 : 1.0,
+        child: Material(
+          color: bg,
           borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-          child: Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 10 : 14,
-              vertical: compact ? 6 : 9,
-            ),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              border: Border.all(color: border),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                if (icon != null) ...<Widget>[
-                  Icon(icon, size: compact ? 13 : 15, color: fg),
-                  const SizedBox(width: 6),
-                ],
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: type.uiLabel.copyWith(
-                      color: fg,
-                      fontSize: compact ? 12 : 13,
-                      fontWeight: FontWeight.w600,
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            child: Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? 10 : 14,
+                vertical: compact ? 6 : 9,
+              ),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                border: Border.all(color: border),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  if (icon != null) ...<Widget>[
+                    Icon(icon, size: compact ? 13 : 15, color: fg),
+                    const SizedBox(width: 6),
+                  ],
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.uiLabel.copyWith(
+                        color: fg,
+                        fontSize: compact ? 12 : 13,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

@@ -2,6 +2,7 @@
 library;
 
 export 'src/color_contrast.dart';
+export 'src/interaction_primitives.dart';
 export 'src/primitives.dart';
 export 'src/theme_bridge.dart';
 export 'src/tokens.dart';
