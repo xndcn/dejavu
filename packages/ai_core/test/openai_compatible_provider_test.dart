@@ -1,0 +1,288 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:ai_core/ai_core.dart';
+import 'package:test/test.dart';
+
+void main() {
+  late HttpServer server;
+  late String baseUrl;
+  late Future<void> Function(HttpRequest request) handler;
+
+  setUp(() async {
+    handler = (req) async {
+      req.response.statusCode = 404;
+      await req.response.close();
+    };
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    baseUrl = 'http://${server.address.host}:${server.port}/v1';
+    server.listen((req) => handler(req));
+  });
+
+  tearDown(() async {
+    await server.close(force: true);
+  });
+
+  test('chat, testConnection, listModels, and token-limit negotiation', () async {
+    final bodies = <Map<String, dynamic>>[];
+    var rejectMaxTokensOnce = true;
+
+    handler = (req) async {
+      if (req.uri.path.endsWith('/models')) {
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(
+          jsonEncode(<String, Object?>{
+            'object': 'list',
+            'data': <Map<String, Object?>>[
+              <String, Object?>{'id': 'gpt-6.1-terra', 'object': 'model'},
+              <String, Object?>{'id': 'deepseek-chat', 'object': 'model'},
+            ],
+          }),
+        );
+        await req.response.close();
+        return;
+      }
+      final rawBody = await utf8.decodeStream(req);
+      final body = jsonDecode(rawBody) as Map<String, dynamic>;
+      bodies.add(body);
+      if (rejectMaxTokensOnce && body.containsKey('max_tokens')) {
+        rejectMaxTokensOnce = false;
+        req.response.statusCode = 400;
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(
+          jsonEncode(<String, Object?>{
+            'error': <String, Object?>{
+              'message':
+                  "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+            },
+          }),
+        );
+        await req.response.close();
+        return;
+      }
+      req.response.headers.contentType = ContentType.json;
+      req.response.write(
+        jsonEncode(<String, Object?>{
+          'id': 'cmpl-1',
+          'object': 'chat.completion',
+          'created': 1700000000,
+          'model': 'gpt-6.1-terra',
+          'choices': <Map<String, Object?>>[
+            <String, Object?>{
+              'index': 0,
+              'message': <String, Object?>{
+                'role': 'assistant',
+                'content': 'OK',
+              },
+              'finish_reason': 'stop',
+            },
+          ],
+          'usage': <String, Object?>{
+            'prompt_tokens': 12,
+            'completion_tokens': 2,
+            'total_tokens': 14,
+            'prompt_tokens_details': <String, Object?>{'cached_tokens': 4},
+          },
+        }),
+      );
+      await req.response.close();
+    };
+
+    final provider = OpenAiCompatibleProvider(
+      apiKey: 'sk-super-secret-123',
+      baseUrl: baseUrl,
+      model: 'gpt-6.1-terra',
+    );
+    addTearDown(provider.close);
+
+    final models = await provider.listModels();
+    expect(models, <String>['gpt-6.1-terra', 'deepseek-chat']);
+
+    final elapsed = await provider.testConnection();
+    expect(elapsed.inMicroseconds, greaterThanOrEqualTo(0));
+    // Negotiated fallback occurred on first call, cached for subsequent calls.
+    expect(bodies.length, 2);
+    expect(bodies[0]['max_tokens'], 256);
+    expect(bodies[1]['max_completion_tokens'], 256);
+
+    final resp = await provider.chat(const <LlmMessage>[
+      LlmMessage.system('sys'),
+      LlmMessage.user('hi'),
+      LlmMessage.assistant('prev'),
+    ], opts: const LlmOptions(maxTokens: 100));
+    expect(resp.text, 'OK');
+    expect(resp.usage?.totalTokens, 14);
+    expect(resp.usage?.cachedTokens, 4);
+    expect(bodies[2]['max_completion_tokens'], 100);
+  });
+
+  test(
+    'streams SSE deltas + usage and supports immediate mid-stream cancel',
+    () async {
+      handler = (req) async {
+        req.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+          charset: 'utf-8',
+        );
+        req.response.write(
+          'data: ${jsonEncode(<String, Object?>{
+            'id': 'c1',
+            'object': 'chat.completion.chunk',
+            'created': 1700000000,
+            'model': 'm',
+            'choices': <Map<String, Object?>>[
+              <String, Object?>{
+                'index': 0,
+                'delta': <String, Object?>{'content': '你好'},
+              },
+            ],
+          })}\n\n',
+        );
+        await req.response.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        req.response.write(
+          'data: ${jsonEncode(<String, Object?>{
+            'id': 'c1',
+            'object': 'chat.completion.chunk',
+            'created': 1700000000,
+            'model': 'm',
+            'choices': <Map<String, Object?>>[
+              <String, Object?>{
+                'index': 0,
+                'delta': <String, Object?>{'content': '世界'},
+                'finish_reason': 'stop',
+              },
+            ],
+            'usage': <String, Object?>{'prompt_tokens': 20, 'completion_tokens': 5, 'total_tokens': 25},
+          })}\n\n',
+        );
+        req.response.write('data: [DONE]\n\n');
+        await req.response.close();
+      };
+
+      final provider = OpenAiCompatibleProvider(
+        apiKey: 'sk-test-key',
+        baseUrl: baseUrl,
+        model: 'm',
+      );
+      addTearDown(provider.close);
+
+      final chunks = await provider.stream(const <LlmMessage>[
+        LlmMessage.user('hello'),
+      ]).toList();
+      expect(chunks.map((c) => c.text).join(), '你好世界');
+      expect(chunks.last.usage?.totalTokens, 25);
+      expect(chunks.last.finishReason, 'stop');
+
+      // Mid-stream cancel aborts with LlmCancelledException.
+      final cancelToken = LlmCancelToken();
+      await expectLater(() async {
+        await for (final chunk in provider.stream(const <LlmMessage>[
+          LlmMessage.user('hello'),
+        ], cancelToken: cancelToken)) {
+          if (chunk.text.isNotEmpty) cancelToken.cancel();
+        }
+      }, throwsA(isA<LlmCancelledException>()));
+    },
+  );
+
+  test(
+    'maps 401, 429, context overflow, 404 models, and redacts secrets',
+    () async {
+      var mode = '401';
+      handler = (req) async {
+        if (req.uri.path.endsWith('/models')) {
+          req.response.statusCode = 404;
+          await req.response.close();
+          return;
+        }
+        req.response.headers.contentType = ContentType.json;
+        switch (mode) {
+          case '401':
+            req.response.statusCode = 401;
+            req.response.write(
+              jsonEncode(<String, Object?>{
+                'error': <String, Object?>{
+                  'message': 'Invalid key sk-secret-xyz and Bearer abc123',
+                },
+              }),
+            );
+          case '429':
+            req.response.statusCode = 429;
+            req.response.write(
+              jsonEncode(<String, Object?>{
+                'error': <String, Object?>{'message': 'rate limit'},
+              }),
+            );
+          case 'overflow':
+            req.response.statusCode = 400;
+            req.response.write(
+              jsonEncode(<String, Object?>{
+                'error': <String, Object?>{
+                  'code': 'context_length_exceeded',
+                  'message': 'maximum context length exceeded',
+                },
+              }),
+            );
+          default:
+            req.response.statusCode = 500;
+            req.response.write(
+              jsonEncode(<String, Object?>{
+                'error': <String, Object?>{'message': 'boom'},
+              }),
+            );
+        }
+        await req.response.close();
+      };
+
+      final provider = OpenAiCompatibleProvider(
+        apiKey: 'sk-secret-xyz',
+        baseUrl: baseUrl,
+        model: 'm',
+      );
+      addTearDown(provider.close);
+
+      expect(await provider.listModels(), isEmpty);
+
+      try {
+        await provider.chat(const <LlmMessage>[LlmMessage.user('x')]);
+        fail('expected LlmAuthException');
+      } on LlmAuthException catch (e) {
+        expect(e.message, isNot(contains('sk-secret-xyz')));
+        expect(e.message, isNot(contains('abc123')));
+        expect(e.message, contains('[REDACTED]'));
+      }
+
+      mode = '429';
+      await expectLater(
+        () => provider.chat(const <LlmMessage>[LlmMessage.user('x')]),
+        throwsA(isA<LlmRateLimitException>()),
+      );
+
+      mode = 'overflow';
+      await expectLater(
+        () => provider.chat(const <LlmMessage>[LlmMessage.user('x')]),
+        throwsA(isA<LlmContextOverflow>()),
+      );
+
+      mode = '500';
+      await expectLater(
+        () => provider.chat(const <LlmMessage>[LlmMessage.user('x')]),
+        throwsA(isA<LlmOtherException>()),
+      );
+
+      expect(LlmEndpointPreset.all.length, greaterThanOrEqualTo(5));
+      expect(
+        const LlmUsage(promptTokens: 3, completionTokens: 2) +
+            const LlmUsage(
+              promptTokens: 4,
+              completionTokens: 5,
+              cachedTokens: 1,
+            ),
+        isA<LlmUsage>(),
+      );
+    },
+  );
+}

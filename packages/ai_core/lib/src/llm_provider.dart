@@ -1,0 +1,200 @@
+import 'dart:async';
+
+enum LlmRole { system, user, assistant }
+
+final class LlmMessage {
+  const LlmMessage({required this.role, required this.content});
+
+  const LlmMessage.system(this.content) : role = LlmRole.system;
+  const LlmMessage.user(this.content) : role = LlmRole.user;
+  const LlmMessage.assistant(this.content) : role = LlmRole.assistant;
+
+  final LlmRole role;
+  final String content;
+}
+
+final class LlmOptions {
+  const LlmOptions({this.model, this.maxTokens, this.temperature});
+
+  final String? model;
+  final int? maxTokens;
+  final double? temperature;
+}
+
+final class LlmUsage {
+  const LlmUsage({
+    required this.promptTokens,
+    required this.completionTokens,
+    this.cachedTokens,
+  });
+
+  final int promptTokens;
+  final int completionTokens;
+  final int? cachedTokens;
+
+  int get totalTokens => promptTokens + completionTokens;
+
+  LlmUsage operator +(LlmUsage other) => LlmUsage(
+    promptTokens: promptTokens + other.promptTokens,
+    completionTokens: completionTokens + other.completionTokens,
+    cachedTokens: (cachedTokens == null && other.cachedTokens == null)
+        ? null
+        : (cachedTokens ?? 0) + (other.cachedTokens ?? 0),
+  );
+}
+
+final class LlmResponse {
+  const LlmResponse({required this.text, this.usage, this.finishReason});
+
+  final String text;
+  final LlmUsage? usage;
+  final String? finishReason;
+}
+
+final class LlmChunk {
+  const LlmChunk({this.text = '', this.usage, this.finishReason});
+
+  final String text;
+  final LlmUsage? usage;
+  final String? finishReason;
+}
+
+/// Cooperative cancellation token enabling instant stream & request abort.
+class LlmCancelToken {
+  bool _cancelled = false;
+  final List<void Function()> _listeners = <void Function()>[];
+
+  bool get isCancelled => _cancelled;
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    for (final listener in List<void Function()>.of(_listeners)) {
+      listener();
+    }
+    _listeners.clear();
+  }
+
+  void Function() addListener(void Function() listener) {
+    if (_cancelled) {
+      listener();
+      return () {};
+    }
+    _listeners.add(listener);
+    return () => _listeners.remove(listener);
+  }
+}
+
+sealed class LlmException implements Exception {
+  const LlmException(this.message, {this.statusCode});
+
+  final String message;
+  final int? statusCode;
+
+  @override
+  String toString() => '$runtimeType: $message';
+}
+
+final class LlmAuthException extends LlmException {
+  const LlmAuthException(super.message, {super.statusCode});
+}
+
+final class LlmRateLimitException extends LlmException {
+  const LlmRateLimitException(super.message, {super.statusCode});
+}
+
+final class LlmContextOverflow extends LlmException {
+  const LlmContextOverflow(super.message, {super.statusCode});
+}
+
+final class LlmNetworkException extends LlmException {
+  const LlmNetworkException(super.message, {super.statusCode});
+}
+
+final class LlmCancelledException extends LlmException {
+  const LlmCancelledException([super.message = '已取消生成']);
+}
+
+final class LlmBudgetExceededException extends LlmException {
+  const LlmBudgetExceededException(super.message);
+}
+
+final class LlmOtherException extends LlmException {
+  const LlmOtherException(super.message, {super.statusCode});
+}
+
+/// Presets provide base URL and conservative default context window (never hardcode models).
+final class LlmEndpointPreset {
+  const LlmEndpointPreset({
+    required this.id,
+    required this.label,
+    required this.baseUrl,
+    required this.defaultContextWindow,
+  });
+
+  final String id;
+  final String label;
+  final String baseUrl;
+  final int defaultContextWindow;
+
+  static const List<LlmEndpointPreset> all = <LlmEndpointPreset>[
+    LlmEndpointPreset(
+      id: 'openai',
+      label: 'OpenAI',
+      baseUrl: 'https://api.openai.com/v1',
+      defaultContextWindow: 128000,
+    ),
+    LlmEndpointPreset(
+      id: 'deepseek',
+      label: 'DeepSeek',
+      baseUrl: 'https://api.deepseek.com',
+      defaultContextWindow: 128000,
+    ),
+    LlmEndpointPreset(
+      id: 'qwen',
+      label: '通义千问（兼容模式）',
+      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      defaultContextWindow: 128000,
+    ),
+    LlmEndpointPreset(
+      id: 'openrouter',
+      label: 'OpenRouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      defaultContextWindow: 128000,
+    ),
+    LlmEndpointPreset(
+      id: 'ollama',
+      label: 'Ollama（本地）',
+      baseUrl: 'http://localhost:11434/v1',
+      defaultContextWindow: 8000,
+    ),
+    LlmEndpointPreset(
+      id: 'custom',
+      label: '自定义 OpenAI 兼容',
+      baseUrl: '',
+      defaultContextWindow: 128000,
+    ),
+  ];
+}
+
+abstract interface class LlmProvider {
+  String get id;
+
+  Future<LlmResponse> chat(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  });
+
+  Stream<LlmChunk> stream(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  });
+
+  Future<List<String>> listModels({LlmCancelToken? cancelToken});
+
+  Future<Duration> testConnection({LlmCancelToken? cancelToken});
+
+  void close();
+}
