@@ -259,5 +259,57 @@ void main() {
         expect(find.text('排印工作室'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'EditorialSwitch, EditorialRulerSlider, EditorialThemeSwatchRow, and EditorialDatelineRule work cleanly',
+      (tester) async {
+        var toggled = false;
+        var sliderVal = 0.5;
+        var pref = DejavuThemePreference.paper;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, setState) => Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    children: <Widget>[
+                      const EditorialDatelineRule(
+                        leading: '4D4Y EDITION',
+                        trailing: 'VOL. 01',
+                      ),
+                      EditorialSwitch(
+                        value: toggled,
+                        onChanged: (v) => setState(() => toggled = v),
+                      ),
+                      EditorialRulerSlider(
+                        value: sliderVal,
+                        steps: 10,
+                        onChanged: (v) => setState(() => sliderVal = v),
+                      ),
+                      EditorialThemeSwatchRow(
+                        selected: pref,
+                        onSelected: (p) => setState(() => pref = p),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('4D4Y EDITION'), findsOneWidget);
+        await tester.tap(find.byType(EditorialSwitch));
+        await tester.pump();
+        expect(toggled, isTrue);
+
+        await tester.tap(find.text('Obsidian Ink'));
+        await tester.pump();
+        expect(pref, DejavuThemePreference.obsidian);
+      },
+    );
   });
 }

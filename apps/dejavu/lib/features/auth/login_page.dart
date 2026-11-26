@@ -232,18 +232,27 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      Text(
-                        'A QUIET READER FOR 4D4Y',
-                        style: type.microCaps.copyWith(
-                          color: tokens.accentEditorial,
-                        ),
+                      const EditorialDatelineRule(
+                        leading: 'A QUIET READER FOR 4D4Y',
+                        trailing: 'EDITION',
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 16),
                       Text(
                         'DÉJÀ VU',
-                        style: type.masthead.copyWith(fontSize: 34),
+                        style: type.masthead.copyWith(
+                          fontSize: 38,
+                          letterSpacing: 1.2,
+                        ),
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 6),
+                      Text(
+                        '精装阅读 · 零后端 · AI 原生社区客户端',
+                        style: type.quoteBody.copyWith(
+                          fontSize: 13,
+                          color: tokens.inkTertiary,
+                        ),
+                      ),
+                      const SizedBox(height: 22),
                       if (widget.sessionExpired) ...<Widget>[
                         const ClipRRect(
                           borderRadius: BorderRadius.all(
@@ -426,6 +435,17 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                               ),
                             ),
                           ],
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      Center(
+                        child: Text(
+                          'CLIENT-ONLY · ZERO BACKEND · LOCAL KEYSTORE',
+                          style: type.metaMono.copyWith(
+                            fontSize: 10,
+                            letterSpacing: 0.9,
+                            color: tokens.inkTertiary,
+                          ),
                         ),
                       ),
                     ],

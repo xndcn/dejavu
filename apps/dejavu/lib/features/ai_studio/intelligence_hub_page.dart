@@ -65,6 +65,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   bool _radarLoading = true;
   bool _radarEnriching = false;
   String? _selectedCluster;
+  String? _selectedRadarBoard;
   LlmCancelToken? _radarCancel;
   String? _radarError;
 
@@ -494,7 +495,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 22, 20, 88),
           children: <Widget>[
-            // Broadsheet Masthead
+            // Broadsheet Masthead with Double-Hairline Dateline Rule
             Wrap(
               spacing: 12,
               runSpacing: 10,
@@ -534,7 +535,12 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                   ),
               ],
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
+            const EditorialDatelineRule(
+              leading: 'DISCOVERY & BUY & SELL EDITION',
+              trailing: 'AI STUDIO',
+            ),
+            const SizedBox(height: 12),
             // 14-day History Date Capsule Strip
             if (_historyDateKeys.isNotEmpty)
               SingleChildScrollView(
@@ -752,34 +758,34 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         .where((s) => s.trim().isNotEmpty)
         .toSet()
         .toList();
-    final filtered = _selectedCluster == null
+    final boardFiltered = _selectedRadarBoard == null
         ? items
-        : items.where((e) => e.cluster == _selectedCluster).toList();
+        : items.where((e) => e.boardId == _selectedRadarBoard).toList();
+    final filtered = _selectedCluster == null
+        ? boardFiltered
+        : boardFiltered.where((e) => e.cluster == _selectedCluster).toList();
 
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 820),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 88),
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 96),
           children: <Widget>[
-            // Hot Radar Header + Stage 2 LLM Trigger
-            Row(
+            // Clean non-wrapping Hot Radar Masthead + Stage 2 LLM Trigger
+            Text(
+              radar?.isLlmEnriched == true
+                  ? 'STAGE 2 · AI 聚类与编辑推荐'
+                  : 'STAGE 1 · 本地实时热度榜（零 TOKEN）',
+              style: type.microCaps.copyWith(color: tokens.accentAi),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 12,
+              runSpacing: 10,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: <Widget>[
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        radar?.isLlmEnriched == true
-                            ? 'STAGE 2 · AI 聚类与编辑推荐'
-                            : 'STAGE 1 · 本地实时热度榜（零 Token）',
-                        style: type.microCaps.copyWith(color: tokens.accentAi),
-                      ),
-                      const SizedBox(height: 4),
-                      Text('热帖雷达', style: type.masthead.copyWith(fontSize: 24)),
-                    ],
-                  ),
-                ),
+                Text('热帖雷达', style: type.masthead.copyWith(fontSize: 24)),
                 if (_radarEnriching)
                   EditorialButton(
                     label: '取消',
@@ -793,13 +799,44 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                     key: const Key('radar_enrich_button'),
                     label: radar?.isLlmEnriched == true
                         ? '刷新 AI 推荐'
-                        : '用 AI 聚类并生成推荐语',
+                        : 'AI 聚类与推荐语',
                     icon: FLucideIcons.sparkles,
                     compact: true,
                     variant: EditorialButtonVariant.ai,
                     onPressed: () => unawaited(_enrichRadarWithLlm()),
                   ),
               ],
+            ),
+            const SizedBox(height: 12),
+            const EditorialDatelineRule(
+              leading: 'VELOCITY INDEX · REAL-TIME RANKING',
+              trailing: '4D4Y',
+            ),
+            const SizedBox(height: 12),
+            // Board Scope Filter Strip (All / Discovery / Buy & Sell)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: <Widget>[
+                  _ClusterChip(
+                    label: '全部版块',
+                    selected: _selectedRadarBoard == null,
+                    onTap: () => setState(() => _selectedRadarBoard = null),
+                  ),
+                  const SizedBox(width: 6),
+                  _ClusterChip(
+                    label: 'Discovery',
+                    selected: _selectedRadarBoard == '2',
+                    onTap: () => setState(() => _selectedRadarBoard = '2'),
+                  ),
+                  const SizedBox(width: 6),
+                  _ClusterChip(
+                    label: 'Buy & Sell',
+                    selected: _selectedRadarBoard == '6',
+                    onTap: () => setState(() => _selectedRadarBoard = '6'),
+                  ),
+                ],
+              ),
             ),
             if (clusters.isNotEmpty) ...<Widget>[
               const SizedBox(height: 14),
@@ -1054,98 +1091,231 @@ class _HotRadarCard extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final rankText = rank.toString().padLeft(2, '0');
+    final isLead = rank == 1;
+    final boardLabel = item.boardId == '6' ? 'BUY & SELL' : 'DISCOVERY';
 
-    return DejavuSurface(
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(15),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              SizedBox(
-                width: 32,
-                child: Text(
-                  rankText,
-                  style: type.metaMono.copyWith(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: rank <= 3
-                        ? tokens.accentEditorial
-                        : tokens.inkTertiary,
-                  ),
+    if (isLead) {
+      return TactilePress(
+        child: DejavuSurface(
+          elevated: true,
+          borderColor: tokens.accentEditorial.withValues(alpha: 0.35),
+          child: InkWell(
+            onTap: onTap,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Container(
+                  height: 3,
+                  color: item.cluster != null
+                      ? tokens.accentAi
+                      : tokens.accentEditorial,
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
-                        if (item.cluster != null && item.cluster!.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
                           Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1.5,
+                              horizontal: 7,
+                              vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              color: tokens.accentAiSoft,
+                              color: tokens.accentEditorialSoft,
                               borderRadius: BorderRadius.circular(
                                 DejavuThemeTokens.rXs,
                               ),
                             ),
                             child: Text(
-                              item.cluster!,
-                              style: type.metaMono.copyWith(
-                                fontSize: 10.5,
-                                color: tokens.accentAi,
-                                fontWeight: FontWeight.w600,
+                              'TOP 01 · $boardLabel',
+                              style: type.microCaps.copyWith(
+                                fontSize: 10,
+                                color: tokens.accentEditorial,
                               ),
                             ),
                           ),
-                        if (item.tradePriceText != null)
-                          Text(
-                            item.tradePriceText!,
-                            style: type.metaMono.copyWith(
-                              color: tokens.semanticTrade,
-                              fontWeight: FontWeight.w600,
+                          if (item.cluster != null &&
+                              item.cluster!.isNotEmpty) ...<Widget>[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.accentAiSoft,
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rXs,
+                                ),
+                              ),
+                              child: Text(
+                                item.cluster!,
+                                style: type.metaMono.copyWith(
+                                  fontSize: 10.5,
+                                  color: tokens.accentAi,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ),
-                          ),
-                        Text(
-                          '+${item.repliesPerHour.toStringAsFixed(1)} 回复/h · ${item.replyCount} 回复',
-                          style: type.metaMono,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      item.title,
-                      style: type.feedTitle.copyWith(fontSize: 14.8),
-                    ),
-                    if (item.editorialPitch != null &&
-                        item.editorialPitch!.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 5),
+                          ],
+                          const Spacer(),
+                          if (item.tradePriceText != null)
+                            Text(
+                              item.tradePriceText!,
+                              style: type.metaMono.copyWith(
+                                color: tokens.semanticTrade,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
                       Text(
-                        item.editorialPitch!,
-                        style: type.quoteBody.copyWith(
-                          color: tokens.inkSecondary,
+                        item.title,
+                        style: type.sectionHeading.copyWith(
+                          fontSize: 18,
+                          height: 1.35,
                         ),
                       ),
+                      if (item.editorialPitch != null &&
+                          item.editorialPitch!.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 8),
+                        Text(
+                          item.editorialPitch!,
+                          style: type.quoteBody.copyWith(
+                            color: tokens.inkSecondary,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      Row(
+                        children: <Widget>[
+                          Text(
+                            '+${item.repliesPerHour.toStringAsFixed(1)} 回复/h · ${item.replyCount} 回复 · ${item.authorName}',
+                            style: type.metaMono.copyWith(
+                              color: tokens.inkTertiary,
+                            ),
+                          ),
+                          const Spacer(),
+                          Icon(
+                            FLucideIcons.arrowUpRight,
+                            size: 16,
+                            color: tokens.accentEditorial,
+                          ),
+                        ],
+                      ),
                     ],
-                  ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Icon(
-                FLucideIcons.chevronRight,
-                size: 16,
-                color: tokens.inkTertiary,
-              ),
-            ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return TactilePress(
+      child: DejavuSurface(
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(15),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                SizedBox(
+                  width: 32,
+                  child: Text(
+                    rankText,
+                    style: type.metaMono.copyWith(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: rank <= 3
+                          ? tokens.accentEditorial
+                          : tokens.inkTertiary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          Text(
+                            boardLabel,
+                            style: type.microCaps.copyWith(
+                              fontSize: 9.5,
+                              color: tokens.inkTertiary,
+                            ),
+                          ),
+                          if (item.cluster != null && item.cluster!.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.accentAiSoft,
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rXs,
+                                ),
+                              ),
+                              child: Text(
+                                item.cluster!,
+                                style: type.metaMono.copyWith(
+                                  fontSize: 10.5,
+                                  color: tokens.accentAi,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          if (item.tradePriceText != null)
+                            Text(
+                              item.tradePriceText!,
+                              style: type.metaMono.copyWith(
+                                color: tokens.semanticTrade,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          Text(
+                            '+${item.repliesPerHour.toStringAsFixed(1)} 回复/h · ${item.replyCount} 回复',
+                            style: type.metaMono,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        item.title,
+                        style: type.feedTitle.copyWith(fontSize: 14.8),
+                      ),
+                      if (item.editorialPitch != null &&
+                          item.editorialPitch!.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 5),
+                        Text(
+                          item.editorialPitch!,
+                          style: type.quoteBody.copyWith(
+                            color: tokens.inkSecondary,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(
+                  FLucideIcons.chevronRight,
+                  size: 16,
+                  color: tokens.inkTertiary,
+                ),
+              ],
+            ),
           ),
         ),
       ),

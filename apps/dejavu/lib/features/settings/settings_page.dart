@@ -329,9 +329,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
                 const SizedBox(height: 6),
                 Text('偏好设置与账本', style: type.masthead.copyWith(fontSize: 26)),
-                const SizedBox(height: 22),
+                const SizedBox(height: 12),
+                const EditorialDatelineRule(
+                  leading: 'DÉJÀ VU · CLIENT-SIDE STUDIO',
+                  trailing: '4D4Y',
+                ),
+                const SizedBox(height: 20),
 
-                // 1. Appearance & Typography
+                // 1. Appearance & Typography (Zero raw Material Slider/Switch!)
                 const _SectionTitle('外观与阅读排印'),
                 const SizedBox(height: 8),
                 DejavuSurface(
@@ -339,30 +344,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: <Widget>[
-                          for (final pref in DejavuThemePreference.values)
-                            EditorialButton(
-                              label: switch (pref) {
-                                DejavuThemePreference.system => '跟随系统',
-                                DejavuThemePreference.paper =>
-                                  'Editorial Paper',
-                                DejavuThemePreference.obsidian =>
-                                  'Obsidian Ink',
-                              },
-                              compact: true,
-                              variant: settings.themePreference == pref
-                                  ? EditorialButtonVariant.primary
-                                  : EditorialButtonVariant.subtle,
-                              onPressed: () => ref
-                                  .read(appSettingsProvider.notifier)
-                                  .updateAppearance(themePreference: pref),
-                            ),
-                        ],
+                      EditorialThemeSwatchRow(
+                        selected: settings.themePreference,
+                        onSelected: (pref) => ref
+                            .read(appSettingsProvider.notifier)
+                            .updateAppearance(themePreference: pref),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 18),
                       Row(
                         children: <Widget>[
                           Text('正文字号', style: type.uiLabel),
@@ -371,20 +359,66 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             '${settings.bodyFontSize.toStringAsFixed(1)} px',
                             style: type.metaMono.copyWith(
                               color: tokens.accentEditorial,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ],
                       ),
-                      Slider(
-                        value: settings.bodyFontSize,
-                        min: 14.0,
-                        max: 19.0,
-                        divisions: 10,
-                        activeColor: tokens.accentEditorial,
-                        onChanged: (v) => ref
-                            .read(appSettingsProvider.notifier)
-                            .updateAppearance(bodyFontSize: v),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: <Widget>[
+                          _CompactFontStep(
+                            label: 'A-',
+                            enabled: settings.bodyFontSize > 14.0,
+                            onTap: () {
+                              final next =
+                                  ((settings.bodyFontSize - 0.5) * 2).round() /
+                                  2.0;
+                              ref
+                                  .read(appSettingsProvider.notifier)
+                                  .updateAppearance(
+                                    bodyFontSize: next.clamp(14.0, 19.0),
+                                  );
+                            },
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: EditorialRulerSlider(
+                              value: (settings.bodyFontSize - 14.0) / 5.0,
+                              steps: 10,
+                              onChanged: (fraction) {
+                                final raw = 14.0 + fraction * 5.0;
+                                final snapped = ((raw * 2).round() / 2.0).clamp(
+                                  14.0,
+                                  19.0,
+                                );
+                                if (snapped != settings.bodyFontSize) {
+                                  unawaited(HapticFeedback.selectionClick());
+                                  ref
+                                      .read(appSettingsProvider.notifier)
+                                      .updateAppearance(bodyFontSize: snapped);
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          _CompactFontStep(
+                            label: 'A+',
+                            enabled: settings.bodyFontSize < 19.0,
+                            onTap: () {
+                              final next =
+                                  ((settings.bodyFontSize + 0.5) * 2).round() /
+                                  2.0;
+                              ref
+                                  .read(appSettingsProvider.notifier)
+                                  .updateAppearance(
+                                    bodyFontSize: next.clamp(14.0, 19.0),
+                                  );
+                            },
+                          ),
+                        ],
                       ),
+                      const SizedBox(height: 16),
                       Row(
                         children: <Widget>[
                           Expanded(
@@ -393,28 +427,48 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               style: type.uiLabel,
                             ),
                           ),
-                          Switch(
+                          const SizedBox(width: 12),
+                          EditorialSwitch(
                             value: settings.useSerifHeadings,
-                            activeThumbColor: tokens.accentEditorial,
+                            activeColor: tokens.accentEditorial,
                             onChanged: (v) => ref
                                 .read(appSettingsProvider.notifier)
                                 .updateAppearance(useSerifHeadings: v),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 14),
+                      // Miniature Live Editorial Magazine Specimen Preview
                       Container(
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           color: tokens.bgCanvas,
                           borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rSm,
+                            DejavuThemeTokens.rMd,
                           ),
                           border: Border.all(color: tokens.borderHairline),
                         ),
-                        child: Text(
-                          '排印预览：在 680px 黄金测度下，克制的字距与 1.72 倍行高让长帖讨论拥有如精装读物般的呼吸感。',
-                          style: type.readingBody,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              'DISCOVERY · 实时排印标本',
+                              style: type.microCaps.copyWith(
+                                fontSize: 10,
+                                color: tokens.accentEditorial,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              '克制的字距与留白，让长帖拥有精装书的呼吸感',
+                              style: type.sectionHeading.copyWith(fontSize: 16),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              '在 680px 黄金测度与 1.72 倍行高下，每一次阅读都安静、清晰、毫不费眼。',
+                              style: type.readingBody,
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -435,13 +489,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         children: <Widget>[
                           Expanded(
                             child: Text(
-                              '启用 AI 能力（单帖总结 / 每日简报 / 热帖雷达）',
+                              '启用 AI 能力（总结 / 追问 / 简报 / 雷达）',
                               style: type.uiLabel,
                             ),
                           ),
-                          Switch(
+                          const SizedBox(width: 12),
+                          EditorialSwitch(
                             value: _aiEnabled,
-                            activeThumbColor: tokens.accentAi,
+                            activeColor: tokens.accentAi,
                             onChanged: (v) => setState(() => _aiEnabled = v),
                           ),
                         ],
@@ -761,6 +816,57 @@ class _SectionTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     final type = DejavuTypography.of(context);
     return Text(title, style: type.microCaps);
+  }
+}
+
+class _CompactFontStep extends StatelessWidget {
+  const _CompactFontStep({
+    required this.label,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return TactilePress(
+      enabled: enabled,
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.4,
+        child: InkWell(
+          onTap: enabled
+              ? () {
+                  unawaited(HapticFeedback.selectionClick());
+                  onTap();
+                }
+              : null,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+          child: Container(
+            width: 38,
+            height: 32,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: tokens.bgSubtle,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              border: Border.all(color: tokens.borderHairline),
+            ),
+            child: Text(
+              label,
+              style: type.uiLabel.copyWith(
+                fontFamily: DejavuFonts.serif,
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

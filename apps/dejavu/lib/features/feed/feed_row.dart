@@ -190,15 +190,62 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    // Title + micro badges
-                    Text(
-                      t.title,
-                      style: titleStyle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                    // Title + right-aligned Buy & Sell Market Price Pill
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            t.title,
+                            style: titleStyle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (t.tradeSignal?.priceText != null) ...<Widget>[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isSold
+                                  ? tokens.bgSubtle
+                                  : tokens.semanticTrade.withValues(
+                                      alpha: 0.13,
+                                    ),
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rXs,
+                              ),
+                              border: Border.all(
+                                color: isSold
+                                    ? tokens.borderHairline
+                                    : tokens.semanticTrade.withValues(
+                                        alpha: 0.28,
+                                      ),
+                              ),
+                            ),
+                            child: Text(
+                              t.tradeSignal!.priceText!,
+                              style: type.metaMono.copyWith(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: isSold
+                                    ? tokens.inkTertiary
+                                    : tokens.semanticTrade,
+                                decoration: isSold
+                                    ? TextDecoration.lineThrough
+                                    : null,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     if (t.typeLabel != null ||
-                        t.tradeSignal != null ||
+                        t.tradeSignal?.kind == TradeKind.sold ||
+                        t.tradeSignal?.isFreeShipping == true ||
                         t.hasImage ||
                         t.isDigest ||
                         widget.hasAiSummary) ...<Widget>[
@@ -213,13 +260,6 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                               t.typeLabel!,
                               bg: tokens.bgSubtle,
                               fg: tokens.inkSecondary,
-                            ),
-                          if (t.tradeSignal?.priceText != null)
-                            _MicroTag(
-                              t.tradeSignal!.priceText!,
-                              bg: tokens.semanticTrade.withValues(alpha: 0.13),
-                              fg: tokens.semanticTrade,
-                              mono: true,
                             ),
                           if (t.tradeSignal?.kind == TradeKind.sold)
                             _MicroTag(
@@ -246,10 +286,10 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                               color: tokens.inkTertiary,
                             ),
                           if (widget.hasAiSummary)
-                            Icon(
-                              FLucideIcons.sparkles,
-                              size: 12.5,
-                              color: tokens.accentAi,
+                            _MicroTag(
+                              '✦ AI 已析',
+                              bg: tokens.accentAiSoft,
+                              fg: tokens.accentAi,
                             ),
                         ],
                       ),
@@ -508,17 +548,11 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
 }
 
 class _MicroTag extends StatelessWidget {
-  const _MicroTag(
-    this.text, {
-    required this.bg,
-    required this.fg,
-    this.mono = false,
-  });
+  const _MicroTag(this.text, {required this.bg, required this.fg});
 
   final String text;
   final Color bg;
   final Color fg;
-  final bool mono;
 
   @override
   Widget build(BuildContext context) {
@@ -531,7 +565,7 @@ class _MicroTag extends StatelessWidget {
       ),
       child: Text(
         text,
-        style: (mono ? type.metaMono : type.uiLabel).copyWith(
+        style: type.uiLabel.copyWith(
           fontSize: 10.5,
           fontWeight: FontWeight.w600,
           color: fg,

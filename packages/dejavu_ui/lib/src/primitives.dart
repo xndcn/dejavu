@@ -374,19 +374,26 @@ class EditorialButton extends StatelessWidget {
   }
 }
 
-/// Interactive `[n]` AI floor citation chip in Studio Indigo voice.
+/// Interactive `[n]` AI floor citation chip in Studio Indigo voice,
+/// supporting optional hover/long-press verbatim source preview tooltip.
 class AiCitationChip extends StatelessWidget {
-  const AiCitationChip({required this.label, required this.onTap, super.key});
+  const AiCitationChip({
+    required this.label,
+    required this.onTap,
+    super.key,
+    this.previewTooltip,
+  });
 
   final String label;
   final VoidCallback onTap;
+  final String? previewTooltip;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
 
-    return Material(
+    final chip = Material(
       color: tokens.accentAiSoft,
       borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
       child: InkWell(
@@ -404,6 +411,17 @@ class AiCitationChip extends StatelessWidget {
           ),
         ),
       ),
+    );
+
+    if (previewTooltip == null || previewTooltip!.trim().isEmpty) {
+      return chip;
+    }
+
+    return Tooltip(
+      message: previewTooltip!,
+      waitDuration: const Duration(milliseconds: 280),
+      preferBelow: false,
+      child: chip,
     );
   }
 }
