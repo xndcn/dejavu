@@ -14,6 +14,19 @@ import '../../core/avatar_cache.dart';
 import '../../core/providers.dart';
 import '../gallery/image_gallery_page.dart';
 import 'content_view.dart';
+import 'reader_sheets.dart';
+
+final class _JumpBackOrigin {
+  const _JumpBackOrigin({
+    required this.postId,
+    required this.floor,
+    required this.fromAiSummary,
+  });
+
+  final String postId;
+  final int? floor;
+  final bool fromAiSummary;
+}
 
 /// Imperative handle exposed by the active [ThreadReaderPane] for keyboard
 /// shortcuts (M4.3) and AI Summary `[n]` floor jumps (M4.1).
@@ -86,7 +99,21 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   double _readingProgress = 0.0;
   String? _lastVisiblePostId;
   int? _lastVisibleSortKey;
+  int? _lastVisibleFloor;
   Timer? _readFlushDebounce;
+
+  // Scroll-linked header title + contextual mobile chrome hiding
+  bool _showHeaderTitle = false;
+  bool _chromeHidden = false;
+  double _lastScrollPixels = 0;
+
+  // Live "OP Only" (只看楼主) filter
+  bool _opOnly = false;
+  String? _opAuthorId;
+
+  // Jump-back context pill after quote / PostRef / AI [n] citation jump
+  _JumpBackOrigin? _jumpBackOrigin;
+  Timer? _jumpBackTimer;
 
   // 650ms spotlight state after quote / AI `[n]` jump
   String? _spotlightPostId;
@@ -107,6 +134,35 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       }
     }
     return out;
+  }
+
+  List<Post> get _visiblePosts {
+    final all = _allPosts;
+    if (!_opOnly || _opAuthorId == null) return all;
+    return all.where((p) => p.authorId == _opAuthorId).toList();
+  }
+
+  /// Maps the first postId of each appended page (`page > _minLoadedPage`) to its page number
+  /// so book-style folio dividers render seamlessly at page seams.
+  Map<String, int> get _pageStartByPostId {
+    final pageNums = _loadedPages.keys.toList()..sort();
+    final map = <String, int>{};
+    if (pageNums.length <= 1) return map;
+    final firstPage = pageNums.first;
+    final seen = <String>{};
+    for (final p in pageNums) {
+      final list = _loadedPages[p] ?? const <Post>[];
+      String? firstUnique;
+      for (final post in list) {
+        if (seen.add(post.id)) {
+          firstUnique ??= post.id;
+        }
+      }
+      if (p > firstPage && firstUnique != null) {
+        map[firstUnique] = p;
+      }
+    }
+    return map;
   }
 
   int get _minLoadedPage => _loadedPages.isEmpty
@@ -147,7 +203,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _postKeys.clear();
       _lastVisiblePostId = null;
       _lastVisibleSortKey = null;
+      _lastVisibleFloor = null;
       _readingProgress = 0;
+      _showHeaderTitle = false;
+      _chromeHidden = false;
+      _opOnly = false;
+      _opAuthorId = null;
+      _jumpBackTimer?.cancel();
+      _jumpBackOrigin = null;
       unawaited(_loadAnchor(widget.selection.locator, force: false));
     }
   }
@@ -156,6 +219,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   void dispose() {
     _readFlushDebounce?.cancel();
     _spotlightTimer?.cancel();
+    _jumpBackTimer?.cancel();
     unawaited(_flushReadProgress());
     _readFlusher.unregister(_flushReadProgress);
     _unbindKeyboardHandle();
@@ -260,6 +324,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           if (page.typeLabel != null) _typeLabel = page.typeLabel;
           _totalPages = page.totalPages < 1 ? 1 : page.totalPages;
           _loadedPages[page.page] = page.posts;
+          if (_opAuthorId == null && page.posts.isNotEmpty) {
+            final opPost = page.posts.where((p) => p.floor == 1).firstOrNull;
+            if (opPost != null) {
+              _opAuthorId = opPost.authorId;
+            } else if (page.page == 1) {
+              _opAuthorId = page.posts.first.authorId;
+            }
+          }
           _errorMessage = null;
           _isOffline = false;
         });
@@ -291,6 +363,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           } else if (page.posts.isNotEmpty) {
             _lastVisiblePostId = page.posts.first.id;
             _lastVisibleSortKey = page.posts.first.sortKey;
+            _lastVisibleFloor = page.posts.first.floor;
             unawaited(_flushReadProgress());
           }
         }
@@ -377,7 +450,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   ({String postId, double viewportTop})? _captureTopVisibleAnchor() {
-    for (final post in _allPosts) {
+    for (final post in _visiblePosts) {
       final ctx = _postKeys[post.id]?.currentContext;
       if (ctx == null) continue;
       final box = ctx.findRenderObject() as RenderBox?;
@@ -403,7 +476,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
       final ctx = _postKeys[postId]?.currentContext;
       if (ctx == null) {
-        final idx = _allPosts.indexWhere((p) => p.id == postId);
+        final idx = _visiblePosts.indexWhere((p) => p.id == postId);
         if (idx != -1 && _listController.isAttached) {
           _listController.jumpToItem(
             index: idx,
@@ -444,10 +517,42 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   /// Locates [postId] in loaded pages or sparse-reanchors via [ContainingPost],
-  /// then plays the 650ms editorial/AI spotlight pulse on the target floor.
-  Future<void> locatePost(String postId, {bool isAiCitation = false}) async {
+  /// records a Jump-Back origin pill when jumping away, and plays the 650ms spotlight pulse.
+  Future<void> locatePost(
+    String postId, {
+    bool isAiCitation = false,
+    bool recordJumpBack = true,
+  }) async {
     unawaited(HapticFeedback.selectionClick());
-    final posts = _allPosts;
+
+    // Capture origin so reader can effortlessly bounce back to where they were.
+    if (recordJumpBack &&
+        _lastVisiblePostId != null &&
+        _lastVisiblePostId != postId) {
+      _jumpBackTimer?.cancel();
+      setState(() {
+        _jumpBackOrigin = _JumpBackOrigin(
+          postId: _lastVisiblePostId!,
+          floor: _lastVisibleFloor,
+          fromAiSummary: isAiCitation,
+        );
+        _chromeHidden = false;
+      });
+      _jumpBackTimer = Timer(const Duration(seconds: 10), () {
+        if (mounted) setState(() => _jumpBackOrigin = null);
+      });
+    }
+
+    // If OP-only filter would hide the cited floor, switch back to all floors smoothly.
+    if (_opOnly) {
+      final all = _allPosts;
+      final target = all.where((p) => p.id == postId).firstOrNull;
+      if (target != null && target.authorId != _opAuthorId) {
+        setState(() => _opOnly = false);
+      }
+    }
+
+    final posts = _visiblePosts;
     final idx = posts.indexWhere((p) => p.id == postId);
     if (idx != -1) {
       _jumpToLoadedPost(postId, animate: true);
@@ -460,6 +565,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       highlightPostId: postId,
       highlightIsAi: isAiCitation,
     );
+  }
+
+  Future<void> _returnToJumpBackOrigin() async {
+    final origin = _jumpBackOrigin;
+    if (origin == null) return;
+    _jumpBackTimer?.cancel();
+    setState(() => _jumpBackOrigin = null);
+    await locatePost(origin.postId, isAiCitation: false, recordJumpBack: false);
   }
 
   /// Loads every page of the current thread for full-thread AI Summary.
@@ -484,24 +597,39 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   void _jumpToLoadedPost(String postId, {bool animate = false}) {
-    final posts = _allPosts;
+    final posts = _visiblePosts;
     final index = posts.indexWhere((p) => p.id == postId);
     if (index == -1 || !_listController.isAttached) return;
-    if (animate) {
-      _listController.animateToItem(
-        index: index,
-        scrollController: _scrollController,
-        alignment: 0.08,
-        duration: (_) => DejavuMotion.standard(context),
-        curve: (_) => DejavuMotion.standardCurve,
-      );
-    } else {
-      _listController.jumpToItem(
-        index: index,
-        scrollController: _scrollController,
-        alignment: 0.08,
-      );
+
+    void performJump() {
+      if (!mounted || !_listController.isAttached) return;
+      final currentPosts = _visiblePosts;
+      final idx = currentPosts.indexWhere((p) => p.id == postId);
+      if (idx == -1) return;
+      if (animate) {
+        _listController.animateToItem(
+          index: idx,
+          scrollController: _scrollController,
+          alignment: 0.08,
+          duration: (_) => DejavuMotion.standard(context),
+          curve: (_) => DejavuMotion.standardCurve,
+        );
+      } else {
+        _listController.jumpToItem(
+          index: idx,
+          scrollController: _scrollController,
+          alignment: 0.08,
+        );
+      }
     }
+
+    final itemCount = _listController.numberOfItems;
+    if (index >= itemCount) {
+      // SuperSliverList hasn't rebuilt with newly appended posts yet; wait one frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) => performJump());
+      return;
+    }
+    performJump();
   }
 
   void _triggerSpotlight(String postId, {required bool isAi}) {
@@ -519,6 +647,28 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     if (!_scrollController.hasClients) return;
     final pos = _scrollController.position;
 
+    // Scroll-linked dynamic reader header title once OP hero scrolls past.
+    final shouldShowTitle = pos.pixels > 130;
+    if (shouldShowTitle != _showHeaderTitle) {
+      setState(() => _showHeaderTitle = shouldShowTitle);
+    }
+
+    // Contextual auto-hiding mobile chrome (95%+ pure reading canvas on deep scroll).
+    if (!widget.isWide) {
+      final delta = pos.pixels - _lastScrollPixels;
+      if (delta > 40 && pos.pixels > 96) {
+        if (!_chromeHidden) {
+          setState(() => _chromeHidden = true);
+        }
+        _lastScrollPixels = pos.pixels;
+      } else if (delta < -14 || pos.pixels <= 16) {
+        if (_chromeHidden) {
+          setState(() => _chromeHidden = false);
+        }
+        _lastScrollPixels = pos.pixels;
+      }
+    }
+
     // Bidirectional auto-pagination within 200px of edges.
     if (pos.pixels <= 200 && _minLoadedPage > 1) {
       unawaited(_loadPreviousPage());
@@ -530,12 +680,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
     // Update normalized hairline progress + topmost visible floor.
     final visibleRange = _listController.visibleRange;
-    final posts = _allPosts;
+    final posts = _visiblePosts;
     if (visibleRange != null && posts.isNotEmpty) {
       final firstIdx = visibleRange.$1.clamp(0, posts.length - 1);
       final post = posts[firstIdx];
+      final floorChanged = _lastVisibleFloor != post.floor;
       _lastVisiblePostId = post.id;
       _lastVisibleSortKey = post.sortKey;
+      _lastVisibleFloor = post.floor;
 
       final pageSpan = (_maxLoadedPage - _minLoadedPage + 1).clamp(1, 9999);
       final withinLoaded = posts.length <= 1
@@ -543,7 +695,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           : firstIdx / (posts.length - 1);
       final normalized =
           ((_minLoadedPage - 1) + withinLoaded * pageSpan) / _totalPages;
-      if ((normalized - _readingProgress).abs() > 0.01) {
+      if ((normalized - _readingProgress).abs() > 0.01 || floorChanged) {
         setState(() => _readingProgress = normalized.clamp(0.0, 1.0));
       }
 
@@ -570,9 +722,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   void _stepFloor(int delta) {
-    final posts = _allPosts;
+    final posts = _visiblePosts;
     final range = _listController.visibleRange;
     if (posts.isEmpty || range == null) return;
+    unawaited(HapticFeedback.selectionClick());
     final nextIdx = (range.$1 + delta).clamp(0, posts.length - 1);
     _jumpToLoadedPost(posts[nextIdx].id, animate: true);
   }
@@ -616,150 +769,268 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final settings = ref.watch(appSettingsProvider);
-    final posts = _allPosts;
-    final opAuthorId = posts.isNotEmpty ? posts.first.authorId : null;
+    final allPosts = _allPosts;
+    final posts = _visiblePosts;
+    final opAuthorId =
+        _opAuthorId ?? (allPosts.isNotEmpty ? allPosts.first.authorId : null);
+    final pageStarts = _pageStartByPostId;
 
     final pageRangeLabel = _minLoadedPage == _maxLoadedPage
         ? '第 $_minLoadedPage / $_totalPages 页'
         : '第 $_minLoadedPage–$_maxLoadedPage / $_totalPages 页';
+    final hideChrome = !widget.isWide && _chromeHidden;
 
     return ColoredBox(
       color: tokens.bgCanvas,
       child: Column(
         children: <Widget>[
-          // Editorial Reader Header Bar
+          // Contextual Auto-Hiding Editorial Reader Header Bar
           SafeArea(
             bottom: false,
-            child: Container(
-              height: 48,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: tokens.bgSurface,
-                border: Border(
-                  bottom: BorderSide(color: tokens.borderHairline),
-                ),
-              ),
-              child: Row(
-                children: <Widget>[
-                  if (!widget.isWide && widget.onBack != null) ...<Widget>[
-                    IconButton(
-                      tooltip: '返回',
-                      onPressed: widget.onBack,
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(
-                        FLucideIcons.arrowLeft,
-                        size: 18,
-                        color: tokens.inkPrimary,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  Expanded(
-                    child: InkWell(
-                      onTap: _totalPages > 1
-                          ? () => _showPageScrubber(context)
-                          : null,
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rXs,
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 4,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: hideChrome
+                  ? () => setState(() => _chromeHidden = false)
+                  : null,
+              child: AnimatedSize(
+                duration: DejavuMotion.standard(context),
+                curve: DejavuMotion.standardCurve,
+                alignment: Alignment.topCenter,
+                child: hideChrome
+                    ? const SizedBox(height: 6, width: double.infinity)
+                    : Container(
+                        height: 50,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: tokens.bgSurface,
+                          border: Border(
+                            bottom: BorderSide(color: tokens.borderHairline),
+                          ),
                         ),
                         child: Row(
-                          mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
-                            Flexible(
-                              child: Text(
-                                pageRangeLabel,
-                                style: type.metaMono.copyWith(
-                                  color: tokens.inkSecondary,
-                                  fontWeight: FontWeight.w600,
+                            if (!widget.isWide &&
+                                widget.onBack != null) ...<Widget>[
+                              IconButton(
+                                tooltip: '返回',
+                                onPressed: widget.onBack,
+                                visualDensity: VisualDensity.compact,
+                                icon: Icon(
+                                  FLucideIcons.arrowLeft,
+                                  size: 18,
+                                  color: tokens.inkPrimary,
                                 ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(width: 2),
+                            ],
+                            // Scroll-linked dynamic thread title + clickable folio scrubber
+                            Expanded(
+                              child: InkWell(
+                                key: const Key('reader_page_scrubber_trigger'),
+                                onTap: _totalPages > 1
+                                    ? () => _showPageScrubber(context)
+                                    : null,
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rXs,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 4,
+                                  ),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      if (_showHeaderTitle &&
+                                          _title.isNotEmpty) ...<Widget>[
+                                        Text(
+                                          _title,
+                                          style: type.uiLabel.copyWith(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            height: 1.15,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        const SizedBox(height: 1),
+                                      ],
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: <Widget>[
+                                          Flexible(
+                                            child: Text(
+                                              pageRangeLabel,
+                                              style: type.metaMono.copyWith(
+                                                fontSize: _showHeaderTitle
+                                                    ? 10.5
+                                                    : 12,
+                                                color: _showHeaderTitle
+                                                    ? tokens.inkTertiary
+                                                    : tokens.inkSecondary,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          if (_showHeaderTitle &&
+                                              _lastVisibleFloor !=
+                                                  null) ...<Widget>[
+                                            Text(
+                                              ' · $_lastVisibleFloor 楼',
+                                              style: type.metaMono.copyWith(
+                                                fontSize: 10.5,
+                                                color: tokens.accentEditorial,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                              maxLines: 1,
+                                            ),
+                                          ],
+                                          if (_totalPages > 1) ...<Widget>[
+                                            const SizedBox(width: 3),
+                                            Icon(
+                                              FLucideIcons.chevronsUpDown,
+                                              size: 11,
+                                              color: tokens.inkTertiary,
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
-                            if (_totalPages > 1) ...<Widget>[
-                              const SizedBox(width: 4),
-                              Icon(
-                                FLucideIcons.chevronsUpDown,
-                                size: 12,
-                                color: tokens.inkTertiary,
+                            // 1-Tap OP-Only (只看楼主) live filter chip
+                            if (opAuthorId != null) ...<Widget>[
+                              TactilePress(
+                                child: InkWell(
+                                  key: const Key('reader_op_only_button'),
+                                  onTap: () {
+                                    unawaited(HapticFeedback.selectionClick());
+                                    setState(() => _opOnly = !_opOnly);
+                                  },
+                                  borderRadius: BorderRadius.circular(
+                                    DejavuThemeTokens.rPill,
+                                  ),
+                                  child: AnimatedContainer(
+                                    duration: DejavuMotion.micro(context),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: _opOnly
+                                          ? tokens.accentEditorialSoft
+                                          : tokens.bgSubtle,
+                                      borderRadius: BorderRadius.circular(
+                                        DejavuThemeTokens.rPill,
+                                      ),
+                                      border: Border.all(
+                                        color: _opOnly
+                                            ? tokens.accentEditorial.withValues(
+                                                alpha: 0.45,
+                                              )
+                                            : tokens.borderHairline,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      widget.isWide ? '只看楼主' : '楼主',
+                                      style: type.uiLabel.copyWith(
+                                        fontSize: 11.5,
+                                        fontWeight: _opOnly
+                                            ? FontWeight.w600
+                                            : FontWeight.w500,
+                                        color: _opOnly
+                                            ? tokens.accentEditorial
+                                            : tokens.inkSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
+                              const SizedBox(width: 2),
                             ],
+                            // Live `Aa` Typography Studio Sheet Trigger
+                            IconButton(
+                              key: const Key('reader_typography_button'),
+                              tooltip: '排印与主题设置 (Aa)',
+                              onPressed: () => _showTypographySheet(context),
+                              visualDensity: VisualDensity.compact,
+                              icon: Text(
+                                'Aa',
+                                style: type.uiLabel.copyWith(
+                                  fontFamily: DejavuFonts.serif,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14,
+                                  color: tokens.inkSecondary,
+                                ),
+                              ),
+                            ),
+                            if (widget.isWide &&
+                                settings.aiEnabled &&
+                                widget.onOpenAiSummary != null)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 2,
+                                ),
+                                child: EditorialButton(
+                                  key: const Key('reader_ai_button'),
+                                  label: 'AI 摘要',
+                                  icon: FLucideIcons.sparkles,
+                                  compact: true,
+                                  variant: EditorialButtonVariant.ai,
+                                  onPressed: widget.onOpenAiSummary,
+                                ),
+                              ),
+                            IconButton(
+                              tooltip: '刷新当前页 (R)',
+                              onPressed: () => unawaited(
+                                _loadAnchor(
+                                  PageNumber(_minLoadedPage),
+                                  force: true,
+                                ),
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(
+                                FLucideIcons.refreshCw,
+                                size: 15,
+                                color: tokens.inkSecondary,
+                              ),
+                            ),
+                            if (widget.isWide)
+                              IconButton(
+                                tooltip: '在浏览器中打开原帖',
+                                onPressed: () {
+                                  final uri = ref
+                                      .read(forumAdapterProvider)
+                                      .threadWebUri(widget.selection.threadId);
+                                  unawaited(
+                                    launchUrl(
+                                      uri,
+                                      mode: LaunchMode.externalApplication,
+                                    ),
+                                  );
+                                },
+                                visualDensity: VisualDensity.compact,
+                                icon: Icon(
+                                  FLucideIcons.externalLink,
+                                  size: 15,
+                                  color: tokens.inkSecondary,
+                                ),
+                              ),
                           ],
                         ),
                       ),
-                    ),
-                  ),
-                  // Live `Aa` Typography Popover Trigger
-                  IconButton(
-                    key: const Key('reader_typography_button'),
-                    tooltip: '排印与主题设置 (Aa)',
-                    onPressed: () => _showTypographySheet(context),
-                    visualDensity: VisualDensity.compact,
-                    icon: Text(
-                      'Aa',
-                      style: type.uiLabel.copyWith(
-                        fontFamily: DejavuFonts.serif,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                        color: tokens.inkSecondary,
-                      ),
-                    ),
-                  ),
-                  if (widget.isWide &&
-                      settings.aiEnabled &&
-                      widget.onOpenAiSummary != null)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 2),
-                      child: EditorialButton(
-                        key: const Key('reader_ai_button'),
-                        label: 'AI 摘要',
-                        icon: FLucideIcons.sparkles,
-                        compact: true,
-                        variant: EditorialButtonVariant.ai,
-                        onPressed: widget.onOpenAiSummary,
-                      ),
-                    ),
-                  IconButton(
-                    tooltip: '刷新当前页 (R)',
-                    onPressed: () => unawaited(
-                      _loadAnchor(PageNumber(_minLoadedPage), force: true),
-                    ),
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(
-                      FLucideIcons.refreshCw,
-                      size: 15,
-                      color: tokens.inkSecondary,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '在浏览器中打开原帖',
-                    onPressed: () {
-                      final uri = ref
-                          .read(forumAdapterProvider)
-                          .threadWebUri(widget.selection.threadId);
-                      unawaited(
-                        launchUrl(uri, mode: LaunchMode.externalApplication),
-                      );
-                    },
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(
-                      FLucideIcons.externalLink,
-                      size: 15,
-                      color: tokens.inkSecondary,
-                    ),
-                  ),
-                ],
               ),
             ),
           ),
-          // 2px hairline reading progress
+          // 2px hairline reading progress (always visible quietly even when chrome hides)
           ReadingProgressHairline(progress: _readingProgress),
-          if (_errorMessage != null && posts.isNotEmpty)
+          if (_errorMessage != null && allPosts.isNotEmpty)
             EditorialStatusBanner(
               message: _isOffline ? '离线模式 · 正在阅读本地缓存' : _errorMessage!,
               actionLabel: '重试',
@@ -767,14 +1038,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                 _loadAnchor(PageNumber(_minLoadedPage), force: true),
               ),
             ),
-          // Reading Canvas + Mobile Thumb-Zone Floating AI Pill
+          // Reading Canvas + Jump-Back Context Pill + Mobile Unified Thumb Capsule
           Expanded(
             child: Stack(
               children: <Widget>[
                 Positioned.fill(
-                  child: _initialLoading && posts.isEmpty
+                  child: _initialLoading && allPosts.isEmpty
                       ? _buildSkeletonCanvas(tokens, type)
-                      : _errorMessage != null && posts.isEmpty
+                      : _errorMessage != null && allPosts.isEmpty
                       ? EditorialEmptyState(
                           icon: FLucideIcons.wifiOff,
                           title: _isOffline ? '离线，无法读取该页' : '加载失败',
@@ -783,6 +1054,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           onAction: () => unawaited(
                             _loadAnchor(widget.selection.locator, force: true),
                           ),
+                        )
+                      : (_opOnly && posts.isEmpty)
+                      ? EditorialEmptyState(
+                          icon: FLucideIcons.user,
+                          title: '当前已加载页暂无楼主发言',
+                          subtitle: '可切回全部楼层，或前往其他页查看。',
+                          actionLabel: '查看全部楼层',
+                          onAction: () => setState(() => _opOnly = false),
                         )
                       : SelectionArea(
                           child: Scrollbar(
@@ -831,82 +1110,94 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                         index == 0 &&
                                         (_minLoadedPage == 1 ||
                                             post.floor == 1);
-                                    return KeyedSubtree(
-                                      key: key,
-                                      child: _FloorCard(
-                                        post: post,
-                                        threadTitle: _title,
-                                        boardId: _boardId,
-                                        typeLabel: _typeLabel,
-                                        replyCount:
-                                            widget.selection.replyCount ??
-                                            (posts.length - 1).clamp(0, 999999),
-                                        isOpHero: isOpHero,
-                                        isOpAuthor:
-                                            opAuthorId != null &&
-                                            post.authorId == opAuthorId,
-                                        spotlighted:
-                                            _spotlightPostId == post.id,
-                                        spotlightIsAi: _spotlightIsAi,
-                                        avatarCache: ref.watch(
-                                          avatarCacheProvider,
-                                        ),
-                                        avatarUri: ref
-                                            .watch(forumAdapterProvider)
-                                            .avatarUri(post.authorId),
-                                        onLocatePost: (pid) =>
-                                            unawaited(locatePost(pid)),
-                                        onOpenImage: (tag, _) =>
-                                            _openGalleryAt(tag, posts),
-                                        onOpenPostInBrowser: () {
-                                          final uri = ref
-                                              .read(forumAdapterProvider)
-                                              .threadWebUri(
-                                                widget.selection.threadId,
-                                                postId: post.id,
-                                              );
-                                          unawaited(
-                                            launchUrl(
-                                              uri,
-                                              mode: LaunchMode
-                                                  .externalApplication,
-                                            ),
-                                          );
-                                        },
-                                        onCopyPlainText: () {
-                                          unawaited(
-                                            Clipboard.setData(
-                                              ClipboardData(
-                                                text: post.content.plainText(),
-                                              ),
-                                            ),
-                                          );
-                                          unawaited(
-                                            HapticFeedback.lightImpact(),
-                                          );
-                                        },
-                                        onCopyPostLink: () {
-                                          final uri = ref
-                                              .read(forumAdapterProvider)
-                                              .threadWebUri(
-                                                widget.selection.threadId,
-                                                postId: post.id,
-                                              );
-                                          unawaited(
-                                            Clipboard.setData(
-                                              ClipboardData(
-                                                text: uri.toString(),
-                                              ),
-                                            ),
-                                          );
-                                          unawaited(
-                                            HapticFeedback.lightImpact(),
-                                          );
-                                        },
-                                        imageWidgetBuilder:
-                                            widget.imageWidgetBuilder,
+                                    final pageStart = pageStarts[post.id];
+                                    final card = _FloorCard(
+                                      post: post,
+                                      threadTitle: _title,
+                                      boardId: _boardId,
+                                      typeLabel: _typeLabel,
+                                      replyCount:
+                                          widget.selection.replyCount ??
+                                          (allPosts.length - 1).clamp(
+                                            0,
+                                            999999,
+                                          ),
+                                      isOpHero: isOpHero,
+                                      isOpAuthor:
+                                          opAuthorId != null &&
+                                          post.authorId == opAuthorId,
+                                      spotlighted: _spotlightPostId == post.id,
+                                      spotlightIsAi: _spotlightIsAi,
+                                      avatarCache: ref.watch(
+                                        avatarCacheProvider,
                                       ),
+                                      avatarUri: ref
+                                          .watch(forumAdapterProvider)
+                                          .avatarUri(post.authorId),
+                                      onLocatePost: (pid) =>
+                                          unawaited(locatePost(pid)),
+                                      onOpenImage: (tag, _) =>
+                                          _openGalleryAt(tag, allPosts),
+                                      onOpenPostInBrowser: () {
+                                        final uri = ref
+                                            .read(forumAdapterProvider)
+                                            .threadWebUri(
+                                              widget.selection.threadId,
+                                              postId: post.id,
+                                            );
+                                        unawaited(
+                                          launchUrl(
+                                            uri,
+                                            mode:
+                                                LaunchMode.externalApplication,
+                                          ),
+                                        );
+                                      },
+                                      onCopyPlainText: () {
+                                        unawaited(
+                                          Clipboard.setData(
+                                            ClipboardData(
+                                              text: post.content.plainText(),
+                                            ),
+                                          ),
+                                        );
+                                        unawaited(HapticFeedback.lightImpact());
+                                      },
+                                      onCopyPostLink: () {
+                                        final uri = ref
+                                            .read(forumAdapterProvider)
+                                            .threadWebUri(
+                                              widget.selection.threadId,
+                                              postId: post.id,
+                                            );
+                                        unawaited(
+                                          Clipboard.setData(
+                                            ClipboardData(text: uri.toString()),
+                                          ),
+                                        );
+                                        unawaited(HapticFeedback.lightImpact());
+                                      },
+                                      imageWidgetBuilder:
+                                          widget.imageWidgetBuilder,
                                     );
+
+                                    final keyedCard = KeyedSubtree(
+                                      key: key,
+                                      child: card,
+                                    );
+                                    if (pageStart != null) {
+                                      return Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: <Widget>[
+                                          _BookFolioDivider(
+                                            pageNumber: pageStart,
+                                            startingFloor: post.floor,
+                                          ),
+                                          keyedCard,
+                                        ],
+                                      );
+                                    }
+                                    return keyedCard;
                                   },
                                 ),
                                 SliverToBoxAdapter(
@@ -917,50 +1208,79 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           ),
                         ),
                 ),
-                if (!widget.isWide &&
-                    settings.aiEnabled &&
-                    widget.onOpenAiSummary != null)
+
+                // Jump-Back Context Pill (`← 返回 #X 楼`) + Mobile Return-to-AI Pill
+                if (_jumpBackOrigin != null)
                   Positioned(
-                    right: 16,
-                    bottom: 18,
+                    left: 16,
+                    bottom: widget.isWide ? 18 : 74,
                     child: SafeArea(
                       top: false,
-                      child: DejavuSurface(
-                        elevated: true,
-                        borderRadius: DejavuThemeTokens.rPill,
-                        color: tokens.accentAi,
-                        borderColor: tokens.accentAi,
-                        child: InkWell(
-                          onTap: widget.onOpenAiSummary,
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rPill,
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          EditorialFloatingPill(
+                            key: const Key('reader_jump_back_pill'),
+                            icon: FLucideIcons.undo2,
+                            label: _jumpBackOrigin!.floor != null
+                                ? '返回 #${_jumpBackOrigin!.floor} 楼'
+                                : '返回刚才楼层',
+                            accentColor: tokens.accentEditorial,
+                            onTap: () => unawaited(_returnToJumpBackOrigin()),
+                            onDismiss: () {
+                              _jumpBackTimer?.cancel();
+                              setState(() => _jumpBackOrigin = null);
+                            },
                           ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 10,
+                          if (!widget.isWide &&
+                              _jumpBackOrigin!.fromAiSummary &&
+                              widget.onOpenAiSummary != null)
+                            EditorialFloatingPill(
+                              key: const Key('reader_return_ai_pill'),
+                              icon: FLucideIcons.sparkles,
+                              label: '回到 AI 摘要',
+                              accentColor: tokens.accentAi,
+                              onTap: () {
+                                _jumpBackTimer?.cancel();
+                                setState(() => _jumpBackOrigin = null);
+                                widget.onOpenAiSummary!();
+                              },
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                const Icon(
-                                  FLucideIcons.sparkles,
-                                  size: 15,
-                                  color: Color(0xFFFCFBF8),
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  'AI 摘要',
-                                  style: type.uiLabel.copyWith(
-                                    color: const Color(0xFFFCFBF8),
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                // Soft bottom scrim behind mobile thumb-zone dock
+                if (!widget.isWide)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: AnimatedOpacity(
+                      duration: DejavuMotion.standard(context),
+                      opacity: hideChrome ? 0.0 : 1.0,
+                      child: const BottomChromeScrim(height: 68),
+                    ),
+                  ),
+
+                // Unified Mobile Thumb-Zone Floating Dock (`[↓]` Floor Stepper + `[✦ AI 摘要]`)
+                if (!widget.isWide)
+                  AnimatedPositioned(
+                    duration: DejavuMotion.standard(context),
+                    curve: DejavuMotion.standardCurve,
+                    right: 16,
+                    bottom: hideChrome ? -72 : 16,
+                    child: SafeArea(
+                      top: false,
+                      child: _MobileReaderCapsule(
+                        showAiButton:
+                            settings.aiEnabled &&
+                            widget.onOpenAiSummary != null,
+                        onNextFloor: () => _stepFloor(1),
+                        onPreviousFloor: () => _stepFloor(-1),
+                        onOpenAiSummary: widget.onOpenAiSummary,
                       ),
                     ),
                   ),
@@ -1037,192 +1357,169 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     );
   }
 
-  Future<void> _showTypographySheet(BuildContext context) async {
-    final tokens = DejavuThemeTokens.of(context);
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: tokens.bgSurface,
-      builder: (ctx) => Consumer(
-        builder: (context, ref, _) {
-          final settings = ref.watch(appSettingsProvider);
-          final t = DejavuThemeTokens.of(context);
-          final ty = DejavuTypography.of(context);
+  Future<void> _showTypographySheet(BuildContext context) =>
+      showEditorialTypographySheet(context);
 
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Text('排印与阅读画布', style: ty.microCaps),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: <Widget>[
-                      Text('正文字号', style: ty.uiLabel),
-                      const Spacer(),
-                      Text(
-                        '${settings.bodyFontSize.toStringAsFixed(1)} px',
-                        style: ty.metaMono.copyWith(color: t.accentEditorial),
-                      ),
-                    ],
-                  ),
-                  Slider(
-                    value: settings.bodyFontSize,
-                    min: 14.0,
-                    max: 19.0,
-                    divisions: 10,
-                    activeColor: t.accentEditorial,
-                    onChanged: (val) => ref
-                        .read(appSettingsProvider.notifier)
-                        .updateAppearance(bodyFontSize: val),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: <Widget>[
-                      Expanded(child: Text('衬线主标题（杂志体）', style: ty.uiLabel)),
-                      Switch(
-                        value: settings.useSerifHeadings,
-                        activeThumbColor: t.accentEditorial,
-                        onChanged: (v) => ref
-                            .read(appSettingsProvider.notifier)
-                            .updateAppearance(useSerifHeadings: v),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: EditorialButton(
-                          label: 'Editorial Paper',
-                          icon: FLucideIcons.sun,
-                          compact: true,
-                          variant:
-                              settings.themePreference ==
-                                  DejavuThemePreference.paper
-                              ? EditorialButtonVariant.primary
-                              : EditorialButtonVariant.subtle,
-                          onPressed: () => ref
-                              .read(appSettingsProvider.notifier)
-                              .updateAppearance(
-                                themePreference: DejavuThemePreference.paper,
-                              ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: EditorialButton(
-                          label: 'Obsidian Ink',
-                          icon: FLucideIcons.moon,
-                          compact: true,
-                          variant:
-                              settings.themePreference ==
-                                  DejavuThemePreference.obsidian
-                              ? EditorialButtonVariant.primary
-                              : EditorialButtonVariant.subtle,
-                          onPressed: () => ref
-                              .read(appSettingsProvider.notifier)
-                              .updateAppearance(
-                                themePreference: DejavuThemePreference.obsidian,
-                              ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+  Future<void> _showPageScrubber(BuildContext context) =>
+      showHapticPageScrubberSheet(
+        context,
+        currentPage: _minLoadedPage,
+        totalPages: _totalPages,
+        onJumpToPage: (page) =>
+            unawaited(_loadAnchor(PageNumber(page), force: false)),
+        onJumpToLastPage: () =>
+            unawaited(_loadAnchor(const LastPage(), force: true)),
+      );
+}
+
+/// Book-style folio divider separating appended pages without jarring seams.
+class _BookFolioDivider extends StatelessWidget {
+  const _BookFolioDivider({
+    required this.pageNumber,
+    required this.startingFloor,
+  });
+
+  final int pageNumber;
+  final int? startingFloor;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final label = '第 $pageNumber 页';
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: DejavuThemeTokens.maxReadingWidth,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Container(height: 1, color: tokens.borderHairline),
               ),
-            ),
-          );
-        },
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Text(
+                  label,
+                  style: type.metaMono.copyWith(
+                    fontSize: 11,
+                    color: tokens.inkTertiary,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Container(height: 1, color: tokens.borderHairline),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
+}
 
-  Future<void> _showPageScrubber(BuildContext context) async {
+/// Unified mobile thumb-zone capsule: tap `[↓]` for next floor (long-press for previous),
+/// paired seamlessly with `[✦ AI 摘要]`.
+class _MobileReaderCapsule extends StatelessWidget {
+  const _MobileReaderCapsule({
+    required this.showAiButton,
+    required this.onNextFloor,
+    required this.onPreviousFloor,
+    this.onOpenAiSummary,
+  });
+
+  final bool showAiButton;
+  final VoidCallback onNextFloor;
+  final VoidCallback onPreviousFloor;
+  final VoidCallback? onOpenAiSummary;
+
+  @override
+  Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    var selectedPage = _minLoadedPage.clamp(1, _totalPages);
+    final type = DejavuTypography.of(context);
 
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: tokens.bgSurface,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setModalState) {
-          final ty = DejavuTypography.of(context);
-          final estStart = (selectedPage - 1) * 50 + 1;
-          final estEnd = selectedPage * 50;
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Text('快速跳页', style: ty.microCaps),
-                      const Spacer(),
-                      Text(
-                        '第 $selectedPage / $_totalPages 页 · 约 #$estStart–#$estEnd 楼',
-                        style: ty.metaMono.copyWith(
-                          color: tokens.accentEditorial,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
+    return DejavuSurface(
+      elevated: true,
+      borderRadius: DejavuThemeTokens.rPill,
+      color: tokens.bgSurface,
+      borderColor: tokens.borderStrong,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Tooltip(
+            message: '下一楼（长按上一楼）',
+            child: TactilePress(
+              child: InkWell(
+                key: const Key('mobile_floor_stepper'),
+                onTap: onNextFloor,
+                onLongPress: onPreviousFloor,
+                borderRadius: BorderRadius.horizontal(
+                  left: const Radius.circular(DejavuThemeTokens.rPill),
+                  right: showAiButton
+                      ? Radius.zero
+                      : const Radius.circular(DejavuThemeTokens.rPill),
+                ),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    13,
+                    10,
+                    showAiButton ? 11 : 13,
+                    10,
                   ),
-                  const SizedBox(height: 12),
-                  Slider(
-                    value: selectedPage.toDouble(),
-                    min: 1,
-                    max: _totalPages.toDouble(),
-                    divisions: (_totalPages - 1).clamp(1, 500),
-                    activeColor: tokens.accentEditorial,
-                    onChanged: (v) =>
-                        setModalState(() => selectedPage = v.round()),
+                  child: Icon(
+                    FLucideIcons.arrowDown,
+                    size: 16,
+                    color: tokens.inkPrimary,
                   ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: <Widget>[
-                      EditorialButton(
-                        label: '首楼 1#',
-                        compact: true,
-                        variant: EditorialButtonVariant.subtle,
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          unawaited(
-                            _loadAnchor(const PageNumber(1), force: false),
-                          );
-                        },
-                      ),
-                      const SizedBox(width: 8),
-                      EditorialButton(
-                        label: '末页',
-                        compact: true,
-                        variant: EditorialButtonVariant.subtle,
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          unawaited(_loadAnchor(const LastPage(), force: true));
-                        },
-                      ),
-                      const Spacer(),
-                      EditorialButton(
-                        label: '跳至第 $selectedPage 页',
-                        compact: true,
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          unawaited(
-                            _loadAnchor(PageNumber(selectedPage), force: false),
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                ],
+                ),
               ),
             ),
-          );
-        },
+          ),
+          if (showAiButton && onOpenAiSummary != null) ...<Widget>[
+            Container(width: 1, height: 18, color: tokens.borderHairline),
+            TactilePress(
+              child: Material(
+                color: tokens.accentAi,
+                borderRadius: const BorderRadius.horizontal(
+                  right: Radius.circular(DejavuThemeTokens.rPill),
+                ),
+                child: InkWell(
+                  key: const Key('mobile_ai_summary_pill'),
+                  onTap: onOpenAiSummary,
+                  borderRadius: const BorderRadius.horizontal(
+                    right: Radius.circular(DejavuThemeTokens.rPill),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        const Icon(
+                          FLucideIcons.sparkles,
+                          size: 14,
+                          color: Color(0xFFFCFBF8),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'AI 摘要',
+                          style: type.uiLabel.copyWith(
+                            color: const Color(0xFFFCFBF8),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

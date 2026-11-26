@@ -308,27 +308,63 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.byType(ImageGalleryPage), findsNothing);
 
-      // Open Aa live typography popover and switch to Obsidian Ink
+      // Open Aa live typography studio sheet and switch to Obsidian Ink + font stepper
       await tester.tap(find.byKey(const Key('reader_typography_button')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('排印与阅读画布'), findsOneWidget);
+      expect(find.text('衬线杂志体'), findsOneWidget);
       await tester.tap(find.text('Obsidian Ink'));
       await tester.pump();
       expect(
         container.read(appSettingsProvider).themePreference,
         DejavuThemePreference.obsidian,
       );
+      await tester.tap(find.text('A+'));
+      await tester.pump();
+      expect(container.read(appSettingsProvider).bodyFontSize, 16.0);
       Navigator.of(tester.element(find.text('排印与阅读画布'))).pop();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      // Verify loadAllPosts loads page 2 via ReaderKeyboardHandle
+      // Toggle 1-tap OP-only (只看楼主) filter -> hides bob's reply, restores on second tap
+      await tester.tap(find.byKey(const Key('reader_op_only_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('bob'), findsNothing);
+      await tester.tap(find.byKey(const Key('reader_op_only_button')));
+      await tester.pumpAndSettle();
+
+      // Verify loadAllPosts loads page 2 via ReaderKeyboardHandle and renders book folio divider
       final all = await tester.runAsync(
         () => container.read(readerKeyboardHandleProvider).loadAllPosts!(),
       );
       expect(all?.posts.length, 4);
       expect(all?.posts.last.id, 'p4');
+
+      // Locate floor p4 via AI citation -> triggers Jump-Back context pill (`返回 #1 楼`)
+      await container.read(readerKeyboardHandleProvider).locatePost!(
+        'p4',
+        isAiCitation: true,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byKey(const Key('reader_jump_back_pill')), findsOneWidget);
+      expect(find.text('返回 #1 楼'), findsOneWidget);
+
+      // Tap Jump-Back pill -> returns to #1 and clears pill
+      await tester.tap(find.byKey(const Key('reader_jump_back_pill')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byKey(const Key('reader_jump_back_pill')), findsNothing);
+
+      // Open Haptic Page Scrubber sheet
+      await tester.tap(find.byKey(const Key('reader_page_scrubber_trigger')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('快速跳页'), findsOneWidget);
+      Navigator.of(tester.element(find.text('快速跳页'))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
 
       // Clean shutdown
       await tester.pumpWidget(const SizedBox.shrink());
