@@ -11,3 +11,7 @@ workspace:
   - packages/forum_store
   - packages/dejavu_ui
   - apps/dejavu
+
+dev_dependencies:
+  enough_convert: ^1.7.0
+  html: ^0.15.6

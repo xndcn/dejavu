@@ -1,0 +1,37 @@
+# Discuz 7 parser fixtures
+
+这些文件保存 **GBK 原始字节**，不要用编辑器按 UTF-8 重写。除特别注明外，文件均于 2026-11-24 从本地研究样本脱敏复制，测试不会访问真实论坛。
+
+| 文件 | 本地来源 | 覆盖内容 |
+|---|---|---|
+| `d-fid2.html` | `research/site-v2/d-fid2.html` | Discovery 列表、置顶、图片标记、分页 |
+| `d-fid6.html` | `research/site-v2/d-fid6.html` | Buy & Sell 列表、分类、子版块 |
+| `d-fid2-hot.html` | 临时目录 `site-v6/d-fid2-hot.html`（2026-11-25，已脱敏） | Discovery 真实热门排序响应，75 行 |
+| `d-fid2-digest.html` | 临时目录 `site-v6/d-fid2-digest.html`（2026-11-25，已脱敏） | Discovery 真实精华筛选响应，75 行及精华图标 |
+| `d-fid64.html` | 临时目录 `site-v6/d-fid64.html`（2026-11-25，已脱敏） | Discovery 子版块“只讨论2.0”，75 行 |
+| `d-fid70.html` | 临时目录 `site-v6/d-fid70.html`（2026-11-25，已脱敏） | Discovery 子版块“俄乌战争”，75 行 |
+| `d-fid63.html` | 临时目录 `site-v6/d-fid63.html`（2026-11-25，已脱敏） | Buy & Sell 子版块“已完成交易”，75 行 |
+| `d-fid2-guest.html` | `research/site-v2/d-fid2-guest.html` | 未登录响应 |
+| `d-thread-3477894.html` | 同目录同名文件 | 34 楼、引用、回复引用、附件图、编辑、小尾巴 |
+| `d-thread-3477742-p1.html` | 同目录同名文件 | 三页帖子的第一页、50 楼 |
+| `d-lastpost-2602293.html` | 同目录同名文件 | 最后一页、被屏蔽楼 |
+| `d-thread-3075777.html` | 同目录同名文件 | 表格 fallback、列表、字号、颜色 |
+| `d-thread-3259384.html` | 同目录同名文件 | cfemail、`file` 原图、占位缩略图 |
+| `d-thread-3477930.html` | `research/site-v3/d-thread-3477930.html`（2026-11-25） | 当天省略日期的引用元数据 `发表于 20:56`、21 楼 |
+| `d-thread-3477811.html` | `research/site-v4/d-thread-3477811.html`（2026-11-25） | 只有元数据、没有正文的引用转化为 `PostRefInline`，50 楼 |
+| `d-thread-3477540.html` | `research/site-v5/d-thread-3477540.html`（2026-11-25） | 非法 `http://data:` 图片 URL 不中止整页，24 楼 |
+| `d-thread-3477299.html` | `research/site-v5/d-thread-3477299.html`（2026-11-25） | 带 `#/job/…` fragment 的绝对链接，23 楼 |
+| `d-thread-3477968.html` | `research/site-v5/d-thread-3477968.html`（2026-11-25） | 真实 `blockcode`、复制按钮排除、代码换行和空行，6 楼 |
+| `logging.html` | `research/site/logging.html` | 登录表单与 formhash |
+| `login-result.html` | `research/site/login-result.html` | 登录成功结果 |
+
+由仓库根目录运行：
+
+```sh
+dart run tool/scrub_fixture.dart --root "$PWD"
+dart run tool/scrub_fixture.dart --verify --root "$PWD"
+```
+
+脚本从 `div#umenu` 动态识别当前登录身份，替换用户名、uid、formhash 和附件下载 token；验证结构计数及敏感值残留。基准值见 `docs/plan.md` §1.3，脱敏不得改变这些解析结果。附件 token 使用 `SCRUBBED`，formhash 使用 `00000000`，当前登录用户使用 `testuser` / uid `1`；其他作者的公开论坛名称和 ID 保留，以免破坏样本基准。
+
+`login-result.html` 只包含成功样本。登录失败、Cloudflare 质询、投票等尚未抓取的边界由手写单元测试覆盖，不能伪造为真实抓取样本。

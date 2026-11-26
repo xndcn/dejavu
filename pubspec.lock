@@ -266,7 +266,7 @@ packages:
     source: hosted
     version: "0.3.1"
   enough_convert:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: enough_convert
       sha256: "65bff24436f4da878435e80ba24a6f762870751a6f5fd4ea51cdec232d90a936"
@@ -504,7 +504,7 @@ packages:
     source: hosted
     version: "2.2.0"
   html:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: html
       sha256: "43b67b8f43321ab066817dfac5619596c98bb1b61624e77203bb4351785f9699"
