@@ -1,6 +1,6 @@
 # 出版级设计系统（Design System）
 
-> 状态：部分实现（M0.4 字体资产已落地，双主题与原语在 M3.1 补全）  
+> 状态：M3.1 已完整实现  
 > 核对日期：2026-11-26  
 > 上游设计：[`docs/ui-design.md`](../ui-design.md)
 
@@ -8,9 +8,14 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| 打包字体家族与 CJK 回退链 | [`packages/dejavu_ui/lib/src/typography_fonts.dart`](../../packages/dejavu_ui/lib/src/typography_fonts.dart)、[`apps/dejavu/pubspec.yaml`](../../apps/dejavu/pubspec.yaml) | `packages/dejavu_ui/test/smoke_test.dart`、`apps/dejavu/test/font_assets_test.dart` |
+| 打包字体家族与 CJK 回退链 | [`typography_fonts.dart`](../../packages/dejavu_ui/lib/src/typography_fonts.dart)、[`apps/dejavu/pubspec.yaml`](../../apps/dejavu/pubspec.yaml) | `apps/dejavu/test/font_assets_test.dart` |
+| Editorial Paper & Obsidian Ink Token 与动效节奏 | [`tokens.dart`](../../packages/dejavu_ui/lib/src/tokens.dart) | `packages/dejavu_ui/test/dejavu_ui_test.dart` |
+| 9 档出版级排印阶梯（支持实时字号/衬线切换） | [`typography.dart`](../../packages/dejavu_ui/lib/src/typography.dart) | `dejavu_ui_test.dart` |
+| 论坛 HTML 原色 WCAG AA 对比度自适应 | [`color_contrast.dart`](../../packages/dejavu_ui/lib/src/color_contrast.dart) | `dejavu_ui_test.dart` |
+| Material + Forui 双主题桥接工厂 | [`theme_bridge.dart`](../../packages/dejavu_ui/lib/src/theme_bridge.dart) | `dejavu_ui_test.dart` |
+| 出版级核心原语（Surface/Skeleton/Empty/Banner/Citation/KeyCap/Avatar/Hairline） | [`primitives.dart`](../../packages/dejavu_ui/lib/src/primitives.dart) | `dejavu_ui_test.dart` |
 
-## 1. 打包字体资产（OFL）
-- `DejavuSans`：`Inter`（400/600 + Italic）+ `Noto Sans CJK SC` 等中文字体回退链。
-- `DejavuSerif`：`Liberation Serif`（400/700 + Italic）+ `Noto Serif CJK SC` 等中文衬线回退链，用于报头、首楼标题与引用装饰。
-- `DejavuMono`：`JetBrains Mono`（400/500/600/700），用于楼层号、时间戳、回复数、买卖区价格、Token 计数与代码块。
+## 关键品质校验
+- Paper 与 Obsidian 两套主题正文对比度均 `>= 11:1`（WCAG AAA），次要文本与双声道强调色（`accentEditorial` / `accentAi`）均 `>= 4.5:1`（WCAG AA），由单元测试自动守护。
+- Obsidian 浮层具备 `1px` 顶边微高光；Paper 浮层具备柔和纸面落影。
+- 全站图标统一采用 `forui` 内置 `1.5px` 线性 Lucide 图标（`FIcons`）。

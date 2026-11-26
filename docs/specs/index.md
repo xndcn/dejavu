@@ -16,7 +16,7 @@
 | [论坛契约与 Discuz7 适配器](forum.md) | 领域模型、Content IR、4D4Y 协议、视频识别与 Fixtures | `packages/forum_core/`, `packages/discuz7_adapter/` | 生效（M1.1 & M1.2） |
 | [本地存储与响应式同步](storage.md) | Drift 9 表、删改校正、预取调度、缓存淘汰与生命周期持久化 | `packages/forum_store/` | 生效（M1.3） |
 | [AI 核心引擎](ai.md) | LLM Provider、单帖总结、热帖雷达、每日简报与 Token 账本 | `packages/ai_core/`, `packages/forum_store/` | 生效（M2.1–M2.5） |
-| [出版级设计系统](design-system.md) | Paper/Obsidian 双主题、字体资产、Forui 桥接与核心原语 | `packages/dejavu_ui/`, `apps/dejavu/assets/fonts/` | 生效中（M0.4 / M3） |
+| [出版级设计系统](design-system.md) | Paper/Obsidian 双主题、字体资产、Forui 桥接与核心原语 | `packages/dejavu_ui/`, `apps/dejavu/assets/fonts/` | 生效（M3.1） |
 | [应用外壳与桌面工作台](app-shell.md) | 三档自适应壳层、自定义窗口、登录抢跑、快捷键与命令面板 | `apps/dejavu/lib/core/`, `features/auth/`, `features/command_palette/` | 规划中（M3/M4） |
 | [列表、阅读画布与媒体画廊](feed-reader.md) | Feed、三态已读、连续滚动、跳页器、视频卡片与暗房画廊 | `apps/dejavu/lib/features/feed/`, `features/reader/`, `features/gallery/` | 规划中（M3） |
 | [AI Studio 与设置账本](ai-studio.md) | 摘要侧栏/Sheet、每日简报、热帖雷达、设置与 CSV 导出 | `apps/dejavu/lib/features/ai_studio/`, `features/settings/` | 规划中（M4） |
