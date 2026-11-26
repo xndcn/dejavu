@@ -10,9 +10,11 @@ import 'package:material_ui/material_ui.dart';
 import '../features/ai_studio/intelligence_hub_page.dart';
 import '../features/ai_studio/thread_summary_panel.dart';
 import '../features/auth/login_page.dart';
+import '../features/command_palette/command_palette_dialog.dart';
 import '../features/feed/feed_page.dart';
 import '../features/reader/thread_reader_pane.dart';
 import 'adaptive_shell.dart';
+import 'keyboard_shortcuts.dart';
 import 'providers.dart';
 
 /// Root Dejavu application with dual Paper/Obsidian themes, `forui` theme bridge,
@@ -43,12 +45,29 @@ class DejavuApp extends ConsumerStatefulWidget {
 }
 
 class _DejavuAppState extends ConsumerState<DejavuApp> {
+  final GlobalKey<NavigatorState> _rootNavKey = GlobalKey<NavigatorState>();
   late final GoRouter _router;
   late final AppLifecycleListener _lifecycleListener;
   late final ActiveReadFlusher _readFlusher;
   StreamSubscription<SessionState>? _sessionSub;
   bool _handlingExpiry = false;
   bool _hideMobileChrome = false;
+  bool _paletteOpen = false;
+
+  void _openCommandPalette() {
+    if (widget.onOpenCommandPalette != null) {
+      widget.onOpenCommandPalette!();
+      return;
+    }
+    final navContext = _rootNavKey.currentContext;
+    if (navContext == null || _paletteOpen) return;
+    _paletteOpen = true;
+    unawaited(
+      CommandPaletteDialog.open(navContext).whenComplete(() {
+        _paletteOpen = false;
+      }),
+    );
+  }
 
   @override
   void initState() {
@@ -56,6 +75,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     _readFlusher = ref.read(activeReadFlusherProvider);
 
     _router = GoRouter(
+      navigatorKey: _rootNavKey,
       initialLocation: widget.initialLocation,
       routes: <RouteBase>[
         GoRoute(
@@ -133,11 +153,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     return AdaptiveWorkspaceShell(
       hideMobileChrome: _hideMobileChrome,
       enableWindowControls: widget.enableWindowControls,
-      onOpenCommandPalette: () {
-        if (widget.onOpenCommandPalette != null) {
-          widget.onOpenCommandPalette!();
-        }
-      },
+      onOpenCommandPalette: _openCommandPalette,
       onMobileOpenThread: (selection) {
         unawaited(
           _router.push('/thread/${selection.threadId}', extra: selection),
@@ -296,7 +312,10 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         );
         Widget content = FTheme(
           data: fTheme,
-          child: child ?? const SizedBox.shrink(),
+          child: DejavuKeyboardShortcutsLayer(
+            onOpenCommandPalette: _openCommandPalette,
+            child: child ?? const SizedBox.shrink(),
+          ),
         );
         if (widget.wrapRoot != null) {
           content = widget.wrapRoot!(context, content);

@@ -1,0 +1,386 @@
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/providers.dart';
+import '../ai_studio/intelligence_hub_page.dart';
+import '../feed/feed_page.dart';
+import '../reader/thread_reader_pane.dart';
+
+final class PaletteCommand {
+  const PaletteCommand({
+    required this.id,
+    required this.group,
+    required this.title,
+    required this.keywords,
+    required this.icon,
+    required this.onRun,
+    this.shortcutHint,
+  });
+
+  final String id;
+  final String group;
+  final String title;
+  final String keywords;
+  final IconData icon;
+  final VoidCallback onRun;
+  final String? shortcutHint;
+
+  bool matches(String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    final haystack = '$group $title $keywords'.toLowerCase();
+    // Substring or subsequence fuzzy match.
+    if (haystack.contains(q)) return true;
+    var qi = 0;
+    for (var i = 0; i < haystack.length && qi < q.length; i++) {
+      if (haystack[i] == q[qi]) qi++;
+    }
+    return qi == q.length;
+  }
+}
+
+/// Linear-grade Command Palette (`Ctrl+K`) with instant fuzzy filter and full
+/// keyboard arrow/Enter/Esc navigation.
+class CommandPaletteDialog extends ConsumerStatefulWidget {
+  const CommandPaletteDialog({super.key});
+
+  static Future<void> open(BuildContext context) {
+    return showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.45),
+      builder: (_) => const CommandPaletteDialog(),
+    );
+  }
+
+  @override
+  ConsumerState<CommandPaletteDialog> createState() =>
+      _CommandPaletteDialogState();
+}
+
+class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
+  final TextEditingController _queryController = TextEditingController();
+  final FocusNode _inputFocus = FocusNode();
+  int _selectedIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _queryController.addListener(() {
+      setState(() => _selectedIndex = 0);
+    });
+  }
+
+  @override
+  void dispose() {
+    _queryController.dispose();
+    _inputFocus.dispose();
+    super.dispose();
+  }
+
+  List<PaletteCommand> _buildCommands() {
+    final hasSelection = ref.read(selectedThreadProvider) != null;
+    final feedHandle = ref.read(feedKeyboardHandleProvider);
+    final readerHandle = ref.read(readerKeyboardHandleProvider);
+
+    return <PaletteCommand>[
+      PaletteCommand(
+        id: 'nav_discovery',
+        group: '导航',
+        title: '前往 Discovery 版块',
+        keywords: 'discovery fid2 发现 讨论',
+        icon: FLucideIcons.newspaper,
+        shortcutHint: '1',
+        onRun: () {
+          ref.read(activeNavTabProvider.notifier).set(0);
+          ref.read(activeParentBoardProvider.notifier).set('2');
+          ref.read(activeSubforumIdProvider.notifier).set(null);
+          ref.read(activeSubforumNameProvider.notifier).set(null);
+          feedHandle.refresh?.call();
+        },
+      ),
+      PaletteCommand(
+        id: 'nav_buy_sell',
+        group: '导航',
+        title: '前往 Buy & Sell 买卖区',
+        keywords: 'buy sell fid6 买卖 交易 二手',
+        icon: FLucideIcons.shoppingBag,
+        shortcutHint: '2',
+        onRun: () {
+          ref.read(activeNavTabProvider.notifier).set(0);
+          ref.read(activeParentBoardProvider.notifier).set('6');
+          ref.read(activeSubforumIdProvider.notifier).set(null);
+          ref.read(activeSubforumNameProvider.notifier).set(null);
+          feedHandle.refresh?.call();
+        },
+      ),
+      PaletteCommand(
+        id: 'nav_digest',
+        group: 'AI 情报',
+        title: '打开 AI 每日简报',
+        keywords: 'ai daily digest brief 每日简报 早报',
+        icon: FLucideIcons.sparkles,
+        shortcutHint: '3',
+        onRun: () {
+          ref
+              .read(activeIntelligenceTabProvider.notifier)
+              .set(IntelligenceHubTab.dailyDigest);
+          ref.read(activeNavTabProvider.notifier).set(1);
+        },
+      ),
+      PaletteCommand(
+        id: 'nav_radar',
+        group: 'AI 情报',
+        title: '打开 AI 热帖雷达',
+        keywords: 'ai hot radar 热帖 雷达 榜单',
+        icon: FLucideIcons.flame,
+        onRun: () {
+          ref
+              .read(activeIntelligenceTabProvider.notifier)
+              .set(IntelligenceHubTab.hotRadar);
+          ref.read(activeNavTabProvider.notifier).set(1);
+        },
+      ),
+      PaletteCommand(
+        id: 'nav_settings',
+        group: '导航',
+        title: '打开偏好设置与 Token 账本',
+        keywords: 'settings preferences llm token csv 预算 设置',
+        icon: FLucideIcons.slidersHorizontal,
+        onRun: () => ref.read(activeNavTabProvider.notifier).set(2),
+      ),
+      PaletteCommand(
+        id: 'act_theme',
+        group: '视图',
+        title: '切换主题：Editorial Paper ↔ Obsidian Ink',
+        keywords: 'theme dark light paper obsidian 暗色 亮色 主题',
+        icon: FLucideIcons.contrast,
+        shortcutHint: 'T',
+        onRun: () => ref.read(appSettingsProvider.notifier).toggleThemeQuick(),
+      ),
+      PaletteCommand(
+        id: 'act_unread',
+        group: '视图',
+        title: '开关「只看未读」筛选',
+        keywords: 'unread filter 未读 筛选',
+        icon: FLucideIcons.filter,
+        shortcutHint: 'U',
+        onRun: () => ref.read(unreadOnlyProvider.notifier).toggle(),
+      ),
+      PaletteCommand(
+        id: 'act_refresh',
+        group: '视图',
+        title: '强制刷新当前视图',
+        keywords: 'refresh reload 刷新',
+        icon: FLucideIcons.refreshCw,
+        shortcutHint: 'R',
+        onRun: () {
+          feedHandle.refresh?.call();
+          readerHandle.refresh?.call();
+        },
+      ),
+      if (hasSelection) ...<PaletteCommand>[
+        PaletteCommand(
+          id: 'act_ai_pane',
+          group: '阅读',
+          title: '展开 / 折叠 AI 摘要侧边栏',
+          keywords: 'ai summary studio 摘要 侧栏',
+          icon: FLucideIcons.sparkles,
+          shortcutHint: 'S',
+          onRun: () => ref.read(aiSidePaneOpenProvider.notifier).toggle(),
+        ),
+        PaletteCommand(
+          id: 'act_first_floor',
+          group: '阅读',
+          title: '跳至首楼（第 1 页）',
+          keywords: 'top first floor 首楼 第一页',
+          icon: FLucideIcons.arrowUpToLine,
+          shortcutHint: 'G G',
+          onRun: () => readerHandle.jumpFirstFloor?.call(),
+        ),
+        PaletteCommand(
+          id: 'act_last_page',
+          group: '阅读',
+          title: '跳至最新末页',
+          keywords: 'bottom last page 末页 最新回复',
+          icon: FLucideIcons.arrowDownToLine,
+          shortcutHint: 'Shift+G',
+          onRun: () => readerHandle.jumpLastPage?.call(),
+        ),
+      ],
+    ];
+  }
+
+  void _execute(PaletteCommand cmd) {
+    Navigator.of(context).pop();
+    cmd.onRun();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final filtered = _buildCommands()
+        .where((c) => c.matches(_queryController.text))
+        .toList();
+    final safeIdx = filtered.isEmpty
+        ? 0
+        : _selectedIndex.clamp(0, filtered.length - 1);
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 64),
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 540, maxHeight: 460),
+        child: CallbackShortcuts(
+          bindings: <ShortcutActivator, VoidCallback>{
+            const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+              if (filtered.isEmpty) return;
+              setState(() => _selectedIndex = (safeIdx + 1) % filtered.length);
+            },
+            const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+              if (filtered.isEmpty) return;
+              setState(
+                () => _selectedIndex =
+                    (safeIdx - 1 + filtered.length) % filtered.length,
+              );
+            },
+            const SingleActivator(LogicalKeyboardKey.enter): () {
+              if (filtered.isNotEmpty) _execute(filtered[safeIdx]);
+            },
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                Navigator.of(context).pop(),
+          },
+          child: DejavuSurface(
+            elevated: true,
+            borderRadius: DejavuThemeTokens.rMd,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        FLucideIcons.search,
+                        size: 16,
+                        color: tokens.inkTertiary,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          key: const Key('command_palette_input'),
+                          controller: _queryController,
+                          focusNode: _inputFocus,
+                          autofocus: true,
+                          style: type.uiLabel.copyWith(fontSize: 14.5),
+                          decoration: InputDecoration(
+                            hintText: '输入指令、版块或主题名…',
+                            hintStyle: TextStyle(color: tokens.inkTertiary),
+                            border: InputBorder.none,
+                            isDense: true,
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                          onSubmitted: (_) {
+                            if (filtered.isNotEmpty) {
+                              _execute(filtered[safeIdx]);
+                            }
+                          },
+                        ),
+                      ),
+                      const KeyCapBadge('Esc'),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: tokens.borderHairline),
+                Flexible(
+                  child: filtered.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            '未找到匹配指令',
+                            style: type.uiLabel.copyWith(
+                              color: tokens.inkTertiary,
+                            ),
+                          ),
+                        )
+                      : ListView.builder(
+                          shrinkWrap: true,
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          itemCount: filtered.length,
+                          itemBuilder: (context, index) {
+                            final cmd = filtered[index];
+                            final active = index == safeIdx;
+                            return InkWell(
+                              onTap: () => _execute(cmd),
+                              onHover: (hovered) {
+                                if (hovered && _selectedIndex != index) {
+                                  setState(() => _selectedIndex = index);
+                                }
+                              },
+                              child: Container(
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 1,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: active
+                                      ? tokens.bgActive
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(
+                                    DejavuThemeTokens.rSm,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: <Widget>[
+                                    Icon(
+                                      cmd.icon,
+                                      size: 15,
+                                      color: active
+                                          ? tokens.accentEditorial
+                                          : tokens.inkSecondary,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        cmd.title,
+                                        style: type.uiLabel.copyWith(
+                                          fontWeight: active
+                                              ? FontWeight.w600
+                                              : FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      cmd.group,
+                                      style: type.metaMono.copyWith(
+                                        fontSize: 10.5,
+                                        color: tokens.inkTertiary,
+                                      ),
+                                    ),
+                                    if (cmd.shortcutHint != null) ...<Widget>[
+                                      const SizedBox(width: 8),
+                                      KeyCapBadge(cmd.shortcutHint!),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

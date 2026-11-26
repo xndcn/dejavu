@@ -1,0 +1,184 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../features/feed/feed_page.dart';
+import '../features/reader/thread_reader_pane.dart';
+import 'providers.dart';
+
+/// Returns true if an [EditableText] currently owns primary keyboard focus.
+/// Single-key shortcuts MUST stay silent when this returns true.
+bool isEditableTextFocused() {
+  final primary = FocusManager.instance.primaryFocus;
+  final ctx = primary?.context;
+  if (ctx == null) return false;
+  if (ctx.widget is EditableText) return true;
+  return ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+}
+
+/// Global focus-safe desktop keyboard shortcut coordinator (`Ctrl+K`, `1/2/3`,
+/// `j/k`, `Enter/o`, `Space/Shift+Space`, `[/]`, `g g`/`Shift+G`, `s`, `r`, `u`, `t`, `Esc`).
+class DejavuKeyboardShortcutsLayer extends ConsumerStatefulWidget {
+  const DejavuKeyboardShortcutsLayer({
+    required this.child,
+    required this.onOpenCommandPalette,
+    super.key,
+  });
+
+  final Widget child;
+  final VoidCallback onOpenCommandPalette;
+
+  @override
+  ConsumerState<DejavuKeyboardShortcutsLayer> createState() =>
+      _DejavuKeyboardShortcutsLayerState();
+}
+
+class _DejavuKeyboardShortcutsLayerState
+    extends ConsumerState<DejavuKeyboardShortcutsLayer> {
+  DateTime? _lastGKeyAt;
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_handleKeyEvent);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
+    super.dispose();
+  }
+
+  bool _handleKeyEvent(KeyEvent event) {
+    if (!mounted || event is! KeyDownEvent) return false;
+
+    final key = event.logicalKey;
+    final ctrlOrMeta =
+        HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+
+    // Ctrl+K / Meta+K always opens Command Palette (even from inputs).
+    if (ctrlOrMeta && key == LogicalKeyboardKey.keyK) {
+      widget.onOpenCommandPalette();
+      return true;
+    }
+
+    // Esc peels back AI side pane or unfocuses input.
+    if (key == LogicalKeyboardKey.escape) {
+      if (isEditableTextFocused()) {
+        FocusManager.instance.primaryFocus?.unfocus();
+        return false;
+      }
+      if (ref.read(aiSidePaneOpenProvider)) {
+        ref.read(aiSidePaneOpenProvider.notifier).set(false);
+        return true;
+      }
+      return false;
+    }
+
+    // Focus-safety iron rule: NEVER intercept single-key shortcuts while typing!
+    if (isEditableTextFocused() ||
+        ctrlOrMeta ||
+        HardwareKeyboard.instance.isAltPressed) {
+      return false;
+    }
+
+    final feed = ref.read(feedKeyboardHandleProvider);
+    final reader = ref.read(readerKeyboardHandleProvider);
+    final activeTab = ref.read(activeNavTabProvider);
+
+    if (key == LogicalKeyboardKey.digit1) {
+      ref.read(activeNavTabProvider.notifier).set(0);
+      ref.read(activeParentBoardProvider.notifier).set('2');
+      ref.read(activeSubforumIdProvider.notifier).set(null);
+      ref.read(activeSubforumNameProvider.notifier).set(null);
+      feed.refresh?.call();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.digit2) {
+      ref.read(activeNavTabProvider.notifier).set(0);
+      ref.read(activeParentBoardProvider.notifier).set('6');
+      ref.read(activeSubforumIdProvider.notifier).set(null);
+      ref.read(activeSubforumNameProvider.notifier).set(null);
+      feed.refresh?.call();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.digit3) {
+      ref.read(activeNavTabProvider.notifier).set(1);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyT) {
+      ref.read(appSettingsProvider.notifier).toggleThemeQuick();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyU && activeTab == 0) {
+      ref.read(unreadOnlyProvider.notifier).toggle();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyS &&
+        activeTab == 0 &&
+        ref.read(selectedThreadProvider) != null) {
+      ref.read(aiSidePaneOpenProvider.notifier).toggle();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyR && activeTab == 0) {
+      feed.refresh?.call();
+      reader.refresh?.call();
+      return true;
+    }
+    if ((key == LogicalKeyboardKey.keyJ ||
+            key == LogicalKeyboardKey.arrowDown) &&
+        activeTab == 0) {
+      feed.moveNext?.call();
+      return true;
+    }
+    if ((key == LogicalKeyboardKey.keyK || key == LogicalKeyboardKey.arrowUp) &&
+        activeTab == 0) {
+      feed.movePrevious?.call();
+      return true;
+    }
+    if ((key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.keyO) &&
+        activeTab == 0) {
+      feed.openHighlighted?.call();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.space && activeTab == 0) {
+      if (shift) {
+        reader.scrollPageUp?.call();
+      } else {
+        reader.scrollPageDown?.call();
+      }
+      return true;
+    }
+    if (key == LogicalKeyboardKey.bracketRight && activeTab == 0) {
+      reader.nextFloor?.call();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.bracketLeft && activeTab == 0) {
+      reader.previousFloor?.call();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyG && activeTab == 0) {
+      if (shift) {
+        _lastGKeyAt = null;
+        reader.jumpLastPage?.call();
+        return true;
+      }
+      final now = DateTime.now();
+      if (_lastGKeyAt != null &&
+          now.difference(_lastGKeyAt!) <= const Duration(milliseconds: 500)) {
+        _lastGKeyAt = null;
+        reader.jumpFirstFloor?.call();
+        return true;
+      }
+      _lastGKeyAt = now;
+      return true;
+    }
+
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
