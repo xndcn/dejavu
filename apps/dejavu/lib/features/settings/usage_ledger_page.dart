@@ -295,6 +295,7 @@ class _FeatureUsageRow extends StatelessWidget {
     final type = DejavuTypography.of(context);
     final label = switch (feature) {
       AiFeature.threadSummary => '单帖脉络总结',
+      AiFeature.threadQa => '追问本帖问答',
       AiFeature.hotRadar => '热帖雷达聚类',
       AiFeature.dailyDigest => '每日社区简报',
     };

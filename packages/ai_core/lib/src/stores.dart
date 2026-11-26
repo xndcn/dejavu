@@ -1,8 +1,8 @@
 import 'llm_provider.dart';
 
-enum SummaryMode { standard, trade }
+enum SummaryMode { standard, debate, takeaways, trade }
 
-enum AiFeature { threadSummary, hotRadar, dailyDigest }
+enum AiFeature { threadSummary, threadQa, hotRadar, dailyDigest }
 
 final class AiBudgetConfig {
   const AiBudgetConfig({

@@ -569,22 +569,67 @@ class ThreadSummaryService {
     ];
   }
 
-  String _systemPrompt(SummaryMode mode) {
-    if (mode == SummaryMode.trade) {
-      return '你是 4D4Y 买卖区交易编辑助手。请用简体中文总结下面的交易贴，严格按以下 Markdown 小节输出，不要输出多余寒暄：\n\n'
-          '## 交易概况\n'
-          '2-3 句，明确物品型号、标价/议价空间、成色配件、交易方式（闲鱼/面交/包邮）及当前状态（在售/已出）。\n\n'
-          '## 关键补充\n'
-          '- 列出楼主或回复中的关键补充细节，每条末尾用 [n] 标注来源楼层，最多 5 条。\n\n'
-          '## 风险与争议提示\n'
-          '- 价格争议、瑕疵说明或交易注意事项；没有就写「无」。';
+  /// Extracts a clean 1–2 sentence lead preview from structured Markdown for
+  /// progressive-disclosure inline brief cards in the reading canvas.
+  static String extractLeadBrief(String summaryMd, {int maxChars = 150}) {
+    final lines = summaryMd.split('\n');
+    final buf = StringBuffer();
+    for (final raw in lines) {
+      final line = raw.trim();
+      if (line.isEmpty || line.startsWith('#')) continue;
+      final cleaned = line
+          .replaceFirst(RegExp(r'^[-*]\s+'), '')
+          .replaceAll('**', '')
+          .replaceAll('`', '')
+          .trim();
+      if (cleaned.isEmpty) continue;
+      if (buf.isNotEmpty) buf.write(' ');
+      buf.write(cleaned);
+      if (buf.length >= maxChars) break;
     }
-    return '你是 4D4Y 论坛编辑部助手。请用简体中文总结下面的帖子，严格按以下 Markdown 小节输出，不要输出多余寒暄：\n\n'
-        '## 概要\n'
-        '2-3 句，提炼主题背景与核心结论。\n\n'
-        '## 要点\n'
-        '- 每条一句高信息密度要点，末尾用 [n] 标注来源楼层，最多 5 条。\n\n'
-        '## 分歧\n'
-        '- 列出主要争议观点并标注 [n]；没有明显分歧就写「无」。';
+    final text = buf.toString().trim();
+    if (text.length <= maxChars) return text;
+    return '${text.substring(0, maxChars - 1).trimRight()}…';
+  }
+
+  String _systemPrompt(SummaryMode mode) {
+    return switch (mode) {
+      SummaryMode.trade =>
+        '你是 4D4Y 买卖区交易编辑助手。请用简体中文总结下面的交易贴，严格按以下 Markdown 小节输出，不要输出多余寒暄：\n\n'
+            '## 交易概况\n'
+            '2-3 句，明确物品型号、标价/议价空间、成色配件、交易方式（闲鱼/面交/包邮）及当前状态（在售/已出）。\n\n'
+            '## 价格与成色评估\n'
+            '- 客观梳理成色细节、配件完整度与坛友对价格的反馈，每条末尾用 [n] 标注来源楼层。\n\n'
+            '## 关键补充\n'
+            '- 列出楼主或回复中的关键补充细节，每条末尾用 [n] 标注来源楼层，最多 5 条。\n\n'
+            '## 风险与避坑提示\n'
+            '- 价格争议、瑕疵说明或交易注意事项；没有就写「无」。',
+      SummaryMode.debate =>
+        '你是 4D4Y 深度编辑助手，擅长还原真实争议而绝不强行和稀泥。请用简体中文按以下 Markdown 小节剖析本帖多方观点，不要输出多余寒暄：\n\n'
+            '## 核心争议焦点\n'
+            '1-2 句概括引发讨论的核心矛盾或分歧点。\n\n'
+            '## 正方 / 主流观点\n'
+            '- 提炼支持方或主流阵营的核心论据，每条末尾用 [n] 标注来源楼层，最多 4 条。\n\n'
+            '## 反方 / 少数派质疑\n'
+            '- 显式保留有价值的反对声音、反例与尖锐质疑，每条末尾用 [n] 标注来源楼层，最多 4 条；如无反对意见则写「无明显反对声音」。\n\n'
+            '## 未决问题\n'
+            '- 列出讨论中尚未达成共识或仍缺证据的关键问题。',
+      SummaryMode.takeaways =>
+        '你是 4D4Y 干货提炼编辑助手。请彻底过滤寒暄与水楼，仅提取可复用、可执行的硬核信息，严格按以下 Markdown 小节输出：\n\n'
+            '## 一句话结论\n'
+            '1-2 句给出最具参考价值的结论。\n\n'
+            '## 实用推荐与具体方案\n'
+            '- 提取具体型号、工具、参数、价格或操作步骤，每条末尾用 [n] 标注来源楼层，最多 6 条。\n\n'
+            '## 避坑与注意事项\n'
+            '- 提炼亲测踩坑经验或前提条件，末尾标注 [n]；没有则写「无」。',
+      SummaryMode.standard =>
+        '你是 4D4Y 论坛编辑部助手。请用简体中文总结下面的帖子，严格按以下 Markdown 小节输出，不要输出多余寒暄：\n\n'
+            '## 概要\n'
+            '2-3 句，提炼主题背景与核心结论。\n\n'
+            '## 要点\n'
+            '- 每条一句高信息密度要点，末尾用 [n] 标注来源楼层，最多 5 条。\n\n'
+            '## 分歧\n'
+            '- 列出主要争议观点并标注 [n]；没有明显分歧就写「无」。',
+    };
   }
 }
