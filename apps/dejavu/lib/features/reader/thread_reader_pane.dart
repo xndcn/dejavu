@@ -710,7 +710,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                       ),
                     ),
                   ),
-                  if (settings.aiEnabled && widget.onOpenAiSummary != null)
+                  if (widget.isWide &&
+                      settings.aiEnabled &&
+                      widget.onOpenAiSummary != null)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 2),
                       child: EditorialButton(

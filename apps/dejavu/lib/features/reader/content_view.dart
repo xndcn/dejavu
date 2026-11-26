@@ -822,9 +822,13 @@ class _SmartVideoEmbedCard extends StatelessWidget {
                             ),
                             if (block.mediaId != null) ...<Widget>[
                               const SizedBox(width: 6),
-                              Text(
-                                block.mediaId!,
-                                style: type.metaMono.copyWith(fontSize: 10.5),
+                              Flexible(
+                                child: Text(
+                                  block.mediaId!,
+                                  style: type.metaMono.copyWith(fontSize: 10.5),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                             ],
                           ],

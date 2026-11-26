@@ -67,50 +67,53 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
             aiPaneOpen &&
             settings.aiEnabled;
 
-        return Column(
-          children: <Widget>[
-            DejavuDesktopTitleBar(
-              onOpenCommandPalette: onOpenCommandPalette,
-              onToggleTheme: () =>
-                  ref.read(appSettingsProvider.notifier).toggleThemeQuick(),
-              onToggleAiPane: () =>
-                  ref.read(aiSidePaneOpenProvider.notifier).toggle(),
-              aiPaneOpen: aiPaneOpen,
-              showAiToggle:
-                  activeTab == 0 && selection != null && settings.aiEnabled,
-              enableWindowControls: enableWindowControls,
-            ),
-            Expanded(
-              child: Row(
-                children: <Widget>[
-                  _DesktopIconRail(
-                    activeIndex: activeTab,
-                    onSelect: (index) =>
-                        ref.read(activeNavTabProvider.notifier).set(index),
-                  ),
-                  VerticalDivider(width: 1, color: tokens.borderHairline),
-                  Expanded(
-                    child: switch (activeTab) {
-                      0 => _buildMasterDetailWorkspace(
-                        context,
-                        ref,
-                        tokens: tokens,
-                        selection: selection,
-                        masterWidth: isExpanded
-                            ? settings.masterPaneWidth
-                            : 340,
-                        aiWidth: settings.aiPaneWidth,
-                        showAiDock: showAiDock && isExpanded,
-                        showAiOverlay: showAiDock && !isExpanded,
-                      ),
-                      1 => intelligenceHubBuilder(context),
-                      _ => settingsBuilder(context),
-                    },
-                  ),
-                ],
+        return Scaffold(
+          backgroundColor: tokens.bgCanvas,
+          body: Column(
+            children: <Widget>[
+              DejavuDesktopTitleBar(
+                onOpenCommandPalette: onOpenCommandPalette,
+                onToggleTheme: () =>
+                    ref.read(appSettingsProvider.notifier).toggleThemeQuick(),
+                onToggleAiPane: () =>
+                    ref.read(aiSidePaneOpenProvider.notifier).toggle(),
+                aiPaneOpen: aiPaneOpen,
+                showAiToggle:
+                    activeTab == 0 && selection != null && settings.aiEnabled,
+                enableWindowControls: enableWindowControls,
               ),
-            ),
-          ],
+              Expanded(
+                child: Row(
+                  children: <Widget>[
+                    _DesktopIconRail(
+                      activeIndex: activeTab,
+                      onSelect: (index) =>
+                          ref.read(activeNavTabProvider.notifier).set(index),
+                    ),
+                    VerticalDivider(width: 1, color: tokens.borderHairline),
+                    Expanded(
+                      child: switch (activeTab) {
+                        0 => _buildMasterDetailWorkspace(
+                          context,
+                          ref,
+                          tokens: tokens,
+                          selection: selection,
+                          masterWidth: isExpanded
+                              ? settings.masterPaneWidth
+                              : 340,
+                          aiWidth: settings.aiPaneWidth,
+                          showAiDock: showAiDock && isExpanded,
+                          showAiOverlay: showAiDock && !isExpanded,
+                        ),
+                        1 => intelligenceHubBuilder(context),
+                        _ => settingsBuilder(context),
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         );
       },
     );

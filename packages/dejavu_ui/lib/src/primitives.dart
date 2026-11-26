@@ -348,12 +348,16 @@ class EditorialButton extends StatelessWidget {
                   Icon(icon, size: compact ? 13 : 15, color: fg),
                   const SizedBox(width: 6),
                 ],
-                Text(
-                  label,
-                  style: type.uiLabel.copyWith(
-                    color: fg,
-                    fontSize: compact ? 12 : 13,
-                    fontWeight: FontWeight.w600,
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: type.uiLabel.copyWith(
+                      color: fg,
+                      fontSize: compact ? 12 : 13,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],

@@ -436,19 +436,27 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 820),
-                  child: Row(
+                  child: Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: <Widget>[
-                      Icon(
-                        FLucideIcons.sparkles,
-                        size: 16,
-                        color: tokens.accentAi,
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            FLucideIcons.sparkles,
+                            size: 16,
+                            color: tokens.accentAi,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'AI 情报中心',
+                            style: type.sectionHeading.copyWith(fontSize: 16),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'AI 情报中心',
-                        style: type.sectionHeading.copyWith(fontSize: 16),
-                      ),
-                      const Spacer(),
                       _HubTabSwitch(
                         active: tab,
                         onChange: (next) {
@@ -487,26 +495,26 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
           padding: const EdgeInsets.fromLTRB(20, 22, 20, 88),
           children: <Widget>[
             // Broadsheet Masthead
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+            Wrap(
+              spacing: 12,
+              runSpacing: 10,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.end,
               children: <Widget>[
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        'THE DAILY BRIEFING · 4D4Y',
-                        style: type.microCaps.copyWith(color: tokens.accentAi),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        '每日社区简报 · $_selectedDateKey',
-                        style: type.masthead.copyWith(fontSize: 24),
-                      ),
-                    ],
-                  ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      'THE DAILY BRIEFING · 4D4Y',
+                      style: type.microCaps.copyWith(color: tokens.accentAi),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '每日社区简报 · $_selectedDateKey',
+                      style: type.masthead.copyWith(fontSize: 24),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 12),
                 if (_digestGenerating)
                   EditorialButton(
                     label: '停止',

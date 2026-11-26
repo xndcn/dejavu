@@ -117,29 +117,46 @@ class _UsageLedgerCardState extends ConsumerState<UsageLedgerCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              Icon(FLucideIcons.barChart3, size: 16, color: tokens.accentAi),
-              const SizedBox(width: 8),
-              Text('TOKEN 用量账本', style: type.microCaps),
-              const Spacer(),
-              IconButton(
-                tooltip: '刷新账本',
-                onPressed: _refresh,
-                visualDensity: VisualDensity.compact,
-                icon: Icon(
-                  FLucideIcons.refreshCw,
-                  size: 14,
-                  color: tokens.inkSecondary,
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    FLucideIcons.barChart3,
+                    size: 16,
+                    color: tokens.accentAi,
+                  ),
+                  const SizedBox(width: 8),
+                  Text('TOKEN 用量账本', style: type.microCaps),
+                ],
               ),
-              EditorialButton(
-                key: const Key('export_usage_csv'),
-                label: _exporting ? '导出中…' : '导出 CSV',
-                icon: FLucideIcons.download,
-                compact: true,
-                variant: EditorialButtonVariant.subtle,
-                onPressed: _exporting ? null : _exportCsv,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  IconButton(
+                    tooltip: '刷新账本',
+                    onPressed: _refresh,
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      FLucideIcons.refreshCw,
+                      size: 14,
+                      color: tokens.inkSecondary,
+                    ),
+                  ),
+                  EditorialButton(
+                    key: const Key('export_usage_csv'),
+                    label: _exporting ? '导出中…' : '导出 CSV',
+                    icon: FLucideIcons.download,
+                    compact: true,
+                    variant: EditorialButtonVariant.subtle,
+                    onPressed: _exporting ? null : _exportCsv,
+                  ),
+                ],
               ),
             ],
           ),
