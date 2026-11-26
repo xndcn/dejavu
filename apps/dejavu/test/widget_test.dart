@@ -1,9 +1,17 @@
-import 'package:dejavu/main.dart';
+import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
-  testWidgets('renders Dejavu bootstrap placeholder', (tester) async {
-    await tester.pumpWidget(const DejavuPlaceholderApp());
+  testWidgets('Dejavu Material theme and wordmark render cleanly', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+        home: const Scaffold(body: Center(child: Text('DÉJÀ VU'))),
+      ),
+    );
     expect(find.text('DÉJÀ VU'), findsOneWidget);
   });
 }

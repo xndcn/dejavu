@@ -1,0 +1,284 @@
+import 'dart:async';
+
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forui/forui.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../features/auth/login_page.dart';
+import '../features/feed/feed_page.dart';
+import '../features/reader/thread_reader_pane.dart';
+import 'adaptive_shell.dart';
+import 'providers.dart';
+
+/// Root Dejavu application with dual Paper/Obsidian themes, `forui` theme bridge,
+/// `GoRouter` navigation, single-shot session-expiry redirect, and `AppLifecycleListener`.
+class DejavuApp extends ConsumerStatefulWidget {
+  const DejavuApp({
+    super.key,
+    this.initialLocation = '/login',
+    this.enableWindowControls = true,
+    this.aiSidePaneBuilder,
+    this.intelligenceHubBuilder,
+    this.settingsBuilder,
+    this.onOpenCommandPalette,
+    this.wrapRoot,
+  });
+
+  final String initialLocation;
+  final bool enableWindowControls;
+  final Widget Function(BuildContext context, ThreadSelection selection)?
+  aiSidePaneBuilder;
+  final WidgetBuilder? intelligenceHubBuilder;
+  final WidgetBuilder? settingsBuilder;
+  final VoidCallback? onOpenCommandPalette;
+  final Widget Function(BuildContext context, Widget child)? wrapRoot;
+
+  @override
+  ConsumerState<DejavuApp> createState() => _DejavuAppState();
+}
+
+class _DejavuAppState extends ConsumerState<DejavuApp> {
+  late final GoRouter _router;
+  late final AppLifecycleListener _lifecycleListener;
+  late final ActiveReadFlusher _readFlusher;
+  StreamSubscription<SessionState>? _sessionSub;
+  bool _handlingExpiry = false;
+  bool _hideMobileChrome = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _readFlusher = ref.read(activeReadFlusherProvider);
+
+    _router = GoRouter(
+      initialLocation: widget.initialLocation,
+      routes: <RouteBase>[
+        GoRoute(
+          path: '/login',
+          builder: (context, state) {
+            final expired = state.uri.queryParameters['expired'] == '1';
+            return LoginPage(
+              sessionExpired: expired,
+              onAuthenticated: () {
+                _handlingExpiry = false;
+                _router.go('/');
+              },
+            );
+          },
+        ),
+        GoRoute(
+          path: '/',
+          builder: (context, state) => _buildWorkspace(context),
+        ),
+        GoRoute(
+          path: '/thread/:id',
+          builder: (context, state) {
+            final id = state.pathParameters['id'] ?? '';
+            final extra = state.extra;
+            final selection = extra is ThreadSelection
+                ? extra
+                : ThreadSelection(threadId: id, locator: const PageNumber(1));
+            return Scaffold(
+              body: ThreadReaderPane(
+                selection: selection,
+                isWide: false,
+                onBack: () {
+                  if (_router.canPop()) {
+                    _router.pop();
+                  } else {
+                    _router.go('/');
+                  }
+                },
+                onOpenAiSummary: () => _openMobileAiSheet(context, selection),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+
+    _lifecycleListener = AppLifecycleListener(
+      onInactive: () => unawaited(_readFlusher.flushNow()),
+      onPause: () => unawaited(_readFlusher.flushNow()),
+      onHide: () => unawaited(_readFlusher.flushNow()),
+      onDetach: () => unawaited(_readFlusher.flushNow()),
+    );
+
+    final adapter = ref.read(forumAdapterProvider);
+    _sessionSub = adapter.sessionChanges.listen((state) {
+      if (state == SessionState.expired && !_handlingExpiry) {
+        _handlingExpiry = true;
+        unawaited(_readFlusher.flushNow());
+        _router.go('/login?expired=1');
+      } else if (state == SessionState.authenticated) {
+        _handlingExpiry = false;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_sessionSub?.cancel());
+    _lifecycleListener.dispose();
+    _router.dispose();
+    super.dispose();
+  }
+
+  Widget _buildWorkspace(BuildContext context) {
+    return AdaptiveWorkspaceShell(
+      hideMobileChrome: _hideMobileChrome,
+      enableWindowControls: widget.enableWindowControls,
+      onOpenCommandPalette: () {
+        if (widget.onOpenCommandPalette != null) {
+          widget.onOpenCommandPalette!();
+        }
+      },
+      onMobileOpenThread: (selection) {
+        unawaited(
+          _router.push('/thread/${selection.threadId}', extra: selection),
+        );
+      },
+      feedBuilder: (ctx, isWide) => EditorialFeedPane(
+        isWide: isWide,
+        onScrollChromeVisibilityChanged: isWide
+            ? null
+            : (hide) {
+                if (_hideMobileChrome != hide && mounted) {
+                  setState(() => _hideMobileChrome = hide);
+                }
+              },
+        onOpenThread: (selection) {
+          if (isWide) {
+            ref.read(selectedThreadProvider.notifier).select(selection);
+          } else {
+            unawaited(
+              _router.push('/thread/${selection.threadId}', extra: selection),
+            );
+          }
+        },
+      ),
+      readerBuilder: (ctx, selection) => ThreadReaderPane(
+        key: ValueKey<String>('reader_${selection.threadId}'),
+        selection: selection,
+        isWide: true,
+        onOpenAiSummary: () =>
+            ref.read(aiSidePaneOpenProvider.notifier).toggle(),
+      ),
+      aiSidePaneBuilder: (ctx, selection) {
+        if (widget.aiSidePaneBuilder != null) {
+          return widget.aiSidePaneBuilder!(ctx, selection);
+        }
+        return _DefaultAiPlaceholderPane(selection: selection);
+      },
+      intelligenceHubBuilder: (ctx) {
+        if (widget.intelligenceHubBuilder != null) {
+          return widget.intelligenceHubBuilder!(ctx);
+        }
+        return const EditorialEmptyState(
+          icon: FLucideIcons.sparkles,
+          title: 'AI 情报中心',
+          subtitle: '每日简报与热帖雷达即将就绪',
+        );
+      },
+      settingsBuilder: (ctx) {
+        if (widget.settingsBuilder != null) {
+          return widget.settingsBuilder!(ctx);
+        }
+        return const EditorialEmptyState(
+          icon: FLucideIcons.slidersHorizontal,
+          title: '偏好与设置',
+          subtitle: '模型配置、主题排印与 Token 账本',
+        );
+      },
+    );
+  }
+
+  void _openMobileAiSheet(BuildContext context, ThreadSelection selection) {
+    final tokens = DejavuThemeTokens.of(context);
+    unawaited(
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: tokens.bgSurface,
+        builder: (ctx) => DraggableScrollableSheet(
+          initialChildSize: 0.65,
+          minChildSize: 0.40,
+          maxChildSize: 0.90,
+          expand: false,
+          builder: (context, controller) {
+            if (widget.aiSidePaneBuilder != null) {
+              return widget.aiSidePaneBuilder!(context, selection);
+            }
+            return _DefaultAiPlaceholderPane(selection: selection);
+          },
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = ref.watch(appSettingsProvider);
+    final themeMode = switch (settings.themePreference) {
+      DejavuThemePreference.system => ThemeMode.system,
+      DejavuThemePreference.paper => ThemeMode.light,
+      DejavuThemePreference.obsidian => ThemeMode.dark,
+    };
+
+    final lightMaterial = DejavuThemeFactory.materialTheme(
+      DejavuThemeTokens.paper,
+      bodyFontSize: settings.bodyFontSize,
+      useSerifHeadings: settings.useSerifHeadings,
+    );
+    final darkMaterial = DejavuThemeFactory.materialTheme(
+      DejavuThemeTokens.obsidian,
+      bodyFontSize: settings.bodyFontSize,
+      useSerifHeadings: settings.useSerifHeadings,
+    );
+
+    return MaterialApp.router(
+      debugShowCheckedModeBanner: false,
+      title: 'DÉJÀ VU',
+      theme: lightMaterial,
+      darkTheme: darkMaterial,
+      themeMode: themeMode,
+      routerConfig: _router,
+      builder: (context, child) {
+        final tokens = DejavuThemeTokens.of(context);
+        final fTheme = DejavuThemeFactory.foruiTheme(
+          tokens,
+          isTouch: !DejavuMotion.isDesktopPlatform(),
+        );
+        Widget content = FTheme(
+          data: fTheme,
+          child: child ?? const SizedBox.shrink(),
+        );
+        if (widget.wrapRoot != null) {
+          content = widget.wrapRoot!(context, content);
+        }
+        return content;
+      },
+    );
+  }
+}
+
+class _DefaultAiPlaceholderPane extends StatelessWidget {
+  const _DefaultAiPlaceholderPane({required this.selection});
+
+  final ThreadSelection selection;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: DejavuThemeTokens.of(context).bgSurface,
+      child: EditorialEmptyState(
+        icon: FLucideIcons.sparkles,
+        title: 'AI 摘要工作室',
+        subtitle: selection.initialTitle ?? '正在准备总结当前帖子',
+      ),
+    );
+  }
+}

@@ -1,13 +1,14 @@
 # 应用外壳、窗口管理与自适应布局（`app-shell`）
 
-> 状态：M3.2 & M3.3 已实现（快捷键与命令面板 M4.3 接续补齐）  
-> 核对日期：2026-11-26  
+> 状态：M3.2–M3.5 已实现（快捷键与命令面板 M4.3 接续补齐）  
+> 核对日期：2026-11-27  
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §4–6、[`docs/interaction-spec.md`](../interaction-spec.md) §2–3
 
 ## 实现锚点
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
+| 根应用入口、GoRouter 路由、会话失效单次跳转、Forui 主题桥接与 AppLifecycleListener | [`app.dart`](../../apps/dejavu/lib/core/app.dart)、[`main.dart`](../../apps/dejavu/lib/main.dart) | `apps/dejavu/test/reader_test.dart` |
 | 设置状态、安全存储与 Linux `0600` 降级 | [`settings_state.dart`](../../apps/dejavu/lib/core/settings_state.dart) | `apps/dejavu/test/shell_test.dart` |
 | Riverpod 组合根与阅读进度 Flush 注册表 | [`providers.dart`](../../apps/dejavu/lib/core/providers.dart) | `shell_test.dart` |
 | Isolate RawHtml 重解析器 | [`discuz_reparser.dart`](../../apps/dejavu/lib/core/discuz_reparser.dart) | `shell_test.dart` |

@@ -1,18 +1,54 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-void main() {
-  runApp(const DejavuPlaceholderApp());
+import 'core/app.dart';
+import 'core/providers.dart';
+import 'core/settings_state.dart';
+import 'core/window_chrome.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await initDesktopWindow();
+  final deps = await AppDependencies.createProduction();
+  final settingsController = AppSettingsController(
+    prefs: deps.prefs,
+    initialSecretStore: deps.secretStore,
+    supportDirPath: deps.supportDirPath,
+  );
+
+  runApp(
+    ProviderScope(
+      overrides: [
+        appDependenciesProvider.overrideWithValue(deps),
+        appSettingsProvider.overrideWith(() => settingsController),
+      ],
+      child: _BootstrapSecretLoader(
+        onMounted: () => unawaited(settingsController.loadSecret()),
+        child: const DejavuApp(),
+      ),
+    ),
+  );
 }
 
-class DejavuPlaceholderApp extends StatelessWidget {
-  const DejavuPlaceholderApp({super.key});
+class _BootstrapSecretLoader extends StatefulWidget {
+  const _BootstrapSecretLoader({required this.onMounted, required this.child});
+
+  final VoidCallback onMounted;
+  final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    return const MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'Dejavu',
-      home: Scaffold(body: Center(child: Text('DÉJÀ VU'))),
-    );
+  State<_BootstrapSecretLoader> createState() => _BootstrapSecretLoaderState();
+}
+
+class _BootstrapSecretLoaderState extends State<_BootstrapSecretLoader> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => widget.onMounted());
   }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

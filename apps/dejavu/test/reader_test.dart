@@ -1,0 +1,406 @@
+import 'dart:io';
+
+import 'package:dejavu/core/app.dart';
+import 'package:dejavu/core/avatar_cache.dart';
+import 'package:dejavu/core/discuz_reparser.dart';
+import 'package:dejavu/core/providers.dart';
+import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/features/gallery/image_gallery_page.dart';
+import 'package:dejavu/features/reader/thread_reader_pane.dart';
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _ReaderStubAdapter implements ForumAdapter {
+  _ReaderStubAdapter(this.pages);
+
+  final Map<int, ThreadPage> pages;
+  final List<PageLocator> requestedLocators = <PageLocator>[];
+
+  @override
+  String get siteId => '4d4y';
+  @override
+  String get displayName => '4D4Y';
+  @override
+  Set<ForumCapability> get capabilities => const <ForumCapability>{};
+  @override
+  Stream<SessionState> get sessionChanges => const Stream<SessionState>.empty();
+  @override
+  Future<Session> login(LoginRequest request) => throw UnimplementedError();
+  @override
+  Future<Session?> restoreSession() async => null;
+  @override
+  Future<void> logout() async {}
+  @override
+  Future<List<Board>> fetchBoards() async => const <Board>[];
+  @override
+  Future<ThreadListPage> fetchThreadList(
+    String boardId, {
+    int page = 1,
+    ThreadListMode mode = ThreadListMode.latest,
+    TransferProgressCallback? onProgress,
+  }) async => ThreadListPage(
+    boardId: boardId,
+    page: page,
+    totalPages: 1,
+    threads: const <ThreadSummary>[],
+  );
+
+  @override
+  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) async {
+    requestedLocators.add(at);
+    return switch (at) {
+      PageNumber(:final page) => pages[page] ?? pages.values.first,
+      LastPage() => pages[pages.keys.reduce((a, b) => a > b ? a : b)]!,
+      ContainingPost(:final postId) => pages.values.firstWhere(
+        (p) => p.posts.any((post) => post.id == postId),
+        orElse: () => pages.values.first,
+      ),
+    };
+  }
+
+  @override
+  Uri threadWebUri(String threadId, {String? postId}) => Uri.parse(
+    postId == null
+        ? 'https://www.4d4y.com/forum/viewthread.php?tid=$threadId'
+        : 'https://www.4d4y.com/forum/redirect.php?goto=findpost&ptid=$threadId&pid=$postId',
+  );
+
+  @override
+  Uri? avatarUri(String userId) => null;
+
+  @override
+  Future<void> close() async {}
+}
+
+void main() {
+  testWidgets(
+    'ThreadReaderPane renders all 8 IR blocks, clamps tall images, opens gallery, locates quotes, and adjusts Aa typography',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_reader_test_');
+      final now = DateTime.utc(2026, 11, 26, 10, 0);
+
+      final page1 = ThreadPage(
+        threadId: '9001',
+        boardId: '2',
+        typeLabel: '数码',
+        title: '实测 ThinkPad 与双模键盘深度评测',
+        page: 1,
+        totalPages: 2,
+        posts: <Post>[
+          Post(
+            id: 'p1',
+            sortKey: 1,
+            floor: 1,
+            authorName: 'alice',
+            authorId: '101',
+            postedAt: now,
+            rawHtml: '<p>op</p>',
+            contentHash: 'h1',
+            clientTag: '来自 Linux 客户端',
+            content: Content(<Block>[
+              TextBlock(const <Inline>[
+                TextRun('深度开箱评测', marks: Marks.bold),
+              ], heading: 2),
+              TextBlock(const <Inline>[
+                TextRun('高亮文字测试', color: 0xFFFFFF00),
+                TextRun(' 与内联 '),
+                EmojiInline(code: 'smile'),
+                TextRun(' 及 '),
+                MentionInline(userId: '102', name: 'bob'),
+              ]),
+              const ImageBlock(
+                url: 'https://example.com/tall-screenshot.jpg',
+                width: 600,
+                height: 2000,
+              ),
+              const EmbedBlock(
+                kind: EmbedKind.video,
+                platform: VideoPlatform.bilibili,
+                url: 'https://www.bilibili.com/video/BV1xx411c7mD',
+                mediaId: 'BV1xx411c7mD',
+                title: '评测演示视频',
+              ),
+              const CodeBlock(
+                language: 'dart',
+                code: 'void main() => print("dejavu");',
+              ),
+              const FileBlock(
+                attachmentId: 'a1',
+                filename: 'benchmark.csv',
+                sizeBytes: 2048,
+              ),
+              const NoticeBlock(kind: NoticeKind.system, text: '作者已开启仅回复可见提示'),
+              const FallbackBlock(source: 'table', text: '旧版复杂表格降级内容'),
+            ]),
+          ),
+          Post(
+            id: 'p2',
+            sortKey: 2,
+            floor: 2,
+            authorName: 'bob',
+            authorId: '102',
+            postedAt: now.add(const Duration(minutes: 5)),
+            editNote: '本帖最后由 bob 于 2026-11-26 编辑',
+            rawHtml: '<p>reply</p>',
+            contentHash: 'h2',
+            content: Content(<Block>[
+              QuoteBlock(
+                <Block>[
+                  TextBlock(const <Inline>[TextRun('原楼引用正文')]),
+                ],
+                authorName: 'alice',
+                postId: 'p1',
+              ),
+              TextBlock(const <Inline>[
+                PostRefInline(postId: 'p1', label: '#1', authorName: 'alice'),
+                TextRun(' 写得太详细了！'),
+              ]),
+            ]),
+          ),
+          Post(
+            id: 'p3',
+            sortKey: 3,
+            floor: 3,
+            authorName: 'charlie',
+            authorId: '103',
+            postedAt: now.add(const Duration(minutes: 10)),
+            rawHtml: '',
+            contentHash: 'h3',
+            isDeleted: true,
+            content: Content(const <Block>[]),
+          ),
+        ],
+      );
+
+      final page2 = ThreadPage(
+        threadId: '9001',
+        boardId: '2',
+        title: '实测 ThinkPad 与双模键盘深度评测',
+        page: 2,
+        totalPages: 2,
+        posts: <Post>[
+          Post(
+            id: 'p4',
+            sortKey: 4,
+            floor: 51,
+            authorName: 'dave',
+            authorId: '104',
+            postedAt: now.add(const Duration(minutes: 30)),
+            rawHtml: '<p>p2</p>',
+            contentHash: 'h4',
+            content: Content(<Block>[
+              TextBlock(const <Inline>[TextRun('第二页沙发楼层内容')]),
+            ]),
+          ),
+        ],
+      );
+
+      final adapter = _ReaderStubAdapter(<int, ThreadPage>{1: page1, 2: page2});
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+
+      addTearDown(() {
+        scheduler.close();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+
+      await tester.binding.setSurfaceSize(const Size(1024, 900));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: Scaffold(
+              body: ThreadReaderPane(
+                selection: const ThreadSelection(
+                  threadId: '9001',
+                  locator: PageNumber(1),
+                  initialTitle: '实测 ThinkPad 与双模键盘深度评测',
+                  boardId: '2',
+                ),
+                isWide: true,
+                onOpenAiSummary: () {},
+                imageWidgetBuilder: (ctx, block, w, h) => ColoredBox(
+                  key: const Key('mock_inline_image'),
+                  color: const Color(0xFF445566),
+                  child: SizedBox(width: w, height: h),
+                ),
+                galleryImageBuilder: (ctx, item) => const ColoredBox(
+                  key: Key('mock_gallery_image'),
+                  color: Color(0xFF223344),
+                  child: SizedBox(width: 300, height: 300),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Verify OP hero + tall image clamp + video card + code + file + notice + fallback
+      expect(find.text('实测 ThinkPad 与双模键盘深度评测'), findsOneWidget);
+      expect(find.text('长图 · 点击展开'), findsOneWidget);
+      expect(find.text('BILIBILI'), findsOneWidget);
+      expect(find.text('BV1xx411c7mD'), findsOneWidget);
+      expect(find.text('benchmark.csv'), findsOneWidget);
+      expect(find.text('旧版复杂表格降级内容'), findsOneWidget);
+
+      // Tap tall image -> opens ImageGalleryPage with counter, Esc closes it.
+      await tester.tap(find.byKey(const Key('mock_inline_image')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byType(ImageGalleryPage), findsOneWidget);
+      expect(find.text('图 1 / 1'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byType(ImageGalleryPage), findsNothing);
+
+      // Open Aa live typography popover and switch to Obsidian Ink
+      await tester.tap(find.byKey(const Key('reader_typography_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('排印与阅读画布'), findsOneWidget);
+      await tester.tap(find.text('Obsidian Ink'));
+      await tester.pump();
+      expect(
+        container.read(appSettingsProvider).themePreference,
+        DejavuThemePreference.obsidian,
+      );
+      Navigator.of(tester.element(find.text('排印与阅读画布'))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Verify loadAllPosts loads page 2 via ReaderKeyboardHandle
+      final all = await tester.runAsync(
+        () => container.read(readerKeyboardHandleProvider).loadAllPosts!(),
+      );
+      expect(all?.posts.length, 4);
+      expect(all?.posts.last.id, 'p4');
+
+      // Clean shutdown
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() => db.close());
+      container.dispose();
+      await tester.binding.setSurfaceSize(null);
+    },
+  );
+
+  testWidgets('DejavuApp wires GoRouter and theme bridge cleanly', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final prefs = await SharedPreferences.getInstance();
+    final db = DejavuDatabase(NativeDatabase.memory());
+    final tmp = Directory.systemTemp.createTempSync('dejavu_app_test_');
+    final adapter = _ReaderStubAdapter(<int, ThreadPage>{});
+    final scheduler = RequestScheduler(
+      minSpacing: Duration.zero,
+      maxSpacing: Duration.zero,
+    );
+    final repo = ForumRepository(
+      adapter: adapter,
+      db: db,
+      scheduler: scheduler,
+      reparser: const DiscuzIsolateReparser(useIsolate: false),
+    );
+    final deps = AppDependencies(
+      adapter: adapter,
+      database: db,
+      scheduler: scheduler,
+      repository: repo,
+      prefetcher: Prefetcher(repo),
+      summaryStore: DriftSummaryStore(db),
+      hotRadarStore: DriftHotRadarStore(db),
+      dailyDigestStore: DriftDailyDigestStore(db),
+      usageLedger: DriftUsageLedger(db),
+      cacheEvictor: CacheEvictor(db),
+      historyPruner: HistoryPruner(db),
+      avatarCache: AvatarDiskCache(tmp),
+      prefs: prefs,
+      secretStore: MemorySecretStore(),
+    );
+    addTearDown(() {
+      scheduler.close();
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+        child: const DejavuApp(
+          initialLocation: '/login?expired=1',
+          enableWindowControls: false,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('DÉJÀ VU'), findsOneWidget);
+    expect(find.textContaining('登录状态已过期'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(() => db.close());
+  });
+}
