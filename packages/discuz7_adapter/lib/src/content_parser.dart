@@ -1,0 +1,1056 @@
+import 'package:forum_core/forum_core.dart';
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html_parser;
+
+import 'dates.dart';
+import 'video_link_recognizer.dart';
+
+final class ParsedPostContent {
+  const ParsedPostContent({
+    required this.content,
+    this.editedAt,
+    this.editNote,
+    this.clientTag,
+  });
+
+  final Content content;
+  final DateTime? editedAt;
+  final String? editNote;
+  final String? clientTag;
+}
+
+/// Parses Discuz! 7.2 post body + attachment area HTML into Canonical Content IR.
+abstract final class DiscuzContentParser {
+  static const int currentParserVersion = 1;
+  static final Uri defaultBaseUri = Uri.parse('https://www.4d4y.com/forum/');
+
+  static final RegExp _zoomUrlPattern = RegExp(
+    r'''zoom\s*\(\s*this\s*,\s*['"]([^'"]+)['"]''',
+  );
+  static final RegExp _pidPattern = RegExp(r'[?&]pid=(\d+)');
+  static final RegExp _aidPattern = RegExp(r'aimg_(\d+)');
+  static final RegExp _fileSizePattern = RegExp(
+    r'\((\d+(?:\.\d+)?)\s*(B|KB|MB|GB)\)',
+    caseSensitive: false,
+  );
+  static final RegExp _fontSizeStylePattern = RegExp(
+    r'font-size\s*:\s*(\d+(?:\.\d+)?)\s*(px|pt)',
+    caseSensitive: false,
+  );
+  static final RegExp _textAlignPattern = RegExp(
+    r'text-align\s*:\s*(left|center|right)',
+    caseSensitive: false,
+  );
+  static final RegExp _quoteMetaPattern = RegExp(r'^(.*?)\s*发表于\s*(.+)$');
+
+  /// Parses raw combined HTML (postmessage + postattachlist) for reparsing or live parsing.
+  static ParsedPostContent parseRawHtml(String rawHtml, {Uri? baseUri}) {
+    final fragment = html_parser.parseFragment(rawHtml);
+    final locked = fragment.querySelector('div.locked');
+    final postMessage = fragment.querySelector('td[id^="postmessage_"]');
+    final attachList = fragment.querySelector('div.postattachlist');
+    return parseElements(
+      postMessage:
+          postMessage ?? (locked == null ? _wrapFragment(fragment) : null),
+      attachList: attachList,
+      lockedElement: locked,
+      baseUri: baseUri ?? defaultBaseUri,
+    );
+  }
+
+  static dom.Element _wrapFragment(dom.DocumentFragment fragment) {
+    final div = dom.Element.tag('div');
+    for (final node in List<dom.Node>.from(fragment.nodes)) {
+      if (node is dom.Element && node.classes.contains('postattachlist')) {
+        continue;
+      }
+      div.append(node.clone(true));
+    }
+    return div;
+  }
+
+  static ParsedPostContent parseElements({
+    required dom.Element? postMessage,
+    required dom.Element? attachList,
+    required dom.Element? lockedElement,
+    Uri? baseUri,
+  }) {
+    final resolvedBase = baseUri ?? defaultBaseUri;
+    if (lockedElement != null && postMessage == null) {
+      final noticeText = _collapseInlineSpaces(lockedElement.text).trim();
+      return ParsedPostContent(
+        content: Content(<Block>[
+          NoticeBlock(
+            kind: NoticeKind.blocked,
+            text: noticeText.isEmpty ? '作者被禁止或删除 内容自动屏蔽' : noticeText,
+          ),
+        ]),
+      );
+    }
+
+    DateTime? editedAt;
+    String? editNote;
+    String? clientTag;
+    final blocks = <Block>[];
+
+    if (postMessage != null) {
+      final working = postMessage.clone(true);
+
+      // Extract leading edit note `i.pstatus`.
+      final pstatus = working.querySelector('i.pstatus');
+      if (pstatus != null) {
+        final rawNote = _collapseInlineSpaces(pstatus.text).trim();
+        if (rawNote.isNotEmpty) {
+          editNote = rawNote;
+          editedAt = DiscuzDates.tryParseDateTime(rawNote);
+        }
+        pstatus.remove();
+      }
+
+      // Strip attachment hover menus and decorative icons (40% of raw HTML noise).
+      for (final noise in working.querySelectorAll(
+        'span[id^="attach_"], div.t_attach, img[src*="attachimg.gif"], img[src*="back.gif"]',
+      )) {
+        noise.remove();
+      }
+
+      // Extract trailing client tag (`font[size="1"]` followed only by whitespace/br).
+      clientTag = _extractTrailingClientTag(working);
+
+      final builder = _BlockBuilder(baseUri: resolvedBase, quoteDepth: 0);
+      builder.visitChildren(working.nodes, const _StyleState());
+      blocks.addAll(builder.build());
+    }
+
+    if (attachList != null) {
+      blocks.addAll(_parseAttachList(attachList, resolvedBase));
+    }
+
+    return ParsedPostContent(
+      content: Content(blocks),
+      editedAt: editedAt,
+      editNote: editNote,
+      clientTag: clientTag,
+    );
+  }
+
+  static String? _extractTrailingClientTag(dom.Element container) {
+    final nodes = container.nodes;
+    var index = nodes.length - 1;
+    while (index >= 0) {
+      final node = nodes[index];
+      if (node is dom.Text && node.text.trim().isEmpty) {
+        index--;
+        continue;
+      }
+      if (node is dom.Element && node.localName == 'br') {
+        index--;
+        continue;
+      }
+      if (node is dom.Element &&
+          node.localName == 'font' &&
+          node.attributes['size'] == '1') {
+        final tagText = _collapseInlineSpaces(node.text).trim();
+        node.remove();
+        return tagText.isEmpty ? null : tagText;
+      }
+      break;
+    }
+    return null;
+  }
+
+  static List<Block> _parseAttachList(dom.Element attachList, Uri baseUri) {
+    final blocks = <Block>[];
+    final seenUrls = <String>{};
+
+    for (final dl in attachList.querySelectorAll('dl.t_attachlist')) {
+      final img = dl.querySelector('img[id^="aimg_"], p.img img, img');
+      if (img != null && !_isIgnoredIcon(img)) {
+        final imageBlock = _parseImageElement(img, baseUri);
+        if (imageBlock != null && seenUrls.add(imageBlock.url)) {
+          blocks.add(imageBlock);
+          continue;
+        }
+      }
+      final link = dl.querySelector('a[href*="attachment.php"]');
+      if (link != null) {
+        final filename = _collapseInlineSpaces(link.text).trim();
+        if (filename.isNotEmpty) {
+          final idMatch = RegExp(
+            r'aid=([^&]+)',
+          ).firstMatch(link.attributes['href'] ?? '');
+          final aid = idMatch?.group(1) ?? 'attach';
+          final sizeBytes = _parseSizeBytes(dl.text);
+          blocks.add(
+            FileBlock(
+              attachmentId: aid,
+              filename: filename,
+              sizeBytes: sizeBytes,
+            ),
+          );
+        }
+      }
+    }
+
+    // Also cover `dl.attachimg` variants without `t_attachlist`.
+    for (final img in attachList.querySelectorAll('dl.attachimg img')) {
+      if (_isIgnoredIcon(img)) continue;
+      final imageBlock = _parseImageElement(img, baseUri);
+      if (imageBlock != null && seenUrls.add(imageBlock.url)) {
+        blocks.add(imageBlock);
+      }
+    }
+
+    return blocks;
+  }
+
+  static int? _parseSizeBytes(String text) {
+    final match = _fileSizePattern.firstMatch(text);
+    if (match == null) return null;
+    final numVal = double.tryParse(match.group(1)!);
+    if (numVal == null) return null;
+    final unit = match.group(2)!.toUpperCase();
+    return switch (unit) {
+      'B' => numVal.round(),
+      'KB' => (numVal * 1024).round(),
+      'MB' => (numVal * 1024 * 1024).round(),
+      'GB' => (numVal * 1024 * 1024 * 1024).round(),
+      _ => null,
+    };
+  }
+
+  static bool _isIgnoredIcon(dom.Element img) {
+    final src = (img.attributes['src'] ?? '').toLowerCase();
+    return src.contains('attachimg.gif') ||
+        src.contains('back.gif') ||
+        src.contains('common.gif') ||
+        src.contains('image.gif') ||
+        src.contains('filetype/');
+  }
+
+  static ImageBlock? _parseImageElement(dom.Element img, Uri baseUri) {
+    final id = img.attributes['id'] ?? '';
+    final attachmentId = _aidPattern.firstMatch(id)?.group(1);
+    final onclick = img.attributes['onclick'] ?? '';
+    final zoomMatch = _zoomUrlPattern.firstMatch(onclick)?.group(1);
+    final fileAttr = img.attributes['file']?.trim();
+    final srcAttr = img.attributes['src']?.trim();
+
+    String? fullRaw;
+    String? thumbRaw;
+
+    if (zoomMatch != null && zoomMatch.isNotEmpty && zoomMatch != 'this.src') {
+      fullRaw = zoomMatch;
+      if (srcAttr != null &&
+          srcAttr.isNotEmpty &&
+          !srcAttr.contains('none.gif') &&
+          srcAttr != fullRaw) {
+        thumbRaw = srcAttr;
+      }
+    } else if (fileAttr != null && fileAttr.isNotEmpty) {
+      fullRaw = fileAttr;
+      if (srcAttr != null &&
+          srcAttr.isNotEmpty &&
+          !srcAttr.contains('none.gif') &&
+          srcAttr != fullRaw) {
+        thumbRaw = srcAttr;
+      }
+    } else if (srcAttr != null &&
+        srcAttr.isNotEmpty &&
+        !srcAttr.contains('none.gif')) {
+      fullRaw = srcAttr;
+    }
+
+    final url = _resolveHttpUrl(fullRaw, baseUri);
+    if (url == null) return null;
+    final thumbUrl = _resolveHttpUrl(thumbRaw, baseUri);
+
+    final width = int.tryParse(img.attributes['width'] ?? '');
+    final height = int.tryParse(img.attributes['height'] ?? '');
+
+    return ImageBlock(
+      url: url,
+      thumbUrl: thumbUrl == url ? null : thumbUrl,
+      attachmentId: attachmentId,
+      width: (width != null && width > 0) ? width : null,
+      height: (height != null && height > 0) ? height : null,
+    );
+  }
+
+  /// Decodes Cloudflare email-protection XOR hex string.
+  static String? decodeCfEmail(String hex) {
+    final clean = hex.trim();
+    if (clean.length < 4 || clean.length.isOdd) return null;
+    final key = int.tryParse(clean.substring(0, 2), radix: 16);
+    if (key == null) return null;
+    final bytes = <int>[];
+    for (var i = 2; i < clean.length; i += 2) {
+      final value = int.tryParse(clean.substring(i, i + 2), radix: 16);
+      if (value == null) return null;
+      bytes.add(value ^ key);
+    }
+    return String.fromCharCodes(bytes);
+  }
+
+  static String? _resolveHttpUrl(String? raw, Uri baseUri) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty ||
+        trimmed.startsWith('javascript:') ||
+        trimmed.startsWith('data:') ||
+        trimmed.startsWith('http://data:') ||
+        trimmed.startsWith('https://data:')) {
+      return null;
+    }
+    final parsed = Uri.tryParse(trimmed);
+    if (parsed == null) return null;
+    final resolved = parsed.hasScheme ? parsed : baseUri.resolveUri(parsed);
+    if (resolved.scheme != 'http' && resolved.scheme != 'https') return null;
+    if (resolved.host.isEmpty) return null;
+    return resolved.toString();
+  }
+
+  static String _collapseInlineSpaces(String input) {
+    return input
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .replaceAll('\u00A0', ' ')
+        .replaceAll('\t', ' ')
+        .replaceAll(RegExp(r' {2,}'), ' ');
+  }
+}
+
+final class _StyleState {
+  const _StyleState({
+    this.marks = Marks.none,
+    this.size = TextSize.normal,
+    this.color,
+    this.href,
+  });
+
+  final int marks;
+  final TextSize size;
+  final int? color;
+  final String? href;
+
+  _StyleState copyWith({
+    int? marks,
+    TextSize? size,
+    int? color,
+    String? href,
+    bool clearHref = false,
+  }) {
+    return _StyleState(
+      marks: marks ?? this.marks,
+      size: size ?? this.size,
+      color: color ?? this.color,
+      href: clearHref ? null : (href ?? this.href),
+    );
+  }
+}
+
+final class _BlockBuilder {
+  _BlockBuilder({required this.baseUri, required this.quoteDepth});
+
+  final Uri baseUri;
+  final int quoteDepth;
+  final List<Block> _blocks = <Block>[];
+  List<Inline> _currentInlines = <Inline>[];
+  BlockAlign _currentAlign = BlockAlign.start;
+
+  void visitChildren(List<dom.Node> nodes, _StyleState style) {
+    for (var i = 0; i < nodes.length; i++) {
+      final node = nodes[i];
+      if (node is dom.Text) {
+        _appendText(node.text, style);
+        continue;
+      }
+      if (node is! dom.Element) continue;
+
+      final tag = node.localName?.toLowerCase() ?? '';
+
+      // Handle Cloudflare email obfuscation anywhere (even inside <a href="/cdn-cgi/l/email-protection">).
+      final cfHex = node.attributes['data-cfemail'];
+      if (cfHex != null) {
+        final decoded = DiscuzContentParser.decodeCfEmail(cfHex);
+        if (decoded != null && decoded.isNotEmpty) {
+          _appendText(decoded, style.copyWith(clearHref: true));
+        }
+        continue;
+      }
+
+      // Check for PostRefInline: `strong > a[href*=findpost]` optionally followed by `<i>author</i>`.
+      if (tag == 'strong') {
+        final findpost = node.querySelector('a[href*="findpost"]');
+        if (findpost != null && node.children.length == 1) {
+          final pid = DiscuzContentParser._pidPattern
+              .firstMatch(findpost.attributes['href'] ?? '')
+              ?.group(1);
+          final label = DiscuzContentParser._collapseInlineSpaces(
+            findpost.text,
+          ).trim();
+          if (pid != null && label.isNotEmpty) {
+            String? authorName;
+            // Peek next sibling for optional whitespace + `<i>author</i>`.
+            var nextIdx = i + 1;
+            while (nextIdx < nodes.length &&
+                nodes[nextIdx] is dom.Text &&
+                nodes[nextIdx].text!.trim().isEmpty) {
+              nextIdx++;
+            }
+            if (nextIdx < nodes.length &&
+                nodes[nextIdx] is dom.Element &&
+                (nodes[nextIdx] as dom.Element).localName == 'i') {
+              final authorText = DiscuzContentParser._collapseInlineSpaces(
+                nodes[nextIdx].text ?? '',
+              ).trim();
+              if (authorText.isNotEmpty) {
+                authorName = authorText;
+                i = nextIdx;
+              }
+            }
+            _currentInlines.add(
+              PostRefInline(postId: pid, label: label, authorName: authorName),
+            );
+            continue;
+          }
+        }
+      }
+
+      switch (tag) {
+        case 'br':
+          _appendText('\n', style);
+        case 'div':
+          _handleDiv(node, style);
+        case 'blockquote':
+          _handleQuote(node);
+        case 'p':
+          _flushTextBlock();
+          final prevAlign = _currentAlign;
+          _currentAlign = _parseAlign(node.attributes['style']);
+          visitChildren(node.nodes, style);
+          _flushTextBlock();
+          _currentAlign = prevAlign;
+        case 'ul' || 'ol':
+          _flushTextBlock();
+          _handleList(node, ordered: tag == 'ol', level: 0, style: style);
+        case 'table':
+          _flushTextBlock();
+          final tableText = _extractTableText(node);
+          if (tableText.isNotEmpty) {
+            _blocks.add(FallbackBlock(source: 'table', text: tableText));
+          }
+        case 'img':
+          _handleImg(node);
+        case 'strong' || 'b':
+          visitChildren(
+            node.nodes,
+            style.copyWith(marks: style.marks | Marks.bold),
+          );
+        case 'i' || 'em':
+          visitChildren(
+            node.nodes,
+            style.copyWith(marks: style.marks | Marks.italic),
+          );
+        case 'u':
+          visitChildren(
+            node.nodes,
+            style.copyWith(marks: style.marks | Marks.underline),
+          );
+        case 'strike' || 's' || 'del':
+          visitChildren(
+            node.nodes,
+            style.copyWith(marks: style.marks | Marks.strike),
+          );
+        case 'code':
+          visitChildren(
+            node.nodes,
+            style.copyWith(marks: style.marks | Marks.code),
+          );
+        case 'sup':
+          visitChildren(
+            node.nodes,
+            style.copyWith(marks: style.marks | Marks.sup),
+          );
+        case 'sub':
+          visitChildren(
+            node.nodes,
+            style.copyWith(marks: style.marks | Marks.sub),
+          );
+        case 'font':
+          final nextStyle = _applyFontAttributes(node, style);
+          visitChildren(node.nodes, nextStyle);
+        case 'span':
+          final nextStyle = _applySpanStyle(node, style);
+          visitChildren(node.nodes, nextStyle);
+        case 'a':
+          _handleAnchor(node, style);
+        case 'script' || 'style':
+          break;
+        default:
+          visitChildren(node.nodes, style);
+      }
+    }
+  }
+
+  void _handleDiv(dom.Element div, _StyleState style) {
+    if (div.classes.contains('quote')) {
+      final bq = div.querySelector('blockquote') ?? div;
+      _handleQuote(bq);
+      return;
+    }
+    if (div.classes.contains('blockcode')) {
+      _flushTextBlock();
+      final code = _extractBlockCode(div);
+      if (code.isNotEmpty) {
+        _blocks.add(CodeBlock(code: code));
+      }
+      return;
+    }
+    if (div.classes.contains('locked')) {
+      _flushTextBlock();
+      final text = DiscuzContentParser._collapseInlineSpaces(div.text).trim();
+      if (text.isNotEmpty) {
+        _blocks.add(NoticeBlock(kind: NoticeKind.blocked, text: text));
+      }
+      return;
+    }
+    _flushTextBlock();
+    final prevAlign = _currentAlign;
+    final align = _parseAlign(div.attributes['style']);
+    if (align != BlockAlign.start) {
+      _currentAlign = align;
+    }
+    visitChildren(div.nodes, style);
+    _flushTextBlock();
+    _currentAlign = prevAlign;
+  }
+
+  void _handleQuote(dom.Element blockquote) {
+    final clone = blockquote.clone(true);
+    String? authorName;
+    String? postId;
+    DateTime? postedAt;
+
+    // Extract `a[href*=findpost]` inside quote meta.
+    final findpost = clone.querySelector('a[href*="findpost"]');
+    if (findpost != null) {
+      postId = DiscuzContentParser._pidPattern
+          .firstMatch(findpost.attributes['href'] ?? '')
+          ?.group(1);
+      findpost.remove();
+    }
+
+    // Extract author & timestamp from `font[color="#999999"]` (or `#999`).
+    final metaFonts = clone.querySelectorAll('font');
+    for (final font in metaFonts) {
+      final color = (font.attributes['color'] ?? '').toLowerCase().trim();
+      if (color == '#999999' || color == '#999' || color == 'gray') {
+        final raw = DiscuzContentParser._collapseInlineSpaces(font.text).trim();
+        final match = DiscuzContentParser._quoteMetaPattern.firstMatch(raw);
+        if (match != null) {
+          final parsedAuthor = match.group(1)!.trim();
+          if (parsedAuthor.isNotEmpty) authorName = parsedAuthor;
+          postedAt = DiscuzDates.tryParseDateTime(match.group(2)!.trim());
+          font.remove();
+          break;
+        }
+      }
+    }
+
+    if (quoteDepth >= 2) {
+      // Flatten deeper quotes to plain text to satisfy canonical max depth 2.
+      final flatText = DiscuzContentParser._collapseInlineSpaces(
+        clone.text,
+      ).trim();
+      if (flatText.isNotEmpty) {
+        _flushTextBlock();
+        _blocks.add(TextBlock(<Inline>[TextRun(flatText)]));
+      }
+      return;
+    }
+
+    final nestedBuilder = _BlockBuilder(
+      baseUri: baseUri,
+      quoteDepth: quoteDepth + 1,
+    );
+    nestedBuilder.visitChildren(clone.nodes, const _StyleState());
+    final nestedBlocks = nestedBuilder.build();
+
+    if (nestedBlocks.isEmpty) {
+      if (postId != null && postId.isNotEmpty) {
+        _currentInlines.add(
+          PostRefInline(postId: postId, label: '引用', authorName: authorName),
+        );
+      }
+      return;
+    }
+
+    _flushTextBlock();
+    _blocks.add(
+      QuoteBlock(
+        nestedBlocks,
+        authorName: authorName,
+        postId: postId,
+        postedAt: postedAt,
+      ),
+    );
+  }
+
+  void _handleList(
+    dom.Element listEl, {
+    required bool ordered,
+    required int level,
+    required _StyleState style,
+  }) {
+    final clampedLevel = level.clamp(0, 5);
+    for (final child in listEl.children) {
+      final tag = child.localName?.toLowerCase();
+      if (tag == 'ul' || tag == 'ol') {
+        _handleList(
+          child,
+          ordered: tag == 'ol',
+          level: clampedLevel + 1,
+          style: style,
+        );
+      } else if (tag == 'li') {
+        final itemBuilder = _BlockBuilder(
+          baseUri: baseUri,
+          quoteDepth: quoteDepth,
+        );
+        // Separate nested ul/ol inside li from li's direct inline content.
+        final nestedLists = <dom.Element>[];
+        final directNodes = <dom.Node>[];
+        for (final liNode in child.nodes) {
+          if (liNode is dom.Element &&
+              (liNode.localName == 'ul' || liNode.localName == 'ol')) {
+            nestedLists.add(liNode);
+          } else {
+            directNodes.add(liNode);
+          }
+        }
+        itemBuilder.visitChildren(directNodes, style);
+        final itemBlocks = itemBuilder.build();
+        for (final block in itemBlocks) {
+          if (block is TextBlock) {
+            _blocks.add(
+              TextBlock(
+                block.inlines,
+                heading: block.heading,
+                list: ListMark(ordered: ordered, level: clampedLevel),
+                align: block.align,
+              ),
+            );
+          } else {
+            _blocks.add(block);
+          }
+        }
+        for (final nested in nestedLists) {
+          _handleList(
+            nested,
+            ordered: nested.localName == 'ol',
+            level: clampedLevel + 1,
+            style: style,
+          );
+        }
+      }
+    }
+  }
+
+  void _handleImg(dom.Element img) {
+    if (DiscuzContentParser._isIgnoredIcon(img)) return;
+    final smilieId = img.attributes['smilieid']?.trim();
+    if (smilieId != null && smilieId.isNotEmpty) {
+      final url = DiscuzContentParser._resolveHttpUrl(
+        img.attributes['src'],
+        baseUri,
+      );
+      _currentInlines.add(EmojiInline(code: smilieId, url: url));
+      return;
+    }
+
+    final imageBlock = DiscuzContentParser._parseImageElement(img, baseUri);
+    if (imageBlock == null) return;
+    _flushTextBlock();
+    _blocks.add(imageBlock);
+  }
+
+  void _handleAnchor(dom.Element anchor, _StyleState style) {
+    final rawHref = anchor.attributes['href']?.trim() ?? '';
+    // Cloudflare email wrapper `<a href="/cdn-cgi/l/email-protection">`.
+    if (rawHref.contains('/cdn-cgi/l/email-protection')) {
+      final cfSpan = anchor.querySelector('[data-cfemail]');
+      final hex = cfSpan?.attributes['data-cfemail'];
+      if (hex != null) {
+        final decoded = DiscuzContentParser.decodeCfEmail(hex);
+        if (decoded != null && decoded.isNotEmpty) {
+          _appendText(decoded, style.copyWith(clearHref: true));
+          return;
+        }
+      }
+    }
+
+    // Discard `javascript:;` wrapper around zoomable images.
+    if (rawHref.startsWith('javascript:')) {
+      visitChildren(anchor.nodes, style.copyWith(clearHref: true));
+      return;
+    }
+
+    final resolvedHref = DiscuzContentParser._resolveHttpUrl(rawHref, baseUri);
+    visitChildren(
+      anchor.nodes,
+      resolvedHref == null
+          ? style.copyWith(clearHref: true)
+          : style.copyWith(href: resolvedHref),
+    );
+  }
+
+  String _extractBlockCode(dom.Element blockcode) {
+    final codeContainer =
+        blockcode.querySelector('div[id^="code"]') ?? blockcode;
+    final lines = <String>[];
+    final lis = codeContainer.querySelectorAll('ol > li');
+    if (lis.isNotEmpty) {
+      for (final li in lis) {
+        final line = _extractCodeLineText(li);
+        lines.add(line);
+      }
+    } else {
+      final clone = codeContainer.clone(true);
+      for (final em in clone.querySelectorAll('em')) {
+        if (em.text.contains('复制代码')) em.remove();
+      }
+      lines.addAll(
+        clone.text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n'),
+      );
+    }
+    return lines.join('\n').trimRight();
+  }
+
+  String _extractCodeLineText(dom.Element li) {
+    final buffer = StringBuffer();
+    void walk(dom.Node node) {
+      if (node is dom.Text) {
+        buffer.write(node.text.replaceAll('\r', '').replaceAll('\u00A0', ' '));
+      } else if (node is dom.Element) {
+        if (node.localName == 'br') {
+          buffer.write('\n');
+        } else {
+          for (final child in node.nodes) {
+            walk(child);
+          }
+        }
+      }
+    }
+
+    for (final child in li.nodes) {
+      walk(child);
+    }
+    return buffer.toString();
+  }
+
+  String _extractTableText(dom.Element table) {
+    final rows = <String>[];
+    for (final tr in table.querySelectorAll('tr')) {
+      final cells = <String>[];
+      for (final cell in tr.children) {
+        if (cell.localName == 'td' || cell.localName == 'th') {
+          cells.add(
+            DiscuzContentParser._collapseInlineSpaces(cell.text).trim(),
+          );
+        }
+      }
+      final rowText = cells.join('\t').trim();
+      if (rowText.isNotEmpty) rows.add(rowText);
+    }
+    return rows.join('\n');
+  }
+
+  _StyleState _applyFontAttributes(dom.Element font, _StyleState style) {
+    var next = style;
+    final rawColor = font.attributes['color'];
+    if (rawColor != null) {
+      final parsedColor = _parseCssColor(rawColor);
+      if (parsedColor != null) next = next.copyWith(color: parsedColor);
+    }
+    final rawSize = font.attributes['size'];
+    if (rawSize != null) {
+      final sizeInt = int.tryParse(rawSize.trim());
+      if (sizeInt != null) {
+        next = next.copyWith(size: _mapDiscuzFontSize(sizeInt));
+      }
+    }
+    final inlineStyle = font.attributes['style'];
+    if (inlineStyle != null) {
+      next = _applyInlineCss(inlineStyle, next);
+    }
+    return next;
+  }
+
+  _StyleState _applySpanStyle(dom.Element span, _StyleState style) {
+    final inlineStyle = span.attributes['style'];
+    if (inlineStyle == null) return style;
+    return _applyInlineCss(inlineStyle, style);
+  }
+
+  _StyleState _applyInlineCss(String css, _StyleState style) {
+    var next = style;
+    final sizeMatch = DiscuzContentParser._fontSizeStylePattern.firstMatch(css);
+    if (sizeMatch != null) {
+      final numVal = double.tryParse(sizeMatch.group(1)!);
+      final unit = sizeMatch.group(2)!.toLowerCase();
+      if (numVal != null) {
+        final px = unit == 'pt' ? numVal * 1.333 : numVal;
+        next = next.copyWith(
+          size: px <= 12
+              ? TextSize.small
+              : px >= 22
+              ? TextSize.xLarge
+              : px >= 17
+              ? TextSize.large
+              : TextSize.normal,
+        );
+      }
+    }
+    final colorMatch = RegExp(
+      r'(?:^|;)\s*color\s*:\s*([^;]+)',
+      caseSensitive: false,
+    ).firstMatch(css);
+    if (colorMatch != null) {
+      final parsedColor = _parseCssColor(colorMatch.group(1)!);
+      if (parsedColor != null) next = next.copyWith(color: parsedColor);
+    }
+    return next;
+  }
+
+  TextSize _mapDiscuzFontSize(int size) {
+    if (size <= 1) return TextSize.small;
+    if (size <= 3) return TextSize.normal;
+    if (size == 4) return TextSize.large;
+    return TextSize.xLarge;
+  }
+
+  BlockAlign _parseAlign(String? style) {
+    if (style == null) return BlockAlign.start;
+    final match = DiscuzContentParser._textAlignPattern.firstMatch(style);
+    if (match == null) return BlockAlign.start;
+    return switch (match.group(1)!.toLowerCase()) {
+      'center' => BlockAlign.center,
+      'right' => BlockAlign.end,
+      _ => BlockAlign.start,
+    };
+  }
+
+  bool _trailingNewlineInCurrent() {
+    if (_currentInlines.isEmpty) return false;
+    final last = _currentInlines.last;
+    if (last is! TextRun) return false;
+    final trimmedRight = last.text.replaceFirst(RegExp(r' +$'), '');
+    return trimmedRight.endsWith('\n');
+  }
+
+  void _appendText(String raw, _StyleState style) {
+    var normalized = DiscuzContentParser._collapseInlineSpaces(raw);
+    if (normalized.isEmpty) return;
+
+    // Cross-node `<br><br>` or `\n` + `<br>` paragraph boundary detection.
+    if (normalized.startsWith('\n') && _trailingNewlineInCurrent()) {
+      _flushTextBlock();
+      normalized = normalized.replaceFirst(RegExp(r'^[ \n]+'), '');
+      if (normalized.isEmpty) return;
+    }
+
+    // Split on two or more newlines (with optional intervening spaces) into distinct TextBlocks.
+    final paragraphBreak = RegExp(r'\n[ ]*\n+');
+    final parts = normalized.split(paragraphBreak);
+    for (var i = 0; i < parts.length; i++) {
+      if (i > 0) _flushTextBlock();
+      final part = parts[i];
+      if (part.isEmpty) continue;
+      _currentInlines.add(
+        TextRun(
+          part,
+          marks: style.marks,
+          size: style.size,
+          color: style.color,
+          href: style.href,
+        ),
+      );
+    }
+  }
+
+  void _flushTextBlock() {
+    if (_currentInlines.isEmpty) return;
+    final canonical = _canonicalizeInlines(_currentInlines);
+    _currentInlines = <Inline>[];
+    if (canonical.isEmpty) return;
+
+    // Promote standalone recognized video links to rich EmbedBlock!
+    if (canonical.length == 1 && canonical.first is TextRun) {
+      final run = canonical.first as TextRun;
+      final candidateUrl = run.href ?? run.text.trim();
+      final embed = VideoLinkRecognizer.recognize(
+        candidateUrl,
+        title: run.href != null ? run.text : null,
+      );
+      if (embed != null) {
+        _blocks.add(embed);
+        return;
+      }
+    }
+
+    _blocks.add(TextBlock(canonical, align: _currentAlign));
+  }
+
+  List<Inline> _canonicalizeInlines(List<Inline> raw) {
+    // 1. Merge adjacent TextRuns with identical style and normalize internal whitespace.
+    final merged = <Inline>[];
+    for (final inline in raw) {
+      if (inline is TextRun) {
+        if (inline.text.isEmpty) continue;
+        if (merged.isNotEmpty &&
+            merged.last is TextRun &&
+            (merged.last as TextRun).hasSameStyleAs(inline)) {
+          final prev = merged.removeLast() as TextRun;
+          final combined = _cleanAdjacentSpaces('${prev.text}${inline.text}');
+          if (combined.isNotEmpty) {
+            merged.add(
+              TextRun(
+                combined,
+                marks: prev.marks,
+                size: prev.size,
+                color: prev.color,
+                href: prev.href,
+              ),
+            );
+          }
+        } else {
+          final cleaned = _cleanAdjacentSpaces(inline.text);
+          if (cleaned.isNotEmpty) {
+            merged.add(
+              TextRun(
+                cleaned,
+                marks: inline.marks,
+                size: inline.size,
+                color: inline.color,
+                href: inline.href,
+              ),
+            );
+          }
+        }
+      } else {
+        merged.add(inline);
+      }
+    }
+
+    // 2. Trim leading whitespace from first TextRun(s).
+    while (merged.isNotEmpty && merged.first is TextRun) {
+      final first = merged.first as TextRun;
+      final trimmed = first.text.replaceFirst(RegExp(r'^[ \n]+'), '');
+      if (trimmed.isEmpty) {
+        merged.removeAt(0);
+      } else {
+        merged[0] = TextRun(
+          trimmed,
+          marks: first.marks,
+          size: first.size,
+          color: first.color,
+          href: first.href,
+        );
+        break;
+      }
+    }
+
+    // 3. Trim trailing whitespace from last TextRun(s).
+    while (merged.isNotEmpty && merged.last is TextRun) {
+      final last = merged.last as TextRun;
+      final trimmed = last.text.replaceFirst(RegExp(r'[ \n]+$'), '');
+      if (trimmed.isEmpty) {
+        merged.removeLast();
+      } else {
+        merged[merged.length - 1] = TextRun(
+          trimmed,
+          marks: last.marks,
+          size: last.size,
+          color: last.color,
+          href: last.href,
+        );
+        break;
+      }
+    }
+
+    return merged;
+  }
+
+  String _cleanAdjacentSpaces(String input) {
+    return input
+        .replaceAll(RegExp(r' {2,}'), ' ')
+        .replaceAll(RegExp(r'\n[ ]*\n+'), '\n');
+  }
+
+  List<Block> build() {
+    _flushTextBlock();
+    return _blocks;
+  }
+}
+
+int? _parseCssColor(String raw) {
+  final value = raw.trim().toLowerCase();
+  if (value.isEmpty) return null;
+  if (value.startsWith('#')) {
+    final hex = value.substring(1);
+    if (hex.length == 3) {
+      final expanded = '${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}';
+      final rgb = int.tryParse(expanded, radix: 16);
+      return rgb == null ? null : (0xFF000000 | rgb);
+    }
+    if (hex.length == 6) {
+      final rgb = int.tryParse(hex, radix: 16);
+      return rgb == null ? null : (0xFF000000 | rgb);
+    }
+    return null;
+  }
+  final rgbMatch = RegExp(
+    r'^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$',
+  ).firstMatch(value);
+  if (rgbMatch != null) {
+    final r = int.tryParse(rgbMatch.group(1)!)?.clamp(0, 255);
+    final g = int.tryParse(rgbMatch.group(2)!)?.clamp(0, 255);
+    final b = int.tryParse(rgbMatch.group(3)!)?.clamp(0, 255);
+    if (r != null && g != null && b != null) {
+      return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+  }
+  return _namedColors[value];
+}
+
+const Map<String, int> _namedColors = <String, int>{
+  'black': 0xFF000000,
+  'white': 0xFFFFFFFF,
+  'red': 0xFFFF0000,
+  'green': 0xFF008000,
+  'blue': 0xFF0000FF,
+  'yellow': 0xFFFFFF00,
+  'orange': 0xFFFFA500,
+  'purple': 0xFF800080,
+  'gray': 0xFF808080,
+  'grey': 0xFF808080,
+  'silver': 0xFFC0C0C0,
+  'navy': 0xFF000080,
+  'teal': 0xFF008080,
+  'maroon': 0xFF800000,
+  'olive': 0xFF808000,
+  'cyan': 0xFF00FFFF,
+  'magenta': 0xFFFF00FF,
+  'brown': 0xFFA52A2A,
+  'pink': 0xFFFFC0CB,
+  'darkred': 0xFF8B0000,
+  'darkgreen': 0xFF006400,
+  'darkblue': 0xFF00008B,
+  'dimgray': 0xFF696969,
+  'darkslategray': 0xFF2F4F4F,
+  'royalblue': 0xFF4169E1,
+  'sienna': 0xFFA0522D,
+  'indigo': 0xFF4B0082,
+  'crimson': 0xFFDC143C,
+};

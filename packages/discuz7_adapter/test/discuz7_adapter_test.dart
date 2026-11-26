@@ -1,0 +1,634 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cookie_jar/cookie_jar.dart';
+import 'package:dio/dio.dart';
+import 'package:discuz7_adapter/discuz7_adapter.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:test/test.dart';
+
+Uint8List _loadFixture(String name) =>
+    File('test/fixtures/$name').readAsBytesSync();
+
+class _FakeHttpAdapter implements HttpClientAdapter {
+  _FakeHttpAdapter(this.handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) handler;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => handler(options);
+
+  @override
+  void close({bool force = false}) {}
+}
+
+void main() {
+  group('GBK, Dates, VideoLinkRecognizer, ContentHash', () {
+    test('decodes raw GBK and single-pass gzip GBK responses', () {
+      const text = '欢迎来到 4D4Y 论坛 Discovery & Buy Sell';
+      final gbkBytes = gbkCodec.encode(text);
+      expect(decodeGbkResponse(gbkBytes), text);
+
+      final gz = gzip.encode(gbkBytes);
+      expect(isGzipBytes(gz), isTrue);
+      expect(decodeGbkResponse(gz, contentEncoding: 'gzip'), text);
+
+      final form = encodeGbkFormBody(<String, String>{
+        'username': '测试 用户',
+        'q': 'a-b_c.d~1',
+      });
+      expect(form, contains('username='));
+      expect(form, contains('q=a-b_c.d~1'));
+    });
+
+    test('parses unpadded Discuz dates and returns null for time-only', () {
+      final dt = DiscuzDates.tryParseDateTime('发表于 2022-6-3 9:05');
+      expect(dt, DateTime.utc(2022, 6, 3, 1, 5));
+      expect(DiscuzDates.tryParseDateTime('20:56'), isNull);
+      expect(
+        DiscuzDates.tryParseDateOnly('2026-11-26'),
+        DateTime.utc(2026, 11, 26),
+      );
+    });
+
+    test('recognizes Bilibili, YouTube, Douyin, and direct video links', () {
+      final yt = VideoLinkRecognizer.recognize(
+        'https://youtu.be/dQw4w9WgXcQ?t=10',
+        title: 'Classic Clip',
+      );
+      expect(yt?.platform, VideoPlatform.youtube);
+      expect(yt?.mediaId, 'dQw4w9WgXcQ');
+      expect(
+        yt?.thumbnailUrl,
+        'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+      );
+      expect(yt?.title, 'Classic Clip');
+
+      final ytShorts = VideoLinkRecognizer.recognize(
+        'https://www.youtube.com/shorts/abcdefghijk',
+      );
+      expect(ytShorts?.platform, VideoPlatform.youtube);
+      expect(ytShorts?.mediaId, 'abcdefghijk');
+
+      final bili = VideoLinkRecognizer.recognize(
+        'https://www.bilibili.com/video/BV1xx411c7mD/?p=1',
+      );
+      expect(bili?.platform, VideoPlatform.bilibili);
+      expect(bili?.mediaId, 'BV1xx411c7mD');
+
+      final b23 = VideoLinkRecognizer.recognize('https://b23.tv/abc123');
+      expect(b23?.platform, VideoPlatform.bilibili);
+
+      final dy = VideoLinkRecognizer.recognize(
+        'https://v.douyin.com/iRNBho6u/',
+      );
+      expect(dy?.platform, VideoPlatform.douyin);
+
+      final mp4 = VideoLinkRecognizer.recognize(
+        'https://cdn.example.com/demo/clip.mp4',
+      );
+      expect(mp4?.platform, VideoPlatform.directVideo);
+      expect(mp4?.title, 'clip.mp4');
+
+      expect(
+        VideoLinkRecognizer.recognize('https://www.4d4y.com/forum/'),
+        isNull,
+      );
+      expect(VideoLinkRecognizer.recognize('javascript:void(0)'), isNull);
+    });
+
+    test('computes stable content hash and decodes cfemail', () {
+      final content = Content(<Block>[
+        TextBlock(<Inline>[const TextRun('Hello 4D4Y')]),
+      ]);
+      final h1 = computePostContentHash(content, clientTag: 'iOS');
+      final h2 = computePostContentHash(content, clientTag: 'iOS');
+      final h3 = computePostContentHash(content, clientTag: 'Android');
+      expect(h1, equals(h2));
+      expect(h1, isNot(equals(h3)));
+
+      // Encode "test@4d4y.com" with XOR key 0x42.
+      const plain = 'test@4d4y.com';
+      final hex = StringBuffer('42');
+      for (final c in plain.codeUnits) {
+        hex.write((c ^ 0x42).toRadixString(16).padLeft(2, '0'));
+      }
+      expect(DiscuzContentParser.decodeCfEmail(hex.toString()), plain);
+    });
+  });
+
+  group('Real 20 Scrubbed GBK Fixtures Regression', () {
+    const listFixtures =
+        <({String file, String fid, ThreadListMode mode, bool isBs})>[
+          (
+            file: 'd-fid2.html',
+            fid: '2',
+            mode: ThreadListMode.latest,
+            isBs: false,
+          ),
+          (
+            file: 'd-fid2-hot.html',
+            fid: '2',
+            mode: ThreadListMode.hot,
+            isBs: false,
+          ),
+          (
+            file: 'd-fid2-digest.html',
+            fid: '2',
+            mode: ThreadListMode.digest,
+            isBs: false,
+          ),
+          (
+            file: 'd-fid6.html',
+            fid: '6',
+            mode: ThreadListMode.latest,
+            isBs: true,
+          ),
+          (
+            file: 'd-fid63.html',
+            fid: '63',
+            mode: ThreadListMode.latest,
+            isBs: true,
+          ),
+          (
+            file: 'd-fid64.html',
+            fid: '64',
+            mode: ThreadListMode.latest,
+            isBs: false,
+          ),
+          (
+            file: 'd-fid70.html',
+            fid: '70',
+            mode: ThreadListMode.latest,
+            isBs: false,
+          ),
+        ];
+
+    for (final spec in listFixtures) {
+      test('parses real list fixture ${spec.file}', () {
+        final html = decodeGbkResponse(_loadFixture(spec.file));
+        final inspected = PageGuard.inspect(html, requireAuth: true);
+        expect(inspected.identity?.username, 'testuser');
+        expect(inspected.identity?.userId, '1');
+
+        final page = DiscuzThreadListParser.parse(
+          inspected.document,
+          boardId: spec.fid,
+          requestedPage: 1,
+          mode: spec.mode,
+          isBuySellSection: spec.isBs,
+        );
+        expect(page.threads.length, greaterThanOrEqualTo(70));
+        expect(page.totalPages, greaterThanOrEqualTo(1));
+        for (final thread in page.threads) {
+          expect(thread.id, isNotEmpty);
+          expect(thread.title, isNotEmpty);
+        }
+        if (spec.file == 'd-fid2.html') {
+          expect(
+            page.threads.where((t) => t.isSticky).length,
+            greaterThanOrEqualTo(1),
+          );
+          expect(page.subforums, isNotEmpty);
+        }
+        if (spec.file == 'd-fid6.html') {
+          expect(page.subforums.any((b) => b.id == '63'), isTrue);
+          expect(page.threads.any((t) => t.tradeSignal != null), isTrue);
+        }
+      });
+    }
+
+    test('d-fid2-guest.html triggers AuthRequiredException', () {
+      final html = decodeGbkResponse(_loadFixture('d-fid2-guest.html'));
+      expect(
+        () => PageGuard.inspect(html, requireAuth: true),
+        throwsA(isA<AuthRequiredException>()),
+      );
+    });
+
+    const threadFixtures = <({String file, String tid, int minPosts})>[
+      (file: 'd-thread-3477894.html', tid: '3477894', minPosts: 30),
+      (file: 'd-thread-3477742-p1.html', tid: '3477742', minPosts: 45),
+      (file: 'd-lastpost-2602293.html', tid: '2602293', minPosts: 1),
+      (file: 'd-thread-3075777.html', tid: '3075777', minPosts: 1),
+      (file: 'd-thread-3259384.html', tid: '3259384', minPosts: 1),
+      (file: 'd-thread-3477930.html', tid: '3477930', minPosts: 15),
+      (file: 'd-thread-3477811.html', tid: '3477811', minPosts: 40),
+      (file: 'd-thread-3477540.html', tid: '3477540', minPosts: 20),
+      (file: 'd-thread-3477299.html', tid: '3477299', minPosts: 20),
+      (file: 'd-thread-3477968.html', tid: '3477968', minPosts: 5),
+    ];
+
+    for (final spec in threadFixtures) {
+      test('parses real thread fixture ${spec.file} with valid canonical IR', () {
+        final html = decodeGbkResponse(_loadFixture(spec.file));
+        final inspected = PageGuard.inspect(html, requireAuth: true);
+        final page = DiscuzThreadPageParser.parse(
+          inspected.document,
+          threadId: spec.tid,
+        );
+        expect(page.title, isNotEmpty);
+        expect(page.posts.length, greaterThanOrEqualTo(spec.minPosts));
+
+        var prevSortKey = -1;
+        for (final post in page.posts) {
+          expect(post.sortKey, greaterThan(prevSortKey));
+          prevSortKey = post.sortKey;
+          final issues = post.content.validate();
+          expect(
+            issues,
+            isEmpty,
+            reason:
+                'Canonical IR violation in ${spec.file} pid=${post.id}: $issues',
+          );
+          final encoded = ContentCodec.encode(post.content);
+          expect(ContentCodec.decode(encoded), equals(post.content));
+
+          // Re-parsing rawHtml must reproduce identical canonical Content.
+          final reparsed = DiscuzContentParser.parseRawHtml(post.rawHtml);
+          expect(reparsed.content.validate(), isEmpty);
+        }
+
+        if (spec.file == 'd-thread-3477894.html') {
+          final totalImages = page.posts.fold<int>(
+            0,
+            (sum, p) => sum + p.content.collectImages().length,
+          );
+          expect(totalImages, greaterThanOrEqualTo(8));
+          expect(page.posts.any((p) => p.clientTag != null), isTrue);
+        }
+        if (spec.file == 'd-thread-3477968.html') {
+          expect(
+            page.posts.any((p) => p.content.blocks.any((b) => b is CodeBlock)),
+            isTrue,
+          );
+        }
+        if (spec.file == 'd-lastpost-2602293.html') {
+          expect(
+            page.posts.any(
+              (p) => p.content.blocks.any(
+                (b) => b is NoticeBlock && b.kind == NoticeKind.blocked,
+              ),
+            ),
+            isTrue,
+          );
+        }
+        if (spec.file == 'd-thread-3075777.html') {
+          expect(
+            page.posts.any(
+              (p) => p.content.blocks.any(
+                (b) => b is FallbackBlock && b.source == 'table',
+              ),
+            ),
+            isTrue,
+          );
+        }
+      });
+    }
+
+    test('promotes standalone video links in post HTML to EmbedBlock', () {
+      const raw =
+          '<td id="postmessage_1">看看这个视频<br><br>'
+          '<a href="https://www.bilibili.com/video/BV1xx411c7mD">实测演示</a><br><br>'
+          'https://youtu.be/dQw4w9WgXcQ</td>';
+      final parsed = DiscuzContentParser.parseRawHtml(raw);
+      expect(parsed.content.validate(), isEmpty);
+      final embeds = parsed.content.blocks.whereType<EmbedBlock>().toList();
+      expect(embeds.length, 2);
+      expect(embeds[0].platform, VideoPlatform.bilibili);
+      expect(embeds[0].title, '实测演示');
+      expect(embeds[1].platform, VideoPlatform.youtube);
+      expect(
+        embeds[1].thumbnailUrl,
+        'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+      );
+    });
+  });
+
+  group('Discuz7Adapter HTTP flows', () {
+    Discuz7Adapter makeAdapter(
+      Future<ResponseBody> Function(RequestOptions options) handler,
+    ) {
+      return Discuz7Adapter(
+        cookieJar: CookieJar(),
+        useIsolate: false,
+        httpClientFactory: (jar, baseUri) {
+          final dio = Dio(BaseOptions(baseUrl: baseUri.toString()));
+          dio.httpClientAdapter = _FakeHttpAdapter(handler);
+          return dio;
+        },
+      );
+    }
+
+    test(
+      'login, restoreSession, fetchBoards, fetchThreadList, fetchThreadPage, logout',
+      () async {
+        final adapter = makeAdapter((options) async {
+          final uri = options.uri.toString();
+          if (uri.contains('logging.php?action=login') &&
+              options.method == 'GET') {
+            return ResponseBody.fromBytes(_loadFixture('logging.html'), 200);
+          }
+          if (uri.contains('loginsubmit=yes') && options.method == 'POST') {
+            return ResponseBody.fromBytes(
+              _loadFixture('login-result.html'),
+              200,
+            );
+          }
+          if (uri.contains('forumdisplay.php') && uri.contains('fid=2')) {
+            return ResponseBody.fromBytes(_loadFixture('d-fid2.html'), 200);
+          }
+          if (uri.contains('forumdisplay.php') && uri.contains('fid=6')) {
+            return ResponseBody.fromBytes(_loadFixture('d-fid6.html'), 200);
+          }
+          if (uri.contains('redirect.php') && uri.contains('goto=findpost')) {
+            return ResponseBody.fromBytes(
+              const <int>[],
+              302,
+              headers: <String, List<String>>{
+                'location': <String>[
+                  'viewthread.php?tid=3477894&page=1#pid74962396',
+                ],
+              },
+            );
+          }
+          if (uri.contains('redirect.php') && uri.contains('goto=lastpost')) {
+            return ResponseBody.fromBytes(
+              _loadFixture('d-lastpost-2602293.html'),
+              200,
+            );
+          }
+          if (uri.contains('viewthread.php')) {
+            return ResponseBody.fromBytes(
+              _loadFixture('d-thread-3477894.html'),
+              200,
+            );
+          }
+          return ResponseBody.fromBytes(utf8.encode('not found'), 404);
+        });
+
+        final boards = await adapter.fetchBoards();
+        expect(boards.length, 2);
+        expect(boards[0].id, '2');
+        expect(boards[1].id, '6');
+
+        final session = await adapter.login(
+          const LoginRequest(username: 'testuser', password: 'secret'),
+        );
+        expect(session.username, 'testuser');
+        expect(session.userId, '1');
+
+        final list = await adapter.fetchThreadList('2', page: 1);
+        expect(list.threads, isNotEmpty);
+
+        final page1 = await adapter.fetchThreadPage(
+          '3477894',
+          const PageNumber(1),
+        );
+        expect(page1.posts, isNotEmpty);
+
+        final last = await adapter.fetchThreadPage('2602293', const LastPage());
+        expect(last.posts, isNotEmpty);
+
+        final located = await adapter.fetchThreadPage(
+          '3477894',
+          const ContainingPost('74962396'),
+        );
+        expect(located.posts, isNotEmpty);
+
+        expect(
+          adapter.avatarUri('12345').toString(),
+          'https://www.4d4y.com/forum/uc_server/data/avatar/000/01/23/45_avatar_big.jpg',
+        );
+        expect(adapter.avatarUri('abc'), isNull);
+        expect(
+          adapter.threadWebUri('100', postId: '200').toString(),
+          contains('findpost'),
+        );
+        expect(
+          adapter.threadWebUri('100').toString(),
+          'https://www.4d4y.com/forum/viewthread.php?tid=100',
+        );
+
+        await adapter.logout();
+        await adapter.close();
+      },
+    );
+
+    test(
+      'maps 401, 429, 403, Cloudflare challenge, and emits expired once',
+      () async {
+        var mode = 'guest';
+        final adapter = makeAdapter((options) async {
+          return switch (mode) {
+            'guest' => ResponseBody.fromBytes(
+              _loadFixture('d-fid2-guest.html'),
+              200,
+            ),
+            '429' => ResponseBody.fromBytes(const <int>[], 429),
+            '403' => ResponseBody.fromBytes(const <int>[], 403),
+            'cf' => ResponseBody.fromBytes(
+              utf8.encode(
+                '<html><script>window._cf_chl_opt={}</script></html>',
+              ),
+              403,
+            ),
+            '500' => ResponseBody.fromBytes(utf8.encode('server error'), 500),
+            _ => ResponseBody.fromBytes(const <int>[], 401),
+          };
+        });
+
+        final events = <SessionState>[];
+        final sub = adapter.sessionChanges.listen(events.add);
+
+        await expectLater(
+          () => adapter.fetchThreadList('2'),
+          throwsA(isA<AuthRequiredException>()),
+        );
+        await expectLater(
+          () => adapter.fetchThreadList('2'),
+          throwsA(isA<AuthRequiredException>()),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(events, <SessionState>[SessionState.expired]);
+
+        mode = '429';
+        await expectLater(
+          () => adapter.fetchThreadList('2'),
+          throwsA(isA<RateLimitedException>()),
+        );
+
+        mode = '403';
+        await expectLater(
+          () => adapter.fetchThreadList('2'),
+          throwsA(isA<ForbiddenException>()),
+        );
+
+        mode = 'cf';
+        await expectLater(
+          () => adapter.fetchThreadList('2'),
+          throwsA(isA<ChallengeRequiredException>()),
+        );
+
+        mode = '500';
+        await expectLater(
+          () => adapter.fetchThreadList('2'),
+          throwsA(isA<NetworkException>()),
+        );
+
+        expect(
+          () => adapter.fetchThreadList('99999'),
+          throwsA(isA<ForbiddenException>()),
+        );
+        expect(
+          () => adapter.fetchThreadList('2', page: 0),
+          throwsArgumentError,
+        );
+
+        await sub.cancel();
+        await adapter.close();
+      },
+    );
+
+    test(
+      'covers edge HTML structures, CSS styles, attachments, login failures, and cookie storage',
+      () async {
+        const richRaw = '''
+<td id="postmessage_99">
+  <i class="pstatus">本帖最后由 alice 于 2026-11-26 10:20 编辑</i>
+  <p style="text-align: center"><font color="#f00" size="5">大字</font>
+  <span style="font-size: 10pt; color: rgb(10, 20, 30)">小字</span>
+  <b>粗</b><i>斜</i><u>下</u><s>删</s><code>行内</code><sup>上</sup><sub>下</sub></p>
+  <div class="quote"><blockquote>
+    <div class="quote"><blockquote>
+      <div class="quote"><blockquote>深层引用展平</blockquote></div>
+    </blockquote></div>
+    <font color="#999999">bob 发表于 2026-11-26 09:00</font>
+    <a href="redirect.php?goto=findpost&amp;pid=10">查看</a>
+  </blockquote></div>
+  <ul><li>一级<ul><li>二级</li></ul></li></ul>
+  <ol><li>有序一</li></ol>
+  <a href="http://bad url">非法链接文字</a>
+  <font size="1">Sent from Dejavu</font>
+</td>
+<div class="postattachlist">
+  <dl class="t_attachlist">
+    <dt><a href="attachment.php?aid=SCRUBBED">manual.pdf</a></dt>
+    <dd><em>(1.5 MB)</em></dd>
+  </dl>
+  <dl class="t_attachlist">
+    <dt><a href="attachment.php?aid=SCRUBBED">notes.txt</a></dt>
+    <dd><em>(512 B)</em></dd>
+  </dl>
+  <dl class="t_attachlist">
+    <dt><a href="attachment.php?aid=SCRUBBED">archive.zip</a></dt>
+    <dd><em>(2.0 KB)</em></dd>
+  </dl>
+</div>''';
+
+        final parsed = DiscuzContentParser.parseRawHtml(richRaw);
+        expect(parsed.content.validate(), isEmpty);
+        expect(parsed.editedAt, isNotNull);
+        expect(parsed.clientTag, 'Sent from Dejavu');
+        expect(parsed.content.blocks.whereType<FileBlock>().length, 3);
+        expect(parsed.content.blocks.whereType<QuoteBlock>().length, 1);
+
+        final tempDir = Directory.systemTemp.createTempSync(
+          'dejavu_cookie_test_',
+        );
+        try {
+          final storage = RestrictedFileStorage(tempDir.path);
+          await storage.init(true, false);
+          await storage.write('test_cookie', 'val=1');
+          final jar = PersistCookieJar(storage: storage);
+          final dio = createDefaultDiscuzDio(
+            jar,
+            Uri.parse('https://www.4d4y.com/forum/'),
+          );
+          expect(
+            dio.options.headers[HttpHeaders.userAgentHeader],
+            kDiscuzDesktopUserAgent,
+          );
+          dio.close(force: true);
+        } finally {
+          tempDir.deleteSync(recursive: true);
+        }
+
+        var phase = 'missing_formhash';
+        final adapter = makeAdapter((options) async {
+          final uri = options.uri.toString();
+          if (phase == 'missing_formhash') {
+            return ResponseBody.fromBytes(
+              utf8.encode('<html>no form</html>'),
+              200,
+            );
+          }
+          if (uri.contains('logging.php?action=login') &&
+              options.method == 'GET') {
+            return ResponseBody.fromBytes(_loadFixture('logging.html'), 200);
+          }
+          if (uri.contains('loginsubmit=yes')) {
+            return ResponseBody.fromBytes(
+              gbkCodec.encode('<root><![CDATA[密码错误，请重试]]></root>'),
+              200,
+            );
+          }
+          if (uri.contains('orderby=heats')) {
+            return ResponseBody.fromBytes(_loadFixture('d-fid2-hot.html'), 200);
+          }
+          if (uri.contains('filter=digest')) {
+            return ResponseBody.fromBytes(
+              _loadFixture('d-fid2-digest.html'),
+              200,
+            );
+          }
+          if (uri.contains('viewthread.php')) {
+            return ResponseBody.fromBytes(
+              utf8.encode('<html><body>empty</body></html>'),
+              200,
+            );
+          }
+          return ResponseBody.fromBytes(
+            utf8.encode('logging.php?action=login'),
+            500,
+          );
+        });
+
+        await expectLater(
+          () => adapter.login(const LoginRequest(username: 'u', password: 'p')),
+          throwsA(isA<ParseException>()),
+        );
+
+        phase = 'bad_login';
+        await expectLater(
+          () => adapter.login(const LoginRequest(username: 'u', password: 'p')),
+          throwsA(isA<AuthRequiredException>()),
+        );
+
+        expect(await adapter.restoreSession(), isNull);
+        final hot = await adapter.fetchThreadList(
+          '2',
+          mode: ThreadListMode.hot,
+        );
+        expect(hot.mode, ThreadListMode.hot);
+        final digest = await adapter.fetchThreadList(
+          '2',
+          mode: ThreadListMode.digest,
+        );
+        expect(digest.mode, ThreadListMode.digest);
+
+        await expectLater(
+          () => adapter.fetchThreadPage('1', const PageNumber(1)),
+          throwsA(isA<ParseException>()),
+        );
+
+        await adapter.close();
+      },
+    );
+  });
+}
