@@ -315,422 +315,431 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     return ColoredBox(
       color: tokens.bgCanvas,
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 22, 20, 96),
-            children: <Widget>[
-              Text(
-                'PREFERENCES & AI STUDIO',
-                style: type.microCaps.copyWith(color: tokens.accentEditorial),
-              ),
-              const SizedBox(height: 6),
-              Text('偏好设置与账本', style: type.masthead.copyWith(fontSize: 26)),
-              const SizedBox(height: 22),
-
-              // 1. Appearance & Typography
-              const _SectionTitle('外观与阅读排印'),
-              const SizedBox(height: 8),
-              DejavuSurface(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: <Widget>[
-                        for (final pref in DejavuThemePreference.values)
-                          EditorialButton(
-                            label: switch (pref) {
-                              DejavuThemePreference.system => '跟随系统',
-                              DejavuThemePreference.paper => 'Editorial Paper',
-                              DejavuThemePreference.obsidian => 'Obsidian Ink',
-                            },
-                            compact: true,
-                            variant: settings.themePreference == pref
-                                ? EditorialButtonVariant.primary
-                                : EditorialButtonVariant.subtle,
-                            onPressed: () => ref
-                                .read(appSettingsProvider.notifier)
-                                .updateAppearance(themePreference: pref),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: <Widget>[
-                        Text('正文字号', style: type.uiLabel),
-                        const Spacer(),
-                        Text(
-                          '${settings.bodyFontSize.toStringAsFixed(1)} px',
-                          style: type.metaMono.copyWith(
-                            color: tokens.accentEditorial,
-                          ),
-                        ),
-                      ],
-                    ),
-                    Slider(
-                      value: settings.bodyFontSize,
-                      min: 14.0,
-                      max: 19.0,
-                      divisions: 10,
-                      activeColor: tokens.accentEditorial,
-                      onChanged: (v) => ref
-                          .read(appSettingsProvider.notifier)
-                          .updateAppearance(bodyFontSize: v),
-                    ),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text('主标题使用衬线体（杂志排印风格）', style: type.uiLabel),
-                        ),
-                        Switch(
-                          value: settings.useSerifHeadings,
-                          activeThumbColor: tokens.accentEditorial,
-                          onChanged: (v) => ref
-                              .read(appSettingsProvider.notifier)
-                              .updateAppearance(useSerifHeadings: v),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: tokens.bgCanvas,
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rSm,
-                        ),
-                        border: Border.all(color: tokens.borderHairline),
-                      ),
-                      child: Text(
-                        '排印预览：在 680px 黄金测度下，克制的字距与 1.72 倍行高让长帖讨论拥有如精装读物般的呼吸感。',
-                        style: type.readingBody,
-                      ),
-                    ),
-                  ],
+      child: SafeArea(
+        bottom: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 96),
+              children: <Widget>[
+                Text(
+                  'PREFERENCES & AI STUDIO',
+                  style: type.microCaps.copyWith(color: tokens.accentEditorial),
                 ),
-              ),
+                const SizedBox(height: 6),
+                Text('偏好设置与账本', style: type.masthead.copyWith(fontSize: 26)),
+                const SizedBox(height: 22),
 
-              const SizedBox(height: 24),
-
-              // 2. BYO LLM Configuration
-              const _SectionTitle('AI 引擎配置（自带 OpenAI 兼容端点）'),
-              const SizedBox(height: 8),
-              DejavuSurface(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            '启用 AI 能力（单帖总结 / 每日简报 / 热帖雷达）',
-                            style: type.uiLabel,
-                          ),
-                        ),
-                        Switch(
-                          value: _aiEnabled,
-                          activeThumbColor: tokens.accentAi,
-                          onChanged: (v) => setState(() => _aiEnabled = v),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Text('端点预设', style: type.microCaps),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: <Widget>[
-                        for (final preset in LlmEndpointPreset.all)
-                          InkWell(
-                            onTap: () {
-                              setState(() {
-                                _presetId = preset.id;
-                                if (preset.baseUrl.isNotEmpty) {
-                                  _baseUrlCtrl.text = preset.baseUrl;
-                                }
-                                _contextCtrl.text =
-                                    '${preset.defaultContextWindow}';
-                              });
-                            },
-                            borderRadius: BorderRadius.circular(
-                              DejavuThemeTokens.rPill,
+                // 1. Appearance & Typography
+                const _SectionTitle('外观与阅读排印'),
+                const SizedBox(height: 8),
+                DejavuSurface(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          for (final pref in DejavuThemePreference.values)
+                            EditorialButton(
+                              label: switch (pref) {
+                                DejavuThemePreference.system => '跟随系统',
+                                DejavuThemePreference.paper =>
+                                  'Editorial Paper',
+                                DejavuThemePreference.obsidian =>
+                                  'Obsidian Ink',
+                              },
+                              compact: true,
+                              variant: settings.themePreference == pref
+                                  ? EditorialButtonVariant.primary
+                                  : EditorialButtonVariant.subtle,
+                              onPressed: () => ref
+                                  .read(appSettingsProvider.notifier)
+                                  .updateAppearance(themePreference: pref),
                             ),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: _presetId == preset.id
-                                    ? tokens.accentAiSoft
-                                    : tokens.bgSubtle,
-                                borderRadius: BorderRadius.circular(
-                                  DejavuThemeTokens.rPill,
-                                ),
-                                border: Border.all(
-                                  color: _presetId == preset.id
-                                      ? tokens.accentAi.withValues(alpha: 0.4)
-                                      : tokens.borderHairline,
-                                ),
-                              ),
-                              child: Text(
-                                preset.label,
-                                style: type.uiLabel.copyWith(
-                                  fontSize: 12,
-                                  color: _presetId == preset.id
-                                      ? tokens.accentAi
-                                      : tokens.inkSecondary,
-                                ),
-                              ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: <Widget>[
+                          Text('正文字号', style: type.uiLabel),
+                          const Spacer(),
+                          Text(
+                            '${settings.bodyFontSize.toStringAsFixed(1)} px',
+                            style: type.metaMono.copyWith(
+                              color: tokens.accentEditorial,
                             ),
                           ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    _LabeledInput(
-                      label: 'Base URL',
-                      controller: _baseUrlCtrl,
-                      hint: 'https://api.openai.com/v1',
-                      fieldKey: const Key('settings_base_url'),
-                    ),
-                    const SizedBox(height: 12),
-                    _LabeledInput(
-                      label: 'API Key（当前存储：$fallbackLabel）',
-                      controller: _apiKeyCtrl,
-                      hint: 'sk-...',
-                      obscureText: _obscureApiKey,
-                      fieldKey: const Key('settings_api_key'),
-                      suffix: IconButton(
-                        onPressed: () =>
-                            setState(() => _obscureApiKey = !_obscureApiKey),
-                        icon: Icon(
-                          _obscureApiKey
-                              ? FLucideIcons.eye
-                              : FLucideIcons.eyeOff,
-                          size: 16,
-                          color: tokens.inkTertiary,
+                        ],
+                      ),
+                      Slider(
+                        value: settings.bodyFontSize,
+                        min: 14.0,
+                        max: 19.0,
+                        divisions: 10,
+                        activeColor: tokens.accentEditorial,
+                        onChanged: (v) => ref
+                            .read(appSettingsProvider.notifier)
+                            .updateAppearance(bodyFontSize: v),
+                      ),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              '主标题使用衬线体（杂志排印风格）',
+                              style: type.uiLabel,
+                            ),
+                          ),
+                          Switch(
+                            value: settings.useSerifHeadings,
+                            activeThumbColor: tokens.accentEditorial,
+                            onChanged: (v) => ref
+                                .read(appSettingsProvider.notifier)
+                                .updateAppearance(useSerifHeadings: v),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: tokens.bgCanvas,
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rSm,
+                          ),
+                          border: Border.all(color: tokens.borderHairline),
+                        ),
+                        child: Text(
+                          '排印预览：在 680px 黄金测度下，克制的字距与 1.72 倍行高让长帖讨论拥有如精装读物般的呼吸感。',
+                          style: type.readingBody,
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: <Widget>[
-                        Expanded(
-                          child: _LabeledInput(
-                            label: '模型名',
-                            controller: _modelCtrl,
-                            hint: '例如 gpt-6.1-terra / deepseek-chat',
-                            fieldKey: const Key('settings_model'),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 24),
+
+                // 2. BYO LLM Configuration
+                const _SectionTitle('AI 引擎配置（自带 OpenAI 兼容端点）'),
+                const SizedBox(height: 8),
+                DejavuSurface(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              '启用 AI 能力（单帖总结 / 每日简报 / 热帖雷达）',
+                              style: type.uiLabel,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        EditorialButton(
-                          key: const Key('settings_list_models'),
-                          label: _loadingModels ? '拉取中…' : '拉取模型',
-                          compact: true,
-                          variant: EditorialButtonVariant.subtle,
-                          onPressed: _loadingModels ? null : _fetchModels,
-                        ),
-                      ],
-                    ),
-                    if (_discoveredModels.isNotEmpty) ...<Widget>[
+                          Switch(
+                            value: _aiEnabled,
+                            activeThumbColor: tokens.accentAi,
+                            onChanged: (v) => setState(() => _aiEnabled = v),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Text('端点预设', style: type.microCaps),
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 6,
                         runSpacing: 6,
                         children: <Widget>[
-                          for (final m in _discoveredModels.take(10))
+                          for (final preset in LlmEndpointPreset.all)
                             InkWell(
-                              onTap: () => setState(() => _modelCtrl.text = m),
+                              onTap: () {
+                                setState(() {
+                                  _presetId = preset.id;
+                                  if (preset.baseUrl.isNotEmpty) {
+                                    _baseUrlCtrl.text = preset.baseUrl;
+                                  }
+                                  _contextCtrl.text =
+                                      '${preset.defaultContextWindow}';
+                                });
+                              },
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rPill,
+                              ),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
+                                  horizontal: 10,
+                                  vertical: 5,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: tokens.bgSubtle,
+                                  color: _presetId == preset.id
+                                      ? tokens.accentAiSoft
+                                      : tokens.bgSubtle,
                                   borderRadius: BorderRadius.circular(
-                                    DejavuThemeTokens.rXs,
+                                    DejavuThemeTokens.rPill,
+                                  ),
+                                  border: Border.all(
+                                    color: _presetId == preset.id
+                                        ? tokens.accentAi.withValues(alpha: 0.4)
+                                        : tokens.borderHairline,
                                   ),
                                 ),
-                                child: Text(m, style: type.metaMono),
+                                child: Text(
+                                  preset.label,
+                                  style: type.uiLabel.copyWith(
+                                    fontSize: 12,
+                                    color: _presetId == preset.id
+                                        ? tokens.accentAi
+                                        : tokens.inkSecondary,
+                                  ),
+                                ),
                               ),
                             ),
                         ],
                       ),
-                    ],
-                    const SizedBox(height: 14),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: _LabeledInput(
-                            label: '日预算上限 (tok)',
-                            controller: _dailyLimitCtrl,
-                            hint: '300000',
-                            keyboardType: TextInputType.number,
+                      const SizedBox(height: 14),
+                      _LabeledInput(
+                        label: 'Base URL',
+                        controller: _baseUrlCtrl,
+                        hint: 'https://api.openai.com/v1',
+                        fieldKey: const Key('settings_base_url'),
+                      ),
+                      const SizedBox(height: 12),
+                      _LabeledInput(
+                        label: 'API Key（当前存储：$fallbackLabel）',
+                        controller: _apiKeyCtrl,
+                        hint: 'sk-...',
+                        obscureText: _obscureApiKey,
+                        fieldKey: const Key('settings_api_key'),
+                        suffix: IconButton(
+                          onPressed: () =>
+                              setState(() => _obscureApiKey = !_obscureApiKey),
+                          icon: Icon(
+                            _obscureApiKey
+                                ? FLucideIcons.eye
+                                : FLucideIcons.eyeOff,
+                            size: 16,
+                            color: tokens.inkTertiary,
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _LabeledInput(
-                            label: '月预算上限 (tok)',
-                            controller: _monthlyLimitCtrl,
-                            hint: '5000000',
-                            keyboardType: TextInputType.number,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: _LabeledInput(
-                            label: '输入单价 (\$/1M，可选)',
-                            controller: _inPriceCtrl,
-                            hint: '例如 2.5',
-                            keyboardType: TextInputType.number,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _LabeledInput(
-                            label: '输出单价 (\$/1M，可选)',
-                            controller: _outPriceCtrl,
-                            hint: '例如 10.0',
-                            keyboardType: TextInputType.number,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
-                        EditorialButton(
-                          key: const Key('settings_save_llm'),
-                          label: '保存配置',
-                          icon: FLucideIcons.check,
-                          variant: EditorialButtonVariant.ai,
-                          onPressed: _saveLlmSettings,
-                        ),
-                        EditorialButton(
-                          key: const Key('settings_test_connection'),
-                          label: _testingConnection ? '测试中…' : '测试连接',
-                          icon: FLucideIcons.activity,
-                          variant: EditorialButtonVariant.subtle,
-                          onPressed: _testingConnection
-                              ? null
-                              : _testConnection,
-                        ),
-                        if (_connectionStatus != null)
-                          Text(
-                            _connectionStatus!,
-                            style: type.metaMono.copyWith(
-                              color: _connectionOk
-                                  ? tokens.semanticTrade
-                                  : tokens.semanticDanger,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                      ],
-                    ),
-                    if (_saveNotice != null) ...<Widget>[
-                      const SizedBox(height: 10),
-                      Text(
-                        _saveNotice!,
-                        style: type.metaMono.copyWith(
-                          color: tokens.semanticTrade,
                         ),
                       ),
-                    ],
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 24),
-
-              // 3. Token Usage Ledger
-              UsageLedgerCard(
-                exportDirectoryOverride: widget.csvExportDirectoryOverride,
-              ),
-
-              const SizedBox(height: 24),
-
-              // 4. Storage & Session
-              const _SectionTitle('本地存储与账号'),
-              const SizedBox(height: 8),
-              DejavuSurface(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                '帖子缓存占用（200 MiB 自动淘汰上限）',
-                                style: type.uiLabel,
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                _logicalCacheBytes == null
-                                    ? '计算中…'
-                                    : _formatBytes(_logicalCacheBytes!),
-                                style: type.metaMono,
-                              ),
-                            ],
-                          ),
-                        ),
-                        EditorialButton(
-                          key: const Key('settings_clear_cache'),
-                          label: _clearingCache ? '清理中…' : '清空帖子缓存',
-                          icon: FLucideIcons.trash2,
-                          compact: true,
-                          variant: EditorialButtonVariant.subtle,
-                          onPressed: _clearingCache ? null : _clearPostCache,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Divider(height: 1, color: tokens.borderHairline),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            '退出当前 4D4Y 账号并清除本地 Cookie',
-                            style: type.uiLabel.copyWith(
-                              color: tokens.inkSecondary,
+                      const SizedBox(height: 12),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: <Widget>[
+                          Expanded(
+                            child: _LabeledInput(
+                              label: '模型名',
+                              controller: _modelCtrl,
+                              hint: '例如 gpt-6.1-terra / deepseek-chat',
+                              fieldKey: const Key('settings_model'),
                             ),
                           ),
-                        ),
-                        EditorialButton(
-                          key: const Key('settings_logout'),
-                          label: '退出登录',
-                          icon: FLucideIcons.logOut,
-                          compact: true,
-                          variant: EditorialButtonVariant.subtle,
-                          onPressed: _logout,
+                          const SizedBox(width: 8),
+                          EditorialButton(
+                            key: const Key('settings_list_models'),
+                            label: _loadingModels ? '拉取中…' : '拉取模型',
+                            compact: true,
+                            variant: EditorialButtonVariant.subtle,
+                            onPressed: _loadingModels ? null : _fetchModels,
+                          ),
+                        ],
+                      ),
+                      if (_discoveredModels.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            for (final m in _discoveredModels.take(10))
+                              InkWell(
+                                onTap: () =>
+                                    setState(() => _modelCtrl.text = m),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: tokens.bgSubtle,
+                                    borderRadius: BorderRadius.circular(
+                                      DejavuThemeTokens.rXs,
+                                    ),
+                                  ),
+                                  child: Text(m, style: type.metaMono),
+                                ),
+                              ),
+                          ],
                         ),
                       ],
-                    ),
-                  ],
+                      const SizedBox(height: 14),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: _LabeledInput(
+                              label: '日预算上限 (tok)',
+                              controller: _dailyLimitCtrl,
+                              hint: '300000',
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _LabeledInput(
+                              label: '月预算上限 (tok)',
+                              controller: _monthlyLimitCtrl,
+                              hint: '5000000',
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: _LabeledInput(
+                              label: '输入单价 (\$/1M，可选)',
+                              controller: _inPriceCtrl,
+                              hint: '例如 2.5',
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _LabeledInput(
+                              label: '输出单价 (\$/1M，可选)',
+                              controller: _outPriceCtrl,
+                              hint: '例如 10.0',
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          EditorialButton(
+                            key: const Key('settings_save_llm'),
+                            label: '保存配置',
+                            icon: FLucideIcons.check,
+                            variant: EditorialButtonVariant.ai,
+                            onPressed: _saveLlmSettings,
+                          ),
+                          EditorialButton(
+                            key: const Key('settings_test_connection'),
+                            label: _testingConnection ? '测试中…' : '测试连接',
+                            icon: FLucideIcons.activity,
+                            variant: EditorialButtonVariant.subtle,
+                            onPressed: _testingConnection
+                                ? null
+                                : _testConnection,
+                          ),
+                          if (_connectionStatus != null)
+                            Text(
+                              _connectionStatus!,
+                              style: type.metaMono.copyWith(
+                                color: _connectionOk
+                                    ? tokens.semanticTrade
+                                    : tokens.semanticDanger,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (_saveNotice != null) ...<Widget>[
+                        const SizedBox(height: 10),
+                        Text(
+                          _saveNotice!,
+                          style: type.metaMono.copyWith(
+                            color: tokens.semanticTrade,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+
+                const SizedBox(height: 24),
+
+                // 3. Token Usage Ledger
+                UsageLedgerCard(
+                  exportDirectoryOverride: widget.csvExportDirectoryOverride,
+                ),
+
+                const SizedBox(height: 24),
+
+                // 4. Storage & Session
+                const _SectionTitle('本地存储与账号'),
+                const SizedBox(height: 8),
+                DejavuSurface(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  '帖子缓存占用（200 MiB 自动淘汰上限）',
+                                  style: type.uiLabel,
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  _logicalCacheBytes == null
+                                      ? '计算中…'
+                                      : _formatBytes(_logicalCacheBytes!),
+                                  style: type.metaMono,
+                                ),
+                              ],
+                            ),
+                          ),
+                          EditorialButton(
+                            key: const Key('settings_clear_cache'),
+                            label: _clearingCache ? '清理中…' : '清空帖子缓存',
+                            icon: FLucideIcons.trash2,
+                            compact: true,
+                            variant: EditorialButtonVariant.subtle,
+                            onPressed: _clearingCache ? null : _clearPostCache,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Divider(height: 1, color: tokens.borderHairline),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              '退出当前 4D4Y 账号并清除本地 Cookie',
+                              style: type.uiLabel.copyWith(
+                                color: tokens.inkSecondary,
+                              ),
+                            ),
+                          ),
+                          EditorialButton(
+                            key: const Key('settings_logout'),
+                            label: '退出登录',
+                            icon: FLucideIcons.logOut,
+                            compact: true,
+                            variant: EditorialButtonVariant.subtle,
+                            onPressed: _logout,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

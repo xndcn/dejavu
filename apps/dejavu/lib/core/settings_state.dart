@@ -319,10 +319,13 @@ class AppSettingsController extends Notifier<AppSettings> {
     await prefs.setBool('useSerifHeadings', next.useSerifHeadings);
   }
 
-  Future<void> toggleThemeQuick() async {
-    final next = state.themePreference == DejavuThemePreference.paper
-        ? DejavuThemePreference.obsidian
-        : DejavuThemePreference.paper;
+  Future<void> toggleThemeQuick({bool? currentlyDark}) async {
+    final isCurrentlyDark =
+        currentlyDark ??
+        state.themePreference == DejavuThemePreference.obsidian;
+    final next = isCurrentlyDark
+        ? DejavuThemePreference.paper
+        : DejavuThemePreference.obsidian;
     await updateAppearance(themePreference: next);
   }
 

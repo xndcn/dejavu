@@ -402,7 +402,15 @@ class Discuz7Adapter implements ForumAdapter {
     } on ForumException {
       rethrow;
     } on DioException catch (error) {
-      throw NetworkException(error.message ?? '网络请求失败', error);
+      final msg = switch (error.type) {
+        DioExceptionType.connectionTimeout ||
+        DioExceptionType.sendTimeout ||
+        DioExceptionType.receiveTimeout => '连接超时，请检查网络后重试',
+        DioExceptionType.connectionError => '无法连接 4D4Y 服务器，请检查网络连接',
+        DioExceptionType.badCertificate => 'TLS 安全证书校验失败',
+        _ => '网络请求失败，请稍后重试',
+      };
+      throw NetworkException(msg, error);
     } catch (error) {
       throw NetworkException('网络请求异常', error);
     }

@@ -476,6 +476,7 @@ class PostContentView extends StatelessWidget {
             slotWidth: slotWidth,
             slotHeight: slotHeight,
             isClampedTall: isClampedTall,
+            containFit: block.width == null || block.height == null,
             onTap: () => onOpenImage(heroTag, block),
             imageWidgetBuilder: imageWidgetBuilder,
           ),
@@ -539,6 +540,7 @@ class _FixedSlotImageCard extends StatelessWidget {
     required this.slotHeight,
     required this.isClampedTall,
     required this.onTap,
+    this.containFit = false,
     this.imageWidgetBuilder,
   });
 
@@ -547,6 +549,7 @@ class _FixedSlotImageCard extends StatelessWidget {
   final double slotWidth;
   final double slotHeight;
   final bool isClampedTall;
+  final bool containFit;
   final VoidCallback onTap;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
 
@@ -563,7 +566,7 @@ class _FixedSlotImageCard extends StatelessWidget {
             block.thumbUrl ?? block.url,
             width: slotWidth,
             height: slotHeight,
-            fit: isClampedTall ? BoxFit.cover : BoxFit.cover,
+            fit: containFit ? BoxFit.contain : BoxFit.cover,
             alignment: isClampedTall ? Alignment.topCenter : Alignment.center,
             cache: true,
             cacheWidth: decodeWidth,

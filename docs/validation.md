@@ -50,3 +50,27 @@
 | **5. 稳健性与边角细节 (15%)** | **95 / 100** | 320px + 1.5x 字体缩放全页面（列表/阅读/情报/设置）零溢出；离线缓存横幅；会话过期去重单次跳转且保资产；Linux `libsecret` 不可用显式双选降级；480px 长图夹紧；20 份真实 GBK 脱敏 Fixture 零隐私泄露。 |
 | **加权总评** | **94.1 / 100** | **全部维度 ≥ 90 分，零否决项，达到封版交付标准。** |
 
+## 5. Android 模拟器真机走查与验收（`Medium_Phone_API_36.0` · 1080×2400）
+
+在真实 KVM 加速 Android 16 (API 36) 模拟器（`emulator-5554`，Impeller OpenGLES 渲染后端）上安装 Release APK 并执行两轮全链路交互与逐屏截图视觉审查：
+
+### 发现并当场修复的真机问题（全部已复验闭环）
+1. **P0 — Release 包联网与外链权限**：`apps/dejavu/android/app/src/main/AndroidManifest.xml` 补齐 `android.permission.INTERNET`、`android:label="Dejavu"` 及 Android 11+ `http`/`https` `<queries>`，复验后 4D4Y 实登与 OpenAI 接口直连畅通。
+2. **P1 — 首次无缓存断网登录路由**：`LoginPage` 仅在本地存在列表缓存时允许断网直接进入列表，无缓存时留驻登录页并给出清晰提示。
+3. **P1 — 首次主题切换逻辑**：`AppSettingsController.toggleThemeQuick(currentlyDark: tokens.isDark)` 修复从 `system` 亮色态首次点击月亮图标未立刻切暗的问题。
+4. **视觉与排印打磨**：
+   - `DioException` 原始英文诊断文案映射为克制中文提示；
+   - `EditorialButton` 全宽按钮内图标与文字居中；
+   - `EditorialFeedRow` 右侧回复时间齐边右对齐（Swiss 时刻表对齐）；
+   - `PostContentView` 未知宽高比图片改用 `BoxFit.contain`（保持定高防跳动的同时不再裁切横向文字截图）；
+   - `SettingsPage` 补齐顶部 `SafeArea` 避免滚动或标题贴近状态栏；
+   - `IntelligenceHubPage` 热帖雷达按钮去除与图标重复的 `✦` 字符。
+
+### 真机复验结果
+- **登录与缓存抢跑**：实登 4D4Y (`dx3906`) 成功，冷重启缓存抢跑秒出并浮现 10 秒 `↺ 回溯` 胶囊；
+- **列表三态实测**：同屏实测呈现 `neverRead`（实心朱砂红点）、`hasNewReplies`（空心朱砂环）与 `caughtUp`（无红点降调）；Buy & Sell 真实解析价格（`¥550`）与 `包邮` 微标；
+- **阅读与暗房画廊**：Paper / Obsidian 实时 `Aa` 排印切换平滑无卡顿；实拍图片无裁切展示；点击进入暗房画廊 `图 1 / 1` 与返回丝滑；
+- **AI 情报与 Android Keystore**：热帖雷达 Stage 1 零 Token 秒出真实榜单，设置页 API Key 正常写入原生 Android Keystore（`系统密钥环`）；
+- **稳定性**：全流程 `adb logcat` **0** `FATAL EXCEPTION`、**0** `FlutterError`、**0** `RenderFlex overflowed`。
+
+

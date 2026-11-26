@@ -743,7 +743,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                     key: const Key('radar_enrich_button'),
                     label: radar?.isLlmEnriched == true
                         ? '刷新 AI 推荐'
-                        : '✦ 用 AI 聚类并生成推荐语',
+                        : '用 AI 聚类并生成推荐语',
                     icon: FLucideIcons.sparkles,
                     compact: true,
                     variant: EditorialButtonVariant.ai,

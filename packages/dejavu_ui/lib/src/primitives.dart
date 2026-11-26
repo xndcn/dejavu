@@ -343,6 +343,7 @@ class EditorialButton extends StatelessWidget {
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
               children: <Widget>[
                 if (icon != null) ...<Widget>[
                   Icon(icon, size: compact ? 13 : 15, color: fg),

@@ -110,7 +110,16 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       setState(() => _restoring = false);
     } on NetworkException {
       if (!mounted) return;
-      _enterHomeOnce();
+      final hasCache = await repo.hasCachedThreadList('2');
+      if (!mounted) return;
+      if (hasCache) {
+        _enterHomeOnce();
+      } else {
+        setState(() {
+          _restoring = false;
+          _errorMessage = '网络连接失败，请检查网络后重试';
+        });
+      }
     } on ForumException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -202,8 +211,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               right: 16,
               child: IconButton(
                 tooltip: '切换主题',
-                onPressed: () =>
-                    ref.read(appSettingsProvider.notifier).toggleThemeQuick(),
+                onPressed: () => ref
+                    .read(appSettingsProvider.notifier)
+                    .toggleThemeQuick(currentlyDark: tokens.isDark),
                 icon: Icon(
                   tokens.isDark ? FLucideIcons.sun : FLucideIcons.moon,
                   size: 18,

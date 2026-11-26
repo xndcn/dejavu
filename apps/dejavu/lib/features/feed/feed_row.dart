@@ -285,7 +285,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                         ),
                         const SizedBox(width: 6),
                         // Right-side dual anchor: reply count + lastPostAt -> LastPage()
-                        Flexible(
+                        Expanded(
                           flex: 6,
                           child: Tooltip(
                             message: '直达最新回复页',
@@ -300,7 +300,6 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                                 ),
                                 child: Align(
                                   alignment: Alignment.centerRight,
-                                  widthFactor: 1.0,
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     mainAxisAlignment: MainAxisAlignment.end,

@@ -542,6 +542,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                   // Sort + Subforums + Pinned + Unread Filter Strip
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.only(right: 12),
                     child: Row(
                       children: <Widget>[
                         _FilterChip(

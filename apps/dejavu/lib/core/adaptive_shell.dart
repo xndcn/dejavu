@@ -73,8 +73,9 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
             children: <Widget>[
               DejavuDesktopTitleBar(
                 onOpenCommandPalette: onOpenCommandPalette,
-                onToggleTheme: () =>
-                    ref.read(appSettingsProvider.notifier).toggleThemeQuick(),
+                onToggleTheme: () => ref
+                    .read(appSettingsProvider.notifier)
+                    .toggleThemeQuick(currentlyDark: tokens.isDark),
                 onToggleAiPane: () =>
                     ref.read(aiSidePaneOpenProvider.notifier).toggle(),
                 aiPaneOpen: aiPaneOpen,
