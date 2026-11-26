@@ -3,5 +3,9 @@ library;
 
 export 'src/llm_provider.dart';
 export 'src/openai_compatible_provider.dart';
+export 'src/post_compressor.dart';
+export 'src/stores.dart';
+export 'src/thread_summary_service.dart';
+export 'src/token_estimator.dart';
 
 String aiCorePackageVersion() => '0.1.0';
