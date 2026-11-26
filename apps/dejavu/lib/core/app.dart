@@ -13,6 +13,7 @@ import '../features/auth/login_page.dart';
 import '../features/command_palette/command_palette_dialog.dart';
 import '../features/feed/feed_page.dart';
 import '../features/reader/thread_reader_pane.dart';
+import '../features/settings/settings_page.dart';
 import 'adaptive_shell.dart';
 import 'keyboard_shortcuts.dart';
 import 'providers.dart';
@@ -227,10 +228,11 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         if (widget.settingsBuilder != null) {
           return widget.settingsBuilder!(ctx);
         }
-        return const EditorialEmptyState(
-          icon: FLucideIcons.slidersHorizontal,
-          title: '偏好与设置',
-          subtitle: '模型配置、主题排印与 Token 账本',
+        return SettingsPage(
+          onLoggedOut: () {
+            ref.read(selectedThreadProvider.notifier).select(null);
+            _router.go('/login');
+          },
         );
       },
     );
