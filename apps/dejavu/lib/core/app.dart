@@ -53,7 +53,6 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
   late final ActiveReadFlusher _readFlusher;
   StreamSubscription<SessionState>? _sessionSub;
   bool _handlingExpiry = false;
-  bool _hideMobileChrome = false;
   bool _paletteOpen = false;
   bool _cheatsheetOpen = false;
 
@@ -165,7 +164,6 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
 
   Widget _buildWorkspace(BuildContext context) {
     return AdaptiveWorkspaceShell(
-      hideMobileChrome: _hideMobileChrome,
       enableWindowControls: widget.enableWindowControls,
       onOpenCommandPalette: _openCommandPalette,
       onMobileOpenThread: (selection) {
@@ -177,11 +175,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         isWide: isWide,
         onScrollChromeVisibilityChanged: isWide
             ? null
-            : (hide) {
-                if (_hideMobileChrome != hide && mounted) {
-                  setState(() => _hideMobileChrome = hide);
-                }
-              },
+            : (hide) => ref.read(mobileChromeHiddenProvider.notifier).set(hide),
         onOpenThread: (selection) {
           if (isWide) {
             ref.read(selectedThreadProvider.notifier).select(selection);
@@ -306,7 +300,9 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                 return Column(
                   children: <Widget>[
                     Container(
-                      color: tokens.accentAiSoft.withValues(alpha: 0.45),
+                      color: tokens.accentAi.withValues(
+                        alpha: tokens.isDark ? 0.12 : 0.055,
+                      ),
                       padding: const EdgeInsets.only(top: 10, bottom: 2),
                       child: Center(
                         child: Container(

@@ -200,11 +200,19 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
     required DejavuThemeTokens tokens,
     required int activeTab,
   }) {
+    final effectiveHideChrome =
+        hideMobileChrome ||
+        (activeTab == 0 && ref.watch(mobileChromeHiddenProvider));
     final body = switch (activeTab) {
       0 => feedBuilder(context, false),
       1 => intelligenceHubBuilder(context),
       _ => settingsBuilder(context),
     };
+
+    void selectTab(int index) {
+      ref.read(mobileChromeHiddenProvider.notifier).set(false);
+      ref.read(activeNavTabProvider.notifier).set(index);
+    }
 
     return Scaffold(
       backgroundColor: tokens.bgCanvas,
@@ -218,7 +226,7 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
             bottom: 0,
             child: AnimatedOpacity(
               duration: DejavuMotion.standard(context),
-              opacity: hideMobileChrome ? 0.0 : 1.0,
+              opacity: effectiveHideChrome ? 0.0 : 1.0,
               child: const BottomChromeScrim(height: 86),
             ),
           ),
@@ -228,7 +236,7 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
             curve: DejavuMotion.standardCurve,
             left: 20,
             right: 20,
-            bottom: hideMobileChrome ? -80 : 12,
+            bottom: effectiveHideChrome ? -96 : 12,
             child: SafeArea(
               top: false,
               child: Center(
@@ -248,23 +256,20 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
                           icon: FLucideIcons.newspaper,
                           label: '版块',
                           selected: activeTab == 0,
-                          onTap: () =>
-                              ref.read(activeNavTabProvider.notifier).set(0),
+                          onTap: () => selectTab(0),
                         ),
                         _MobileNavItem(
                           icon: FLucideIcons.sparkles,
                           label: '情报',
                           selected: activeTab == 1,
                           accentColor: tokens.accentAi,
-                          onTap: () =>
-                              ref.read(activeNavTabProvider.notifier).set(1),
+                          onTap: () => selectTab(1),
                         ),
                         _MobileNavItem(
                           icon: FLucideIcons.slidersHorizontal,
                           label: '我的',
                           selected: activeTab == 2,
-                          onTap: () =>
-                              ref.read(activeNavTabProvider.notifier).set(2),
+                          onTap: () => selectTab(2),
                         ),
                       ],
                     ),

@@ -13,15 +13,15 @@
   - `ai_core`：**86.53%**（681 / 787 lines）
   - `forum_store`：**86.21%**（950 / 1102 lines）
 - **Flutter UI 与端到端测试**：
-  - `packages/dejavu_ui`：5/5 通过（含 Paper/Obsidian WCAG AAA/AA 对比度、`adaptForumColor`、Forui 桥接）
-  - `apps/dejavu`：17/17 通过（字体资产、登录与会话抢跑、列表 320px/1.5x 与买卖徽标、阅读画布 8+5 IR 渲染与暗房画廊、单帖 AI 摘要流式/取消/`[n]` 跳楼、每日简报与两阶段热帖雷达、焦点安全快捷键与 `Ctrl+K` 命令面板、偏好设置与 Linux `libsecret` 降级与 RFC 4180 CSV 导出、前插页锚点 `≤ 0.5px` 收敛与 150 楼长帖流畅滚动、320px/1.5x 全页零溢出与离线/会话过期回归）
+  - `packages/dejavu_ui`：6/6 通过（含 Paper/Obsidian WCAG AAA/AA 对比度、`adaptForumColor`、Forui 桥接、触感交互原语 `TactilePress`/`EditorialSheetContainer`/`SwipeActionTile`/`EditorialSegmentedControl`/`EditorialFloatingPill`/`BottomChromeScrim`）
+  - `apps/dejavu`：18/18 通过（字体资产、登录与会话抢跑、列表 320px/1.5x 与买卖徽标、原位展开置顶抽屉、非侵入式「有 N 条新动态」SWR 缓冲、阅读画布 8+5 IR 渲染与暗房画廊、一键「只看楼主」、引用/AI 跳楼 `← 返回 #X 楼` 胶囊、定制 `Aa` 纸面色卡与刻度触觉跳页器、单帖 AI 摘要流式/取消/`[n]` 跳楼、每日简报去重主 CTA 与两阶段热帖雷达、焦点安全快捷键与 `Ctrl+K` / `?` 速查浮层、偏好设置与 Linux `libsecret` 降级与 RFC 4180 CSV 导出、前插页锚点 `≤ 0.5px` 收敛与 150 楼长帖流畅滚动、320px/1.5x 全页零溢出与离线/会话过期回归）
 
 ## 2. 双端 Release 构建产物体检
 
 | 目标平台 | 构建命令 | 产物路径 | 结果 |
 |---|---|---|---|
 | **Linux Desktop (x64)** | `flutter build linux --release` | `apps/dejavu/build/linux/x64/release/bundle/dejavu` | **通过**（纯 Dart `flutter_secure_storage_linux` 免 `libsecret-1-dev` 编译依赖） |
-| **Android (Release APK)** | `flutter build apk --release` | `apps/dejavu/build/app/outputs/flutter-apk/app-release.apk` (73.1 MB) | **通过**（`lucide.ttf` 瘦身 97.7%，`MaterialIcons` 瘦身 99.9%，原生 Android Keystore） |
+| **Android (Release APK)** | `flutter build apk --release` | `apps/dejavu/build/app/outputs/flutter-apk/app-release.apk` (73.4 MB) | **通过**（`lucide.ttf` 瘦身 97.5%，`MaterialIcons` 瘦身 99.9%，原生 Android Keystore） |
 
 ## 3. 真实在线只读冒烟测试（4D4Y + OpenAI `gpt-6.1-terra`）
 
@@ -67,10 +67,28 @@
    - `IntelligenceHubPage` 热帖雷达按钮去除与图标重复的 `✦` 字符。
 
 ### 真机复验结果
-- **登录与缓存抢跑**：实登 4D4Y (`dx3906`) 成功，冷重启缓存抢跑秒出并浮现 10 秒 `↺ 回溯` 胶囊；
+- **登录与缓存抢跑**：实登 4D4Y (`dx3906`) 成功，冷重启缓存抢跑秒出；
 - **列表三态实测**：同屏实测呈现 `neverRead`（实心朱砂红点）、`hasNewReplies`（空心朱砂环）与 `caughtUp`（无红点降调）；Buy & Sell 真实解析价格（`¥550`）与 `包邮` 微标；
 - **阅读与暗房画廊**：Paper / Obsidian 实时 `Aa` 排印切换平滑无卡顿；实拍图片无裁切展示；点击进入暗房画廊 `图 1 / 1` 与返回丝滑；
 - **AI 情报与 Android Keystore**：热帖雷达 Stage 1 零 Token 秒出真实榜单，设置页 API Key 正常写入原生 Android Keystore（`系统密钥环`）；
 - **稳定性**：全流程 `adb logcat` **0** `FATAL EXCEPTION`、**0** `FlutterError`、**0** `RenderFlex overflowed`。
+
+## 6. 交互范式 v2.0 全面重构与二次真机视觉精修（告别 PoC 遗留）
+
+围绕 Readwise Reader / Matter / Apollo / Linear 行业标杆对全部沿用自 4d4y PoC 的旧交互进行彻底重构，并在 `Medium_Phone_API_36.0` 真机模拟器上完成两轮全屏像素级视觉审计与闭环修复：
+
+### 重构核心升级
+1. **彻底取代 PoC「回溯」补丁**：后台 SWR 刷新不再强行顶换已呈现列表，改为缓冲并在顶部滑出非侵入式 **`↑ 有 N 条新动态 · 点击更新`** 浮丸，零误触、零跳变。
+2. **无裁剪双层折叠报头 + 原位展开置顶抽屉**：顶层 `Discovery ▾`（内联子版块切换）+ `Buy & Sell` + `置顶 N ▾` + 紧凑未读开关；次层无裁剪滑动分段控件 `最新 | 热门 | 精华`；点击 `置顶 N` 原位平滑展开归档抽屉，彻底告别笨重弹层。
+3. **Apollo 级流体横滑手势 + 柔渐隐底部渐变幕**：移动端列表行支持弹簧阻尼横滑（右滑直达 `LastPage` 最新回复，左滑标为已读/AI 速览）；悬浮底栏与阅读拇指胶囊背后覆盖 `BottomChromeScrim`，文字柔和淡隐零碰撞。
+4. **阅读沉浸流、一键「只看楼主」与 `← 返回 #X 楼` 上下文胶囊**：滚动越过首楼后顶栏平滑淡入帖子标题与实时楼层；移动端深滚自动隐藏顶栏与底部双用胶囊（`[↓ 下一楼 / 长按上一楼 | ✦ AI 摘要]`）解锁 95%+ 纯净阅读画布；翻页采用精装书页脚分割线（`── 第 N 页 ──`）；引用/AI `[n]` 跳楼后浮现 10 秒 `← 返回 #X 楼`（移动端另附 `回到 AI 摘要`）。
+5. **定制出版级工具抽屉（全面告别原生 Material Slider/Switch）**：全新 `Aa` 排印工作室抽屉（Paper / Obsidian / 跟随系统 纸张微缩色卡、`A- / px / A+` 步进器 + 精密刻度标尺、衬线/无衬线视觉标本）与触觉刻度跳页器；移动端 AI Sheet 统一建筑风圆角与精密拖拽手柄。
+6. **AI 情报中心去重 + 桌面 `?` 快捷键速查**：每日简报空态收敛为单一 Studio Indigo 主 CTA；桌面端新增 `?` 快捷键速查浮层与双栏 `AnimatedSwitcher` 柔切。
+
+### 二次真机视觉审计捕获并闭环修复的微瑕疵
+1. **Feed 滚动底栏联动**：通过 `mobileChromeHiddenProvider` 让 `AdaptiveWorkspaceShell` 直接响应 `EditorialFeedPane` 滚动信号，实机复验向下滚动时次层排序条与底部悬浮胶囊同步优雅隐匿。
+2. **移动端 AI Sheet 视觉层次**：将顶栏色带由 `0.45` 修正为羽量级 Studio Indigo 纸面浅染（亮 `0.055` / 暗 `0.12`），空态主按钮升级为统一 Studio Indigo 视觉声道，底部模型状态栏补齐 `SafeArea(top: false)` 避让手势条。
+3. **Obsidian Ink 实机验色**：在 `Aa` 排印工作室抽屉实机切换至 Obsidian Ink，确认 `1px` 顶边高光、微缩色卡与刻度标尺对比度与质感均达到获奖级标准，全流程 `logcat` 零报错。
+
 
 

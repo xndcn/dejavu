@@ -285,11 +285,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          // Studio Indigo AI Header
+          // Studio Indigo AI Header (feather-light editorial tint)
           Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 10, 10),
             decoration: BoxDecoration(
-              color: tokens.accentAiSoft.withValues(alpha: 0.45),
+              color: tokens.accentAi.withValues(
+                alpha: tokens.isDark ? 0.12 : 0.055,
+              ),
               border: Border(bottom: BorderSide(color: tokens.borderHairline)),
             ),
             child: Column(
@@ -453,79 +455,137 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                     actionLabel: '前往配置模型',
                     onAction: widget.onOpenSettings,
                   )
-                : EditorialEmptyState(
-                    icon: FLucideIcons.sparkles,
-                    title: '提炼全帖核心脉络',
-                    subtitle: '自动压缩全楼层正文与引用，生成可点击 [n] 精准跳楼的结构化笔记。',
-                    actionLabel: '开始 AI 总结',
-                    onAction: () =>
-                        unawaited(_generate(forceRegenerate: false)),
+                : Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 340),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 24,
+                          vertical: 28,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Container(
+                              width: 46,
+                              height: 46,
+                              decoration: BoxDecoration(
+                                color: tokens.accentAiSoft,
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rMd,
+                                ),
+                                border: Border.all(
+                                  color: tokens.accentAi.withValues(
+                                    alpha: 0.25,
+                                  ),
+                                ),
+                              ),
+                              child: Icon(
+                                FLucideIcons.sparkles,
+                                size: 20,
+                                color: tokens.accentAi,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              '提炼全帖核心脉络',
+                              style: type.sectionHeading,
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '自动压缩全楼层正文与引用，生成可点击 [n] 精准跳楼的结构化笔记。',
+                              style: type.quoteBody.copyWith(
+                                color: tokens.inkTertiary,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 18),
+                            EditorialButton(
+                              label: '开始 AI 总结',
+                              icon: FLucideIcons.sparkles,
+                              variant: EditorialButtonVariant.ai,
+                              onPressed: () =>
+                                  unawaited(_generate(forceRegenerate: false)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
           ),
 
-          // Footer: Cancel during streaming OR telemetry bar when idle
+          // Footer: Cancel during streaming OR telemetry bar when idle (SafeArea protected)
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: tokens.bgSubtle.withValues(alpha: 0.6),
               border: Border(top: BorderSide(color: tokens.borderHairline)),
             ),
-            child: _generating
-                ? Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          '生成中 · 可随时安全中断',
-                          style: type.metaMono.copyWith(
-                            color: tokens.inkSecondary,
-                          ),
-                        ),
-                      ),
-                      EditorialButton(
-                        key: const Key('ai_summary_cancel'),
-                        label: '停止生成',
-                        icon: FLucideIcons.square,
-                        compact: true,
-                        variant: EditorialButtonVariant.subtle,
-                        onPressed: _cancelGeneration,
-                      ),
-                    ],
-                  )
-                : Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          _cached == null
-                              ? (settings.llmModel.isEmpty
-                                    ? '未配置模型'
-                                    : settings.llmModel)
-                              : '${_cached!.model} · 覆盖 ${_cached!.coveredPostCount} 楼'
-                                    '${_lastUsage != null && _lastUsage!.totalTokens > 0 ? ' · ${_lastUsage!.totalTokens} tok' : ''}',
-                          style: type.metaMono.copyWith(fontSize: 11),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      if (_cached != null)
-                        IconButton(
-                          tooltip: '复制摘要 Markdown',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () {
-                            unawaited(
-                              Clipboard.setData(
-                                ClipboardData(text: _cached!.summaryMd),
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                child: _generating
+                    ? Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              '生成中 · 可随时安全中断',
+                              style: type.metaMono.copyWith(
+                                color: tokens.inkSecondary,
                               ),
-                            );
-                            unawaited(HapticFeedback.lightImpact());
-                          },
-                          icon: Icon(
-                            FLucideIcons.copy,
-                            size: 14,
-                            color: tokens.inkSecondary,
+                            ),
                           ),
-                        ),
-                    ],
-                  ),
+                          EditorialButton(
+                            key: const Key('ai_summary_cancel'),
+                            label: '停止生成',
+                            icon: FLucideIcons.square,
+                            compact: true,
+                            variant: EditorialButtonVariant.subtle,
+                            onPressed: _cancelGeneration,
+                          ),
+                        ],
+                      )
+                    : Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              _cached == null
+                                  ? (settings.llmModel.isEmpty
+                                        ? '未配置模型'
+                                        : settings.llmModel)
+                                  : '${_cached!.model} · 覆盖 ${_cached!.coveredPostCount} 楼'
+                                        '${_lastUsage != null && _lastUsage!.totalTokens > 0 ? ' · ${_lastUsage!.totalTokens} tok' : ''}',
+                              style: type.metaMono.copyWith(fontSize: 11),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (_cached != null)
+                            IconButton(
+                              tooltip: '复制摘要 Markdown',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () {
+                                unawaited(
+                                  Clipboard.setData(
+                                    ClipboardData(text: _cached!.summaryMd),
+                                  ),
+                                );
+                                unawaited(HapticFeedback.lightImpact());
+                              },
+                              icon: Icon(
+                                FLucideIcons.copy,
+                                size: 14,
+                                color: tokens.inkSecondary,
+                              ),
+                            ),
+                        ],
+                      ),
+              ),
+            ),
           ),
         ],
       ),

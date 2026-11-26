@@ -261,6 +261,10 @@ final aiSidePaneOpenProvider = NotifierProvider<_BoolStateNotifier, bool>(
   () => _BoolStateNotifier(false),
 );
 
+final mobileChromeHiddenProvider = NotifierProvider<_BoolStateNotifier, bool>(
+  () => _BoolStateNotifier(false),
+);
+
 /// Callback registered by active reader so `AppLifecycleListener` can flush progress immediately.
 class ActiveReadFlusher {
   Future<void> Function()? _flush;
