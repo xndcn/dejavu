@@ -1,6 +1,7 @@
 /// Drift local-first reactive storage, reconciliation, scheduling, and AI stores.
 library;
 
+export 'src/ai_stores.dart';
 export 'src/cache_evictor.dart';
 export 'src/database.dart';
 export 'src/forum_repository.dart';

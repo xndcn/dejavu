@@ -1,6 +1,6 @@
 # AI 核心引擎（`ai_core`）
 
-> 状态：M2.1 & M2.2 已实现（M2.3–M2.5 进行中）  
+> 状态：M2 全部已实现（M2.1–M2.5）  
 > 核对日期：2026-11-26  
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 7 节
 
@@ -15,6 +15,7 @@
 | 单帖总结（流式/增量/分段/双视角） | [`thread_summary_service.dart`](../../packages/ai_core/lib/src/thread_summary_service.dart) | `thread_summary_service_test.dart` |
 | 两阶段热帖雷达（零 Token 增速 + LLM 聚类） | [`hot_radar_service.dart`](../../packages/ai_core/lib/src/hot_radar_service.dart) | `hot_radar_service_test.dart` |
 | 每日精装简报（`[T#]` 可点击头条） | [`daily_digest_service.dart`](../../packages/ai_core/lib/src/daily_digest_service.dart) | `daily_digest_service_test.dart` |
+| Drift AI 存储与用量账本 / CSV 导出 | [`ai_stores.dart`](../../packages/forum_store/lib/src/ai_stores.dart) | `packages/forum_store/test/ai_stores_test.dart` |
 
 ## 关键契约
 - 所有流式与非流式调用支持 `LlmCancelToken`，取消时立即关闭底层 HTTP 连接并抛出 `LlmCancelledException`。
