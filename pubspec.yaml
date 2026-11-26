@@ -10,6 +10,7 @@ workspace:
   - packages/ai_core
   - packages/forum_store
   - packages/dejavu_ui
+  - packages/linux_secret_store
   - apps/dejavu
 
 dev_dependencies:

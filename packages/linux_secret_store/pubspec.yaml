@@ -1,0 +1,21 @@
+name: flutter_secure_storage_linux
+description: Pure-Dart Linux Secret Service (secret-tool) plugin for flutter_secure_storage without libsecret-1-dev C++ headers.
+version: 3.0.3
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+  flutter: '>=3.24.0'
+
+flutter:
+  plugin:
+    implements: flutter_secure_storage
+    platforms:
+      linux:
+        dartPluginClass: FlutterSecureStorageLinux
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_secure_storage_platform_interface: ^2.1.0

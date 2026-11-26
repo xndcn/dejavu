@@ -1,8 +1,8 @@
 # 系统架构与工作区边界
 
-> 状态：当前实现（M0.3）  
-> 核对日期：2026-11-26  
-> 上游设计：[`docs/architecture.md`](../architecture.md)
+> 状态：当前实现（M0–M5.3）  
+> 核对日期：2026-11-27  
+> 上游设计：[`docs/architecture.md`](../architecture.md) · 验证报告：[`docs/validation.md`](../validation.md)
 
 ## 实现锚点
 
@@ -16,6 +16,7 @@
 | `ai_core` | [`packages/ai_core/lib/ai_core.dart`](../../packages/ai_core/lib/ai_core.dart) | 依赖 `forum_core`（不依赖 Drift 或 Flutter） |
 | `forum_store` | [`packages/forum_store/lib/forum_store.dart`](../../packages/forum_store/lib/forum_store.dart) | 依赖 `forum_core`、`ai_core`、`drift` |
 | `dejavu_ui` | [`packages/dejavu_ui/lib/dejavu_ui.dart`](../../packages/dejavu_ui/lib/dejavu_ui.dart) | 依赖 `flutter`、`forui`、`flutter_animate` |
+| `linux_secret_store` | [`packages/linux_secret_store/lib/flutter_secure_storage_linux.dart`](../../packages/linux_secret_store/lib/flutter_secure_storage_linux.dart) | 纯 Dart Linux Secret Service (`secret-tool`) 联邦实现，免 `libsecret-1-dev` 编译依赖 |
 | `apps/dejavu` | [`apps/dejavu/pubspec.yaml`](../../apps/dejavu/pubspec.yaml) | 组合根，装配所有包，支持 Android + Linux |
 
 ## 约束
