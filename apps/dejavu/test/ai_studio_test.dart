@@ -6,6 +6,7 @@ import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/features/ai_studio/intelligence_hub_page.dart';
 import 'package:dejavu/features/ai_studio/thread_summary_panel.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
@@ -18,9 +19,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _StubLlmProvider implements LlmProvider {
-  _StubLlmProvider({required this.onStream});
+  _StubLlmProvider({required this.onStream, this.onChat});
 
   final Stream<LlmChunk> Function(LlmCancelToken? cancel) onStream;
+  final Future<LlmResponse> Function(
+    List<LlmMessage> messages,
+    LlmCancelToken? cancel,
+  )?
+  onChat;
 
   @override
   String get id => 'stub';
@@ -30,7 +36,10 @@ class _StubLlmProvider implements LlmProvider {
     List<LlmMessage> messages, {
     LlmOptions? opts,
     LlmCancelToken? cancelToken,
-  }) => throw UnimplementedError();
+  }) async {
+    if (onChat != null) return onChat!(messages, cancelToken);
+    throw UnimplementedError();
+  }
 
   @override
   Stream<LlmChunk> stream(
@@ -277,4 +286,209 @@ void main() {
       await tester.runAsync(() => db.close());
     },
   );
+
+  testWidgets(
+    'IntelligenceHubPage generates Daily Broadsheet with clickable highlights and runs 2-stage Hot Radar',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'llmModel': 'gpt-6.1-terra',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_hub_test_');
+      final now = DateTime.utc(2026, 11, 27, 8, 0);
+
+      final adapter = _ListStubAdapter(<String, ThreadListPage>{
+        '2': ThreadListPage(
+          boardId: '2',
+          page: 1,
+          totalPages: 1,
+          threads: <ThreadSummary>[
+            ThreadSummary(
+              id: 't_hot_1',
+              boardId: '2',
+              title: '开源 Linux 桌面效率工具年度横评',
+              authorName: 'alice',
+              authorId: '1',
+              createdDate: now.subtract(const Duration(hours: 2)),
+              replyCount: 68,
+              viewCount: 1800,
+              lastPostAt: now,
+              lastPosterName: 'bob',
+            ),
+          ],
+        ),
+        '6': ThreadListPage(
+          boardId: '6',
+          page: 1,
+          totalPages: 1,
+          threads: <ThreadSummary>[
+            ThreadSummary(
+              id: 't_trade_1',
+              boardId: '6',
+              title: '[出] HHKB Hybrid Type-S ¥1250 包邮',
+              authorName: 'seller',
+              authorId: '2',
+              createdDate: now.subtract(const Duration(hours: 1)),
+              replyCount: 15,
+              viewCount: 400,
+              lastPostAt: now,
+              lastPosterName: 'buyer',
+              tradeSignal: const TradeSignal(
+                kind: TradeKind.sell,
+                priceText: '¥1250',
+                isFreeShipping: true,
+              ),
+            ),
+          ],
+        ),
+      });
+
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      // Pre-populate cached lists
+      await repo.refreshThreadList('2', page: 1);
+      await repo.refreshThreadList('6', page: 1);
+
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      addTearDown(() {
+        scheduler.close();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      LlmProvider buildProvider(AppSettings _) => _StubLlmProvider(
+        onStream: (_) async* {
+          yield const LlmChunk(
+            text:
+                '## 今日头条\n'
+                '- **[T1] Linux 桌面工具横评**：社区围绕 Wayland 与快捷键展开热议。\n\n'
+                '## Buy & Sell 行情雷达\n'
+                '- **[T2] HHKB 好价**：成色良好且包邮。\n',
+            usage: LlmUsage(promptTokens: 200, completionTokens: 80),
+            finishReason: 'stop',
+          );
+        },
+        onChat: (_, _) async => const LlmResponse(
+          text:
+              '[{"id":"T1","cluster":"桌面效率","pitch":"极客热议年度效率工作流"},{"id":"T2","cluster":"外设好价","pitch":"HHKB 近期低价包邮"}]',
+          usage: LlmUsage(promptTokens: 150, completionTokens: 60),
+          finishReason: 'stop',
+        ),
+      );
+
+      ThreadSelection? opened;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: deps.secretStore,
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: Scaffold(
+              body: IntelligenceHubPage(
+                onOpenThread: (sel) => opened = sel,
+                onOpenSettings: () {},
+                providerBuilder: buildProvider,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pump();
+
+      // Generate Daily Broadsheet
+      await tester.tap(find.byKey(const Key('generate_digest_button')));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+      }
+      await tester.pump();
+
+      expect(find.text('今日精选看点'), findsOneWidget);
+      expect(find.text('Linux 桌面工具横评'), findsOneWidget);
+
+      // Tap highlight card -> opens thread
+      await tester.tap(find.text('Linux 桌面工具横评'));
+      await tester.pump();
+      expect(opened?.threadId, 't_hot_1');
+
+      // Switch to Hot Radar -> Stage 1 zero-token list appears immediately
+      await tester.tap(find.byKey(const Key('hub_tab_radar')));
+      await tester.pump();
+      expect(find.text('开源 Linux 桌面效率工具年度横评'), findsOneWidget);
+
+      // Trigger Stage 2 LLM clustering & pitches
+      await tester.tap(find.byKey(const Key('radar_enrich_button')));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+      }
+      await tester.pump();
+
+      expect(find.text('极客热议年度效率工作流'), findsOneWidget);
+      expect(find.text('桌面效率'), findsWidgets);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() => db.close());
+    },
+  );
+}
+
+class _ListStubAdapter extends _StubAdapter {
+  _ListStubAdapter(this.lists);
+  final Map<String, ThreadListPage> lists;
+
+  @override
+  Future<ThreadListPage> fetchThreadList(
+    String boardId, {
+    int page = 1,
+    ThreadListMode mode = ThreadListMode.latest,
+    TransferProgressCallback? onProgress,
+  }) async =>
+      lists[boardId] ??
+      ThreadListPage(
+        boardId: boardId,
+        page: page,
+        totalPages: 1,
+        threads: const <ThreadSummary>[],
+      );
 }

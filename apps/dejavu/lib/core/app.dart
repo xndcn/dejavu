@@ -7,6 +7,7 @@ import 'package:forum_core/forum_core.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/ai_studio/intelligence_hub_page.dart';
 import '../features/ai_studio/thread_summary_panel.dart';
 import '../features/auth/login_page.dart';
 import '../features/feed/feed_page.dart';
@@ -189,10 +190,21 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         if (widget.intelligenceHubBuilder != null) {
           return widget.intelligenceHubBuilder!(ctx);
         }
-        return const EditorialEmptyState(
-          icon: FLucideIcons.sparkles,
-          title: 'AI 情报中心',
-          subtitle: '每日简报与热帖雷达即将就绪',
+        return IntelligenceHubPage(
+          onOpenThread: (selection) {
+            final isWide =
+                MediaQuery.sizeOf(ctx).width >=
+                DejavuThemeTokens.mediumBreakpoint;
+            if (isWide) {
+              ref.read(selectedThreadProvider.notifier).select(selection);
+              ref.read(activeNavTabProvider.notifier).set(0);
+            } else {
+              unawaited(
+                _router.push('/thread/${selection.threadId}', extra: selection),
+              );
+            }
+          },
+          onOpenSettings: () => ref.read(activeNavTabProvider.notifier).set(2),
         );
       },
       settingsBuilder: (ctx) {
