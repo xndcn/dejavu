@@ -171,6 +171,7 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
                     controller: _pageController,
                     itemCount: widget.items.length,
                     scrollDirection: Axis.horizontal,
+                    allowImplicitScrolling: true,
                     physics: const BouncingScrollPhysics(),
                     onPageChanged: (index) {
                       setState(() {

@@ -288,15 +288,18 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
       DejavuThemePreference.obsidian => ThemeMode.dark,
     };
 
+    final isDesktop = DejavuMotion.isDesktopPlatform();
     final lightMaterial = DejavuThemeFactory.materialTheme(
       DejavuThemeTokens.paper,
       bodyFontSize: settings.bodyFontSize,
       useSerifHeadings: settings.useSerifHeadings,
+      compactDesktop: isDesktop,
     );
     final darkMaterial = DejavuThemeFactory.materialTheme(
       DejavuThemeTokens.obsidian,
       bodyFontSize: settings.bodyFontSize,
       useSerifHeadings: settings.useSerifHeadings,
+      compactDesktop: isDesktop,
     );
 
     return MaterialApp.router(
