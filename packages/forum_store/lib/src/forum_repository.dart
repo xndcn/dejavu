@@ -1,0 +1,918 @@
+import 'dart:async';
+
+import 'package:drift/drift.dart';
+import 'package:forum_core/forum_core.dart';
+
+import 'database.dart';
+import 'page_reconciler.dart';
+import 'reparser.dart';
+import 'request_scheduler.dart';
+import 'revalidation_policy.dart';
+
+final class ReadProgress {
+  const ReadProgress({
+    required this.siteId,
+    required this.threadId,
+    required this.lastOpenedAt,
+    this.lastReadPostId,
+    this.lastReadSortKey,
+    this.lastReadReplyCount,
+  });
+
+  final String siteId;
+  final String threadId;
+  final String? lastReadPostId;
+  final int? lastReadSortKey;
+  final DateTime lastOpenedAt;
+  final int? lastReadReplyCount;
+}
+
+final class RecentReadEntry {
+  const RecentReadEntry({
+    required this.threadId,
+    required this.boardId,
+    required this.title,
+    required this.authorName,
+    required this.lastOpenedAt,
+    this.lastReadPostId,
+    this.replyCount = 0,
+  });
+
+  final String threadId;
+  final String boardId;
+  final String title;
+  final String authorName;
+  final DateTime lastOpenedAt;
+  final String? lastReadPostId;
+  final int replyCount;
+}
+
+final class ThreadStatPoint {
+  const ThreadStatPoint({
+    required this.threadId,
+    required this.timestamp,
+    required this.replyCount,
+    required this.viewCount,
+  });
+
+  final String threadId;
+  final DateTime timestamp;
+  final int replyCount;
+  final int viewCount;
+}
+
+/// Local-first SWR + Drift-reactive repository for threads, posts, read states, and snapshots.
+class ForumRepository {
+  ForumRepository({
+    required this.adapter,
+    required this.db,
+    required this.scheduler,
+    this.reparser,
+    this.policy = const RevalidationPolicy(),
+    DateTime Function()? clock,
+  }) : _clock = clock ?? _defaultClock;
+
+  static DateTime _defaultClock() => DateTime.now().toUtc();
+
+  final ForumAdapter adapter;
+  final DejavuDatabase db;
+  final RequestScheduler scheduler;
+  final RawHtmlReparser? reparser;
+  final RevalidationPolicy policy;
+  final DateTime Function() _clock;
+
+  final Map<String, int> _listWriteGeneration = <String, int>{};
+
+  String get siteId => adapter.siteId;
+
+  Future<bool> hasCachedThreadList(String boardId) async {
+    final row =
+        await (db.select(db.threadMetaTable)
+              ..where(
+                (t) =>
+                    t.siteId.equals(siteId) &
+                    t.boardId.equals(boardId) &
+                    t.listPage.equals(1),
+              )
+              ..limit(1))
+            .getSingleOrNull();
+    return row != null;
+  }
+
+  /// SWR stream for a board's thread list page.
+  /// - `latest`: yields cached page immediately (if present), then revalidates per TTL.
+  /// - `hot` / `digest`: network-only, never writes into default list cache.
+  Stream<ThreadListPage> watchThreadList(
+    String boardId, {
+    int page = 1,
+    ThreadListMode mode = ThreadListMode.latest,
+    bool force = false,
+    String? scope,
+    TransferProgressCallback? onProgress,
+  }) async* {
+    if (mode != ThreadListMode.latest) {
+      yield await refreshThreadList(
+        boardId,
+        page: page,
+        mode: mode,
+        scope: scope,
+        onProgress: onProgress,
+      );
+      return;
+    }
+
+    final cached = await _readCachedThreadList(boardId, page);
+    if (cached != null) {
+      yield cached.page;
+    }
+
+    final shouldFetch = policy.shouldRevalidateListPage(
+      page: page,
+      cachedAt: cached?.fetchedAt,
+      now: _clock(),
+      force: force,
+      missingSubforumNavigation: page == 1,
+    );
+    if (!shouldFetch) return;
+
+    final fresh = await refreshThreadList(
+      boardId,
+      page: page,
+      mode: mode,
+      scope: scope,
+      onProgress: onProgress,
+    );
+    yield fresh;
+  }
+
+  Future<ThreadListPage> refreshThreadList(
+    String boardId, {
+    int page = 1,
+    ThreadListMode mode = ThreadListMode.latest,
+    RequestPriority priority = RequestPriority.user,
+    String? scope,
+    TransferProgressCallback? onProgress,
+  }) async {
+    final genKey = '$boardId:$page';
+    final generation = (_listWriteGeneration[genKey] ?? 0) + 1;
+    _listWriteGeneration[genKey] = generation;
+
+    final fresh = await scheduler.schedule(
+      () => adapter.fetchThreadList(
+        boardId,
+        page: page,
+        mode: mode,
+        onProgress: onProgress,
+      ),
+      priority: priority,
+      scope: scope,
+    );
+
+    if (mode == ThreadListMode.latest &&
+        _listWriteGeneration[genKey] == generation) {
+      await _saveThreadListPage(fresh);
+    }
+    return fresh;
+  }
+
+  /// SWR stream for a thread page.
+  Stream<ThreadPage> watchThreadPage(
+    String threadId,
+    PageLocator locator, {
+    bool force = false,
+    String? scope,
+  }) async* {
+    final cached = await _readCachedThreadPage(threadId, locator);
+    if (cached != null) {
+      yield cached.page;
+    }
+
+    final meta = await _readThreadMeta(threadId);
+    final isLastPage =
+        locator is LastPage ||
+        (cached != null &&
+            meta?.totalPages != null &&
+            cached.page.page >= meta!.totalPages!);
+
+    final cachedLastFloor = cached?.page.posts.isNotEmpty == true
+        ? cached!.page.posts.last.floor
+        : null;
+    final cachedLastPostAt = cached?.page.posts.isNotEmpty == true
+        ? cached!.page.posts.last.postedAt
+        : null;
+
+    final shouldFetch = policy.shouldRevalidateThreadPage(
+      isLastPage: isLastPage,
+      cachedAt: cached?.fetchedAt,
+      now: _clock(),
+      force: force,
+      listReplyCount: meta?.replyCount,
+      cachedLastFloor: cachedLastFloor,
+      listLastPostAt: meta != null
+          ? DateTime.fromMillisecondsSinceEpoch(meta.lastPostAtMs, isUtc: true)
+          : null,
+      cachedLastPostAt: cachedLastPostAt,
+    );
+    if (!shouldFetch) return;
+
+    final fresh = await refreshThreadPage(threadId, locator, scope: scope);
+    yield fresh;
+  }
+
+  Future<ThreadPage> refreshThreadPage(
+    String threadId,
+    PageLocator locator, {
+    RequestPriority priority = RequestPriority.user,
+    String? scope,
+  }) async {
+    final fresh = await scheduler.schedule(
+      () => adapter.fetchThreadPage(threadId, locator),
+      priority: priority,
+      scope: scope,
+    );
+    return _saveThreadPage(fresh);
+  }
+
+  /// Loads cached posts for a thread ordered by `sortKey` ascending (excluding deleted if requested).
+  Future<List<Post>> loadCachedThreadPosts(
+    String threadId, {
+    bool includeDeleted = false,
+  }) async {
+    final query = db.select(db.postCacheTable)
+      ..where((t) {
+        final base = t.siteId.equals(siteId) & t.threadId.equals(threadId);
+        return includeDeleted ? base : base & t.isDeleted.equals(false);
+      })
+      ..orderBy([(t) => OrderingTerm.asc(t.sortKey)]);
+    final rows = await query.get();
+    final posts = <Post>[];
+    for (final row in rows) {
+      posts.add(await _rowToPost(row));
+    }
+    return posts;
+  }
+
+  /// Reactive stream of read states for live cross-pane synchronization.
+  Stream<Map<String, ReadProgress>> watchReadStates(List<String> threadIds) {
+    if (threadIds.isEmpty) {
+      return Stream<Map<String, ReadProgress>>.value(
+        const <String, ReadProgress>{},
+      );
+    }
+    final query = db.select(db.readStateTable)
+      ..where((t) => t.siteId.equals(siteId) & t.threadId.isIn(threadIds));
+    return query.watch().map((rows) {
+      return <String, ReadProgress>{
+        for (final row in rows)
+          row.threadId: ReadProgress(
+            siteId: row.siteId,
+            threadId: row.threadId,
+            lastReadPostId: row.lastReadPostId,
+            lastReadSortKey: row.lastReadSortKey,
+            lastOpenedAt: DateTime.fromMillisecondsSinceEpoch(
+              row.lastOpenedAtMs,
+              isUtc: true,
+            ),
+            lastReadReplyCount: row.lastReadReplyCount,
+          ),
+      };
+    });
+  }
+
+  Future<ReadProgress?> loadReadProgress(String threadId) async {
+    final row =
+        await (db.select(db.readStateTable)..where(
+              (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
+            ))
+            .getSingleOrNull();
+    if (row == null) return null;
+    return ReadProgress(
+      siteId: row.siteId,
+      threadId: row.threadId,
+      lastReadPostId: row.lastReadPostId,
+      lastReadSortKey: row.lastReadSortKey,
+      lastOpenedAt: DateTime.fromMillisecondsSinceEpoch(
+        row.lastOpenedAtMs,
+        isUtc: true,
+      ),
+      lastReadReplyCount: row.lastReadReplyCount,
+    );
+  }
+
+  Future<void> saveReadProgress({
+    required String threadId,
+    String? lastReadPostId,
+    int? lastReadSortKey,
+    int? lastReadReplyCount,
+  }) async {
+    final nowMs = _clock().millisecondsSinceEpoch;
+    final existing = await loadReadProgress(threadId);
+    await db
+        .into(db.readStateTable)
+        .insertOnConflictUpdate(
+          ReadStateTableCompanion.insert(
+            siteId: siteId,
+            threadId: threadId,
+            lastReadPostId: Value<String?>(
+              lastReadPostId ?? existing?.lastReadPostId,
+            ),
+            lastReadSortKey: Value<int?>(
+              lastReadSortKey ?? existing?.lastReadSortKey,
+            ),
+            lastOpenedAtMs: nowMs,
+            lastReadReplyCount: Value<int?>(
+              lastReadReplyCount ?? existing?.lastReadReplyCount,
+            ),
+          ),
+        );
+  }
+
+  /// Recent read entries joined with `thread_meta` (for Desktop Idle Editorial Cover).
+  Future<List<RecentReadEntry>> loadRecentReadEntries({int limit = 5}) async {
+    final rows = await db
+        .customSelect(
+          '''
+          SELECT r.thread_id, r.last_read_post_id, r.last_opened_at_ms,
+                 m.board_id, m.title, m.author_name, m.reply_count
+          FROM read_state r
+          INNER JOIN thread_meta m
+            ON m.site_id = r.site_id AND m.thread_id = r.thread_id
+          WHERE r.site_id = ?
+          ORDER BY r.last_opened_at_ms DESC
+          LIMIT ?
+          ''',
+          variables: <Variable<Object>>[
+            Variable.withString(siteId),
+            Variable.withInt(limit),
+          ],
+        )
+        .get();
+    return rows
+        .map(
+          (row) => RecentReadEntry(
+            threadId: row.read<String>('thread_id'),
+            boardId: row.read<String>('board_id'),
+            title: row.read<String>('title'),
+            authorName: row.read<String>('author_name'),
+            lastReadPostId: row.readNullable<String>('last_read_post_id'),
+            lastOpenedAt: DateTime.fromMillisecondsSinceEpoch(
+              row.read<int>('last_opened_at_ms'),
+              isUtc: true,
+            ),
+            replyCount: row.read<int>('reply_count'),
+          ),
+        )
+        .toList();
+  }
+
+  /// Loads cached recent threads across boards (powers Hot Radar & Daily Digest).
+  Future<List<ThreadSummary>> loadRecentCachedThreads({
+    List<String>? boardIds,
+    Duration? since,
+    int limit = 200,
+  }) async {
+    final query = db.select(db.threadMetaTable)
+      ..where((t) {
+        Expression<bool> expr = t.siteId.equals(siteId);
+        if (boardIds != null && boardIds.isNotEmpty) {
+          expr = expr & t.boardId.isIn(boardIds);
+        }
+        if (since != null) {
+          final cutoff = _clock().subtract(since).millisecondsSinceEpoch;
+          expr = expr & t.lastPostAtMs.isBiggerOrEqualValue(cutoff);
+        }
+        return expr;
+      })
+      ..orderBy([(t) => OrderingTerm.desc(t.lastPostAtMs)])
+      ..limit(limit);
+    final rows = await query.get();
+    return rows.map(_metaRowToSummary).toList();
+  }
+
+  /// Loads stat snapshots for velocity calculation in Hot Radar.
+  Future<Map<String, List<ThreadStatPoint>>> loadStatSnapshots(
+    List<String> threadIds, {
+    Duration lookback = const Duration(hours: 24),
+  }) async {
+    if (threadIds.isEmpty) return const <String, List<ThreadStatPoint>>{};
+    final cutoff = _clock().subtract(lookback).millisecondsSinceEpoch;
+    final rows =
+        await (db.select(db.threadStatSnapshotTable)
+              ..where(
+                (t) =>
+                    t.siteId.equals(siteId) &
+                    t.threadId.isIn(threadIds) &
+                    t.tsMs.isBiggerOrEqualValue(cutoff),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.tsMs)]))
+            .get();
+    final map = <String, List<ThreadStatPoint>>{};
+    for (final row in rows) {
+      map
+          .putIfAbsent(row.threadId, () => <ThreadStatPoint>[])
+          .add(
+            ThreadStatPoint(
+              threadId: row.threadId,
+              timestamp: DateTime.fromMillisecondsSinceEpoch(
+                row.tsMs,
+                isUtc: true,
+              ),
+              replyCount: row.replyCount,
+              viewCount: row.viewCount,
+            ),
+          );
+    }
+    return map;
+  }
+
+  /// Reactive stream of thread IDs that currently have an AI summary.
+  Stream<Set<String>> watchSummarizedThreadIds(List<String> threadIds) {
+    if (threadIds.isEmpty) {
+      return Stream<Set<String>>.value(const <String>{});
+    }
+    final query = db.select(db.aiSummaryTable)
+      ..where((t) => t.siteId.equals(siteId) & t.threadId.isIn(threadIds));
+    return query.watch().map((rows) => rows.map((r) => r.threadId).toSet());
+  }
+
+  Future<({ThreadListPage page, DateTime? fetchedAt})?> _readCachedThreadList(
+    String boardId,
+    int page,
+  ) async {
+    final rows =
+        await (db.select(db.threadMetaTable)
+              ..where(
+                (t) =>
+                    t.siteId.equals(siteId) &
+                    t.boardId.equals(boardId) &
+                    t.listPage.equals(page),
+              )
+              ..orderBy([
+                (t) => OrderingTerm.desc(t.isSticky),
+                (t) => OrderingTerm.desc(t.lastPostAtMs),
+              ]))
+            .get();
+    if (rows.isEmpty) return null;
+
+    var totalPages = page;
+    int? latestFetchedMs;
+    for (final row in rows) {
+      if (row.listTotalPages != null && row.listTotalPages! > totalPages) {
+        totalPages = row.listTotalPages!;
+      }
+      if (row.listFetchedAtMs != null &&
+          (latestFetchedMs == null || row.listFetchedAtMs! > latestFetchedMs)) {
+        latestFetchedMs = row.listFetchedAtMs!;
+      }
+    }
+
+    return (
+      page: ThreadListPage(
+        boardId: boardId,
+        page: page,
+        totalPages: totalPages,
+        threads: rows.map(_metaRowToSummary).toList(),
+      ),
+      fetchedAt: latestFetchedMs == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(latestFetchedMs, isUtc: true),
+    );
+  }
+
+  Future<void> _saveThreadListPage(ThreadListPage page) async {
+    final nowMs = _clock().millisecondsSinceEpoch;
+    await db.transaction(() async {
+      // Detach previous members of this list page without deleting thread_meta.
+      await (db.update(db.threadMetaTable)..where(
+            (t) =>
+                t.siteId.equals(siteId) &
+                t.boardId.equals(page.boardId) &
+                t.listPage.equals(page.page),
+          ))
+          .write(const ThreadMetaTableCompanion(listPage: Value<int?>(-1)));
+
+      for (final thread in page.threads) {
+        final existing = await _readThreadMeta(thread.id);
+        await db
+            .into(db.threadMetaTable)
+            .insertOnConflictUpdate(
+              ThreadMetaTableCompanion.insert(
+                siteId: siteId,
+                threadId: thread.id,
+                boardId: thread.boardId,
+                title: thread.title,
+                typeLabel: Value<String?>(thread.typeLabel),
+                authorName: thread.authorName,
+                authorId: thread.authorId,
+                createdDateMs: thread.createdDate
+                    .toUtc()
+                    .millisecondsSinceEpoch,
+                replyCount: Value<int>(thread.replyCount),
+                viewCount: Value<int>(thread.viewCount),
+                lastPostAtMs: thread.lastPostAt.toUtc().millisecondsSinceEpoch,
+                lastPosterName: thread.lastPosterName,
+                isSticky: Value<bool>(thread.isSticky),
+                hasImage: Value<bool>(thread.hasImage),
+                isDigest: Value<bool>(thread.isDigest),
+                totalPages: Value<int?>(existing?.totalPages),
+                listPage: Value<int?>(page.page),
+                listTotalPages: Value<int?>(page.totalPages),
+                listFetchedAtMs: Value<int?>(nowMs),
+                fetchedAtMs: existing?.fetchedAtMs ?? nowMs,
+              ),
+            );
+
+        await db
+            .into(db.threadStatSnapshotTable)
+            .insertOnConflictUpdate(
+              ThreadStatSnapshotTableCompanion.insert(
+                siteId: siteId,
+                threadId: thread.id,
+                tsMs: nowMs,
+                replyCount: thread.replyCount,
+                viewCount: thread.viewCount,
+              ),
+            );
+      }
+    });
+  }
+
+  Future<({ThreadPage page, DateTime fetchedAt})?> _readCachedThreadPage(
+    String threadId,
+    PageLocator locator,
+  ) async {
+    final meta = await _readThreadMeta(threadId);
+    final allPages =
+        await (db.select(db.threadPageTable)..where(
+              (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
+            ))
+            .get();
+    if (allPages.isEmpty) return null;
+
+    ThreadPageRow? targetPage;
+    switch (locator) {
+      case PageNumber(:final page):
+        for (final row in allPages) {
+          if (row.page == page) {
+            targetPage = row;
+            break;
+          }
+        }
+      case LastPage():
+        final total = meta?.totalPages;
+        if (total != null) {
+          for (final row in allPages) {
+            if (row.page == total) {
+              targetPage = row;
+              break;
+            }
+          }
+        }
+      case ContainingPost(:final postId):
+        final postRow =
+            await (db.select(db.postCacheTable)..where(
+                  (t) => t.siteId.equals(siteId) & t.postId.equals(postId),
+                ))
+                .getSingleOrNull();
+        if (postRow != null) {
+          final covering =
+              allPages
+                  .where(
+                    (p) =>
+                        p.firstSortKey <= postRow.sortKey &&
+                        postRow.sortKey <= p.lastSortKey,
+                  )
+                  .toList()
+                ..sort((a, b) => b.fetchedAtMs.compareTo(a.fetchedAtMs));
+          if (covering.isNotEmpty) {
+            targetPage = covering.first;
+          }
+        }
+    }
+
+    if (targetPage == null) return null;
+
+    final postRows =
+        await (db.select(db.postCacheTable)
+              ..where(
+                (t) =>
+                    t.siteId.equals(siteId) &
+                    t.threadId.equals(threadId) &
+                    t.sortKey.isBetweenValues(
+                      targetPage!.firstSortKey,
+                      targetPage.lastSortKey,
+                    ),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.sortKey)]))
+            .get();
+
+    // Suppress posts already owned by a strictly fresher overlapping page.
+    final fresherPages = allPages
+        .where(
+          (p) =>
+              p.page != targetPage!.page &&
+              p.fetchedAtMs > targetPage.fetchedAtMs,
+        )
+        .toList();
+
+    final posts = <Post>[];
+    for (final row in postRows) {
+      final superseded = fresherPages.any(
+        (p) => p.firstSortKey <= row.sortKey && row.sortKey <= p.lastSortKey,
+      );
+      if (superseded) continue;
+      posts.add(await _rowToPost(row));
+    }
+
+    if (posts.isEmpty) return null;
+
+    return (
+      page: ThreadPage(
+        threadId: threadId,
+        title: meta?.title ?? '',
+        page: targetPage.page,
+        totalPages: meta?.totalPages ?? targetPage.page,
+        posts: posts,
+        boardId: meta?.boardId.isEmpty == true ? null : meta?.boardId,
+        typeLabel: meta?.typeLabel,
+      ),
+      fetchedAt: DateTime.fromMillisecondsSinceEpoch(
+        targetPage.fetchedAtMs,
+        isUtc: true,
+      ),
+    );
+  }
+
+  Future<ThreadPage> _saveThreadPage(ThreadPage page) async {
+    final now = _clock();
+    final nowMs = now.millisecondsSinceEpoch;
+    final parserVersion = reparser?.currentParserVersion ?? 1;
+
+    late List<Post> persistedPosts;
+    await db.transaction(() async {
+      final existingRows =
+          await (db.select(db.postCacheTable)..where(
+                (t) =>
+                    t.siteId.equals(siteId) & t.threadId.equals(page.threadId),
+              ))
+              .get();
+
+      final snapshots = existingRows
+          .map(
+            (row) => CachedPostSnapshot(
+              postId: row.postId,
+              sortKey: row.sortKey,
+              contentHash: row.contentHash,
+              changedAt: row.changedAtMs == null
+                  ? null
+                  : DateTime.fromMillisecondsSinceEpoch(
+                      row.changedAtMs!,
+                      isUtc: true,
+                    ),
+              isDeleted: row.isDeleted,
+            ),
+          )
+          .toList();
+
+      final reconciliation = PageReconciler.reconcile(
+        freshPosts: page.posts,
+        existingInThread: snapshots,
+        now: now,
+      );
+
+      for (final deletedId in reconciliation.deletedPostIds) {
+        await (db.update(db.postCacheTable)..where(
+              (t) => t.siteId.equals(siteId) & t.postId.equals(deletedId),
+            ))
+            .write(const PostCacheTableCompanion(isDeleted: Value<bool>(true)));
+      }
+
+      persistedPosts = <Post>[];
+      for (final item in reconciliation.postsToUpsert) {
+        final post = item.post;
+        persistedPosts.add(post);
+        await db
+            .into(db.postCacheTable)
+            .insertOnConflictUpdate(
+              PostCacheTableCompanion.insert(
+                siteId: siteId,
+                postId: post.id,
+                threadId: page.threadId,
+                sortKey: post.sortKey,
+                floor: Value<int?>(post.floor),
+                authorName: post.authorName,
+                authorId: post.authorId,
+                postedAtMs: post.postedAt.toUtc().millisecondsSinceEpoch,
+                editedAtMs: Value<int?>(
+                  post.editedAt?.toUtc().millisecondsSinceEpoch,
+                ),
+                editNote: Value<String?>(post.editNote),
+                clientTag: Value<String?>(post.clientTag),
+                rawHtml: post.rawHtml,
+                contentJson: ContentCodec.encode(post.content),
+                parserVersion: parserVersion,
+                contentHash: post.contentHash,
+                changedAtMs: Value<int?>(
+                  item.changedAt?.toUtc().millisecondsSinceEpoch,
+                ),
+                isDeleted: const Value<bool>(false),
+                fetchedAtMs: nowMs,
+              ),
+            );
+      }
+
+      // Ensure monotonic page fetchedAtMs for unambiguous overlap resolution.
+      final existingPages =
+          await (db.select(db.threadPageTable)..where(
+                (t) =>
+                    t.siteId.equals(siteId) & t.threadId.equals(page.threadId),
+              ))
+              .get();
+      var pageFetchedMs = nowMs;
+      for (final p in existingPages) {
+        if (p.fetchedAtMs >= pageFetchedMs) {
+          pageFetchedMs = p.fetchedAtMs + 1;
+        }
+      }
+
+      await db
+          .into(db.threadPageTable)
+          .insertOnConflictUpdate(
+            ThreadPageTableCompanion.insert(
+              siteId: siteId,
+              threadId: page.threadId,
+              page: page.page,
+              firstSortKey: reconciliation.firstSortKey,
+              lastSortKey: reconciliation.lastSortKey,
+              postCount: page.posts.length,
+              fetchedAtMs: pageFetchedMs,
+            ),
+          );
+
+      // Remove stale page records beyond shrunk totalPages.
+      await (db.delete(db.threadPageTable)..where(
+            (t) =>
+                t.siteId.equals(siteId) &
+                t.threadId.equals(page.threadId) &
+                t.page.isBiggerThanValue(page.totalPages),
+          ))
+          .go();
+
+      final existingMeta = await _readThreadMeta(page.threadId);
+      final firstPost = page.posts.first;
+      final lastPost = page.posts.last;
+      await db
+          .into(db.threadMetaTable)
+          .insertOnConflictUpdate(
+            ThreadMetaTableCompanion.insert(
+              siteId: siteId,
+              threadId: page.threadId,
+              boardId: existingMeta?.boardId.isNotEmpty == true
+                  ? existingMeta!.boardId
+                  : (page.boardId ?? ''),
+              title: page.title.isNotEmpty
+                  ? page.title
+                  : (existingMeta?.title ?? ''),
+              typeLabel: Value<String?>(
+                page.typeLabel ?? existingMeta?.typeLabel,
+              ),
+              authorName: existingMeta?.authorName ?? firstPost.authorName,
+              authorId: existingMeta?.authorId ?? firstPost.authorId,
+              createdDateMs:
+                  existingMeta?.createdDateMs ??
+                  firstPost.postedAt.toUtc().millisecondsSinceEpoch,
+              replyCount: Value<int>(existingMeta?.replyCount ?? 0),
+              viewCount: Value<int>(existingMeta?.viewCount ?? 0),
+              lastPostAtMs:
+                  existingMeta?.lastPostAtMs ??
+                  lastPost.postedAt.toUtc().millisecondsSinceEpoch,
+              lastPosterName:
+                  existingMeta?.lastPosterName ?? lastPost.authorName,
+              isSticky: Value<bool>(existingMeta?.isSticky ?? false),
+              hasImage: Value<bool>(existingMeta?.hasImage ?? false),
+              isDigest: Value<bool>(existingMeta?.isDigest ?? false),
+              totalPages: Value<int?>(page.totalPages),
+              listPage: Value<int?>(existingMeta?.listPage),
+              listTotalPages: Value<int?>(existingMeta?.listTotalPages),
+              listFetchedAtMs: Value<int?>(existingMeta?.listFetchedAtMs),
+              fetchedAtMs: nowMs,
+            ),
+          );
+    });
+
+    return ThreadPage(
+      threadId: page.threadId,
+      title: page.title,
+      page: page.page,
+      totalPages: page.totalPages,
+      posts: persistedPosts,
+      boardId: page.boardId,
+      typeLabel: page.typeLabel,
+    );
+  }
+
+  Future<ThreadMetaRow?> _readThreadMeta(String threadId) {
+    return (db.select(db.threadMetaTable)
+          ..where((t) => t.siteId.equals(siteId) & t.threadId.equals(threadId)))
+        .getSingleOrNull();
+  }
+
+  Future<Post> _rowToPost(PostCacheRow row) async {
+    final activeReparser = reparser;
+    if (activeReparser != null &&
+        row.parserVersion < activeReparser.currentParserVersion) {
+      final reparsed = await activeReparser.reparse(row.rawHtml);
+      final encoded = ContentCodec.encode(reparsed.content);
+      await (db.update(db.postCacheTable)..where(
+            (t) => t.siteId.equals(row.siteId) & t.postId.equals(row.postId),
+          ))
+          .write(
+            PostCacheTableCompanion(
+              contentJson: Value<String>(encoded),
+              contentHash: Value<String>(reparsed.contentHash),
+              parserVersion: Value<int>(activeReparser.currentParserVersion),
+              editedAtMs: Value<int?>(
+                reparsed.editedAt?.toUtc().millisecondsSinceEpoch,
+              ),
+              editNote: Value<String?>(reparsed.editNote),
+              clientTag: Value<String?>(reparsed.clientTag),
+            ),
+          );
+      return Post(
+        id: row.postId,
+        sortKey: row.sortKey,
+        floor: row.floor,
+        authorName: row.authorName,
+        authorId: row.authorId,
+        postedAt: DateTime.fromMillisecondsSinceEpoch(
+          row.postedAtMs,
+          isUtc: true,
+        ),
+        editedAt: reparsed.editedAt,
+        editNote: reparsed.editNote,
+        content: reparsed.content,
+        clientTag: reparsed.clientTag,
+        rawHtml: row.rawHtml,
+        contentHash: reparsed.contentHash,
+        changedAt: row.changedAtMs == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(
+                row.changedAtMs!,
+                isUtc: true,
+              ),
+        isDeleted: row.isDeleted,
+      );
+    }
+
+    return Post(
+      id: row.postId,
+      sortKey: row.sortKey,
+      floor: row.floor,
+      authorName: row.authorName,
+      authorId: row.authorId,
+      postedAt: DateTime.fromMillisecondsSinceEpoch(
+        row.postedAtMs,
+        isUtc: true,
+      ),
+      editedAt: row.editedAtMs == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(row.editedAtMs!, isUtc: true),
+      editNote: row.editNote,
+      content: ContentCodec.decode(row.contentJson),
+      clientTag: row.clientTag,
+      rawHtml: row.rawHtml,
+      contentHash: row.contentHash,
+      changedAt: row.changedAtMs == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(row.changedAtMs!, isUtc: true),
+      isDeleted: row.isDeleted,
+    );
+  }
+
+  ThreadSummary _metaRowToSummary(ThreadMetaRow row) {
+    final isBuySell = row.boardId == '6' || row.boardId == '63';
+    return ThreadSummary(
+      id: row.threadId,
+      boardId: row.boardId,
+      title: row.title,
+      typeLabel: row.typeLabel,
+      authorName: row.authorName,
+      authorId: row.authorId,
+      createdDate: DateTime.fromMillisecondsSinceEpoch(
+        row.createdDateMs,
+        isUtc: true,
+      ),
+      replyCount: row.replyCount,
+      viewCount: row.viewCount,
+      lastPostAt: DateTime.fromMillisecondsSinceEpoch(
+        row.lastPostAtMs,
+        isUtc: true,
+      ),
+      lastPosterName: row.lastPosterName,
+      isSticky: row.isSticky,
+      hasImage: row.hasImage,
+      isDigest: row.isDigest,
+      tradeSignal: isBuySell ? TradeSignalExtractor.extract(row.title) : null,
+    );
+  }
+}

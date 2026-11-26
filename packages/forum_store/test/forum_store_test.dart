@@ -1,0 +1,622 @@
+import 'dart:async';
+
+import 'package:drift/native.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
+import 'package:test/test.dart';
+
+class _FakeAdapter implements ForumAdapter {
+  _FakeAdapter();
+
+  int listCalls = 0;
+  int pageCalls = 0;
+  Future<ThreadListPage> Function(
+    String boardId,
+    int page,
+    ThreadListMode mode,
+  )?
+  onList;
+  Future<ThreadPage> Function(String threadId, PageLocator at)? onPage;
+
+  @override
+  String get siteId => '4d4y';
+
+  @override
+  String get displayName => '4D4Y';
+
+  @override
+  Set<ForumCapability> get capabilities => const <ForumCapability>{};
+
+  @override
+  Stream<SessionState> get sessionChanges => const Stream<SessionState>.empty();
+
+  @override
+  Future<Session> login(LoginRequest request) => throw UnimplementedError();
+
+  @override
+  Future<Session?> restoreSession() async => null;
+
+  @override
+  Future<void> logout() async {}
+
+  @override
+  Future<List<Board>> fetchBoards() async => const <Board>[];
+
+  @override
+  Future<ThreadListPage> fetchThreadList(
+    String boardId, {
+    int page = 1,
+    ThreadListMode mode = ThreadListMode.latest,
+    TransferProgressCallback? onProgress,
+  }) async {
+    listCalls++;
+    return onList!(boardId, page, mode);
+  }
+
+  @override
+  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) async {
+    pageCalls++;
+    return onPage!(threadId, at);
+  }
+
+  @override
+  Uri threadWebUri(String threadId, {String? postId}) =>
+      Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=$threadId');
+
+  @override
+  Uri? avatarUri(String userId) => null;
+
+  @override
+  Future<void> close() async {}
+}
+
+class _UpgradingReparser implements RawHtmlReparser {
+  _UpgradingReparser(this.currentParserVersion);
+
+  @override
+  final int currentParserVersion;
+  int calls = 0;
+
+  @override
+  Future<ReparsedPost> reparse(String rawHtml) async {
+    calls++;
+    return ReparsedPost(
+      content: Content(<Block>[
+        TextBlock(<Inline>[TextRun('reparsed:$rawHtml')]),
+      ]),
+      contentHash: 'hash_v$currentParserVersion',
+      clientTag: 'upgraded',
+    );
+  }
+}
+
+Post _makePost(
+  int pid,
+  String text, {
+  int? floor,
+  String? hash,
+  DateTime? postedAt,
+}) {
+  final content = Content(<Block>[
+    TextBlock(<Inline>[TextRun(text)]),
+  ]);
+  return Post(
+    id: '$pid',
+    sortKey: pid,
+    floor: floor ?? pid,
+    authorName: 'author_$pid',
+    authorId: '$pid',
+    postedAt: postedAt ?? DateTime.utc(2026, 11, 26, 10, 0),
+    content: content,
+    rawHtml: '<p>$text</p>',
+    contentHash: hash ?? 'h_${pid}_$text',
+  );
+}
+
+ThreadSummary _makeSummary(
+  String tid, {
+  String boardId = '2',
+  int replies = 5,
+  DateTime? lastPostAt,
+  bool isSticky = false,
+}) {
+  final ts = lastPostAt ?? DateTime.utc(2026, 11, 26, 12, 0);
+  return ThreadSummary(
+    id: tid,
+    boardId: boardId,
+    title: 'Thread $tid',
+    authorName: 'alice',
+    authorId: '1',
+    createdDate: DateTime.utc(2026, 11, 26),
+    replyCount: replies,
+    viewCount: 100,
+    lastPostAt: ts,
+    lastPosterName: 'bob',
+    isSticky: isSticky,
+  );
+}
+
+void main() {
+  group('PageReconciler & RevalidationPolicy', () {
+    test(
+      'detects edits and strictly-interior deletions without touching boundary posts',
+      () {
+        final now = DateTime.utc(2026, 11, 26, 12, 0);
+        final existing = <CachedPostSnapshot>[
+          const CachedPostSnapshot(
+            postId: '5',
+            sortKey: 5,
+            contentHash: 'h5',
+            changedAt: null,
+            isDeleted: false,
+          ),
+          const CachedPostSnapshot(
+            postId: '10',
+            sortKey: 10,
+            contentHash: 'h10',
+            changedAt: null,
+            isDeleted: false,
+          ),
+          const CachedPostSnapshot(
+            postId: '15',
+            sortKey: 15,
+            contentHash: 'h15',
+            changedAt: null,
+            isDeleted: false,
+          ),
+          const CachedPostSnapshot(
+            postId: '20',
+            sortKey: 20,
+            contentHash: 'h20_old',
+            changedAt: null,
+            isDeleted: false,
+          ),
+          const CachedPostSnapshot(
+            postId: '30',
+            sortKey: 30,
+            contentHash: 'h30',
+            changedAt: null,
+            isDeleted: false,
+          ),
+        ];
+
+        final fresh = <Post>[
+          _makePost(10, 'same', hash: 'h10'),
+          _makePost(20, 'edited!', hash: 'h20_new'),
+        ];
+
+        final rec = PageReconciler.reconcile(
+          freshPosts: fresh,
+          existingInThread: existing,
+          now: now,
+        );
+
+        expect(rec.firstSortKey, 10);
+        expect(rec.lastSortKey, 20);
+        // 15 is strictly inside (10, 20) -> deleted. 5 and 30 are outside -> untouched!
+        expect(rec.deletedPostIds, <String>['15']);
+        expect(rec.postsToUpsert[0].changedAt, isNull);
+        expect(rec.postsToUpsert[1].changedAt, now);
+        expect(
+          () => PageReconciler.reconcile(
+            freshPosts: const <Post>[],
+            existingInThread: existing,
+            now: now,
+          ),
+          throwsArgumentError,
+        );
+      },
+    );
+
+    test('enforces strict > TTL and reply-count change signals', () {
+      const policy = RevalidationPolicy();
+      final base = DateTime.utc(2026, 11, 26, 12, 0);
+
+      expect(
+        policy.shouldRevalidateListPage(
+          page: 1,
+          cachedAt: base,
+          now: base.add(const Duration(seconds: 60)),
+          force: false,
+          missingSubforumNavigation: false,
+        ),
+        isFalse,
+      );
+      expect(
+        policy.shouldRevalidateListPage(
+          page: 1,
+          cachedAt: base,
+          now: base.add(const Duration(seconds: 61)),
+          force: false,
+          missingSubforumNavigation: false,
+        ),
+        isTrue,
+      );
+      expect(
+        policy.shouldRevalidateListPage(
+          page: 2,
+          cachedAt: base,
+          now: base.add(const Duration(hours: 5)),
+          force: false,
+          missingSubforumNavigation: false,
+        ),
+        isFalse,
+      );
+
+      expect(
+        policy.shouldRevalidateThreadPage(
+          isLastPage: true,
+          cachedAt: base,
+          now: base.add(const Duration(minutes: 1)),
+          force: false,
+          listReplyCount: 12,
+          cachedLastFloor: 10,
+        ),
+        isTrue,
+      );
+      expect(
+        policy.shouldRevalidateThreadPage(
+          isLastPage: false,
+          cachedAt: base,
+          now: base.add(const Duration(hours: 24)),
+          force: false,
+        ),
+        isFalse,
+      );
+      expect(
+        policy.shouldRevalidateThreadPage(
+          isLastPage: false,
+          cachedAt: base,
+          now: base.add(const Duration(hours: 24, seconds: 1)),
+          force: false,
+        ),
+        isTrue,
+      );
+    });
+  });
+
+  group('RequestScheduler & Prefetcher', () {
+    test(
+      'prioritizes user over prefetch, cancels scopes, and retries 429',
+      () async {
+        final scheduler = RequestScheduler(
+          maxConcurrent: 1,
+          minSpacing: Duration.zero,
+          maxSpacing: Duration.zero,
+          baseBackoff: const Duration(milliseconds: 5),
+        );
+        final order = <String>[];
+        final gate = Completer<void>();
+
+        final f1 = scheduler.schedule<String>(() async {
+          await gate.future;
+          order.add('first');
+          return 'first';
+        });
+        final fPrefetch = scheduler.schedule<String>(
+          () async {
+            order.add('prefetch');
+            return 'prefetch';
+          },
+          priority: RequestPriority.prefetch,
+          scope: 'feed',
+        );
+        final fCancelled = scheduler.schedule<String>(
+          () async => 'never',
+          priority: RequestPriority.prefetch,
+          scope: 'drop_me',
+        );
+        final fUser = scheduler.schedule<String>(() async {
+          order.add('user');
+          return 'user';
+        }, priority: RequestPriority.user);
+
+        scheduler.cancelScope('drop_me');
+        gate.complete();
+
+        await expectLater(
+          fCancelled,
+          throwsA(isA<RequestCancelledException>()),
+        );
+        expect(await f1, 'first');
+        expect(await fUser, 'user');
+        expect(await fPrefetch, 'prefetch');
+        expect(order, <String>['first', 'user', 'prefetch']);
+
+        var attempts = 0;
+        final retried = await scheduler.schedule<String>(() async {
+          attempts++;
+          if (attempts < 3) {
+            throw const RateLimitedException(
+              'slow down',
+              Duration(milliseconds: 2),
+            );
+          }
+          return 'ok';
+        });
+        expect(retried, 'ok');
+        expect(attempts, 3);
+
+        scheduler.close();
+        await expectLater(
+          scheduler.schedule<int>(() async => 1),
+          throwsA(isA<RequestCancelledException>()),
+        );
+      },
+    );
+  });
+
+  group(
+    'ForumRepository, Drift reactive streams, Reparser, CacheEvictor, HistoryPruner',
+    () {
+      late DejavuDatabase db;
+      late _FakeAdapter adapter;
+      late RequestScheduler scheduler;
+      late DateTime now;
+      late ForumRepository repo;
+
+      setUp(() {
+        db = DejavuDatabase(NativeDatabase.memory());
+        adapter = _FakeAdapter();
+        scheduler = RequestScheduler(
+          minSpacing: Duration.zero,
+          maxSpacing: Duration.zero,
+        );
+        now = DateTime.utc(2026, 11, 26, 12, 0);
+        repo = ForumRepository(
+          adapter: adapter,
+          db: db,
+          scheduler: scheduler,
+          clock: () => now,
+        );
+      });
+
+      tearDown(() async {
+        scheduler.close();
+        await db.close();
+      });
+
+      test(
+        'caches latest list, isolates hot/digest, records snapshots, and handles SWR',
+        () async {
+          adapter.onList = (boardId, page, mode) async {
+            return ThreadListPage(
+              boardId: boardId,
+              page: page,
+              totalPages: 5,
+              mode: mode,
+              threads: <ThreadSummary>[
+                _makeSummary(
+                  '100',
+                  boardId: boardId,
+                  replies: 10,
+                  isSticky: true,
+                ),
+                _makeSummary('200', boardId: boardId, replies: 25),
+              ],
+            );
+          };
+
+          expect(await repo.hasCachedThreadList('2'), isFalse);
+          final firstEmit = await repo.watchThreadList('2').toList();
+          expect(firstEmit.length, 1);
+          expect(await repo.hasCachedThreadList('2'), isTrue);
+
+          // Hot mode does not overwrite default cache.
+          final hotEmit = await repo
+              .watchThreadList('2', mode: ThreadListMode.hot)
+              .toList();
+          expect(hotEmit.single.mode, ThreadListMode.hot);
+
+          // Advance clock and refresh again to produce 2 stat snapshots for velocity calculation.
+          now = now.add(const Duration(minutes: 10));
+          adapter.onList = (boardId, page, mode) async {
+            return ThreadListPage(
+              boardId: boardId,
+              page: page,
+              totalPages: 5,
+              mode: mode,
+              threads: <ThreadSummary>[
+                _makeSummary('200', boardId: boardId, replies: 38),
+              ],
+            );
+          };
+          final swrEmits = await repo.watchThreadList('2').toList();
+          expect(swrEmits.length, 2); // 1 cached + 1 fresh
+          expect(swrEmits.last.threads.single.id, '200');
+
+          final snapshots = await repo.loadStatSnapshots(<String>['200']);
+          expect(snapshots['200']?.length, 2);
+          expect(snapshots['200']!.last.replyCount, 38);
+
+          final recent = await repo.loadRecentCachedThreads(
+            boardIds: <String>['2'],
+          );
+          expect(recent.any((t) => t.id == '200'), isTrue);
+        },
+      );
+
+      test(
+        'reconciles edits/deletions, suppresses overlapping pages, and upgrades via reparser',
+        () async {
+          adapter.onPage = (tid, at) async {
+            return ThreadPage(
+              threadId: tid,
+              title: 'Test Thread',
+              page: 1,
+              totalPages: 2,
+              boardId: '2',
+              posts: <Post>[
+                _makePost(10, 'p10'),
+                _makePost(15, 'p15'),
+                _makePost(20, 'p20'),
+              ],
+            );
+          };
+
+          await repo.refreshThreadPage('500', const PageNumber(1));
+
+          // Second fetch: post 15 deleted, post 20 edited.
+          now = now.add(const Duration(minutes: 2));
+          adapter.onPage = (tid, at) async {
+            return ThreadPage(
+              threadId: tid,
+              title: 'Test Thread',
+              page: 1,
+              totalPages: 2,
+              boardId: '2',
+              posts: <Post>[
+                _makePost(10, 'p10'),
+                _makePost(20, 'p20_edited', hash: 'h_20_v2'),
+              ],
+            );
+          };
+          final updated = await repo.refreshThreadPage(
+            '500',
+            const PageNumber(1),
+          );
+          expect(updated.posts[1].changedAt, now);
+
+          final allCached = await repo.loadCachedThreadPosts(
+            '500',
+            includeDeleted: true,
+          );
+          expect(allCached.firstWhere((p) => p.id == '15').isDeleted, isTrue);
+
+          // ContainingPost locates cached page directly.
+          final locatedStream = await repo
+              .watchThreadPage('500', const ContainingPost('20'))
+              .toList();
+          expect(locatedStream.first.posts.any((p) => p.id == '20'), isTrue);
+
+          // Upgrade parser version -> triggers reparse without network call.
+          final reparser = _UpgradingReparser(2);
+          final upgradedRepo = ForumRepository(
+            adapter: adapter,
+            db: db,
+            scheduler: scheduler,
+            reparser: reparser,
+            clock: () => now,
+          );
+          final reparsedPosts = await upgradedRepo.loadCachedThreadPosts('500');
+          expect(reparser.calls, greaterThanOrEqualTo(2));
+          expect(
+            reparsedPosts.first.content.plainText(),
+            startsWith('reparsed:'),
+          );
+          expect(reparsedPosts.first.clientTag, 'upgraded');
+        },
+      );
+
+      test(
+        'reactive read progress, recent reads, Prefetcher dedupe, eviction, and history pruning',
+        () async {
+          adapter.onList = (b, p, m) async => ThreadListPage(
+            boardId: b,
+            page: p,
+            totalPages: 2,
+            threads: <ThreadSummary>[_makeSummary('777', boardId: b)],
+          );
+          adapter.onPage = (tid, at) async => ThreadPage(
+            threadId: tid,
+            title: 'Thread $tid',
+            page: 1,
+            totalPages: 1,
+            boardId: '2',
+            posts: <Post>[_makePost(1, 'hello ' * 40)],
+          );
+
+          await repo.refreshThreadList('2');
+
+          final readUpdates = <Map<String, ReadProgress>>[];
+          final sub = repo
+              .watchReadStates(<String>['777'])
+              .listen(readUpdates.add);
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          await repo.saveReadProgress(
+            threadId: '777',
+            lastReadPostId: '1',
+            lastReadSortKey: 1,
+            lastReadReplyCount: 5,
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          expect(readUpdates.last['777']?.lastReadPostId, '1');
+          await sub.cancel();
+
+          final recentReads = await repo.loadRecentReadEntries();
+          expect(recentReads.single.threadId, '777');
+
+          final prefetcher = Prefetcher(repo);
+          await Future.wait(<Future<void>>[
+            prefetcher.prefetchThreadIntent('777', scope: 's1'),
+            prefetcher.prefetchThreadIntent('777', scope: 's1'),
+            prefetcher.prefetchThreadListPage('2', page: 2, scope: 's1'),
+          ]);
+          expect(adapter.pageCalls, 1); // deduplicated!
+
+          // CacheEvictor evicts post cache while preserving read_state.
+          final evictor = CacheEvictor(db, maxBytes: 10);
+          expect(await evictor.computeLogicalCacheBytes(), greaterThan(10));
+          final evicted = await evictor.evictIfNeeded();
+          expect(evicted, 1);
+          expect(await repo.loadReadProgress('777'), isNotNull);
+
+          await evictor.clearPostCache();
+          expect(await evictor.computeLogicalCacheBytes(), 0);
+
+          // HistoryPruner prunes old snapshots safely.
+          final pruner = HistoryPruner(db);
+          await pruner.prune(now.add(const Duration(days: 30)));
+          final afterPrune = await repo.loadStatSnapshots(<String>['777']);
+          expect(afterPrune, isEmpty);
+
+          // LastPage lookup, overlapping page suppression, and watchSummarizedThreadIds.
+          adapter.onPage = (tid, at) async => ThreadPage(
+            threadId: tid,
+            title: 'Overlap Thread',
+            page: at is PageNumber ? at.page : 2,
+            totalPages: 2,
+            boardId: '2',
+            posts: at is PageNumber && at.page == 1
+                ? <Post>[
+                    _makePost(1, 'a'),
+                    _makePost(2, 'b'),
+                    _makePost(3, 'c'),
+                  ]
+                : <Post>[_makePost(3, 'c_fresh'), _makePost(4, 'd')],
+          );
+          await repo.refreshThreadPage('888', const PageNumber(1));
+          await repo.refreshThreadPage('888', const PageNumber(2));
+
+          final p1Watch = await repo
+              .watchThreadPage('888', const PageNumber(1))
+              .toList();
+          expect(p1Watch.first.posts.map((p) => p.id), <String>['1', '2']);
+
+          final lastWatch = await repo
+              .watchThreadPage('888', const LastPage())
+              .toList();
+          expect(lastWatch.first.page, 2);
+
+          final sumIds = await repo.watchSummarizedThreadIds(<String>[
+            '888',
+          ]).first;
+          expect(sumIds, isEmpty);
+          expect(
+            await repo.watchSummarizedThreadIds(const <String>[]).first,
+            isEmpty,
+          );
+          expect(await repo.watchReadStates(const <String>[]).first, isEmpty);
+          expect(await repo.loadStatSnapshots(const <String>[]), isEmpty);
+
+          prefetcher.cancelScope('s1');
+          await prefetcher.prefetchThreadPage(
+            '888',
+            const LastPage(),
+            scope: 's2',
+          );
+        },
+      );
+    },
+  );
+}

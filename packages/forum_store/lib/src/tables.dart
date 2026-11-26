@@ -1,0 +1,197 @@
+import 'package:drift/drift.dart';
+
+@DataClassName('PostCacheRow')
+@TableIndex(
+  name: 'post_cache_thread_idx',
+  columns: {#siteId, #threadId, #sortKey},
+)
+class PostCacheTable extends Table {
+  @override
+  String get tableName => 'post_cache';
+
+  TextColumn get siteId => text()();
+  TextColumn get postId => text()();
+  TextColumn get threadId => text()();
+  IntColumn get sortKey => integer()();
+  IntColumn get floor => integer().nullable()();
+  TextColumn get authorName => text()();
+  TextColumn get authorId => text()();
+  IntColumn get postedAtMs => integer()();
+  IntColumn get editedAtMs => integer().nullable()();
+  TextColumn get editNote => text().nullable()();
+  TextColumn get clientTag => text().nullable()();
+  TextColumn get rawHtml => text()();
+  TextColumn get contentJson => text()();
+  IntColumn get parserVersion => integer()();
+  TextColumn get contentHash => text()();
+  IntColumn get changedAtMs => integer().nullable()();
+  BoolColumn get isDeleted => boolean().withDefault(const Constant(false))();
+  IntColumn get fetchedAtMs => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, postId};
+}
+
+@DataClassName('ThreadPageRow')
+class ThreadPageTable extends Table {
+  @override
+  String get tableName => 'thread_page';
+
+  TextColumn get siteId => text()();
+  TextColumn get threadId => text()();
+  IntColumn get page => integer()();
+  IntColumn get firstSortKey => integer()();
+  IntColumn get lastSortKey => integer()();
+  IntColumn get postCount => integer()();
+  IntColumn get fetchedAtMs => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{
+    siteId,
+    threadId,
+    page,
+  };
+}
+
+@DataClassName('ThreadMetaRow')
+class ThreadMetaTable extends Table {
+  @override
+  String get tableName => 'thread_meta';
+
+  TextColumn get siteId => text()();
+  TextColumn get threadId => text()();
+  TextColumn get boardId => text()();
+  TextColumn get title => text()();
+  TextColumn get typeLabel => text().nullable()();
+  TextColumn get authorName => text()();
+  TextColumn get authorId => text()();
+  IntColumn get createdDateMs => integer()();
+  IntColumn get replyCount => integer().withDefault(const Constant(0))();
+  IntColumn get viewCount => integer().withDefault(const Constant(0))();
+  IntColumn get lastPostAtMs => integer()();
+  TextColumn get lastPosterName => text()();
+  BoolColumn get isSticky => boolean().withDefault(const Constant(false))();
+  BoolColumn get hasImage => boolean().withDefault(const Constant(false))();
+  BoolColumn get isDigest => boolean().withDefault(const Constant(false))();
+  IntColumn get totalPages => integer().nullable()();
+  IntColumn get listPage => integer().nullable()();
+  IntColumn get listTotalPages => integer().nullable()();
+  IntColumn get listFetchedAtMs => integer().nullable()();
+  IntColumn get fetchedAtMs => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, threadId};
+}
+
+@DataClassName('ThreadStatSnapshotRow')
+class ThreadStatSnapshotTable extends Table {
+  @override
+  String get tableName => 'thread_stat_snapshot';
+
+  TextColumn get siteId => text()();
+  TextColumn get threadId => text()();
+  IntColumn get tsMs => integer()();
+  IntColumn get replyCount => integer()();
+  IntColumn get viewCount => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{
+    siteId,
+    threadId,
+    tsMs,
+  };
+}
+
+@DataClassName('ReadStateRow')
+class ReadStateTable extends Table {
+  @override
+  String get tableName => 'read_state';
+
+  TextColumn get siteId => text()();
+  TextColumn get threadId => text()();
+  TextColumn get lastReadPostId => text().nullable()();
+  IntColumn get lastReadSortKey => integer().nullable()();
+  IntColumn get lastOpenedAtMs => integer()();
+  IntColumn get lastReadReplyCount => integer().nullable()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, threadId};
+}
+
+@DataClassName('AiSummaryRow')
+class AiSummaryTable extends Table {
+  @override
+  String get tableName => 'ai_summary';
+
+  TextColumn get siteId => text()();
+  TextColumn get threadId => text()();
+  IntColumn get coveredUntilSortKey => integer()();
+  IntColumn get coveredPostCount => integer()();
+  TextColumn get summaryMd => text()();
+  TextColumn get postIdsBySequenceJson => text()();
+  TextColumn get mode => text().withDefault(const Constant('standard'))();
+  TextColumn get model => text()();
+  IntColumn get promptVersion => integer()();
+  IntColumn get createdAtMs => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, threadId};
+}
+
+@DataClassName('AiHotRadarRow')
+@TableIndex(
+  name: 'ai_hot_radar_lookup_idx',
+  columns: {#siteId, #boardScope, #generatedAtMs},
+)
+class AiHotRadarTable extends Table {
+  @override
+  String get tableName => 'ai_hot_radar';
+
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get siteId => text()();
+  TextColumn get boardScope => text()();
+  IntColumn get generatedAtMs => integer()();
+  TextColumn get itemsJson => text()();
+  TextColumn get model => text().nullable()();
+}
+
+@DataClassName('AiDailyDigestRow')
+class AiDailyDigestTable extends Table {
+  @override
+  String get tableName => 'ai_daily_digest';
+
+  TextColumn get siteId => text()();
+  TextColumn get dateKey => text()();
+  TextColumn get boardScope => text()();
+  TextColumn get digestMd => text()();
+  TextColumn get highlightsJson => text()();
+  IntColumn get coveredThreadCount => integer()();
+  TextColumn get model => text()();
+  IntColumn get createdAtMs => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{
+    siteId,
+    dateKey,
+    boardScope,
+  };
+}
+
+@DataClassName('LlmUsageLogRow')
+@TableIndex(name: 'llm_usage_log_ts_idx', columns: {#tsMs})
+class LlmUsageLogTable extends Table {
+  @override
+  String get tableName => 'llm_usage_log';
+
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get tsMs => integer()();
+  TextColumn get siteId => text().nullable()();
+  TextColumn get provider => text()();
+  TextColumn get model => text()();
+  TextColumn get feature => text()();
+  IntColumn get estimatedPromptTokens => integer()();
+  IntColumn get promptTokens => integer()();
+  IntColumn get completionTokens => integer()();
+  IntColumn get cachedTokens => integer().nullable()();
+  RealColumn get estimatedCost => real().nullable()();
+}
