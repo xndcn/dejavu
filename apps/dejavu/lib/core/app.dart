@@ -7,6 +7,7 @@ import 'package:forum_core/forum_core.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/ai_studio/thread_summary_panel.dart';
 import '../features/auth/login_page.dart';
 import '../features/feed/feed_page.dart';
 import '../features/reader/thread_reader_pane.dart';
@@ -171,7 +172,18 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         if (widget.aiSidePaneBuilder != null) {
           return widget.aiSidePaneBuilder!(ctx, selection);
         }
-        return _DefaultAiPlaceholderPane(selection: selection);
+        return ThreadSummaryPanel(
+          key: ValueKey<String>('ai_${selection.threadId}'),
+          selection: selection,
+          onLocatePost: (postId) => unawaited(
+            ref
+                .read(readerKeyboardHandleProvider)
+                .locatePost
+                ?.call(postId, isAiCitation: true),
+          ),
+          onOpenSettings: () => ref.read(activeNavTabProvider.notifier).set(2),
+          onClose: () => ref.read(aiSidePaneOpenProvider.notifier).set(false),
+        );
       },
       intelligenceHubBuilder: (ctx) {
         if (widget.intelligenceHubBuilder != null) {
@@ -212,7 +224,25 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
             if (widget.aiSidePaneBuilder != null) {
               return widget.aiSidePaneBuilder!(context, selection);
             }
-            return _DefaultAiPlaceholderPane(selection: selection);
+            return ThreadSummaryPanel(
+              selection: selection,
+              scrollController: controller,
+              onLocatePost: (postId) {
+                Navigator.of(ctx).pop();
+                unawaited(
+                  ref
+                      .read(readerKeyboardHandleProvider)
+                      .locatePost
+                      ?.call(postId, isAiCitation: true),
+                );
+              },
+              onOpenSettings: () {
+                Navigator.of(ctx).pop();
+                if (_router.canPop()) _router.pop();
+                ref.read(activeNavTabProvider.notifier).set(2);
+              },
+              onClose: () => Navigator.of(ctx).pop(),
+            );
           },
         ),
       ),
@@ -261,24 +291,6 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         }
         return content;
       },
-    );
-  }
-}
-
-class _DefaultAiPlaceholderPane extends StatelessWidget {
-  const _DefaultAiPlaceholderPane({required this.selection});
-
-  final ThreadSelection selection;
-
-  @override
-  Widget build(BuildContext context) {
-    return ColoredBox(
-      color: DejavuThemeTokens.of(context).bgSurface,
-      child: EditorialEmptyState(
-        icon: FLucideIcons.sparkles,
-        title: 'AI 摘要工作室',
-        subtitle: selection.initialTitle ?? '正在准备总结当前帖子',
-      ),
     );
   }
 }
