@@ -401,20 +401,27 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       if (!mounted || !_scrollController.hasClients) return;
       attempts++;
 
-      if (attempts == 1) {
-        final newMaxExtent = _scrollController.position.maxScrollExtent;
-        final deltaExtent = newMaxExtent - oldMaxExtent;
-        if (deltaExtent > 0) {
-          final target = (oldPixels + deltaExtent).clamp(
-            0.0,
-            _scrollController.position.maxScrollExtent,
-          );
-          _scrollController.jumpTo(target);
-        }
-      }
-
       final ctx = _postKeys[postId]?.currentContext;
-      if (ctx != null) {
+      if (ctx == null) {
+        final idx = _allPosts.indexWhere((p) => p.id == postId);
+        if (idx != -1 && _listController.isAttached) {
+          _listController.jumpToItem(
+            index: idx,
+            scrollController: _scrollController,
+            alignment: 0.0,
+          );
+        } else if (attempts == 1) {
+          final deltaExtent =
+              _scrollController.position.maxScrollExtent - oldMaxExtent;
+          if (deltaExtent > 0) {
+            final target = (oldPixels + deltaExtent).clamp(
+              0.0,
+              _scrollController.position.maxScrollExtent,
+            );
+            _scrollController.jumpTo(target);
+          }
+        }
+      } else {
         final box = ctx.findRenderObject() as RenderBox?;
         if (box != null && box.hasSize) {
           final currentTop = box.localToGlobal(Offset.zero).dy;
