@@ -130,14 +130,25 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
     required bool showAiDock,
     required bool showAiOverlay,
   }) {
-    final detailPane = selection == null
-        ? IdleEditorialCover(
-            onSelectThread: (sel) =>
-                ref.read(selectedThreadProvider.notifier).select(sel),
-            onOpenIntelligence: () =>
-                ref.read(activeNavTabProvider.notifier).set(1),
-          )
-        : readerBuilder(context, selection);
+    final detailPane = AnimatedSwitcher(
+      duration: DejavuMotion.standard(context),
+      switchInCurve: DejavuMotion.standardCurve,
+      switchOutCurve: DejavuMotion.microCurve,
+      child: selection == null
+          ? IdleEditorialCover(
+              key: const ValueKey<String>('idle_cover'),
+              onSelectThread: (sel) =>
+                  ref.read(selectedThreadProvider.notifier).select(sel),
+              onOpenIntelligence: () =>
+                  ref.read(activeNavTabProvider.notifier).set(1),
+            )
+          : KeyedSubtree(
+              key: ValueKey<String>(
+                'detail_${selection.threadId}_${selection.locator}',
+              ),
+              child: readerBuilder(context, selection),
+            ),
+    );
 
     return Stack(
       children: <Widget>[
@@ -200,6 +211,17 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
       body: Stack(
         children: <Widget>[
           Positioned.fill(child: body),
+          // Soft bottom gradient veil so scrolling content dissolves gently behind the floating pill
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: AnimatedOpacity(
+              duration: DejavuMotion.standard(context),
+              opacity: hideMobileChrome ? 0.0 : 1.0,
+              child: const BottomChromeScrim(height: 86),
+            ),
+          ),
           // Contextual auto-hiding editorial bottom navigation pill
           AnimatedPositioned(
             duration: DejavuMotion.standard(context),
@@ -384,30 +406,34 @@ class _MobileNavItem extends StatelessWidget {
         ? (accentColor ?? tokens.accentEditorial)
         : tokens.inkSecondary;
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-      child: AnimatedContainer(
-        duration: DejavuMotion.micro(context),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected ? color.withValues(alpha: 0.12) : Colors.transparent,
-          borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(icon, size: 16, color: color),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: type.uiLabel.copyWith(
-                fontSize: 12.5,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: color,
+    return TactilePress(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+        child: AnimatedContainer(
+          duration: DejavuMotion.micro(context),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: selected
+                ? color.withValues(alpha: 0.12)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(icon, size: 16, color: color),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: type.uiLabel.copyWith(
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: color,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

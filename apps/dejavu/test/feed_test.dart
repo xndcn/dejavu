@@ -223,10 +223,15 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
-      // Sticky excluded from main list, accessible via 置顶 1 pill.
+      // Sticky excluded from main list, accessible via inline expandable 置顶 1 drawer.
       expect(find.text('版块置顶公告'), findsNothing);
       expect(find.text('置顶 1'), findsOneWidget);
       expect(find.text('一条极佳的 Discovery 深度技术讨论帖'), findsOneWidget);
+
+      // Expand inline pinned drawer smoothly without a modal sheet!
+      await tester.tap(find.byKey(const Key('feed_pinned_toggle')));
+      await tester.pumpAndSettle();
+      expect(find.text('版块置顶公告'), findsOneWidget);
 
       await tester.tap(find.text('一条极佳的 Discovery 深度技术讨论帖'));
       await tester.pump();
@@ -251,6 +256,157 @@ void main() {
       });
       await tester.pump(const Duration(milliseconds: 50));
       await tester.binding.setSurfaceSize(null);
+    },
+  );
+
+  testWidgets(
+    'Non-disruptive SWR buffers fresh threads behind top pill instead of yanking cached list',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_feed_swr_');
+      final base = DateTime.utc(2026, 11, 26, 10, 0);
+      var callCount = 0;
+
+      final adapter = _FeedStubAdapter((boardId, page, mode) async {
+        callCount++;
+        if (callCount == 1) {
+          return ThreadListPage(
+            boardId: boardId,
+            page: page,
+            totalPages: 1,
+            mode: mode,
+            threads: <ThreadSummary>[
+              ThreadSummary(
+                id: 'old_1',
+                boardId: boardId,
+                title: '缓存中的旧帖子',
+                authorName: 'alice',
+                authorId: '2',
+                createdDate: base,
+                replyCount: 5,
+                viewCount: 100,
+                lastPostAt: base,
+                lastPosterName: 'alice',
+              ),
+            ],
+          );
+        }
+        return ThreadListPage(
+          boardId: boardId,
+          page: page,
+          totalPages: 1,
+          mode: mode,
+          threads: <ThreadSummary>[
+            ThreadSummary(
+              id: 'fresh_2',
+              boardId: boardId,
+              title: '刚刚发布的新热帖',
+              authorName: 'bob',
+              authorId: '3',
+              createdDate: base.add(const Duration(hours: 2)),
+              replyCount: 1,
+              viewCount: 12,
+              lastPostAt: base.add(const Duration(hours: 2)),
+              lastPosterName: 'bob',
+            ),
+            ThreadSummary(
+              id: 'old_1',
+              boardId: boardId,
+              title: '缓存中的旧帖子',
+              authorName: 'alice',
+              authorId: '2',
+              createdDate: base,
+              replyCount: 5,
+              viewCount: 100,
+              lastPostAt: base,
+              lastPosterName: 'alice',
+            ),
+          ],
+        );
+      });
+
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      var fakeClock = DateTime.utc(2026, 11, 26, 12, 0);
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+        policy: const RevalidationPolicy(listFirstPageTtl: Duration.zero),
+        clock: () => fakeClock,
+      );
+      // Seed cache with call #1, then advance clock past TTL so SWR revalidates
+      await repo.refreshThreadList('2', page: 1);
+      fakeClock = fakeClock.add(const Duration(seconds: 5));
+
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      addTearDown(() {
+        scheduler.close();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: deps.secretStore,
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: Scaffold(
+              body: EditorialFeedPane(isWide: false, onOpenThread: (_) {}),
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+      }
+      await tester.pump();
+
+      // Cached content stays rock-solid; non-disruptive top pill announces 1 new thread!
+      expect(find.text('缓存中的旧帖子'), findsOneWidget);
+      expect(find.text('刚刚发布的新热帖'), findsNothing);
+      expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
+      expect(find.textContaining('有 1 条新动态'), findsOneWidget);
+
+      // Tapping the pill merges fresh threads smoothly!
+      await tester.tap(find.byKey(const Key('feed_new_posts_pill')));
+      await tester.pumpAndSettle();
+      expect(find.text('刚刚发布的新热帖'), findsOneWidget);
+      expect(find.byKey(const Key('feed_new_posts_pill')), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() => db.close());
     },
   );
 }

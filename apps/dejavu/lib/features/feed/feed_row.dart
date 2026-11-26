@@ -23,7 +23,7 @@ ThreadReadVisualState deriveReadVisualState(
 }
 
 /// Editorial feed row with 3-state read dot, squircle UCenter avatar,
-/// Buy & Sell price badges, dual-anchor tap zones, and 150ms intent prefetch.
+/// Buy & Sell price badges, fluid mobile swipe actions, and 150ms intent prefetch.
 class EditorialFeedRow extends StatefulWidget {
   const EditorialFeedRow({
     required this.thread,
@@ -36,6 +36,9 @@ class EditorialFeedRow extends StatefulWidget {
     required this.onOpenLastPage,
     required this.onPrefetchIntent,
     super.key,
+    this.enableSwipeActions = false,
+    this.onMarkRead,
+    this.onQuickAiSummary,
     this.onOpenInBrowser,
     this.onCopyLink,
   });
@@ -49,6 +52,9 @@ class EditorialFeedRow extends StatefulWidget {
   final VoidCallback onOpenThread;
   final VoidCallback onOpenLastPage;
   final VoidCallback onPrefetchIntent;
+  final bool enableSwipeActions;
+  final VoidCallback? onMarkRead;
+  final VoidCallback? onQuickAiSummary;
   final VoidCallback? onOpenInBrowser;
   final VoidCallback? onCopyLink;
 
@@ -376,6 +382,36 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
       );
     }
 
+    if (widget.enableSwipeActions && !isDesktop) {
+      final isUnread = widget.readState != ThreadReadVisualState.caughtUp;
+      final endAction = isUnread && widget.onMarkRead != null
+          ? SwipeActionConfig(
+              icon: FLucideIcons.checkCheck,
+              label: '标为已读',
+              accentColor: tokens.semanticTrade,
+              onTriggered: widget.onMarkRead!,
+            )
+          : widget.onQuickAiSummary != null
+          ? SwipeActionConfig(
+              icon: FLucideIcons.sparkles,
+              label: 'AI 速览',
+              accentColor: tokens.accentAi,
+              onTriggered: widget.onQuickAiSummary!,
+            )
+          : null;
+
+      rowContent = SwipeActionTile(
+        startAction: SwipeActionConfig(
+          icon: FLucideIcons.arrowDownToLine,
+          label: '最新回复',
+          accentColor: tokens.accentEditorial,
+          onTriggered: widget.onOpenLastPage,
+        ),
+        endAction: endAction,
+        child: rowContent,
+      );
+    }
+
     return rowContent;
   }
 
@@ -409,11 +445,14 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
   }
 
   Future<void> _showMobileActionSheet(BuildContext context) async {
-    final tokens = DejavuThemeTokens.of(context);
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: tokens.bgSurface,
-      builder: (ctx) => SafeArea(
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => EditorialSheetContainer(
+        title: widget.thread.title,
+        subtitle:
+            '${widget.thread.authorName} · ${widget.thread.replyCount} 回复',
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
@@ -433,6 +472,16 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                 widget.onOpenLastPage();
               },
             ),
+            if (widget.onMarkRead != null &&
+                widget.readState != ThreadReadVisualState.caughtUp)
+              ListTile(
+                leading: const Icon(FLucideIcons.checkCheck, size: 18),
+                title: const Text('标记为已读'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  widget.onMarkRead?.call();
+                },
+              ),
             if (widget.onCopyLink != null)
               ListTile(
                 leading: const Icon(FLucideIcons.copy, size: 18),

@@ -25,25 +25,10 @@ final feedKeyboardHandleProvider = Provider<FeedKeyboardHandle>(
   (ref) => FeedKeyboardHandle(),
 );
 
-final class _BacktrackSnapshot {
-  const _BacktrackSnapshot({
-    required this.pages,
-    required this.totalPages,
-    required this.subforums,
-    required this.stickyThreads,
-    required this.scrollOffset,
-  });
-
-  final Map<int, List<ThreadSummary>> pages;
-  final int totalPages;
-  final List<Board> subforums;
-  final List<ThreadSummary> stickyThreads;
-  final double scrollOffset;
-}
-
-/// Editorial Feed pane supporting Discovery & Buy & Sell, subforums, sticky sheet,
-/// latest/hot/digest sorting, unread filter, 80% prefetch, real progress hairline,
-/// reactive read-state sync, and startup anti-jump backtrack pill.
+/// Editorial Feed pane supporting Discovery & Buy & Sell, inline subforum menu,
+/// smooth in-place pinned archival drawer, segmented sort (`最新/热门/精华`),
+/// unread toggle, fluid mobile swipe actions, 80% prefetch, reactive read-state
+/// sync, and non-disruptive top `"有 N 条新动态 · 点击更新"` SWR update pill.
 class EditorialFeedPane extends ConsumerStatefulWidget {
   const EditorialFeedPane({
     required this.isWide,
@@ -82,11 +67,14 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   bool _isOffline = false;
   int _highlightedIndex = -1;
 
-  bool _allowStartupBacktrack = true;
-  int _firstLoadEmissions = 0;
-  _BacktrackSnapshot? _backtrackSnapshot;
-  Timer? _backtrackTimer;
+  bool _pinnedExpanded = false;
+  bool _chromeHidden = false;
   double _lastScrollPixels = 0;
+
+  // Non-disruptive SWR update buffer (replaces PoC jump + backtrack band-aid).
+  int _firstLoadEmissions = 0;
+  ThreadListPage? _pendingFreshPage;
+  int _pendingNewCount = 0;
 
   StreamSubscription<ThreadListPage>? _firstPageSub;
   StreamSubscription<Map<String, ReadProgress>>? _readSub;
@@ -118,7 +106,6 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
 
   @override
   void dispose() {
-    _backtrackTimer?.cancel();
     unawaited(_firstPageSub?.cancel());
     unawaited(_readSub?.cancel());
     unawaited(_summarySub?.cancel());
@@ -162,18 +149,43 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     return deriveReadVisualState(thread, _readStates[thread.id]);
   }
 
+  int _countFreshChanges(
+    List<ThreadSummary> current,
+    List<ThreadSummary> incoming,
+  ) {
+    final currentMap = <String, ThreadSummary>{
+      for (final t in current)
+        if (!t.isSticky) t.id: t,
+    };
+    var count = 0;
+    for (final t in incoming) {
+      if (t.isSticky) continue;
+      final existing = currentMap[t.id];
+      if (existing == null || t.lastPostAt.isAfter(existing.lastPostAt)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final pos = _scrollController.position;
 
-    // Contextual auto-hiding mobile chrome on scroll delta.
-    if (!widget.isWide && widget.onScrollChromeVisibilityChanged != null) {
+    // Contextual auto-hiding mobile chrome (collapses Tier 2 sort bar & bottom nav).
+    if (!widget.isWide) {
       final delta = pos.pixels - _lastScrollPixels;
-      if (delta > 48 && pos.pixels > 60) {
-        widget.onScrollChromeVisibilityChanged!(true);
+      if (delta > 44 && pos.pixels > 60) {
+        if (!_chromeHidden) {
+          setState(() => _chromeHidden = true);
+          widget.onScrollChromeVisibilityChanged?.call(true);
+        }
         _lastScrollPixels = pos.pixels;
-      } else if (delta < -16 || pos.pixels <= 12) {
-        widget.onScrollChromeVisibilityChanged!(false);
+      } else if (delta < -14 || pos.pixels <= 12) {
+        if (_chromeHidden) {
+          setState(() => _chromeHidden = false);
+          widget.onScrollChromeVisibilityChanged?.call(false);
+        }
         _lastScrollPixels = pos.pixels;
       }
     }
@@ -189,11 +201,6 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   Future<void> _reload({required bool force, required bool isStartup}) async {
     final gen = ++_generation;
     final op = ++_progressOp;
-    _backtrackTimer?.cancel();
-    if (!isStartup) {
-      _allowStartupBacktrack = false;
-      _backtrackSnapshot = null;
-    }
     _firstLoadEmissions = 0;
 
     unawaited(_firstPageSub?.cancel());
@@ -208,8 +215,11 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         _requestedPages.clear();
         _stickyThreads = const <ThreadSummary>[];
         _locallyCaughtUp.clear();
+        _pinnedExpanded = false;
         _initialLoading = true;
       }
+      _pendingFreshPage = null;
+      _pendingNewCount = 0;
       _networkBusy = true;
       _downloadFraction = null;
       _errorMessage = null;
@@ -235,46 +245,42 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       (page) {
         if (!mounted || gen != _generation) return;
         _firstLoadEmissions++;
-        final shouldOfferBacktrack =
-            _allowStartupBacktrack &&
-            _firstLoadEmissions == 2 &&
-            _pages.isNotEmpty;
 
-        if (shouldOfferBacktrack) {
-          _backtrackSnapshot = _BacktrackSnapshot(
-            pages: Map<int, List<ThreadSummary>>.from(_pages),
-            totalPages: _totalPages,
-            subforums: List<Board>.of(_subforums),
-            stickyThreads: List<ThreadSummary>.of(_stickyThreads),
-            scrollOffset: _scrollController.hasClients
-                ? _scrollController.offset
-                : 0,
-          );
-          _backtrackTimer?.cancel();
-          _backtrackTimer = Timer(const Duration(seconds: 10), () {
-            if (mounted) setState(() => _backtrackSnapshot = null);
+        // Non-disruptive SWR: when background refresh arrives while cached page 1
+        // is already rendered, NEVER yank items underneath the user's eyes/thumb.
+        if (!force &&
+            _firstLoadEmissions >= 2 &&
+            _pages.containsKey(1) &&
+            _pages[1]!.isNotEmpty) {
+          final freshCount = _countFreshChanges(_pages[1]!, page.threads);
+          if (freshCount > 0) {
+            setState(() {
+              _pendingFreshPage = page;
+              _pendingNewCount = freshCount;
+              if (page.subforums.isNotEmpty) {
+                _subforums = page.subforums;
+              }
+              _errorMessage = null;
+              _isOffline = false;
+            });
+            return;
+          }
+          // Zero order/content changes — silently sync metadata without moving viewport.
+          setState(() {
+            _totalPages = page.totalPages;
+            if (page.subforums.isNotEmpty) {
+              _subforums = page.subforums;
+            }
+            if (mode == ThreadListMode.latest) {
+              _stickyThreads = page.threads.where((t) => t.isSticky).toList();
+            }
+            _errorMessage = null;
+            _isOffline = false;
           });
+          return;
         }
 
-        setState(() {
-          _initialLoading = false;
-          _pages
-            ..clear()
-            ..[1] = page.threads;
-          _requestedPages
-            ..clear()
-            ..add(1);
-          _totalPages = page.totalPages;
-          if (page.subforums.isNotEmpty) {
-            _subforums = page.subforums;
-          }
-          if (mode == ThreadListMode.latest) {
-            _stickyThreads = page.threads.where((t) => t.isSticky).toList();
-          }
-          _errorMessage = null;
-          _isOffline = false;
-        });
-        _rewatchMetadataStreams();
+        _applyPageOne(page, mode);
       },
       onError: (Object error) {
         if (!mounted || gen != _generation) return;
@@ -297,6 +303,53 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         });
       },
     );
+  }
+
+  void _applyPageOne(ThreadListPage page, ThreadListMode mode) {
+    setState(() {
+      _initialLoading = false;
+      _pendingFreshPage = null;
+      _pendingNewCount = 0;
+      _pages
+        ..clear()
+        ..[1] = page.threads;
+      _requestedPages
+        ..clear()
+        ..add(1);
+      _totalPages = page.totalPages;
+      if (page.subforums.isNotEmpty) {
+        _subforums = page.subforums;
+      }
+      if (mode == ThreadListMode.latest) {
+        _stickyThreads = page.threads.where((t) => t.isSticky).toList();
+      }
+      _errorMessage = null;
+      _isOffline = false;
+    });
+    _rewatchMetadataStreams();
+  }
+
+  void _applyPendingFreshPage() {
+    final fresh = _pendingFreshPage;
+    if (fresh == null) return;
+    unawaited(HapticFeedback.lightImpact());
+    _applyPageOne(fresh, ref.read(activeFeedModeProvider));
+    if (_scrollController.hasClients && _scrollController.offset > 0) {
+      unawaited(
+        _scrollController.animateTo(
+          0,
+          duration: DejavuMotion.standard(context),
+          curve: DejavuMotion.standardCurve,
+        ),
+      );
+    }
+  }
+
+  void _dismissPendingFreshPage() {
+    setState(() {
+      _pendingFreshPage = null;
+      _pendingNewCount = 0;
+    });
   }
 
   Future<void> _loadNextPage() async {
@@ -354,40 +407,6 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     }
   }
 
-  void _applyBacktrack() {
-    final snap = _backtrackSnapshot;
-    if (snap == null) return;
-    _generation++;
-    _backtrackTimer?.cancel();
-    unawaited(_firstPageSub?.cancel());
-    ref.read(prefetcherProvider).cancelScope(_scopeKey);
-
-    setState(() {
-      _pages
-        ..clear()
-        ..addAll(snap.pages);
-      _requestedPages
-        ..clear()
-        ..addAll(snap.pages.keys);
-      _totalPages = snap.totalPages;
-      _subforums = snap.subforums;
-      _stickyThreads = snap.stickyThreads;
-      _backtrackSnapshot = null;
-      _loadingMore = false;
-      _networkBusy = false;
-    });
-    _rewatchMetadataStreams();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        final target = snap.scrollOffset.clamp(
-          0.0,
-          _scrollController.position.maxScrollExtent,
-        );
-        _scrollController.jumpTo(target);
-      }
-    });
-  }
-
   void _rewatchMetadataStreams() {
     final ids = _mergedNormalThreads.map((t) => t.id).toList();
     unawaited(_readSub?.cancel());
@@ -401,6 +420,17 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       if (!mounted) return;
       setState(() => _summarizedIds = set);
     });
+  }
+
+  void _markThreadRead(ThreadSummary thread) {
+    setState(() => _locallyCaughtUp.add(thread.id));
+    final repo = ref.read(forumRepositoryProvider);
+    unawaited(
+      repo.saveReadProgress(
+        threadId: thread.id,
+        lastReadReplyCount: thread.replyCount,
+      ),
+    );
   }
 
   void _openThread(ThreadSummary thread, {required bool toLastPage}) {
@@ -447,6 +477,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   void _switchParentBoard(String boardId) {
     if (ref.read(activeParentBoardProvider) == boardId &&
         ref.read(activeSubforumIdProvider) == null) {
+      if (_subforums.isNotEmpty) {
+        unawaited(_openSubforumSheet(context));
+      }
       return;
     }
     unawaited(HapticFeedback.selectionClick());
@@ -483,15 +516,17 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
             : _pages.keys.reduce((a, b) => a > b ? a : b)) <
         _totalPages;
 
+    final collapseTierTwo = !widget.isWide && _chromeHidden;
+
     return ColoredBox(
       color: tokens.bgSurface,
       child: Column(
         children: <Widget>[
-          // Editorial Masthead Header
+          // Clean 2-Tier Editorial Masthead (Tier 2 collapses smoothly on mobile scroll)
           SafeArea(
             bottom: false,
             child: Container(
-              padding: const EdgeInsets.fromLTRB(16, 12, 12, 10),
+              padding: const EdgeInsets.fromLTRB(16, 10, 12, 0),
               decoration: BoxDecoration(
                 color: tokens.bgSurface,
                 border: Border(
@@ -499,8 +534,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                 ),
               ),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
+                  // Tier 1: Board Tabs + Inline Subforum Caret + Compact Unread / Pinned Triggers
                   Row(
                     children: <Widget>[
                       Expanded(
@@ -511,66 +547,68 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                             mainAxisSize: MainAxisSize.min,
                             children: <Widget>[
                               _BoardTab(
-                                label: 'Discovery',
+                                label:
+                                    parentBoard == '2' && subforumName != null
+                                    ? subforumName
+                                    : 'Discovery',
                                 active: parentBoard == '2',
-                                onTap: () => _switchParentBoard('2'),
+                                showCaret:
+                                    parentBoard == '2' && _subforums.isNotEmpty,
+                                onTap: () {
+                                  if (parentBoard == '2' &&
+                                      _subforums.isNotEmpty) {
+                                    unawaited(_openSubforumSheet(context));
+                                  } else {
+                                    _switchParentBoard('2');
+                                  }
+                                },
                               ),
-                              const SizedBox(width: 14),
+                              const SizedBox(width: 16),
                               _BoardTab(
-                                label: 'Buy & Sell',
+                                label:
+                                    parentBoard == '6' && subforumName != null
+                                    ? subforumName
+                                    : 'Buy & Sell',
                                 active: parentBoard == '6',
-                                onTap: () => _switchParentBoard('6'),
+                                showCaret:
+                                    parentBoard == '6' && _subforums.isNotEmpty,
+                                onTap: () {
+                                  if (parentBoard == '6' &&
+                                      _subforums.isNotEmpty) {
+                                    unawaited(_openSubforumSheet(context));
+                                  } else {
+                                    _switchParentBoard('6');
+                                  }
+                                },
                               ),
                             ],
                           ),
                         ),
                       ),
-                      const SizedBox(width: 4),
-                      IconButton(
-                        tooltip: '刷新 (R)',
-                        onPressed: () => _reload(force: true, isStartup: false),
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(
-                          FLucideIcons.refreshCw,
-                          size: 15,
-                          color: tokens.inkSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  // Sort + Subforums + Pinned + Unread Filter Strip
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.only(right: 12),
-                    child: Row(
-                      children: <Widget>[
-                        _FilterChip(
-                          label: '最新',
-                          active: feedMode == ThreadListMode.latest,
-                          onTap: () => _switchMode(ThreadListMode.latest),
+                      const SizedBox(width: 6),
+                      if (_stickyThreads.isNotEmpty) ...<Widget>[
+                        _MastheadActionPill(
+                          key: const Key('feed_pinned_toggle'),
+                          icon: FLucideIcons.pin,
+                          label: '置顶 ${_stickyThreads.length}',
+                          active: _pinnedExpanded,
+                          trailingIcon: _pinnedExpanded
+                              ? FLucideIcons.chevronUp
+                              : FLucideIcons.chevronDown,
+                          onTap: () {
+                            unawaited(HapticFeedback.selectionClick());
+                            setState(() => _pinnedExpanded = !_pinnedExpanded);
+                          },
                         ),
                         const SizedBox(width: 6),
-                        _FilterChip(
-                          label: '热门',
-                          active: feedMode == ThreadListMode.hot,
-                          onTap: () => _switchMode(ThreadListMode.hot),
-                        ),
-                        const SizedBox(width: 6),
-                        _FilterChip(
-                          label: '精华',
-                          active: feedMode == ThreadListMode.digest,
-                          onTap: () => _switchMode(ThreadListMode.digest),
-                        ),
-                        const SizedBox(width: 10),
-                        Container(
-                          width: 1,
-                          height: 14,
-                          color: tokens.borderHairline,
-                        ),
-                        const SizedBox(width: 10),
-                        _FilterChip(
-                          label: '只看未读',
+                      ],
+                      Tooltip(
+                        message: unreadOnly ? '显示全部帖子 (U)' : '只看未读 (U)',
+                        child: _MastheadIconToggle(
+                          key: const Key('feed_unread_toggle'),
+                          icon: unreadOnly
+                              ? FLucideIcons.circleDot
+                              : FLucideIcons.filter,
                           active: unreadOnly,
                           accentColor: tokens.accentEditorial,
                           onTap: () {
@@ -578,31 +616,73 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                             ref.read(unreadOnlyProvider.notifier).toggle();
                           },
                         ),
-                        if (_subforums.isNotEmpty) ...<Widget>[
-                          const SizedBox(width: 6),
-                          _HeaderPill(
-                            icon: FLucideIcons.layers,
-                            label: subforumName ?? '子版块',
-                            active: subforumName != null,
-                            onTap: () => _openSubforumSheet(context),
+                      ),
+                      if (widget.isWide) ...<Widget>[
+                        const SizedBox(width: 2),
+                        IconButton(
+                          tooltip: '刷新 (R)',
+                          onPressed: () =>
+                              _reload(force: true, isStartup: false),
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(
+                            FLucideIcons.refreshCw,
+                            size: 15,
+                            color: tokens.inkSecondary,
                           ),
-                        ],
-                        if (_stickyThreads.isNotEmpty) ...<Widget>[
-                          const SizedBox(width: 6),
-                          _HeaderPill(
-                            icon: FLucideIcons.pin,
-                            label: '置顶 ${_stickyThreads.length}',
-                            active: false,
-                            onTap: () => _openStickySheet(context),
-                          ),
-                        ],
+                        ),
                       ],
-                    ),
+                    ],
+                  ),
+                  // Tier 2: Crisp non-clipping Segmented Sort Control (collapses on scroll on mobile)
+                  AnimatedSize(
+                    duration: DejavuMotion.standard(context),
+                    curve: DejavuMotion.standardCurve,
+                    alignment: Alignment.topCenter,
+                    child: collapseTierTwo
+                        ? const SizedBox(height: 8)
+                        : Padding(
+                            padding: const EdgeInsets.only(top: 10, bottom: 10),
+                            child: EditorialSegmentedControl<ThreadListMode>(
+                              compact: true,
+                              selected: feedMode,
+                              segments:
+                                  const <EditorialSegment<ThreadListMode>>[
+                                    EditorialSegment<ThreadListMode>(
+                                      value: ThreadListMode.latest,
+                                      label: '最新',
+                                    ),
+                                    EditorialSegment<ThreadListMode>(
+                                      value: ThreadListMode.hot,
+                                      label: '热门',
+                                    ),
+                                    EditorialSegment<ThreadListMode>(
+                                      value: ThreadListMode.digest,
+                                      label: '精华',
+                                    ),
+                                  ],
+                              onChanged: _switchMode,
+                            ),
+                          ),
                   ),
                 ],
               ),
             ),
           ),
+
+          // In-place smooth expandable Pinned Archival Drawer (no jarring modal)
+          AnimatedSize(
+            duration: DejavuMotion.standard(context),
+            curve: DejavuMotion.standardCurve,
+            alignment: Alignment.topCenter,
+            child: _pinnedExpanded && _stickyThreads.isNotEmpty
+                ? _InlinePinnedDrawer(
+                    stickyThreads: _stickyThreads,
+                    onOpenSticky: (sticky) =>
+                        _openThread(sticky, toLastPage: false),
+                  )
+                : const SizedBox.shrink(),
+          ),
+
           // Offline / non-blocking error strip when cached data exists
           if (_errorMessage != null && _pages.isNotEmpty)
             EditorialStatusBanner(
@@ -610,7 +690,8 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
               actionLabel: '重试',
               onAction: () => _reload(force: true, isStartup: false),
             ),
-          // Main Feed List + Floating Backtrack Capsule
+
+          // Main Feed List + Non-Disruptive Top "N 条新动态" Pill
           Expanded(
             child: Stack(
               children: <Widget>[
@@ -647,9 +728,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                       child: ListView.builder(
                         controller: _scrollController,
                         padding: EdgeInsets.only(
-                          bottom: _backtrackSnapshot != null
-                              ? 96
-                              : (widget.isWide ? 24 : 88),
+                          bottom: widget.isWide ? 24 : 96,
                         ),
                         itemCount: visible.length + 1,
                         itemBuilder: (context, index) {
@@ -669,10 +748,14 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                             hasAiSummary: _summarizedIds.contains(thread.id),
                             avatarCache: avatarCache,
                             avatarUri: adapter.avatarUri(thread.authorId),
+                            enableSwipeActions: !widget.isWide,
                             onOpenThread: () =>
                                 _openThread(thread, toLastPage: false),
                             onOpenLastPage: () =>
                                 _openThread(thread, toLastPage: true),
+                            onMarkRead: () => _markThreadRead(thread),
+                            onQuickAiSummary: () =>
+                                _openThread(thread, toLastPage: false),
                             onPrefetchIntent: () {
                               unawaited(
                                 ref
@@ -711,53 +794,28 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                       ),
                     ),
                   ),
-                if (_backtrackSnapshot != null)
+
+                // Non-Disruptive Top "有 N 条新动态 · 点击更新" Pill
+                if (_pendingFreshPage != null && _pendingNewCount > 0)
                   Positioned(
+                    top: 12,
                     left: 0,
                     right: 0,
-                    bottom: widget.isWide ? 16 : 76,
                     child: Center(
-                      child: DejavuSurface(
-                        elevated: true,
-                        borderRadius: DejavuThemeTokens.rPill,
-                        color: tokens.inkPrimary,
-                        child: InkWell(
-                          onTap: _applyBacktrack,
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rPill,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Icon(
-                                  FLucideIcons.rotateCcw,
-                                  size: 13,
-                                  color: tokens.bgCanvas,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  '回溯',
-                                  style: type.uiLabel.copyWith(
-                                    color: tokens.bgCanvas,
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                      child: EditorialFloatingPill(
+                        key: const Key('feed_new_posts_pill'),
+                        icon: FLucideIcons.arrowUp,
+                        label: '有 $_pendingNewCount 条新动态 · 点击更新',
+                        accentColor: tokens.accentEditorial,
+                        onTap: _applyPendingFreshPage,
+                        onDismiss: _dismissPendingFreshPage,
                       ),
                     ),
                   ),
               ],
             ),
           ),
+
           // Fixed 3px download progress strip (never shifts layout)
           SizedBox(
             height: 3,
@@ -808,16 +866,22 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   Future<void> _openSubforumSheet(BuildContext context) async {
     final tokens = DejavuThemeTokens.of(context);
     final activeSub = ref.read(activeSubforumIdProvider);
+    final parentName = ref.read(activeParentBoardProvider) == '6'
+        ? 'Buy & Sell'
+        : 'Discovery';
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: tokens.bgSurface,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.symmetric(vertical: 12),
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => EditorialSheetContainer(
+        title: '$parentName 子版块',
+        subtitle: '选择子版块或返回主版块',
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             ListTile(
-              title: const Text('全部（父版块）'),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+              title: Text('全部（$parentName）'),
               trailing: activeSub == null
                   ? Icon(
                       FLucideIcons.check,
@@ -834,6 +898,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
             ),
             for (final sub in _subforums)
               ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
                 title: Text(sub.name),
                 trailing: activeSub == sub.id
                     ? Icon(
@@ -854,40 +919,74 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       ),
     );
   }
+}
 
-  Future<void> _openStickySheet(BuildContext context) async {
+class _InlinePinnedDrawer extends StatelessWidget {
+  const _InlinePinnedDrawer({
+    required this.stickyThreads,
+    required this.onOpenSticky,
+  });
+
+  final List<ThreadSummary> stickyThreads;
+  final ValueChanged<ThreadSummary> onOpenSticky;
+
+  @override
+  Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: tokens.bgSurface,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.all(16),
-          children: <Widget>[
-            Text('置顶公告', style: type.sectionHeading),
-            const SizedBox(height: 10),
-            for (final sticky in _stickyThreads)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(
-                  FLucideIcons.pin,
-                  size: 15,
-                  color: tokens.accentEditorial,
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: tokens.bgCanvas,
+        border: Border(bottom: BorderSide(color: tokens.borderHairline)),
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          for (var i = 0; i < stickyThreads.length; i++) ...<Widget>[
+            InkWell(
+              onTap: () => onOpenSticky(stickyThreads[i]),
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      FLucideIcons.pin,
+                      size: 13,
+                      color: tokens.accentEditorial,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        stickyThreads[i].title,
+                        style: type.uiLabel.copyWith(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${stickyThreads[i].replyCount}',
+                      style: type.metaMono.copyWith(
+                        fontSize: 11,
+                        color: tokens.inkTertiary,
+                      ),
+                    ),
+                  ],
                 ),
-                title: Text(sticky.title, style: type.uiLabel),
-                subtitle: Text(
-                  '${sticky.authorName} · ${sticky.replyCount} 回复',
-                  style: type.metaMono,
-                ),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _openThread(sticky, toLastPage: false);
-                },
               ),
+            ),
+            if (i < stickyThreads.length - 1)
+              Divider(height: 1, color: tokens.borderHairline),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -898,11 +997,13 @@ class _BoardTab extends StatelessWidget {
     required this.label,
     required this.active,
     required this.onTap,
+    this.showCaret = false,
   });
 
   final String label;
   final bool active;
   final VoidCallback onTap;
+  final bool showCaret;
 
   @override
   Widget build(BuildContext context) {
@@ -914,18 +1015,32 @@ class _BoardTab extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Text(
-            label,
-            style: type.sectionHeading.copyWith(
-              fontSize: 16,
-              color: active ? tokens.inkPrimary : tokens.inkTertiary,
-            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                label,
+                style: type.sectionHeading.copyWith(
+                  fontSize: 16.5,
+                  color: active ? tokens.inkPrimary : tokens.inkTertiary,
+                ),
+              ),
+              if (showCaret) ...<Widget>[
+                const SizedBox(width: 3),
+                Icon(
+                  FLucideIcons.chevronDown,
+                  size: 14,
+                  color: active ? tokens.accentEditorial : tokens.inkTertiary,
+                ),
+              ],
+            ],
           ),
           const SizedBox(height: 4),
           AnimatedContainer(
-            duration: DejavuMotion.micro(context),
+            duration: DejavuMotion.standard(context),
+            curve: DejavuMotion.standardCurve,
             height: 2,
-            width: active ? 22 : 0,
+            width: active ? 24 : 0,
             decoration: BoxDecoration(
               color: tokens.accentEditorial,
               borderRadius: BorderRadius.circular(1),
@@ -937,46 +1052,62 @@ class _BoardTab extends StatelessWidget {
   }
 }
 
-class _FilterChip extends StatelessWidget {
-  const _FilterChip({
+class _MastheadActionPill extends StatelessWidget {
+  const _MastheadActionPill({
+    required this.icon,
     required this.label,
     required this.active,
     required this.onTap,
-    this.accentColor,
+    super.key,
+    this.trailingIcon,
   });
 
+  final IconData icon;
   final String label;
   final bool active;
   final VoidCallback onTap;
-  final Color? accentColor;
+  final IconData? trailingIcon;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final fg = active
-        ? (accentColor ?? tokens.inkPrimary)
-        : tokens.inkSecondary;
+    final fg = active ? tokens.accentEditorial : tokens.inkSecondary;
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-      child: AnimatedContainer(
-        duration: DejavuMotion.micro(context),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
-        decoration: BoxDecoration(
-          color: active ? tokens.bgActive : Colors.transparent,
-          borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-          border: Border.all(
-            color: active ? tokens.borderStrong : tokens.borderHairline,
+    return TactilePress(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+        child: AnimatedContainer(
+          duration: DejavuMotion.micro(context),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
+          decoration: BoxDecoration(
+            color: active ? tokens.accentEditorialSoft : tokens.bgSubtle,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+            border: Border.all(
+              color: active
+                  ? tokens.accentEditorial.withValues(alpha: 0.35)
+                  : tokens.borderHairline,
+            ),
           ),
-        ),
-        child: Text(
-          label,
-          style: type.uiLabel.copyWith(
-            fontSize: 12,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-            color: fg,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(icon, size: 11.5, color: fg),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: type.uiLabel.copyWith(
+                  fontSize: 11.5,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                  color: fg,
+                ),
+              ),
+              if (trailingIcon != null) ...<Widget>[
+                const SizedBox(width: 2),
+                Icon(trailingIcon, size: 11.5, color: fg),
+              ],
+            ],
           ),
         ),
       ),
@@ -984,50 +1115,48 @@ class _FilterChip extends StatelessWidget {
   }
 }
 
-class _HeaderPill extends StatelessWidget {
-  const _HeaderPill({
+class _MastheadIconToggle extends StatelessWidget {
+  const _MastheadIconToggle({
     required this.icon,
-    required this.label,
     required this.active,
+    required this.accentColor,
     required this.onTap,
+    super.key,
   });
 
   final IconData icon;
-  final String label;
   final bool active;
+  final Color accentColor;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
-        decoration: BoxDecoration(
-          color: active ? tokens.accentEditorialSoft : tokens.bgSubtle,
-          borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-          border: Border.all(color: tokens.borderHairline),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(
-              icon,
-              size: 12,
-              color: active ? tokens.accentEditorial : tokens.inkSecondary,
+    return TactilePress(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        child: AnimatedContainer(
+          duration: DejavuMotion.micro(context),
+          width: 30,
+          height: 30,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active
+                ? accentColor.withValues(alpha: 0.14)
+                : tokens.bgSubtle,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            border: Border.all(
+              color: active
+                  ? accentColor.withValues(alpha: 0.4)
+                  : tokens.borderHairline,
             ),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: type.uiLabel.copyWith(
-                fontSize: 11.5,
-                color: active ? tokens.accentEditorial : tokens.inkSecondary,
-              ),
-            ),
-          ],
+          ),
+          child: Icon(
+            icon,
+            size: 14,
+            color: active ? accentColor : tokens.inkSecondary,
+          ),
         ),
       ),
     );
