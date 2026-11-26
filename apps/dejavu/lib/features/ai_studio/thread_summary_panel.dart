@@ -548,28 +548,37 @@ class _ModeChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: selected
-              ? tokens.accentAi.withValues(alpha: 0.14)
-              : tokens.bgSurface,
-          borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-          border: Border.all(
+    return TactilePress(
+      enabled: onTap != null,
+      child: InkWell(
+        onTap: onTap == null
+            ? null
+            : () {
+                unawaited(HapticFeedback.selectionClick());
+                onTap!();
+              },
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+        child: AnimatedContainer(
+          duration: DejavuMotion.micro(context),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
             color: selected
-                ? tokens.accentAi.withValues(alpha: 0.35)
-                : tokens.borderHairline,
+                ? tokens.accentAi.withValues(alpha: 0.14)
+                : tokens.bgSurface,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+            border: Border.all(
+              color: selected
+                  ? tokens.accentAi.withValues(alpha: 0.35)
+                  : tokens.borderHairline,
+            ),
           ),
-        ),
-        child: Text(
-          label,
-          style: type.uiLabel.copyWith(
-            fontSize: 11.5,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? tokens.accentAi : tokens.inkSecondary,
+          child: Text(
+            label,
+            style: type.uiLabel.copyWith(
+              fontSize: 11.5,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              color: selected ? tokens.accentAi : tokens.inkSecondary,
+            ),
           ),
         ),
       ),

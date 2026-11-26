@@ -1,3 +1,4 @@
+import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,17 +17,19 @@ bool isEditableTextFocused() {
   return ctx.findAncestorWidgetOfExactType<EditableText>() != null;
 }
 
-/// Global focus-safe desktop keyboard shortcut coordinator (`Ctrl+K`, `1/2/3`,
+/// Global focus-safe desktop keyboard shortcut coordinator (`Ctrl+K`, `?`, `1/2/3`,
 /// `j/k`, `Enter/o`, `Space/Shift+Space`, `[/]`, `g g`/`Shift+G`, `s`, `r`, `u`, `t`, `Esc`).
 class DejavuKeyboardShortcutsLayer extends ConsumerStatefulWidget {
   const DejavuKeyboardShortcutsLayer({
     required this.child,
     required this.onOpenCommandPalette,
     super.key,
+    this.onOpenShortcutsCheatsheet,
   });
 
   final Widget child;
   final VoidCallback onOpenCommandPalette;
+  final VoidCallback? onOpenShortcutsCheatsheet;
 
   @override
   ConsumerState<DejavuKeyboardShortcutsLayer> createState() =>
@@ -108,8 +111,16 @@ class _DejavuKeyboardShortcutsLayerState
       ref.read(activeNavTabProvider.notifier).set(1);
       return true;
     }
+    if (key == LogicalKeyboardKey.question ||
+        (shift && key == LogicalKeyboardKey.slash)) {
+      widget.onOpenShortcutsCheatsheet?.call();
+      return true;
+    }
     if (key == LogicalKeyboardKey.keyT) {
-      ref.read(appSettingsProvider.notifier).toggleThemeQuick();
+      final isDark = DejavuThemeTokens.of(context).isDark;
+      ref
+          .read(appSettingsProvider.notifier)
+          .toggleThemeQuick(currentlyDark: isDark);
       return true;
     }
     if (key == LogicalKeyboardKey.keyU && activeTab == 0) {

@@ -320,12 +320,14 @@ class AppSettingsController extends Notifier<AppSettings> {
   }
 
   Future<void> toggleThemeQuick({bool? currentlyDark}) async {
-    final isCurrentlyDark =
-        currentlyDark ??
-        state.themePreference == DejavuThemePreference.obsidian;
-    final next = isCurrentlyDark
-        ? DejavuThemePreference.paper
-        : DejavuThemePreference.obsidian;
+    final next = switch (state.themePreference) {
+      DejavuThemePreference.obsidian => DejavuThemePreference.paper,
+      DejavuThemePreference.paper => DejavuThemePreference.obsidian,
+      DejavuThemePreference.system =>
+        (currentlyDark ?? false)
+            ? DejavuThemePreference.paper
+            : DejavuThemePreference.obsidian,
+    };
     await updateAppearance(themePreference: next);
   }
 

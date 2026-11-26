@@ -8,6 +8,7 @@ import '../../core/providers.dart';
 import '../ai_studio/intelligence_hub_page.dart';
 import '../feed/feed_page.dart';
 import '../reader/thread_reader_pane.dart';
+import 'shortcuts_cheatsheet_dialog.dart';
 
 final class PaletteCommand {
   const PaletteCommand({
@@ -158,7 +159,24 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         keywords: 'theme dark light paper obsidian 暗色 亮色 主题',
         icon: FLucideIcons.contrast,
         shortcutHint: 'T',
-        onRun: () => ref.read(appSettingsProvider.notifier).toggleThemeQuick(),
+        onRun: () {
+          final isDark = DejavuThemeTokens.of(context).isDark;
+          ref
+              .read(appSettingsProvider.notifier)
+              .toggleThemeQuick(currentlyDark: isDark);
+        },
+      ),
+      PaletteCommand(
+        id: 'act_cheatsheet',
+        group: '帮助',
+        title: '查看快捷键速查表',
+        keywords: 'shortcuts help keys hotkeys 快捷键 帮助',
+        icon: FLucideIcons.keyboard,
+        shortcutHint: '?',
+        onRun: () {
+          final navContext = Navigator.of(context).context;
+          ShortcutsCheatsheetDialog.open(navContext);
+        },
       ),
       PaletteCommand(
         id: 'act_unread',

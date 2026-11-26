@@ -523,15 +523,14 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                     variant: EditorialButtonVariant.subtle,
                     onPressed: () => _digestCancel?.cancel(),
                   )
-                else
+                else if (_digest != null)
                   EditorialButton(
                     key: const Key('generate_digest_button'),
-                    label: _digest == null ? '生成今日简报' : '重新生成',
+                    label: '重新生成',
                     icon: FLucideIcons.sparkles,
                     compact: true,
                     variant: EditorialButtonVariant.ai,
-                    onPressed: () =>
-                        unawaited(_generateDigest(force: _digest != null)),
+                    onPressed: () => unawaited(_generateDigest(force: true)),
                   ),
               ],
             ),
@@ -674,18 +673,69 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                 ),
               ),
             ] else
-              EditorialEmptyState(
-                icon: FLucideIcons.newspaper,
-                title: '尚未生成 $_selectedDateKey 每日简报',
-                subtitle: '汇总当日 Discovery 讨论焦点与 Buy & Sell 行情雷达，一键直达热帖。',
-                actionLabel:
-                    (settings.isLlmConfigured || widget.providerBuilder != null)
-                    ? '生成今日简报'
-                    : '前往配置 AI 端点',
-                onAction:
-                    (settings.isLlmConfigured || widget.providerBuilder != null)
-                    ? () => unawaited(_generateDigest(force: false))
-                    : widget.onOpenSettings,
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 380),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 32,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: tokens.accentAiSoft,
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rMd,
+                            ),
+                            border: Border.all(
+                              color: tokens.accentAi.withValues(alpha: 0.25),
+                            ),
+                          ),
+                          child: Icon(
+                            FLucideIcons.newspaper,
+                            size: 21,
+                            color: tokens.accentAi,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          '尚未生成 $_selectedDateKey 每日简报',
+                          style: type.sectionHeading,
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '汇总当日 Discovery 讨论焦点与 Buy & Sell 行情雷达，一键直达热帖。',
+                          style: type.quoteBody.copyWith(
+                            color: tokens.inkTertiary,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 20),
+                        EditorialButton(
+                          key: const Key('generate_digest_button'),
+                          label:
+                              (settings.isLlmConfigured ||
+                                  widget.providerBuilder != null)
+                              ? '生成今日简报'
+                              : '前往配置 AI 端点',
+                          icon: FLucideIcons.sparkles,
+                          variant: EditorialButtonVariant.ai,
+                          onPressed:
+                              (settings.isLlmConfigured ||
+                                  widget.providerBuilder != null)
+                              ? () => unawaited(_generateDigest(force: false))
+                              : widget.onOpenSettings,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
           ],
         ),

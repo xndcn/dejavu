@@ -11,6 +11,7 @@ import '../features/ai_studio/intelligence_hub_page.dart';
 import '../features/ai_studio/thread_summary_panel.dart';
 import '../features/auth/login_page.dart';
 import '../features/command_palette/command_palette_dialog.dart';
+import '../features/command_palette/shortcuts_cheatsheet_dialog.dart';
 import '../features/feed/feed_page.dart';
 import '../features/reader/thread_reader_pane.dart';
 import '../features/settings/settings_page.dart';
@@ -54,6 +55,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
   bool _handlingExpiry = false;
   bool _hideMobileChrome = false;
   bool _paletteOpen = false;
+  bool _cheatsheetOpen = false;
 
   void _openCommandPalette() {
     if (widget.onOpenCommandPalette != null) {
@@ -66,6 +68,17 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     unawaited(
       CommandPaletteDialog.open(navContext).whenComplete(() {
         _paletteOpen = false;
+      }),
+    );
+  }
+
+  void _openShortcutsCheatsheet() {
+    final navContext = _rootNavKey.currentContext;
+    if (navContext == null || _cheatsheetOpen) return;
+    _cheatsheetOpen = true;
+    unawaited(
+      ShortcutsCheatsheetDialog.open(navContext).whenComplete(() {
+        _cheatsheetOpen = false;
       }),
     );
   }
@@ -244,36 +257,76 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
       showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
-        backgroundColor: tokens.bgSurface,
-        builder: (ctx) => DraggableScrollableSheet(
-          initialChildSize: 0.65,
-          minChildSize: 0.40,
-          maxChildSize: 0.90,
-          expand: false,
-          builder: (context, controller) {
-            if (widget.aiSidePaneBuilder != null) {
-              return widget.aiSidePaneBuilder!(context, selection);
-            }
-            return ThreadSummaryPanel(
-              selection: selection,
-              scrollController: controller,
-              onLocatePost: (postId) {
-                Navigator.of(ctx).pop();
-                unawaited(
-                  ref
-                      .read(readerKeyboardHandleProvider)
-                      .locatePost
-                      ?.call(postId, isAiCitation: true),
+        backgroundColor: Colors.transparent,
+        builder: (ctx) => ClipRRect(
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(DejavuThemeTokens.rLg),
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: tokens.bgSurface,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(DejavuThemeTokens.rLg),
+              ),
+              border: Border(
+                top: BorderSide(
+                  color: tokens.isDark
+                      ? tokens.borderStrong
+                      : tokens.borderHairline,
+                ),
+              ),
+            ),
+            child: DraggableScrollableSheet(
+              initialChildSize: 0.65,
+              minChildSize: 0.40,
+              maxChildSize: 0.90,
+              expand: false,
+              builder: (context, controller) {
+                final panel = widget.aiSidePaneBuilder != null
+                    ? widget.aiSidePaneBuilder!(context, selection)
+                    : ThreadSummaryPanel(
+                        selection: selection,
+                        scrollController: controller,
+                        onLocatePost: (postId) {
+                          Navigator.of(ctx).pop();
+                          unawaited(
+                            ref
+                                .read(readerKeyboardHandleProvider)
+                                .locatePost
+                                ?.call(postId, isAiCitation: true),
+                          );
+                        },
+                        onOpenSettings: () {
+                          Navigator.of(ctx).pop();
+                          if (_router.canPop()) _router.pop();
+                          ref.read(activeNavTabProvider.notifier).set(2);
+                        },
+                        onClose: () => Navigator.of(ctx).pop(),
+                      );
+                return Column(
+                  children: <Widget>[
+                    Container(
+                      color: tokens.accentAiSoft.withValues(alpha: 0.45),
+                      padding: const EdgeInsets.only(top: 10, bottom: 2),
+                      child: Center(
+                        child: Container(
+                          width: 36,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: tokens.borderStrong,
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rPill,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(child: panel),
+                  ],
                 );
               },
-              onOpenSettings: () {
-                Navigator.of(ctx).pop();
-                if (_router.canPop()) _router.pop();
-                ref.read(activeNavTabProvider.notifier).set(2);
-              },
-              onClose: () => Navigator.of(ctx).pop(),
-            );
-          },
+            ),
+          ),
         ),
       ),
     );
@@ -319,6 +372,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
           data: fTheme,
           child: DejavuKeyboardShortcutsLayer(
             onOpenCommandPalette: _openCommandPalette,
+            onOpenShortcutsCheatsheet: _openShortcutsCheatsheet,
             child: child ?? const SizedBox.shrink(),
           ),
         );

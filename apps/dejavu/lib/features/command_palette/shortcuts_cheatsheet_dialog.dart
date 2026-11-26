@@ -1,0 +1,158 @@
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Linear-grade Desktop Keyboard Shortcuts Cheat-Sheet Modal (`?`).
+class ShortcutsCheatsheetDialog extends StatelessWidget {
+  const ShortcutsCheatsheetDialog({super.key});
+
+  static Future<void> open(BuildContext context) {
+    return showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.45),
+      builder: (_) => const ShortcutsCheatsheetDialog(),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 620, maxHeight: 540),
+        child: DejavuSurface(
+          elevated: true,
+          borderRadius: DejavuThemeTokens.rMd,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 12, 14),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      FLucideIcons.keyboard,
+                      size: 16,
+                      color: tokens.accentEditorial,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '快捷键速查',
+                      style: type.sectionHeading.copyWith(fontSize: 16),
+                    ),
+                    const Spacer(),
+                    const KeyCapBadge('Esc'),
+                    const SizedBox(width: 6),
+                    IconButton(
+                      tooltip: '关闭',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: Icon(
+                        FLucideIcons.x,
+                        size: 16,
+                        color: tokens.inkSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(height: 1, color: tokens.borderHairline),
+              const Flexible(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.all(20),
+                  child: Wrap(
+                    spacing: 24,
+                    runSpacing: 20,
+                    children: <Widget>[
+                      _ShortcutGroup(
+                        title: '全局与导航',
+                        items: <(String, String)>[
+                          ('Ctrl+K', '打开命令面板'),
+                          ('?', '打开快捷键速查'),
+                          ('1 / 2', '切换 Discovery / Buy & Sell'),
+                          ('3', '进入 AI 情报中心'),
+                          ('T', '切换 Paper / Obsidian 主题'),
+                          ('Esc', '逐层收起浮层或 AI 侧栏'),
+                        ],
+                      ),
+                      _ShortcutGroup(
+                        title: '列表浏览',
+                        items: <(String, String)>[
+                          ('J / K', '下一条 / 上一条帖子'),
+                          ('Enter / O', '打开当前选中帖子'),
+                          ('U', '开关「只看未读」筛选'),
+                          ('R', '强制刷新当前列表或页'),
+                        ],
+                      ),
+                      _ShortcutGroup(
+                        title: '正文阅读与 AI 工作室',
+                        items: <(String, String)>[
+                          ('Space', '向下翻阅一屏'),
+                          ('Shift+Space', '向上翻阅一屏'),
+                          ('] / [', '跳至下一楼 / 上一楼'),
+                          ('G G', '跳至首楼（第 1 页）'),
+                          ('Shift+G', '跳至最新末页'),
+                          ('S', '展开 / 折叠 AI 摘要侧栏'),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ShortcutGroup extends StatelessWidget {
+  const _ShortcutGroup({required this.title, required this.items});
+
+  final String title;
+  final List<(String, String)> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+
+    return SizedBox(
+      width: 268,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(title, style: type.microCaps),
+          const SizedBox(height: 10),
+          for (final (keys, desc) in items) ...<Widget>[
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      desc,
+                      style: type.uiLabel.copyWith(
+                        fontSize: 12.5,
+                        color: tokens.inkSecondary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  KeyCapBadge(keys),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

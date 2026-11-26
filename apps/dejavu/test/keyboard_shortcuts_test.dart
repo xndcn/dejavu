@@ -2,6 +2,7 @@ import 'package:dejavu/core/keyboard_shortcuts.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/command_palette/command_palette_dialog.dart';
+import 'package:dejavu/features/command_palette/shortcuts_cheatsheet_dialog.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -40,6 +41,8 @@ void main() {
             home: Builder(
               builder: (context) => DejavuKeyboardShortcutsLayer(
                 onOpenCommandPalette: () => CommandPaletteDialog.open(context),
+                onOpenShortcutsCheatsheet: () =>
+                    ShortcutsCheatsheetDialog.open(context),
                 child: Scaffold(
                   body: Column(
                     children: <Widget>[
@@ -115,6 +118,18 @@ void main() {
         container.read(appSettingsProvider).themePreference,
         DejavuThemePreference.paper,
       );
+
+      // Unfocus input and press `?` (Shift + /) -> opens Shortcuts Cheatsheet modal!
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('快捷键速查'), findsOneWidget);
+      Navigator.of(tester.element(find.text('快捷键速查'))).pop();
+      await tester.pumpAndSettle();
     },
   );
 }
