@@ -1,0 +1,52 @@
+name: dejavu
+description: Editorial-grade, AI-native cross-platform client for 4D4Y (Android & Linux).
+publish_to: none
+version: 1.0.0+1
+resolution: workspace
+
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+
+dependencies:
+  ai_core:
+    path: ../../packages/ai_core
+  dejavu_ui:
+    path: ../../packages/dejavu_ui
+  discuz7_adapter:
+    path: ../../packages/discuz7_adapter
+  drift_flutter: ^0.3.0
+  extended_image: ^10.0.0
+  flutter:
+    sdk: flutter
+  flutter_animate: ^4.5.2
+  flutter_riverpod: ^3.5.0
+  flutter_secure_storage: ^11.0.0
+  forui: ^0.27.0
+  forum_core:
+    path: ../../packages/forum_core
+  forum_store:
+    path: ../../packages/forum_store
+  go_router: ^18.0.0
+  html: ^0.15.6
+  material_ui: ^1.11.0
+  path: ^1.9.1
+  path_provider: ^2.1.5
+  shared_preferences: ^2.5.3
+  super_sliver_list: ^0.4.1
+  url_launcher: ^6.3.2
+  window_manager: ^0.5.1
+
+dev_dependencies:
+  build_runner: ^2.10.0
+  drift: ^2.35.0
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  mocktail: ^1.0.4
+  riverpod_generator: ^4.0.0
+  url_launcher_platform_interface: ^2.3.0
+
+flutter:
+  uses-material-design: true

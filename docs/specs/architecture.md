@@ -1,0 +1,21 @@
+# 系统架构与工作区边界
+
+> 状态：当前实现（M0.1）  
+> 核对日期：2026-11-26  
+> 上游设计：[`docs/architecture.md`](../architecture.md)
+
+## 实现锚点
+
+| 模块 | 源码入口 | 依赖边界 |
+|---|---|---|
+| Workspace 根配置 | [`pubspec.yaml`](../../pubspec.yaml)、[`analysis_options.yaml`](../../analysis_options.yaml) | 统一 Dart 3.10+ Workspace 与严格 Lint |
+| `forum_core` | [`packages/forum_core/lib/forum_core.dart`](../../packages/forum_core/lib/forum_core.dart) | 纯 Dart，零外部依赖 |
+| `discuz7_adapter` | [`packages/discuz7_adapter/lib/discuz7_adapter.dart`](../../packages/discuz7_adapter/lib/discuz7_adapter.dart) | 依赖 `forum_core` |
+| `ai_core` | [`packages/ai_core/lib/ai_core.dart`](../../packages/ai_core/lib/ai_core.dart) | 依赖 `forum_core`（不依赖 Drift 或 Flutter） |
+| `forum_store` | [`packages/forum_store/lib/forum_store.dart`](../../packages/forum_store/lib/forum_store.dart) | 依赖 `forum_core`、`ai_core`、`drift` |
+| `dejavu_ui` | [`packages/dejavu_ui/lib/dejavu_ui.dart`](../../packages/dejavu_ui/lib/dejavu_ui.dart) | 依赖 `flutter`、`forui`、`flutter_animate` |
+| `apps/dejavu` | [`apps/dejavu/pubspec.yaml`](../../apps/dejavu/pubspec.yaml) | 组合根，装配所有包，支持 Android + Linux |
+
+## 约束
+- 纯 Dart 核心包（`forum_core`、`discuz7_adapter`、`ai_core`、`forum_store`）禁止依赖 `package:flutter`。
+- 仓库 `.gitignore` 严格忽略 `research/`、`*.secret`、`*.key`、`*.cookies` 与 `.env*`，防止敏感凭据和未脱敏样本入库。

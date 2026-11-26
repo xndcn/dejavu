@@ -1,0 +1,25 @@
+# Dart / Flutter
+.dart_tool/
+.packages
+build/
+coverage/
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# Generated platform files
+**/linux/flutter/ephemeral/
+**/android/.gradle/
+**/android/local.properties
+**/android/gradlew
+**/android/gradlew.bat
+
+# Secrets, cookies & unscrubbed captures
+research/
+*.secret
+*.key
+*.cookies
+.env
+.env.*

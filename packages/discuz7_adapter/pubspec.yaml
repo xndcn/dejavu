@@ -1,0 +1,22 @@
+name: discuz7_adapter
+description: Discuz! 7.2 adapter for 4D4Y forum with Isolate GBK decoding and video recognition.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+
+dependencies:
+  cookie_jar: ^4.0.0
+  crypto: ^3.0.6
+  dio: ^5.11.0
+  dio_cookie_manager: ^3.5.0
+  enough_convert: ^1.7.0
+  forum_core:
+    path: ../forum_core
+  html: ^0.15.6
+
+dev_dependencies:
+  coverage: ^1.15.0
+  test: ^1.26.0

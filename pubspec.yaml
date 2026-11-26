@@ -1,0 +1,13 @@
+name: dejavu_workspace
+publish_to: none
+
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+
+workspace:
+  - packages/forum_core
+  - packages/discuz7_adapter
+  - packages/ai_core
+  - packages/forum_store
+  - packages/dejavu_ui
+  - apps/dejavu

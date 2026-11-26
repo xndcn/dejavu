@@ -102,7 +102,7 @@
 | **路由与导航** | `go_router` (`^18.x`) | `StatefulShellRoute` 保留 Tab 状态，与桌面 Master-Detail 路由状态同步 |
 | **UI 混合基础与图标** | 自建 `dejavu_ui` + `forui` (`^0.27.x`，内置 Lucide `FIcons`) | 核心列表/阅读流/导航/动效完全自控（冲刺奖项质感）；表单、弹窗、选择器、右键菜单、`FResizable` 与统一 `1.5px` 线性 Lucide 图标复用 `forui` 并桥接双主题 Token |
 | **动效与物理** | `flutter_animate` (`^4.5.x`) + Flutter 原生 `SpringSimulation` | 声明式入场/交错微动效 + 物理弹簧反馈，区分桌面端与移动端节奏 |
-| **桌面窗口管理** | `window_manager` (`^0.7.x`) | Linux 自定义无边框标题栏、窗口最小尺寸（`800×540`）、退出前记忆窗口几何尺寸 |
+| **桌面窗口管理** | `window_manager` (`^0.5.1`) | Linux 自定义无边框标题栏、窗口最小尺寸（`800×540`）、退出前记忆窗口几何尺寸（采用稳定 CMake 插件版，避免 `flutter test` 强依赖 native-assets clang 构建钩子） |
 | **HTTP 与会话** | `dio` + `cookie_jar` + `dio_cookie_manager` | 持久化 Cookie、拦截器链、可替换底层 Adapter（为二期 Cronet / WebView 质询留口） |
 | **GBK 与 HTML** | `enough_convert` + `package:html` + `crypto` | 完整 GBK 编解码；Dart 官方 HTML5 容错解析器；MD5 登录哈希与 SHA-256 内容指纹 |
 | **本地数据库** | `drift` (`^2.35.x`) + `drift_flutter` + `sqlite3_flutter_libs` | 强类型 SQLite、原生 Reactive Stream、跨端内置 SQLite 二进制、平滑支持后续 FTS5 |

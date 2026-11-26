@@ -1,0 +1,20 @@
+name: dejavu_ui
+description: Editorial Paper & Obsidian Ink design system, tokens, typography, and motion primitives for Dejavu.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_animate: ^4.5.2
+  forui: ^0.27.0
+  material_ui: ^1.11.0
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
