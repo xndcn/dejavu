@@ -1,0 +1,206 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:dejavu/core/adaptive_shell.dart';
+import 'package:dejavu/core/avatar_cache.dart';
+import 'package:dejavu/core/discuz_reparser.dart';
+import 'package:dejavu/core/providers.dart';
+import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _StubAdapter implements ForumAdapter {
+  @override
+  String get siteId => '4d4y';
+  @override
+  String get displayName => '4D4Y';
+  @override
+  Set<ForumCapability> get capabilities => const <ForumCapability>{};
+  @override
+  Stream<SessionState> get sessionChanges => const Stream<SessionState>.empty();
+  @override
+  Future<Session> login(LoginRequest request) => throw UnimplementedError();
+  @override
+  Future<Session?> restoreSession() async => null;
+  @override
+  Future<void> logout() async {}
+  @override
+  Future<List<Board>> fetchBoards() async => const <Board>[];
+  @override
+  Future<ThreadListPage> fetchThreadList(
+    String boardId, {
+    int page = 1,
+    ThreadListMode mode = ThreadListMode.latest,
+    TransferProgressCallback? onProgress,
+  }) => throw UnimplementedError();
+  @override
+  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) =>
+      throw UnimplementedError();
+  @override
+  Uri threadWebUri(String threadId, {String? postId}) =>
+      Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=$threadId');
+  @override
+  Uri? avatarUri(String userId) => null;
+  @override
+  Future<void> close() async {}
+}
+
+Future<AppDependencies> _makeDeps(Directory tmpDir) async {
+  SharedPreferences.setMockInitialValues(<String, Object>{});
+  final prefs = await SharedPreferences.getInstance();
+  final db = DejavuDatabase(NativeDatabase.memory());
+  final adapter = _StubAdapter();
+  final scheduler = RequestScheduler(
+    minSpacing: Duration.zero,
+    maxSpacing: Duration.zero,
+  );
+  final repo = ForumRepository(
+    adapter: adapter,
+    db: db,
+    scheduler: scheduler,
+    reparser: const DiscuzIsolateReparser(useIsolate: false),
+  );
+  return AppDependencies(
+    adapter: adapter,
+    database: db,
+    scheduler: scheduler,
+    repository: repo,
+    prefetcher: Prefetcher(repo),
+    summaryStore: DriftSummaryStore(db),
+    hotRadarStore: DriftHotRadarStore(db),
+    dailyDigestStore: DriftDailyDigestStore(db),
+    usageLedger: DriftUsageLedger(db),
+    cacheEvictor: CacheEvictor(db),
+    historyPruner: HistoryPruner(db),
+    avatarCache: AvatarDiskCache(tmpDir),
+    prefs: prefs,
+    secretStore: MemorySecretStore(),
+    supportDirPath: tmpDir.path,
+  );
+}
+
+void main() {
+  test(
+    'AvatarDiskCache caches bytes atomically and DiscuzIsolateReparser reparses raw HTML',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('dejavu_avatar_test_');
+      try {
+        var fetches = 0;
+        final cache = AvatarDiskCache(
+          tmp,
+          fetcher: (uri) async {
+            fetches++;
+            return Uint8List.fromList(<int>[1, 2, 3, 4]);
+          },
+        );
+        final uri = Uri.parse('https://www.4d4y.com/avatar.jpg');
+        final first = await cache.load('100', uri);
+        final second = await cache.load('100', uri);
+        expect(first, <int>[1, 2, 3, 4]);
+        expect(second, <int>[1, 2, 3, 4]);
+        expect(fetches, 1);
+
+        const reparser = DiscuzIsolateReparser(useIsolate: false);
+        final reparsed = await reparser.reparse(
+          '<td id="postmessage_1">Hello</td>',
+        );
+        expect(reparsed.content.plainText(), 'Hello');
+        expect(reparsed.contentHash, isNotEmpty);
+      } finally {
+        tmp.deleteSync(recursive: true);
+      }
+    },
+  );
+
+  testWidgets(
+    'AdaptiveWorkspaceShell switches cleanly between Compact Mobile and Expanded Desktop 3-Pane',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('dejavu_shell_test_');
+      final deps = await _makeDeps(tmp);
+      addTearDown(() async {
+        deps.scheduler.close();
+        await deps.database.close();
+        tmp.deleteSync(recursive: true);
+      });
+
+      Widget wrap(Size size) {
+        return ProviderScope(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: deps.prefs,
+                initialSecretStore: deps.secretStore,
+                supportDirPath: deps.supportDirPath,
+              ),
+            ),
+          ],
+          child: Consumer(
+            builder: (context, ref, _) {
+              final settings = ref.watch(appSettingsProvider);
+              final tokens =
+                  settings.themePreference == DejavuThemePreference.obsidian
+                  ? DejavuThemeTokens.obsidian
+                  : DejavuThemeTokens.paper;
+              return MediaQuery(
+                data: MediaQueryData(size: size),
+                child: MaterialApp(
+                  theme: DejavuThemeFactory.materialTheme(tokens),
+                  home: FTheme(
+                    data: DejavuThemeFactory.foruiTheme(
+                      tokens,
+                      isTouch: size.width < 760,
+                    ),
+                    child: AdaptiveWorkspaceShell(
+                      enableWindowControls: false,
+                      feedBuilder: (_, isWide) =>
+                          Text(isWide ? 'FEED_WIDE' : 'FEED_MOBILE'),
+                      readerBuilder: (_, sel) => Text('READER:${sel.threadId}'),
+                      aiSidePaneBuilder: (_, sel) =>
+                          Text('AI_PANE:${sel.threadId}'),
+                      intelligenceHubBuilder: (_) =>
+                          const Text('INTELLIGENCE_HUB'),
+                      settingsBuilder: (_) => const Text('SETTINGS_VIEW'),
+                      onOpenCommandPalette: () {},
+                      onMobileOpenThread: (_) {},
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      }
+
+      // 1) Compact Mobile (< 760px)
+      await tester.binding.setSurfaceSize(const Size(412, 840));
+      await tester.pumpWidget(wrap(const Size(412, 840)));
+      await tester.pumpAndSettle();
+      expect(find.text('FEED_MOBILE'), findsOneWidget);
+      expect(find.text('情报'), findsOneWidget);
+      await tester.tap(find.text('情报'));
+      await tester.pumpAndSettle();
+      expect(find.text('INTELLIGENCE_HUB'), findsOneWidget);
+      await tester.tap(find.text('版块'));
+      await tester.pumpAndSettle();
+      expect(find.text('FEED_MOBILE'), findsOneWidget);
+
+      // 2) Expanded Desktop (>= 1200px) shows TitleBar + Master Feed + Idle Editorial Cover
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      await tester.pumpWidget(wrap(const Size(1440, 900)));
+      await tester.pumpAndSettle();
+      expect(find.text('FEED_WIDE'), findsOneWidget);
+      expect(find.text('DÉJÀ VU'), findsWidgets);
+      expect(find.text('进入情报中心'), findsOneWidget);
+
+      await tester.binding.setSurfaceSize(null);
+    },
+  );
+}

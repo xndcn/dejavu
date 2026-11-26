@@ -1,0 +1,17 @@
+# 应用外壳、窗口管理与自适应布局（`app-shell`）
+
+> 状态：M3.2 已实现（登录页 M3.3、快捷键与命令面板 M4.3 接续补齐）  
+> 核对日期：2026-11-26  
+> 上游设计：[`docs/ui-design.md`](../ui-design.md) §4–6、[`docs/interaction-spec.md`](../interaction-spec.md) §2–3
+
+## 实现锚点
+
+| 行为 | 源码 | 验证 |
+|---|---|---|
+| 设置状态、安全存储与 Linux `0600` 降级 | [`settings_state.dart`](../../apps/dejavu/lib/core/settings_state.dart) | `apps/dejavu/test/shell_test.dart` |
+| Riverpod 组合根与阅读进度 Flush 注册表 | [`providers.dart`](../../apps/dejavu/lib/core/providers.dart) | `shell_test.dart` |
+| Isolate RawHtml 重解析器 | [`discuz_reparser.dart`](../../apps/dejavu/lib/core/discuz_reparser.dart) | `shell_test.dart` |
+| 独立 UCenter 头像磁盘缓存（30d / 500MiB） | [`avatar_cache.dart`](../../apps/dejavu/lib/core/avatar_cache.dart) | `shell_test.dart` |
+| Linux 无边框标题栏与窗口约束 | [`window_chrome.dart`](../../apps/dejavu/lib/core/window_chrome.dart) | `shell_test.dart` |
+| 三档自适应壳层（单栏 / 双栏 / 可拖拽三栏） | [`adaptive_shell.dart`](../../apps/dejavu/lib/core/adaptive_shell.dart) | `shell_test.dart` |
+| 桌面端待机杂志扉页封面 | [`idle_editorial_cover.dart`](../../apps/dejavu/lib/core/idle_editorial_cover.dart) | `shell_test.dart` |

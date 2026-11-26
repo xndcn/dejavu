@@ -1,0 +1,415 @@
+import 'dart:io';
+
+import 'package:ai_core/ai_core.dart';
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+enum SecretFallbackMode { secure, memoryOnly, file0600 }
+
+abstract interface class SecretStore {
+  Future<String?> readApiKey();
+  Future<void> writeApiKey(String value);
+  Future<void> deleteApiKey();
+}
+
+final class SecureStorageUnavailableException implements Exception {
+  const SecureStorageUnavailableException(this.message);
+  final String message;
+
+  @override
+  String toString() => 'SecureStorageUnavailableException: $message';
+}
+
+class PlatformSecretStore implements SecretStore {
+  PlatformSecretStore({FlutterSecureStorage? storage})
+    : _storage = storage ?? const FlutterSecureStorage();
+
+  static const String _keyName = 'dejavu_llm_api_key';
+  final FlutterSecureStorage _storage;
+
+  @override
+  Future<String?> readApiKey() async {
+    try {
+      return await _storage.read(key: _keyName);
+    } catch (e) {
+      throw SecureStorageUnavailableException(e.toString());
+    }
+  }
+
+  @override
+  Future<void> writeApiKey(String value) async {
+    try {
+      if (value.isEmpty) {
+        await _storage.delete(key: _keyName);
+      } else {
+        await _storage.write(key: _keyName, value: value);
+      }
+    } catch (e) {
+      throw SecureStorageUnavailableException(e.toString());
+    }
+  }
+
+  @override
+  Future<void> deleteApiKey() async {
+    try {
+      await _storage.delete(key: _keyName);
+    } catch (e) {
+      throw SecureStorageUnavailableException(e.toString());
+    }
+  }
+}
+
+class MemorySecretStore implements SecretStore {
+  String? _value;
+
+  @override
+  Future<String?> readApiKey() async => _value;
+
+  @override
+  Future<void> writeApiKey(String value) async {
+    _value = value.isEmpty ? null : value;
+  }
+
+  @override
+  Future<void> deleteApiKey() async => _value = null;
+}
+
+class File0600SecretStore implements SecretStore {
+  File0600SecretStore(this.supportDirPath);
+
+  final String supportDirPath;
+
+  File get _file => File(p.join(supportDirPath, 'llmApiKey.secret'));
+
+  @override
+  Future<String?> readApiKey() async {
+    if (!_file.existsSync()) return null;
+    final text = (await _file.readAsString()).trim();
+    return text.isEmpty ? null : text;
+  }
+
+  @override
+  Future<void> writeApiKey(String value) async {
+    if (value.isEmpty) {
+      await deleteApiKey();
+      return;
+    }
+    await _file.parent.create(recursive: true);
+    await _file.writeAsString(value, flush: true);
+    if (!Platform.isWindows) {
+      try {
+        await Process.run('chmod', <String>['600', _file.path]);
+      } catch (_) {}
+    }
+  }
+
+  @override
+  Future<void> deleteApiKey() async {
+    if (_file.existsSync()) {
+      await _file.delete();
+    }
+  }
+}
+
+class AppSettings {
+  const AppSettings({
+    this.themePreference = DejavuThemePreference.system,
+    this.bodyFontSize = 15.5,
+    this.useSerifHeadings = true,
+    this.masterPaneWidth = 384,
+    this.aiPaneWidth = 392,
+    this.aiEnabled = true,
+    this.threadSummaryEnabled = true,
+    this.digestDeepOpPeek = false,
+    this.llmPresetId = 'openai',
+    this.llmBaseUrl = 'https://api.openai.com/v1',
+    this.llmModel = '',
+    this.contextWindow = 128000,
+    this.maxOutputTokens = 900,
+    this.dailyTokenLimit = 300000,
+    this.monthlyTokenLimit = 5000000,
+    this.inputPricePerMillion,
+    this.outputPricePerMillion,
+    this.apiKey = '',
+    this.secretFallbackMode = SecretFallbackMode.secure,
+    this.secureStorageFailed = false,
+  });
+
+  final DejavuThemePreference themePreference;
+  final double bodyFontSize;
+  final bool useSerifHeadings;
+  final double masterPaneWidth;
+  final double aiPaneWidth;
+
+  final bool aiEnabled;
+  final bool threadSummaryEnabled;
+  final bool digestDeepOpPeek;
+  final String llmPresetId;
+  final String llmBaseUrl;
+  final String llmModel;
+  final int contextWindow;
+  final int maxOutputTokens;
+  final int dailyTokenLimit;
+  final int monthlyTokenLimit;
+  final double? inputPricePerMillion;
+  final double? outputPricePerMillion;
+
+  final String apiKey;
+  final SecretFallbackMode secretFallbackMode;
+  final bool secureStorageFailed;
+
+  bool get isLlmConfigured =>
+      llmBaseUrl.trim().isNotEmpty && llmModel.trim().isNotEmpty;
+
+  AiBudgetConfig toBudgetConfig() => AiBudgetConfig(
+    contextWindow: contextWindow,
+    maxOutputTokens: maxOutputTokens,
+    dailyTokenLimit: dailyTokenLimit,
+    monthlyTokenLimit: monthlyTokenLimit,
+    inputPricePerMillion: inputPricePerMillion,
+    outputPricePerMillion: outputPricePerMillion,
+  );
+
+  AppSettings copyWith({
+    DejavuThemePreference? themePreference,
+    double? bodyFontSize,
+    bool? useSerifHeadings,
+    double? masterPaneWidth,
+    double? aiPaneWidth,
+    bool? aiEnabled,
+    bool? threadSummaryEnabled,
+    bool? digestDeepOpPeek,
+    String? llmPresetId,
+    String? llmBaseUrl,
+    String? llmModel,
+    int? contextWindow,
+    int? maxOutputTokens,
+    int? dailyTokenLimit,
+    int? monthlyTokenLimit,
+    double? inputPricePerMillion,
+    bool clearInputPrice = false,
+    double? outputPricePerMillion,
+    bool clearOutputPrice = false,
+    String? apiKey,
+    SecretFallbackMode? secretFallbackMode,
+    bool? secureStorageFailed,
+  }) {
+    return AppSettings(
+      themePreference: themePreference ?? this.themePreference,
+      bodyFontSize: bodyFontSize ?? this.bodyFontSize,
+      useSerifHeadings: useSerifHeadings ?? this.useSerifHeadings,
+      masterPaneWidth: masterPaneWidth ?? this.masterPaneWidth,
+      aiPaneWidth: aiPaneWidth ?? this.aiPaneWidth,
+      aiEnabled: aiEnabled ?? this.aiEnabled,
+      threadSummaryEnabled: threadSummaryEnabled ?? this.threadSummaryEnabled,
+      digestDeepOpPeek: digestDeepOpPeek ?? this.digestDeepOpPeek,
+      llmPresetId: llmPresetId ?? this.llmPresetId,
+      llmBaseUrl: llmBaseUrl ?? this.llmBaseUrl,
+      llmModel: llmModel ?? this.llmModel,
+      contextWindow: contextWindow ?? this.contextWindow,
+      maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
+      dailyTokenLimit: dailyTokenLimit ?? this.dailyTokenLimit,
+      monthlyTokenLimit: monthlyTokenLimit ?? this.monthlyTokenLimit,
+      inputPricePerMillion: clearInputPrice
+          ? null
+          : (inputPricePerMillion ?? this.inputPricePerMillion),
+      outputPricePerMillion: clearOutputPrice
+          ? null
+          : (outputPricePerMillion ?? this.outputPricePerMillion),
+      apiKey: apiKey ?? this.apiKey,
+      secretFallbackMode: secretFallbackMode ?? this.secretFallbackMode,
+      secureStorageFailed: secureStorageFailed ?? this.secureStorageFailed,
+    );
+  }
+}
+
+class AppSettingsController extends Notifier<AppSettings> {
+  AppSettingsController({
+    required this.prefs,
+    required SecretStore initialSecretStore,
+    this.supportDirPath,
+  }) : _secretStore = initialSecretStore;
+
+  final SharedPreferences prefs;
+  final String? supportDirPath;
+  SecretStore _secretStore;
+
+  @override
+  AppSettings build() => _loadSync();
+
+  AppSettings _loadSync() {
+    final themeRaw = prefs.getString('themePreference') ?? 'system';
+    final themePref = DejavuThemePreference.values.firstWhere(
+      (v) => v.name == themeRaw,
+      orElse: () => DejavuThemePreference.system,
+    );
+    return AppSettings(
+      themePreference: themePref,
+      bodyFontSize: (prefs.getDouble('bodyFontSize') ?? 15.5).clamp(14.0, 19.0),
+      useSerifHeadings: prefs.getBool('useSerifHeadings') ?? true,
+      masterPaneWidth: (prefs.getDouble('masterPaneWidth') ?? 384).clamp(
+        320.0,
+        480.0,
+      ),
+      aiPaneWidth: (prefs.getDouble('aiPaneWidth') ?? 392).clamp(340.0, 460.0),
+      aiEnabled: prefs.getBool('aiEnabled') ?? true,
+      threadSummaryEnabled: prefs.getBool('threadSummaryEnabled') ?? true,
+      digestDeepOpPeek: prefs.getBool('digestDeepOpPeek') ?? false,
+      llmPresetId: prefs.getString('llmPresetId') ?? 'openai',
+      llmBaseUrl: prefs.getString('llmBaseUrl') ?? 'https://api.openai.com/v1',
+      llmModel: prefs.getString('llmModel') ?? '',
+      contextWindow: (prefs.getInt('contextWindow') ?? 128000).clamp(
+        4000,
+        1000000,
+      ),
+      maxOutputTokens: (prefs.getInt('maxOutputTokens') ?? 900).clamp(
+        200,
+        4000,
+      ),
+      dailyTokenLimit: prefs.getInt('dailyTokenLimit') ?? 300000,
+      monthlyTokenLimit: prefs.getInt('monthlyTokenLimit') ?? 5000000,
+      inputPricePerMillion: prefs.getDouble('inputPricePerMillion'),
+      outputPricePerMillion: prefs.getDouble('outputPricePerMillion'),
+    );
+  }
+
+  Future<void> loadSecret() async {
+    try {
+      final key = await _secretStore.readApiKey();
+      state = state.copyWith(apiKey: key ?? '', secureStorageFailed: false);
+    } on SecureStorageUnavailableException {
+      state = state.copyWith(secureStorageFailed: true);
+    }
+  }
+
+  Future<void> switchSecretFallback(SecretFallbackMode mode) async {
+    switch (mode) {
+      case SecretFallbackMode.secure:
+        _secretStore = PlatformSecretStore();
+      case SecretFallbackMode.memoryOnly:
+        _secretStore = MemorySecretStore();
+      case SecretFallbackMode.file0600:
+        if (supportDirPath != null) {
+          _secretStore = File0600SecretStore(supportDirPath!);
+        }
+    }
+    state = state.copyWith(
+      secretFallbackMode: mode,
+      secureStorageFailed: false,
+    );
+    await loadSecret();
+  }
+
+  Future<void> updateAppearance({
+    DejavuThemePreference? themePreference,
+    double? bodyFontSize,
+    bool? useSerifHeadings,
+  }) async {
+    final next = state.copyWith(
+      themePreference: themePreference,
+      bodyFontSize: bodyFontSize?.clamp(14.0, 19.0),
+      useSerifHeadings: useSerifHeadings,
+    );
+    state = next;
+    await prefs.setString('themePreference', next.themePreference.name);
+    await prefs.setDouble('bodyFontSize', next.bodyFontSize);
+    await prefs.setBool('useSerifHeadings', next.useSerifHeadings);
+  }
+
+  Future<void> toggleThemeQuick() async {
+    final next = state.themePreference == DejavuThemePreference.paper
+        ? DejavuThemePreference.obsidian
+        : DejavuThemePreference.paper;
+    await updateAppearance(themePreference: next);
+  }
+
+  Future<void> updatePaneWidths({double? masterWidth, double? aiWidth}) async {
+    final next = state.copyWith(
+      masterPaneWidth: masterWidth?.clamp(320.0, 480.0),
+      aiPaneWidth: aiWidth?.clamp(340.0, 460.0),
+    );
+    state = next;
+    await prefs.setDouble('masterPaneWidth', next.masterPaneWidth);
+    await prefs.setDouble('aiPaneWidth', next.aiPaneWidth);
+  }
+
+  /// Persists non-secret LLM config first, then writes API key to active [SecretStore].
+  Future<bool> saveLlmConfig({
+    required bool aiEnabled,
+    required bool threadSummaryEnabled,
+    required bool digestDeepOpPeek,
+    required String presetId,
+    required String baseUrl,
+    required String model,
+    required int contextWindow,
+    required int maxOutputTokens,
+    required int dailyTokenLimit,
+    required int monthlyTokenLimit,
+    double? inputPricePerMillion,
+    double? outputPricePerMillion,
+    String? apiKey,
+  }) async {
+    final trimmedUrl = baseUrl.trim();
+    final trimmedModel = model.trim();
+    final next = state.copyWith(
+      aiEnabled: aiEnabled,
+      threadSummaryEnabled: threadSummaryEnabled,
+      digestDeepOpPeek: digestDeepOpPeek,
+      llmPresetId: presetId,
+      llmBaseUrl: trimmedUrl,
+      llmModel: trimmedModel,
+      contextWindow: contextWindow.clamp(4000, 1000000),
+      maxOutputTokens: maxOutputTokens.clamp(200, 4000),
+      dailyTokenLimit: dailyTokenLimit < 0 ? 0 : dailyTokenLimit,
+      monthlyTokenLimit: monthlyTokenLimit < 0 ? 0 : monthlyTokenLimit,
+      inputPricePerMillion: inputPricePerMillion,
+      clearInputPrice: inputPricePerMillion == null,
+      outputPricePerMillion: outputPricePerMillion,
+      clearOutputPrice: outputPricePerMillion == null,
+      apiKey: apiKey ?? state.apiKey,
+    );
+    state = next;
+
+    await prefs.setBool('aiEnabled', next.aiEnabled);
+    await prefs.setBool('threadSummaryEnabled', next.threadSummaryEnabled);
+    await prefs.setBool('digestDeepOpPeek', next.digestDeepOpPeek);
+    await prefs.setString('llmPresetId', next.llmPresetId);
+    await prefs.setString('llmBaseUrl', next.llmBaseUrl);
+    await prefs.setString('llmModel', next.llmModel);
+    await prefs.setInt('contextWindow', next.contextWindow);
+    await prefs.setInt('maxOutputTokens', next.maxOutputTokens);
+    await prefs.setInt('dailyTokenLimit', next.dailyTokenLimit);
+    await prefs.setInt('monthlyTokenLimit', next.monthlyTokenLimit);
+    if (next.inputPricePerMillion != null) {
+      await prefs.setDouble('inputPricePerMillion', next.inputPricePerMillion!);
+    } else {
+      await prefs.remove('inputPricePerMillion');
+    }
+    if (next.outputPricePerMillion != null) {
+      await prefs.setDouble(
+        'outputPricePerMillion',
+        next.outputPricePerMillion!,
+      );
+    } else {
+      await prefs.remove('outputPricePerMillion');
+    }
+
+    if (apiKey != null) {
+      try {
+        await _secretStore.writeApiKey(apiKey.trim());
+        state = state.copyWith(
+          apiKey: apiKey.trim(),
+          secureStorageFailed: false,
+        );
+        return true;
+      } on SecureStorageUnavailableException {
+        state = state.copyWith(secureStorageFailed: true);
+        return false;
+      }
+    }
+    return true;
+  }
+}

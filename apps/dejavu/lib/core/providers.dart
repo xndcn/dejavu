@@ -1,0 +1,285 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:ai_core/ai_core.dart';
+import 'package:discuz7_adapter/discuz7_adapter.dart';
+import 'package:drift_flutter/drift_flutter.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'avatar_cache.dart';
+import 'discuz_reparser.dart';
+import 'settings_state.dart';
+
+/// Selected thread intent carried into the reader canvas / route.
+final class ThreadSelection {
+  const ThreadSelection({
+    required this.threadId,
+    required this.locator,
+    this.initialTitle,
+    this.boardId,
+    this.authorName,
+    this.replyCount,
+  });
+
+  final String threadId;
+  final PageLocator locator;
+  final String? initialTitle;
+  final String? boardId;
+  final String? authorName;
+  final int? replyCount;
+}
+
+/// Complete production dependency graph initialized before [runApp].
+final class AppDependencies {
+  AppDependencies({
+    required this.adapter,
+    required this.database,
+    required this.scheduler,
+    required this.repository,
+    required this.prefetcher,
+    required this.summaryStore,
+    required this.hotRadarStore,
+    required this.dailyDigestStore,
+    required this.usageLedger,
+    required this.cacheEvictor,
+    required this.historyPruner,
+    required this.avatarCache,
+    required this.prefs,
+    required this.secretStore,
+    this.supportDirPath,
+  });
+
+  final ForumAdapter adapter;
+  final DejavuDatabase database;
+  final RequestScheduler scheduler;
+  final ForumRepository repository;
+  final Prefetcher prefetcher;
+  final SummaryStore summaryStore;
+  final HotRadarStore hotRadarStore;
+  final DailyDigestStore dailyDigestStore;
+  final UsageLedger usageLedger;
+  final CacheEvictor cacheEvictor;
+  final HistoryPruner historyPruner;
+  final AvatarDiskCache avatarCache;
+  final SharedPreferences prefs;
+  final SecretStore secretStore;
+  final String? supportDirPath;
+
+  static Future<AppDependencies> createProduction() async {
+    final supportDir = await getApplicationSupportDirectory();
+    final cookieDir = p.join(supportDir.path, 'cookies');
+    final adapter = Discuz7Adapter(cookieDirectory: cookieDir);
+    final db = DejavuDatabase(driftDatabase(name: 'dejavu'));
+    final scheduler = RequestScheduler();
+    const reparser = DiscuzIsolateReparser();
+    final repository = ForumRepository(
+      adapter: adapter,
+      db: db,
+      scheduler: scheduler,
+      reparser: reparser,
+    );
+    final prefetcher = Prefetcher(repository);
+
+    Directory? avatarDir;
+    try {
+      final cacheDir = await getApplicationCacheDirectory();
+      avatarDir = Directory(p.join(cacheDir.path, 'avatars'));
+    } catch (error, stackTrace) {
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: error, stack: stackTrace),
+      );
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    final deps = AppDependencies(
+      adapter: adapter,
+      database: db,
+      scheduler: scheduler,
+      repository: repository,
+      prefetcher: prefetcher,
+      summaryStore: DriftSummaryStore(db),
+      hotRadarStore: DriftHotRadarStore(db),
+      dailyDigestStore: DriftDailyDigestStore(db),
+      usageLedger: DriftUsageLedger(db),
+      cacheEvictor: CacheEvictor(db),
+      historyPruner: HistoryPruner(db),
+      avatarCache: AvatarDiskCache(avatarDir),
+      prefs: prefs,
+      secretStore: PlatformSecretStore(),
+      supportDirPath: supportDir.path,
+    );
+
+    // Delayed non-blocking background maintenance (cache eviction & history pruning).
+    unawaited(
+      Future<void>.delayed(const Duration(seconds: 5), () async {
+        try {
+          await deps.cacheEvictor.evictIfNeeded();
+          await deps.historyPruner.prune(DateTime.now().toUtc());
+          await deps.avatarCache.enforceCap();
+        } catch (_) {}
+      }),
+    );
+
+    return deps;
+  }
+
+  /// Creates a fresh [LlmProvider] from current settings (caller owns `close()`).
+  LlmProvider? createLlmProvider(AppSettings settings) {
+    if (!settings.aiEnabled || !settings.isLlmConfigured) return null;
+    return OpenAiCompatibleProvider(
+      apiKey: settings.apiKey,
+      baseUrl: settings.llmBaseUrl,
+      model: settings.llmModel,
+      id: settings.llmPresetId,
+    );
+  }
+}
+
+final appDependenciesProvider = Provider<AppDependencies>(
+  (ref) => throw StateError('appDependenciesProvider must be overridden'),
+);
+
+final appSettingsProvider =
+    NotifierProvider<AppSettingsController, AppSettings>(() {
+      throw StateError('appSettingsProvider must be overridden');
+    });
+
+final forumAdapterProvider = Provider<ForumAdapter>(
+  (ref) => ref.watch(appDependenciesProvider).adapter,
+);
+
+final forumRepositoryProvider = Provider<ForumRepository>(
+  (ref) => ref.watch(appDependenciesProvider).repository,
+);
+
+final prefetcherProvider = Provider<Prefetcher>(
+  (ref) => ref.watch(appDependenciesProvider).prefetcher,
+);
+
+final summaryStoreProvider = Provider<SummaryStore>(
+  (ref) => ref.watch(appDependenciesProvider).summaryStore,
+);
+
+final hotRadarStoreProvider = Provider<HotRadarStore>(
+  (ref) => ref.watch(appDependenciesProvider).hotRadarStore,
+);
+
+final dailyDigestStoreProvider = Provider<DailyDigestStore>(
+  (ref) => ref.watch(appDependenciesProvider).dailyDigestStore,
+);
+
+final usageLedgerProvider = Provider<UsageLedger>(
+  (ref) => ref.watch(appDependenciesProvider).usageLedger,
+);
+
+final avatarCacheProvider = Provider<AvatarDiskCache>(
+  (ref) => ref.watch(appDependenciesProvider).avatarCache,
+);
+
+/// Active navigation destination index (0=Feed, 1=AI Intelligence, 2=Settings).
+class _IntStateNotifier extends Notifier<int> {
+  _IntStateNotifier(this._initial);
+  final int _initial;
+  @override
+  int build() => _initial;
+  void set(int value) => state = value;
+}
+
+class _StringStateNotifier extends Notifier<String> {
+  _StringStateNotifier(this._initial);
+  final String _initial;
+  @override
+  String build() => _initial;
+  void set(String value) => state = value;
+}
+
+class _NullableStringNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+  void set(String? value) => state = value;
+}
+
+class _BoolStateNotifier extends Notifier<bool> {
+  _BoolStateNotifier(this._initial);
+  final bool _initial;
+  @override
+  bool build() => _initial;
+  void set(bool value) => state = value;
+  void toggle() => state = !state;
+}
+
+class _ThreadSelectionNotifier extends Notifier<ThreadSelection?> {
+  @override
+  ThreadSelection? build() => null;
+  void select(ThreadSelection? selection) => state = selection;
+}
+
+class _FeedModeNotifier extends Notifier<ThreadListMode> {
+  @override
+  ThreadListMode build() => ThreadListMode.latest;
+  void set(ThreadListMode mode) => state = mode;
+}
+
+final activeNavTabProvider = NotifierProvider<_IntStateNotifier, int>(
+  () => _IntStateNotifier(0),
+);
+
+final activeParentBoardProvider =
+    NotifierProvider<_StringStateNotifier, String>(
+      () => _StringStateNotifier('2'),
+    );
+
+final activeSubforumIdProvider =
+    NotifierProvider<_NullableStringNotifier, String?>(
+      _NullableStringNotifier.new,
+    );
+
+final activeSubforumNameProvider =
+    NotifierProvider<_NullableStringNotifier, String?>(
+      _NullableStringNotifier.new,
+    );
+
+final activeFeedModeProvider =
+    NotifierProvider<_FeedModeNotifier, ThreadListMode>(_FeedModeNotifier.new);
+
+final unreadOnlyProvider = NotifierProvider<_BoolStateNotifier, bool>(
+  () => _BoolStateNotifier(false),
+);
+
+final selectedThreadProvider =
+    NotifierProvider<_ThreadSelectionNotifier, ThreadSelection?>(
+      _ThreadSelectionNotifier.new,
+    );
+
+final aiSidePaneOpenProvider = NotifierProvider<_BoolStateNotifier, bool>(
+  () => _BoolStateNotifier(false),
+);
+
+/// Callback registered by active reader so `AppLifecycleListener` can flush progress immediately.
+class ActiveReadFlusher {
+  Future<void> Function()? _flush;
+
+  void register(Future<void> Function() flush) => _flush = flush;
+  void unregister(Future<void> Function() flush) {
+    if (_flush == flush) _flush = null;
+  }
+
+  Future<void> flushNow() async {
+    final fn = _flush;
+    if (fn != null) {
+      try {
+        await fn();
+      } catch (_) {}
+    }
+  }
+}
+
+final activeReadFlusherProvider = Provider<ActiveReadFlusher>(
+  (ref) => ActiveReadFlusher(),
+);
