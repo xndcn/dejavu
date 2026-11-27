@@ -8,10 +8,10 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| 出版级列表行、三态阅读点、买卖区徽标、移动横滑手势与 150ms 意图预取 | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart) | `apps/dejavu/test/feed_test.dart` |
-| 双层折叠报头、原位展开置顶抽屉、分段排序、非侵入式「有 N 条新动态」顶胶囊 | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) | `apps/dejavu/test/feed_test.dart` |
+| 出版级列表行、三态阅读点、右对齐买卖价格徽标、`✦ AI 已析` 徽标、移动横滑手势与 150ms 意图预取 | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart) | `apps/dejavu/test/feed_test.dart` |
+| 双层折叠报头、原位展开置顶抽屉、分段排序、非侵入式「有 N 条新动态」顶胶囊与左滑直达 AI 速览 | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) | `apps/dejavu/test/feed_test.dart` |
 | 8 类 Block + 5 类 Inline IR 渲染、颜色对比度适配、智能视频卡片、480px 长图夹紧与 2-up 网格 | [`content_view.dart`](../../apps/dejavu/lib/features/reader/content_view.dart) | `apps/dejavu/test/reader_test.dart` |
-| 680px 阅读画布、滚动联动标题栏、上下文隐匿顶/底栏、一键「只看楼主」、书页脚分割线、`← 返回 #X 楼` 上下文胶囊、统一拇指步进胶囊与前插页锚点补偿 | [`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) | `apps/dejavu/test/reader_test.dart`、`scroll_perf_and_anchor_test.dart` |
+| 680px 阅读画布、首楼下内联 AI 脉络速览卡、单楼「问 AI 解读本楼」、滚动联动标题栏、上下文隐匿顶/底栏、一键「只看楼主」、书页脚分割线、`← 返回 #X 楼` 上下文胶囊与前插页锚点补偿 | [`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) | `apps/dejavu/test/reader_test.dart`、`scroll_perf_and_anchor_test.dart` |
 | 定制 `Aa` 排印工作室抽屉（纸面微缩色卡/字号步进器/衬线标本）与精密刻度触觉跳页器 | [`reader_sheets.dart`](../../apps/dejavu/lib/features/reader/reader_sheets.dart) | `apps/dejavu/test/reader_test.dart` |
 | 全屏暗房图片画廊、Hero 共享转场、缩放与下拉阻尼关闭 | [`image_gallery_page.dart`](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart) | `apps/dejavu/test/reader_test.dart` |
 

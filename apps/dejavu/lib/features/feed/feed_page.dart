@@ -433,7 +433,11 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     );
   }
 
-  void _openThread(ThreadSummary thread, {required bool toLastPage}) {
+  void _openThread(
+    ThreadSummary thread, {
+    required bool toLastPage,
+    bool openAiOnEnter = false,
+  }) {
     setState(() => _locallyCaughtUp.add(thread.id));
     final progress = _readStates[thread.id];
     final locator = toLastPage
@@ -449,6 +453,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         boardId: thread.boardId,
         authorName: thread.authorName,
         replyCount: thread.replyCount,
+        openAiOnEnter: openAiOnEnter,
       ),
     );
   }
@@ -754,8 +759,11 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                             onOpenLastPage: () =>
                                 _openThread(thread, toLastPage: true),
                             onMarkRead: () => _markThreadRead(thread),
-                            onQuickAiSummary: () =>
-                                _openThread(thread, toLastPage: false),
+                            onQuickAiSummary: () => _openThread(
+                              thread,
+                              toLastPage: false,
+                              openAiOnEnter: true,
+                            ),
                             onPrefetchIntent: () {
                               unawaited(
                                 ref

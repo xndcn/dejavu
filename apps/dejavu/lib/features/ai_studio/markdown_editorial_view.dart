@@ -9,12 +9,14 @@ class AiEditorialMarkdownView extends StatelessWidget {
     required this.markdown,
     super.key,
     this.onTapFloorCitation,
+    this.citationPreviewBuilder,
     this.onTapThreadTag,
     this.isStreaming = false,
   });
 
   final String markdown;
   final void Function(int sequenceNumber)? onTapFloorCitation;
+  final String? Function(int sequenceNumber)? citationPreviewBuilder;
   final void Function(String tag)? onTapThreadTag;
   final bool isStreaming;
 
@@ -199,6 +201,7 @@ class AiEditorialMarkdownView extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 2),
                 child: AiCitationChip(
                   label: '[$seq]',
+                  previewTooltip: citationPreviewBuilder?.call(seq),
                   onTap: () => onTapFloorCitation!(seq),
                 ),
               ),

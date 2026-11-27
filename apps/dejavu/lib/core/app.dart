@@ -128,6 +128,17 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                   }
                 },
                 onOpenAiSummary: () => _openMobileAiSheet(context, selection),
+                onOpenAiQa: () => _openMobileAiSheet(
+                  context,
+                  selection,
+                  initialTab: AiStudioTab.qa,
+                ),
+                onAskFloor: (post) => _openMobileAiSheet(
+                  context,
+                  selection,
+                  initialTab: AiStudioTab.qa,
+                  focusedPost: post,
+                ),
               ),
             );
           },
@@ -192,6 +203,31 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         isWide: true,
         onOpenAiSummary: () =>
             ref.read(aiSidePaneOpenProvider.notifier).toggle(),
+        onOpenAiQa: () {
+          ref
+              .read(aiStudioLaunchIntentProvider.notifier)
+              .set(
+                AiStudioLaunchIntent(
+                  threadId: selection.threadId,
+                  startInQa: true,
+                ),
+              );
+          ref.read(aiSidePaneOpenProvider.notifier).set(true);
+        },
+        onAskFloor: (post) {
+          ref
+              .read(aiStudioLaunchIntentProvider.notifier)
+              .set(
+                AiStudioLaunchIntent(
+                  threadId: selection.threadId,
+                  startInQa: true,
+                  focusedPostId: post.id,
+                  focusedFloor: post.floor,
+                  prefilledQuestion: '请解读该楼层的核心观点与事实依据',
+                ),
+              );
+          ref.read(aiSidePaneOpenProvider.notifier).set(true);
+        },
       ),
       aiSidePaneBuilder: (ctx, selection) {
         if (widget.aiSidePaneBuilder != null) {
@@ -245,7 +281,12 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     );
   }
 
-  void _openMobileAiSheet(BuildContext context, ThreadSelection selection) {
+  void _openMobileAiSheet(
+    BuildContext context,
+    ThreadSelection selection, {
+    AiStudioTab initialTab = AiStudioTab.summary,
+    Post? focusedPost,
+  }) {
     final tokens = DejavuThemeTokens.of(context);
     unawaited(
       showModalBottomSheet<void>(
@@ -271,9 +312,9 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
               ),
             ),
             child: DraggableScrollableSheet(
-              initialChildSize: 0.65,
+              initialChildSize: 0.68,
               minChildSize: 0.40,
-              maxChildSize: 0.90,
+              maxChildSize: 0.92,
               expand: false,
               builder: (context, controller) {
                 final panel = widget.aiSidePaneBuilder != null
@@ -281,6 +322,12 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                     : ThreadSummaryPanel(
                         selection: selection,
                         scrollController: controller,
+                        initialTab: initialTab,
+                        initialFocusedPostId: focusedPost?.id,
+                        initialFocusedFloor: focusedPost?.floor,
+                        initialQuestion: focusedPost != null
+                            ? '请解读该楼层的核心观点与事实依据'
+                            : null,
                         onLocatePost: (postId) {
                           Navigator.of(ctx).pop();
                           unawaited(

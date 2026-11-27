@@ -281,6 +281,31 @@ void main() {
       expect(find.text('核心结论'), findsOneWidget);
       expect(find.text('[2]'), findsOneWidget);
 
+      // Verify 4 Editorial Analysis Lenses render cleanly
+      expect(find.text('综合脉络'), findsOneWidget);
+      expect(find.text('争议与正反方'), findsOneWidget);
+      expect(find.text('干货清单'), findsOneWidget);
+      expect(find.text('买卖验机估价'), findsOneWidget);
+
+      // Switch to Grounded Q&A ("追问本帖") and tap a suggested starter question!
+      holdSecondRun = false;
+      await tester.tap(find.text('追问本帖'));
+      await tester.pumpAndSettle();
+      expect(find.text('基于本帖内容推荐追问'), findsOneWidget);
+      await tester.tap(find.textContaining('反对意见'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+      }
+      await tester.pump();
+      expect(find.text('[2]'), findsOneWidget);
+      locatedPostId = null;
+      await tester.tap(find.text('[2]'));
+      await tester.pump();
+      expect(locatedPostId, 'pid_20');
+
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
       await tester.runAsync(() => db.close());

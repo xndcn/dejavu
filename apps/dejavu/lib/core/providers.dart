@@ -25,6 +25,7 @@ final class ThreadSelection {
     this.boardId,
     this.authorName,
     this.replyCount,
+    this.openAiOnEnter = false,
   });
 
   final String threadId;
@@ -33,6 +34,25 @@ final class ThreadSelection {
   final String? boardId;
   final String? authorName;
   final int? replyCount;
+  final bool openAiOnEnter;
+}
+
+/// Optional launch intent passed into AI Studio (e.g., jump straight into
+/// "追问本帖" Q&A or ask about a specific floor).
+final class AiStudioLaunchIntent {
+  const AiStudioLaunchIntent({
+    required this.threadId,
+    this.startInQa = false,
+    this.focusedPostId,
+    this.focusedFloor,
+    this.prefilledQuestion,
+  });
+
+  final String threadId;
+  final bool startInQa;
+  final String? focusedPostId;
+  final int? focusedFloor;
+  final String? prefilledQuestion;
 }
 
 /// Complete production dependency graph initialized before [runApp].
@@ -261,9 +281,20 @@ final aiSidePaneOpenProvider = NotifierProvider<_BoolStateNotifier, bool>(
   () => _BoolStateNotifier(false),
 );
 
+class _AiStudioIntentNotifier extends Notifier<AiStudioLaunchIntent?> {
+  @override
+  AiStudioLaunchIntent? build() => null;
+  void set(AiStudioLaunchIntent? intent) => state = intent;
+}
+
 final mobileChromeHiddenProvider = NotifierProvider<_BoolStateNotifier, bool>(
   () => _BoolStateNotifier(false),
 );
+
+final aiStudioLaunchIntentProvider =
+    NotifierProvider<_AiStudioIntentNotifier, AiStudioLaunchIntent?>(
+      _AiStudioIntentNotifier.new,
+    );
 
 /// Callback registered by active reader so `AppLifecycleListener` can flush progress immediately.
 class ActiveReadFlusher {

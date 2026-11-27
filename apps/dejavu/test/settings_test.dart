@@ -233,15 +233,17 @@ void main() {
       expect(File('${tmp.path}/llmApiKey.secret').existsSync(), isTrue);
 
       // Export RFC 4180 CSV
-      await tester.drag(find.byType(ListView), const Offset(0, -600));
-      await tester.pump();
-      await tester.ensureVisible(find.byKey(const Key('export_usage_csv')));
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('export_usage_csv')),
+        350,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pump();
       await tester.tap(find.byKey(const Key('export_usage_csv')));
-      for (var i = 0; i < 12; i++) {
+      for (var i = 0; i < 50; i++) {
         await tester.pump(const Duration(milliseconds: 25));
         await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
         );
         await tester.pump();
         if (find
@@ -262,9 +264,11 @@ void main() {
       );
 
       // Clear post cache preserves read_state!
-      await tester.drag(find.byType(ListView), const Offset(0, -400));
-      await tester.pump();
-      await tester.ensureVisible(find.byKey(const Key('settings_clear_cache')));
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('settings_clear_cache')),
+        350,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pump();
       await tester.tap(find.byKey(const Key('settings_clear_cache')));
       for (var i = 0; i < 3; i++) {

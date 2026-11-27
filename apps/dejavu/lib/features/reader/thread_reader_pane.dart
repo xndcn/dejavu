@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +13,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/avatar_cache.dart';
 import '../../core/providers.dart';
+import '../ai_studio/thread_summary_panel.dart';
 import '../gallery/image_gallery_page.dart';
 import 'content_view.dart';
 import 'reader_sheets.dart';
@@ -60,6 +62,8 @@ class ThreadReaderPane extends ConsumerStatefulWidget {
     this.isWide = false,
     this.onBack,
     this.onOpenAiSummary,
+    this.onOpenAiQa,
+    this.onAskFloor,
     this.imageWidgetBuilder,
     this.galleryImageBuilder,
   });
@@ -68,6 +72,8 @@ class ThreadReaderPane extends ConsumerStatefulWidget {
   final bool isWide;
   final VoidCallback? onBack;
   final VoidCallback? onOpenAiSummary;
+  final VoidCallback? onOpenAiQa;
+  final ValueChanged<Post>? onAskFloor;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
   final GalleryImageWidgetBuilder? galleryImageBuilder;
 
@@ -119,6 +125,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   String? _spotlightPostId;
   bool _spotlightIsAi = false;
   Timer? _spotlightTimer;
+
+  // Live inline AI brief card (progressive disclosure below OP hero)
+  StoredSummary? _cachedSummary;
+  bool _dismissedInlineNudge = false;
+  StreamSubscription<StoredSummary?>? _summarySub;
 
   StreamSubscription<ThreadPage>? _anchorSub;
 
@@ -185,7 +196,24 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _readFlusher.register(_flushReadProgress);
     _bindKeyboardHandle();
     _scrollController.addListener(_onScroll);
+    _watchThreadSummary();
     unawaited(_loadAnchor(widget.selection.locator, force: false));
+    if (widget.selection.openAiOnEnter && widget.onOpenAiSummary != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onOpenAiSummary?.call();
+      });
+    }
+  }
+
+  void _watchThreadSummary() {
+    unawaited(_summarySub?.cancel());
+    final repo = ref.read(forumRepositoryProvider);
+    final summaryStore = ref.read(summaryStoreProvider);
+    _summarySub = summaryStore
+        .watch(repo.siteId, widget.selection.threadId)
+        .listen((summary) {
+          if (mounted) setState(() => _cachedSummary = summary);
+        });
   }
 
   @override
@@ -211,6 +239,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _opAuthorId = null;
       _jumpBackTimer?.cancel();
       _jumpBackOrigin = null;
+      _cachedSummary = null;
+      _dismissedInlineNudge = false;
+      _watchThreadSummary();
       unawaited(_loadAnchor(widget.selection.locator, force: false));
     }
   }
@@ -220,6 +251,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _readFlushDebounce?.cancel();
     _spotlightTimer?.cancel();
     _jumpBackTimer?.cancel();
+    unawaited(_summarySub?.cancel());
     unawaited(_flushReadProgress());
     _readFlusher.unregister(_flushReadProgress);
     _unbindKeyboardHandle();
@@ -1177,6 +1209,12 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                         );
                                         unawaited(HapticFeedback.lightImpact());
                                       },
+                                      onAskFloor:
+                                          (settings.aiEnabled &&
+                                              widget.onAskFloor != null &&
+                                              !post.isDeleted)
+                                          ? () => widget.onAskFloor!(post)
+                                          : null,
                                       imageWidgetBuilder:
                                           widget.imageWidgetBuilder,
                                     );
@@ -1185,15 +1223,45 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                       key: key,
                                       child: card,
                                     );
-                                    if (pageStart != null) {
+
+                                    final showInlineBrief =
+                                        isOpHero &&
+                                        settings.aiEnabled &&
+                                        widget.onOpenAiSummary != null &&
+                                        (_cachedSummary != null ||
+                                            (!_dismissedInlineNudge &&
+                                                settings.isLlmConfigured &&
+                                                ((widget.selection.replyCount ??
+                                                            allPosts.length) >=
+                                                        12 ||
+                                                    _totalPages >= 2)));
+
+                                    if (pageStart != null || showInlineBrief) {
                                       return Column(
                                         mainAxisSize: MainAxisSize.min,
                                         children: <Widget>[
-                                          _BookFolioDivider(
-                                            pageNumber: pageStart,
-                                            startingFloor: post.floor,
-                                          ),
+                                          if (pageStart != null)
+                                            _BookFolioDivider(
+                                              pageNumber: pageStart,
+                                              startingFloor: post.floor,
+                                            ),
                                           keyedCard,
+                                          if (showInlineBrief)
+                                            _InlineAiBriefCard(
+                                              cachedSummary: _cachedSummary,
+                                              replyCount:
+                                                  widget.selection.replyCount ??
+                                                  allPosts.length,
+                                              onOpenSummary:
+                                                  widget.onOpenAiSummary!,
+                                              onOpenQa:
+                                                  widget.onOpenAiQa ??
+                                                  widget.onOpenAiSummary!,
+                                              onDismissNudge: () => setState(
+                                                () => _dismissedInlineNudge =
+                                                    true,
+                                              ),
+                                            ),
                                         ],
                                       );
                                     }
@@ -1543,6 +1611,7 @@ class _FloorCard extends StatelessWidget {
     required this.onOpenPostInBrowser,
     required this.onCopyPlainText,
     required this.onCopyPostLink,
+    this.onAskFloor,
     this.imageWidgetBuilder,
   });
 
@@ -1562,6 +1631,7 @@ class _FloorCard extends StatelessWidget {
   final VoidCallback onOpenPostInBrowser;
   final VoidCallback onCopyPlainText;
   final VoidCallback onCopyPostLink;
+  final VoidCallback? onAskFloor;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
 
   @override
@@ -1600,6 +1670,9 @@ class _FloorCard extends StatelessWidget {
           child: GestureDetector(
             onSecondaryTapDown: isDesktop
                 ? (details) => _showFloorMenu(context, details.globalPosition)
+                : null,
+            onLongPress: !isDesktop
+                ? () => _showMobileFloorSheet(context)
                 : null,
             child: Container(
               padding: EdgeInsets.fromLTRB(
@@ -1803,13 +1876,20 @@ class _FloorCard extends StatelessWidget {
         Rect.fromLTWH(globalPos.dx, globalPos.dy, 1, 1),
         Offset.zero & overlay.size,
       ),
-      items: const <PopupMenuEntry<String>>[
-        PopupMenuItem<String>(value: 'copy_text', child: Text('复制本楼纯文本')),
-        PopupMenuItem<String>(value: 'copy_link', child: Text('复制原楼链接')),
-        PopupMenuItem<String>(value: 'browser', child: Text('在浏览器中打开本楼')),
+      items: <PopupMenuEntry<String>>[
+        if (onAskFloor != null)
+          const PopupMenuItem<String>(
+            value: 'ask_ai',
+            child: Text('✦ 问 AI 解读本楼'),
+          ),
+        const PopupMenuItem<String>(value: 'copy_text', child: Text('复制本楼纯文本')),
+        const PopupMenuItem<String>(value: 'copy_link', child: Text('复制原楼链接')),
+        const PopupMenuItem<String>(value: 'browser', child: Text('在浏览器中打开本楼')),
       ],
     );
     switch (choice) {
+      case 'ask_ai':
+        onAskFloor?.call();
       case 'copy_text':
         onCopyPlainText();
       case 'copy_link':
@@ -1817,6 +1897,60 @@ class _FloorCard extends StatelessWidget {
       case 'browser':
         onOpenPostInBrowser();
     }
+  }
+
+  Future<void> _showMobileFloorSheet(BuildContext context) async {
+    final floorLabel = post.floor != null ? '#${post.floor} 楼' : '该楼层';
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => EditorialSheetContainer(
+        title: '$floorLabel · ${post.authorName}',
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (onAskFloor != null)
+              ListTile(
+                leading: Icon(
+                  FLucideIcons.sparkles,
+                  size: 18,
+                  color: DejavuThemeTokens.of(context).accentAi,
+                ),
+                title: const Text('问 AI 解读本楼'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  onAskFloor?.call();
+                },
+              ),
+            ListTile(
+              leading: const Icon(FLucideIcons.copy, size: 18),
+              title: const Text('复制本楼纯文本'),
+              onTap: () {
+                Navigator.pop(ctx);
+                onCopyPlainText();
+              },
+            ),
+            ListTile(
+              leading: const Icon(FLucideIcons.link, size: 18),
+              title: const Text('复制原楼链接'),
+              onTap: () {
+                Navigator.pop(ctx);
+                onCopyPostLink();
+              },
+            ),
+            ListTile(
+              leading: const Icon(FLucideIcons.externalLink, size: 18),
+              title: const Text('在浏览器中打开本楼'),
+              onTap: () {
+                Navigator.pop(ctx);
+                onOpenPostInBrowser();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   String _formatFullTimestamp(DateTime utc) {
@@ -1835,5 +1969,162 @@ class _FloorCard extends StatelessWidget {
       return '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
     }
     return _formatFullTimestamp(utc);
+  }
+}
+
+/// Progressive-disclosure inline AI brief card embedded right below the OP Hero.
+/// - When cached summary exists: displays a 2-sentence lead excerpt + quick jump to full notes or Q&A.
+/// - When no summary yet on a long thread: renders a whisper-quiet dismissible 1-line strip.
+class _InlineAiBriefCard extends StatelessWidget {
+  const _InlineAiBriefCard({
+    required this.cachedSummary,
+    required this.replyCount,
+    required this.onOpenSummary,
+    required this.onOpenQa,
+    required this.onDismissNudge,
+  });
+
+  final StoredSummary? cachedSummary;
+  final int replyCount;
+  final VoidCallback onOpenSummary;
+  final VoidCallback onOpenQa;
+  final VoidCallback onDismissNudge;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: DejavuThemeTokens.maxReadingWidth,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+          child: cachedSummary != null
+              ? DejavuSurface(
+                  key: const Key('reader_inline_ai_brief'),
+                  color: tokens.accentAi.withValues(
+                    alpha: tokens.isDark ? 0.10 : 0.045,
+                  ),
+                  borderColor: tokens.accentAi.withValues(alpha: 0.28),
+                  padding: const EdgeInsets.fromLTRB(15, 13, 15, 13),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Icon(
+                            FLucideIcons.sparkles,
+                            size: 13.5,
+                            color: tokens.accentAi,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'AI 脉络速览 · ${summaryModeLabel(cachedSummary!.mode)} · 覆盖 ${cachedSummary!.coveredPostCount} 楼',
+                              style: type.microCaps.copyWith(
+                                fontSize: 10,
+                                color: tokens.accentAi,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        ThreadSummaryService.extractLeadBrief(
+                          cachedSummary!.summaryMd,
+                        ),
+                        style: type.quoteBody.copyWith(
+                          color: tokens.inkPrimary,
+                          height: 1.58,
+                        ),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: <Widget>[
+                          EditorialButton(
+                            label: '展开完整笔记',
+                            icon: FLucideIcons.bookOpen,
+                            compact: true,
+                            variant: EditorialButtonVariant.ai,
+                            onPressed: onOpenSummary,
+                          ),
+                          EditorialButton(
+                            label: '追问本帖',
+                            icon: FLucideIcons.messageSquare,
+                            compact: true,
+                            variant: EditorialButtonVariant.subtle,
+                            onPressed: onOpenQa,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                )
+              : DejavuSurface(
+                  key: const Key('reader_inline_ai_nudge'),
+                  color: tokens.accentAi.withValues(
+                    alpha: tokens.isDark ? 0.09 : 0.04,
+                  ),
+                  borderColor: tokens.accentAi.withValues(alpha: 0.22),
+                  child: InkWell(
+                    onTap: onOpenSummary,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                      child: Row(
+                        children: <Widget>[
+                          Icon(
+                            FLucideIcons.sparkles,
+                            size: 14,
+                            color: tokens.accentAi,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '长帖讨论（$replyCount 回复）· 一键提炼核心脉络与正反争议',
+                              style: type.uiLabel.copyWith(
+                                fontSize: 12.5,
+                                color: tokens.accentAi,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Icon(
+                            FLucideIcons.arrowUpRight,
+                            size: 14,
+                            color: tokens.accentAi,
+                          ),
+                          const SizedBox(width: 4),
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: onDismissNudge,
+                            child: Padding(
+                              padding: const EdgeInsets.all(4),
+                              child: Icon(
+                                Icons.close,
+                                size: 13,
+                                color: tokens.inkTertiary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+      ),
+    );
   }
 }
