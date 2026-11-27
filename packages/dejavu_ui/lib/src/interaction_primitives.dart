@@ -510,11 +510,7 @@ class _SwipeActionTileState extends State<SwipeActionTile>
       triggered = widget.endAction;
     }
 
-    _crossedDetent = false;
-    _snapAnimation = Tween<double>(begin: _dragExtent, end: 0).animate(
-      CurvedAnimation(parent: _snapController, curve: Curves.easeOutCubic),
-    );
-    _snapController.forward(from: 0);
+    _snapBack();
 
     if (triggered != null) {
       HapticFeedback.lightImpact();
@@ -522,10 +518,14 @@ class _SwipeActionTileState extends State<SwipeActionTile>
     }
   }
 
-  void _onDragCancel() {
+  void _snapBack() {
     _crossedDetent = false;
-    _snapAnimation = Tween<double>(begin: _dragExtent, end: 0).animate(
-      CurvedAnimation(parent: _snapController, curve: Curves.easeOutCubic),
+    if (_dragExtent == 0 || _snapController.isAnimating) return;
+    _snapAnimation = _snapController.drive(
+      Tween<double>(
+        begin: _dragExtent,
+        end: 0,
+      ).chain(CurveTween(curve: Curves.easeOutCubic)),
     );
     _snapController.forward(from: 0);
   }
@@ -549,7 +549,7 @@ class _SwipeActionTileState extends State<SwipeActionTile>
       onHorizontalDragStart: _onDragStart,
       onHorizontalDragUpdate: _onDragUpdate,
       onHorizontalDragEnd: _onDragEnd,
-      onHorizontalDragCancel: _onDragCancel,
+      onHorizontalDragCancel: _snapBack,
       child: Stack(
         clipBehavior: Clip.hardEdge,
         children: <Widget>[

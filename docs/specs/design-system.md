@@ -21,3 +21,4 @@
 - Paper 与 Obsidian 两套主题正文对比度均 `>= 11:1`（WCAG AAA），次要文本与双声道强调色（`accentEditorial` / `accentAi`）均 `>= 4.5:1`（WCAG AA），由单元测试自动守护。
 - Obsidian 浮层具备 `1px` 顶边微高光；Paper 浮层具备柔和纸面落影。
 - 全站图标统一采用 `forui` 内置 `1.5px` 线性 Lucide 图标（`FIcons`）。
+- [SwipeActionTile](../../packages/dejavu_ui/lib/src/interaction_primitives.dart)仅在存在横向偏移时启动回弹，触点离开或纵向列表滚动赢得手势竞争时，静止行无需逐帧更新。回归见 [dejavu_ui_test.dart](../../packages/dejavu_ui/test/dejavu_ui_test.dart)。

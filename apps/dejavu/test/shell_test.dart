@@ -202,6 +202,19 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('FEED_MOBILE'), findsOneWidget);
       expect(find.text('情报'), findsOneWidget);
+      final container = ProviderScope.containerOf(
+        tester.element(find.text('FEED_MOBILE')),
+      );
+      final buildsBeforeScroll = feedBuilds;
+      for (final hidden in [true, false]) {
+        container.read(mobileChromeHiddenProvider.notifier).set(hidden);
+        await tester.pumpAndSettle();
+        expect(
+          find.text('情报').hitTestable(),
+          hidden ? findsNothing : findsOneWidget,
+        );
+        expect(feedBuilds, buildsBeforeScroll);
+      }
       await tester.tap(find.text('情报'));
       await tester.pumpAndSettle();
       expect(find.text('INTELLIGENCE_HUB'), findsOneWidget);

@@ -69,7 +69,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   int _highlightedIndex = -1;
 
   bool _pinnedExpanded = false;
-  bool _chromeHidden = false;
+  final _chromeHidden = ValueNotifier(false);
   bool _scrolledPastTop = false;
   double _lastScrollPixels = 0;
 
@@ -113,6 +113,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     unawaited(_summarySub?.cancel());
     _prefetcher.cancelScope(_activeScopeKey);
     _downloadFraction.dispose();
+    _chromeHidden.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -177,21 +178,22 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
 
     final pastTop = pos.pixels > 24;
     if (pastTop != _scrolledPastTop) {
-      setState(() => _scrolledPastTop = pastTop);
+      _scrolledPastTop = pastTop;
+      if (_pendingFreshPage != null && _pendingNewCount > 0) setState(() {});
     }
 
     // Contextual auto-hiding mobile chrome (collapses Tier 2 sort bar & bottom nav).
     if (!widget.isWide) {
       final delta = pos.pixels - _lastScrollPixels;
       if (delta > 44 && pos.pixels > 60) {
-        if (!_chromeHidden) {
-          setState(() => _chromeHidden = true);
+        if (!_chromeHidden.value) {
+          _chromeHidden.value = true;
           widget.onScrollChromeVisibilityChanged?.call(true);
         }
         _lastScrollPixels = pos.pixels;
       } else if (delta < -14 || pos.pixels <= 12) {
-        if (_chromeHidden) {
-          setState(() => _chromeHidden = false);
+        if (_chromeHidden.value) {
+          _chromeHidden.value = false;
           widget.onScrollChromeVisibilityChanged?.call(false);
         }
         _lastScrollPixels = pos.pixels;
@@ -560,8 +562,6 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
             : _pages.keys.reduce((a, b) => a > b ? a : b)) <
         _totalPages;
 
-    final collapseTierTwo = !widget.isWide && _chromeHidden;
-
     return ColoredBox(
       color: tokens.bgSurface,
       child: Column(
@@ -678,35 +678,38 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                     ],
                   ),
                   // Tier 2: Crisp non-clipping Segmented Sort Control (collapses on scroll on mobile)
-                  AnimatedSize(
-                    duration: DejavuMotion.standard(context),
-                    curve: DejavuMotion.standardCurve,
-                    alignment: Alignment.topCenter,
-                    child: collapseTierTwo
-                        ? const SizedBox(height: 8)
-                        : Padding(
-                            padding: const EdgeInsets.only(top: 10, bottom: 10),
-                            child: EditorialSegmentedControl<ThreadListMode>(
-                              compact: true,
-                              selected: feedMode,
-                              segments:
-                                  const <EditorialSegment<ThreadListMode>>[
-                                    EditorialSegment<ThreadListMode>(
-                                      value: ThreadListMode.latest,
-                                      label: '最新',
-                                    ),
-                                    EditorialSegment<ThreadListMode>(
-                                      value: ThreadListMode.hot,
-                                      label: '热门',
-                                    ),
-                                    EditorialSegment<ThreadListMode>(
-                                      value: ThreadListMode.digest,
-                                      label: '精华',
-                                    ),
-                                  ],
-                              onChanged: _switchMode,
-                            ),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: _chromeHidden,
+                    builder: (context, hidden, sortBar) => AnimatedSize(
+                      duration: DejavuMotion.standard(context),
+                      curve: DejavuMotion.standardCurve,
+                      alignment: Alignment.topCenter,
+                      child: !widget.isWide && hidden
+                          ? const SizedBox(height: 8)
+                          : sortBar,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 10, bottom: 10),
+                      child: EditorialSegmentedControl<ThreadListMode>(
+                        compact: true,
+                        selected: feedMode,
+                        segments: const <EditorialSegment<ThreadListMode>>[
+                          EditorialSegment<ThreadListMode>(
+                            value: ThreadListMode.latest,
+                            label: '最新',
                           ),
+                          EditorialSegment<ThreadListMode>(
+                            value: ThreadListMode.hot,
+                            label: '热门',
+                          ),
+                          EditorialSegment<ThreadListMode>(
+                            value: ThreadListMode.digest,
+                            label: '精华',
+                          ),
+                        ],
+                        onChanged: _switchMode,
+                      ),
+                    ),
                   ),
                 ],
               ),

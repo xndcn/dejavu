@@ -226,9 +226,6 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
     required DejavuThemeTokens tokens,
     required int activeTab,
   }) {
-    final effectiveHideChrome =
-        hideMobileChrome ||
-        (activeTab == 0 && ref.watch(mobileChromeHiddenProvider));
     final body = switch (activeTab) {
       0 => feedBuilder(context, false),
       1 => intelligenceHubBuilder(context),
@@ -242,69 +239,85 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: tokens.bgCanvas,
-      body: Stack(
-        children: <Widget>[
-          Positioned.fill(child: body),
-          // Soft bottom gradient veil so scrolling content dissolves gently behind the floating pill
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: AnimatedOpacity(
-              duration: DejavuMotion.standard(context),
-              opacity: effectiveHideChrome ? 0.0 : 1.0,
-              child: const BottomChromeScrim(height: 86),
-            ),
-          ),
-          // Contextual auto-hiding editorial bottom navigation pill
-          AnimatedPositioned(
-            duration: DejavuMotion.standard(context),
-            curve: DejavuMotion.standardCurve,
-            left: 20,
-            right: 20,
-            bottom: effectiveHideChrome ? -96 : 12,
-            child: SafeArea(
-              top: false,
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 320),
-                  child: DejavuSurface(
-                    elevated: true,
-                    borderRadius: DejavuThemeTokens.rPill,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 6,
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: <Widget>[
-                        _MobileNavItem(
-                          icon: FLucideIcons.newspaper,
-                          label: '版块',
-                          selected: activeTab == 0,
-                          onTap: () => selectTab(0),
+      body: Consumer(
+        child: body,
+        builder: (context, ref, body) {
+          final effectiveHideChrome =
+              hideMobileChrome ||
+              (activeTab == 0 && ref.watch(mobileChromeHiddenProvider));
+          return Stack(
+            children: <Widget>[
+              Positioned.fill(child: body!),
+              // Soft bottom gradient veil so scrolling content dissolves gently behind the floating pill
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: AnimatedOpacity(
+                  duration: DejavuMotion.standard(context),
+                  opacity: effectiveHideChrome ? 0.0 : 1.0,
+                  child: const BottomChromeScrim(height: 86),
+                ),
+              ),
+              // Contextual auto-hiding editorial bottom navigation pill
+              Positioned(
+                left: 20,
+                right: 20,
+                bottom: 0,
+                child: AnimatedSlide(
+                  duration: DejavuMotion.standard(context),
+                  curve: DejavuMotion.standardCurve,
+                  offset: effectiveHideChrome
+                      ? const Offset(0, 1)
+                      : Offset.zero,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: SafeArea(
+                      top: false,
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 320),
+                          child: DejavuSurface(
+                            elevated: true,
+                            borderRadius: DejavuThemeTokens.rPill,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 6,
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                              children: <Widget>[
+                                _MobileNavItem(
+                                  icon: FLucideIcons.newspaper,
+                                  label: '版块',
+                                  selected: activeTab == 0,
+                                  onTap: () => selectTab(0),
+                                ),
+                                _MobileNavItem(
+                                  icon: FLucideIcons.sparkles,
+                                  label: '情报',
+                                  selected: activeTab == 1,
+                                  accentColor: tokens.accentAi,
+                                  onTap: () => selectTab(1),
+                                ),
+                                _MobileNavItem(
+                                  icon: FLucideIcons.slidersHorizontal,
+                                  label: '我的',
+                                  selected: activeTab == 2,
+                                  onTap: () => selectTab(2),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                        _MobileNavItem(
-                          icon: FLucideIcons.sparkles,
-                          label: '情报',
-                          selected: activeTab == 1,
-                          accentColor: tokens.accentAi,
-                          onTap: () => selectTab(1),
-                        ),
-                        _MobileNavItem(
-                          icon: FLucideIcons.slidersHorizontal,
-                          label: '我的',
-                          selected: activeTab == 2,
-                          onTap: () => selectTab(2),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }

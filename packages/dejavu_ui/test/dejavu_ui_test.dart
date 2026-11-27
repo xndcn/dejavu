@@ -240,6 +240,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(selected, 'hot');
 
+        // A tap that rejects the horizontal recognizer has no offset to animate.
+        await tester.tap(find.text('可滑动帖子行'));
+        expect(tester.binding.transientCallbackCount, 0);
+
         await tester.drag(find.text('可滑动帖子行'), const Offset(110, 0));
         await tester.pumpAndSettle();
         expect(swipedStart, 1);

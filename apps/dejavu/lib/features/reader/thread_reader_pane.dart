@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
@@ -141,8 +142,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   Timer? _readFlushDebounce;
 
   // Scroll-linked header title + contextual mobile chrome hiding
-  bool _showHeaderTitle = false;
-  bool _chromeHidden = false;
+  final _chrome = ValueNotifier((showTitle: false, hidden: false));
   double _lastScrollPixels = 0;
 
   // Live "OP Only" (只看楼主) filter
@@ -235,8 +235,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _lastVisiblePostId = null;
       _lastVisibleSortKey = null;
       _readingPosition.value = (progress: 0, floor: null);
-      _showHeaderTitle = false;
-      _chromeHidden = false;
+      _chrome.value = (showTitle: false, hidden: false);
+      _lastScrollPixels = 0;
       _opOnly = false;
       _opAuthorId = null;
       _jumpBackTimer?.cancel();
@@ -270,6 +270,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _unbindKeyboardHandle();
     unawaited(_anchorSub?.cancel());
     _prefetcher.cancelScope(_scopeKey);
+    _chrome.dispose();
     _readingPosition.dispose();
     _scrollController.dispose();
     _listController.dispose();
@@ -579,7 +580,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           floor: _readingPosition.value.floor,
           fromAiSummary: isAiCitation,
         );
-        _chromeHidden = false;
+        _revealChrome();
       });
       _jumpBackTimer = Timer(const Duration(seconds: 10), () {
         if (mounted) setState(() => _jumpBackOrigin = null);
@@ -686,31 +687,30 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     });
   }
 
+  void _revealChrome() {
+    _chrome.value = (showTitle: _chrome.value.showTitle, hidden: false);
+  }
+
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final pos = _scrollController.position;
 
-    // Scroll-linked dynamic reader header title once OP hero scrolls past.
-    final shouldShowTitle = pos.pixels > 130;
-    if (shouldShowTitle != _showHeaderTitle) {
-      setState(() => _showHeaderTitle = shouldShowTitle);
-    }
-
-    // Contextual auto-hiding mobile chrome (95%+ pure reading canvas on deep scroll).
+    var hidden = _chrome.value.hidden;
     if (!widget.isWide) {
       final delta = pos.pixels - _lastScrollPixels;
-      if (delta > 40 && pos.pixels > 96) {
-        if (!_chromeHidden) {
-          setState(() => _chromeHidden = true);
-        }
+      // Only a user scroll should dismiss the controls. A floor step or
+      // citation jump must leave them available for the next tap.
+      if (pos.userScrollDirection == ScrollDirection.idle) {
+        _lastScrollPixels = pos.pixels;
+      } else if (delta > 40 && pos.pixels > 96) {
+        hidden = true;
         _lastScrollPixels = pos.pixels;
       } else if (delta < -14 || pos.pixels <= 16) {
-        if (_chromeHidden) {
-          setState(() => _chromeHidden = false);
-        }
+        hidden = false;
         _lastScrollPixels = pos.pixels;
       }
     }
+    _chrome.value = (showTitle: pos.pixels > 130, hidden: hidden);
 
     // Bidirectional auto-pagination within 200px of edges.
     if (pos.pixels <= 200 && _minLoadedPage > 1) {
@@ -784,12 +784,36 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   void _stepFloor(int delta) {
-    final posts = _visiblePosts;
+    if (!_listController.isAttached || !_scrollController.hasClients) return;
     final range = _listController.visibleRange;
-    if (posts.isEmpty || range == null) return;
+    final posts = _visiblePosts;
+    if (range == null || posts.isEmpty) return;
+    final index = (range.$1 + delta).clamp(0, posts.length - 1);
+    if (index >= _listController.numberOfItems) return;
+    final position = _scrollController.position;
+    if (position.isScrollingNotifier.value) position.jumpTo(position.pixels);
     unawaited(HapticFeedback.selectionClick());
-    final nextIdx = (range.$1 + delta).clamp(0, posts.length - 1);
-    _jumpToLoadedPost(posts[nextIdx].id, animate: true);
+    final target = _postKeys[posts[index].id]?.currentContext
+        ?.findRenderObject();
+    final duration = DejavuMotion.standard(context);
+    if (target != null && target.attached) {
+      unawaited(
+        position.ensureVisible(
+          target,
+          duration: duration,
+          curve: DejavuMotion.standardCurve,
+        ),
+      );
+    } else {
+      // A single tall post can put its neighbor outside the sliver's cache.
+      _listController.animateToItem(
+        index: index,
+        scrollController: _scrollController,
+        alignment: 0,
+        duration: (_) => duration,
+        curve: (_) => DejavuMotion.standardCurve,
+      );
+    }
   }
 
   List<GalleryImageItem> _buildThreadGallery(List<Post> posts) {
@@ -831,16 +855,223 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final settings = ref.watch(appSettingsProvider);
+    final aiPaneOpen = widget.isWide && ref.watch(aiSidePaneOpenProvider);
+    return ValueListenableBuilder(
+      valueListenable: _chrome,
+      child: _buildCanvas(
+        tokens,
+        type,
+        aiEnabled: settings.aiEnabled,
+        isLlmConfigured: settings.isLlmConfigured,
+      ),
+      builder: (context, chrome, canvas) => _buildReaderFrame(
+        context,
+        tokens,
+        type,
+        canvas!,
+        showTitle: chrome.showTitle,
+        hideChrome: !widget.isWide && chrome.hidden,
+        aiEnabled: settings.aiEnabled,
+        aiPaneOpen: aiPaneOpen,
+      ),
+    );
+  }
+
+  Widget _buildCanvas(
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    required bool aiEnabled,
+    required bool isLlmConfigured,
+  }) {
     final allPosts = _allPosts;
     final posts = _visiblePosts;
     final opAuthorId =
         _opAuthorId ?? (allPosts.isNotEmpty ? allPosts.first.authorId : null);
     final pageStarts = _index.pageStarts;
 
+    final avatarCache = ref.watch(avatarCacheProvider);
+    final adapter = ref.watch(forumAdapterProvider);
+    return _initialLoading && allPosts.isEmpty
+        ? _buildSkeletonCanvas(tokens, type)
+        : _errorMessage != null && allPosts.isEmpty
+        ? EditorialEmptyState(
+            icon: FLucideIcons.wifiOff,
+            title: _isOffline ? '离线，无法读取该页' : '加载失败',
+            subtitle: _errorMessage,
+            actionLabel: '重试',
+            onAction: () =>
+                unawaited(_loadAnchor(widget.selection.locator, force: true)),
+          )
+        : (_opOnly && posts.isEmpty)
+        ? EditorialEmptyState(
+            icon: FLucideIcons.user,
+            title: '当前已加载页暂无楼主发言',
+            subtitle: '可切回全部楼层，或前往其他页查看。',
+            actionLabel: '查看全部楼层',
+            onAction: () => setState(() => _opOnly = false),
+          )
+        : SelectionArea(
+            child: Scrollbar(
+              controller: _scrollController,
+              child: CustomScrollView(
+                controller: _scrollController,
+                scrollCacheExtent: const ScrollCacheExtent.viewport(1.5),
+                slivers: <Widget>[
+                  if (_minLoadedPage > 1)
+                    SliverToBoxAdapter(
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          child: _loadingPages.contains(_minLoadedPage - 1)
+                              ? const EditorialPulseSkeleton(
+                                  width: 140,
+                                  height: 16,
+                                )
+                              : EditorialButton(
+                                  label: '加载上一页（第 ${_minLoadedPage - 1} 页）',
+                                  compact: true,
+                                  variant: EditorialButtonVariant.subtle,
+                                  onPressed: _loadPreviousPage,
+                                ),
+                        ),
+                      ),
+                    ),
+                  SuperSliverList.builder(
+                    listController: _listController,
+                    itemCount: posts.length,
+                    itemBuilder: (context, index) {
+                      final post = posts[index];
+                      final key = _postKeys.putIfAbsent(post.id, GlobalKey.new);
+                      final isOpHero =
+                          index == 0 &&
+                          (_minLoadedPage == 1 || post.floor == 1);
+                      final pageStart = pageStarts[post.id];
+                      final card = _FloorCard(
+                        post: post,
+                        threadTitle: _title,
+                        boardId: _boardId,
+                        typeLabel: _typeLabel,
+                        replyCount:
+                            widget.selection.replyCount ??
+                            (allPosts.length - 1).clamp(0, 999999),
+                        isOpHero: isOpHero,
+                        isOpAuthor:
+                            opAuthorId != null && post.authorId == opAuthorId,
+                        spotlighted: _spotlightPostId == post.id,
+                        spotlightIsAi: _spotlightIsAi,
+                        avatarCache: avatarCache,
+                        avatarUri: adapter.avatarUri(post.authorId),
+                        onLocatePost: (pid) => unawaited(locatePost(pid)),
+                        onOpenImage: (tag, _) => _openGalleryAt(tag, allPosts),
+                        onOpenPostInBrowser: () {
+                          final uri = ref
+                              .read(forumAdapterProvider)
+                              .threadWebUri(
+                                widget.selection.threadId,
+                                postId: post.id,
+                              );
+                          unawaited(
+                            launchUrl(
+                              uri,
+                              mode: LaunchMode.externalApplication,
+                            ),
+                          );
+                        },
+                        onCopyPlainText: () {
+                          unawaited(
+                            Clipboard.setData(
+                              ClipboardData(text: post.content.plainText()),
+                            ),
+                          );
+                          unawaited(HapticFeedback.lightImpact());
+                        },
+                        onCopyPostLink: () {
+                          final uri = ref
+                              .read(forumAdapterProvider)
+                              .threadWebUri(
+                                widget.selection.threadId,
+                                postId: post.id,
+                              );
+                          unawaited(
+                            Clipboard.setData(
+                              ClipboardData(text: uri.toString()),
+                            ),
+                          );
+                          unawaited(HapticFeedback.lightImpact());
+                        },
+                        onAskFloor:
+                            (aiEnabled &&
+                                widget.onAskFloor != null &&
+                                !post.isDeleted)
+                            ? () => widget.onAskFloor!(post)
+                            : null,
+                        imageWidgetBuilder: widget.imageWidgetBuilder,
+                      );
+
+                      final keyedCard = KeyedSubtree(key: key, child: card);
+
+                      final showInlineBrief =
+                          isOpHero &&
+                          aiEnabled &&
+                          widget.onOpenAiSummary != null &&
+                          (_cachedSummary != null ||
+                              (!_dismissedInlineNudge &&
+                                  isLlmConfigured &&
+                                  ((widget.selection.replyCount ??
+                                              allPosts.length) >=
+                                          12 ||
+                                      _totalPages >= 2)));
+
+                      if (pageStart != null || showInlineBrief) {
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            if (pageStart != null)
+                              _BookFolioDivider(
+                                pageNumber: pageStart,
+                                startingFloor: post.floor,
+                              ),
+                            keyedCard,
+                            if (showInlineBrief)
+                              _InlineAiBriefCard(
+                                cachedSummary: _cachedSummary,
+                                replyCount:
+                                    widget.selection.replyCount ??
+                                    allPosts.length,
+                                onOpenSummary: widget.onOpenAiSummary!,
+                                onOpenQa:
+                                    widget.onOpenAiQa ??
+                                    widget.onOpenAiSummary!,
+                                onDismissNudge: () => setState(
+                                  () => _dismissedInlineNudge = true,
+                                ),
+                              ),
+                          ],
+                        );
+                      }
+                      return keyedCard;
+                    },
+                  ),
+                  SliverToBoxAdapter(child: _buildFooter(tokens, type)),
+                ],
+              ),
+            ),
+          );
+  }
+
+  Widget _buildReaderFrame(
+    BuildContext context,
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    Widget canvas, {
+    required bool showTitle,
+    required bool hideChrome,
+    required bool aiEnabled,
+    required bool aiPaneOpen,
+  }) {
     final pageRangeLabel = _minLoadedPage == _maxLoadedPage
         ? '第 $_minLoadedPage / $_totalPages 页'
         : '第 $_minLoadedPage–$_maxLoadedPage / $_totalPages 页';
-    final hideChrome = !widget.isWide && _chromeHidden;
 
     return ColoredBox(
       color: tokens.bgCanvas,
@@ -853,9 +1084,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
               bottom: false,
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
-                onTap: hideChrome
-                    ? () => setState(() => _chromeHidden = false)
-                    : null,
+                onTap: hideChrome ? _revealChrome : null,
                 child: AnimatedSize(
                   duration: DejavuMotion.standard(context),
                   curve: DejavuMotion.standardCurve,
@@ -867,11 +1096,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                             final compactHeader =
                                 !widget.isWide ||
                                 headerConstraints.maxWidth < 460;
-                            final aiPaneOpen =
-                                widget.isWide &&
-                                ref.watch(aiSidePaneOpenProvider);
                             return Container(
-                              height: 50,
+                              constraints: const BoxConstraints(minHeight: 50),
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 10,
                               ),
@@ -911,7 +1137,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                       borderRadius: BorderRadius.circular(
                                         DejavuThemeTokens.rXs,
                                       ),
-                                      child: Padding(
+                                      child: Container(
+                                        constraints: const BoxConstraints(
+                                          minHeight: 48,
+                                        ),
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 6,
                                           vertical: 4,
@@ -922,7 +1151,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                           crossAxisAlignment:
                                               CrossAxisAlignment.start,
                                           children: <Widget>[
-                                            if (_showHeaderTitle &&
+                                            if (showTitle &&
                                                 _title.isNotEmpty) ...<Widget>[
                                               Text(
                                                 _title,
@@ -936,28 +1165,48 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                               ),
                                               const SizedBox(height: 1),
                                             ],
-                                            Row(
-                                              mainAxisSize: MainAxisSize.min,
+                                            Wrap(
+                                              crossAxisAlignment:
+                                                  WrapCrossAlignment.center,
                                               children: <Widget>[
-                                                Flexible(
-                                                  child: Text(
-                                                    pageRangeLabel,
-                                                    style: type.metaMono.copyWith(
-                                                      fontSize: _showHeaderTitle
-                                                          ? 10.5
-                                                          : 12,
-                                                      color: _showHeaderTitle
-                                                          ? tokens.inkTertiary
-                                                          : tokens.inkSecondary,
-                                                      fontWeight:
-                                                          FontWeight.w600,
+                                                Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: <Widget>[
+                                                    Flexible(
+                                                      child: Text(
+                                                        pageRangeLabel,
+                                                        style: type.metaMono.copyWith(
+                                                          fontSize: showTitle
+                                                              ? 10.5
+                                                              : 12,
+                                                          color: showTitle
+                                                              ? tokens
+                                                                    .inkTertiary
+                                                              : tokens
+                                                                    .inkSecondary,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                        ),
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                      ),
                                                     ),
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                  ),
+                                                    if (_totalPages >
+                                                        1) ...<Widget>[
+                                                      const SizedBox(width: 3),
+                                                      Icon(
+                                                        FLucideIcons
+                                                            .chevronsUpDown,
+                                                        size: 11,
+                                                        color:
+                                                            tokens.inkTertiary,
+                                                      ),
+                                                    ],
+                                                  ],
                                                 ),
-                                                if (_showHeaderTitle)
+                                                if (showTitle)
                                                   ValueListenableBuilder(
                                                     valueListenable:
                                                         _readingPosition,
@@ -979,15 +1228,6 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                                             maxLines: 1,
                                                           ),
                                                   ),
-                                                if (_totalPages >
-                                                    1) ...<Widget>[
-                                                  const SizedBox(width: 3),
-                                                  Icon(
-                                                    FLucideIcons.chevronsUpDown,
-                                                    size: 11,
-                                                    color: tokens.inkTertiary,
-                                                  ),
-                                                ],
                                               ],
                                             ),
                                           ],
@@ -996,7 +1236,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                     ),
                                   ),
                                   // 1-Tap OP-Only (只看楼主) live filter chip
-                                  if (opAuthorId != null) ...<Widget>[
+                                  if (_allPosts.isNotEmpty ||
+                                      _opAuthorId != null) ...<Widget>[
                                     TactilePress(
                                       child: InkWell(
                                         key: const Key('reader_op_only_button'),
@@ -1064,7 +1305,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                     ),
                                   ),
                                   if (widget.isWide &&
-                                      settings.aiEnabled &&
+                                      aiEnabled &&
                                       (widget.onToggleAiSummary != null ||
                                           widget.onOpenAiSummary != null))
                                     Padding(
@@ -1138,7 +1379,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
             builder: (_, position, _) =>
                 ReadingProgressHairline(progress: position.progress),
           ),
-          if (_errorMessage != null && allPosts.isNotEmpty)
+          if (_errorMessage != null && _allPosts.isNotEmpty)
             EditorialStatusBanner(
               message: _isOffline ? '离线模式 · 正在阅读本地缓存' : _errorMessage!,
               actionLabel: '重试',
@@ -1150,208 +1391,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           Expanded(
             child: Stack(
               children: <Widget>[
-                Positioned.fill(
-                  child: _initialLoading && allPosts.isEmpty
-                      ? _buildSkeletonCanvas(tokens, type)
-                      : _errorMessage != null && allPosts.isEmpty
-                      ? EditorialEmptyState(
-                          icon: FLucideIcons.wifiOff,
-                          title: _isOffline ? '离线，无法读取该页' : '加载失败',
-                          subtitle: _errorMessage,
-                          actionLabel: '重试',
-                          onAction: () => unawaited(
-                            _loadAnchor(widget.selection.locator, force: true),
-                          ),
-                        )
-                      : (_opOnly && posts.isEmpty)
-                      ? EditorialEmptyState(
-                          icon: FLucideIcons.user,
-                          title: '当前已加载页暂无楼主发言',
-                          subtitle: '可切回全部楼层，或前往其他页查看。',
-                          actionLabel: '查看全部楼层',
-                          onAction: () => setState(() => _opOnly = false),
-                        )
-                      : SelectionArea(
-                          child: Scrollbar(
-                            controller: _scrollController,
-                            child: CustomScrollView(
-                              controller: _scrollController,
-                              scrollCacheExtent:
-                                  const ScrollCacheExtent.viewport(1.5),
-                              slivers: <Widget>[
-                                if (_minLoadedPage > 1)
-                                  SliverToBoxAdapter(
-                                    child: Center(
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 14,
-                                        ),
-                                        child:
-                                            _loadingPages.contains(
-                                              _minLoadedPage - 1,
-                                            )
-                                            ? const EditorialPulseSkeleton(
-                                                width: 140,
-                                                height: 16,
-                                              )
-                                            : EditorialButton(
-                                                label:
-                                                    '加载上一页（第 ${_minLoadedPage - 1} 页）',
-                                                compact: true,
-                                                variant: EditorialButtonVariant
-                                                    .subtle,
-                                                onPressed: _loadPreviousPage,
-                                              ),
-                                      ),
-                                    ),
-                                  ),
-                                SuperSliverList.builder(
-                                  listController: _listController,
-                                  itemCount: posts.length,
-                                  itemBuilder: (context, index) {
-                                    final post = posts[index];
-                                    final key = _postKeys.putIfAbsent(
-                                      post.id,
-                                      GlobalKey.new,
-                                    );
-                                    final isOpHero =
-                                        index == 0 &&
-                                        (_minLoadedPage == 1 ||
-                                            post.floor == 1);
-                                    final pageStart = pageStarts[post.id];
-                                    final card = _FloorCard(
-                                      post: post,
-                                      threadTitle: _title,
-                                      boardId: _boardId,
-                                      typeLabel: _typeLabel,
-                                      replyCount:
-                                          widget.selection.replyCount ??
-                                          (allPosts.length - 1).clamp(
-                                            0,
-                                            999999,
-                                          ),
-                                      isOpHero: isOpHero,
-                                      isOpAuthor:
-                                          opAuthorId != null &&
-                                          post.authorId == opAuthorId,
-                                      spotlighted: _spotlightPostId == post.id,
-                                      spotlightIsAi: _spotlightIsAi,
-                                      avatarCache: ref.watch(
-                                        avatarCacheProvider,
-                                      ),
-                                      avatarUri: ref
-                                          .watch(forumAdapterProvider)
-                                          .avatarUri(post.authorId),
-                                      onLocatePost: (pid) =>
-                                          unawaited(locatePost(pid)),
-                                      onOpenImage: (tag, _) =>
-                                          _openGalleryAt(tag, allPosts),
-                                      onOpenPostInBrowser: () {
-                                        final uri = ref
-                                            .read(forumAdapterProvider)
-                                            .threadWebUri(
-                                              widget.selection.threadId,
-                                              postId: post.id,
-                                            );
-                                        unawaited(
-                                          launchUrl(
-                                            uri,
-                                            mode:
-                                                LaunchMode.externalApplication,
-                                          ),
-                                        );
-                                      },
-                                      onCopyPlainText: () {
-                                        unawaited(
-                                          Clipboard.setData(
-                                            ClipboardData(
-                                              text: post.content.plainText(),
-                                            ),
-                                          ),
-                                        );
-                                        unawaited(HapticFeedback.lightImpact());
-                                      },
-                                      onCopyPostLink: () {
-                                        final uri = ref
-                                            .read(forumAdapterProvider)
-                                            .threadWebUri(
-                                              widget.selection.threadId,
-                                              postId: post.id,
-                                            );
-                                        unawaited(
-                                          Clipboard.setData(
-                                            ClipboardData(text: uri.toString()),
-                                          ),
-                                        );
-                                        unawaited(HapticFeedback.lightImpact());
-                                      },
-                                      onAskFloor:
-                                          (settings.aiEnabled &&
-                                              widget.onAskFloor != null &&
-                                              !post.isDeleted)
-                                          ? () => widget.onAskFloor!(post)
-                                          : null,
-                                      imageWidgetBuilder:
-                                          widget.imageWidgetBuilder,
-                                    );
-
-                                    final keyedCard = KeyedSubtree(
-                                      key: key,
-                                      child: card,
-                                    );
-
-                                    final showInlineBrief =
-                                        isOpHero &&
-                                        settings.aiEnabled &&
-                                        widget.onOpenAiSummary != null &&
-                                        (_cachedSummary != null ||
-                                            (!_dismissedInlineNudge &&
-                                                settings.isLlmConfigured &&
-                                                ((widget.selection.replyCount ??
-                                                            allPosts.length) >=
-                                                        12 ||
-                                                    _totalPages >= 2)));
-
-                                    if (pageStart != null || showInlineBrief) {
-                                      return Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: <Widget>[
-                                          if (pageStart != null)
-                                            _BookFolioDivider(
-                                              pageNumber: pageStart,
-                                              startingFloor: post.floor,
-                                            ),
-                                          keyedCard,
-                                          if (showInlineBrief)
-                                            _InlineAiBriefCard(
-                                              cachedSummary: _cachedSummary,
-                                              replyCount:
-                                                  widget.selection.replyCount ??
-                                                  allPosts.length,
-                                              onOpenSummary:
-                                                  widget.onOpenAiSummary!,
-                                              onOpenQa:
-                                                  widget.onOpenAiQa ??
-                                                  widget.onOpenAiSummary!,
-                                              onDismissNudge: () => setState(
-                                                () => _dismissedInlineNudge =
-                                                    true,
-                                              ),
-                                            ),
-                                        ],
-                                      );
-                                    }
-                                    return keyedCard;
-                                  },
-                                ),
-                                SliverToBoxAdapter(
-                                  child: _buildFooter(tokens, type),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                ),
+                Positioned.fill(child: canvas),
 
                 // Soft top fade veil when mobile chrome auto-hides so text dissolves gracefully under status bar
                 if (hideChrome)
@@ -1434,20 +1474,25 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
                 // Unified Mobile Thumb-Zone Floating Dock (`[↓]` Floor Stepper + `[✦ AI 摘要]`)
                 if (!widget.isWide)
-                  AnimatedPositioned(
-                    duration: DejavuMotion.standard(context),
-                    curve: DejavuMotion.standardCurve,
+                  Positioned(
                     right: 16,
-                    bottom: hideChrome ? -72 : 16,
-                    child: SafeArea(
-                      top: false,
-                      child: _MobileReaderCapsule(
-                        showAiButton:
-                            settings.aiEnabled &&
-                            widget.onOpenAiSummary != null,
-                        onNextFloor: () => _stepFloor(1),
-                        onPreviousFloor: () => _stepFloor(-1),
-                        onOpenAiSummary: widget.onOpenAiSummary,
+                    bottom: 0,
+                    child: AnimatedSlide(
+                      duration: DejavuMotion.standard(context),
+                      curve: DejavuMotion.standardCurve,
+                      offset: hideChrome ? const Offset(0, 1) : Offset.zero,
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: SafeArea(
+                          top: false,
+                          child: _MobileReaderCapsule(
+                            showAiButton:
+                                aiEnabled && widget.onOpenAiSummary != null,
+                            onNextFloor: () => _stepFloor(1),
+                            onPreviousFloor: () => _stepFloor(-1),
+                            onOpenAiSummary: widget.onOpenAiSummary,
+                          ),
+                        ),
                       ),
                     ),
                   ),

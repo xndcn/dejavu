@@ -173,17 +173,19 @@ void main() {
           child: MaterialApp(
             theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
             home: Scaffold(
-              body: ThreadReaderPane(
-                selection: const ThreadSelection(
-                  threadId: 'perf_thread',
-                  locator: PageNumber(2),
-                  initialTitle: '150 楼长帖连续滚动与前插锚点性能基准',
-                  boardId: '2',
-                ),
-                isWide: true,
-                imageWidgetBuilder: (ctx, block, w, h) => ColoredBox(
-                  color: const Color(0xFFCCCCCC),
-                  child: SizedBox(width: w, height: h),
+              body: LayoutBuilder(
+                builder: (context, constraints) => ThreadReaderPane(
+                  selection: const ThreadSelection(
+                    threadId: 'perf_thread',
+                    locator: PageNumber(2),
+                    initialTitle: '150 楼长帖连续滚动与前插锚点性能基准',
+                    boardId: '2',
+                  ),
+                  isWide: constraints.maxWidth >= 760,
+                  imageWidgetBuilder: (ctx, block, w, h) => ColoredBox(
+                    color: const Color(0xFFCCCCCC),
+                    child: SizedBox(width: w, height: h),
+                  ),
                 ),
               ),
             ),
@@ -266,6 +268,36 @@ void main() {
       );
       final firstVisibleFloor = sliver.listController!.visibleRange!.$1 + 1;
       expect(find.text(' · $firstVisibleFloor 楼'), findsOneWidget);
+
+      // On phones the stepper stays under the thumb during its own scroll.
+      await tester.binding.setSurfaceSize(const Size(412, 840));
+      await tester.pumpAndSettle();
+      final stepper = find
+          .byKey(const Key('mobile_floor_stepper'))
+          .hitTestable();
+      final topFloor = sliver.listController!.visibleRange!.$1;
+      final originalCanvas = tester.widget<CustomScrollView>(canvas);
+      for (var step = 1; step <= 2; step++) {
+        await tester.tap(stepper);
+        await tester.pumpAndSettle();
+        expect(sliver.listController!.visibleRange!.$1, topFloor + step);
+        expect(stepper, findsOneWidget);
+      }
+      await tester.longPress(stepper);
+      await tester.pumpAndSettle();
+      expect(sliver.listController!.visibleRange!.$1, topFloor + 1);
+
+      // A manual scroll still hides and reveals the chrome without replacing
+      // the sliver delegate and rebuilding the resident post content.
+      await tester.drag(canvas, const Offset(0, -210));
+      await tester.pumpAndSettle();
+      expect(stepper, findsNothing);
+      expect(find.byKey(const Key('reader_typography_button')), findsNothing);
+      expect(tester.widget<CustomScrollView>(canvas), same(originalCanvas));
+      await tester.drag(canvas, const Offset(0, 180));
+      await tester.pumpAndSettle();
+      expect(stepper, findsOneWidget);
+      expect(tester.widget<CustomScrollView>(canvas), same(originalCanvas));
 
       // Fling rapidly down through page 2 -> triggers page 3 seamlessly with zero exceptions
       final scrollable = find.byType(CustomScrollView);

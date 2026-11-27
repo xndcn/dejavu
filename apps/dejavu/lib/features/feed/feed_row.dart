@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
@@ -67,6 +68,7 @@ class EditorialFeedRow extends StatefulWidget {
 class _EditorialFeedRowState extends State<EditorialFeedRow> {
   bool _hovered = false;
   Timer? _intentTimer;
+  ({int pointer, Offset origin, double slop})? _press;
 
   @override
   void dispose() {
@@ -84,6 +86,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
   void _cancelIntent() {
     _intentTimer?.cancel();
     _intentTimer = null;
+    _press = null;
   }
 
   @override
@@ -433,8 +436,28 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
         ),
       );
     } else if (defaultTargetPlatform == TargetPlatform.android) {
+      final gestureSettings = MediaQuery.gestureSettingsOf(context);
       rowContent = Listener(
-        onPointerDown: (_) => _startIntent(),
+        onPointerDown: (event) {
+          if (_press != null) {
+            _cancelIntent();
+            return;
+          }
+          _press = (
+            pointer: event.pointer,
+            origin: event.position,
+            slop: computeHitSlop(event.kind, gestureSettings),
+          );
+          _startIntent();
+        },
+        onPointerMove: (event) {
+          final press = _press;
+          if (press == null || press.pointer != event.pointer) return;
+          if ((event.position - press.origin).distanceSquared >
+              press.slop * press.slop) {
+            _cancelIntent();
+          }
+        },
         onPointerUp: (_) => _cancelIntent(),
         onPointerCancel: (_) => _cancelIntent(),
         child: rowContent,

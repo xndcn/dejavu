@@ -85,6 +85,64 @@ void main() {
   );
 
   testWidgets(
+    'Android feed rows prefetch a resting press and cancel intent on drag or release',
+    (tester) async {
+      var intents = 0;
+      final time = DateTime.utc(2026, 11, 27);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+          home: Scaffold(
+            body: EditorialFeedRow(
+              thread: ThreadSummary(
+                id: '201',
+                boardId: '2',
+                title: '移动手势',
+                authorName: 'alice',
+                authorId: '1',
+                createdDate: time,
+                replyCount: 1,
+                viewCount: 1,
+                lastPostAt: time,
+                lastPosterName: 'alice',
+              ),
+              readState: ThreadReadVisualState.neverRead,
+              selected: false,
+              hasAiSummary: false,
+              avatarCache: AvatarDiskCache(Directory.systemTemp),
+              avatarUri: null,
+              onOpenThread: () {},
+              onOpenLastPage: () {},
+              onPrefetchIntent: () => intents++,
+              enableSwipeActions: true,
+            ),
+          ),
+        ),
+      );
+      final start = tester.getCenter(find.text('移动手势'));
+      for (final delta in [const Offset(0, 32), const Offset(32, 0)]) {
+        final drag = await tester.startGesture(start);
+        await drag.moveBy(delta);
+        await tester.pump(const Duration(milliseconds: 200));
+        await drag.up();
+        await tester.pumpAndSettle();
+      }
+      await tester.tapAt(start);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(intents, 0);
+
+      final press = await tester.startGesture(start);
+      await press.moveBy(const Offset(1, 1));
+      await tester.pump(const Duration(milliseconds: 149));
+      expect(intents, 0);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(intents, 1);
+      await press.up();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
     'EditorialFeedPane renders Discovery & Buy&Sell, filters stickies, handles 320px/1.5x text scale without overflow',
     (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -157,6 +215,19 @@ void main() {
               lastPosterName: 'bob',
               hasImage: true,
             ),
+            for (var index = 0; index < 12; index++)
+              ThreadSummary(
+                id: 'scroll_$index',
+                boardId: boardId,
+                title: '列表第 $index 项',
+                authorName: 'alice',
+                authorId: '2',
+                createdDate: now,
+                replyCount: 1,
+                viewCount: 1,
+                lastPostAt: now,
+                lastPosterName: 'alice',
+              ),
           ],
         );
       });
@@ -234,6 +305,18 @@ void main() {
       expect(find.text('版块置顶公告'), findsNothing);
       expect(find.text('置顶 1'), findsOneWidget);
       expect(find.text('一条极佳的 Discovery 深度技术讨论帖'), findsOneWidget);
+
+      final firstRow = find.byKey(const ValueKey('feed_201'));
+      final original = tester.widget<EditorialFeedRow>(firstRow);
+      final scroll = tester.widget<ListView>(find.byType(ListView)).controller!;
+      scroll.jumpTo(75);
+      await tester.pumpAndSettle();
+      expect(find.text('热门'), findsNothing);
+      expect(tester.widget<EditorialFeedRow>(firstRow), same(original));
+      scroll.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(find.text('热门'), findsOneWidget);
+      expect(tester.widget<EditorialFeedRow>(firstRow), same(original));
 
       // Expand inline pinned drawer smoothly without a modal sheet!
       await tester.tap(find.byKey(const Key('feed_pinned_toggle')));
