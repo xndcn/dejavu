@@ -1,8 +1,9 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
@@ -936,34 +937,54 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         ),
                       ),
                     ),
-                  SuperSliverList.builder(
-                    listController: _listController,
-                    itemCount: posts.length,
-                    itemBuilder: (context, index) {
-                      final post = posts[index];
-                      final key = _postKeys.putIfAbsent(post.id, GlobalKey.new);
-                      final isOpHero =
-                          index == 0 &&
-                          (_minLoadedPage == 1 || post.floor == 1);
-                      final pageStart = pageStarts[post.id];
-                      final card = _FloorCard(
-                        post: post,
-                        threadTitle: _title,
-                        boardId: _boardId,
-                        typeLabel: _typeLabel,
-                        replyCount:
-                            widget.selection.replyCount ??
-                            (allPosts.length - 1).clamp(0, 999999),
-                        isOpHero: isOpHero,
-                        isOpAuthor:
-                            opAuthorId != null && post.authorId == opAuthorId,
-                        spotlighted: _spotlightPostId == post.id,
-                        spotlightIsAi: _spotlightIsAi,
-                        avatarCache: avatarCache,
-                        avatarUri: adapter.avatarUri(post.authorId),
-                        onLocatePost: (pid) => unawaited(locatePost(pid)),
-                        onOpenImage: (tag, _) => _openGalleryAt(tag, allPosts),
-                        onOpenPostInBrowser: () {
+                  _SliverStickyFloorOverlay(
+                    pinnedDividerColor: tokens.borderHairline,
+                    header: _PinnedFloorHeaderHost(
+                      version: (
+                        posts.length,
+                        _minLoadedPage,
+                        _maxLoadedPage,
+                        _opOnly,
+                        _spotlightPostId,
+                        _spotlightIsAi,
+                        tokens.brightness,
+                        aiEnabled,
+                      ),
+                      builder: (context, activeIndex) {
+                        if (activeIndex == null ||
+                            activeIndex < 0 ||
+                            activeIndex >= posts.length) {
+                          return const SizedBox.shrink();
+                        }
+                        final post = posts[activeIndex];
+                        final isOpHero =
+                            activeIndex == 0 &&
+                            (_minLoadedPage == 1 || post.floor == 1);
+                        final isDesktop = DejavuMotion.isDesktopPlatform();
+                        final avatarUri = adapter.avatarUri(post.authorId);
+                        final avatarProvider = avatarUri == null
+                            ? null
+                            : AvatarImageProvider(
+                                cache: avatarCache,
+                                userId: post.authorId,
+                                uri: avatarUri,
+                              );
+                        final spotlighted = _spotlightPostId == post.id;
+                        final spotlightBg = spotlighted
+                            ? (_spotlightIsAi
+                                  ? tokens.accentAiSoft
+                                  : tokens.accentEditorialSoft)
+                            : Colors.transparent;
+                        final headerBg = spotlighted
+                            ? Color.alphaBlend(spotlightBg, tokens.bgCanvas)
+                            : tokens.bgCanvas;
+                        final askFloor =
+                            (aiEnabled &&
+                                widget.onAskFloor != null &&
+                                !post.isDeleted)
+                            ? () => widget.onAskFloor!(post)
+                            : null;
+                        void openPostInBrowser() {
                           final uri = ref
                               .read(forumAdapterProvider)
                               .threadWebUri(
@@ -976,16 +997,18 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                               mode: LaunchMode.externalApplication,
                             ),
                           );
-                        },
-                        onCopyPlainText: () {
+                        }
+
+                        void copyPlainText() {
                           unawaited(
                             Clipboard.setData(
                               ClipboardData(text: post.content.plainText()),
                             ),
                           );
                           unawaited(HapticFeedback.lightImpact());
-                        },
-                        onCopyPostLink: () {
+                        }
+
+                        void copyPostLink() {
                           final uri = ref
                               .read(forumAdapterProvider)
                               .threadWebUri(
@@ -998,59 +1021,199 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                             ),
                           );
                           unawaited(HapticFeedback.lightImpact());
-                        },
-                        onAskFloor:
-                            (aiEnabled &&
-                                widget.onAskFloor != null &&
-                                !post.isDeleted)
-                            ? () => widget.onAskFloor!(post)
-                            : null,
-                        imageWidgetBuilder: widget.imageWidgetBuilder,
-                      );
+                        }
 
-                      final keyedCard = KeyedSubtree(key: key, child: card);
-
-                      final showInlineBrief =
-                          isOpHero &&
-                          aiEnabled &&
-                          widget.onOpenAiSummary != null &&
-                          (_cachedSummary != null ||
-                              (!_dismissedInlineNudge &&
-                                  isLlmConfigured &&
-                                  ((widget.selection.replyCount ??
-                                              allPosts.length) >=
-                                          12 ||
-                                      _totalPages >= 2)));
-
-                      if (pageStart != null || showInlineBrief) {
-                        return Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            if (pageStart != null)
-                              _BookFolioDivider(
-                                pageNumber: pageStart,
-                                startingFloor: post.floor,
-                              ),
-                            keyedCard,
-                            if (showInlineBrief)
-                              _InlineAiBriefCard(
-                                cachedSummary: _cachedSummary,
-                                replyCount:
-                                    widget.selection.replyCount ??
-                                    allPosts.length,
-                                onOpenSummary: widget.onOpenAiSummary!,
-                                onOpenQa:
-                                    widget.onOpenAiQa ??
-                                    widget.onOpenAiSummary!,
-                                onDismissNudge: () => setState(
-                                  () => _dismissedInlineNudge = true,
+                        return SelectionContainer.disabled(
+                          child: RepaintBoundary(
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: DejavuThemeTokens.maxReadingWidth,
+                                ),
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onSecondaryTapDown: isDesktop
+                                      ? (details) => unawaited(
+                                          _showFloorContextMenu(
+                                            context,
+                                            details.globalPosition,
+                                            onAskFloor: askFloor,
+                                            onCopyPlainText: copyPlainText,
+                                            onCopyPostLink: copyPostLink,
+                                            onOpenPostInBrowser:
+                                                openPostInBrowser,
+                                          ),
+                                        )
+                                      : null,
+                                  onLongPress: !isDesktop
+                                      ? () => unawaited(
+                                          _showMobileFloorActionSheet(
+                                            context,
+                                            post: post,
+                                            onAskFloor: askFloor,
+                                            onCopyPlainText: copyPlainText,
+                                            onCopyPostLink: copyPostLink,
+                                            onOpenPostInBrowser:
+                                                openPostInBrowser,
+                                          ),
+                                        )
+                                      : null,
+                                  child: _FloorBylineHeader(
+                                    key: ValueKey<String>(
+                                      'pinned_floor_header_${post.id}',
+                                    ),
+                                    post: post,
+                                    isOpHero: isOpHero,
+                                    isOpAuthor:
+                                        opAuthorId != null &&
+                                        post.authorId == opAuthorId,
+                                    backgroundColor: headerBg,
+                                    avatarProvider: avatarProvider,
+                                  ),
                                 ),
                               ),
-                          ],
+                            ),
+                          ),
                         );
-                      }
-                      return keyedCard;
-                    },
+                      },
+                    ),
+                    sliver: SuperSliverList.builder(
+                      listController: _listController,
+                      itemCount: posts.length,
+                      itemBuilder: (context, index) {
+                        final post = posts[index];
+                        final key = _postKeys.putIfAbsent(
+                          post.id,
+                          GlobalKey.new,
+                        );
+                        final isOpHero =
+                            index == 0 &&
+                            (_minLoadedPage == 1 || post.floor == 1);
+                        final leadingPageStart = index == 0
+                            ? pageStarts[post.id]
+                            : null;
+                        final nextPageStart = index + 1 < posts.length
+                            ? pageStarts[posts[index + 1].id]
+                            : null;
+                        final showInlineBrief =
+                            isOpHero &&
+                            aiEnabled &&
+                            widget.onOpenAiSummary != null &&
+                            (_cachedSummary != null ||
+                                (!_dismissedInlineNudge &&
+                                    isLlmConfigured &&
+                                    ((widget.selection.replyCount ??
+                                                allPosts.length) >=
+                                            12 ||
+                                        _totalPages >= 2)));
+                        final trailingWidgets = <Widget>[
+                          if (showInlineBrief)
+                            _InlineAiBriefCard(
+                              cachedSummary: _cachedSummary,
+                              replyCount:
+                                  widget.selection.replyCount ??
+                                  allPosts.length,
+                              onOpenSummary: widget.onOpenAiSummary!,
+                              onOpenQa:
+                                  widget.onOpenAiQa ?? widget.onOpenAiSummary!,
+                              onDismissNudge: () =>
+                                  setState(() => _dismissedInlineNudge = true),
+                            ),
+                          if (nextPageStart != null)
+                            _BookFolioDivider(
+                              pageNumber: nextPageStart,
+                              startingFloor: posts[index + 1].floor,
+                            ),
+                        ];
+                        final card = _FloorCard(
+                          postIndex: index,
+                          post: post,
+                          threadTitle: _title,
+                          boardId: _boardId,
+                          typeLabel: _typeLabel,
+                          replyCount:
+                              widget.selection.replyCount ??
+                              (allPosts.length - 1).clamp(0, 999999),
+                          isOpHero: isOpHero,
+                          isOpAuthor:
+                              opAuthorId != null && post.authorId == opAuthorId,
+                          spotlighted: _spotlightPostId == post.id,
+                          spotlightIsAi: _spotlightIsAi,
+                          avatarCache: avatarCache,
+                          avatarUri: adapter.avatarUri(post.authorId),
+                          onLocatePost: (pid) => unawaited(locatePost(pid)),
+                          onOpenImage: (tag, _) =>
+                              _openGalleryAt(tag, allPosts),
+                          onOpenPostInBrowser: () {
+                            final uri = ref
+                                .read(forumAdapterProvider)
+                                .threadWebUri(
+                                  widget.selection.threadId,
+                                  postId: post.id,
+                                );
+                            unawaited(
+                              launchUrl(
+                                uri,
+                                mode: LaunchMode.externalApplication,
+                              ),
+                            );
+                          },
+                          onCopyPlainText: () {
+                            unawaited(
+                              Clipboard.setData(
+                                ClipboardData(text: post.content.plainText()),
+                              ),
+                            );
+                            unawaited(HapticFeedback.lightImpact());
+                          },
+                          onCopyPostLink: () {
+                            final uri = ref
+                                .read(forumAdapterProvider)
+                                .threadWebUri(
+                                  widget.selection.threadId,
+                                  postId: post.id,
+                                );
+                            unawaited(
+                              Clipboard.setData(
+                                ClipboardData(text: uri.toString()),
+                              ),
+                            );
+                            unawaited(HapticFeedback.lightImpact());
+                          },
+                          onAskFloor:
+                              (aiEnabled &&
+                                  widget.onAskFloor != null &&
+                                  !post.isDeleted)
+                              ? () => widget.onAskFloor!(post)
+                              : null,
+                          imageWidgetBuilder: widget.imageWidgetBuilder,
+                          trailing: trailingWidgets.isEmpty
+                              ? null
+                              : Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: trailingWidgets,
+                                ),
+                        );
+
+                        final keyedCard = KeyedSubtree(key: key, child: card);
+
+                        if (leadingPageStart != null) {
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              _BookFolioDivider(
+                                pageNumber: leadingPageStart,
+                                startingFloor: post.floor,
+                              ),
+                              keyedCard,
+                            ],
+                          );
+                        }
+                        return keyedCard;
+                      },
+                    ),
                   ),
                   SliverToBoxAdapter(child: _buildFooter(tokens, type)),
                 ],
@@ -1393,29 +1556,6 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
               children: <Widget>[
                 Positioned.fill(child: canvas),
 
-                // Soft top fade veil when mobile chrome auto-hides so text dissolves gracefully under status bar
-                if (hideChrome)
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: 18,
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: <Color>[
-                              tokens.bgCanvas,
-                              tokens.bgCanvas.withValues(alpha: 0.0),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-
                 // Jump-Back Context Pill (`← 返回 #X 楼`) + Mobile Return-to-AI Pill
                 if (_jumpBackOrigin != null)
                   Positioned(
@@ -1737,8 +1877,236 @@ class _MobileReaderCapsule extends StatelessWidget {
   }
 }
 
+Future<void> _showFloorContextMenu(
+  BuildContext context,
+  Offset globalPos, {
+  required VoidCallback? onAskFloor,
+  required VoidCallback onCopyPlainText,
+  required VoidCallback onCopyPostLink,
+  required VoidCallback onOpenPostInBrowser,
+}) async {
+  final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+  if (overlay == null) return;
+  final choice = await showMenu<String>(
+    context: context,
+    popUpAnimationStyle: AnimationStyle.noAnimation,
+    position: RelativeRect.fromRect(
+      Rect.fromLTWH(globalPos.dx, globalPos.dy, 1, 1),
+      Offset.zero & overlay.size,
+    ),
+    items: <PopupMenuEntry<String>>[
+      if (onAskFloor != null)
+        const PopupMenuItem<String>(
+          value: 'ask_ai',
+          child: Text('✦ 问 AI 解读本楼'),
+        ),
+      const PopupMenuItem<String>(value: 'copy_text', child: Text('复制本楼纯文本')),
+      const PopupMenuItem<String>(value: 'copy_link', child: Text('复制原楼链接')),
+      const PopupMenuItem<String>(value: 'browser', child: Text('在浏览器中打开本楼')),
+    ],
+  );
+  switch (choice) {
+    case 'ask_ai':
+      onAskFloor?.call();
+    case 'copy_text':
+      onCopyPlainText();
+    case 'copy_link':
+      onCopyPostLink();
+    case 'browser':
+      onOpenPostInBrowser();
+  }
+}
+
+Future<void> _showMobileFloorActionSheet(
+  BuildContext context, {
+  required Post post,
+  required VoidCallback? onAskFloor,
+  required VoidCallback onCopyPlainText,
+  required VoidCallback onCopyPostLink,
+  required VoidCallback onOpenPostInBrowser,
+}) async {
+  final floorLabel = post.floor != null ? '#${post.floor} 楼' : '该楼层';
+  await showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    builder: (ctx) => EditorialSheetContainer(
+      title: '$floorLabel · ${post.authorName}',
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (onAskFloor != null)
+            ListTile(
+              leading: Icon(
+                FLucideIcons.sparkles,
+                size: 18,
+                color: DejavuThemeTokens.of(context).accentAi,
+              ),
+              title: const Text('问 AI 解读本楼'),
+              onTap: () {
+                Navigator.pop(ctx);
+                onAskFloor.call();
+              },
+            ),
+          ListTile(
+            leading: const Icon(FLucideIcons.copy, size: 18),
+            title: const Text('复制本楼纯文本'),
+            onTap: () {
+              Navigator.pop(ctx);
+              onCopyPlainText();
+            },
+          ),
+          ListTile(
+            leading: const Icon(FLucideIcons.link, size: 18),
+            title: const Text('复制原楼链接'),
+            onTap: () {
+              Navigator.pop(ctx);
+              onCopyPostLink();
+            },
+          ),
+          ListTile(
+            leading: const Icon(FLucideIcons.externalLink, size: 18),
+            title: const Text('在浏览器中打开本楼'),
+            onTap: () {
+              Navigator.pop(ctx);
+              onOpenPostInBrowser();
+            },
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+String _formatFullPostTimestamp(DateTime utc) {
+  final l = utc.toLocal();
+  String p2(int n) => n.toString().padLeft(2, '0');
+  return '${l.year}-${p2(l.month)}-${p2(l.day)} ${p2(l.hour)}:${p2(l.minute)}';
+}
+
+String _formatRelativePostTimestamp(DateTime utc) {
+  final now = DateTime.now();
+  final l = utc.toLocal();
+  final diff = now.difference(l);
+  if (diff.inMinutes < 1 && !diff.isNegative) return '刚刚';
+  if (diff.inMinutes < 60 && !diff.isNegative) return '${diff.inMinutes} 分钟前';
+  if (diff.inHours < 24 && l.day == now.day) {
+    return '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
+  }
+  return _formatFullPostTimestamp(utc);
+}
+
+class _FloorBylineHeader extends StatelessWidget {
+  const _FloorBylineHeader({
+    super.key,
+    required this.post,
+    required this.isOpHero,
+    required this.isOpAuthor,
+    required this.backgroundColor,
+    required this.avatarProvider,
+  });
+
+  final Post post;
+  final bool isOpHero;
+  final bool isOpAuthor;
+  final Color backgroundColor;
+  final ImageProvider<Object>? avatarProvider;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return AnimatedContainer(
+      duration: DejavuMotion.standard(context),
+      curve: DejavuMotion.standardCurve,
+      color: backgroundColor,
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
+      child: Row(
+        children: <Widget>[
+          MonogramAvatar(
+            name: post.authorName,
+            seed: post.authorId,
+            size: isOpHero ? 38 : 30,
+            imageProvider: avatarProvider,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        post.authorName,
+                        style: type.uiLabel.copyWith(
+                          fontWeight: FontWeight.w600,
+                          fontSize: isOpHero ? 14 : 13.5,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (isOpAuthor) ...<Widget>[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: tokens.accentEditorialSoft,
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rXs,
+                          ),
+                        ),
+                        child: Text(
+                          '楼主',
+                          style: type.metaMono.copyWith(
+                            fontSize: 10,
+                            color: tokens.accentEditorial,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Tooltip(
+                  message: _formatFullPostTimestamp(post.postedAt),
+                  child: Text(
+                    <String>[
+                      _formatRelativePostTimestamp(post.postedAt),
+                      if (post.clientTag != null && post.clientTag!.isNotEmpty)
+                        post.clientTag!,
+                      if (post.editNote != null || post.editedAt != null) '已编辑',
+                    ].join(' · '),
+                    style: type.metaMono.copyWith(fontSize: 11),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            post.floor != null ? '#${post.floor}' : '#?',
+            style: type.metaMono.copyWith(
+              color: tokens.inkTertiary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _FloorCard extends StatelessWidget {
   const _FloorCard({
+    required this.postIndex,
     required this.post,
     required this.threadTitle,
     required this.boardId,
@@ -1757,8 +2125,10 @@ class _FloorCard extends StatelessWidget {
     required this.onCopyPostLink,
     this.onAskFloor,
     this.imageWidgetBuilder,
+    this.trailing,
   });
 
+  final int postIndex;
   final Post post;
   final String threadTitle;
   final String boardId;
@@ -1777,6 +2147,7 @@ class _FloorCard extends StatelessWidget {
   final VoidCallback onCopyPostLink;
   final VoidCallback? onAskFloor;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -1795,6 +2166,9 @@ class _FloorCard extends StatelessWidget {
     final spotlightBg = spotlighted
         ? (spotlightIsAi ? tokens.accentAiSoft : tokens.accentEditorialSoft)
         : Colors.transparent;
+    final headerBg = spotlighted
+        ? Color.alphaBlend(spotlightBg, tokens.bgCanvas)
+        : tokens.bgCanvas;
 
     late final estMinutes =
         ((post.content.plainText().length + replyCount * 45) / 420)
@@ -1812,194 +2186,158 @@ class _FloorCard extends StatelessWidget {
           ),
           child: GestureDetector(
             onSecondaryTapDown: isDesktop
-                ? (details) => _showFloorMenu(context, details.globalPosition)
+                ? (details) => unawaited(
+                    _showFloorContextMenu(
+                      context,
+                      details.globalPosition,
+                      onAskFloor: onAskFloor,
+                      onCopyPlainText: onCopyPlainText,
+                      onCopyPostLink: onCopyPostLink,
+                      onOpenPostInBrowser: onOpenPostInBrowser,
+                    ),
+                  )
                 : null,
             onLongPress: !isDesktop
-                ? () => _showMobileFloorSheet(context)
-                : null,
-            child: Container(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                isOpHero ? 26 : 18,
-                20,
-                isOpHero ? 24 : 20,
-              ),
-              decoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(color: tokens.borderHairline),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  if (isOpHero) ...<Widget>[
-                    // Magazine Editorial Hero Masthead for OP (1#)
-                    Wrap(
-                      spacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
-                        Text(
-                          boardId == '6' ? 'BUY & SELL' : 'DISCOVERY',
-                          style: type.microCaps.copyWith(
-                            color: tokens.accentEditorial,
-                          ),
-                        ),
-                        if (typeLabel != null)
-                          Text('· $typeLabel', style: type.microCaps),
-                        Text(
-                          '· 约 $estMinutes 分钟阅读 · ${replyCount + 1} 楼',
-                          style: type.metaMono,
-                        ),
-                      ],
+                ? () => unawaited(
+                    _showMobileFloorActionSheet(
+                      context,
+                      post: post,
+                      onAskFloor: onAskFloor,
+                      onCopyPlainText: onCopyPlainText,
+                      onCopyPostLink: onCopyPostLink,
+                      onOpenPostInBrowser: onOpenPostInBrowser,
                     ),
-                    const SizedBox(height: 10),
-                    Text(threadTitle, style: type.threadHeroTitle),
-                    const SizedBox(height: 16),
-                  ],
-                  // Floor Author Byline
-                  Row(
-                    children: <Widget>[
-                      MonogramAvatar(
-                        name: post.authorName,
-                        seed: post.authorId,
-                        size: isOpHero ? 38 : 30,
-                        imageProvider: avatarProvider,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Row(
-                              children: <Widget>[
-                                Flexible(
-                                  child: Text(
-                                    post.authorName,
-                                    style: type.uiLabel.copyWith(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: isOpHero ? 14 : 13.5,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
+                  )
+                : null,
+            child: _StickyFloorItem(
+              postIndex: postIndex,
+              masthead: isOpHero
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 26, 20, 4),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          // Magazine Editorial Hero Masthead for OP (1#)
+                          Wrap(
+                            spacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: <Widget>[
+                              Text(
+                                boardId == '6' ? 'BUY & SELL' : 'DISCOVERY',
+                                style: type.microCaps.copyWith(
+                                  color: tokens.accentEditorial,
                                 ),
-                                if (isOpAuthor) ...<Widget>[
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 5,
-                                      vertical: 1,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: tokens.accentEditorialSoft,
-                                      borderRadius: BorderRadius.circular(
-                                        DejavuThemeTokens.rXs,
-                                      ),
-                                    ),
-                                    child: Text(
-                                      '楼主',
-                                      style: type.metaMono.copyWith(
-                                        fontSize: 10,
-                                        color: tokens.accentEditorial,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                            const SizedBox(height: 2),
-                            Tooltip(
-                              message: _formatFullTimestamp(post.postedAt),
-                              child: Text(
-                                <String>[
-                                  _formatRelativeTimestamp(post.postedAt),
-                                  if (post.clientTag != null &&
-                                      post.clientTag!.isNotEmpty)
-                                    post.clientTag!,
-                                  if (post.editNote != null ||
-                                      post.editedAt != null)
-                                    '已编辑',
-                                ].join(' · '),
-                                style: type.metaMono.copyWith(fontSize: 11),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        post.floor != null ? '#${post.floor}' : '#?',
-                        style: type.metaMono.copyWith(
-                          color: tokens.inkTertiary,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                  SizedBox(height: isOpHero ? 18 : 12),
-                  // Floor Content or Deleted Archival Stamp
-                  if (post.isDeleted)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.bgSubtle,
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rSm,
-                        ),
-                        border: Border.all(color: tokens.borderHairline),
-                      ),
-                      child: Text(
-                        '该楼层已由作者删除或被版主隐藏。',
-                        style: type.quoteBody.copyWith(
-                          color: tokens.inkTertiary,
-                          fontStyle: FontStyle.italic,
-                        ),
+                              if (typeLabel != null)
+                                Text('· $typeLabel', style: type.microCaps),
+                              Text(
+                                '· 约 $estMinutes 分钟阅读 · ${replyCount + 1} 楼',
+                                style: type.metaMono,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Text(threadTitle, style: type.threadHeroTitle),
+                        ],
                       ),
                     )
-                  else ...<Widget>[
-                    PostContentView(
-                      content: post.content,
-                      postId: post.id,
-                      onLocatePost: onLocatePost,
-                      onOpenImage: onOpenImage,
-                      onOpenPostInBrowser: onOpenPostInBrowser,
-                      imageWidgetBuilder: imageWidgetBuilder,
+                  : null,
+              header: _FloorBylineHeader(
+                key: ValueKey<String>('floor_header_${post.id}'),
+                post: post,
+                isOpHero: isOpHero,
+                isOpAuthor: isOpAuthor,
+                backgroundColor: headerBg,
+                avatarProvider: avatarProvider,
+              ),
+              body: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(color: tokens.borderHairline),
+                      ),
                     ),
-                    if (post.editNote != null &&
-                        post.editNote!.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 10),
-                      Text(
-                        post.editNote!,
-                        style: type.metaMono.copyWith(
-                          fontSize: 10.5,
-                          color: tokens.inkTertiary,
-                          fontStyle: FontStyle.italic,
-                        ),
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        20,
+                        isOpHero ? 8 : 4,
+                        20,
+                        24,
                       ),
-                    ],
-                    if (post.content.hasFallback) ...<Widget>[
-                      const SizedBox(height: 10),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: InkWell(
-                          onTap: onOpenPostInBrowser,
-                          child: Text(
-                            '部分排版已简化 · 在浏览器中打开原楼 ↗',
-                            style: type.metaMono.copyWith(
-                              fontSize: 11,
-                              color: tokens.accentEditorial,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          // Floor Content or Deleted Archival Stamp
+                          if (post.isDeleted)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.bgSubtle,
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rSm,
+                                ),
+                                border: Border.all(
+                                  color: tokens.borderHairline,
+                                ),
+                              ),
+                              child: Text(
+                                '该楼层已由作者删除或被版主隐藏。',
+                                style: type.quoteBody.copyWith(
+                                  color: tokens.inkTertiary,
+                                  fontStyle: FontStyle.italic,
+                                ),
+                              ),
+                            )
+                          else ...<Widget>[
+                            PostContentView(
+                              content: post.content,
+                              postId: post.id,
+                              onLocatePost: onLocatePost,
+                              onOpenImage: onOpenImage,
+                              onOpenPostInBrowser: onOpenPostInBrowser,
+                              imageWidgetBuilder: imageWidgetBuilder,
                             ),
-                          ),
-                        ),
+                            if (post.editNote != null &&
+                                post.editNote!.isNotEmpty) ...<Widget>[
+                              const SizedBox(height: 10),
+                              Text(
+                                post.editNote!,
+                                style: type.metaMono.copyWith(
+                                  fontSize: 10.5,
+                                  color: tokens.inkTertiary,
+                                  fontStyle: FontStyle.italic,
+                                ),
+                              ),
+                            ],
+                            if (post.content.hasFallback) ...<Widget>[
+                              const SizedBox(height: 10),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: InkWell(
+                                  onTap: onOpenPostInBrowser,
+                                  child: Text(
+                                    '部分排版已简化 · 在浏览器中打开原楼 ↗',
+                                    style: type.metaMono.copyWith(
+                                      fontSize: 11,
+                                      color: tokens.accentEditorial,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ],
                       ),
-                    ],
-                  ],
+                    ),
+                  ),
+                  if (trailing != null)
+                    ColoredBox(color: tokens.bgCanvas, child: trailing),
                 ],
               ),
             ),
@@ -2008,111 +2346,537 @@ class _FloorCard extends StatelessWidget {
       ),
     );
   }
+}
 
-  Future<void> _showFloorMenu(BuildContext context, Offset globalPos) async {
-    final overlay =
-        Overlay.of(context).context.findRenderObject() as RenderBox?;
-    if (overlay == null) return;
-    final choice = await showMenu<String>(
-      context: context,
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      position: RelativeRect.fromRect(
-        Rect.fromLTWH(globalPos.dx, globalPos.dy, 1, 1),
-        Offset.zero & overlay.size,
-      ),
-      items: <PopupMenuEntry<String>>[
-        if (onAskFloor != null)
-          const PopupMenuItem<String>(
-            value: 'ask_ai',
-            child: Text('✦ 问 AI 解读本楼'),
-          ),
-        const PopupMenuItem<String>(value: 'copy_text', child: Text('复制本楼纯文本')),
-        const PopupMenuItem<String>(value: 'copy_link', child: Text('复制原楼链接')),
-        const PopupMenuItem<String>(value: 'browser', child: Text('在浏览器中打开本楼')),
-      ],
-    );
-    switch (choice) {
-      case 'ask_ai':
-        onAskFloor?.call();
-      case 'copy_text':
-        onCopyPlainText();
-      case 'copy_link':
-        onCopyPostLink();
-      case 'browser':
-        onOpenPostInBrowser();
+enum _FloorItemSlot { masthead, header, body }
+
+/// Vertically stacks a floor's optional masthead, inline header, and body while
+/// exposing exact post-layout header metrics to [_SliverStickyFloorOverlay].
+class _StickyFloorItem
+    extends SlottedMultiChildRenderObjectWidget<_FloorItemSlot, RenderBox> {
+  const _StickyFloorItem({
+    required this.postIndex,
+    this.masthead,
+    required this.header,
+    required this.body,
+  });
+
+  final int postIndex;
+  final Widget? masthead;
+  final Widget header;
+  final Widget body;
+
+  @override
+  Iterable<_FloorItemSlot> get slots => _FloorItemSlot.values;
+
+  @override
+  Widget? childForSlot(_FloorItemSlot slot) => switch (slot) {
+    _FloorItemSlot.masthead => masthead,
+    _FloorItemSlot.header => header,
+    _FloorItemSlot.body => body,
+  };
+
+  @override
+  _RenderStickyFloorItem createRenderObject(BuildContext context) =>
+      _RenderStickyFloorItem(postIndex: postIndex);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderStickyFloorItem renderObject,
+  ) {
+    renderObject.postIndex = postIndex;
+  }
+}
+
+class _RenderStickyFloorItem extends RenderBox
+    with SlottedContainerRenderObjectMixin<_FloorItemSlot, RenderBox> {
+  _RenderStickyFloorItem({required this.postIndex});
+
+  int postIndex;
+  double _headerTopOffset = 0.0;
+  double _totalHeight = 0.0;
+
+  RenderBox? get _masthead => childForSlot(_FloorItemSlot.masthead);
+  RenderBox? get _header => childForSlot(_FloorItemSlot.header);
+  RenderBox? get _body => childForSlot(_FloorItemSlot.body);
+
+  double get headerTopOffset => _headerTopOffset;
+  double get totalHeight => _totalHeight;
+
+  BoxConstraints _childConstraints(BoxConstraints constraints) {
+    return constraints.hasBoundedWidth
+        ? BoxConstraints(
+            minWidth: constraints.maxWidth,
+            maxWidth: constraints.maxWidth,
+          )
+        : constraints.loosen();
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) {
+    var w = 0.0;
+    for (final child in children) {
+      w = math.max(w, child.getMinIntrinsicWidth(double.infinity));
+    }
+    return w;
+  }
+
+  @override
+  double computeMaxIntrinsicWidth(double height) {
+    var w = 0.0;
+    for (final child in children) {
+      w = math.max(w, child.getMaxIntrinsicWidth(double.infinity));
+    }
+    return w;
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) {
+    var h = 0.0;
+    for (final child in children) {
+      h += child.getMinIntrinsicHeight(width);
+    }
+    return h;
+  }
+
+  @override
+  double computeMaxIntrinsicHeight(double width) {
+    var h = 0.0;
+    for (final child in children) {
+      h += child.getMaxIntrinsicHeight(width);
+    }
+    return h;
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final inner = _childConstraints(constraints);
+    var width = 0.0;
+    var height = 0.0;
+    for (final child in children) {
+      final childSize = child.getDryLayout(inner);
+      width = math.max(width, childSize.width);
+      height += childSize.height;
+    }
+    return constraints.constrain(Size(width, height));
+  }
+
+  @override
+  void performLayout() {
+    final inner = _childConstraints(constraints);
+    var width = 0.0;
+    var y = 0.0;
+    final masthead = _masthead;
+    if (masthead != null) {
+      masthead.layout(inner, parentUsesSize: true);
+      (masthead.parentData! as BoxParentData).offset = Offset.zero;
+      width = math.max(width, masthead.size.width);
+      y += masthead.size.height;
+    }
+    _headerTopOffset = y;
+    for (final child in <RenderBox?>[_header, _body]) {
+      if (child == null) continue;
+      child.layout(inner, parentUsesSize: true);
+      (child.parentData! as BoxParentData).offset = Offset(0, y);
+      width = math.max(width, child.size.width);
+      y += child.size.height;
+    }
+    _totalHeight = y;
+    size = constraints.constrain(Size(width, y));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    for (final child in <RenderBox?>[_masthead, _header, _body]) {
+      if (child == null) continue;
+      final childParentData = child.parentData! as BoxParentData;
+      context.paintChild(child, offset + childParentData.offset);
     }
   }
 
-  Future<void> _showMobileFloorSheet(BuildContext context) async {
-    final floorLabel = post.floor != null ? '#${post.floor} 楼' : '该楼层';
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => EditorialSheetContainer(
-        title: '$floorLabel · ${post.authorName}',
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (onAskFloor != null)
-              ListTile(
-                leading: Icon(
-                  FLucideIcons.sparkles,
-                  size: 18,
-                  color: DejavuThemeTokens.of(context).accentAi,
-                ),
-                title: const Text('问 AI 解读本楼'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  onAskFloor?.call();
-                },
-              ),
-            ListTile(
-              leading: const Icon(FLucideIcons.copy, size: 18),
-              title: const Text('复制本楼纯文本'),
-              onTap: () {
-                Navigator.pop(ctx);
-                onCopyPlainText();
-              },
-            ),
-            ListTile(
-              leading: const Icon(FLucideIcons.link, size: 18),
-              title: const Text('复制原楼链接'),
-              onTap: () {
-                Navigator.pop(ctx);
-                onCopyPostLink();
-              },
-            ),
-            ListTile(
-              leading: const Icon(FLucideIcons.externalLink, size: 18),
-              title: const Text('在浏览器中打开本楼'),
-              onTap: () {
-                Navigator.pop(ctx);
-                onOpenPostInBrowser();
-              },
-            ),
-          ],
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    final childParentData = child.parentData! as BoxParentData;
+    final offset = childParentData.offset;
+    if (offset != Offset.zero) {
+      transform.translateByDouble(offset.dx, offset.dy, 0.0, 1.0);
+    }
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    for (final child in <RenderBox?>[_body, _header, _masthead]) {
+      if (child == null) continue;
+      final childParentData = child.parentData! as BoxParentData;
+      final hit = result.addWithPaintOffset(
+        offset: childParentData.offset,
+        position: position,
+        hitTest: (BoxHitTestResult result, Offset transformed) =>
+            child.hitTest(result, position: transformed),
+      );
+      if (hit) return true;
+    }
+    return false;
+  }
+}
+
+class _StickyHeaderConstraints extends BoxConstraints {
+  const _StickyHeaderConstraints({
+    required this.activePostIndex,
+    required super.minWidth,
+    required super.maxWidth,
+  });
+
+  final int? activePostIndex;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is _StickyHeaderConstraints &&
+        other.activePostIndex == activePostIndex &&
+        super == other;
+  }
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, activePostIndex);
+}
+
+class _PinnedFloorHeaderHost extends AbstractLayoutBuilder<int?> {
+  const _PinnedFloorHeaderHost({required this.builder, required this.version});
+
+  @override
+  final Widget Function(BuildContext context, int? postIndex) builder;
+
+  final Object version;
+
+  @override
+  bool updateShouldRebuild(covariant _PinnedFloorHeaderHost oldWidget) =>
+      oldWidget.version != version;
+
+  @override
+  _RenderPinnedFloorHeaderHost createRenderObject(BuildContext context) =>
+      _RenderPinnedFloorHeaderHost();
+}
+
+class _RenderPinnedFloorHeaderHost extends RenderBox
+    with
+        RenderObjectWithChildMixin<RenderBox>,
+        RenderObjectWithLayoutCallbackMixin,
+        RenderAbstractLayoutBuilderMixin<int?, RenderBox> {
+  @override
+  int? get layoutInfo =>
+      (constraints as _StickyHeaderConstraints).activePostIndex;
+
+  @override
+  void performLayout() {
+    runLayoutCallback();
+    final child = this.child;
+    if (child != null) {
+      child.layout(
+        BoxConstraints(
+          minWidth: constraints.minWidth,
+          maxWidth: constraints.maxWidth,
         ),
-      ),
-    );
-  }
-
-  String _formatFullTimestamp(DateTime utc) {
-    final l = utc.toLocal();
-    String p2(int n) => n.toString().padLeft(2, '0');
-    return '${l.year}-${p2(l.month)}-${p2(l.day)} ${p2(l.hour)}:${p2(l.minute)}';
-  }
-
-  String _formatRelativeTimestamp(DateTime utc) {
-    final now = DateTime.now();
-    final l = utc.toLocal();
-    final diff = now.difference(l);
-    if (diff.inMinutes < 1 && !diff.isNegative) return '刚刚';
-    if (diff.inMinutes < 60 && !diff.isNegative) return '${diff.inMinutes} 分钟前';
-    if (diff.inHours < 24 && l.day == now.day) {
-      return '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
+        parentUsesSize: true,
+      );
+      size = constraints.constrain(child.size);
+    } else {
+      size = constraints.smallest;
     }
-    return _formatFullTimestamp(utc);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final child = this.child;
+    if (child != null) {
+      context.paintChild(child, offset);
+    }
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    return child?.hitTest(result, position: position) ?? false;
+  }
+}
+
+enum _StickyOverlaySlot { sliver, header }
+
+/// Sliver-native sticky floor header overlay wrapping [SuperSliverList].
+///
+/// Computes the active pinned floor and exact push-out offset synchronously
+/// inside [RenderViewport.performLayout] (including across
+/// `scrollOffsetCorrection` / `correctBy` passes) and paints the pinned header
+/// directly in viewport coordinates at `y = 0.0` with zero item repaints,
+/// zero dual-layer offset cancellation, and zero 1-frame lag.
+class _SliverStickyFloorOverlay
+    extends
+        SlottedMultiChildRenderObjectWidget<_StickyOverlaySlot, RenderObject> {
+  const _SliverStickyFloorOverlay({
+    required this.sliver,
+    required this.header,
+    required this.pinnedDividerColor,
+  });
+
+  final Widget sliver;
+  final Widget header;
+  final Color pinnedDividerColor;
+
+  @override
+  Iterable<_StickyOverlaySlot> get slots => _StickyOverlaySlot.values;
+
+  @override
+  Widget? childForSlot(_StickyOverlaySlot slot) => switch (slot) {
+    _StickyOverlaySlot.sliver => sliver,
+    _StickyOverlaySlot.header => header,
+  };
+
+  @override
+  _RenderSliverStickyFloorOverlay createRenderObject(BuildContext context) =>
+      _RenderSliverStickyFloorOverlay(pinnedDividerColor: pinnedDividerColor);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderSliverStickyFloorOverlay renderObject,
+  ) {
+    renderObject.pinnedDividerColor = pinnedDividerColor;
+  }
+}
+
+class _RenderSliverStickyFloorOverlay extends RenderSliver
+    with
+        SlottedContainerRenderObjectMixin<_StickyOverlaySlot, RenderObject>,
+        RenderSliverHelpers {
+  _RenderSliverStickyFloorOverlay({required Color pinnedDividerColor})
+    : _pinnedDividerColor = pinnedDividerColor;
+
+  Color _pinnedDividerColor;
+  set pinnedDividerColor(Color value) {
+    if (_pinnedDividerColor == value) return;
+    _pinnedDividerColor = value;
+    markNeedsPaint();
+  }
+
+  int? _activePostIndex;
+  double _pinnedY = 0;
+  double _pinnedDividerAlpha = 0;
+
+  RenderSliver? get _sliver =>
+      childForSlot(_StickyOverlaySlot.sliver) as RenderSliver?;
+  RenderBox? get _header =>
+      childForSlot(_StickyOverlaySlot.header) as RenderBox?;
+
+  RenderSliverMultiBoxAdaptor? _findSliverAdaptor(RenderSliver? sliver) {
+    RenderObject? node = sliver;
+    while (node != null) {
+      if (node is RenderSliverMultiBoxAdaptor) return node;
+      if (node is RenderObjectWithChildMixin<RenderSliver>) {
+        node = node.child;
+      } else {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  ({double extraTopOffset, _RenderStickyFloorItem item})? _findFloorItem(
+    RenderBox sliverChild,
+  ) {
+    RenderObject? node = sliverChild;
+    var extraTop = 0.0;
+    while (node != null) {
+      if (node is _RenderStickyFloorItem) {
+        return (extraTopOffset: extraTop, item: node);
+      }
+      if (node is RenderObjectWithChildMixin<RenderBox>) {
+        node = node.child;
+      } else if (node is RenderFlex) {
+        final last = node.lastChild;
+        if (last == null) return null;
+        extraTop += (last.parentData! as BoxParentData).offset.dy;
+        node = last;
+      } else {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  @override
+  double? childScrollOffset(RenderObject child) => 0.0;
+
+  @override
+  double childMainAxisPosition(RenderObject child) {
+    if (child == _header) return _pinnedY;
+    return 0.0;
+  }
+
+  @override
+  void performLayout() {
+    final sliver = _sliver;
+    if (sliver == null) {
+      geometry = SliverGeometry.zero;
+      return;
+    }
+
+    sliver.layout(constraints, parentUsesSize: true);
+    final sliverGeometry = sliver.geometry!;
+    if (sliverGeometry.scrollOffsetCorrection != null) {
+      geometry = sliverGeometry;
+      return;
+    }
+
+    int? activeIndex;
+    var activeBottom = 0.0;
+    var activeHeaderTop = 0.0;
+
+    final adaptor = _findSliverAdaptor(sliver);
+    if (adaptor != null && constraints.scrollOffset > 0) {
+      var item = adaptor.firstChild;
+      while (item != null) {
+        final itemTop = adaptor.childMainAxisPosition(item);
+        if (itemTop > 0) break;
+        final floorInfo = _findFloorItem(item);
+        if (floorInfo != null) {
+          final itemBottom =
+              itemTop + floorInfo.extraTopOffset + floorInfo.item.totalHeight;
+          if (itemBottom > 0) {
+            final headerTop =
+                itemTop +
+                floorInfo.extraTopOffset +
+                floorInfo.item.headerTopOffset;
+            if (headerTop <= 0) {
+              activeIndex = floorInfo.item.postIndex;
+              activeBottom = itemBottom;
+              activeHeaderTop = headerTop;
+              break;
+            }
+          }
+        }
+        item = adaptor.childAfter(item);
+      }
+    }
+
+    final header = _header;
+    if (header != null) {
+      header.layout(
+        _StickyHeaderConstraints(
+          activePostIndex: activeIndex,
+          minWidth: constraints.crossAxisExtent,
+          maxWidth: constraints.crossAxisExtent,
+        ),
+        parentUsesSize: true,
+      );
+    }
+
+    _activePostIndex = activeIndex;
+    if (activeIndex != null && header != null && header.size.height > 0) {
+      _pinnedY = math.min(0.0, activeBottom - header.size.height);
+      _pinnedDividerAlpha = ((-activeHeaderTop) / 8.0).clamp(0.0, 1.0);
+    } else {
+      _pinnedY = 0.0;
+      _pinnedDividerAlpha = 0.0;
+    }
+
+    geometry = _pinnedY < 0 && !sliverGeometry.hasVisualOverflow
+        ? SliverGeometry(
+            scrollExtent: sliverGeometry.scrollExtent,
+            paintExtent: sliverGeometry.paintExtent,
+            paintOrigin: sliverGeometry.paintOrigin,
+            layoutExtent: sliverGeometry.layoutExtent,
+            maxPaintExtent: sliverGeometry.maxPaintExtent,
+            maxScrollObstructionExtent:
+                sliverGeometry.maxScrollObstructionExtent,
+            hitTestExtent: sliverGeometry.hitTestExtent,
+            visible: sliverGeometry.visible,
+            hasVisualOverflow: true,
+            cacheExtent: sliverGeometry.cacheExtent,
+          )
+        : sliverGeometry;
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final sliver = _sliver;
+    if (sliver != null && sliver.geometry!.visible) {
+      context.paintChild(sliver, offset);
+    }
+
+    final header = _header;
+    if (_activePostIndex != null && header != null && header.size.height > 0) {
+      final headerOffset = offset + Offset(0, _pinnedY);
+      context.paintChild(header, headerOffset);
+
+      if (_pinnedDividerAlpha > 0.01) {
+        final readingWidth = math.min(
+          constraints.crossAxisExtent,
+          DejavuThemeTokens.maxReadingWidth,
+        );
+        final left =
+            offset.dx + (constraints.crossAxisExtent - readingWidth) / 2;
+        final y = headerOffset.dy + header.size.height - 0.5;
+        final paint = Paint()
+          ..color = _pinnedDividerColor.withValues(
+            alpha: _pinnedDividerColor.a * _pinnedDividerAlpha,
+          )
+          ..strokeWidth = 1.0;
+        context.canvas.drawLine(
+          Offset(left, y),
+          Offset(left + readingWidth, y),
+          paint,
+        );
+      }
+    }
+  }
+
+  @override
+  void applyPaintTransform(RenderObject child, Matrix4 transform) {
+    if (child == _header && _pinnedY != 0) {
+      transform.translateByDouble(0.0, _pinnedY, 0.0, 1.0);
+    }
+  }
+
+  @override
+  bool hitTestChildren(
+    SliverHitTestResult result, {
+    required double mainAxisPosition,
+    required double crossAxisPosition,
+  }) {
+    final header = _header;
+    if (_activePostIndex != null && header != null && header.size.height > 0) {
+      final hitHeader = hitTestBoxChild(
+        BoxHitTestResult.wrap(result),
+        header,
+        mainAxisPosition: mainAxisPosition,
+        crossAxisPosition: crossAxisPosition,
+      );
+      if (hitHeader) return true;
+    }
+    final sliver = _sliver;
+    if (sliver != null && sliver.geometry!.hitTestExtent > 0) {
+      return sliver.hitTest(
+        result,
+        mainAxisPosition: mainAxisPosition,
+        crossAxisPosition: crossAxisPosition,
+      );
+    }
+    return false;
+  }
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    final header = _header;
+    if (_activePostIndex != null && header != null && header.size.height > 0) {
+      visitor(header);
+    }
+    final sliver = _sliver;
+    if (sliver != null &&
+        (sliver.geometry!.visible ||
+            sliver.geometry!.cacheExtent > 0 ||
+            sliver.ensureSemantics)) {
+      visitor(sliver);
+    }
   }
 }
 

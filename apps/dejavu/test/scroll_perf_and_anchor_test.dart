@@ -1,9 +1,11 @@
 import 'dart:io';
 
+import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/features/gallery/image_gallery_page.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
@@ -310,6 +312,303 @@ void main() {
       }
       await tester.pump(const Duration(milliseconds: 100));
       expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() => db.close());
+      await tester.binding.setSurfaceSize(null);
+    },
+  );
+
+  testWidgets(
+    'Floor metadata header sticks to reading viewport top while scrolling within its floor, blocks hit-through, and scrolls out with the floor',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_sticky_test_');
+      final now = DateTime.utc(2026, 11, 27, 8, 0);
+
+      List<Block> longBody(
+        String label, {
+        bool withTopImage = false,
+      }) => <Block>[
+        if (withTopImage)
+          const ImageBlock(
+            url: 'https://example.com/sticky-probe.jpg',
+            width: 800,
+            height: 360,
+          ),
+        for (var i = 0; i < 18; i++)
+          TextBlock(<Inline>[
+            TextRun(
+              '$label 第 ${i + 1} 段长文内容：用于验证阅读滚动过程中作者、发帖时间与楼层号信息紧贴顶部固定，并在滚出该楼层时随底边平滑顶出。',
+            ),
+          ]),
+      ];
+
+      final page = ThreadPage(
+        threadId: 'sticky_thread',
+        boardId: '2',
+        title: '长楼层吸顶元信息行为验证帖',
+        page: 1,
+        totalPages: 1,
+        posts: <Post>[
+          Post(
+            id: 'sp1',
+            sortKey: 1,
+            floor: 1,
+            authorName: 'alice_op',
+            authorId: '1',
+            postedAt: now,
+            rawHtml: '<p>op</p>',
+            contentHash: 'sh1',
+            content: Content(longBody('首楼', withTopImage: true)),
+          ),
+          Post(
+            id: 'sp2',
+            sortKey: 2,
+            floor: 2,
+            authorName: 'bob_reply',
+            authorId: '2',
+            postedAt: now.add(const Duration(minutes: 5)),
+            rawHtml: '<p>reply2</p>',
+            contentHash: 'sh2',
+            content: Content(longBody('二楼')),
+          ),
+          Post(
+            id: 'sp3',
+            sortKey: 3,
+            floor: 3,
+            authorName: 'carol_reply',
+            authorId: '3',
+            postedAt: now.add(const Duration(minutes: 10)),
+            rawHtml: '<p>reply3</p>',
+            contentHash: 'sh3',
+            content: Content(longBody('三楼')),
+          ),
+        ],
+      );
+
+      final adapter = _MultiPageAdapter(<int, ThreadPage>{1: page});
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      addTearDown(() {
+        scheduler.close();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      // Seed a cached AI summary so `_InlineAiBriefCard` sits between #1 and #2.
+      await deps.summaryStore.save(
+        StoredSummary(
+          siteId: '4d4y',
+          threadId: 'sticky_thread',
+          coveredUntilSortKey: 3,
+          coveredPostCount: 3,
+          summaryMd: '## 脉络速览\n首楼与二楼围绕吸顶无缝衔接展开详细评测。',
+          postIdsBySequence: const <int, String>{1: 'sp1', 2: 'sp2', 3: 'sp3'},
+          mode: SummaryMode.standard,
+          model: 'test-model',
+          promptVersion: 2,
+          createdAt: now,
+        ),
+      );
+
+      await tester.binding.setSurfaceSize(const Size(960, 720));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: deps.secretStore,
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: Scaffold(
+              body: LayoutBuilder(
+                builder: (context, constraints) => ThreadReaderPane(
+                  selection: const ThreadSelection(
+                    threadId: 'sticky_thread',
+                    locator: PageNumber(1),
+                    initialTitle: '长楼层吸顶元信息行为验证帖',
+                    boardId: '2',
+                    replyCount: 20,
+                  ),
+                  isWide: constraints.maxWidth >= 760,
+                  onOpenAiSummary: () {},
+                  imageWidgetBuilder: (ctx, block, w, h) => ColoredBox(
+                    key: const Key('sticky_probe_image'),
+                    color: const Color(0xFF445566),
+                    child: SizedBox(width: w, height: h),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+      }
+      await tester.pump();
+
+      final canvasFinder = find.byType(CustomScrollView);
+      final controller = tester
+          .widget<CustomScrollView>(canvasFinder)
+          .controller!;
+      final originalCanvas = tester.widget<CustomScrollView>(canvasFinder);
+      final viewportTop = tester.getTopLeft(canvasFinder).dy;
+
+      final header1 = find.byKey(const ValueKey<String>('floor_header_sp1'));
+      final header2 = find.byKey(const ValueKey<String>('floor_header_sp2'));
+      final header3 = find.byKey(const ValueKey<String>('floor_header_sp3'));
+      final pinned1 = find.byKey(
+        const ValueKey<String>('pinned_floor_header_sp1'),
+      );
+      final pinned2 = find.byKey(
+        const ValueKey<String>('pinned_floor_header_sp2'),
+      );
+      expect(header1, findsOneWidget);
+      expect(pinned1, findsNothing);
+
+      final initialHeader1Top = tester.getTopLeft(header1).dy;
+      final header1Height = tester.getSize(header1).height;
+      // Before scrolling, OP header rests below the hero masthead/title.
+      expect(initialHeader1Top, greaterThan(viewportTop + 40));
+
+      // Scroll past the OP masthead so the inline image slides under the pinned OP header.
+      final pinScrollOffset = initialHeader1Top - viewportTop + 80;
+      controller.jumpTo(pinScrollOffset);
+      await tester.pump();
+      expect(pinned1, findsOneWidget);
+      expect(tester.getTopLeft(pinned1).dy, closeTo(viewportTop, 0.01));
+      expect(
+        tester.widget<CustomScrollView>(canvasFinder),
+        same(originalCanvas),
+      );
+      final pinned1Widget = tester.widget(pinned1);
+
+      // Tapping the pinned header must NOT pass through to the inline image underneath.
+      await tester.tapAt(tester.getCenter(pinned1));
+      await tester.pump();
+      expect(find.byType(ImageGalleryPage), findsNothing);
+
+      // Scrolling further within floor #1 keeps #1 pinned at exact y=0 with zero rebuilds.
+      controller.jumpTo(pinScrollOffset + 180);
+      await tester.pump();
+      expect(tester.getTopLeft(pinned1).dy, closeTo(viewportTop, 0.01));
+      expect(tester.widget(pinned1), same(pinned1Widget));
+      expect(
+        tester.widget<CustomScrollView>(canvasFinder),
+        same(originalCanvas),
+      );
+
+      // Scroll down through floor #1 + inline AI brief card until floor #2 enters; #1 stays pinned.
+      while (header2.evaluate().isEmpty) {
+        controller.jumpTo(controller.offset + 240);
+        await tester.pump();
+        if (header2.evaluate().isEmpty ||
+            tester.getTopLeft(header2).dy > viewportTop + header1Height + 4) {
+          expect(tester.getTopLeft(pinned1).dy, closeTo(viewportTop, 0.01));
+        }
+      }
+      expect(find.byKey(const Key('reader_inline_ai_brief')), findsOneWidget);
+
+      // Right before #2 touches #1's bottom edge, #1 must STILL be pinned at viewportTop.
+      final justBeforeTouch =
+          controller.offset +
+          (tester.getTopLeft(header2).dy - viewportTop) -
+          header1Height -
+          4;
+      controller.jumpTo(justBeforeTouch);
+      await tester.pump();
+      expect(tester.getTopLeft(pinned1).dy, closeTo(viewportTop, 0.01));
+
+      // Mid push-out: #2 pushes #1 upward edge-to-edge with zero gap.
+      final pushOutScroll = justBeforeTouch + 4 + header1Height / 2;
+      controller.jumpTo(pushOutScroll);
+      await tester.pump();
+      expect(tester.getTopLeft(pinned1).dy, lessThan(viewportTop - 4));
+      expect(
+        tester.getBottomLeft(pinned1).dy,
+        closeTo(tester.getTopLeft(header2).dy, 0.5),
+      );
+
+      // The exact moment #1 finishes exiting, #2 is already locked at viewportTop synchronously.
+      final handoffScroll = pushOutScroll + header1Height / 2;
+      controller.jumpTo(handoffScroll);
+      await tester.pump();
+      expect(pinned1, findsNothing);
+      expect(pinned2, findsOneWidget);
+      expect(tester.getTopLeft(pinned2).dy, closeTo(viewportTop, 0.01));
+
+      // Scroll through floor #2 until floor #3 enters and verify zero-gap push-out for normal floors too.
+      final header2Height = tester.getSize(pinned2).height;
+      while (header3.evaluate().isEmpty) {
+        controller.jumpTo(controller.offset + 240);
+        await tester.pump();
+        if (header3.evaluate().isEmpty ||
+            tester.getTopLeft(header3).dy > viewportTop + header2Height + 4) {
+          expect(tester.getTopLeft(pinned2).dy, closeTo(viewportTop, 0.01));
+        }
+      }
+      final midPush2To3 =
+          controller.offset +
+          (tester.getTopLeft(header3).dy - viewportTop) -
+          header2Height / 2;
+      controller.jumpTo(midPush2To3);
+      await tester.pump();
+      expect(
+        tester.getBottomLeft(pinned2).dy,
+        closeTo(tester.getTopLeft(header3).dy, 0.5),
+      );
+
+      // Scroll back into floor #2 and verify mobile chrome hide keeps #2 pinned flush to top.
+      controller.jumpTo(handoffScroll + 160);
+      await tester.pump();
+      expect(tester.getTopLeft(pinned2).dy, closeTo(viewportTop, 0.01));
+
+      // On compact mobile, hiding the top bar via manual scroll keeps the active
+      // floor header pinned flush to the top of the reading canvas.
+      await tester.binding.setSurfaceSize(const Size(412, 840));
+      await tester.pumpAndSettle();
+      await tester.drag(canvasFinder, const Offset(0, -240));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('reader_typography_button')), findsNothing);
+      final mobileViewportTop = tester.getTopLeft(canvasFinder).dy;
+      expect(tester.getTopLeft(pinned2).dy, closeTo(mobileViewportTop, 0.01));
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
