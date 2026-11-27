@@ -12,6 +12,7 @@ void main() {
     'assets/fonts/LiberationSerif-Regular.ttf',
     'assets/fonts/LiberationSerif-Italic.ttf',
     'assets/fonts/LiberationSerif-Bold.ttf',
+    'assets/fonts/NotoSerifSC-SemiBold.otf',
     'assets/fonts/JetBrainsMono-Regular.ttf',
     'assets/fonts/JetBrainsMono-Medium.ttf',
     'assets/fonts/JetBrainsMono-SemiBold.ttf',

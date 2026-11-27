@@ -341,6 +341,8 @@ class _TypeSpecimenCard extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: type.uiLabel.copyWith(
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: fontFallback,
                     fontSize: 12.5,
                     fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                     color: selected

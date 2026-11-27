@@ -290,4 +290,110 @@ void main() {
       await tester.binding.setSurfaceSize(null);
     },
   );
+
+  testWidgets(
+    'toggling serif headings updates SettingsPage masthead and live specimen title with bundled CJK serif fallback',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_serif_test_');
+      final adapter = _SettingsStubAdapter();
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+        supportDirPath: tmp.path,
+      );
+      addTearDown(() {
+        scheduler.close();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+              supportDirPath: tmp.path,
+            ),
+          ),
+        ],
+      );
+
+      await tester.binding.setSurfaceSize(const Size(900, 1200));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: Consumer(
+            builder: (context, ref, _) {
+              final s = ref.watch(appSettingsProvider);
+              return MaterialApp(
+                theme: DejavuThemeFactory.materialTheme(
+                  DejavuThemeTokens.paper,
+                  bodyFontSize: s.bodyFontSize,
+                  useSerifHeadings: s.useSerifHeadings,
+                ),
+                home: Scaffold(
+                  body: SettingsPage(
+                    onLoggedOut: () {},
+                    providerBuilder: (_) => _SettingsStubLlm(),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      const previewTitle = '克制的字距与留白，让长帖拥有精装书的呼吸感';
+      var specimen = tester.widget<Text>(find.text(previewTitle));
+      var masthead = tester.widget<Text>(find.text('偏好设置与账本'));
+      expect(specimen.style?.fontFamily, DejavuFonts.serif);
+      expect(specimen.style?.fontFamilyFallback, contains(DejavuFonts.serifCjk));
+      expect(masthead.style?.fontFamily, DejavuFonts.serif);
+      expect(masthead.style?.fontFamilyFallback, contains(DejavuFonts.serifCjk));
+
+      // Toggle off serif headings via the EditorialSwitch on the heading row
+      await tester.tap(find.byType(EditorialSwitch).first);
+      await tester.pumpAndSettle();
+
+      expect(container.read(appSettingsProvider).useSerifHeadings, isFalse);
+      specimen = tester.widget<Text>(find.text(previewTitle));
+      masthead = tester.widget<Text>(find.text('偏好设置与账本'));
+      expect(specimen.style?.fontFamily, DejavuFonts.sans);
+      expect(specimen.style?.fontFamilyFallback, DejavuFonts.sansFallback);
+      expect(masthead.style?.fontFamily, DejavuFonts.sans);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() => db.close());
+      container.dispose();
+      await tester.binding.setSurfaceSize(null);
+    },
+  );
 }

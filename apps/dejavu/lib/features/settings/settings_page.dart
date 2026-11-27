@@ -461,7 +461,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             const SizedBox(height: 5),
                             Text(
                               '克制的字距与留白，让长帖拥有精装书的呼吸感',
-                              style: type.sectionHeading.copyWith(fontSize: 16),
+                              style: type.threadHeroTitle.copyWith(
+                                fontSize: 18,
+                              ),
                             ),
                             const SizedBox(height: 6),
                             Text(

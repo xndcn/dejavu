@@ -11,7 +11,7 @@
 | Studio Indigo 出版级 Markdown 渲染器（支持 `[n]` 跳楼芯片 + 悬浮原文摘录预览与 `[T#]` 简报芯片） | [`markdown_editorial_view.dart`](../../apps/dejavu/lib/features/ai_studio/markdown_editorial_view.dart) | `apps/dejavu/test/ai_studio_test.dart` |
 | 单帖 AI 工作室（`脉络总结` 4 视角分析 + `追问本帖` 多轮带 `[n]` 溯源问答 + 语境推荐问题 + 单楼聚焦解读 + 40ms 防抖流式与取消保旧） | [`thread_summary_panel.dart`](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) | `apps/dejavu/test/ai_studio_test.dart` |
 | AI 情报中心（双发丝线报头每日简报 + 去重单一主 CTA + 热帖雷达 Top 01 领衔主卡、版块筛选与两阶段聚类推荐） | [`intelligence_hub_page.dart`](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart) | `apps/dejavu/test/ai_studio_test.dart` |
-| 偏好设置（全定制纸面微缩色卡/刻度滑块/建筑风开关/实时杂志标本预览、BYO LLM、`GET /models`、Linux `libsecret` 降级） | [`settings_page.dart`](../../apps/dejavu/lib/features/settings/settings_page.dart) | `apps/dejavu/test/settings_test.dart` |
+| 偏好设置（全定制纸面微缩色卡/刻度滑块/建筑风开关/联动 `threadHeroTitle` 实时衬线标本预览、BYO LLM、`GET /models`、Linux `libsecret` 降级） | [`settings_page.dart`](../../apps/dejavu/lib/features/settings/settings_page.dart) | `apps/dejavu/test/settings_test.dart` |
 | Token 用量账本（含 `单帖脉络总结`/`追问本帖问答`/`热帖雷达聚类`/`每日社区简报` 分布与 RFC 4180 CSV 导出） | [`usage_ledger_page.dart`](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart) | `apps/dejavu/test/settings_test.dart` |
 
 ## 关键交互契约

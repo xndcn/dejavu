@@ -17,7 +17,7 @@
 | [论坛契约与 Discuz7 适配器](forum.md) | 领域模型、Content IR、4D4Y 协议、视频识别与 Fixtures | `packages/forum_core/`, `packages/discuz7_adapter/` | 生效（M1.1–M1.2） |
 | [本地存储与响应式同步](storage.md) | Drift 9 表、删改校正、预取调度、缓存淘汰与生命周期持久化 | `packages/forum_store/` | 生效（M1.3 & M2.5） |
 | [AI 核心引擎](ai.md) | LLM Provider、4 视角单帖总结、`ThreadQaService` 追问本帖、热帖雷达、每日简报与 Token 账本 | `packages/ai_core/`, `packages/forum_store/` | 生效（v3.0 AI-Native） |
-| [出版级设计系统](design-system.md) | Paper/Obsidian 双主题（含暗色实心按钮 WCAG AA 5.05:1 专属色阶）、字体资产、Forui 桥接与全套定制触感/自适应弹层原语 | `packages/dejavu_ui/`, `apps/dejavu/assets/fonts/` | 生效（v4.0 双端精修） |
+| [出版级设计系统](design-system.md) | Paper/Obsidian 双主题（含暗色实心按钮 WCAG AA 5.05:1 专属色阶）、12 份 OFL 字体资产（含内嵌 `DejavuSerifCJK` 中文衬线体）、双端实时衬线主标题切换、Forui 桥接与全套定制触感/自适应弹层原语 | `packages/dejavu_ui/`, `apps/dejavu/assets/fonts/` | 生效（v4.0 双端精修） |
 | [应用外壳与桌面工作台](app-shell.md) | 三档自适应壳层（含 800px 窄窗防挤压与中屏 AI 遮罩）、窗口几何持久化、桌面无边框登录顶栏、严格分层 `Esc` 快捷键、`Ctrl+K` 与对称 `?` 速查 | `apps/dejavu/lib/core/`, `features/auth/`, `features/command_palette/` | 生效（v4.0 双端精修） |
 | [列表、阅读画布与媒体画廊](feed-reader.md) | 折叠双层报头、顶栏不遮挡内联/悬浮双态 SWR 提示、`j/k` 自动滚入视口、右键 AI 总结、内联 AI 脉络卡、沉浸顶部柔淡幕、桌面自适应弹窗与暗房画廊箭头 | `apps/dejavu/lib/features/feed/`, `features/reader/`, `features/gallery/` | 生效（v4.0 双端精修） |
 | [AI Studio 与设置账本](ai-studio.md) | 4 视角摘要 + 追问本帖问答工作室、对齐 820px 栅格报头、领衔主卡热帖雷达、双发丝线每日简报、全定制设置与 CSV 导出 | `apps/dejavu/lib/features/ai_studio/`, `features/settings/` | 生效（v4.0 双端精修） |

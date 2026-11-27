@@ -69,8 +69,8 @@ class DejavuTypography extends ThemeExtension<DejavuTypography> {
         color: tokens.inkPrimary,
       ),
       sectionHeading: TextStyle(
-        fontFamily: DejavuFonts.sans,
-        fontFamilyFallback: DejavuFonts.sansFallback,
+        fontFamily: headingFamily,
+        fontFamilyFallback: headingFallback,
         fontSize: 16.5,
         fontWeight: FontWeight.w600,
         height: 1.35,

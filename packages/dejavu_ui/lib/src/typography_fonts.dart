@@ -2,6 +2,7 @@
 abstract final class DejavuFonts {
   static const String sans = 'DejavuSans';
   static const String serif = 'DejavuSerif';
+  static const String serifCjk = 'DejavuSerifCJK';
   static const String mono = 'DejavuMono';
 
   static const List<String> sansFallback = <String>[
@@ -13,6 +14,7 @@ abstract final class DejavuFonts {
   ];
 
   static const List<String> serifFallback = <String>[
+    serifCjk,
     'Noto Serif CJK SC',
     'Noto Serif SC',
     'Source Han Serif SC',
