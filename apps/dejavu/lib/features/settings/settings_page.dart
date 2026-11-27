@@ -42,83 +42,87 @@ class SettingsPage extends ConsumerStatefulWidget {
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   UserProfile? _profile;
   bool _loadingProfile = false;
-  StreamSubscription<UserProfile>? _profileSub;
+  String? _profileError;
+  Future<void>? _refresh;
+  Future<void>? _initialLoad;
+  StreamSubscription<void>? _readSub;
+  LocalHistoryEntry? _sectionHistory;
+  bool _splitView = false;
+  int _telemetryGeneration = 0;
 
   ReadingInsightsSnapshot? _insights;
   List<FootprintItem> _recentFootprint = const <FootprintItem>[];
   int? _logicalCacheBytes;
-  bool _resolvingSession = false;
-  bool _handledMobileDeepLink = false;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_bootstrapData(forceProfile: false));
+    _initialLoad = _bootstrapData(forceProfile: false);
+    _readSub = ref.read(profileStatsStoreProvider).readingChanges.listen((_) {
+      if (mounted) unawaited(_loadLocalTelemetry());
+    });
   }
 
   @override
   void dispose() {
-    unawaited(_profileSub?.cancel());
+    unawaited(_readSub?.cancel());
+    _removeSectionHistory();
     super.dispose();
   }
 
-  Future<void> _bootstrapData({required bool forceProfile}) async {
-    unawaited(_loadLocalTelemetry());
-    var session = ref.read(currentSessionProvider);
-    if (session == null && !_resolvingSession) {
-      _resolvingSession = true;
-      try {
-        final restored = await ref.read(forumAdapterProvider).restoreSession();
-        if (restored != null && mounted) {
-          await ref.read(currentSessionProvider.notifier).setSession(restored);
-          session = restored;
-        }
-      } catch (_) {
-      } finally {
-        _resolvingSession = false;
-      }
-    }
-    if (session != null && mounted) {
-      _watchSelfProfile(session.userId, force: forceProfile);
-    }
+  Future<void> _refreshProfile() =>
+      _refresh ??= _refreshAfterInitial().whenComplete(() => _refresh = null);
+
+  Future<void> _refreshAfterInitial() async {
+    await _initialLoad;
+    if (mounted) await _bootstrapData(forceProfile: true);
   }
 
-  void _watchSelfProfile(String userId, {required bool force}) {
-    unawaited(_profileSub?.cancel());
+  Future<void> _bootstrapData({required bool forceProfile}) async {
+    final telemetry = _loadLocalTelemetry();
     final adapter = ref.read(forumAdapterProvider);
-    if (adapter is! UserProfileAdapter) return;
-    if (mounted) setState(() => _loadingProfile = true);
-    final deps = ref.read(appDependenciesProvider);
-    _profileSub = deps.profileStatsStore
-        .watchUserProfile(
-          adapter.siteId,
-          userId,
-          adapter: adapter,
-          scheduler: deps.scheduler,
-          force: force,
-          scope: 'profile:self',
-        )
-        .listen(
-          (fresh) {
-            if (!mounted) return;
-            setState(() {
-              _profile = fresh;
-              _loadingProfile = false;
-            });
-          },
-          onError: (_) {
-            if (mounted) setState(() => _loadingProfile = false);
-          },
-          onDone: () {
-            if (mounted && _loadingProfile) {
-              setState(() => _loadingProfile = false);
-            }
-          },
+    try {
+      var session = ref.read(currentSessionProvider);
+      if (session == null) {
+        session = await adapter.restoreSession();
+        if (session != null && mounted) {
+          await ref.read(currentSessionProvider.notifier).setSession(session);
+        }
+      }
+      if (!mounted || session == null || adapter is! UserProfileAdapter) return;
+      setState(() {
+        _loadingProfile = true;
+        _profileError = null;
+      });
+      final deps = ref.read(appDependenciesProvider);
+      await for (final fresh in deps.profileStatsStore.watchUserProfile(
+        adapter.siteId,
+        session.userId,
+        adapter: adapter,
+        scheduler: deps.scheduler,
+        force: forceProfile,
+        scope: 'profile:self',
+      )) {
+        if (!mounted) break;
+        setState(() => _profile = fresh);
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _profileError = error is ForumException
+              ? error.message
+              : '无法刷新 4D4Y 空间资料',
         );
+      }
+    } finally {
+      if (mounted && _loadingProfile) setState(() => _loadingProfile = false);
+      await telemetry;
+    }
   }
 
   Future<void> _loadLocalTelemetry() async {
     final deps = ref.read(appDependenciesProvider);
+    final generation = ++_telemetryGeneration;
     final siteId = deps.repository.siteId;
     try {
       final results = await Future.wait<Object>(<Future<Object>>[
@@ -126,7 +130,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         deps.profileStatsStore.loadFootprint(siteId, limit: 4),
         deps.cacheEvictor.computeLogicalCacheBytes(),
       ]);
-      if (!mounted) return;
+      if (!mounted || generation != _telemetryGeneration) return;
       setState(() {
         _insights = results[0] as ReadingInsightsSnapshot;
         _recentFootprint = results[1] as List<FootprintItem>;
@@ -135,8 +139,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     } catch (_) {}
   }
 
-  void _openSectionOnMobile(MeWorkspaceSection section) {
-    final Widget page = switch (section) {
+  Widget _mobileSection(MeWorkspaceSection section) {
+    return switch (section) {
       MeWorkspaceSection.appearance => const EditorialSettingsSubpageScaffold(
         kicker: 'TYPOGRAPHY & THEME',
         title: '外观与阅读排印',
@@ -160,14 +164,42 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       ),
       MeWorkspaceSection.overview => const SizedBox.shrink(),
     };
-    if (section == MeWorkspaceSection.overview) return;
-    unawaited(
-      Navigator.of(context)
-          .push<void>(MaterialPageRoute<void>(builder: (_) => page))
-          .whenComplete(() {
-            if (mounted) unawaited(_loadLocalTelemetry());
-          }),
-    );
+  }
+
+  void _closeMobileSection() {
+    ref
+        .read(meWorkspaceSectionProvider.notifier)
+        .set(MeWorkspaceSection.overview);
+    unawaited(_loadLocalTelemetry());
+  }
+
+  void _removeSectionHistory() {
+    final previous = _sectionHistory;
+    _sectionHistory = null;
+    previous?.remove();
+  }
+
+  // The compact detail belongs to the workspace route. Resizing can therefore
+  // move it back into the detail column without popping another route or dialog.
+  void _syncSectionHistory() {
+    if (!mounted) return;
+    final section = ref.read(meWorkspaceSectionProvider);
+    if (_splitView || section == MeWorkspaceSection.overview) {
+      _removeSectionHistory();
+    } else if (_sectionHistory == null) {
+      final route = ModalRoute.of(context);
+      if (route == null) return;
+      late final LocalHistoryEntry entry;
+      entry = LocalHistoryEntry(
+        onRemove: () {
+          if (!mounted || _sectionHistory != entry) return;
+          _sectionHistory = null;
+          _closeMobileSection();
+        },
+      );
+      _sectionHistory = entry;
+      route.addLocalHistoryEntry(entry);
+    }
   }
 
   void _openFootprintPage() {
@@ -176,8 +208,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           .push<void>(
             MaterialPageRoute<void>(
               builder: (_) => FootprintPage(
-                onOpenThread: (selection) =>
-                    widget.onOpenThread?.call(selection),
+                onOpenThread: (selection) {
+                  if (MediaQuery.sizeOf(context).width >=
+                      DejavuThemeTokens.mediumBreakpoint) {
+                    Navigator.of(context, rootNavigator: true).pop();
+                  }
+                  widget.onOpenThread?.call(selection);
+                },
               ),
             ),
           )
@@ -212,22 +249,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           builder: (context, constraints) {
             final isDesktopSplit = constraints.maxWidth >= 840;
 
-            // Handle incoming deep-links (e.g., AI Studio "去配置 AI") on compact mobile
-            if (!isDesktopSplit &&
-                activeSection != MeWorkspaceSection.overview &&
-                !_handledMobileDeepLink) {
-              _handledMobileDeepLink = true;
-              final target = activeSection;
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (!mounted) return;
-                ref
-                    .read(meWorkspaceSectionProvider.notifier)
-                    .set(MeWorkspaceSection.overview);
-                _handledMobileDeepLink = false;
-                _openSectionOnMobile(target);
-              });
+            _splitView = isDesktopSplit;
+            final needsHistory =
+                !isDesktopSplit && activeSection != MeWorkspaceSection.overview;
+            if (needsHistory != (_sectionHistory != null)) {
+              WidgetsBinding.instance.addPostFrameCallback(
+                (_) => _syncSectionHistory(),
+              );
             }
-
+            if (needsHistory) {
+              // Android predictive back needs the route to advertise that it
+              // handles Back, including when the workspace is the first route.
+              return PopScope<Object?>(
+                canPop: false,
+                onPopInvokedWithResult: (didPop, _) {
+                  if (!didPop) _closeMobileSection();
+                },
+                child: _mobileSection(activeSection),
+              );
+            }
             if (isDesktopSplit) {
               return _buildDesktopWorkbench(
                 context,
@@ -292,8 +332,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             size: 16,
                             color: tokens.inkSecondary,
                           ),
-                          onPressed: () =>
-                              unawaited(_bootstrapData(forceProfile: true)),
+                          onPressed: () => unawaited(_refreshProfile()),
                         ),
                       if (session != null)
                         IconButton(
@@ -318,6 +357,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     profile: _profile,
                     loading: _loadingProfile,
                   ),
+                  if (_profileError != null)
+                    Text(
+                      _profileError!,
+                      style: type.metaMono.copyWith(color: tokens.semanticWarn),
+                    ),
                   const SizedBox(height: 18),
                   Text('工作台导航', style: type.microCaps),
                   const SizedBox(height: 8),
@@ -390,8 +434,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         constraints: const BoxConstraints(maxWidth: 720),
         child: RefreshIndicator(
           color: tokens.accentEditorial,
-          onRefresh: () => _bootstrapData(forceProfile: true),
+          onRefresh: _refreshProfile,
           child: ListView(
+            key: const PageStorageKey('mobile-dossier'),
             padding: const EdgeInsets.fromLTRB(18, 18, 18, 100),
             children: <Widget>[
               Row(
@@ -453,6 +498,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 profile: _profile,
                 loading: _loadingProfile,
               ),
+              if (_profileError != null)
+                Text(
+                  _profileError!,
+                  style: type.metaMono.copyWith(color: tokens.semanticWarn),
+                ),
               const SizedBox(height: 20),
               _buildInsightsAndFootprint(context, wide: false),
               const SizedBox(height: 22),
@@ -467,7 +517,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   context,
                   includeOverview: false,
                   activeSection: null,
-                  onSelect: _openSectionOnMobile,
+                  onSelect: ref.read(meWorkspaceSectionProvider.notifier).set,
                 ),
               ),
             ],
@@ -570,31 +620,31 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           // Compact summary strip for lifetime reading & AI assets
           DejavuSurface(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: _MiniStatPill(
+            child: SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceAround,
+                spacing: 10,
+                runSpacing: 8,
+                children: <Widget>[
+                  _MiniStatPill(
                     label: '累计阅读',
                     value: '${insights.totalThreadsRead} 帖',
                     color: tokens.inkPrimary,
                   ),
-                ),
-                Expanded(
-                  child: _MiniStatPill(
+                  _MiniStatPill(
                     label: '累计时长',
                     value: formatReadingDuration(insights.totalActiveSeconds),
                     color: tokens.accentEditorial,
                   ),
-                ),
-                Expanded(
-                  child: _MiniStatPill(
+                  _MiniStatPill(
                     label: 'AI 摘要/简报',
                     value:
                         '${insights.aiSummaryCount} / ${insights.aiDigestCount}',
                     color: tokens.accentAi,
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
@@ -878,8 +928,7 @@ class _MiniStatPill extends StatelessWidget {
             fontWeight: FontWeight.w700,
             color: color,
           ),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
         ),
         const SizedBox(height: 2),
         Text(
@@ -888,8 +937,7 @@ class _MiniStatPill extends StatelessWidget {
             fontSize: 10.5,
             color: tokens.inkTertiary,
           ),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
         ),
       ],
     );

@@ -31,6 +31,39 @@ final class AuthorPreview {
   final DateTime? registeredAt;
   final DateTime? lastVisitAt;
 
+  factory AuthorPreview.fromJson(Map<String, Object?> json) => AuthorPreview(
+    userId: json['userId'] as String,
+    username: json['username'] as String,
+    userGroup: json['userGroup'] as String?,
+    rankLevel: json['rankLevel'] as int?,
+    isOnline: json['isOnline'] as bool,
+    postCount: json['postCount'] as int?,
+    digestCount: json['digestCount'] as int?,
+    credits: json['credits'] as int?,
+    readAccess: json['readAccess'] as int?,
+    onlineHours: json['onlineHours'] as double?,
+    registeredAt: _utcDate(json['registeredAt']),
+    lastVisitAt: _utcDate(json['lastVisitAt']),
+  );
+
+  static DateTime? _utcDate(Object? ms) =>
+      ms is int ? DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true) : null;
+
+  Map<String, Object?> toJson() => {
+    'userId': userId,
+    'username': username,
+    'userGroup': userGroup,
+    'rankLevel': rankLevel,
+    'isOnline': isOnline,
+    'postCount': postCount,
+    'digestCount': digestCount,
+    'credits': credits,
+    'readAccess': readAccess,
+    'onlineHours': onlineHours,
+    'registeredAt': registeredAt?.millisecondsSinceEpoch,
+    'lastVisitAt': lastVisitAt?.millisecondsSinceEpoch,
+  };
+
   @override
   bool operator ==(Object other) =>
       other is AuthorPreview &&
@@ -269,6 +302,62 @@ final class UserThreadItem {
     this.tradeSignal,
   });
 
+  factory UserThreadItem.fromJson(Map<String, Object?> json) {
+    final trade = json['trade'] as Map<String, Object?>?;
+    return UserThreadItem(
+      threadId: json['threadId'] as String,
+      title: json['title'] as String,
+      boardId: json['boardId'] as String,
+      boardName: json['boardName'] as String,
+      authorId: json['authorId'] as String,
+      authorName: json['authorName'] as String,
+      createdDate: DateTime.fromMillisecondsSinceEpoch(
+        json['createdDate'] as int,
+        isUtc: true,
+      ),
+      replyCount: json['replyCount'] as int,
+      viewCount: json['viewCount'] as int,
+      lastPostAt: DateTime.fromMillisecondsSinceEpoch(
+        json['lastPostAt'] as int,
+        isUtc: true,
+      ),
+      lastPosterName: json['lastPosterName'] as String,
+      isDigest: json['isDigest'] as bool,
+      hasImage: json['hasImage'] as bool,
+      tradeSignal: trade == null
+          ? null
+          : TradeSignal(
+              kind: trade['kind'] == null
+                  ? null
+                  : TradeKind.values.byName(trade['kind'] as String),
+              priceText: trade['price'] as String?,
+              isFreeShipping: trade['freeShipping'] as bool,
+            ),
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'threadId': threadId,
+    'title': title,
+    'boardId': boardId,
+    'boardName': boardName,
+    'authorId': authorId,
+    'authorName': authorName,
+    'createdDate': createdDate.millisecondsSinceEpoch,
+    'replyCount': replyCount,
+    'viewCount': viewCount,
+    'lastPostAt': lastPostAt.millisecondsSinceEpoch,
+    'lastPosterName': lastPosterName,
+    'isDigest': isDigest,
+    'hasImage': hasImage,
+    if (tradeSignal case final trade?)
+      'trade': {
+        'kind': trade.kind?.name,
+        'price': trade.priceText,
+        'freeShipping': trade.isFreeShipping,
+      },
+  };
+
   final String threadId;
   final String title;
   final String boardId;
@@ -296,6 +385,29 @@ final class UserThreadsPage {
     this.nextPagePath,
   }) : items = List<UserThreadItem>.unmodifiable(items);
 
+  factory UserThreadsPage.fromJson(Map<String, Object?> json) =>
+      UserThreadsPage(
+        userId: json['userId'] as String,
+        page: json['page'] as int,
+        totalPages: json['totalPages'] as int,
+        totalCount: json['totalCount'] as int,
+        nextPagePath: json['nextPagePath'] as String?,
+        items: (json['items'] as List<Object?>)
+            .map(
+              (item) => UserThreadItem.fromJson(item! as Map<String, Object?>),
+            )
+            .toList(),
+      );
+
+  Map<String, Object?> toJson() => {
+    'userId': userId,
+    'page': page,
+    'totalPages': totalPages,
+    'totalCount': totalCount,
+    'nextPagePath': nextPagePath,
+    'items': [for (final item in items) item.toJson()],
+  };
+
   final String userId;
   final int page;
   final int totalPages;
@@ -304,6 +416,21 @@ final class UserThreadsPage {
 
   /// Relative server path for the next page (e.g. `search.php?searchid=415&...&page=2`).
   final String? nextPagePath;
+
+  /// A new search can issue a new cursor for an otherwise unchanged first page.
+  bool hasSameMembership(UserThreadsPage other) {
+    if (userId != other.userId ||
+        totalCount != other.totalCount ||
+        totalPages != other.totalPages ||
+        (nextPagePath == null) != (other.nextPagePath == null) ||
+        items.length != other.items.length) {
+      return false;
+    }
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].threadId != other.items[i].threadId) return false;
+    }
+    return true;
+  }
 
   bool get hasMore => nextPagePath != null && page < totalPages;
 }

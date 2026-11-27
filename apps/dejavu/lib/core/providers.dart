@@ -16,6 +16,9 @@ import 'avatar_cache.dart';
 import 'discuz_reparser.dart';
 import 'settings_state.dart';
 
+/// Forum search context used by the shared feed when browsing an author's topics.
+typedef MemberTopics = ({String userId, String username, String? searchPath});
+
 /// Selected thread intent carried into the reader canvas / route.
 final class ThreadSelection {
   const ThreadSelection({

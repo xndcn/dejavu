@@ -64,7 +64,8 @@ class EditorialSettingsSubpageScaffold extends StatelessWidget {
           ],
         ),
       ),
-      body: Center(
+      body: Align(
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
           child: SingleChildScrollView(

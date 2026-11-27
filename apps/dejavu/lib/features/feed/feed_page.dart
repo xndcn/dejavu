@@ -19,11 +19,23 @@ class FeedKeyboardHandle {
   VoidCallback? movePrevious;
   VoidCallback? openHighlighted;
   VoidCallback? refresh;
+  VoidCallback? toggleUnread;
+  VoidCallback? showBoard;
 }
 
 final feedKeyboardHandleProvider = Provider<FeedKeyboardHandle>(
   (ref) => FeedKeyboardHandle(),
 );
+
+/// Both keyboard and palette navigation target the board route, even while
+/// an author route is on top or the feed tab is not mounted.
+void openWorkspaceBoard(WidgetRef ref, String boardId) {
+  ref.read(activeParentBoardProvider.notifier).set(boardId);
+  ref.read(activeSubforumIdProvider.notifier).set(null);
+  ref.read(activeSubforumNameProvider.notifier).set(null);
+  ref.read(activeNavTabProvider.notifier).set(0);
+  ref.read(feedKeyboardHandleProvider).showBoard?.call();
+}
 
 /// Editorial Feed pane supporting Discovery & Buy & Sell, inline subforum menu,
 /// smooth in-place pinned archival drawer, segmented sort (`最新/热门/精华`),
@@ -35,9 +47,13 @@ class EditorialFeedPane extends ConsumerStatefulWidget {
     required this.onOpenThread,
     super.key,
     this.onScrollChromeVisibilityChanged,
+    this.memberTopics,
+    this.onExitMemberTopics,
   });
 
   final bool isWide;
+  final MemberTopics? memberTopics;
+  final VoidCallback? onExitMemberTopics;
   final void Function(ThreadSelection selection) onOpenThread;
   final void Function(bool hideChrome)? onScrollChromeVisibilityChanged;
 
@@ -55,7 +71,13 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   List<ThreadSummary> _stickyThreads = const <ThreadSummary>[];
   Map<String, ReadProgress> _readStates = const <String, ReadProgress>{};
   Set<String> _summarizedIds = const <String>{};
-  final Set<String> _locallyCaughtUp = <String>{};
+  late final FeedKeyboardHandle _keyboard;
+
+  String? _nextSearchPath;
+  int? _memberTopicCount;
+  bool _nextPageFailed = false;
+  bool _memberUnreadOnly = false;
+  late final _memberScope = 'member-feed:${identityHashCode(this)}';
 
   int _totalPages = 1;
   int _generation = 0;
@@ -77,6 +99,13 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   int _firstLoadEmissions = 0;
   ThreadListPage? _pendingFreshPage;
   int _pendingNewCount = 0;
+  UserThreadsPage? _pendingMemberPage;
+  bool get _hasPendingChanges =>
+      _pendingMemberPage != null ||
+      (_pendingFreshPage != null && _pendingNewCount > 0);
+  String get _updateLabel => _pendingMemberPage != null
+      ? '作者主题已更新 · 点击更新'
+      : '有 $_pendingNewCount 条新动态 · 点击更新';
 
   StreamSubscription<ThreadListPage>? _firstPageSub;
   StreamSubscription<Map<String, ReadProgress>>? _readSub;
@@ -88,7 +117,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       ref.read(activeSubforumIdProvider) ?? ref.read(activeParentBoardProvider);
 
   String get _scopeKey {
-    final key = 'feed:$_effectiveBoardId';
+    final key = widget.memberTopics == null
+        ? 'feed:$_effectiveBoardId'
+        : _memberScope;
     _activeScopeKey = key;
     return key;
   }
@@ -97,13 +128,47 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   void initState() {
     super.initState();
     _prefetcher = ref.read(prefetcherProvider);
+    _keyboard = ref.read(feedKeyboardHandleProvider);
     _scrollController.addListener(_onScroll);
-    final handle = ref.read(feedKeyboardHandleProvider);
+    unawaited(_reload(force: false, isStartup: true));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // A desktop board feed stays mounted underneath an author feed. Only the
+    // current feed route owns the workspace's list shortcuts.
+    if (widget.memberTopics == null) _keyboard.showBoard = _showBoard;
+    if (widget.memberTopics != null && !widget.isWide) return;
+    if (!(ModalRoute.isCurrentOf(context) ?? true)) return;
+    final handle = _keyboard;
     handle.moveNext = () => _moveKeyboardSelection(1);
     handle.movePrevious = () => _moveKeyboardSelection(-1);
     handle.openHighlighted = _openKeyboardHighlighted;
     handle.refresh = () => _reload(force: true, isStartup: false);
-    unawaited(_reload(force: false, isStartup: true));
+    handle.toggleUnread = _toggleUnread;
+  }
+
+  void _showBoard() {
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) {
+      route.navigator?.popUntil((entry) => entry == route);
+    }
+    _subforums = const [];
+    unawaited(_reload(force: false, isStartup: false));
+  }
+
+  @override
+  void deactivate() {
+    if (_keyboard.showBoard == _showBoard) _keyboard.showBoard = null;
+    if (_keyboard.toggleUnread == _toggleUnread) {
+      _keyboard.moveNext = null;
+      _keyboard.movePrevious = null;
+      _keyboard.openHighlighted = null;
+      _keyboard.refresh = null;
+      _keyboard.toggleUnread = null;
+    }
+    super.deactivate();
   }
 
   @override
@@ -147,9 +212,6 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   }
 
   ThreadReadVisualState _visualStateFor(ThreadSummary thread) {
-    if (_locallyCaughtUp.contains(thread.id)) {
-      return ThreadReadVisualState.caughtUp;
-    }
     return deriveReadVisualState(thread, _readStates[thread.id]);
   }
 
@@ -179,7 +241,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     final pastTop = pos.pixels > 24;
     if (pastTop != _scrolledPastTop) {
       _scrolledPastTop = pastTop;
-      if (_pendingFreshPage != null && _pendingNewCount > 0) setState(() {});
+      if (_hasPendingChanges) setState(() {});
     }
 
     // Contextual auto-hiding mobile chrome (collapses Tier 2 sort bar & bottom nav).
@@ -203,15 +265,53 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     // 80% scroll threshold triggers next-page prefetch.
     if (pos.maxScrollExtent > 0 &&
         pos.pixels >= pos.maxScrollExtent * 0.80 &&
-        !_loadingMore) {
+        !_networkBusy &&
+        !_nextPageFailed) {
       unawaited(_loadNextPage());
     }
   }
+
+  void _toggleUnread() {
+    if (widget.memberTopics == null) {
+      ref.read(unreadOnlyProvider.notifier).toggle();
+    } else {
+      setState(() => _memberUnreadOnly = !_memberUnreadOnly);
+    }
+  }
+
+  int get _lastPage =>
+      _pages.keys.fold(0, (highest, page) => page > highest ? page : highest);
+
+  bool get _hasNextPage => widget.memberTopics != null
+      ? _nextSearchPath != null
+      : _lastPage < _totalPages;
+
+  List<ThreadSummary> _memberRows(UserThreadsPage page) => [
+    for (final item in page.items)
+      ThreadSummary(
+        id: item.threadId,
+        boardId: item.boardId,
+        title: item.title,
+        typeLabel: item.boardName,
+        authorName: item.authorName,
+        authorId: item.authorId,
+        createdDate: item.createdDate,
+        replyCount: item.replyCount,
+        viewCount: item.viewCount,
+        lastPostAt: item.lastPostAt,
+        lastPosterName: item.lastPosterName,
+        isDigest: item.isDigest,
+        hasImage: item.hasImage,
+        tradeSignal: item.tradeSignal,
+      ),
+  ];
 
   Future<void> _reload({required bool force, required bool isStartup}) async {
     final gen = ++_generation;
     final op = ++_progressOp;
     _firstLoadEmissions = 0;
+    _loadingMore = false;
+    _nextPageFailed = false;
 
     unawaited(_firstPageSub?.cancel());
     ref.read(prefetcherProvider).cancelScope(_scopeKey);
@@ -224,10 +324,10 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         _pages.clear();
         _requestedPages.clear();
         _stickyThreads = const <ThreadSummary>[];
-        _locallyCaughtUp.clear();
         _pinnedExpanded = false;
         _initialLoading = true;
       }
+      _pendingMemberPage = null;
       _pendingFreshPage = null;
       _pendingNewCount = 0;
       _networkBusy = true;
@@ -235,6 +335,66 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       _errorMessage = null;
       _isOffline = false;
     });
+
+    final source = widget.memberTopics;
+    if (source != null) {
+      try {
+        final repo = ref.read(forumRepositoryProvider);
+        UserThreadsPage? firstCached;
+        if (!force) {
+          final cached = await repo.cachedMemberTopics(source.userId);
+          if (!mounted || gen != _generation) return;
+          if (cached.pages.isNotEmpty) {
+            firstCached = cached.pages.first;
+            final last = cached.pages.last;
+            setState(() {
+              for (final (index, page) in cached.pages.indexed) {
+                _pages[index + 1] = _memberRows(page);
+                _requestedPages.add(index + 1);
+              }
+              _initialLoading = false;
+              _nextSearchPath = last.nextPagePath;
+              _memberTopicCount = last.totalCount;
+              _totalPages = last.totalPages;
+            });
+            _rewatchMetadataStreams();
+            if (cached.fresh) return;
+          }
+        }
+        final result = await repo.refreshMemberTopics(
+          source.userId,
+          page: 1,
+          path: source.searchPath,
+          restart: force,
+          scope: _scopeKey,
+        );
+        if (!mounted || gen != _generation) return;
+        if (firstCached == null) {
+          _applyMemberPageOne(result);
+        } else if (result.hasSameMembership(firstCached)) {
+          setState(() {
+            _pages[1] = _memberRows(result);
+            if (_pages.length == 1) _nextSearchPath = result.nextPagePath;
+          });
+        } else {
+          setState(() => _pendingMemberPage = result);
+        }
+      } catch (error) {
+        if (!mounted || gen != _generation) return;
+        setState(() {
+          _errorMessage = error is ForumException ? error.message : '加载成员主题失败';
+          _isOffline = error is NetworkException;
+        });
+      } finally {
+        if (mounted && gen == _generation) {
+          setState(() {
+            _initialLoading = false;
+            _networkBusy = false;
+          });
+        }
+      }
+      return;
+    }
 
     final repo = ref.read(forumRepositoryProvider);
     final stream = repo.watchThreadList(
@@ -316,34 +476,55 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   }
 
   void _applyPageOne(ThreadListPage page, ThreadListMode mode) {
+    if (page.subforums.isNotEmpty) _subforums = page.subforums;
+    if (mode == ThreadListMode.latest) {
+      _stickyThreads = page.threads.where((t) => t.isSticky).toList();
+    }
+    _replaceFirstPage(page.threads, page.totalPages);
+  }
+
+  void _replaceFirstPage(List<ThreadSummary> rows, int totalPages) {
     setState(() {
       _initialLoading = false;
+      _pendingMemberPage = null;
       _pendingFreshPage = null;
       _pendingNewCount = 0;
       _pages
         ..clear()
-        ..[1] = page.threads;
+        ..[1] = rows;
       _requestedPages
         ..clear()
         ..add(1);
-      _totalPages = page.totalPages;
-      if (page.subforums.isNotEmpty) {
-        _subforums = page.subforums;
-      }
-      if (mode == ThreadListMode.latest) {
-        _stickyThreads = page.threads.where((t) => t.isSticky).toList();
-      }
+      _totalPages = totalPages;
       _errorMessage = null;
       _isOffline = false;
     });
     _rewatchMetadataStreams();
   }
 
+  void _applyMemberPageOne(UserThreadsPage result) {
+    _nextSearchPath = result.nextPagePath;
+    _memberTopicCount = result.totalCount;
+    _replaceFirstPage(_memberRows(result), result.totalPages);
+  }
+
   void _applyPendingFreshPage() {
     final fresh = _pendingFreshPage;
-    if (fresh == null) return;
+    final member = _pendingMemberPage;
+    if (member != null) {
+      // A later page may still be in flight for the previous search cursor.
+      _generation++;
+      _prefetcher.cancelScope(_scopeKey);
+      _networkBusy = false;
+      _loadingMore = false;
+      _nextPageFailed = false;
+      _applyMemberPageOne(member);
+    } else if (fresh != null) {
+      _applyPageOne(fresh, ref.read(activeFeedModeProvider));
+    } else {
+      return;
+    }
     unawaited(HapticFeedback.lightImpact());
-    _applyPageOne(fresh, ref.read(activeFeedModeProvider));
     if (_scrollController.hasClients && _scrollController.offset > 0) {
       unawaited(
         _scrollController.animateTo(
@@ -357,18 +538,16 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
 
   void _dismissPendingFreshPage() {
     setState(() {
+      _pendingMemberPage = null;
       _pendingFreshPage = null;
       _pendingNewCount = 0;
     });
   }
 
   Future<void> _loadNextPage() async {
-    final maxLoaded = _pages.keys.isEmpty
-        ? 0
-        : _pages.keys.reduce((a, b) => a > b ? a : b);
-    final nextPage = maxLoaded + 1;
-    if (nextPage > _totalPages || _requestedPages.contains(nextPage)) return;
-
+    if (_networkBusy || !_hasNextPage) return;
+    final nextPage = _lastPage + 1;
+    if (_requestedPages.contains(nextPage)) return;
     final gen = _generation;
     final op = ++_progressOp;
     _requestedPages.add(nextPage);
@@ -379,24 +558,45 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     });
 
     try {
-      final repo = ref.read(forumRepositoryProvider);
-      final page = await repo.refreshThreadList(
-        _effectiveBoardId,
-        page: nextPage,
-        mode: ref.read(activeFeedModeProvider),
-        priority: RequestPriority.prefetch,
-        scope: _scopeKey,
-        onProgress: (received, total) {
-          if (!mounted || gen != _generation || op != _progressOp) return;
-          if (total > 0) {
-            _downloadFraction.value = (received / total).clamp(0, 1);
-          }
-        },
-      );
+      final List<ThreadSummary> rows;
+      final int totalPages;
+      final source = widget.memberTopics;
+      if (source != null) {
+        final result = await ref
+            .read(forumRepositoryProvider)
+            .refreshMemberTopics(
+              source.userId,
+              page: nextPage,
+              path: _nextSearchPath,
+              scope: _scopeKey,
+            );
+        if (!mounted || gen != _generation) return;
+        _nextSearchPath = result.nextPagePath;
+        totalPages = result.totalPages;
+        rows = _memberRows(result);
+      } else {
+        final repo = ref.read(forumRepositoryProvider);
+        final page = await repo.refreshThreadList(
+          _effectiveBoardId,
+          page: nextPage,
+          mode: ref.read(activeFeedModeProvider),
+          priority: RequestPriority.prefetch,
+          scope: _scopeKey,
+          onProgress: (received, total) {
+            if (!mounted || gen != _generation || op != _progressOp) return;
+            if (total > 0) {
+              _downloadFraction.value = (received / total).clamp(0, 1);
+            }
+          },
+        );
+        rows = page.threads;
+        totalPages = page.totalPages;
+      }
       if (!mounted || gen != _generation) return;
       setState(() {
-        _pages[nextPage] = page.threads;
-        if (page.totalPages > _totalPages) _totalPages = page.totalPages;
+        _pages[nextPage] = rows;
+        _totalPages = totalPages;
+        _nextPageFailed = false;
         _loadingMore = false;
         _networkBusy = false;
         _downloadFraction.value = null;
@@ -407,6 +607,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     } catch (error) {
       if (!mounted || gen != _generation) return;
       _requestedPages.remove(nextPage);
+      _nextPageFailed = true;
       setState(() {
         _loadingMore = false;
         _networkBusy = false;
@@ -433,14 +634,8 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   }
 
   void _markThreadRead(ThreadSummary thread) {
-    setState(() => _locallyCaughtUp.add(thread.id));
     final repo = ref.read(forumRepositoryProvider);
-    unawaited(
-      repo.saveReadProgress(
-        threadId: thread.id,
-        lastReadReplyCount: thread.replyCount,
-      ),
-    );
+    unawaited(repo.markThreadRead(thread));
   }
 
   void _openThread(
@@ -448,7 +643,6 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     required bool toLastPage,
     bool openAiOnEnter = false,
   }) {
-    setState(() => _locallyCaughtUp.add(thread.id));
     final progress = _readStates[thread.id];
     final locator = toLastPage
         ? const LastPage()
@@ -469,7 +663,11 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   }
 
   void _moveKeyboardSelection(int delta) {
-    final items = _visibleThreads(ref.read(unreadOnlyProvider));
+    final items = _visibleThreads(
+      widget.memberTopics == null
+          ? ref.read(unreadOnlyProvider)
+          : _memberUnreadOnly,
+    );
     if (items.isEmpty) return;
     final nextIndex = (_highlightedIndex + delta).clamp(0, items.length - 1);
     setState(() {
@@ -514,7 +712,11 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   }
 
   void _openKeyboardHighlighted() {
-    final items = _visibleThreads(ref.read(unreadOnlyProvider));
+    final items = _visibleThreads(
+      widget.memberTopics == null
+          ? ref.read(unreadOnlyProvider)
+          : _memberUnreadOnly,
+    );
     if (_highlightedIndex >= 0 && _highlightedIndex < items.length) {
       _openThread(items[_highlightedIndex], toLastPage: false);
     }
@@ -550,171 +752,194 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     final parentBoard = ref.watch(activeParentBoardProvider);
     final subforumName = ref.watch(activeSubforumNameProvider);
     final feedMode = ref.watch(activeFeedModeProvider);
-    final unreadOnly = ref.watch(unreadOnlyProvider);
+    final unreadOnly = widget.memberTopics == null
+        ? ref.watch(unreadOnlyProvider)
+        : _memberUnreadOnly;
     final selectedId = ref.watch(selectedThreadProvider)?.threadId;
     final avatarCache = ref.watch(avatarCacheProvider);
     final adapter = ref.watch(forumAdapterProvider);
 
     final visible = _visibleThreads(unreadOnly);
-    final hasMorePages =
-        (_pages.keys.isEmpty
-            ? 0
-            : _pages.keys.reduce((a, b) => a > b ? a : b)) <
-        _totalPages;
+    final hasMorePages = _hasNextPage;
 
     return ColoredBox(
       color: tokens.bgSurface,
       child: Column(
         children: <Widget>[
-          // Clean 2-Tier Editorial Masthead (Tier 2 collapses smoothly on mobile scroll)
-          SafeArea(
-            bottom: false,
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(16, 10, 12, 0),
-              decoration: BoxDecoration(
-                color: tokens.bgSurface,
-                border: Border(
-                  bottom: BorderSide(color: tokens.borderHairline),
+          if (widget.memberTopics case final source?)
+            SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: '返回',
+                      onPressed: widget.onExitMemberTopics,
+                      icon: const Icon(FLucideIcons.arrowLeft, size: 18),
+                    ),
+                    Expanded(
+                      child: Text(
+                        '${source.username} 的主题',
+                        style: type.sectionHeading,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (_memberTopicCount != null)
+                      Text('共 $_memberTopicCount 帖', style: type.metaMono),
+                    _unreadToggle(unreadOnly, tokens),
+                    IconButton(
+                      tooltip: '刷新主题',
+                      onPressed: _networkBusy
+                          ? null
+                          : () => _reload(force: true, isStartup: false),
+                      icon: const Icon(FLucideIcons.refreshCw, size: 16),
+                    ),
+                  ],
                 ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  // Tier 1: Board Tabs + Inline Subforum Caret + Compact Unread / Pinned Triggers
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              _BoardTab(
-                                label:
-                                    parentBoard == '2' && subforumName != null
-                                    ? subforumName
-                                    : 'Discovery',
-                                active: parentBoard == '2',
-                                showCaret:
-                                    parentBoard == '2' && _subforums.isNotEmpty,
-                                onTap: () {
-                                  if (parentBoard == '2' &&
-                                      _subforums.isNotEmpty) {
-                                    unawaited(_openSubforumSheet(context));
-                                  } else {
-                                    _switchParentBoard('2');
-                                  }
-                                },
-                              ),
-                              const SizedBox(width: 16),
-                              _BoardTab(
-                                label:
-                                    parentBoard == '6' && subforumName != null
-                                    ? subforumName
-                                    : 'Buy & Sell',
-                                active: parentBoard == '6',
-                                showCaret:
-                                    parentBoard == '6' && _subforums.isNotEmpty,
-                                onTap: () {
-                                  if (parentBoard == '6' &&
-                                      _subforums.isNotEmpty) {
-                                    unawaited(_openSubforumSheet(context));
-                                  } else {
-                                    _switchParentBoard('6');
-                                  }
-                                },
-                              ),
-                            ],
+            )
+          else
+            // Clean 2-Tier Editorial Masthead (Tier 2 collapses smoothly on mobile scroll)
+            SafeArea(
+              bottom: false,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(16, 10, 12, 0),
+                decoration: BoxDecoration(
+                  color: tokens.bgSurface,
+                  border: Border(
+                    bottom: BorderSide(color: tokens.borderHairline),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    // Tier 1: Board Tabs + Inline Subforum Caret + Compact Unread / Pinned Triggers
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                _BoardTab(
+                                  label:
+                                      parentBoard == '2' && subforumName != null
+                                      ? subforumName
+                                      : 'Discovery',
+                                  active: parentBoard == '2',
+                                  showCaret:
+                                      parentBoard == '2' &&
+                                      _subforums.isNotEmpty,
+                                  onTap: () {
+                                    if (parentBoard == '2' &&
+                                        _subforums.isNotEmpty) {
+                                      unawaited(_openSubforumSheet(context));
+                                    } else {
+                                      _switchParentBoard('2');
+                                    }
+                                  },
+                                ),
+                                const SizedBox(width: 16),
+                                _BoardTab(
+                                  label:
+                                      parentBoard == '6' && subforumName != null
+                                      ? subforumName
+                                      : 'Buy & Sell',
+                                  active: parentBoard == '6',
+                                  showCaret:
+                                      parentBoard == '6' &&
+                                      _subforums.isNotEmpty,
+                                  onTap: () {
+                                    if (parentBoard == '6' &&
+                                        _subforums.isNotEmpty) {
+                                      unawaited(_openSubforumSheet(context));
+                                    } else {
+                                      _switchParentBoard('6');
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      if (_stickyThreads.isNotEmpty) ...<Widget>[
-                        _MastheadActionPill(
-                          key: const Key('feed_pinned_toggle'),
-                          icon: FLucideIcons.pin,
-                          label: '置顶 ${_stickyThreads.length}',
-                          active: _pinnedExpanded,
-                          trailingIcon: _pinnedExpanded
-                              ? FLucideIcons.chevronUp
-                              : FLucideIcons.chevronDown,
-                          onTap: () {
-                            unawaited(HapticFeedback.selectionClick());
-                            setState(() => _pinnedExpanded = !_pinnedExpanded);
-                          },
                         ),
                         const SizedBox(width: 6),
-                      ],
-                      Tooltip(
-                        message: unreadOnly ? '显示全部帖子 (U)' : '只看未读 (U)',
-                        child: _MastheadIconToggle(
-                          key: const Key('feed_unread_toggle'),
-                          icon: unreadOnly
-                              ? FLucideIcons.circleDot
-                              : FLucideIcons.filter,
-                          active: unreadOnly,
-                          accentColor: tokens.accentEditorial,
-                          onTap: () {
-                            unawaited(HapticFeedback.selectionClick());
-                            ref.read(unreadOnlyProvider.notifier).toggle();
-                          },
-                        ),
-                      ),
-                      if (widget.isWide) ...<Widget>[
-                        const SizedBox(width: 2),
-                        IconButton(
-                          tooltip: '刷新 (R)',
-                          onPressed: () =>
-                              _reload(force: true, isStartup: false),
-                          visualDensity: VisualDensity.compact,
-                          icon: Icon(
-                            FLucideIcons.refreshCw,
-                            size: 15,
-                            color: tokens.inkSecondary,
+                        if (_stickyThreads.isNotEmpty) ...<Widget>[
+                          _MastheadActionPill(
+                            key: const Key('feed_pinned_toggle'),
+                            icon: FLucideIcons.pin,
+                            label: '置顶 ${_stickyThreads.length}',
+                            active: _pinnedExpanded,
+                            trailingIcon: _pinnedExpanded
+                                ? FLucideIcons.chevronUp
+                                : FLucideIcons.chevronDown,
+                            onTap: () {
+                              unawaited(HapticFeedback.selectionClick());
+                              setState(
+                                () => _pinnedExpanded = !_pinnedExpanded,
+                              );
+                            },
                           ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  // Tier 2: Crisp non-clipping Segmented Sort Control (collapses on scroll on mobile)
-                  ValueListenableBuilder<bool>(
-                    valueListenable: _chromeHidden,
-                    builder: (context, hidden, sortBar) => AnimatedSize(
-                      duration: DejavuMotion.standard(context),
-                      curve: DejavuMotion.standardCurve,
-                      alignment: Alignment.topCenter,
-                      child: !widget.isWide && hidden
-                          ? const SizedBox(height: 8)
-                          : sortBar,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 10, bottom: 10),
-                      child: EditorialSegmentedControl<ThreadListMode>(
-                        compact: true,
-                        selected: feedMode,
-                        segments: const <EditorialSegment<ThreadListMode>>[
-                          EditorialSegment<ThreadListMode>(
-                            value: ThreadListMode.latest,
-                            label: '最新',
-                          ),
-                          EditorialSegment<ThreadListMode>(
-                            value: ThreadListMode.hot,
-                            label: '热门',
-                          ),
-                          EditorialSegment<ThreadListMode>(
-                            value: ThreadListMode.digest,
-                            label: '精华',
+                          const SizedBox(width: 6),
+                        ],
+                        _unreadToggle(unreadOnly, tokens),
+                        if (widget.isWide) ...<Widget>[
+                          const SizedBox(width: 2),
+                          IconButton(
+                            tooltip: '刷新 (R)',
+                            onPressed: () =>
+                                _reload(force: true, isStartup: false),
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              FLucideIcons.refreshCw,
+                              size: 15,
+                              color: tokens.inkSecondary,
+                            ),
                           ),
                         ],
-                        onChanged: _switchMode,
+                      ],
+                    ),
+                    // Tier 2: Crisp non-clipping Segmented Sort Control (collapses on scroll on mobile)
+                    ValueListenableBuilder<bool>(
+                      valueListenable: _chromeHidden,
+                      builder: (context, hidden, sortBar) => AnimatedSize(
+                        duration: DejavuMotion.standard(context),
+                        curve: DejavuMotion.standardCurve,
+                        alignment: Alignment.topCenter,
+                        child: !widget.isWide && hidden
+                            ? const SizedBox(height: 8)
+                            : sortBar,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 10, bottom: 10),
+                        child: EditorialSegmentedControl<ThreadListMode>(
+                          compact: true,
+                          selected: feedMode,
+                          segments: const <EditorialSegment<ThreadListMode>>[
+                            EditorialSegment<ThreadListMode>(
+                              value: ThreadListMode.latest,
+                              label: '最新',
+                            ),
+                            EditorialSegment<ThreadListMode>(
+                              value: ThreadListMode.hot,
+                              label: '热门',
+                            ),
+                            EditorialSegment<ThreadListMode>(
+                              value: ThreadListMode.digest,
+                              label: '精华',
+                            ),
+                          ],
+                          onChanged: _switchMode,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
 
           // In-place smooth expandable Pinned Archival Drawer (no jarring modal)
           AnimatedSize(
@@ -733,9 +958,13 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
           // Offline / non-blocking error strip when cached data exists
           if (_errorMessage != null && _pages.isNotEmpty)
             EditorialStatusBanner(
-              message: _isOffline ? '离线模式 · 正在展示本地缓存' : _errorMessage!,
-              actionLabel: '重试',
-              onAction: () => _reload(force: true, isStartup: false),
+              message: _isOffline && widget.memberTopics == null
+                  ? '离线模式 · 正在展示本地缓存'
+                  : _errorMessage!,
+              actionLabel: _nextPageFailed ? '重试下一页' : '重试',
+              onAction: _nextPageFailed
+                  ? _loadNextPage
+                  : () => _reload(force: true, isStartup: false),
             ),
 
           // Non-overlapping inline SWR update bar when user is at top of feed
@@ -743,13 +972,10 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
             duration: DejavuMotion.standard(context),
             curve: DejavuMotion.standardCurve,
             alignment: Alignment.topCenter,
-            child:
-                (_pendingFreshPage != null &&
-                    _pendingNewCount > 0 &&
-                    !_scrolledPastTop)
+            child: (_hasPendingChanges && !_scrolledPastTop)
                 ? _InlineNewPostsStrip(
                     key: const Key('feed_new_posts_pill'),
-                    count: _pendingNewCount,
+                    label: _updateLabel,
                     onTap: _applyPendingFreshPage,
                     onDismiss: _dismissPendingFreshPage,
                   )
@@ -881,9 +1107,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                   ),
 
                 // Non-Disruptive Floating "有 N 条新动态 · 点击更新" Pill when scrolled down
-                if (_pendingFreshPage != null &&
-                    _pendingNewCount > 0 &&
-                    _scrolledPastTop)
+                if (_hasPendingChanges && _scrolledPastTop)
                   Positioned(
                     top: 12,
                     left: 0,
@@ -892,7 +1116,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                       child: EditorialFloatingPill(
                         key: const Key('feed_new_posts_pill'),
                         icon: FLucideIcons.arrowUp,
-                        label: '有 $_pendingNewCount 条新动态 · 点击更新',
+                        label: _updateLabel,
                         accentColor: tokens.accentEditorial,
                         onTap: _applyPendingFreshPage,
                         onDismiss: _dismissPendingFreshPage,
@@ -922,6 +1146,20 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       ),
     );
   }
+
+  Widget _unreadToggle(bool unreadOnly, DejavuThemeTokens tokens) => Tooltip(
+    message: unreadOnly ? '显示全部帖子 (U)' : '只看未读 (U)',
+    child: _MastheadIconToggle(
+      key: const Key('feed_unread_toggle'),
+      icon: unreadOnly ? FLucideIcons.circleDot : FLucideIcons.filter,
+      active: unreadOnly,
+      accentColor: tokens.accentEditorial,
+      onTap: () {
+        unawaited(HapticFeedback.selectionClick());
+        _toggleUnread();
+      },
+    ),
+  );
 
   Widget _buildFooter(
     DejavuThemeTokens tokens,
@@ -1016,13 +1254,13 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
 /// when the user is at the top of the feed (transitions to floating pill on scroll).
 class _InlineNewPostsStrip extends StatelessWidget {
   const _InlineNewPostsStrip({
-    required this.count,
+    required this.label,
     required this.onTap,
     required this.onDismiss,
     super.key,
   });
 
-  final int count;
+  final String label;
   final VoidCallback onTap;
   final VoidCallback onDismiss;
 
@@ -1059,7 +1297,7 @@ class _InlineNewPostsStrip extends StatelessWidget {
                 const SizedBox(width: 7),
                 Expanded(
                   child: Text(
-                    '有 $count 条新动态 · 点击更新',
+                    label,
                     style: type.uiLabel.copyWith(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,

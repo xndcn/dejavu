@@ -499,13 +499,18 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
 
   Future<void> _showContextMenu(BuildContext context, Offset globalPos) async {
     final overlay =
-        Overlay.of(context).context.findRenderObject() as RenderBox?;
+        Navigator.of(
+              context,
+              rootNavigator: true,
+            ).overlay?.context.findRenderObject()
+            as RenderBox?;
     if (overlay == null) return;
     final choice = await showMenu<String>(
+      useRootNavigator: true,
       context: context,
       popUpAnimationStyle: AnimationStyle.noAnimation,
       position: RelativeRect.fromRect(
-        Rect.fromLTWH(globalPos.dx, globalPos.dy, 1, 1),
+        overlay.globalToLocal(globalPos) & const Size(1, 1),
         Offset.zero & overlay.size,
       ),
       items: <PopupMenuEntry<String>>[
@@ -541,6 +546,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
 
   Future<void> _showMobileActionSheet(BuildContext context) async {
     await showModalBottomSheet<void>(
+      useRootNavigator: true,
       context: context,
       backgroundColor: Colors.transparent,
       builder: (ctx) => EditorialSheetContainer(

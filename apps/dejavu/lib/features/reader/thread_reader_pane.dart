@@ -69,6 +69,7 @@ class ThreadReaderPane extends ConsumerStatefulWidget {
     this.onOpenAiQa,
     this.onAskFloor,
     this.onOpenThread,
+    this.onOpenMemberTopics,
     this.imageWidgetBuilder,
     this.galleryImageBuilder,
   });
@@ -81,6 +82,7 @@ class ThreadReaderPane extends ConsumerStatefulWidget {
   final VoidCallback? onOpenAiQa;
   final ValueChanged<Post>? onAskFloor;
   final ValueChanged<ThreadSelection>? onOpenThread;
+  final ValueChanged<MemberTopics>? onOpenMemberTopics;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
   final GalleryImageWidgetBuilder? galleryImageBuilder;
 
@@ -215,12 +217,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _keyboardHandle = ref.read(readerKeyboardHandleProvider);
     _prefetcher = ref.read(prefetcherProvider);
 
-    _readFlusher.register(_flushReadProgress);
-    _bindKeyboardHandle();
+    _readingRepository = ref.read(forumRepositoryProvider);
+    _profileStats = ref.read(profileStatsStoreProvider);
     _scrollController.addListener(_onScroll);
     _listController.addListener(_scheduleReadingPositionUpdate);
     _watchThreadSummary();
-    _beginReadingSession();
     unawaited(_loadAnchor(widget.selection.locator, force: false));
     if (widget.selection.openAiOnEnter && widget.onOpenAiSummary != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -266,7 +267,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _cachedSummary = null;
       _dismissedInlineNudge = false;
       _watchThreadSummary();
-      _beginReadingSession();
+      _activeReadSegmentStart = null;
+      _lastReadingInteraction = null;
+      _pendingActiveSeconds = 0;
       unawaited(_loadAnchor(widget.selection.locator, force: false));
       if (widget.selection.openAiOnEnter && widget.onOpenAiSummary != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -300,6 +303,19 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     super.dispose();
   }
 
+  bool _wasCurrent = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (current && !_wasCurrent) {
+      _readFlusher.register(_flushReadProgress);
+      _bindKeyboardHandle();
+    }
+    _wasCurrent = current;
+  }
+
   void _bindKeyboardHandle() {
     _keyboardHandle.scrollPageDown = () => _scrollByViewportFraction(0.85);
     _keyboardHandle.scrollPageUp = () => _scrollByViewportFraction(-0.85);
@@ -322,6 +338,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   void _unbindKeyboardHandle() {
+    if (_keyboardHandle.locatePost != locatePost) return;
     _keyboardHandle.scrollPageDown = null;
     _keyboardHandle.scrollPageUp = null;
     _keyboardHandle.nextFloor = null;
@@ -334,6 +351,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _keyboardHandle.currentSnapshot = null;
   }
 
+  late final ForumRepository _readingRepository;
+  late final ProfileStatsStore _profileStats;
   void _beginReadingSession() {
     final now = DateTime.now();
     _activeReadSegmentStart = now;
@@ -349,6 +368,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   void _touchReadingInteraction() {
+    if (_allPosts.isEmpty) return;
     final now = DateTime.now();
     final start = _activeReadSegmentStart;
     final last = _lastReadingInteraction;
@@ -394,6 +414,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         userId: post.authorId,
         username: post.authorName,
         initialPreview: post.authorPreview,
+        onOpenTopics: widget.onOpenMemberTopics,
         floorsInCurrentThread: floorsCount > 0 ? floorsCount : null,
         onFilterOnlyAuthor: () {
           setState(() {
@@ -410,19 +431,6 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   Future<void> _flushReadProgress([ThreadSelection? selection]) async {
-    final activeSeconds = _consumeActiveReadingSeconds();
-    if (activeSeconds > 0) {
-      try {
-        final siteId = ref.read(forumRepositoryProvider).siteId;
-        await ref
-            .read(profileStatsStoreProvider)
-            .recordReadingActivity(
-              siteId: siteId,
-              activeSecondsDelta: activeSeconds,
-            );
-      } catch (_) {}
-    }
-
     final target = selection ?? widget.selection;
     final postId = _lastVisiblePostId;
     final posts = _allPosts;
@@ -430,15 +438,22 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final effectiveSortKey =
         _lastVisibleSortKey ?? (posts.isNotEmpty ? posts.first.sortKey : null);
     if (effectivePost == null) return;
+    final activeSeconds = _consumeActiveReadingSeconds();
+    if (activeSeconds > 0) {
+      try {
+        await _profileStats.recordReadingActivity(
+          siteId: _readingRepository.siteId,
+          activeSecondsDelta: activeSeconds,
+        );
+      } catch (_) {}
+    }
     try {
-      await ref
-          .read(forumRepositoryProvider)
-          .saveReadProgress(
-            threadId: target.threadId,
-            lastReadPostId: effectivePost,
-            lastReadSortKey: effectiveSortKey,
-            lastReadReplyCount: target.replyCount,
-          );
+      await _readingRepository.saveReadProgress(
+        threadId: target.threadId,
+        lastReadPostId: effectivePost,
+        lastReadSortKey: effectiveSortKey,
+        lastReadReplyCount: target.replyCount,
+      );
     } catch (_) {}
   }
 
@@ -499,6 +514,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           );
         }
 
+        if (_activeReadSegmentStart == null && page.posts.isNotEmpty) {
+          _beginReadingSession();
+        }
         if (firstEmission) {
           firstEmission = false;
           final targetId =

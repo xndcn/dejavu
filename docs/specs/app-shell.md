@@ -30,3 +30,9 @@
 ## 手机滚动交互
 
 - [Compact 壳层](../../apps/dejavu/lib/core/adaptive_shell.dart)局部监听底栏显隐，列表滚动时复用当前页面，底栏按自身含安全区的高度滑出和滑入。回归见 [shell_test.dart](../../apps/dejavu/test/shell_test.dart)。
+
+- [设置分区](../../apps/dejavu/lib/features/settings/settings_page.dart)在可用宽度 840 像素处切换双栏和二级页，两个布局共享当前分区。窄屏使用工作台路由的本地返回记录，并在二级页隐藏悬浮底栏；恢复宽屏后保留所选分区和标题栏。二级页内容向顶对齐。[外壳](../../apps/dejavu/lib/core/adaptive_shell.dart)、[回归测试](../../apps/dejavu/test/settings_test.dart)
+
+- [成员主题导航](../../apps/dejavu/lib/core/app.dart)在手机使用 `/members/:uid/threads`，打开帖子后返回作者列表，再返回原帖；桌面在工作台左栏内压入作者列表，右栏继续承担阅读。左栏返回恢复先前列表和滚动位置，数字键 1/2 和命令面板使用相同的切版入口，退出作者栈并加载指定版块。[双端回归](../../apps/dejavu/test/settings_test.dart)
+
+- 工作台的列表 Navigator 在 Compact 与桌面布局间复用，作者栈、未读筛选、分页及列表位置随窗口缩放保留。读帖和列表快捷键只调用当前有效的组件回调；旧阅读器退场不影响新阅读器。[导航](../../apps/dejavu/lib/core/app.dart)、[快捷键](../../apps/dejavu/lib/core/keyboard_shortcuts.dart)、[双端回归](../../apps/dejavu/test/settings_test.dart)

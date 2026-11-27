@@ -32,12 +32,11 @@ String formatGroupedInt(int value) {
   return buf.toString();
 }
 
-/// Formats a UTC date into local `YYYY-MM-DD`.
+/// Formats the calendar fields of a date. Convert instants to local time at the call site.
 String formatShortDate(DateTime dt) {
-  final local = dt.toLocal();
-  final m = local.month.toString().padLeft(2, '0');
-  final d = local.day.toString().padLeft(2, '0');
-  return '${local.year}-$m-$d';
+  final m = dt.month.toString().padLeft(2, '0');
+  final d = dt.day.toString().padLeft(2, '0');
+  return '${dt.year}-$m-$d';
 }
 
 /// Formats a UTC timestamp into compact relative Chinese text.
@@ -61,11 +60,12 @@ String formatRelativeMoment(DateTime utc, {DateTime? now}) {
   if (local.year == ref.year) {
     return '${local.month}-${local.day}';
   }
-  return formatShortDate(utc);
+  return formatShortDate(local);
 }
 
 String boardDisplayLabel(String boardId) {
   return switch (boardId) {
+    '' => '未知版块',
     '2' => 'Discovery',
     '64' => '只讨论 2.0',
     '70' => '俄乌战争',
@@ -389,9 +389,9 @@ class _ProfileMetadataGrid extends StatelessWidget {
       if (profile.pageViews != null)
         ('空间访问', formatGroupedInt(profile.pageViews!)),
       if (profile.lastVisitAt != null)
-        ('上次访问', formatShortDate(profile.lastVisitAt!)),
+        ('上次访问', formatShortDate(profile.lastVisitAt!.toLocal())),
       if (profile.lastPostAt != null)
-        ('最后发表', formatShortDate(profile.lastPostAt!)),
+        ('最后发表', formatShortDate(profile.lastPostAt!.toLocal())),
       for (final e in profile.extCredits.entries) (e.key, '${e.value}'),
       if (profile.buyerCredit != null) ('买家信用', '${profile.buyerCredit}'),
       if (profile.sellerCredit != null) ('卖家信用', '${profile.sellerCredit}'),
@@ -614,6 +614,21 @@ class CircadianRhythmChart extends StatelessWidget {
     );
     final maxScore = scores.fold<int>(0, math.max);
     final peak = insights.peakHour;
+    final shares = insights.boardShares;
+    final total = shares.fold(0, (sum, s) => sum + s.readCount);
+    final percents = {for (final s in shares) s: s.readCount * 100 ~/ total};
+    final byRemainder = shares.toList()
+      ..sort((a, b) {
+        final result = (b.readCount * 100 % total).compareTo(
+          a.readCount * 100 % total,
+        );
+        return result != 0 ? result : a.boardGroupId.compareTo(b.boardGroupId);
+      });
+    final remaining =
+        100 - percents.values.fold<int>(0, (sum, value) => sum + value);
+    for (final s in byRemainder.take(remaining)) {
+      percents[s] = percents[s]! + 1;
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -720,7 +735,7 @@ class CircadianRhythmChart extends StatelessWidget {
                     ),
                     const SizedBox(width: 5),
                     Text(
-                      '${share.label} ${(share.fraction * 100).round()}%',
+                      '${share.label} ${percents[share]}%',
                       style: type.metaMono.copyWith(fontSize: 11),
                     ),
                   ],

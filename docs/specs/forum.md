@@ -24,3 +24,7 @@
 - Buy & Sell 版块（`fid=6` 及其子版块）自动运行 `TradeSignalExtractor` 提取零 Token 价格/已出/包邮徽标。
 - 23 份脱敏真实 GBK 样本（含 `d-space-self.html`、`d-space-141634.html`、`d-user-threads-141634.html`）的全部楼层与空间档案均通过 `Content.validate()`、`ContentCodec` 往返及解析回归验证。
 - `DiscuzThreadPageParser` 在零额外网络请求下同步从 `td.postauthor` 提取 `AuthorPreview` 快照；`Discuz7Adapter` 实现 `UserProfileAdapter`，解析 `space.php?uid=...`（含在线总计/本月/升级剩余小时、威望/金钱、买/卖家信用评价）及 `search.php?srchuid=...`（含 `searchid` 分页）。
+
+- [AuthorPreview](../../packages/forum_core/lib/src/user_profile.dart)的 JSON 往返保留楼层作者的可空字段、在线标记及 UTC 时间，供离线缓存重建成员预览。
+
+- [UserThreadsPage](../../packages/forum_core/lib/src/user_profile.dart) 提供作者搜索页 JSON 往返，保留有序条目、日期、交易信号和服务端下一页路径，供离线读取及分页续查。

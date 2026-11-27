@@ -33,6 +33,7 @@ class DejavuKeyboardShortcutsLayer extends ConsumerStatefulWidget {
     this.onDismissModal,
     this.isCheatsheetOpen,
     this.isOnWorkspace,
+    this.exitAuthorFeed,
   });
 
   final Widget child;
@@ -42,6 +43,7 @@ class DejavuKeyboardShortcutsLayer extends ConsumerStatefulWidget {
   final VoidCallback? onDismissModal;
   final bool Function()? isCheatsheetOpen;
   final bool Function()? isOnWorkspace;
+  final bool Function()? exitAuthorFeed;
 
   @override
   ConsumerState<DejavuKeyboardShortcutsLayer> createState() =>
@@ -99,6 +101,9 @@ class _DejavuKeyboardShortcutsLayerState
         ref.read(aiSidePaneOpenProvider.notifier).set(false);
         return true;
       }
+      if (onWorkspace && (widget.exitAuthorFeed?.call() ?? false)) {
+        return true;
+      }
       if (onWorkspace && ref.read(selectedThreadProvider) != null) {
         ref.read(selectedThreadProvider.notifier).select(null);
         return true;
@@ -133,20 +138,8 @@ class _DejavuKeyboardShortcutsLayerState
     final reader = ref.read(readerKeyboardHandleProvider);
     final activeTab = ref.read(activeNavTabProvider);
 
-    if (key == LogicalKeyboardKey.digit1) {
-      ref.read(activeNavTabProvider.notifier).set(0);
-      ref.read(activeParentBoardProvider.notifier).set('2');
-      ref.read(activeSubforumIdProvider.notifier).set(null);
-      ref.read(activeSubforumNameProvider.notifier).set(null);
-      feed.refresh?.call();
-      return true;
-    }
-    if (key == LogicalKeyboardKey.digit2) {
-      ref.read(activeNavTabProvider.notifier).set(0);
-      ref.read(activeParentBoardProvider.notifier).set('6');
-      ref.read(activeSubforumIdProvider.notifier).set(null);
-      ref.read(activeSubforumNameProvider.notifier).set(null);
-      feed.refresh?.call();
+    if (key == LogicalKeyboardKey.digit1 || key == LogicalKeyboardKey.digit2) {
+      openWorkspaceBoard(ref, key == LogicalKeyboardKey.digit1 ? '2' : '6');
       return true;
     }
     if (key == LogicalKeyboardKey.digit3) {
@@ -161,7 +154,12 @@ class _DejavuKeyboardShortcutsLayerState
       return true;
     }
     if (key == LogicalKeyboardKey.keyU && activeTab == 0) {
-      ref.read(unreadOnlyProvider.notifier).toggle();
+      final toggle = feed.toggleUnread;
+      if (toggle != null) {
+        toggle();
+      } else {
+        ref.read(unreadOnlyProvider.notifier).toggle();
+      }
       return true;
     }
     if (key == LogicalKeyboardKey.keyS &&

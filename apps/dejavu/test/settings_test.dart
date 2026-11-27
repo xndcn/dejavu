@@ -1,14 +1,19 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
-import 'package:dejavu/features/reader/thread_reader_pane.dart';
+import 'package:dejavu/features/profile/profile_widgets.dart';
+import 'package:dejavu/core/app.dart';
 import 'package:dejavu/features/settings/settings_page.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forum_core/forum_core.dart';
@@ -60,6 +65,11 @@ class _SettingsStubAdapter implements UserProfileAdapter {
     this.threadPage,
   });
 
+  Completer<UserProfile>? pendingProfile;
+  bool failNextPage = true;
+  bool failReader = false;
+  bool failSearch = false;
+  int detailRequests = 0;
   bool loggedOut = false;
   final Map<String, UserProfile> profiles;
   final Map<String, UserThreadsPage> userThreads;
@@ -89,15 +99,64 @@ class _SettingsStubAdapter implements UserProfileAdapter {
     int page = 1,
     ThreadListMode mode = ThreadListMode.latest,
     TransferProgressCallback? onProgress,
-  }) => throw UnimplementedError();
+  }) async {
+    final topic = threadPage!;
+    return ThreadListPage(
+      boardId: boardId,
+      page: 1,
+      totalPages: 1,
+      threads: [
+        ThreadSummary(
+          id: boardId == '6' ? '60001' : topic.threadId,
+          boardId: boardId,
+          title: boardId == '6' ? '买卖区样本' : topic.title,
+          authorName: 'hummer1114',
+          authorId: '141634',
+          createdDate: DateTime.utc(2026),
+          replyCount: 1,
+          viewCount: 3,
+          lastPostAt: DateTime.utc(2026),
+          lastPosterName: 'buskin',
+        ),
+      ],
+    );
+  }
+
   @override
   Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) async {
+    if (threadId == '99001') {
+      detailRequests++;
+      if (failReader) throw const NetworkException('正文请求失败');
+      return ThreadPage(
+        threadId: threadId,
+        boardId: '6',
+        title: 'Sony A7C2',
+        page: 1,
+        totalPages: 1,
+        posts: [
+          Post(
+            id: '99002',
+            sortKey: 99002,
+            floor: 1,
+            authorName: 'buskin',
+            authorId: '519842',
+            postedAt: DateTime.utc(2026),
+            rawHtml: '<p>出售相机正文</p>',
+            contentHash: 'cam',
+            content: Content([
+              TextBlock(const [TextRun('出售相机正文')]),
+            ]),
+          ),
+        ],
+      );
+    }
     if (threadPage != null) return threadPage!;
     throw UnimplementedError();
   }
 
   @override
   Future<UserProfile> fetchUserProfile(String userId) async {
+    if (pendingProfile != null) return pendingProfile!.future;
     final p = profiles[userId];
     if (p != null) return p;
     return UserProfile(
@@ -112,6 +171,31 @@ class _SettingsStubAdapter implements UserProfileAdapter {
     String userId, {
     String? pagePath,
   }) async {
+    if (failSearch) throw const NetworkException('搜索离线');
+    if (pagePath == 'page=2') {
+      if (failNextPage) throw const NetworkException('第二页离线');
+      return UserThreadsPage(
+        userId: userId,
+        page: 2,
+        totalPages: 2,
+        totalCount: 2,
+        items: [
+          UserThreadItem(
+            threadId: '99003',
+            title: '作者第二页的主题',
+            boardId: '2',
+            boardName: 'Discovery',
+            authorId: userId,
+            authorName: 'buskin',
+            createdDate: DateTime.utc(2026),
+            replyCount: 0,
+            viewCount: 2,
+            lastPostAt: DateTime.utc(2026),
+            lastPosterName: 'buskin',
+          ),
+        ],
+      );
+    }
     return userThreads[userId] ??
         UserThreadsPage(
           userId: userId,
@@ -135,6 +219,47 @@ class _SettingsStubAdapter implements UserProfileAdapter {
 }
 
 void main() {
+  test('forum calendar dates retain their year, month and day', () {
+    expect(formatShortDate(DateTime.utc(2012, 7, 23)), '2012-07-23');
+  });
+  testWidgets('reading share labels sum to 100 for a 7:1 split', (
+    tester,
+  ) async {
+    final insights = ReadingInsightsSnapshot(
+      totalThreadsRead: 8,
+      totalActiveSeconds: 0,
+      weekActiveSeconds: 0,
+      weekThreadsOpened: 8,
+      hourlySeconds: List.filled(24, 0),
+      hourlyOpens: List.filled(24, 0),
+      dailyHeatmap: [],
+      boardShares: const [
+        BoardReadingShare(
+          boardGroupId: '2',
+          label: 'Discovery',
+          readCount: 7,
+          fraction: .875,
+        ),
+        BoardReadingShare(
+          boardGroupId: '6',
+          label: 'Buy & Sell',
+          readCount: 1,
+          fraction: .125,
+        ),
+      ],
+      aiSummaryCount: 0,
+      aiDigestCount: 0,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+        home: Scaffold(body: CircadianRhythmChart(insights: insights)),
+      ),
+    );
+    expect(find.text('Discovery 88%'), findsOneWidget);
+    expect(find.text('Buy & Sell 12%'), findsOneWidget);
+  });
+
   testWidgets(
     'SettingsPage handles libsecret fallback dialog, tests connection, exports RFC 4180 CSV, and clears cache without losing read progress',
     (tester) async {
@@ -437,6 +562,19 @@ void main() {
         contains(DejavuFonts.serifCjk),
       );
 
+      // A compact detail and the desktop column share the selected section.
+      await tester.binding.setSurfaceSize(const Size(800, 760));
+      await tester.pumpAndSettle();
+      expect(find.text('TYPOGRAPHY & THEME'), findsOneWidget);
+      await tester.binding.setSurfaceSize(const Size(1100, 1200));
+      await tester.pumpAndSettle();
+      expect(find.text('TYPOGRAPHY & THEME'), findsNothing);
+      expect(find.text(previewTitle), findsOneWidget);
+      expect(
+        container.read(meWorkspaceSectionProvider),
+        MeWorkspaceSection.appearance,
+      );
+
       // Toggle off serif headings via the EditorialSwitch on the heading row
       await tester.tap(find.byType(EditorialSwitch).first);
       await tester.pumpAndSettle();
@@ -561,6 +699,10 @@ void main() {
         ],
       );
 
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(412, 915);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       ThreadSelection? openedSelection;
       await tester.binding.setSurfaceSize(const Size(412, 915));
       await tester.pumpWidget(
@@ -590,6 +732,22 @@ void main() {
       expect(find.text('24 小时阅读节律'), findsOneWidget);
       expect(find.text('深度评测：Linux 桌面主力三年体验'), findsOneWidget);
 
+      final response = adapter.pendingProfile = Completer<UserProfile>();
+      bool refreshDone = false;
+      final refresh = tester
+          .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+          .onRefresh()
+          .whenComplete(() {
+            refreshDone = true;
+          });
+      await tester.pump();
+      expect(refreshDone, isFalse);
+      response.completeError(const NetworkException('档案刷新失败'));
+      await tester.pumpAndSettle();
+      await refresh;
+      expect(find.text('档案刷新失败'), findsOneWidget);
+      expect(find.text('testuser'), findsOneWidget);
+
       // Drill down into FootprintPage and open thread
       await tester.ensureVisible(
         find.byKey(const Key('me_open_all_footprint')),
@@ -604,6 +762,9 @@ void main() {
       await tester.tap(find.text('深度评测：Linux 桌面主力三年体验'));
       await tester.pumpAndSettle();
       expect(openedSelection?.threadId, 't_read_1');
+      expect(find.text('全部阅读足迹'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
 
       // Drill down into Appearance secondary page on mobile
       await tester.scrollUntilVisible(
@@ -615,6 +776,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('DISCOVERY · 实时排印标本'), findsOneWidget);
 
+      final detailContext = tester.element(find.text('TYPOGRAPHY & THEME'));
+      expect(
+        ModalRoute.of(detailContext)!.popDisposition,
+        RoutePopDisposition.doNotPop,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(
+        container.read(meWorkspaceSectionProvider),
+        MeWorkspaceSection.overview,
+      );
+
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
       await tester.runAsync(() => db.close());
@@ -623,248 +796,392 @@ void main() {
     },
   );
 
-  testWidgets(
-    'tapping a floor avatar opens MemberDossier with instant preview, local intersection, remote threads, and Only-Author filter',
-    (tester) async {
-      final now = DateTime.now().toUtc();
-      SharedPreferences.setMockInitialValues(<String, Object>{});
-      final prefs = await SharedPreferences.getInstance();
-      final db = DejavuDatabase(NativeDatabase.memory());
-      final tmp = Directory.systemTemp.createTempSync('dejavu_member_test_');
+  for (final wide in [true, false]) {
+    testWidgets(
+      'member dossier opens shared author feed, retries and returns (wide=$wide)',
+      (tester) async {
+        final now = DateTime.now().toUtc();
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final db = DejavuDatabase(NativeDatabase.memory());
+        final tmp = Directory.systemTemp.createTempSync('dejavu_member_test_');
 
-      final threadPage = ThreadPage(
-        threadId: '3259384',
-        title: '苏州旅游汇总',
-        boardId: '2',
-        page: 1,
-        totalPages: 1,
-        posts: <Post>[
-          Post(
-            id: '101',
-            sortKey: 101,
-            floor: 1,
-            authorName: 'hummer1114',
-            authorId: '141634',
-            postedAt: now,
-            content: Content(<Block>[
-              TextBlock(<Inline>[const TextRun('楼主正文内容')]),
-            ]),
-            rawHtml: '<p>楼主正文内容</p>',
-            contentHash: 'h1',
-            authorPreview: const AuthorPreview(
-              userId: '141634',
-              username: 'hummer1114',
-              userGroup: '西方失落～',
-              postCount: 36527,
-              digestCount: 1,
-              onlineHours: 14544,
-            ),
-          ),
-          Post(
-            id: '102',
-            sortKey: 102,
-            floor: 2,
-            authorName: 'buskin',
-            authorId: '519842',
-            postedAt: now,
-            content: Content(<Block>[
-              TextBlock(<Inline>[const TextRun('二楼路人回复内容')]),
-            ]),
-            rawHtml: '<p>二楼路人回复内容</p>',
-            contentHash: 'h2',
-            authorPreview: const AuthorPreview(
-              userId: '519842',
-              username: 'buskin',
-              userGroup: '中级会员',
-              postCount: 412,
-              onlineHours: 320,
-            ),
-          ),
-        ],
-      );
-
-      final adapter = _SettingsStubAdapter(
-        threadPage: threadPage,
-        profiles: <String, UserProfile>{
-          '519842': UserProfile(
-            userId: '519842',
-            username: 'buskin',
-            fetchedAt: now,
-            userGroup: '中级会员',
-            postCount: 412,
-            digestCount: 2,
-            credits: 88,
-            onlineHours: 320,
-            buyerCredit: 5,
-            sellerCredit: 3,
-          ),
-        },
-        userThreads: <String, UserThreadsPage>{
-          '519842': UserThreadsPage(
-            userId: '519842',
-            page: 1,
-            totalPages: 1,
-            totalCount: 1,
-            items: <UserThreadItem>[
-              UserThreadItem(
-                threadId: '99001',
-                title: '[出] Sony A7C2 银色 ¥11200 包邮',
-                boardId: '6',
-                boardName: 'Buy & Sell',
-                authorId: '519842',
-                authorName: 'buskin',
-                createdDate: now,
-                replyCount: 12,
-                viewCount: 300,
-                lastPostAt: now,
-                lastPosterName: 'alice',
-                tradeSignal: const TradeSignal(
-                  kind: TradeKind.sell,
-                  priceText: '¥11200',
-                  isFreeShipping: true,
-                ),
+        final threadPage = ThreadPage(
+          threadId: '3259384',
+          title: '苏州旅游汇总',
+          boardId: '2',
+          page: 1,
+          totalPages: 1,
+          posts: <Post>[
+            Post(
+              id: '101',
+              sortKey: 101,
+              floor: 1,
+              authorName: 'hummer1114',
+              authorId: '141634',
+              postedAt: now,
+              content: Content(<Block>[
+                TextBlock(<Inline>[const TextRun('楼主正文内容')]),
+              ]),
+              rawHtml: '<p>楼主正文内容</p>',
+              contentHash: 'h1',
+              authorPreview: const AuthorPreview(
+                userId: '141634',
+                username: 'hummer1114',
+                userGroup: '西方失落～',
+                postCount: 36527,
+                digestCount: 1,
+                onlineHours: 14544,
               ),
-            ],
-          ),
-        },
-      );
-
-      final scheduler = RequestScheduler(
-        minSpacing: Duration.zero,
-        maxSpacing: Duration.zero,
-      );
-      final repo = ForumRepository(
-        adapter: adapter,
-        db: db,
-        scheduler: scheduler,
-        reparser: const DiscuzIsolateReparser(useIsolate: false),
-      );
-      final statsStore = ProfileStatsStore(db);
-
-      // Seed local intersection: user previously read a Buy & Sell post by buskin
-      await db
-          .into(db.threadMetaTable)
-          .insert(
-            ThreadMetaTableCompanion.insert(
-              siteId: '4d4y',
-              threadId: '88001',
-              boardId: '6',
-              title: '[已出] ThinkPad X1 Nano ¥4500',
+            ),
+            Post(
+              id: '102',
+              sortKey: 102,
+              floor: 2,
               authorName: 'buskin',
               authorId: '519842',
-              createdDateMs: now.millisecondsSinceEpoch,
-              lastPostAtMs: now.millisecondsSinceEpoch,
-              lastPosterName: 'buskin',
-              fetchedAtMs: now.millisecondsSinceEpoch,
-            ),
-          );
-      await repo.saveReadProgress(
-        threadId: '88001',
-        lastReadPostId: 'p88',
-        lastReadSortKey: 1,
-      );
-
-      final deps = AppDependencies(
-        adapter: adapter,
-        database: db,
-        scheduler: scheduler,
-        repository: repo,
-        prefetcher: Prefetcher(repo),
-        summaryStore: DriftSummaryStore(db),
-        hotRadarStore: DriftHotRadarStore(db),
-        dailyDigestStore: DriftDailyDigestStore(db),
-        usageLedger: DriftUsageLedger(db),
-        cacheEvictor: CacheEvictor(db),
-        historyPruner: HistoryPruner(db),
-        avatarCache: AvatarDiskCache(tmp),
-        prefs: prefs,
-        secretStore: MemorySecretStore(),
-        profileStatsStore: statsStore,
-        supportDirPath: tmp.path,
-      );
-      addTearDown(() {
-        scheduler.close();
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
-      });
-
-      final container = ProviderContainer(
-        overrides: [
-          appDependenciesProvider.overrideWithValue(deps),
-          appSettingsProvider.overrideWith(
-            () => AppSettingsController(
-              prefs: prefs,
-              initialSecretStore: deps.secretStore,
-              supportDirPath: tmp.path,
-            ),
-          ),
-        ],
-      );
-
-      await tester.binding.setSurfaceSize(const Size(1100, 900));
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
-            home: const Scaffold(
-              body: ThreadReaderPane(
-                selection: ThreadSelection(
-                  threadId: '3259384',
-                  locator: PageNumber(1),
-                ),
-                isWide: true,
+              postedAt: now,
+              content: Content(<Block>[
+                TextBlock(<Inline>[const TextRun('二楼路人回复内容')]),
+              ]),
+              rawHtml: '<p>二楼路人回复内容</p>',
+              contentHash: 'h2',
+              authorPreview: const AuthorPreview(
+                userId: '519842',
+                username: 'buskin',
+                userGroup: '中级会员',
+                postCount: 412,
+                onlineHours: 320,
               ),
             ),
+          ],
+        );
+
+        final adapter = _SettingsStubAdapter(
+          threadPage: threadPage,
+          profiles: <String, UserProfile>{
+            '519842': UserProfile(
+              userId: '519842',
+              username: 'buskin',
+              fetchedAt: now,
+              userGroup: '中级会员',
+              postCount: 412,
+              digestCount: 2,
+              credits: 88,
+              onlineHours: 320,
+              buyerCredit: 5,
+              sellerCredit: 3,
+            ),
+          },
+          userThreads: <String, UserThreadsPage>{
+            '519842': UserThreadsPage(
+              userId: '519842',
+              page: 1,
+              totalPages: 2,
+              totalCount: 2,
+              nextPagePath: 'page=2',
+              items: <UserThreadItem>[
+                UserThreadItem(
+                  threadId: '99001',
+                  title: '[出] Sony A7C2 银色 ¥11200 包邮',
+                  boardId: '6',
+                  boardName: 'Buy & Sell',
+                  authorId: '519842',
+                  authorName: 'buskin',
+                  createdDate: now,
+                  replyCount: 12,
+                  viewCount: 300,
+                  lastPostAt: now,
+                  lastPosterName: 'alice',
+                  tradeSignal: const TradeSignal(
+                    kind: TradeKind.sell,
+                    priceText: '¥11200',
+                    isFreeShipping: true,
+                  ),
+                ),
+              ],
+            ),
+          },
+        );
+
+        final scheduler = RequestScheduler(
+          minSpacing: Duration.zero,
+          maxSpacing: Duration.zero,
+        );
+        final repo = ForumRepository(
+          adapter: adapter,
+          db: db,
+          scheduler: scheduler,
+          reparser: const DiscuzIsolateReparser(useIsolate: false),
+        );
+        final statsStore = ProfileStatsStore(db);
+
+        // Seed local intersection: user previously read a Buy & Sell post by buskin
+        await db
+            .into(db.threadMetaTable)
+            .insert(
+              ThreadMetaTableCompanion.insert(
+                siteId: '4d4y',
+                threadId: '88001',
+                boardId: '6',
+                title: '[已出] ThinkPad X1 Nano ¥4500',
+                authorName: 'buskin',
+                authorId: '519842',
+                createdDateMs: now.millisecondsSinceEpoch,
+                lastPostAtMs: now.millisecondsSinceEpoch,
+                lastPosterName: 'buskin',
+                fetchedAtMs: now.millisecondsSinceEpoch,
+              ),
+            );
+        await repo.saveReadProgress(
+          threadId: '88001',
+          lastReadPostId: 'p88',
+          lastReadSortKey: 1,
+        );
+
+        final deps = AppDependencies(
+          adapter: adapter,
+          database: db,
+          scheduler: scheduler,
+          repository: repo,
+          prefetcher: Prefetcher(repo),
+          summaryStore: DriftSummaryStore(db),
+          hotRadarStore: DriftHotRadarStore(db),
+          dailyDigestStore: DriftDailyDigestStore(db),
+          usageLedger: DriftUsageLedger(db),
+          cacheEvictor: CacheEvictor(db),
+          historyPruner: HistoryPruner(db),
+          avatarCache: AvatarDiskCache(tmp),
+          prefs: prefs,
+          secretStore: MemorySecretStore(),
+          profileStatsStore: statsStore,
+          supportDirPath: tmp.path,
+        );
+        addTearDown(() {
+          scheduler.close();
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+
+        final container = ProviderContainer(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: deps.secretStore,
+                supportDirPath: tmp.path,
+              ),
+            ),
+          ],
+        );
+
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = wide
+            ? const Size(1100, 960)
+            : const Size(412, 915);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const DejavuApp(
+              initialLocation: '/',
+              enableWindowControls: false,
+            ),
           ),
-        ),
-      );
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 80)),
-      );
-      await tester.pumpAndSettle();
+        );
+        Future<void> settle() async {
+          await tester.pump();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 60)),
+          );
+          await tester.pumpAndSettle();
+        }
 
-      // Tap #2 floor author avatar (buskin)
-      await tester.tap(find.byKey(const ValueKey<String>('floor_avatar_102')));
-      await tester.pumpAndSettle();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 60)),
-      );
-      await tester.pumpAndSettle();
+        await settle();
+        await tester.tap(find.byKey(const ValueKey('feed_3259384')));
+        await settle();
 
-      // Verify Member Dossier rendered 4D4Y profile + local Buy & Sell intersection
-      expect(find.text('MEMBER DOSSIER · 4D4Y'), findsOneWidget);
-      expect(find.text('412'), findsOneWidget);
-      expect(find.text('[已出] ThinkPad X1 Nano ¥4500'), findsOneWidget);
+        // Tap #2 floor author avatar (buskin)
+        await tester.tap(
+          find.byKey(const ValueKey<String>('floor_avatar_102')),
+        );
+        await tester.pumpAndSettle();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)),
+        );
+        await tester.pumpAndSettle();
 
-      // Load TA's remote threads
-      await tester.tap(find.byKey(const Key('member_dossier_load_threads')));
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 60)),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('[出] Sony A7C2 银色 ¥11200 包邮'), findsOneWidget);
+        // Verify Member Dossier rendered 4D4Y profile + local Buy & Sell intersection
+        expect(find.text('MEMBER DOSSIER · 4D4Y'), findsOneWidget);
+        expect(find.text('412'), findsOneWidget);
+        expect(find.text('[已出] ThinkPad X1 Nano ¥4500'), findsOneWidget);
 
-      // Tap "本帖只看 TA" -> closes drawer & filters thread to only buskin's floor!
-      await tester.tap(find.byKey(const Key('member_dossier_only_author')));
-      await tester.pumpAndSettle();
+        // Load TA's remote threads
+        final openTopics = find.byKey(const Key('member_dossier_load_threads'));
+        await tester.ensureVisible(openTopics);
+        await tester.tap(openTopics);
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('[出] Sony A7C2 银色 ¥11200 包邮'), findsOneWidget);
 
-      expect(find.text('二楼路人回复内容'), findsOneWidget);
-      expect(find.text('楼主正文内容'), findsNothing);
-      expect(find.text('只看 buskin ×'), findsOneWidget);
+        expect(find.text('buskin 的主题'), findsOneWidget);
+        expect(find.text('MEMBER DOSSIER · 4D4Y'), findsNothing);
+        expect(find.byKey(const ValueKey('feed_99001')), findsOneWidget);
+        if (wide) {
+          final rect = tester.getRect(find.byKey(const ValueKey('feed_99001')));
+          final click = Offset(rect.right - 12, rect.center.dy);
+          final mouse = await tester.createGesture(
+            kind: PointerDeviceKind.mouse,
+            buttons: kSecondaryMouseButton,
+          );
+          await mouse.down(click);
+          await mouse.up();
+          await settle();
+          expect(
+            tester.getRect(find.byType(PopupMenuItem<String>).first).left,
+            closeTo(click.dx, 3),
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settle();
+          await mouse.removePointer();
+        } else {
+          adapter.failReader = true;
+          await tester.tap(find.byKey(const Key('feed_unread_toggle')));
+          await tester.tap(find.byKey(const ValueKey('feed_99001')));
+          await settle();
+          expect(find.text('正文请求失败'), findsOneWidget);
+          await tester.binding.handlePopRoute();
+          await settle();
+          expect(find.byKey(const ValueKey('feed_99001')), findsOneWidget);
+          expect(
+            await tester.runAsync(() => repo.loadReadProgress('99001')),
+            isNull,
+          );
+          adapter.failReader = false;
+          await tester.tap(find.byKey(const Key('feed_unread_toggle')));
+          await settle();
+        }
+        final next = find.text('加载下一页');
+        await tester.ensureVisible(next);
+        await tester.tap(next);
+        await tester.pumpAndSettle();
+        expect(find.text('第二页离线'), findsOneWidget);
+        expect(find.text('[出] Sony A7C2 银色 ¥11200 包邮'), findsOneWidget);
+        adapter.failNextPage = false;
+        await tester.ensureVisible(find.text('重试下一页'));
+        await tester.tap(find.text('重试下一页'));
+        await tester.pumpAndSettle();
+        expect(find.text('第二页离线'), findsNothing);
+        expect(find.text('作者第二页的主题'), findsOneWidget);
+        expect(find.text('[出] Sony A7C2 银色 ¥11200 包邮'), findsOneWidget);
+        if (wide) {
+          tester.view.physicalSize = const Size(720, 900);
+          await settle();
+          expect(find.text('作者第二页的主题'), findsOneWidget);
+          tester.view.physicalSize = const Size(1100, 960);
+          await settle();
+          expect(find.text('buskin 的主题'), findsOneWidget);
+        }
+        await tester.tap(find.byKey(const ValueKey('feed_99001')));
+        await settle();
+        expect(find.text('出售相机正文'), findsOneWidget);
+        if (wide) {
+          final requests = adapter.detailRequests;
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+          await settle();
+          expect(adapter.detailRequests, greaterThan(requests));
+        }
+        if (!wide) {
+          await tester.binding.handlePopRoute();
+          await settle();
+          expect(find.text('buskin 的主题'), findsOneWidget);
+        }
+        if (wide) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        } else {
+          await tester.tap(find.byTooltip('返回').first);
+        }
+        await settle();
+        if (wide) {
+          await tester.tap(find.byKey(const ValueKey('feed_3259384')));
+          await settle();
+        }
+        await tester.tap(find.byKey(const ValueKey('floor_avatar_102')));
+        await settle();
+        await tester.ensureVisible(
+          find.byKey(const Key('member_dossier_only_author')),
+        );
 
-      // Verify reading_activity recorded the thread open
-      final insights = await tester.runAsync(
-        () => statsStore.loadReadingInsights('4d4y'),
-      );
-      expect(insights!.weekThreadsOpened, greaterThanOrEqualTo(1));
+        // Tap "本帖只看 TA" -> closes drawer & filters thread to only buskin's floor!
+        await tester.tap(find.byKey(const Key('member_dossier_only_author')));
+        await tester.pumpAndSettle();
 
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(milliseconds: 50));
-      await tester.runAsync(() => db.close());
-      container.dispose();
-      await tester.binding.setSurfaceSize(null);
-    },
-  );
+        expect(find.text('二楼路人回复内容'), findsOneWidget);
+        expect(find.text('楼主正文内容'), findsNothing);
+        if (wide) expect(find.text('只看 buskin ×'), findsOneWidget);
+
+        if (wide) {
+          await tester.tap(find.byKey(const ValueKey('floor_avatar_102')));
+          await settle();
+          await tester.tap(openTopics);
+          await settle();
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          await settle();
+          await tester.enterText(
+            find.byKey(const Key('command_palette_input')),
+            'Buy',
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await settle();
+          expect(find.text('buskin 的主题'), findsNothing);
+          expect(
+            find.descendant(
+              of: find.byKey(const ValueKey('feed_60001')),
+              matching: find.text('买卖区样本'),
+            ),
+            findsOneWidget,
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
+          await settle();
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+          await settle();
+          expect(
+            find.descendant(
+              of: find.byKey(const ValueKey('feed_60001')),
+              matching: find.text('买卖区样本'),
+            ),
+            findsOneWidget,
+          );
+        } else {
+          adapter.failSearch = true;
+          await tester.tap(find.byKey(const ValueKey('floor_avatar_102')));
+          await settle();
+          await tester.ensureVisible(openTopics);
+          await tester.tap(openTopics);
+          await settle();
+          expect(find.text('作者第二页的主题'), findsOneWidget);
+        }
+        // Verify reading_activity recorded the thread open
+        final insights = await tester.runAsync(
+          () => statsStore.loadReadingInsights('4d4y'),
+        );
+        expect(insights!.weekThreadsOpened, greaterThanOrEqualTo(1));
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(() => db.close());
+        container.dispose();
+        await tester.binding.setSurfaceSize(null);
+      },
+      variant: TargetPlatformVariant.only(
+        wide ? TargetPlatform.linux : TargetPlatform.android,
+      ),
+    );
+  }
 }

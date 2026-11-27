@@ -377,6 +377,56 @@ void main() {
       });
 
       test(
+        'cache hit preserves author preview and history uses the known reply count for a direct open',
+        () async {
+          final preview = AuthorPreview(
+            userId: '11',
+            username: 'member',
+            userGroup: 'member group',
+            rankLevel: 3,
+            isOnline: true,
+            postCount: 57,
+            credits: 22,
+            digestCount: 2,
+            onlineHours: 14.5,
+            readAccess: 10,
+            registeredAt: DateTime.utc(2012, 7, 23),
+            lastVisitAt: now,
+          );
+          adapter.onPage = (id, locator) async => ThreadPage(
+            threadId: id,
+            title: 'member topic',
+            boardId: '6',
+            page: 1,
+            totalPages: 1,
+            posts: [_makePost(11, 'text').copyWith(authorPreview: preview)],
+          );
+          await repo.refreshThreadPage('remote', const PageNumber(1));
+          expect(
+            (await repo.watchThreadPage('remote', const PageNumber(1)).first)
+                .posts
+                .single
+                .authorPreview,
+            preview,
+          );
+          await repo.saveReadProgress(
+            threadId: 'remote',
+            lastReadPostId: '11',
+            lastReadReplyCount: 99,
+          );
+          final stats = ProfileStatsStore(db);
+          expect((await stats.loadFootprint('4d4y')).single.replyCount, 99);
+          expect(
+            (await stats.loadLocalUserIntersection(
+              '4d4y',
+              '11',
+            )).readThreads.single.replyCount,
+            99,
+          );
+        },
+      );
+
+      test(
         'caches latest list, isolates hot/digest, records snapshots, and handles SWR',
         () async {
           adapter.onList = (boardId, page, mode) async {

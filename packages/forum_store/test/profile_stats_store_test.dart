@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:drift/native.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
@@ -8,6 +10,7 @@ class _StubProfileAdapter implements UserProfileAdapter {
 
   UserProfile profile;
   int fetchCount = 0;
+  Future<UserThreadsPage> Function(String, String?)? search;
 
   @override
   String get siteId => '4d4y';
@@ -50,7 +53,7 @@ class _StubProfileAdapter implements UserProfileAdapter {
 
   @override
   Future<UserThreadsPage> fetchUserThreads(String userId, {String? pagePath}) =>
-      throw UnimplementedError();
+      search!(userId, pagePath);
   @override
   Uri userProfileWebUri(String userId) =>
       Uri.parse('https://www.4d4y.com/forum/space.php?uid=$userId');
@@ -59,6 +62,198 @@ class _StubProfileAdapter implements UserProfileAdapter {
 }
 
 void main() {
+  test(
+    'v3 migration, atomic mark-read and durable paged author results',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('dejavu_member_pages_');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/archive.sqlite');
+      final old = DejavuDatabase(NativeDatabase(file));
+      // v3 could leave an explicit mark without the metadata needed by a join.
+      await old
+          .into(old.readStateTable)
+          .insert(
+            ReadStateTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: 'old',
+              lastOpenedAtMs: 42,
+            ),
+          );
+      await old.customStatement('DROP TABLE member_topic_page');
+      await old.customStatement('PRAGMA user_version = 3');
+      await old.close();
+
+      final now = DateTime.utc(2026, 11, 27);
+      final adapter = _StubProfileAdapter(
+        UserProfile(userId: '9', username: 'member', fetchedAt: now),
+      );
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      addTearDown(scheduler.close);
+      var firstId = '100';
+      adapter.search = (id, path) async => UserThreadsPage(
+        userId: id,
+        page: path == null ? 1 : 2,
+        totalPages: 2,
+        totalCount: 2,
+        nextPagePath: path == null ? 'searchid=42&page=2' : null,
+        items: [
+          UserThreadItem(
+            threadId: path == null ? firstId : '101',
+            title: '相机',
+            boardId: '6',
+            boardName: 'Buy & Sell',
+            authorId: id,
+            authorName: 'member',
+            createdDate: now,
+            replyCount: 2,
+            viewCount: 4,
+            lastPostAt: now,
+            lastPosterName: 'bob',
+            tradeSignal: const TradeSignal(
+              kind: TradeKind.sell,
+              priceText: '¥100',
+              isFreeShipping: true,
+            ),
+          ),
+        ],
+      );
+      final db = DejavuDatabase(NativeDatabase(file));
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        clock: () => now,
+      );
+      final first = await repo.refreshMemberTopics('9', page: 1);
+      await repo.refreshMemberTopics('9', page: 2, path: first.nextPagePath);
+      await repo.refreshMemberTopics('9', page: 1);
+      await repo.markThreadRead(
+        ThreadSummary(
+          id: '100',
+          boardId: '6',
+          title: '相机',
+          authorName: 'member',
+          authorId: '9',
+          createdDate: now,
+          replyCount: 2,
+          viewCount: 4,
+          lastPostAt: now,
+          lastPosterName: 'bob',
+        ),
+      );
+      expect(await repo.hasCachedThreadList('6'), isFalse);
+      await db.close();
+
+      final reopened = DejavuDatabase(NativeDatabase(file));
+      addTearDown(reopened.close);
+      final later = ForumRepository(
+        adapter: adapter,
+        db: reopened,
+        scheduler: scheduler,
+        clock: () => now.add(const Duration(days: 1)),
+      );
+      final cached = await later.cachedMemberTopics('9');
+      expect(cached.fresh, isFalse);
+      expect(cached.pages.map((p) => p.items.single.threadId), ['100', '101']);
+      expect(
+        cached.pages.first.items.single.tradeSignal,
+        first.items.single.tradeSignal,
+      );
+      expect((await later.cachedMemberTopics('99')).pages, isEmpty);
+      final stats = ProfileStatsStore(reopened);
+      final history = await stats.loadFootprint('4d4y');
+      expect(history.map((item) => item.title), ['相机', '帖子 #old']);
+      expect(
+        (await stats.loadReadingInsights('4d4y')).totalThreadsRead,
+        history.length,
+      );
+      expect(
+        (await stats.loadLocalUserIntersection('4d4y', '9')).readThreadCount,
+        1,
+      );
+      firstId = '200';
+      await later.refreshMemberTopics('9', page: 1);
+      expect(
+        (await later.cachedMemberTopics(
+          '9',
+        )).pages.single.items.single.threadId,
+        '200',
+      );
+      adapter.search = (id, path) async =>
+          throw const NetworkException('offline');
+      await expectLater(
+        later.refreshMemberTopics('9', page: 1),
+        throwsA(isA<NetworkException>()),
+      );
+      expect(
+        (await later.cachedMemberTopics(
+          '9',
+        )).pages.single.items.single.threadId,
+        '200',
+      );
+    },
+  );
+
+  for (final version in [1, 2]) {
+    test(
+      'schema v$version migrates historical hours exactly once and retains active time',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('dejavu_migration_');
+        addTearDown(() => dir.delete(recursive: true));
+        final file = File('${dir.path}/archive.sqlite');
+        final old = DejavuDatabase(NativeDatabase(file));
+        final at = DateTime(2026, 11, 27, 9);
+        for (var i = 0; i < 8; i++) {
+          await old
+              .into(old.readStateTable)
+              .insert(
+                ReadStateTableCompanion.insert(
+                  siteId: 'site',
+                  threadId: '$i',
+                  lastOpenedAtMs: at.millisecondsSinceEpoch,
+                ),
+              );
+        }
+        await old.customStatement(
+          'ALTER TABLE post_cache DROP COLUMN author_preview_json',
+        );
+        if (version == 1) {
+          await old.customStatement('DROP TABLE reading_activity');
+          await old.customStatement('DROP TABLE user_profile_cache');
+        } else {
+          await ProfileStatsStore(old).recordReadingActivity(
+            siteId: 'site',
+            at: at,
+            openedDelta: 2,
+            activeSecondsDelta: 90,
+          );
+        }
+        await old.customStatement('DROP TABLE member_topic_page');
+        await old.customStatement('PRAGMA user_version = $version');
+        await old.close();
+        final upgraded = DejavuDatabase(NativeDatabase(file));
+        final store = ProfileStatsStore(upgraded);
+        await store.recordReadingActivity(
+          siteId: 'site',
+          at: at.add(const Duration(hours: 1)),
+          openedDelta: 1,
+        );
+        await upgraded.close();
+        final reopened = DejavuDatabase(NativeDatabase(file));
+        addTearDown(reopened.close);
+        final insights = await ProfileStatsStore(
+          reopened,
+        ).loadReadingInsights('site', now: at.add(const Duration(hours: 2)));
+        expect(insights.weekThreadsOpened, 9);
+        expect(insights.hourlyOpens[9], 8);
+        expect(insights.totalActiveSeconds, version == 1 ? 0 : 90);
+      },
+    );
+  }
+
   group('ProfileStatsStore', () {
     late DejavuDatabase db;
     late ProfileStatsStore store;
@@ -74,6 +269,70 @@ void main() {
       await db.close();
     });
 
+    test(
+      'all calendar days including a DST boundary have exactly one heatmap cell',
+      () async {
+        final day = DateTime(2026, 3, 8, 13);
+        await store.recordReadingActivity(
+          siteId: 'site',
+          at: day,
+          openedDelta: 1,
+          activeSecondsDelta: 60,
+        );
+        final insights = await store.loadReadingInsights(
+          'site',
+          now: DateTime(2026, 3, 10),
+        );
+        expect(
+          insights.dailyHeatmap.map((d) => d.dateKey).toSet(),
+          hasLength(56),
+        );
+        expect(
+          insights.dailyHeatmap
+              .singleWhere((d) => d.dateKey == '2026-03-08')
+              .activeSeconds,
+          60,
+        );
+      },
+    );
+    test(
+      'member totals include older threads outside the preview and footprints page beyond 200',
+      () async {
+        await db.batch((batch) {
+          for (var i = 1; i <= 206; i++) {
+            batch.insert(
+              db.threadMetaTable,
+              ThreadMetaTableCompanion.insert(
+                siteId: 'site',
+                threadId: '$i',
+                boardId: '6',
+                title: 'topic $i',
+                authorId: 'member',
+                authorName: 'member',
+                createdDateMs: i,
+                lastPostAtMs: i,
+                lastPosterName: 'member',
+                fetchedAtMs: i,
+              ),
+            );
+            batch.insert(
+              db.readStateTable,
+              ReadStateTableCompanion.insert(
+                siteId: 'site',
+                threadId: '$i',
+                lastOpenedAtMs: i,
+              ),
+            );
+          }
+        });
+        final local = await store.loadLocalUserIntersection('site', 'member');
+        expect(local.readThreadCount, 206);
+        expect(local.tradeThreadCount, 206);
+        expect(local.readThreads.length, 30);
+        final lastPage = await store.loadFootprint('site', offset: 200);
+        expect(lastPage.map((t) => t.threadId), ['6', '5', '4', '3', '2', '1']);
+      },
+    );
     test(
       'records reading_activity, computes heatmap/24h/board shares, and survives cache clear',
       () async {

@@ -25,33 +25,56 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
   String? _boardFilter;
   List<FootprintItem> _items = const <FootprintItem>[];
   bool _loading = true;
+  static const _pageSize = 100;
+  int _limit = _pageSize;
+  bool _loadingMore = false;
+  int _generation = 0;
+  bool _hasMore = false;
+  StreamSubscription<void>? _readSub;
 
   @override
   void initState() {
     super.initState();
+    _readSub = ref.read(profileStatsStoreProvider).readingChanges.listen((_) {
+      if (mounted) unawaited(_load());
+    });
     unawaited(_load());
   }
 
   @override
   void dispose() {
+    unawaited(_readSub?.cancel());
     _searchCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  Future<void> _load({bool reset = false, bool more = false}) async {
+    final generation = ++_generation;
+    if (reset) {
+      setState(() {
+        _limit = _pageSize;
+        _loading = true;
+      });
+    }
+    final offset = more ? _items.length : 0;
+    final limit = more ? _pageSize : _limit;
+    if (more) setState(() => _loadingMore = true);
     final siteId = ref.read(forumRepositoryProvider).siteId;
     final items = await ref
         .read(profileStatsStoreProvider)
         .loadFootprint(
           siteId,
-          limit: 200,
+          limit: limit + 1,
+          offset: offset,
           boardGroupFilter: _boardFilter,
           searchQuery: _searchCtrl.text,
         );
-    if (mounted) {
+    if (mounted && generation == _generation) {
       setState(() {
-        _items = items;
+        _hasMore = items.length > limit;
+        _items = [if (more) ..._items, ...items.take(limit)];
+        _limit = offset + limit;
+        _loadingMore = false;
         _loading = false;
       });
     }
@@ -62,7 +85,6 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
     await ref
         .read(profileStatsStoreProvider)
         .deleteFootprintEntry(siteId, item.threadId);
-    await _load();
   }
 
   @override
@@ -100,7 +122,7 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                   children: <Widget>[
                     TextField(
                       controller: _searchCtrl,
-                      onChanged: (_) => unawaited(_load()),
+                      onChanged: (_) => unawaited(_load(reset: true)),
                       style: type.uiLabel,
                       decoration: InputDecoration(
                         hintText: '搜索读过的标题或作者…',
@@ -147,7 +169,7 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                             selected: _boardFilter == entry.$1,
                             onTap: () {
                               setState(() => _boardFilter = entry.$1);
-                              unawaited(_load());
+                              unawaited(_load(reset: true));
                             },
                           ),
                       ],
@@ -169,10 +191,20 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                       )
                     : ListView.separated(
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-                        itemCount: _items.length,
+                        itemCount: _items.length + (_hasMore ? 1 : 0),
                         separatorBuilder: (_, _) =>
                             Divider(height: 1, color: tokens.borderHairline),
                         itemBuilder: (context, idx) {
+                          if (idx == _items.length) {
+                            return EditorialButton(
+                              label: '加载更多足迹',
+                              compact: true,
+                              variant: EditorialButtonVariant.subtle,
+                              onPressed: _loadingMore
+                                  ? null
+                                  : () => unawaited(_load(more: true)),
+                            );
+                          }
                           final item = _items[idx];
                           final isBuySell =
                               item.boardId == '6' || item.boardId == '63';
@@ -184,7 +216,7 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                             subtitle:
                                 '${item.authorName} · ${formatRelativeMoment(item.lastOpenedAt)} · ${item.replyCount} 回复',
                             onTap: () {
-                              Navigator.of(context).pop();
+                              FocusScope.of(context).unfocus();
                               widget.onOpenThread(
                                 ThreadSelection(
                                   threadId: item.threadId,

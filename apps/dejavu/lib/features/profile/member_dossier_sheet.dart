@@ -19,6 +19,7 @@ Future<void> showMemberDossier(
   required String userId,
   required String username,
   required ValueChanged<ThreadSelection> onOpenThread,
+  ValueChanged<MemberTopics>? onOpenTopics,
   AuthorPreview? initialPreview,
   int? floorsInCurrentThread,
   VoidCallback? onFilterOnlyAuthor,
@@ -74,6 +75,7 @@ Future<void> showMemberDossier(
                 ),
                 Expanded(
                   child: MemberDossierView(
+                    onOpenTopics: onOpenTopics,
                     userId: userId,
                     username: username,
                     initialPreview: initialPreview,
@@ -127,6 +129,7 @@ Future<void> showMemberDossier(
             ),
             child: SafeArea(
               child: MemberDossierView(
+                onOpenTopics: onOpenTopics,
                 userId: userId,
                 username: username,
                 initialPreview: initialPreview,
@@ -176,6 +179,7 @@ class MemberDossierView extends ConsumerStatefulWidget {
     this.floorsInCurrentThread,
     this.onFilterOnlyAuthor,
     this.onClose,
+    this.onOpenTopics,
     this.scrollController,
   });
 
@@ -186,6 +190,7 @@ class MemberDossierView extends ConsumerStatefulWidget {
   final int? floorsInCurrentThread;
   final VoidCallback? onFilterOnlyAuthor;
   final VoidCallback? onClose;
+  final ValueChanged<MemberTopics>? onOpenTopics;
   final ScrollController? scrollController;
 
   @override
@@ -199,13 +204,6 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
   StreamSubscription<UserProfile>? _profileSub;
 
   LocalUserIntersection? _intersection;
-  bool _showRemoteThreads = false;
-  bool _loadingThreads = false;
-  String? _threadsError;
-  final List<UserThreadItem> _remoteThreads = <UserThreadItem>[];
-  String? _nextThreadsPath;
-  int _remoteTotalCount = 0;
-
   @override
   void initState() {
     super.initState();
@@ -279,45 +277,6 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
         .loadLocalUserIntersection(siteId, widget.userId);
     if (mounted) {
       setState(() => _intersection = result);
-    }
-  }
-
-  Future<void> _loadRemoteThreads({bool loadMore = false}) async {
-    final adapter = ref.read(forumAdapterProvider);
-    if (adapter is! UserProfileAdapter) return;
-    if (_loadingThreads) return;
-    setState(() {
-      _showRemoteThreads = true;
-      _loadingThreads = true;
-      _threadsError = null;
-      if (!loadMore) {
-        _remoteThreads.clear();
-        _nextThreadsPath = null;
-      }
-    });
-    try {
-      final path = loadMore ? _nextThreadsPath : _profile?.threadsSearchPath;
-      final page = await ref
-          .read(appDependenciesProvider)
-          .scheduler
-          .schedule(
-            () => adapter.fetchUserThreads(widget.userId, pagePath: path),
-            priority: RequestPriority.user,
-            scope: 'profile_threads:${widget.userId}',
-          );
-      if (!mounted) return;
-      setState(() {
-        _remoteThreads.addAll(page.items);
-        _nextThreadsPath = page.nextPagePath;
-        _remoteTotalCount = page.totalCount;
-        _loadingThreads = false;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _loadingThreads = false;
-        _threadsError = error is ForumException ? error.message : '加载 TA 的主题失败';
-      });
     }
   }
 
@@ -419,129 +378,42 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                 compact: true,
                 onPressed: widget.onFilterOnlyAuthor,
               ),
-            if (adapter is UserProfileAdapter)
+            if (adapter is UserProfileAdapter && widget.onOpenTopics != null)
               EditorialButton(
                 key: const Key('member_dossier_load_threads'),
-                label: _showRemoteThreads ? '收起 TA 的主题' : '查看 TA 的主题',
+                label: '查看 TA 的主题',
                 icon: FLucideIcons.fileText,
                 compact: true,
                 variant: EditorialButtonVariant.subtle,
                 onPressed: () {
-                  if (_showRemoteThreads) {
-                    setState(() => _showRemoteThreads = false);
-                  } else {
-                    unawaited(_loadRemoteThreads());
-                  }
+                  final open = widget.onOpenTopics!;
+                  final topics = (
+                    userId: widget.userId,
+                    username: widget.username,
+                    searchPath: _profile?.threadsSearchPath,
+                  );
+                  widget.onClose?.call();
+                  open(topics);
                 },
               ),
           ],
         ),
 
-        // Remote authored threads (via 4D4Y search.php?srchuid=...)
-        if (_showRemoteThreads) ...<Widget>[
-          const SizedBox(height: 18),
-          Row(
-            children: <Widget>[
-              Text(
-                'TA 发表的主题（4D4Y 实时）',
-                style: type.microCaps.copyWith(color: tokens.inkTertiary),
-              ),
-              const Spacer(),
-              if (_remoteTotalCount > 0)
-                Text('共 $_remoteTotalCount 帖', style: type.metaMono),
-            ],
-          ),
-          const SizedBox(height: 8),
-          DejavuSurface(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            child: _loadingThreads && _remoteThreads.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 16),
-                    child: Center(
-                      child: EditorialPulseSkeleton(width: 150, height: 14),
-                    ),
-                  )
-                : _threadsError != null
-                ? Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Text(
-                      _threadsError!,
-                      style: type.metaMono.copyWith(color: tokens.semanticWarn),
-                    ),
-                  )
-                : _remoteThreads.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Text(
-                      '论坛搜索未返回该用户的公开主题。',
-                      style: type.quoteBody.copyWith(color: tokens.inkTertiary),
-                    ),
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      for (
-                        var i = 0;
-                        i < _remoteThreads.length;
-                        i++
-                      ) ...<Widget>[
-                        if (i > 0)
-                          Divider(height: 1, color: tokens.borderHairline),
-                        FootprintThreadRow(
-                          title: _remoteThreads[i].title,
-                          boardLabel: _remoteThreads[i].boardName.isNotEmpty
-                              ? _remoteThreads[i].boardName
-                              : boardDisplayLabel(_remoteThreads[i].boardId),
-                          isBuySell:
-                              _remoteThreads[i].boardId == '6' ||
-                              _remoteThreads[i].boardId == '63',
-                          tradeSignal: _remoteThreads[i].tradeSignal,
-                          subtitle:
-                              '${formatShortDate(_remoteThreads[i].createdDate)} · ${_remoteThreads[i].replyCount} 回复 · ${_remoteThreads[i].viewCount} 查看',
-                          onTap: () => widget.onOpenThread(
-                            ThreadSelection(
-                              threadId: _remoteThreads[i].threadId,
-                              locator: const PageNumber(1),
-                              initialTitle: _remoteThreads[i].title,
-                              boardId: _remoteThreads[i].boardId,
-                              authorName: _remoteThreads[i].authorName,
-                              replyCount: _remoteThreads[i].replyCount,
-                            ),
-                          ),
-                        ),
-                      ],
-                      if (_nextThreadsPath != null) ...<Widget>[
-                        const SizedBox(height: 8),
-                        Center(
-                          child: EditorialButton(
-                            label: _loadingThreads ? '加载中…' : '加载下一页',
-                            compact: true,
-                            variant: EditorialButtonVariant.subtle,
-                            onPressed: _loadingThreads
-                                ? null
-                                : () => unawaited(
-                                    _loadRemoteThreads(loadMore: true),
-                                  ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-          ),
-        ],
-
         // Local cache intersection (Dejavu-unique value: read history + Buy & Sell history!)
         const SizedBox(height: 18),
-        Row(
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          spacing: 8,
+          runSpacing: 4,
           children: <Widget>[
             Text(
               '本地缓存交集 · DEJAVU',
               style: type.microCaps.copyWith(color: tokens.inkTertiary),
             ),
-            const Spacer(),
+
             if (intersection != null)
               Text(
-                '曾读 ${intersection.readThreads.length} 帖 · 缓存 ${intersection.cachedPostCount} 楼',
+                '曾读 ${intersection.readThreadCount} 帖 · 缓存 ${intersection.cachedPostCount} 楼',
                 style: type.metaMono.copyWith(fontSize: 11),
               ),
           ],
@@ -571,11 +443,13 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                             color: tokens.semanticTrade,
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            '本地共命中 ${intersection.tradeThreadCount} 条 Buy & Sell 交易主题',
-                            style: type.metaMono.copyWith(
-                              color: tokens.semanticTrade,
-                              fontWeight: FontWeight.w600,
+                          Flexible(
+                            child: Text(
+                              '本地共命中 ${intersection.tradeThreadCount} 条 Buy & Sell 交易主题',
+                              style: type.metaMono.copyWith(
+                                color: tokens.semanticTrade,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
                         ],

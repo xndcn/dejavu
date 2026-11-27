@@ -113,6 +113,7 @@ final class LocalUserIntersection {
   const LocalUserIntersection({
     required this.userId,
     required this.readThreads,
+    required this.readThreadCount,
     required this.cachedThreads,
     required this.cachedPostCount,
     required this.tradeThreadCount,
@@ -120,6 +121,7 @@ final class LocalUserIntersection {
 
   final String userId;
   final List<FootprintItem> readThreads;
+  final int readThreadCount;
   final List<ThreadSummary> cachedThreads;
   final int cachedPostCount;
   final int tradeThreadCount;
@@ -133,6 +135,16 @@ class ProfileStatsStore {
 
   final DejavuDatabase _db;
   final DateTime Function() _clock;
+
+  Stream<void> get readingChanges => _db
+      .tableUpdates(
+        TableUpdateQuery.onAllTables([
+          _db.readStateTable,
+          _db.threadMetaTable,
+          _db.readingActivityTable,
+        ]),
+      )
+      .map((_) {});
 
   static String formatLocalDateKey(DateTime dt) {
     final local = dt.isUtc ? dt.toLocal() : dt;
@@ -154,7 +166,7 @@ class ProfileStatsStore {
     final dateKey = formatLocalDateKey(local);
     final hour = local.hour.clamp(0, 23);
 
-    await _db.customStatement(
+    await _db.customUpdate(
       '''
       INSERT INTO reading_activity (site_id, date_key, hour_bucket, opened_count, active_seconds)
       VALUES (?, ?, ?, ?, ?)
@@ -162,13 +174,14 @@ class ProfileStatsStore {
         opened_count = opened_count + excluded.opened_count,
         active_seconds = active_seconds + excluded.active_seconds
       ''',
-      <Object>[
-        siteId,
-        dateKey,
-        hour,
-        openedDelta < 0 ? 0 : openedDelta,
-        activeSecondsDelta < 0 ? 0 : activeSecondsDelta,
+      variables: [
+        Variable.withString(siteId),
+        Variable.withString(dateKey),
+        Variable.withInt(hour),
+        Variable.withInt(openedDelta < 0 ? 0 : openedDelta),
+        Variable.withInt(activeSecondsDelta < 0 ? 0 : activeSecondsDelta),
       ],
+      updates: {_db.readingActivityTable},
     );
   }
 
@@ -181,9 +194,8 @@ class ProfileStatsStore {
     final localNow = (now ?? _clock()).toLocal();
     final today = DateTime(localNow.year, localNow.month, localNow.day);
     final weekCutoffKey = formatLocalDateKey(
-      today.subtract(const Duration(days: 6)),
+      DateTime(today.year, today.month, today.day - 6),
     );
-    final heatmapStart = today.subtract(Duration(days: heatmapDays - 1));
 
     final readCountRow = await _db
         .customSelect(
@@ -242,7 +254,11 @@ class ProfileStatsStore {
 
     final heatmap = <DailyReadingBucket>[];
     for (var i = 0; i < heatmapDays; i++) {
-      final day = heatmapStart.add(Duration(days: i));
+      final day = DateTime(
+        today.year,
+        today.month,
+        today.day - heatmapDays + 1 + i,
+      );
       final key = formatLocalDateKey(day);
       heatmap.add(
         DailyReadingBucket(
@@ -367,7 +383,9 @@ class ProfileStatsStore {
 
     final q = searchQuery?.trim() ?? '';
     if (q.isNotEmpty) {
-      whereParts.add('(m.title LIKE ? OR m.author_name LIKE ?)');
+      whereParts.add(
+        "(COALESCE(m.title, '帖子 #' || r.thread_id) LIKE ? OR m.author_name LIKE ?)",
+      );
       final pattern = '%$q%';
       vars.add(Variable.withString(pattern));
       vars.add(Variable.withString(pattern));
@@ -378,12 +396,15 @@ class ProfileStatsStore {
 
     final rows = await _db.customSelect('''
           SELECT r.thread_id, r.last_read_post_id, r.last_opened_at_ms,
-                 m.board_id, m.title, m.author_id, m.author_name, m.reply_count
+                 COALESCE(m.board_id, '') AS board_id, COALESCE(m.title, '帖子 #' || r.thread_id) AS title,
+                 COALESCE(m.author_id, '') AS author_id, COALESCE(m.author_name, '未知作者') AS author_name,
+                 CASE WHEN m.list_fetched_at_ms IS NULL THEN COALESCE(r.last_read_reply_count, m.reply_count, 0)
+                      ELSE m.reply_count END AS reply_count
           FROM read_state r
-          INNER JOIN thread_meta m
+          LEFT JOIN thread_meta m
             ON m.site_id = r.site_id AND m.thread_id = r.thread_id
           WHERE ${whereParts.join(' AND ')}
-          ORDER BY r.last_opened_at_ms DESC
+          ORDER BY r.last_opened_at_ms DESC, r.thread_id
           LIMIT ? OFFSET ?
           ''', variables: vars).get();
 
@@ -423,12 +444,14 @@ class ProfileStatsStore {
         .customSelect(
           '''
           SELECT r.thread_id, r.last_read_post_id, r.last_opened_at_ms,
-                 m.board_id, m.title, m.author_id, m.author_name, m.reply_count
+                 m.board_id, m.title, m.author_id, m.author_name,
+                 CASE WHEN m.list_fetched_at_ms IS NULL THEN COALESCE(r.last_read_reply_count, m.reply_count)
+                      ELSE m.reply_count END AS reply_count
           FROM read_state r
           INNER JOIN thread_meta m
             ON m.site_id = r.site_id AND m.thread_id = r.thread_id
           WHERE r.site_id = ? AND m.author_id = ?
-          ORDER BY r.last_opened_at_ms DESC
+          ORDER BY r.last_opened_at_ms DESC, r.thread_id
           LIMIT 30
           ''',
           variables: <Variable<Object>>[
@@ -467,10 +490,9 @@ class ProfileStatsStore {
               ..limit(40))
             .get();
 
-    var tradeCount = 0;
     final cachedThreads = metaRows.map((row) {
       final isBuySell = row.boardId == '6' || row.boardId == '63';
-      if (isBuySell) tradeCount++;
+
       return ThreadSummary(
         id: row.threadId,
         boardId: row.boardId,
@@ -496,13 +518,18 @@ class ProfileStatsStore {
       );
     }).toList();
 
-    final postCountRow = await _db
+    final totals = await _db
         .customSelect(
-          'SELECT COUNT(*) AS cnt FROM post_cache WHERE site_id = ? AND author_id = ?',
-          variables: <Variable<Object>>[
-            Variable.withString(siteId),
-            Variable.withString(userId),
-          ],
+          """
+      SELECT
+        (SELECT COUNT(*) FROM post_cache WHERE site_id = ?1 AND author_id = ?2) AS posts,
+        COUNT(r.thread_id) AS reads,
+        COUNT(CASE WHEN m.board_id IN ('6','63') THEN 1 END) AS trades
+      FROM thread_meta m LEFT JOIN read_state r
+        ON r.site_id = m.site_id AND r.thread_id = m.thread_id
+      WHERE m.site_id = ?1 AND m.author_id = ?2
+    """,
+          variables: [Variable.withString(siteId), Variable.withString(userId)],
         )
         .getSingle();
 
@@ -510,8 +537,9 @@ class ProfileStatsStore {
       userId: userId,
       readThreads: readThreads,
       cachedThreads: cachedThreads,
-      cachedPostCount: postCountRow.read<int>('cnt'),
-      tradeThreadCount: tradeCount,
+      cachedPostCount: totals.read<int>('posts'),
+      readThreadCount: totals.read<int>('reads'),
+      tradeThreadCount: totals.read<int>('trades'),
     );
   }
 

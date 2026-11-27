@@ -20,6 +20,7 @@ class PostCacheTable extends Table {
   IntColumn get editedAtMs => integer().nullable()();
   TextColumn get editNote => text().nullable()();
   TextColumn get clientTag => text().nullable()();
+  TextColumn get authorPreviewJson => text().nullable()();
   TextColumn get rawHtml => text()();
   TextColumn get contentJson => text()();
   IntColumn get parserVersion => integer()();
@@ -227,4 +228,17 @@ class UserProfileCacheTable extends Table {
 
   @override
   Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, userId};
+}
+
+@DataClassName('MemberTopicPageRow')
+class MemberTopicPageTable extends Table {
+  @override
+  String get tableName => 'member_topic_page';
+  TextColumn get siteId => text()();
+  TextColumn get userId => text()();
+  IntColumn get page => integer()();
+  TextColumn get resultJson => text()();
+  IntColumn get fetchedAtMs => integer()();
+  @override
+  Set<Column<Object>> get primaryKey => {siteId, userId, page};
 }

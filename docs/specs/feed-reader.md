@@ -18,7 +18,7 @@
 ## 关键交互契约
 - 置顶帖在最新/热门/精华三种模式下均从主列表去重过滤，顶部「置顶 N」点击后在列表顶**原位平滑展开**归档抽屉（告别生硬弹层）；`最新/热门/精华` 采用无裁剪分段控件并在移动端向下滚动时柔和折叠。
 - 列表行左右双列单行元数据在 320px + 1.5x 系统字号缩放下无横向溢出；发帖日期永不伪造 `00:00`。
-- 移动端列表行内建弹簧阻尼横滑手势：向右滑直达 `LastPage()` 最新回复，向左滑一键标为已读（已追平帖切为 AI 速览）；同时保留右侧回复·时间辅助快达热区，点击瞬间即切换为已追平样式。
+- 移动端列表行内建弹簧阻尼横滑手势：向右滑直达 `LastPage()` 最新回复，向左滑一键标为已读（已追平帖切为 AI 速览）；同时保留右侧回复·时间辅助快达热区，成功读取正文或明确标记已读并写入断点后才改变阅读标记。
 - 启动缓存已呈现后，若后台 SWR 拉回更新内容，**绝不强行顶换视口**，改为缓冲并在顶部滑出非侵入式「`有 N 条新动态 · 点击更新`」胶囊（彻底取代 PoC「回溯」补丁），点击后平滑滚回顶部并优雅合入。
 - 阅读画布正文严格限制在 `680px` 黄金测度内，使用 `SelectionArea` 支持自由划词复制；滚动越过首楼后顶栏自动淡入帖子标题与实时楼层；移动端深滚自动隐藏顶/底栏保留 `2px` 进度条，提供一键「只看楼主」筛选、书页脚分割线、统一拇指胶囊（短按下一楼/长按上一楼 + AI 摘要）及定制 `Aa` 纸面色卡与刻度触觉跳页器。
 - 前插上一页时通过顶部可见楼层 `GlobalKey` 采样 + 最多 20 帧残差修正（阈值 `≤ 0.5px`）消除视口跳变；点击引用或 AI `[n]` 芯片跳转后播放 `650ms` 柔光脉冲并浮现 10 秒 `← 返回 #X 楼`（移动端 AI 跳转另附 `回到 AI 摘要`）胶囊。
@@ -29,3 +29,9 @@
 - [手机阅读页](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)在标题出现、手动深滚收起工具栏和反向滚动恢复工具栏时复用楼层列表。底部胶囊按自身含安全区的高度滑动；短按下一楼、长按上一楼会将相邻楼层对齐阅读区顶部，并保留胶囊供连续操作。窄屏大字号下页码和楼层允许分行显示，页眉随内容增高。[滚动回归测试](../../apps/dejavu/test/scroll_perf_and_anchor_test.dart)覆盖连续步进、反向步进、手动显隐和正文列表复用。
 - 滚动浏览帖子正文时，通过 Sliver 管线原生吸顶层（`_SliverStickyFloorOverlay` + `AbstractLayoutBuilder` 同步布局回调）在 `RenderViewport.performLayout` 阶段（含 `SuperSliverList` 高度校正 `scrollOffsetCorrection` 重排后）直接将当前楼层的作者、发帖时间与楼层号元信息栏固定在视口坐标 `y = 0`，避免列表项重绘、双层位移抵消抖动与 1 帧滞后；楼层间（含首楼下内联 AI 脉络卡与跨页书页脚分割线）零间隙衔接，上一楼吸顶栏保持固定直至下一楼元信息栏触及其底边并逐像素平滑顶出接替，吸顶区拦截点击穿透且支持右键/长按楼层菜单；移动端隐藏顶栏时紧贴进度发丝线下方呈现。回归覆盖 [scroll_perf_and_anchor_test.dart](../../apps/dejavu/test/scroll_perf_and_anchor_test.dart)。
 - 点击任意楼层（含吸顶栏）的作者头像或用户名弹出他人成员档案弹层/右侧抽屉（[member_dossier_sheet.dart](../../apps/dejavu/lib/features/profile/member_dossier_sheet.dart)）：利用楼层 `AuthorPreview` 零等待展示身份并后台 SWR 补齐 `space.php` 完整资料，支持一键「本帖只看 TA」、查看本地缓存交集与实时分页拉取 TA 的主题；阅读器同时以 90 秒闲置暂停策略采集有效阅读时长落入 `reading_activity`。回归覆盖 [settings_test.dart](../../apps/dejavu/test/settings_test.dart)。
+
+- [阅读器](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)在切帖或退出时先捕获当前帖号、可见楼层和回复数，再异步写入活动与阅读断点。档案首页和足迹列表可在写入完成后立即反映新的阅读位置。
+
+- [EditorialFeedPane](../../apps/dejavu/lib/features/feed/feed_page.dart) 同时承载版块与作者主题。作者视图显示作者名、搜索结果总数和独立的未读筛选，使用论坛返回的下一页链接续查；搜索结果复用主列表的去重、读点、续读、交易标记和帖子操作。翻页失败保留已加载结果并提供「重试下一页」。[双端导航与断网重试测试](../../apps/dejavu/test/settings_test.dart)
+
+- 作者列表启动优先显示已缓存的完整分页结果；过期时后台复核，顺序或成员变化由更新提示合入。加载正文失败保留未读状态。桌面右键菜单使用根层菜单的本地坐标定位，换帖后的刷新与楼层跳转由新阅读器处理。[帖子列表](../../apps/dejavu/lib/features/feed/feed_page.dart)、[列表行](../../apps/dejavu/lib/features/feed/feed_row.dart)、[回归测试](../../apps/dejavu/test/settings_test.dart)

@@ -48,6 +48,7 @@ class DejavuApp extends ConsumerStatefulWidget {
 
 class _DejavuAppState extends ConsumerState<DejavuApp> {
   final GlobalKey<NavigatorState> _rootNavKey = GlobalKey<NavigatorState>();
+  final _workspaceFeedNav = GlobalKey<NavigatorState>();
   late final GoRouter _router;
   late final AppLifecycleListener _lifecycleListener;
   late final ActiveReadFlusher _readFlusher;
@@ -129,6 +130,29 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
           builder: (context, state) => _buildWorkspace(context),
         ),
         GoRoute(
+          path: '/members/:uid/threads',
+          builder: (context, state) {
+            final uid = state.pathParameters['uid']!;
+            final extra = state.extra;
+            final member = extra is MemberTopics && extra.userId == uid
+                ? extra
+                : (userId: uid, username: 'UID $uid', searchPath: null);
+            return Scaffold(
+              body: _feedPane(
+                false,
+                member: member,
+                onBack: () {
+                  if (_router.canPop()) {
+                    _router.pop();
+                  } else {
+                    _router.go('/');
+                  }
+                },
+              ),
+            );
+          },
+        ),
+        GoRoute(
           path: '/thread/:id',
           builder: (context, state) {
             final id = state.pathParameters['id'] ?? '';
@@ -140,6 +164,8 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
               body: ThreadReaderPane(
                 selection: selection,
                 isWide: false,
+                onOpenMemberTopics: (source) =>
+                    _openMemberTopics(source, inDesktopPane: false),
                 onBack: () {
                   if (_router.canPop()) {
                     _router.pop();
@@ -198,19 +224,12 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     super.dispose();
   }
 
-  Widget _buildWorkspace(BuildContext context) {
-    return AdaptiveWorkspaceShell(
-      enableWindowControls: widget.enableWindowControls,
-      onOpenCommandPalette: _openCommandPalette,
-      onOpenShortcutsCheatsheet: _openShortcutsCheatsheet,
-      onMobileOpenThread: (selection) {
-        unawaited(
-          _router.push('/thread/${selection.threadId}', extra: selection),
-        );
-      },
-      feedBuilder: (ctx, isWide) => EditorialFeedPane(
+  Widget _feedPane(bool isWide, {MemberTopics? member, VoidCallback? onBack}) =>
+      EditorialFeedPane(
+        memberTopics: member,
+        onExitMemberTopics: onBack,
         isWide: isWide,
-        onScrollChromeVisibilityChanged: isWide
+        onScrollChromeVisibilityChanged: isWide || member != null
             ? null
             : (hide) => ref.read(mobileChromeHiddenProvider.notifier).set(hide),
         onOpenThread: (selection) {
@@ -233,11 +252,65 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
             );
           }
         },
+      );
+
+  Widget _workspaceFeedRoute(
+    BuildContext context, {
+    MemberTopics? member,
+    VoidCallback? onBack,
+  }) => _feedPane(
+    MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint,
+    member: member,
+    onBack: onBack,
+  );
+
+  void _openMemberTopics(MemberTopics member, {required bool inDesktopPane}) {
+    final desktopNav = _workspaceFeedNav.currentState;
+    if (inDesktopPane && desktopNav != null) {
+      unawaited(
+        desktopNav.push<void>(
+          MaterialPageRoute<void>(
+            builder: (ctx) => _workspaceFeedRoute(
+              ctx,
+              member: member,
+              onBack: desktopNav.pop,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    unawaited(_router.push('/members/${member.userId}/threads', extra: member));
+  }
+
+  Widget _buildWorkspace(BuildContext context) {
+    return AdaptiveWorkspaceShell(
+      enableWindowControls: widget.enableWindowControls,
+      onOpenCommandPalette: _openCommandPalette,
+      onOpenShortcutsCheatsheet: _openShortcutsCheatsheet,
+      onMobileOpenThread: (selection) {
+        unawaited(
+          _router.push('/thread/${selection.threadId}', extra: selection),
+        );
+      },
+      feedBuilder: (ctx, isWide) => NavigatorPopHandler<void>(
+        onPopWithResult: (_) {
+          final nav = _workspaceFeedNav.currentState;
+          if (nav != null && nav.canPop()) nav.pop();
+        },
+        child: Navigator(
+          key: _workspaceFeedNav,
+          onGenerateRoute: (_) => MaterialPageRoute<void>(
+            builder: (ctx) => _workspaceFeedRoute(ctx),
+          ),
+        ),
       ),
       readerBuilder: (ctx, selection) => ThreadReaderPane(
         key: ValueKey<String>('reader_${selection.threadId}'),
         selection: selection,
         isWide: true,
+        onOpenMemberTopics: (source) =>
+            _openMemberTopics(source, inDesktopPane: true),
         onToggleAiSummary: () =>
             ref.read(aiSidePaneOpenProvider.notifier).toggle(),
         onOpenAiSummary: () {
@@ -494,6 +567,12 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
             onOpenCommandPalette: _openCommandPalette,
             onOpenShortcutsCheatsheet: _openShortcutsCheatsheet,
             hasModalOverlay: _hasModalOverlay,
+            exitAuthorFeed: () {
+              final nav = _workspaceFeedNav.currentState;
+              if (nav == null || !nav.canPop()) return false;
+              nav.pop();
+              return true;
+            },
             onDismissModal: () => _rootNavKey.currentState?.maybePop(),
             isCheatsheetOpen: () => _cheatsheetOpen,
             isOnWorkspace: _isOnWorkspace,

@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:drift/drift.dart';
 import 'package:forum_core/forum_core.dart';
 
 import 'database.dart';
 import 'page_reconciler.dart';
+import 'profile_stats_store.dart';
 import 'reparser.dart';
 import 'request_scheduler.dart';
 import 'revalidation_policy.dart';
@@ -97,6 +99,114 @@ class ForumRepository {
               ..limit(1))
             .getSingleOrNull();
     return row != null;
+  }
+
+  /// The cache contains only ordered pages actually returned by member search.
+  Future<({List<UserThreadsPage> pages, bool fresh})> cachedMemberTopics(
+    String userId,
+  ) async {
+    final rows =
+        await (db.select(db.memberTopicPageTable)
+              ..where((t) => t.siteId.equals(siteId) & t.userId.equals(userId))
+              ..orderBy([(t) => OrderingTerm.asc(t.page)]))
+            .get();
+    final pages = <UserThreadsPage>[];
+    for (final row in rows) {
+      if (row.page != pages.length + 1) break;
+      pages.add(
+        UserThreadsPage.fromJson(
+          jsonDecode(row.resultJson) as Map<String, Object?>,
+        ),
+      );
+    }
+    final fresh =
+        rows.isNotEmpty &&
+        _clock().difference(
+              DateTime.fromMillisecondsSinceEpoch(
+                rows.first.fetchedAtMs,
+                isUtc: true,
+              ),
+            ) <=
+            policy.listFirstPageTtl;
+    return (pages: pages, fresh: fresh);
+  }
+
+  Future<UserThreadsPage> refreshMemberTopics(
+    String userId, {
+    required int page,
+    String? path,
+    bool restart = false,
+    String? scope,
+  }) async {
+    final source = adapter;
+    if (source is! UserProfileAdapter) {
+      throw UnsupportedError('Member topics are unavailable');
+    }
+    final key = 'member:$userId';
+    final generation = page == 1
+        ? (_listWriteGeneration[key] ?? 0) + 1
+        : _listWriteGeneration[key] ?? 0;
+    if (page == 1) _listWriteGeneration[key] = generation;
+    final result = await scheduler.schedule(
+      () => source.fetchUserThreads(userId, pagePath: path),
+      scope: scope,
+    );
+    await db.transaction(() async {
+      if ((_listWriteGeneration[key] ?? 0) != generation) return;
+      final table = db.memberTopicPageTable;
+      if (page == 1) {
+        final old =
+            await (db.select(table)..where(
+                  (t) =>
+                      t.siteId.equals(siteId) &
+                      t.userId.equals(userId) &
+                      t.page.equals(1),
+                ))
+                .getSingleOrNull();
+        if (restart ||
+            old == null ||
+            !result.hasSameMembership(
+              UserThreadsPage.fromJson(
+                jsonDecode(old.resultJson) as Map<String, Object?>,
+              ),
+            )) {
+          await (db.delete(table)..where(
+                (t) =>
+                    t.siteId.equals(siteId) &
+                    t.userId.equals(userId) &
+                    t.page.isBiggerThanValue(1),
+              ))
+              .go();
+        }
+      } else {
+        final previous =
+            await (db.select(table)..where(
+                  (t) =>
+                      t.siteId.equals(siteId) &
+                      t.userId.equals(userId) &
+                      t.page.equals(page - 1),
+                ))
+                .getSingleOrNull();
+        if (previous == null ||
+            (jsonDecode(previous.resultJson)
+                    as Map<String, Object?>)['nextPagePath'] !=
+                path) {
+          return;
+        }
+      }
+      await db
+          .into(table)
+          .insertOnConflictUpdate(
+            MemberTopicPageTableCompanion.insert(
+              siteId: siteId,
+              userId: userId,
+              page: page,
+              resultJson: jsonEncode(result.toJson()),
+              fetchedAtMs: _clock().millisecondsSinceEpoch,
+            ),
+          );
+    });
+    return result;
   }
 
   /// SWR stream for a board's thread list page.
@@ -299,6 +409,38 @@ class ForumRepository {
     );
   }
 
+  Future<void> markThreadRead(ThreadSummary topic) => db.transaction(() async {
+    // Search and hot/digest results can be marked before a board or reader
+    // has ever cached this topic. Keep list-page membership owned by the board.
+    await db
+        .into(db.threadMetaTable)
+        .insert(
+          ThreadMetaTableCompanion.insert(
+            siteId: siteId,
+            threadId: topic.id,
+            boardId: topic.boardId,
+            title: topic.title,
+            typeLabel: Value(topic.typeLabel),
+            authorName: topic.authorName,
+            authorId: topic.authorId,
+            createdDateMs: topic.createdDate.millisecondsSinceEpoch,
+            replyCount: Value(topic.replyCount),
+            viewCount: Value(topic.viewCount),
+            lastPostAtMs: topic.lastPostAt.millisecondsSinceEpoch,
+            lastPosterName: topic.lastPosterName,
+            isSticky: Value(topic.isSticky),
+            hasImage: Value(topic.hasImage),
+            isDigest: Value(topic.isDigest),
+            fetchedAtMs: _clock().millisecondsSinceEpoch,
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+    await saveReadProgress(
+      threadId: topic.id,
+      lastReadReplyCount: topic.replyCount,
+    );
+  });
+
   Future<void> saveReadProgress({
     required String threadId,
     String? lastReadPostId,
@@ -306,63 +448,37 @@ class ForumRepository {
     int? lastReadReplyCount,
   }) async {
     final nowMs = _clock().millisecondsSinceEpoch;
-    final existing = await loadReadProgress(threadId);
     await db
         .into(db.readStateTable)
         .insertOnConflictUpdate(
           ReadStateTableCompanion.insert(
             siteId: siteId,
             threadId: threadId,
-            lastReadPostId: Value<String?>(
-              lastReadPostId ?? existing?.lastReadPostId,
-            ),
-            lastReadSortKey: Value<int?>(
-              lastReadSortKey ?? existing?.lastReadSortKey,
-            ),
+            lastReadPostId: Value.absentIfNull(lastReadPostId),
+            lastReadSortKey: Value.absentIfNull(lastReadSortKey),
             lastOpenedAtMs: nowMs,
-            lastReadReplyCount: Value<int?>(
-              lastReadReplyCount ?? existing?.lastReadReplyCount,
-            ),
+            lastReadReplyCount: Value.absentIfNull(lastReadReplyCount),
           ),
         );
   }
 
   /// Recent read entries joined with `thread_meta` (for Desktop Idle Editorial Cover).
   Future<List<RecentReadEntry>> loadRecentReadEntries({int limit = 5}) async {
-    final rows = await db
-        .customSelect(
-          '''
-          SELECT r.thread_id, r.last_read_post_id, r.last_opened_at_ms,
-                 m.board_id, m.title, m.author_name, m.reply_count
-          FROM read_state r
-          INNER JOIN thread_meta m
-            ON m.site_id = r.site_id AND m.thread_id = r.thread_id
-          WHERE r.site_id = ?
-          ORDER BY r.last_opened_at_ms DESC
-          LIMIT ?
-          ''',
-          variables: <Variable<Object>>[
-            Variable.withString(siteId),
-            Variable.withInt(limit),
-          ],
-        )
-        .get();
-    return rows
-        .map(
-          (row) => RecentReadEntry(
-            threadId: row.read<String>('thread_id'),
-            boardId: row.read<String>('board_id'),
-            title: row.read<String>('title'),
-            authorName: row.read<String>('author_name'),
-            lastReadPostId: row.readNullable<String>('last_read_post_id'),
-            lastOpenedAt: DateTime.fromMillisecondsSinceEpoch(
-              row.read<int>('last_opened_at_ms'),
-              isUtc: true,
-            ),
-            replyCount: row.read<int>('reply_count'),
-          ),
-        )
-        .toList();
+    final items = await ProfileStatsStore(
+      db,
+    ).loadFootprint(siteId, limit: limit);
+    return [
+      for (final item in items)
+        RecentReadEntry(
+          threadId: item.threadId,
+          boardId: item.boardId,
+          title: item.title,
+          authorName: item.authorName,
+          lastReadPostId: item.lastReadPostId,
+          lastOpenedAt: item.lastOpenedAt,
+          replyCount: item.replyCount,
+        ),
+    ];
   }
 
   /// Loads cached recent threads across boards (powers Hot Radar & Daily Digest).
@@ -708,6 +824,9 @@ class ForumRepository {
                 ),
                 editNote: Value<String?>(post.editNote),
                 clientTag: Value<String?>(post.clientTag),
+                authorPreviewJson: post.authorPreview == null
+                    ? const Value.absent()
+                    : Value(jsonEncode(post.authorPreview!.toJson())),
                 rawHtml: post.rawHtml,
                 contentJson: ContentCodec.encode(post.content),
                 parserVersion: parserVersion,
@@ -818,6 +937,10 @@ class ForumRepository {
   }
 
   Future<Post> _rowToPost(PostCacheRow row) async {
+    final json = row.authorPreviewJson;
+    final preview = json == null
+        ? null
+        : AuthorPreview.fromJson(jsonDecode(json) as Map<String, Object?>);
     final activeReparser = reparser;
     if (activeReparser != null &&
         row.parserVersion < activeReparser.currentParserVersion) {
@@ -844,6 +967,7 @@ class ForumRepository {
         floor: row.floor,
         authorName: row.authorName,
         authorId: row.authorId,
+        authorPreview: preview,
         postedAt: DateTime.fromMillisecondsSinceEpoch(
           row.postedAtMs,
           isUtc: true,
@@ -870,6 +994,7 @@ class ForumRepository {
       floor: row.floor,
       authorName: row.authorName,
       authorId: row.authorId,
+      authorPreview: preview,
       postedAt: DateTime.fromMillisecondsSinceEpoch(
         row.postedAtMs,
         isUtc: true,

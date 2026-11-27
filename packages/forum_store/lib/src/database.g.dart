@@ -124,6 +124,18 @@ class $PostCacheTableTable extends PostCacheTable
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _authorPreviewJsonMeta = const VerificationMeta(
+    'authorPreviewJson',
+  );
+  @override
+  late final GeneratedColumn<String> authorPreviewJson =
+      GeneratedColumn<String>(
+        'author_preview_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _rawHtmlMeta = const VerificationMeta(
     'rawHtml',
   );
@@ -218,6 +230,7 @@ class $PostCacheTableTable extends PostCacheTable
     editedAtMs,
     editNote,
     clientTag,
+    authorPreviewJson,
     rawHtml,
     contentJson,
     parserVersion,
@@ -322,6 +335,15 @@ class $PostCacheTableTable extends PostCacheTable
       context.handle(
         _clientTagMeta,
         clientTag.isAcceptableOrUnknown(data['client_tag']!, _clientTagMeta),
+      );
+    }
+    if (data.containsKey('author_preview_json')) {
+      context.handle(
+        _authorPreviewJsonMeta,
+        authorPreviewJson.isAcceptableOrUnknown(
+          data['author_preview_json']!,
+          _authorPreviewJsonMeta,
+        ),
       );
     }
     if (data.containsKey('raw_html')) {
@@ -444,6 +466,10 @@ class $PostCacheTableTable extends PostCacheTable
         DriftSqlType.string,
         data['${effectivePrefix}client_tag'],
       ),
+      authorPreviewJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}author_preview_json'],
+      ),
       rawHtml: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}raw_html'],
@@ -493,6 +519,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
   final int? editedAtMs;
   final String? editNote;
   final String? clientTag;
+  final String? authorPreviewJson;
   final String rawHtml;
   final String contentJson;
   final int parserVersion;
@@ -512,6 +539,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     this.editedAtMs,
     this.editNote,
     this.clientTag,
+    this.authorPreviewJson,
     required this.rawHtml,
     required this.contentJson,
     required this.parserVersion,
@@ -541,6 +569,9 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     }
     if (!nullToAbsent || clientTag != null) {
       map['client_tag'] = Variable<String>(clientTag);
+    }
+    if (!nullToAbsent || authorPreviewJson != null) {
+      map['author_preview_json'] = Variable<String>(authorPreviewJson);
     }
     map['raw_html'] = Variable<String>(rawHtml);
     map['content_json'] = Variable<String>(contentJson);
@@ -575,6 +606,9 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
       clientTag: clientTag == null && nullToAbsent
           ? const Value.absent()
           : Value(clientTag),
+      authorPreviewJson: authorPreviewJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(authorPreviewJson),
       rawHtml: Value(rawHtml),
       contentJson: Value(contentJson),
       parserVersion: Value(parserVersion),
@@ -604,6 +638,9 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
       editedAtMs: serializer.fromJson<int?>(json['editedAtMs']),
       editNote: serializer.fromJson<String?>(json['editNote']),
       clientTag: serializer.fromJson<String?>(json['clientTag']),
+      authorPreviewJson: serializer.fromJson<String?>(
+        json['authorPreviewJson'],
+      ),
       rawHtml: serializer.fromJson<String>(json['rawHtml']),
       contentJson: serializer.fromJson<String>(json['contentJson']),
       parserVersion: serializer.fromJson<int>(json['parserVersion']),
@@ -628,6 +665,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
       'editedAtMs': serializer.toJson<int?>(editedAtMs),
       'editNote': serializer.toJson<String?>(editNote),
       'clientTag': serializer.toJson<String?>(clientTag),
+      'authorPreviewJson': serializer.toJson<String?>(authorPreviewJson),
       'rawHtml': serializer.toJson<String>(rawHtml),
       'contentJson': serializer.toJson<String>(contentJson),
       'parserVersion': serializer.toJson<int>(parserVersion),
@@ -650,6 +688,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     Value<int?> editedAtMs = const Value.absent(),
     Value<String?> editNote = const Value.absent(),
     Value<String?> clientTag = const Value.absent(),
+    Value<String?> authorPreviewJson = const Value.absent(),
     String? rawHtml,
     String? contentJson,
     int? parserVersion,
@@ -669,6 +708,9 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     editedAtMs: editedAtMs.present ? editedAtMs.value : this.editedAtMs,
     editNote: editNote.present ? editNote.value : this.editNote,
     clientTag: clientTag.present ? clientTag.value : this.clientTag,
+    authorPreviewJson: authorPreviewJson.present
+        ? authorPreviewJson.value
+        : this.authorPreviewJson,
     rawHtml: rawHtml ?? this.rawHtml,
     contentJson: contentJson ?? this.contentJson,
     parserVersion: parserVersion ?? this.parserVersion,
@@ -696,6 +738,9 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
           : this.editedAtMs,
       editNote: data.editNote.present ? data.editNote.value : this.editNote,
       clientTag: data.clientTag.present ? data.clientTag.value : this.clientTag,
+      authorPreviewJson: data.authorPreviewJson.present
+          ? data.authorPreviewJson.value
+          : this.authorPreviewJson,
       rawHtml: data.rawHtml.present ? data.rawHtml.value : this.rawHtml,
       contentJson: data.contentJson.present
           ? data.contentJson.value
@@ -730,6 +775,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
           ..write('editedAtMs: $editedAtMs, ')
           ..write('editNote: $editNote, ')
           ..write('clientTag: $clientTag, ')
+          ..write('authorPreviewJson: $authorPreviewJson, ')
           ..write('rawHtml: $rawHtml, ')
           ..write('contentJson: $contentJson, ')
           ..write('parserVersion: $parserVersion, ')
@@ -754,6 +800,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     editedAtMs,
     editNote,
     clientTag,
+    authorPreviewJson,
     rawHtml,
     contentJson,
     parserVersion,
@@ -777,6 +824,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
           other.editedAtMs == this.editedAtMs &&
           other.editNote == this.editNote &&
           other.clientTag == this.clientTag &&
+          other.authorPreviewJson == this.authorPreviewJson &&
           other.rawHtml == this.rawHtml &&
           other.contentJson == this.contentJson &&
           other.parserVersion == this.parserVersion &&
@@ -798,6 +846,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
   final Value<int?> editedAtMs;
   final Value<String?> editNote;
   final Value<String?> clientTag;
+  final Value<String?> authorPreviewJson;
   final Value<String> rawHtml;
   final Value<String> contentJson;
   final Value<int> parserVersion;
@@ -818,6 +867,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     this.editedAtMs = const Value.absent(),
     this.editNote = const Value.absent(),
     this.clientTag = const Value.absent(),
+    this.authorPreviewJson = const Value.absent(),
     this.rawHtml = const Value.absent(),
     this.contentJson = const Value.absent(),
     this.parserVersion = const Value.absent(),
@@ -839,6 +889,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     this.editedAtMs = const Value.absent(),
     this.editNote = const Value.absent(),
     this.clientTag = const Value.absent(),
+    this.authorPreviewJson = const Value.absent(),
     required String rawHtml,
     required String contentJson,
     required int parserVersion,
@@ -871,6 +922,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     Expression<int>? editedAtMs,
     Expression<String>? editNote,
     Expression<String>? clientTag,
+    Expression<String>? authorPreviewJson,
     Expression<String>? rawHtml,
     Expression<String>? contentJson,
     Expression<int>? parserVersion,
@@ -892,6 +944,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
       if (editedAtMs != null) 'edited_at_ms': editedAtMs,
       if (editNote != null) 'edit_note': editNote,
       if (clientTag != null) 'client_tag': clientTag,
+      if (authorPreviewJson != null) 'author_preview_json': authorPreviewJson,
       if (rawHtml != null) 'raw_html': rawHtml,
       if (contentJson != null) 'content_json': contentJson,
       if (parserVersion != null) 'parser_version': parserVersion,
@@ -915,6 +968,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     Value<int?>? editedAtMs,
     Value<String?>? editNote,
     Value<String?>? clientTag,
+    Value<String?>? authorPreviewJson,
     Value<String>? rawHtml,
     Value<String>? contentJson,
     Value<int>? parserVersion,
@@ -936,6 +990,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
       editedAtMs: editedAtMs ?? this.editedAtMs,
       editNote: editNote ?? this.editNote,
       clientTag: clientTag ?? this.clientTag,
+      authorPreviewJson: authorPreviewJson ?? this.authorPreviewJson,
       rawHtml: rawHtml ?? this.rawHtml,
       contentJson: contentJson ?? this.contentJson,
       parserVersion: parserVersion ?? this.parserVersion,
@@ -983,6 +1038,9 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     if (clientTag.present) {
       map['client_tag'] = Variable<String>(clientTag.value);
     }
+    if (authorPreviewJson.present) {
+      map['author_preview_json'] = Variable<String>(authorPreviewJson.value);
+    }
     if (rawHtml.present) {
       map['raw_html'] = Variable<String>(rawHtml.value);
     }
@@ -1024,6 +1082,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
           ..write('editedAtMs: $editedAtMs, ')
           ..write('editNote: $editNote, ')
           ..write('clientTag: $clientTag, ')
+          ..write('authorPreviewJson: $authorPreviewJson, ')
           ..write('rawHtml: $rawHtml, ')
           ..write('contentJson: $contentJson, ')
           ..write('parserVersion: $parserVersion, ')
@@ -6420,6 +6479,377 @@ class UserProfileCacheTableCompanion
   }
 }
 
+class $MemberTopicPageTableTable extends MemberTopicPageTable
+    with TableInfo<$MemberTopicPageTableTable, MemberTopicPageRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MemberTopicPageTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<String> userId = GeneratedColumn<String>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _pageMeta = const VerificationMeta('page');
+  @override
+  late final GeneratedColumn<int> page = GeneratedColumn<int>(
+    'page',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _resultJsonMeta = const VerificationMeta(
+    'resultJson',
+  );
+  @override
+  late final GeneratedColumn<String> resultJson = GeneratedColumn<String>(
+    'result_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _fetchedAtMsMeta = const VerificationMeta(
+    'fetchedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> fetchedAtMs = GeneratedColumn<int>(
+    'fetched_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    userId,
+    page,
+    resultJson,
+    fetchedAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'member_topic_page';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MemberTopicPageRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('page')) {
+      context.handle(
+        _pageMeta,
+        page.isAcceptableOrUnknown(data['page']!, _pageMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_pageMeta);
+    }
+    if (data.containsKey('result_json')) {
+      context.handle(
+        _resultJsonMeta,
+        resultJson.isAcceptableOrUnknown(data['result_json']!, _resultJsonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_resultJsonMeta);
+    }
+    if (data.containsKey('fetched_at_ms')) {
+      context.handle(
+        _fetchedAtMsMeta,
+        fetchedAtMs.isAcceptableOrUnknown(
+          data['fetched_at_ms']!,
+          _fetchedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_fetchedAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, userId, page};
+  @override
+  MemberTopicPageRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MemberTopicPageRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}user_id'],
+      )!,
+      page: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}page'],
+      )!,
+      resultJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}result_json'],
+      )!,
+      fetchedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}fetched_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $MemberTopicPageTableTable createAlias(String alias) {
+    return $MemberTopicPageTableTable(attachedDatabase, alias);
+  }
+}
+
+class MemberTopicPageRow extends DataClass
+    implements Insertable<MemberTopicPageRow> {
+  final String siteId;
+  final String userId;
+  final int page;
+  final String resultJson;
+  final int fetchedAtMs;
+  const MemberTopicPageRow({
+    required this.siteId,
+    required this.userId,
+    required this.page,
+    required this.resultJson,
+    required this.fetchedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['user_id'] = Variable<String>(userId);
+    map['page'] = Variable<int>(page);
+    map['result_json'] = Variable<String>(resultJson);
+    map['fetched_at_ms'] = Variable<int>(fetchedAtMs);
+    return map;
+  }
+
+  MemberTopicPageTableCompanion toCompanion(bool nullToAbsent) {
+    return MemberTopicPageTableCompanion(
+      siteId: Value(siteId),
+      userId: Value(userId),
+      page: Value(page),
+      resultJson: Value(resultJson),
+      fetchedAtMs: Value(fetchedAtMs),
+    );
+  }
+
+  factory MemberTopicPageRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MemberTopicPageRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      userId: serializer.fromJson<String>(json['userId']),
+      page: serializer.fromJson<int>(json['page']),
+      resultJson: serializer.fromJson<String>(json['resultJson']),
+      fetchedAtMs: serializer.fromJson<int>(json['fetchedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'userId': serializer.toJson<String>(userId),
+      'page': serializer.toJson<int>(page),
+      'resultJson': serializer.toJson<String>(resultJson),
+      'fetchedAtMs': serializer.toJson<int>(fetchedAtMs),
+    };
+  }
+
+  MemberTopicPageRow copyWith({
+    String? siteId,
+    String? userId,
+    int? page,
+    String? resultJson,
+    int? fetchedAtMs,
+  }) => MemberTopicPageRow(
+    siteId: siteId ?? this.siteId,
+    userId: userId ?? this.userId,
+    page: page ?? this.page,
+    resultJson: resultJson ?? this.resultJson,
+    fetchedAtMs: fetchedAtMs ?? this.fetchedAtMs,
+  );
+  MemberTopicPageRow copyWithCompanion(MemberTopicPageTableCompanion data) {
+    return MemberTopicPageRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      userId: data.userId.present ? data.userId.value : this.userId,
+      page: data.page.present ? data.page.value : this.page,
+      resultJson: data.resultJson.present
+          ? data.resultJson.value
+          : this.resultJson,
+      fetchedAtMs: data.fetchedAtMs.present
+          ? data.fetchedAtMs.value
+          : this.fetchedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MemberTopicPageRow(')
+          ..write('siteId: $siteId, ')
+          ..write('userId: $userId, ')
+          ..write('page: $page, ')
+          ..write('resultJson: $resultJson, ')
+          ..write('fetchedAtMs: $fetchedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(siteId, userId, page, resultJson, fetchedAtMs);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MemberTopicPageRow &&
+          other.siteId == this.siteId &&
+          other.userId == this.userId &&
+          other.page == this.page &&
+          other.resultJson == this.resultJson &&
+          other.fetchedAtMs == this.fetchedAtMs);
+}
+
+class MemberTopicPageTableCompanion
+    extends UpdateCompanion<MemberTopicPageRow> {
+  final Value<String> siteId;
+  final Value<String> userId;
+  final Value<int> page;
+  final Value<String> resultJson;
+  final Value<int> fetchedAtMs;
+  final Value<int> rowid;
+  const MemberTopicPageTableCompanion({
+    this.siteId = const Value.absent(),
+    this.userId = const Value.absent(),
+    this.page = const Value.absent(),
+    this.resultJson = const Value.absent(),
+    this.fetchedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  MemberTopicPageTableCompanion.insert({
+    required String siteId,
+    required String userId,
+    required int page,
+    required String resultJson,
+    required int fetchedAtMs,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       userId = Value(userId),
+       page = Value(page),
+       resultJson = Value(resultJson),
+       fetchedAtMs = Value(fetchedAtMs);
+  static Insertable<MemberTopicPageRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? userId,
+    Expression<int>? page,
+    Expression<String>? resultJson,
+    Expression<int>? fetchedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (userId != null) 'user_id': userId,
+      if (page != null) 'page': page,
+      if (resultJson != null) 'result_json': resultJson,
+      if (fetchedAtMs != null) 'fetched_at_ms': fetchedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  MemberTopicPageTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? userId,
+    Value<int>? page,
+    Value<String>? resultJson,
+    Value<int>? fetchedAtMs,
+    Value<int>? rowid,
+  }) {
+    return MemberTopicPageTableCompanion(
+      siteId: siteId ?? this.siteId,
+      userId: userId ?? this.userId,
+      page: page ?? this.page,
+      resultJson: resultJson ?? this.resultJson,
+      fetchedAtMs: fetchedAtMs ?? this.fetchedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (userId.present) {
+      map['user_id'] = Variable<String>(userId.value);
+    }
+    if (page.present) {
+      map['page'] = Variable<int>(page.value);
+    }
+    if (resultJson.present) {
+      map['result_json'] = Variable<String>(resultJson.value);
+    }
+    if (fetchedAtMs.present) {
+      map['fetched_at_ms'] = Variable<int>(fetchedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MemberTopicPageTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('userId: $userId, ')
+          ..write('page: $page, ')
+          ..write('resultJson: $resultJson, ')
+          ..write('fetchedAtMs: $fetchedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$DejavuDatabase extends GeneratedDatabase {
   _$DejavuDatabase(QueryExecutor e) : super(e);
   $DejavuDatabaseManager get managers => $DejavuDatabaseManager(this);
@@ -6446,6 +6876,8 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
       $ReadingActivityTableTable(this);
   late final $UserProfileCacheTableTable userProfileCacheTable =
       $UserProfileCacheTableTable(this);
+  late final $MemberTopicPageTableTable memberTopicPageTable =
+      $MemberTopicPageTableTable(this);
   late final Index postCacheThreadIdx = Index(
     'post_cache_thread_idx',
     'CREATE INDEX post_cache_thread_idx ON post_cache (site_id, thread_id, sort_key)',
@@ -6474,6 +6906,7 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     llmUsageLogTable,
     readingActivityTable,
     userProfileCacheTable,
+    memberTopicPageTable,
     postCacheThreadIdx,
     aiHotRadarLookupIdx,
     llmUsageLogTsIdx,
@@ -6493,6 +6926,7 @@ typedef $$PostCacheTableTableCreateCompanionBuilder =
       Value<int?> editedAtMs,
       Value<String?> editNote,
       Value<String?> clientTag,
+      Value<String?> authorPreviewJson,
       required String rawHtml,
       required String contentJson,
       required int parserVersion,
@@ -6515,6 +6949,7 @@ typedef $$PostCacheTableTableUpdateCompanionBuilder =
       Value<int?> editedAtMs,
       Value<String?> editNote,
       Value<String?> clientTag,
+      Value<String?> authorPreviewJson,
       Value<String> rawHtml,
       Value<String> contentJson,
       Value<int> parserVersion,
@@ -6586,6 +7021,11 @@ class $$PostCacheTableTableFilterComposer
 
   ColumnFilters<String> get clientTag => $composableBuilder(
     column: $table.clientTag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get authorPreviewJson => $composableBuilder(
+    column: $table.authorPreviewJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -6689,6 +7129,11 @@ class $$PostCacheTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get authorPreviewJson => $composableBuilder(
+    column: $table.authorPreviewJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get rawHtml => $composableBuilder(
     column: $table.rawHtml,
     builder: (column) => ColumnOrderings(column),
@@ -6773,6 +7218,11 @@ class $$PostCacheTableTableAnnotationComposer
   GeneratedColumn<String> get clientTag =>
       $composableBuilder(column: $table.clientTag, builder: (column) => column);
 
+  GeneratedColumn<String> get authorPreviewJson => $composableBuilder(
+    column: $table.authorPreviewJson,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get rawHtml =>
       $composableBuilder(column: $table.rawHtml, builder: (column) => column);
 
@@ -6853,6 +7303,7 @@ class $$PostCacheTableTableTableManager
                 Value<int?> editedAtMs = const Value.absent(),
                 Value<String?> editNote = const Value.absent(),
                 Value<String?> clientTag = const Value.absent(),
+                Value<String?> authorPreviewJson = const Value.absent(),
                 Value<String> rawHtml = const Value.absent(),
                 Value<String> contentJson = const Value.absent(),
                 Value<int> parserVersion = const Value.absent(),
@@ -6873,6 +7324,7 @@ class $$PostCacheTableTableTableManager
                 editedAtMs: editedAtMs,
                 editNote: editNote,
                 clientTag: clientTag,
+                authorPreviewJson: authorPreviewJson,
                 rawHtml: rawHtml,
                 contentJson: contentJson,
                 parserVersion: parserVersion,
@@ -6895,6 +7347,7 @@ class $$PostCacheTableTableTableManager
                 Value<int?> editedAtMs = const Value.absent(),
                 Value<String?> editNote = const Value.absent(),
                 Value<String?> clientTag = const Value.absent(),
+                Value<String?> authorPreviewJson = const Value.absent(),
                 required String rawHtml,
                 required String contentJson,
                 required int parserVersion,
@@ -6915,6 +7368,7 @@ class $$PostCacheTableTableTableManager
                 editedAtMs: editedAtMs,
                 editNote: editNote,
                 clientTag: clientTag,
+                authorPreviewJson: authorPreviewJson,
                 rawHtml: rawHtml,
                 contentJson: contentJson,
                 parserVersion: parserVersion,
@@ -9836,6 +10290,237 @@ typedef $$UserProfileCacheTableTableProcessedTableManager =
       UserProfileCacheRow,
       PrefetchHooks Function()
     >;
+typedef $$MemberTopicPageTableTableCreateCompanionBuilder =
+    MemberTopicPageTableCompanion Function({
+      required String siteId,
+      required String userId,
+      required int page,
+      required String resultJson,
+      required int fetchedAtMs,
+      Value<int> rowid,
+    });
+typedef $$MemberTopicPageTableTableUpdateCompanionBuilder =
+    MemberTopicPageTableCompanion Function({
+      Value<String> siteId,
+      Value<String> userId,
+      Value<int> page,
+      Value<String> resultJson,
+      Value<int> fetchedAtMs,
+      Value<int> rowid,
+    });
+
+class $$MemberTopicPageTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $MemberTopicPageTableTable> {
+  $$MemberTopicPageTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get page => $composableBuilder(
+    column: $table.page,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get resultJson => $composableBuilder(
+    column: $table.resultJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get fetchedAtMs => $composableBuilder(
+    column: $table.fetchedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$MemberTopicPageTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $MemberTopicPageTableTable> {
+  $$MemberTopicPageTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get page => $composableBuilder(
+    column: $table.page,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get resultJson => $composableBuilder(
+    column: $table.resultJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get fetchedAtMs => $composableBuilder(
+    column: $table.fetchedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$MemberTopicPageTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $MemberTopicPageTableTable> {
+  $$MemberTopicPageTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<int> get page =>
+      $composableBuilder(column: $table.page, builder: (column) => column);
+
+  GeneratedColumn<String> get resultJson => $composableBuilder(
+    column: $table.resultJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get fetchedAtMs => $composableBuilder(
+    column: $table.fetchedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$MemberTopicPageTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $MemberTopicPageTableTable,
+          MemberTopicPageRow,
+          $$MemberTopicPageTableTableFilterComposer,
+          $$MemberTopicPageTableTableOrderingComposer,
+          $$MemberTopicPageTableTableAnnotationComposer,
+          $$MemberTopicPageTableTableCreateCompanionBuilder,
+          $$MemberTopicPageTableTableUpdateCompanionBuilder,
+          (
+            MemberTopicPageRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $MemberTopicPageTableTable,
+              MemberTopicPageRow
+            >,
+          ),
+          MemberTopicPageRow,
+          PrefetchHooks Function()
+        > {
+  $$MemberTopicPageTableTableTableManager(
+    _$DejavuDatabase db,
+    $MemberTopicPageTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MemberTopicPageTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$MemberTopicPageTableTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$MemberTopicPageTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> userId = const Value.absent(),
+                Value<int> page = const Value.absent(),
+                Value<String> resultJson = const Value.absent(),
+                Value<int> fetchedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MemberTopicPageTableCompanion(
+                siteId: siteId,
+                userId: userId,
+                page: page,
+                resultJson: resultJson,
+                fetchedAtMs: fetchedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String userId,
+                required int page,
+                required String resultJson,
+                required int fetchedAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => MemberTopicPageTableCompanion.insert(
+                siteId: siteId,
+                userId: userId,
+                page: page,
+                resultJson: resultJson,
+                fetchedAtMs: fetchedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$MemberTopicPageTableTable, MemberTopicPageRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $MemberTopicPageTableTable,
+                    MemberTopicPageRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$MemberTopicPageTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $MemberTopicPageTableTable,
+      MemberTopicPageRow,
+      $$MemberTopicPageTableTableFilterComposer,
+      $$MemberTopicPageTableTableOrderingComposer,
+      $$MemberTopicPageTableTableAnnotationComposer,
+      $$MemberTopicPageTableTableCreateCompanionBuilder,
+      $$MemberTopicPageTableTableUpdateCompanionBuilder,
+      (
+        MemberTopicPageRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $MemberTopicPageTableTable,
+          MemberTopicPageRow
+        >,
+      ),
+      MemberTopicPageRow,
+      PrefetchHooks Function()
+    >;
 
 class $DejavuDatabaseManager {
   final _$DejavuDatabase _db;
@@ -9865,4 +10550,6 @@ class $DejavuDatabaseManager {
       $$ReadingActivityTableTableTableManager(_db, _db.readingActivityTable);
   $$UserProfileCacheTableTableTableManager get userProfileCacheTable =>
       $$UserProfileCacheTableTableTableManager(_db, _db.userProfileCacheTable);
+  $$MemberTopicPageTableTableTableManager get memberTopicPageTable =>
+      $$MemberTopicPageTableTableTableManager(_db, _db.memberTopicPageTable);
 }

@@ -94,13 +94,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         keywords: 'discovery fid2 发现 讨论',
         icon: FLucideIcons.newspaper,
         shortcutHint: '1',
-        onRun: () {
-          ref.read(activeNavTabProvider.notifier).set(0);
-          ref.read(activeParentBoardProvider.notifier).set('2');
-          ref.read(activeSubforumIdProvider.notifier).set(null);
-          ref.read(activeSubforumNameProvider.notifier).set(null);
-          feedHandle.refresh?.call();
-        },
+        onRun: () => openWorkspaceBoard(ref, '2'),
       ),
       PaletteCommand(
         id: 'nav_buy_sell',
@@ -109,13 +103,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         keywords: 'buy sell fid6 买卖 交易 二手',
         icon: FLucideIcons.shoppingBag,
         shortcutHint: '2',
-        onRun: () {
-          ref.read(activeNavTabProvider.notifier).set(0);
-          ref.read(activeParentBoardProvider.notifier).set('6');
-          ref.read(activeSubforumIdProvider.notifier).set(null);
-          ref.read(activeSubforumNameProvider.notifier).set(null);
-          feedHandle.refresh?.call();
-        },
+        onRun: () => openWorkspaceBoard(ref, '6'),
       ),
       PaletteCommand(
         id: 'nav_digest',
@@ -185,7 +173,14 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         keywords: 'unread filter 未读 筛选',
         icon: FLucideIcons.filter,
         shortcutHint: 'U',
-        onRun: () => ref.read(unreadOnlyProvider.notifier).toggle(),
+        onRun: () {
+          final toggle = feedHandle.toggleUnread;
+          if (toggle != null) {
+            toggle();
+          } else {
+            ref.read(unreadOnlyProvider.notifier).toggle();
+          }
+        },
       ),
       PaletteCommand(
         id: 'act_refresh',
@@ -231,6 +226,15 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     ];
   }
 
+  List<PaletteCommand> get _matches =>
+      _buildCommands().where((c) => c.matches(_queryController.text)).toList();
+
+  void _submit() {
+    final matches = _matches;
+    if (matches.isEmpty) return;
+    _execute(matches[_selectedIndex.clamp(0, matches.length - 1)]);
+  }
+
   void _execute(PaletteCommand cmd) {
     Navigator.of(context).pop();
     cmd.onRun();
@@ -240,9 +244,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final filtered = _buildCommands()
-        .where((c) => c.matches(_queryController.text))
-        .toList();
+    final filtered = _matches;
     final safeIdx = filtered.isEmpty
         ? 0
         : _selectedIndex.clamp(0, filtered.length - 1);
@@ -266,9 +268,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                     (safeIdx - 1 + filtered.length) % filtered.length,
               );
             },
-            const SingleActivator(LogicalKeyboardKey.enter): () {
-              if (filtered.isNotEmpty) _execute(filtered[safeIdx]);
-            },
+            const SingleActivator(LogicalKeyboardKey.enter): _submit,
             const SingleActivator(LogicalKeyboardKey.escape): () =>
                 Navigator.of(context).pop(),
           },
@@ -302,11 +302,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                             isDense: true,
                             contentPadding: EdgeInsets.zero,
                           ),
-                          onSubmitted: (_) {
-                            if (filtered.isNotEmpty) {
-                              _execute(filtered[safeIdx]);
-                            }
-                          },
+                          onSubmitted: (_) => _submit(),
                         ),
                       ),
                       const KeyCapBadge('Esc'),

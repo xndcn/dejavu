@@ -244,6 +244,9 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
         builder: (context, ref, body) {
           final effectiveHideChrome =
               hideMobileChrome ||
+              (activeTab == 2 &&
+                  ref.watch(meWorkspaceSectionProvider) !=
+                      MeWorkspaceSection.overview) ||
               (activeTab == 0 && ref.watch(mobileChromeHiddenProvider));
           return Stack(
             children: <Widget>[
