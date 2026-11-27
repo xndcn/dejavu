@@ -108,6 +108,31 @@
    - **OpenAI `gpt-6.1-terra` 实测**：在真实 34 楼 4D4Y 帖上，`SummaryMode.debate` 流式输出 484 deltas / 2098 tok（完整含正反方与 34 条 `[n]` 映射），`ThreadQaService` 流式输出 229 deltas / 1781 tok（含准确 `[n]` 引用并记入 `threadQa`）；
    - **双端 Release 与 Android API 36 真机实测**：Android Release APK (`73.1 MB`) 与 Linux x64 Release Bundle 均编出通过；Android 模拟器逐屏视觉复验 Obsidian Ink 设置页、热帖雷达 Top 01 领衔主卡、每日简报、Buy & Sell 右对齐价格丸、4 视角 AI Studio 与追问本帖，全流程 `logcat` 0 异常。
 
+## 8. v4.0 严格对照交互文档的双端实机 UI 走查、Bug 排查与精修闭环
+
+逐条对照 [`docs/interaction-spec.md`](interaction-spec.md) 在 **Linux Desktop Release（`xvfb-run` + 软件 OpenGL 实机渲染 + `xdotool` 全键鼠驱动）** 与 **Android 16 API 36 模拟器（`Medium_Phone_API_36.0` · 1080×2400 · Paper & Obsidian 双主题）** 执行两轮像素级视觉走查与交互压力排查，共定位并彻底修复 **15 项双端 Bug 与体验瑕疵**：
+
+### 修复清单（全部实机截图二次复验闭环）
+1. **快捷键与 `Esc` 弹窗分层拦截修复（双端/桌面）**：`DejavuKeyboardShortcutsLayer` 感知顶层弹窗/画廊路由与 `/login` 边界，确保 `Esc` 严格按「画廊/弹窗/速查层 → 失焦 → AI 侧栏 → 退回列表」逐层退出，弹窗打开期间完全屏蔽底层单键快捷键，`Ctrl+K` 与 `?` 支持重复按下开关。
+2. **Linux 无边框登录页窗口控制缺失（Linux）**：新增 `DejavuDesktopLoginBar`，补齐 `/login` 页的 40px 拖拽区、双击最大化、主题切换与最小化/最大化/关闭按钮。
+3. **Linux 窗口几何尺寸/位置持久化（Linux）**：`initDesktopWindow` 通过 `WindowListener` 防抖持久化并恢复 `width/height/x/y/maximized`（安全夹紧 ≥ `800×540`）；标题栏命令丸改为响应式 `ConstrainedBox(maxWidth: 280)` 并新增 `?` 快捷键速查入口。
+4. **桌面 `800×540` 最小尺寸防挤压与中屏 AI 遮罩（Linux）**：`AdaptiveWorkspaceShell` 动态夹紧左侧列表与右侧 AI 栏宽确保阅读画布始终 ≥ `380px`，`ThreadReaderPane` 顶栏响应式折叠标签，中屏 AI 浮层补齐点击外部淡色遮罩与左边界落影。
+5. **桌面自适应弹窗替代 1360px 拉伸底栏（Linux）**：新增 `showEditorialAdaptiveSheet`，在宽屏桌面以居中浮层 `Dialog`（`maxWidth: 440`、无拖拽横条、带 `×` 按钮）呈现 `Aa` 排印工作室、快速跳页器与子版块选择器，移动端保持原生 `EditorialSheetContainer` 底部抽屉。
+6. **桌面 `j/k` 列表导航自动平滑滚入视口（Linux）**：`EditorialFeedPane` 维护行级 `GlobalKey` 并在 `j/k` 导航时自动 `Scrollable.ensureVisible`，补充键盘焦点高亮并同步鼠标点击索引。
+7. **列表右键/长按补齐 AI 总结 & 修复桌面 AI 侧栏误关闭（双端）**：右键菜单与移动长按抽屉补齐 `✦ 生成 / 查看 AI 总结`；分离 `onToggleAiSummary`（顶栏开关）与 `onOpenAiSummary`（内联卡片与右键速览始终确保展开并切至摘要页，不再错误反关已展开侧栏）。
+8. **顶部零遮挡内联 + 下滑悬浮双态 SWR 更新提示（双端）**：修复启动刷新时 `↑ 有 N 条新动态` 覆盖第一条帖子标题的视觉遮挡——位于顶部时以平滑 `AnimatedSize` 内联条呈现在报头下，下滑超过 `24px` 后优雅转为悬浮圆丸。
+9. **Obsidian Ink 实心按钮 WCAG AA 对比度修复（双端）**：新增 `accentAiFilled` (`#525BE8`) 与 `accentEditorialFilled` (`#C84E38`)，使暗夜墨主题下所有实心 AI/主按钮文字对比度从 `2.9:1` 跃升至 **`5.05:1`（严格通过 WCAG AA）**。
+10. **AI 情报中心 820px 栅格报头对齐（双端）**：修复顶栏 `AI 情报中心` 与 `[每日简报 | 热帖雷达]` 在桌面与移动端居中收缩问题，与下方 `820px` 报头双发丝线严格左右齐边。
+11. **Android 沉浸阅读顶部柔淡幕（Android）**：阅读页自动隐藏顶栏后在状态栏下增加 `18px` 画布渐变淡出幕，彻底消除文字在状态栏边缘被硬切半行的观感。
+12. **列表附图微标垂直韵律 & 头像发丝描边（双端）**：仅有附图标志时内联于元数据行回复数前，消除多余空行；`MonogramAvatar` 为实拍头像补齐 `1px borderHairline` 描边防止纯白/纯黑头像融入底色。
+13. **暗房画廊刘海屏隐藏偏移与桌面翻页箭头（双端）**：顶栏隐藏偏移改为 `-(padding.top + 96)` 杜绝高刘海屏露边；桌面多图画廊新增左右半透明翻页箭头。
+14. **命令面板底栏、对称速查表与待机扉页精修（Linux）**：`CommandPaletteDialog` 补齐键位图例底栏；`ShortcutsCheatsheetDialog` 重排为对称双栏四组（消除右下角空洞）；`IdleEditorialCover` 补齐 `EditorialDatelineRule`、羽量级 AI 导览与可点 `? 全部快捷键`。
+15. **链接手势识别器内存安全（双端）**：`PostContentView` 提取 `_ManagedInlineRichText` 在 rebuild 与 dispose 时统一释放 `TapGestureRecognizer`。
+
+### 最终验证结果（v4.0）
+- **`./tool/check.sh` 100% 通过**：104 文件 0 格式差异、0 `flutter analyze` 问题、20/20 GBK Fixture 验证通过、纯 Dart 覆盖率 `86.21%–90.46%`、`dejavu_ui` 7/7、`apps/dejavu` **20/20**（新增 `Esc` 弹窗分层拦截、`800×540` 最小尺寸防溢出与 `showEditorialAdaptiveSheet` 双端回归测试）。
+- **双端 Release 实编与实机复验**：Linux Release 与 Android Release APK (`73.1 MB`) 全部重新构建，并在 `xvfb-run` Linux 桌面与 Android API 36 模拟器完成全部修复项逐屏截图验收，`adb logcat` **0** 异常。
+
 
 
 
