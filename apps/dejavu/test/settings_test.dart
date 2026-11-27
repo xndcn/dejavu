@@ -1026,7 +1026,9 @@ void main() {
           () => Future<void>.delayed(const Duration(milliseconds: 60)),
         );
         await tester.pumpAndSettle();
-        expect(find.text('[出] Sony A7C2 银色 ¥11200 包邮'), findsOneWidget);
+        final secondPageTitle = find.textContaining('作者第二页的主题');
+        final cameraTitle = find.textContaining('[出] Sony A7C2 银色 ¥11200 包邮');
+        expect(cameraTitle, findsOneWidget);
 
         expect(find.text('buskin 的主题'), findsOneWidget);
         expect(find.text('MEMBER DOSSIER · 4D4Y'), findsNothing);
@@ -1070,18 +1072,18 @@ void main() {
         await tester.tap(next);
         await tester.pumpAndSettle();
         expect(find.text('第二页离线'), findsOneWidget);
-        expect(find.text('[出] Sony A7C2 银色 ¥11200 包邮'), findsOneWidget);
+        expect(cameraTitle, findsOneWidget);
         adapter.failNextPage = false;
         await tester.ensureVisible(find.text('重试下一页'));
         await tester.tap(find.text('重试下一页'));
         await tester.pumpAndSettle();
         expect(find.text('第二页离线'), findsNothing);
-        expect(find.text('作者第二页的主题'), findsOneWidget);
-        expect(find.text('[出] Sony A7C2 银色 ¥11200 包邮'), findsOneWidget);
+        expect(secondPageTitle, findsOneWidget);
+        expect(cameraTitle, findsOneWidget);
         if (wide) {
           tester.view.physicalSize = const Size(720, 900);
           await settle();
-          expect(find.text('作者第二页的主题'), findsOneWidget);
+          expect(secondPageTitle, findsOneWidget);
           tester.view.physicalSize = const Size(1100, 960);
           await settle();
           expect(find.text('buskin 的主题'), findsOneWidget);
@@ -1165,7 +1167,7 @@ void main() {
           await tester.ensureVisible(openTopics);
           await tester.tap(openTopics);
           await settle();
-          expect(find.text('作者第二页的主题'), findsOneWidget);
+          expect(secondPageTitle, findsOneWidget);
         }
         // Verify reading_activity recorded the thread open
         final insights = await tester.runAsync(

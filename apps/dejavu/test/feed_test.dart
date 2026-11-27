@@ -9,8 +9,10 @@ import 'package:dejavu/features/feed/feed_page.dart';
 import 'package:dejavu/features/feed/feed_row.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
@@ -67,6 +69,76 @@ class _FeedStubAdapter implements ForumAdapter {
   Future<void> close() async {}
 }
 
+EditorialFeedRow _feedRow({
+  String title = '短帖',
+  String author = '发帖人',
+  String lastPoster = '末回人',
+  int count = 5,
+  ThreadReadVisualState state = ThreadReadVisualState.neverRead,
+  bool image = false,
+  bool ai = false,
+  bool digest = false,
+  String? category,
+  TradeSignal? trade,
+  VoidCallback? openThread,
+  VoidCallback? openLastPage,
+  VoidCallback? openInBrowser,
+}) {
+  return EditorialFeedRow(
+    thread: ThreadSummary(
+      id: 's2',
+      boardId: '2',
+      title: title,
+      authorName: author,
+      authorId: '1',
+      createdDate: DateTime.utc(2024, 3, 5),
+      replyCount: count,
+      viewCount: 10,
+      lastPostAt: DateTime(2024, 4, 11, 9).toUtc(),
+      lastPosterName: lastPoster,
+      hasImage: image,
+      isDigest: digest,
+      typeLabel: category,
+      tradeSignal: trade,
+    ),
+    readState: state,
+    selected: false,
+    hasAiSummary: ai,
+    avatarCache: AvatarDiskCache(Directory.systemTemp),
+    avatarUri: null,
+    onOpenThread: openThread ?? () {},
+    onOpenLastPage: openLastPage ?? () {},
+    onPrefetchIntent: () {},
+    onOpenInBrowser: openInBrowser,
+    onQuickAiSummary: () {},
+    onMarkRead: () {},
+    onCopyLink: () {},
+  );
+}
+
+Future<void> _pumpFeedRows(
+  WidgetTester tester,
+  List<EditorialFeedRow> rows, {
+  double scale = 1,
+  DejavuThemeTokens tokens = DejavuThemeTokens.paper,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: DejavuThemeFactory.materialTheme(tokens),
+      home: MediaQuery(
+        data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+        child: Material(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(width: 320, child: Column(children: rows)),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
 void main() {
   test(
     'formatCreatedDate never shows 00:00 and formatLastPostTime formats local dates',
@@ -83,6 +155,326 @@ void main() {
       );
     },
   );
+
+  test(
+    'compact creation dates use five characters and preserve the forum day',
+    () {
+      final now = DateTime(2026, 11, 27);
+      for (final (date, expected) in [
+        (DateTime.utc(2026, 1, 2), '01-02'),
+        (DateTime.utc(2024, 3, 5), '24/03'),
+        (DateTime.utc(2003, 12, 31), '03/12'),
+      ]) {
+        final result = formatCompactCreatedDate(date, now: now);
+        expect(result, expected);
+        expect(result, isNot(contains('00:00')));
+      }
+      expect(
+        formatLastPostTime(DateTime(2024, 3, 5, 12).toUtc(), now: now),
+        '03-05',
+      );
+    },
+  );
+
+  testWidgets(
+    'read marks share the title gutter and scale with the first line',
+    (tester) async {
+      const longTitle = '一段很长的标题用来比较两行文字的起笔位置';
+      for (final scale in [1.0, 1.5]) {
+        await _pumpFeedRows(tester, [
+          _feedRow(title: longTitle),
+          _feedRow(
+            title: '带分类的标题',
+            category: '随笔',
+            state: ThreadReadVisualState.hasNewReplies,
+          ),
+          _feedRow(title: '已读标题', state: ThreadReadVisualState.caughtUp),
+        ], scale: scale);
+        final title = find.text(longTitle);
+        final origin = tester.getTopLeft(title);
+        final tagged = find.textContaining('带分类的标题');
+        final caughtUp = find.text('已读标题');
+        expect(tester.getTopLeft(tagged).dx, origin.dx);
+        final prefix = tester
+            .renderObject<RenderParagraph>(tagged)
+            .getBoxesForSelection(
+              const TextSelection(baseOffset: 0, extentOffset: 1),
+            )
+            .single;
+        expect(prefix.left, closeTo(0, 0.5));
+        expect(tester.getTopLeft(caughtUp).dx, origin.dx);
+        final paragraph = tester.renderObject<RenderParagraph>(title);
+        final boxes = paragraph.getBoxesForSelection(
+          const TextSelection(baseOffset: 0, extentOffset: longTitle.length),
+        );
+        final secondLine = boxes.firstWhere((box) => box.top > boxes.first.top);
+        expect(secondLine.left, closeTo(boxes.first.left, 0.01));
+        final firstLineHeight = tester.getSize(caughtUp).height;
+        for (final (label, headline, size) in [
+          ('未读帖子 $longTitle', title, 6.0),
+          ('有新回复 带分类的标题', tagged, 7.0),
+        ]) {
+          final mark = find.byWidgetPredicate(
+            (w) => w is Semantics && w.properties.label == label,
+          );
+          final rect = tester.getRect(mark);
+          final start = tester.getTopLeft(headline);
+          expect(rect.size, Size.square(size));
+          expect(rect.center.dx, start.dx - 5);
+          expect(rect.center.dy, closeTo(start.dy + firstLineHeight / 2, 0.6));
+          final decoration =
+              tester
+                      .widget<Container>(
+                        find.descendant(
+                          of: mark,
+                          matching: find.byType(Container),
+                        ),
+                      )
+                      .decoration!
+                  as BoxDecoration;
+          expect(decoration.shape, BoxShape.circle);
+          if (size == 6) {
+            expect(decoration.color, DejavuThemeTokens.paper.accentEditorial);
+          } else {
+            expect(decoration.color, isNull);
+            expect(
+              (decoration.border! as Border).top.color,
+              DejavuThemeTokens.paper.accentEditorial,
+            );
+          }
+        }
+        final grids = tester.widgetList<FeedRowGrid>(find.byType(FeedRowGrid));
+        expect(grids.last.titleMark, isNull);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
+    'one- and two-line posts share track edges regardless of activity icons',
+    (tester) async {
+      const longTitle = '这是一条需要换行的标题，用于验证两行标题的尺寸和对齐';
+      const author = 'VeryLongOriginalAuthorWhoCannotFitInOneLine';
+      const poster = 'AnotherVeryLongLastPosterWhoCannotFitInOneLine';
+      for (final scale in [1.0, 1.5]) {
+        await _pumpFeedRows(tester, [
+          _feedRow(),
+          _feedRow(image: true, ai: true),
+          _feedRow(
+            title: longTitle,
+            author: author,
+            lastPoster: poster,
+            count: 1234,
+            image: true,
+            ai: true,
+          ),
+        ], scale: scale);
+        expect(tester.takeException(), isNull);
+        final rows = find.byType(EditorialFeedRow);
+        final shortHeight = tester.getSize(rows.at(0)).height;
+        expect(tester.getSize(rows.at(1)).height, shortHeight);
+        final extraHeight = tester.getSize(rows.at(2)).height - shortHeight;
+        expect(extraHeight, inInclusiveRange(9, 14));
+        final longRow = rows.at(2);
+        Finder inside(Finder finder) =>
+            find.descendant(of: longRow, matching: finder);
+        final avatar = tester.getRect(inside(find.byType(MonogramAvatar)));
+        final title = tester.getRect(inside(find.text(longTitle)));
+        final rail = tester.getRect(inside(find.byTooltip('直达最新回复页')));
+        expect(
+          title.height,
+          closeTo(2 * tester.getSize(find.text('短帖').first).height, 1),
+        );
+        expect(avatar.size, const Size.square(34));
+        expect(avatar.top, title.top);
+        expect(rail.top, title.top);
+        final date = tester.getRect(inside(find.byTooltip('发帖日期：2024-03-05')));
+        final last = tester.getRect(inside(find.text(poster)));
+        final first = tester.getRect(inside(find.text(author)));
+        expect(last.width, greaterThan(55));
+        expect(first.right + 8, lessThan(last.left));
+        expect(last.right + 10, closeTo(rail.left, 0.01));
+        expect(last.bottom, closeTo(date.bottom, 0.01));
+        expect(last.bottom, closeTo(rail.bottom, 0.01));
+      }
+    },
+  );
+
+  testWidgets(
+    'trade labels stay in the headline and the full activity rail opens the last page',
+    (tester) async {
+      var opens = 0;
+      var lastPages = 0;
+      await _pumpFeedRows(tester, [
+        _feedRow(
+          title: '交易帖',
+          lastPoster: '发帖人',
+          image: true,
+          ai: true,
+          digest: true,
+          category: '数码',
+          trade: const TradeSignal(
+            kind: TradeKind.sold,
+            priceText: '¥4800',
+            isFreeShipping: true,
+          ),
+          openThread: () => opens++,
+          openLastPage: () => lastPages++,
+        ),
+        _feedRow(count: 0),
+      ], scale: 1.5);
+      expect(tester.takeException(), isNull);
+      final headline = find.textContaining('交易帖');
+      final paragraph = tester.renderObject<RenderParagraph>(headline);
+      final headlineText = tester.widget<Text>(headline);
+      final spans = (headlineText.textSpan! as TextSpan).children!;
+      expect(headlineText.style?.decoration, isNot(TextDecoration.lineThrough));
+      expect(
+        (spans.last as TextSpan).style?.decoration,
+        TextDecoration.lineThrough,
+      );
+      expect(
+        tester.widget<Text>(find.text('¥4800')).style?.decoration,
+        TextDecoration.lineThrough,
+      );
+      final offset = paragraph.text.toPlainText().indexOf('交易帖');
+      expect(
+        paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: offset, extentOffset: offset + 1),
+        ),
+        isNotEmpty,
+      );
+      for (final label in ['精', '已出', '数码', '包邮']) {
+        expect(
+          find.descendant(of: headline, matching: find.text(label)),
+          findsOneWidget,
+        );
+      }
+      expect(find.text('¥4800'), findsOneWidget);
+      expect(find.text('楼主'), findsOneWidget);
+      expect(find.text('暂无回复'), findsOneWidget);
+      expect(find.byIcon(FLucideIcons.cornerDownLeft), findsOneWidget);
+      final rail = find.byTooltip('直达最新回复页').first;
+      expect(tester.getSize(rail).height, greaterThanOrEqualTo(52));
+      expect(
+        find.descendant(of: rail, matching: find.byType(Icon)),
+        findsNWidgets(2),
+      );
+      expect(
+        find.descendant(of: rail, matching: find.byType(Text)),
+        findsNWidgets(2),
+      );
+      for (final target in [
+        find.text('5'),
+        find.byTooltip('包含附图'),
+        find.byTooltip('AI 已解析'),
+        find.text('04-11').first,
+      ]) {
+        await tester.tap(target);
+      }
+      await tester.tapAt(tester.getTopLeft(rail) + const Offset(1, 1));
+      expect(lastPages, 5);
+      expect(opens, 0);
+      await tester.tap(headline);
+      expect(opens, 1);
+    },
+  );
+
+  testWidgets('Android long press on an activity icon opens the post actions', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 460);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    var openedBrowser = false;
+    await _pumpFeedRows(tester, [
+      _feedRow(
+        ai: true,
+        title: '这是一条含有多个交易标记、标题需要换行显示的长帖子',
+        openInBrowser: () => openedBrowser = true,
+      ),
+    ], scale: 1.5);
+    await tester.longPress(find.byTooltip('AI 已解析'));
+    await tester.pumpAndSettle();
+    expect(find.byType(EditorialSheetContainer), findsOneWidget);
+    expect(find.text('打开帖子'), findsOneWidget);
+    final lastAction = find.text('在浏览器中打开');
+    await tester.ensureVisible(lastAction);
+    await tester.tap(lastAction);
+    await tester.pumpAndSettle();
+    expect(openedBrowser, isTrue);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  for (final tokens in [DejavuThemeTokens.paper, DejavuThemeTokens.obsidian]) {
+    testWidgets(
+      'reply badge state precedence in ${tokens.isDark ? "Obsidian" : "Paper"}',
+      (tester) async {
+        final cases = [
+          (
+            0,
+            ThreadReadVisualState.hasNewReplies,
+            Colors.transparent,
+            tokens.inkTertiary,
+            tokens.borderHairline,
+            FontWeight.w400,
+          ),
+          (
+            99,
+            ThreadReadVisualState.neverRead,
+            tokens.bgSubtle,
+            tokens.inkSecondary,
+            null,
+            FontWeight.w600,
+          ),
+          (
+            101,
+            ThreadReadVisualState.hasNewReplies,
+            tokens.accentEditorialSoft,
+            tokens.accentEditorial,
+            tokens.accentEditorial.withValues(alpha: 0.28),
+            FontWeight.w700,
+          ),
+          (
+            100,
+            ThreadReadVisualState.neverRead,
+            tokens.semanticWarn.withValues(alpha: 0.12),
+            tokens.semanticWarn,
+            tokens.semanticWarn.withValues(alpha: 0.28),
+            FontWeight.w700,
+          ),
+          (
+            102,
+            ThreadReadVisualState.caughtUp,
+            tokens.bgSubtle.withValues(alpha: 0.65),
+            tokens.inkTertiary,
+            null,
+            FontWeight.w500,
+          ),
+        ];
+        await _pumpFeedRows(tester, [
+          for (final (count, state, _, _, _, _) in cases)
+            _feedRow(count: count, state: state),
+        ], tokens: tokens);
+        for (final (count, _, bg, fg, border, weight) in cases) {
+          final number = find.text('$count');
+          final style = tester.widget<Text>(number).style!;
+          expect(style.color, fg);
+          expect(style.fontWeight, weight);
+          final badge = find
+              .ancestor(of: number, matching: find.byType(DecoratedBox))
+              .first;
+          final decoration =
+              tester.widget<DecoratedBox>(badge).decoration as BoxDecoration;
+          expect(decoration.color, bg);
+          expect((decoration.border as Border?)?.top.color, border);
+          expect(tester.getSize(badge).height, 20);
+        }
+      },
+    );
+  }
 
   testWidgets(
     'Android feed rows prefetch a resting press and cancel intent on drag or release',
@@ -304,7 +696,7 @@ void main() {
       // Sticky excluded from main list, accessible via inline expandable 置顶 1 drawer.
       expect(find.text('版块置顶公告'), findsNothing);
       expect(find.text('置顶 1'), findsOneWidget);
-      expect(find.text('一条极佳的 Discovery 深度技术讨论帖'), findsOneWidget);
+      expect(find.textContaining('一条极佳的 Discovery 深度技术讨论帖'), findsOneWidget);
 
       final firstRow = find.byKey(const ValueKey('feed_201'));
       final original = tester.widget<EditorialFeedRow>(firstRow);
@@ -323,7 +715,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('版块置顶公告'), findsOneWidget);
 
-      await tester.tap(find.text('一条极佳的 Discovery 深度技术讨论帖'));
+      await tester.tap(find.textContaining('一条极佳的 Discovery 深度技术讨论帖'));
       await tester.pump();
       expect(opened?.threadId, '201');
       expect(opened?.locator, const PageNumber(1));

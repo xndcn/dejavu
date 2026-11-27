@@ -1604,27 +1604,59 @@ class _FeedSkeletonRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+    return DecoratedBox(
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: tokens.borderHairline)),
       ),
-      child: const Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          EditorialPulseSkeleton(width: 40, height: 40, borderRadius: 10),
-          SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                EditorialPulseSkeleton(width: 240, height: 14),
-                SizedBox(height: 8),
-                EditorialPulseSkeleton(width: 160, height: 11),
-              ],
-            ),
+      // Match the real row's left state border and bottom divider.
+      child: Padding(
+        padding: const EdgeInsets.only(left: 2.5, bottom: 1),
+        child: FeedRowGrid(
+          leading: const Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              EditorialPulseSkeleton(width: 34, height: 34, borderRadius: 8.5),
+              EditorialPulseSkeleton(width: 30, height: 10),
+            ],
           ),
-        ],
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final width in [240.0, 128.0])
+                SizedBox(
+                  height: FeedRowGrid.titleLineHeight(context),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: EditorialPulseSkeleton(width: width, height: 13),
+                  ),
+                ),
+              const SizedBox(height: 6),
+              SizedBox(
+                height: FeedRowGrid.bylineHeight(context),
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: EditorialPulseSkeleton(width: 44, height: 10),
+                    ),
+                    SizedBox(width: 8),
+                    Flexible(
+                      child: EditorialPulseSkeleton(width: 56, height: 10),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          trailing: const Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              EditorialPulseSkeleton(width: 34, height: 20, borderRadius: 5),
+              EditorialPulseSkeleton(width: 32, height: 10),
+            ],
+          ),
+        ),
       ),
     );
   }
