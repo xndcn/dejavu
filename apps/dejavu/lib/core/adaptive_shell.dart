@@ -351,7 +351,7 @@ class _DesktopIconRail extends StatelessWidget {
           const SizedBox(height: 8),
           _RailButton(
             icon: FLucideIcons.sparkles,
-            tooltip: 'AI 情报中心 · 简报与热帖 (3)',
+            tooltip: 'AI 情报中心 · 回顾、关注与专题 (3)',
             selected: activeIndex == 1,
             accentColor: tokens.accentAi,
             onTap: () => onSelect(1),

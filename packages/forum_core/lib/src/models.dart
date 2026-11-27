@@ -347,3 +347,16 @@ bool _listEq<T>(List<T> a, List<T> b) {
   }
   return true;
 }
+
+enum ThreadListSort { lastPost, replies, dateline, views }
+
+final class ThreadListTimeQuery {
+  const ThreadListTimeQuery({
+    required this.filterSeconds,
+    this.sort = ThreadListSort.replies,
+    this.page = 1,
+  });
+  final int filterSeconds;
+  final ThreadListSort sort;
+  final int page;
+}

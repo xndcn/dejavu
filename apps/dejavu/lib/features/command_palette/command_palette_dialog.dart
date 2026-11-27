@@ -108,27 +108,40 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       PaletteCommand(
         id: 'nav_digest',
         group: 'AI 情报',
-        title: '打开 AI 每日简报',
-        keywords: 'ai daily digest brief 每日简报 早报',
-        icon: FLucideIcons.sparkles,
+        title: '打开 AI 昨日回顾',
+        keywords: 'ai daily recap digest brief 昨日回顾 每日简报 早报',
+        icon: FLucideIcons.clock,
         shortcutHint: '3',
         onRun: () {
           ref
               .read(activeIntelligenceTabProvider.notifier)
-              .set(IntelligenceHubTab.dailyDigest);
+              .set(IntelligenceHubTab.dailyRecap);
           ref.read(activeNavTabProvider.notifier).set(1);
         },
       ),
       PaletteCommand(
         id: 'nav_radar',
         group: 'AI 情报',
-        title: '打开 AI 热帖雷达',
-        keywords: 'ai hot radar 热帖 雷达 榜单',
-        icon: FLucideIcons.flame,
+        title: '打开 AI 关注雷达',
+        keywords: 'ai watchlist hot radar 关注 雷达 热帖 榜单',
+        icon: FLucideIcons.radar,
         onRun: () {
           ref
               .read(activeIntelligenceTabProvider.notifier)
-              .set(IntelligenceHubTab.hotRadar);
+              .set(IntelligenceHubTab.watchlistRadar);
+          ref.read(activeNavTabProvider.notifier).set(1);
+        },
+      ),
+      PaletteCommand(
+        id: 'nav_topics',
+        group: 'AI 情报',
+        title: '打开 AI 社区专题',
+        keywords: 'topic broadsheet 社区 专题 聚合',
+        icon: FLucideIcons.layoutGrid,
+        onRun: () {
+          ref
+              .read(activeIntelligenceTabProvider.notifier)
+              .set(IntelligenceHubTab.topicBroadsheet);
           ref.read(activeNavTabProvider.notifier).set(1);
         },
       ),

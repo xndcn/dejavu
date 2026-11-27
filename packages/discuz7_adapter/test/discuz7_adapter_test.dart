@@ -578,6 +578,16 @@ void main() {
               200,
             );
           }
+          if (uri.contains('filter=172800')) {
+            expect(options.uri.path, endsWith('forumdisplay.php'));
+            expect(options.uri.queryParameters, {
+              'fid': '2',
+              'filter': '172800',
+              'orderby': 'replies',
+              'page': '1',
+            });
+            return ResponseBody.fromBytes(_loadFixture('d-fid2-hot.html'), 200);
+          }
           if (uri.contains('orderby=heats')) {
             return ResponseBody.fromBytes(_loadFixture('d-fid2-hot.html'), 200);
           }
@@ -616,6 +626,11 @@ void main() {
           mode: ThreadListMode.hot,
         );
         expect(hot.mode, ThreadListMode.hot);
+        final filtered = await adapter.fetchThreadList(
+          '2',
+          timeQuery: const ThreadListTimeQuery(filterSeconds: 172800),
+        );
+        expect(filtered.threads.map((t) => t.id), hot.threads.map((t) => t.id));
         final digest = await adapter.fetchThreadList(
           '2',
           mode: ThreadListMode.digest,

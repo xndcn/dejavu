@@ -1,8 +1,17 @@
 import 'llm_provider.dart';
+import 'prompt_registry.dart';
 
 enum SummaryMode { standard, debate, takeaways, trade }
 
-enum AiFeature { threadSummary, threadQa, hotRadar, dailyDigest }
+enum AiFeature {
+  threadSummary,
+  threadQa,
+  hotRadar,
+  dailyDigest,
+  dailyRecap,
+  watchlistRadar,
+  topicBroadsheet,
+}
 
 final class AiBudgetConfig {
   const AiBudgetConfig({
@@ -43,6 +52,7 @@ final class StoredSummary {
     required this.mode,
     required this.model,
     required this.promptVersion,
+    this.promptHash = '',
     required this.createdAt,
   }) : postIdsBySequence = Map<int, String>.unmodifiable(postIdsBySequence);
 
@@ -55,6 +65,7 @@ final class StoredSummary {
   final SummaryMode mode;
   final String model;
   final int promptVersion;
+  final String promptHash;
   final DateTime createdAt;
 }
 
@@ -245,3 +256,209 @@ abstract interface class UsageLedger {
     DateTime? toExclusive,
   });
 }
+
+abstract interface class PromptOverrideStore {
+  Future<PromptOverride?> load(AiPromptKey key);
+  Future<List<PromptOverride>> list();
+  Future<void> save(PromptOverride value);
+  Future<void> reset(AiPromptKey key);
+}
+
+class WatchlistTopic {
+  const WatchlistTopic({
+    required this.id,
+    required this.title,
+    required this.keywords,
+    this.boardScope = 'all',
+    this.enabled = true,
+    this.sortOrder = 0,
+    required this.createdAt,
+  });
+  final String id, title, boardScope;
+  final List<String> keywords;
+  final bool enabled;
+  final int sortOrder;
+  final DateTime createdAt;
+}
+
+abstract interface class WatchlistStore {
+  Stream<List<WatchlistTopic>> watch();
+  Future<void> save(WatchlistTopic topic);
+  Future<void> remove(String id);
+}
+
+class ThreadQaTurn {
+  const ThreadQaTurn({
+    required this.question,
+    required this.answer,
+    this.usage,
+    this.focusedFloor,
+    this.id = '',
+    this.model = '',
+    this.createdAt,
+  });
+  final String id, question, answer, model;
+  final DateTime? createdAt;
+  final LlmUsage? usage;
+  final int? focusedFloor;
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'question': question,
+    'answer': answer,
+    'model': model,
+    'at': createdAt?.millisecondsSinceEpoch,
+    'floor': focusedFloor,
+    'input': usage?.promptTokens,
+    'output': usage?.completionTokens,
+    'cached': usage?.cachedTokens,
+  };
+  factory ThreadQaTurn.fromJson(Map<String, dynamic> j) => ThreadQaTurn(
+    id: j['id'] as String,
+    question: j['question'] as String,
+    answer: j['answer'] as String,
+    model: j['model'] as String,
+    createdAt: j['at'] == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(j['at'] as int, isUtc: true),
+    focusedFloor: j['floor'] as int?,
+    usage: j['input'] == null
+        ? null
+        : LlmUsage(
+            promptTokens: j['input'] as int,
+            completionTokens: j['output'] as int,
+            cachedTokens: j['cached'] as int?,
+          ),
+  );
+}
+
+class StoredThreadQaSession {
+  const StoredThreadQaSession({
+    required this.siteId,
+    required this.threadId,
+    required this.turns,
+    required this.postIdsBySequence,
+    required this.suggestedFollowups,
+    required this.coveredUntilSortKey,
+    required this.model,
+    required this.promptHash,
+    required this.updatedAt,
+  });
+  final String siteId, threadId, model, promptHash;
+  final List<ThreadQaTurn> turns;
+  final Map<int, String> postIdsBySequence;
+  final List<String> suggestedFollowups;
+  final int coveredUntilSortKey;
+  final DateTime updatedAt;
+}
+
+abstract interface class ThreadQaStore {
+  Future<StoredThreadQaSession?> load(String siteId, String threadId);
+  Future<void> save(
+    StoredThreadQaSession session, {
+    required DateTime? previousUpdate,
+  });
+  Future<void> clear(String siteId, String threadId);
+}
+
+class EditionSource {
+  const EditionSource(
+    this.threadId,
+    this.boardId,
+    this.title, {
+    this.excerpt = '',
+    this.cached = false,
+    this.deltaReplies = 0,
+    this.lastReadPostId,
+  });
+  final String threadId, boardId, title, excerpt;
+  final bool cached;
+  final int deltaReplies;
+  final String? lastReadPostId;
+  Map<String, Object?> toJson() => {
+    'id': threadId,
+    'board': boardId,
+    'title': title,
+    'excerpt': excerpt,
+    'cached': cached,
+    'delta': deltaReplies,
+    'post': lastReadPostId,
+  };
+  factory EditionSource.fromJson(Map<String, dynamic> j) => EditionSource(
+    j['id'] as String,
+    j['board'] as String,
+    j['title'] as String,
+    excerpt: j['excerpt'] as String,
+    cached: j['cached'] as bool,
+    deltaReplies: j['delta'] as int,
+    lastReadPostId: j['post'] as String?,
+  );
+}
+
+class TopicClusterCard {
+  const TopicClusterCard(this.title, this.body, this.references);
+  final String title, body;
+  final List<int> references;
+  Map<String, Object> toJson() => {
+    'title': title,
+    'body': body,
+    'refs': references,
+  };
+  factory TopicClusterCard.fromJson(Map<String, dynamic> j) => TopicClusterCard(
+    j['title'] as String,
+    j['body'] as String,
+    (j['refs'] as List).cast<int>(),
+  );
+}
+
+class IntelligenceEdition {
+  const IntelligenceEdition({
+    required this.siteId,
+    required this.dateKey,
+    required this.markdown,
+    required this.model,
+    required this.promptHash,
+    required this.createdAt,
+    this.read = const [],
+    this.sources = const [],
+    this.alerts = const [],
+    this.stats = const {},
+    this.cards = const [],
+  });
+  final String siteId, dateKey, markdown, model, promptHash;
+  final DateTime createdAt;
+  final List<EditionSource> read, sources, alerts;
+  final List<TopicClusterCard> cards;
+  final Map<String, int> stats;
+  List<EditionSource> get missedHighlights {
+    final section = RegExp(
+      r'^##[ \t]+昨日可能错过的遗珠[^\n]*',
+      multiLine: true,
+    ).firstMatch(markdown);
+    if (section == null) return sources.take(6).toList();
+    final body = markdown
+        .substring(section.end)
+        .split(RegExp(r'^## ', multiLine: true))
+        .first;
+    final indices = RegExp(r'\[T(\d+)\]')
+        .allMatches(body)
+        .map((m) => (int.tryParse(m[1]!) ?? 0) - read.length - 1)
+        .where((i) => i >= 0 && i < sources.length)
+        .toSet();
+    return indices.isEmpty
+        ? sources.take(6).toList()
+        : [for (final i in indices.take(5)) sources[i]];
+  }
+
+  List<EditionSource> get citations => [...read, ...sources];
+}
+
+abstract interface class EditionStore {
+  Future<IntelligenceEdition?> load(String siteId, String dateKey);
+  Future<void> save(IntelligenceEdition edition);
+}
+
+abstract interface class DailyRecapStore implements EditionStore {}
+
+abstract interface class TopicBroadsheetStore implements EditionStore {}
+
+abstract interface class WatchlistBriefingStore implements EditionStore {}

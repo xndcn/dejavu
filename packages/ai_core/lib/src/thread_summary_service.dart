@@ -1,5 +1,8 @@
 import 'package:forum_core/forum_core.dart';
 
+import 'prompt_registry.dart';
+import 'progress.dart';
+import 'editorial_request.dart';
 import 'llm_provider.dart';
 import 'post_compressor.dart';
 import 'stores.dart';
@@ -34,6 +37,7 @@ class ThreadSummaryService {
     required this.summaryStore,
     required this.usageLedger,
     required this.model,
+    this.prompts = const PromptRegistry(),
     this.budget = const AiBudgetConfig(),
     DateTime Function()? clock,
   }) : _clock = clock ?? _defaultClock;
@@ -42,6 +46,7 @@ class ThreadSummaryService {
   static const int maxMergeDepth = 32;
   static DateTime _defaultClock() => DateTime.now().toUtc();
 
+  final PromptRegistry prompts;
   final LlmProvider provider;
   final SummaryStore summaryStore;
   final UsageLedger usageLedger;
@@ -61,12 +66,18 @@ class ThreadSummaryService {
     bool forceRegenerate = false,
     void Function(String delta)? onTextDelta,
     void Function(String stage)? onStageChange,
+    ProgressCallback? onProgress,
+    String boardName = '',
     LlmCancelToken? cancelToken,
   }) async {
     if (posts.isEmpty) {
       throw ArgumentError.value(posts, 'posts', 'must not be empty');
     }
 
+    final prompt = await prompts.resolve(
+      AiPromptKey.values[mode.index],
+      variables: {'board_name': boardName},
+    );
     final existing = await summaryStore.load(siteId, threadId);
     final highestSortKey = posts.last.sortKey;
 
@@ -76,6 +87,7 @@ class ThreadSummaryService {
         existing.model == model &&
         existing.promptVersion == currentPromptVersion &&
         existing.mode == mode &&
+        existing.promptHash == prompt.promptHash &&
         existing.postIdsBySequence.isNotEmpty &&
         highestSortKey <= existing.coveredUntilSortKey;
 
@@ -93,6 +105,7 @@ class ThreadSummaryService {
         existing.model == model &&
         existing.promptVersion == currentPromptVersion &&
         existing.mode == mode &&
+        existing.promptHash == prompt.promptHash &&
         existing.postIdsBySequence.isNotEmpty &&
         highestSortKey > existing.coveredUntilSortKey;
 
@@ -134,7 +147,7 @@ class ThreadSummaryService {
     final singleMessages = _buildSingleMessages(
       title: threadTitle,
       body: compressed.joinUnits(),
-      mode: mode,
+      system: prompt.text,
       previousSummary: previousSummaryMd,
       previousCount: existing?.coveredPostCount ?? 0,
     );
@@ -148,6 +161,15 @@ class ThreadSummaryService {
 
     if (estimatedSingle <= inputBudget) {
       try {
+        onProgress?.call(
+          const AiStageProgress(
+            stepIndex: 2,
+            totalSteps: 2,
+            fraction: .5,
+            title: '正在生成总结',
+            detail: '正在处理第 1/1 段',
+          ),
+        );
         onStageChange?.call(canIncremental ? '正在增量更新总结…' : '正在生成总结…');
         final res = await _runStreamed(
           singleMessages,
@@ -164,12 +186,13 @@ class ThreadSummaryService {
         final chunked = await _runChunked(
           title: threadTitle,
           units: compressed.units,
-          mode: mode,
+          system: prompt.text,
           previousSummary: previousSummaryMd,
           estimator: estimator,
           inputBudget: (inputBudget * 0.75).floor(),
           onDelta: onTextDelta,
           onStageChange: onStageChange,
+          onProgress: onProgress,
           cancelToken: cancelToken,
           notices: notices,
         );
@@ -181,12 +204,13 @@ class ThreadSummaryService {
       final chunked = await _runChunked(
         title: threadTitle,
         units: compressed.units,
-        mode: mode,
+        system: prompt.text,
         previousSummary: previousSummaryMd,
         estimator: estimator,
         inputBudget: inputBudget,
         onDelta: onTextDelta,
         onStageChange: onStageChange,
+        onProgress: onProgress,
         cancelToken: cancelToken,
         notices: notices,
       );
@@ -199,6 +223,7 @@ class ThreadSummaryService {
       notices.add(SummaryNotice.truncated);
     }
 
+    if (finalMarkdown.isEmpty) throw const LlmOtherException('模型返回空正文，请重试');
     final stored = StoredSummary(
       siteId: siteId,
       threadId: threadId,
@@ -209,9 +234,20 @@ class ThreadSummaryService {
       mode: mode,
       model: model,
       promptVersion: currentPromptVersion,
+      promptHash: prompt.promptHash,
       createdAt: _clock(),
     );
+    cancelToken?.check();
     await summaryStore.save(stored);
+    onProgress?.call(
+      const AiStageProgress(
+        stepIndex: 2,
+        totalSteps: 2,
+        fraction: 1,
+        title: '总结已保存',
+        detail: '已完成 1/1 份总结',
+      ),
+    );
 
     return ThreadSummaryResult(
       summary: stored,
@@ -224,12 +260,13 @@ class ThreadSummaryService {
   Future<({String text, LlmUsage usage, String? finishReason})> _runChunked({
     required String title,
     required List<CompressedPostUnit> units,
-    required SummaryMode mode,
+    required String system,
     required String? previousSummary,
     required TokenEstimator estimator,
     required int inputBudget,
     required void Function(String delta)? onDelta,
     required void Function(String stage)? onStageChange,
+    required ProgressCallback? onProgress,
     required LlmCancelToken? cancelToken,
     required Set<SummaryNotice> notices,
   }) async {
@@ -238,6 +275,7 @@ class ThreadSummaryService {
       units: units,
       estimator: estimator,
       inputBudget: inputBudget,
+      system: system,
     );
 
     var totalUsage = const LlmUsage(promptTokens: 0, completionTokens: 0);
@@ -247,13 +285,22 @@ class ThreadSummaryService {
     }
 
     for (var i = 0; i < chunks.length; i++) {
+      onProgress?.call(
+        AiStageProgress(
+          stepIndex: 2,
+          totalSteps: 2,
+          fraction: .5 + .4 * i / chunks.length,
+          title: '分段分析',
+          detail: '正在分析第 ${i + 1}/${chunks.length} 段',
+        ),
+      );
       onStageChange?.call('正在分析第 ${i + 1}/${chunks.length} 段…');
       final messages = _buildChunkMessages(
         title: title,
         chunkBody: chunks[i],
         chunkIndex: i + 1,
         chunkCount: chunks.length,
-        mode: mode,
+        system: system,
       );
       final est = estimator.estimateMessages(messages);
       final res = await _runStreamed(
@@ -276,6 +323,15 @@ class ThreadSummaryService {
     var depth = 0;
     while (level.length > 1) {
       depth++;
+      onProgress?.call(
+        AiStageProgress(
+          stepIndex: 2,
+          totalSteps: 2,
+          fraction: .9,
+          title: '合并分段摘要',
+          detail: '第 $depth 层 · ${level.length} 段',
+        ),
+      );
       if (depth > maxMergeDepth) {
         throw const LlmOtherException('合并层级超过上限');
       }
@@ -283,7 +339,7 @@ class ThreadSummaryService {
       final finalMessages = _buildMergeMessages(
         title: title,
         partialsBody: combined,
-        mode: mode,
+        system: system,
         isFinal: true,
       );
       final est = estimator.estimateMessages(finalMessages);
@@ -307,21 +363,30 @@ class ThreadSummaryService {
       // Greedy intermediate grouping.
       final nextLevel = <String>[];
       var currentGroup = <String>[];
-      for (final part in level) {
+      for (final (index, part) in level.indexed) {
         final candidate = <String>[...currentGroup, part];
         final testMsg = _buildMergeMessages(
           title: title,
           partialsBody: candidate.join('\n\n---\n\n'),
-          mode: mode,
+          system: system,
           isFinal: false,
         );
         if (currentGroup.isNotEmpty &&
             estimator.estimateMessages(testMsg) > inputBudget) {
+          onProgress?.call(
+            AiStageProgress(
+              stepIndex: 2,
+              totalSteps: 2,
+              fraction: .9,
+              title: '压缩中间摘要',
+              detail: '第 $depth 层 · 已处理 $index/${level.length} 段',
+            ),
+          );
           onStageChange?.call('正在压缩中间摘要（第 $depth 层）…');
           final groupMsg = _buildMergeMessages(
             title: title,
             partialsBody: currentGroup.join('\n\n---\n\n'),
-            mode: mode,
+            system: system,
             isFinal: false,
           );
           final res = await _runStreamed(
@@ -342,7 +407,7 @@ class ThreadSummaryService {
         final groupMsg = _buildMergeMessages(
           title: title,
           partialsBody: currentGroup.join('\n\n---\n\n'),
-          mode: mode,
+          system: system,
           isFinal: false,
         );
         final res = await _runStreamed(
@@ -360,10 +425,19 @@ class ThreadSummaryService {
 
     // Single chunk case reached after fallback.
     onStageChange?.call('正在整理最终总结…');
+    onProgress?.call(
+      const AiStageProgress(
+        stepIndex: 2,
+        totalSteps: 2,
+        fraction: .9,
+        title: '合并最终总结',
+        detail: '正在合并 1/1 段',
+      ),
+    );
     final finalMsg = _buildMergeMessages(
       title: title,
       partialsBody: level.single,
-      mode: mode,
+      system: system,
       isFinal: true,
     );
     final res = await _runStreamed(
@@ -379,6 +453,7 @@ class ThreadSummaryService {
 
   List<String> _partitionUnits({
     required String title,
+    required String system,
     required List<CompressedPostUnit> units,
     required TokenEstimator estimator,
     required int inputBudget,
@@ -392,7 +467,7 @@ class ThreadSummaryService {
         chunkBody: unit.text,
         chunkIndex: 1,
         chunkCount: 2,
-        mode: SummaryMode.standard,
+        system: system,
       );
       if (estimator.estimateMessages(singleTest) > inputBudget) {
         throw ArgumentError('单楼内容超出当前模型上下文窗口预算');
@@ -403,7 +478,7 @@ class ThreadSummaryService {
         chunkBody: candidate,
         chunkIndex: 1,
         chunkCount: 2,
-        mode: SummaryMode.standard,
+        system: system,
       );
       if (current.isNotEmpty &&
           estimator.estimateMessages(testMsg) > inputBudget) {
@@ -428,7 +503,9 @@ class ThreadSummaryService {
     required LlmCancelToken? cancelToken,
     required Set<SummaryNotice> notices,
   }) async {
+    cancelToken?.check();
     await _checkBudgets();
+    cancelToken?.check();
     final buffer = StringBuffer();
     LlmUsage? reportedUsage;
     String? finishReason;
@@ -439,6 +516,7 @@ class ThreadSummaryService {
         opts: LlmOptions(model: model, maxTokens: budget.maxOutputTokens),
         cancelToken: cancelToken,
       )) {
+        cancelToken?.check();
         if (chunk.text.isNotEmpty) {
           buffer.write(chunk.text);
           onDelta?.call(chunk.text);
@@ -516,14 +594,13 @@ class ThreadSummaryService {
   List<LlmMessage> _buildSingleMessages({
     required String title,
     required String body,
-    required SummaryMode mode,
+    required String system,
     String? previousSummary,
     int previousCount = 0,
   }) {
-    final sys = _systemPrompt(mode);
     if (previousSummary != null && previousSummary.isNotEmpty) {
       return <LlmMessage>[
-        LlmMessage.system(sys),
+        LlmMessage.system(system),
         LlmMessage.user(
           '帖子标题：$title\n\n'
           '已有总结（已覆盖前 $previousCount 楼）：\n$previousSummary\n\n'
@@ -533,7 +610,7 @@ class ThreadSummaryService {
       ];
     }
     return <LlmMessage>[
-      LlmMessage.system(sys),
+      LlmMessage.system(system),
       LlmMessage.user('帖子标题：$title\n\n$body'),
     ];
   }
@@ -543,13 +620,10 @@ class ThreadSummaryService {
     required String chunkBody,
     required int chunkIndex,
     required int chunkCount,
-    required SummaryMode mode,
+    required String system,
   }) {
     return <LlmMessage>[
-      LlmMessage.system(
-        '你是专业论坛编辑助手。请提炼这一片段中的关键事实、观点与争议，保留每条来源的 [n] 编号。'
-        '${mode == SummaryMode.trade ? '重点保留价格、成色、配件、交易方式与是否已出信息。' : ''}',
-      ),
+      LlmMessage.system(system),
       LlmMessage.user('帖子标题：$title（第 $chunkIndex/$chunkCount 段）\n\n$chunkBody'),
     ];
   }
@@ -557,15 +631,14 @@ class ThreadSummaryService {
   List<LlmMessage> _buildMergeMessages({
     required String title,
     required String partialsBody,
-    required SummaryMode mode,
+    required String system,
     required bool isFinal,
   }) {
-    final sys = isFinal
-        ? _systemPrompt(mode)
-        : '你是论坛编辑助手。请将多段分段摘要合并为更精炼的中间摘要，严禁丢失 [n] 来源编号。';
     return <LlmMessage>[
-      LlmMessage.system(sys),
-      LlmMessage.user('帖子标题：$title\n\n以下是各段要点：\n\n$partialsBody'),
+      LlmMessage.system(system),
+      LlmMessage.user(
+        '帖子标题：$title\n${isFinal ? "合并最终总结" : "压缩中间摘要"}\n以下是各段要点：\n\n$partialsBody',
+      ),
     ];
   }
 
@@ -590,46 +663,5 @@ class ThreadSummaryService {
     final text = buf.toString().trim();
     if (text.length <= maxChars) return text;
     return '${text.substring(0, maxChars - 1).trimRight()}…';
-  }
-
-  String _systemPrompt(SummaryMode mode) {
-    return switch (mode) {
-      SummaryMode.trade =>
-        '你是 4D4Y 买卖区交易编辑助手。请用简体中文总结下面的交易贴，严格按以下 Markdown 小节输出，不要输出多余寒暄：\n\n'
-            '## 交易概况\n'
-            '2-3 句，明确物品型号、标价/议价空间、成色配件、交易方式（闲鱼/面交/包邮）及当前状态（在售/已出）。\n\n'
-            '## 价格与成色评估\n'
-            '- 客观梳理成色细节、配件完整度与坛友对价格的反馈，每条末尾用 [n] 标注来源楼层。\n\n'
-            '## 关键补充\n'
-            '- 列出楼主或回复中的关键补充细节，每条末尾用 [n] 标注来源楼层，最多 5 条。\n\n'
-            '## 风险与避坑提示\n'
-            '- 价格争议、瑕疵说明或交易注意事项；没有就写「无」。',
-      SummaryMode.debate =>
-        '你是 4D4Y 深度编辑助手，擅长还原真实争议而绝不强行和稀泥。请用简体中文按以下 Markdown 小节剖析本帖多方观点，不要输出多余寒暄：\n\n'
-            '## 核心争议焦点\n'
-            '1-2 句概括引发讨论的核心矛盾或分歧点。\n\n'
-            '## 正方 / 主流观点\n'
-            '- 提炼支持方或主流阵营的核心论据，每条末尾用 [n] 标注来源楼层，最多 4 条。\n\n'
-            '## 反方 / 少数派质疑\n'
-            '- 显式保留有价值的反对声音、反例与尖锐质疑，每条末尾用 [n] 标注来源楼层，最多 4 条；如无反对意见则写「无明显反对声音」。\n\n'
-            '## 未决问题\n'
-            '- 列出讨论中尚未达成共识或仍缺证据的关键问题。',
-      SummaryMode.takeaways =>
-        '你是 4D4Y 干货提炼编辑助手。请彻底过滤寒暄与水楼，仅提取可复用、可执行的硬核信息，严格按以下 Markdown 小节输出：\n\n'
-            '## 一句话结论\n'
-            '1-2 句给出最具参考价值的结论。\n\n'
-            '## 实用推荐与具体方案\n'
-            '- 提取具体型号、工具、参数、价格或操作步骤，每条末尾用 [n] 标注来源楼层，最多 6 条。\n\n'
-            '## 避坑与注意事项\n'
-            '- 提炼亲测踩坑经验或前提条件，末尾标注 [n]；没有则写「无」。',
-      SummaryMode.standard =>
-        '你是 4D4Y 论坛编辑部助手。请用简体中文总结下面的帖子，严格按以下 Markdown 小节输出，不要输出多余寒暄：\n\n'
-            '## 概要\n'
-            '2-3 句，提炼主题背景与核心结论。\n\n'
-            '## 要点\n'
-            '- 每条一句高信息密度要点，末尾用 [n] 标注来源楼层，最多 5 条。\n\n'
-            '## 分歧\n'
-            '- 列出主要争议观点并标注 [n]；没有明显分歧就写「无」。',
-    };
   }
 }

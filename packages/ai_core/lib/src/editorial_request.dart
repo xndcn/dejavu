@@ -1,0 +1,125 @@
+import 'llm_provider.dart';
+import 'stores.dart';
+import 'token_estimator.dart';
+import 'prompt_registry.dart';
+
+class EditorialRequest {
+  const EditorialRequest({
+    required this.provider,
+    required this.usageLedger,
+    required this.model,
+    this.prompts = const PromptRegistry(),
+    this.budget = const AiBudgetConfig(),
+    this.clock = DateTime.now,
+  });
+  final LlmProvider provider;
+  final UsageLedger usageLedger;
+  final String model;
+  final PromptRegistry prompts;
+  final AiBudgetConfig budget;
+  final DateTime Function() clock;
+
+  Future<({String text, LlmUsage usage})> stream(
+    String siteId,
+    AiFeature feature,
+    List<LlmMessage> messages, {
+    LlmCancelToken? cancelToken,
+    void Function(String)? onDelta,
+    int? outputLimit,
+  }) async {
+    cancelToken?.check();
+    final now = clock().toUtc();
+    for (final window in [
+      (
+        DateTime.utc(now.year, now.month, now.day),
+        DateTime.utc(now.year, now.month, now.day + 1),
+        budget.dailyTokenLimit,
+        '今日',
+      ),
+      (
+        DateTime.utc(now.year, now.month),
+        DateTime.utc(now.year, now.month + 1),
+        budget.monthlyTokenLimit,
+        '本月',
+      ),
+    ]) {
+      if (window.$3 > 0 &&
+          (await usageLedger.sumRange(window.$1, window.$2)).totalTokens >=
+              window.$3) {
+        throw LlmBudgetExceededException('${window.$4} Token 用量已达上限');
+      }
+    }
+    final estimator = TokenEstimator(
+      calibrationFactor: await usageLedger.calibrationFactor(
+        provider.id,
+        model,
+      ),
+    );
+    final estimate = estimator.estimateMessages(messages);
+    final maxOut = (outputLimit ?? budget.maxOutputTokens).clamp(
+      1,
+      budget.maxOutputTokens,
+    );
+    if (estimate >
+        TokenEstimator.availableInputBudget(
+          contextWindow: budget.contextWindow,
+          maxOutputTokens: maxOut,
+        )) {
+      throw const LlmContextOverflow('素材超出上下文预算，请增大窗口或缩短指令');
+    }
+    cancelToken?.check();
+    final buffer = StringBuffer();
+    LlmUsage? usage;
+    String? finishReason;
+    try {
+      await for (final chunk in provider.stream(
+        messages,
+        opts: LlmOptions(model: model, maxTokens: maxOut),
+        cancelToken: cancelToken,
+      )) {
+        cancelToken?.check();
+        if (chunk.text.isNotEmpty) {
+          buffer.write(chunk.text);
+          onDelta?.call(chunk.text);
+        }
+        usage = chunk.usage ?? usage;
+        finishReason = chunk.finishReason ?? finishReason;
+      }
+    } finally {
+      usage ??= LlmUsage(
+        promptTokens: estimate,
+        completionTokens: estimator.estimateText(buffer.toString()),
+      );
+      await usageLedger.record(
+        UsageRecord(
+          timestamp: now,
+          siteId: siteId,
+          provider: provider.id,
+          model: model,
+          feature: feature,
+          estimatedPromptTokens: estimate,
+          promptTokens: usage.promptTokens,
+          completionTokens: usage.completionTokens,
+          cachedTokens: usage.cachedTokens,
+          estimatedCost: budget.estimateCost(usage),
+        ),
+      );
+    }
+    cancelToken?.check();
+    if (finishReason == 'length') {
+      throw const LlmOtherException(
+        '输出达到 Token 上限，本次结果未保存。可缩短提示词要求或调高最大输出 Token 后重试。',
+      );
+    }
+    if (buffer.toString().trim().isEmpty) {
+      throw const LlmOtherException('模型返回空正文，请重试');
+    }
+    return (text: buffer.toString(), usage: usage);
+  }
+}
+
+extension CheckCancellation on LlmCancelToken {
+  void check() {
+    if (isCancelled) throw const LlmCancelledException();
+  }
+}

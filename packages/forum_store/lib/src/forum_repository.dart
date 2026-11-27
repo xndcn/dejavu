@@ -285,14 +285,46 @@ class ForumRepository {
     return fresh;
   }
 
+  Future<ThreadListPage> fetchThreadsInTimeWindow(
+    String boardId, {
+    required int filterSeconds,
+    ThreadListSort sort = ThreadListSort.replies,
+    int page = 1,
+    String? scope,
+    ForumCancellation? cancellation,
+    TransferProgressCallback? onProgress,
+  }) async {
+    final result = await scheduler.schedule(
+      () => adapter.fetchThreadList(
+        boardId,
+        cancellation: cancellation,
+        timeQuery: ThreadListTimeQuery(
+          filterSeconds: filterSeconds,
+          sort: sort,
+          page: page,
+        ),
+        onProgress: onProgress,
+      ),
+      scope: scope,
+      cancellation: cancellation,
+    );
+    await _saveThreadListPage(result, filtered: true);
+    return result;
+  }
+
+  Future<ThreadPage?> cachedFirstPage(String threadId) async =>
+      (await _readCachedThreadPage(threadId, const PageNumber(1)))?.page;
+
   /// SWR stream for a thread page.
   Stream<ThreadPage> watchThreadPage(
     String threadId,
     PageLocator locator, {
     bool force = false,
     String? scope,
+    ForumCancellation? cancellation,
   }) async* {
     final cached = await _readCachedThreadPage(threadId, locator);
+    if (cancellation?.isCancelled == true) return;
     if (cached != null) {
       yield cached.page;
     }
@@ -323,10 +355,21 @@ class ForumRepository {
           : null,
       cachedLastPostAt: cachedLastPostAt,
     );
-    if (!shouldFetch) return;
+    if (!shouldFetch || cancellation?.isCancelled == true) return;
 
-    final fresh = await refreshThreadPage(threadId, locator, scope: scope);
-    yield fresh;
+    try {
+      final fresh = await refreshThreadPage(
+        threadId,
+        locator,
+        scope: scope,
+        cancellation: cancellation,
+      );
+      if (cancellation?.isCancelled != true) yield fresh;
+    } catch (_) {
+      // async* forwards an in-flight failure to subscription.cancel() when the
+      // listener has gone. Only consume it for an explicitly retired request.
+      if (cancellation?.isCancelled != true) rethrow;
+    }
   }
 
   Future<ThreadPage> refreshThreadPage(
@@ -334,11 +377,17 @@ class ForumRepository {
     PageLocator locator, {
     RequestPriority priority = RequestPriority.user,
     String? scope,
+    ForumCancellation? cancellation,
   }) async {
     final fresh = await scheduler.schedule(
-      () => adapter.fetchThreadPage(threadId, locator),
+      () => adapter.fetchThreadPage(
+        threadId,
+        locator,
+        cancellation: cancellation,
+      ),
       priority: priority,
       scope: scope,
+      cancellation: cancellation,
     );
     return _saveThreadPage(fresh);
   }
@@ -446,8 +495,11 @@ class ForumRepository {
     String? lastReadPostId,
     int? lastReadSortKey,
     int? lastReadReplyCount,
-  }) async {
-    final nowMs = _clock().millisecondsSinceEpoch;
+  }) => db.transaction(() async {
+    final now = _clock().toLocal();
+    final nowMs = now.millisecondsSinceEpoch;
+    final seen =
+        lastReadReplyCount ?? (await _readThreadMeta(threadId))?.replyCount;
     await db
         .into(db.readStateTable)
         .insertOnConflictUpdate(
@@ -457,9 +509,53 @@ class ForumRepository {
             lastReadPostId: Value.absentIfNull(lastReadPostId),
             lastReadSortKey: Value.absentIfNull(lastReadSortKey),
             lastOpenedAtMs: nowMs,
-            lastReadReplyCount: Value.absentIfNull(lastReadReplyCount),
+            lastReadReplyCount: Value.absentIfNull(seen),
           ),
         );
+
+    await db.customStatement(
+      '''
+      INSERT INTO daily_read_log(site_id,date_key,thread_id,first_opened_at_ms,last_opened_at_ms,last_reply_count_seen,last_read_post_id)
+      SELECT site_id, ?, thread_id, ?, last_opened_at_ms, last_read_reply_count, last_read_post_id
+      FROM read_state WHERE site_id = ? AND thread_id = ?
+      ON CONFLICT(site_id,date_key,thread_id) DO UPDATE SET
+        last_opened_at_ms = excluded.last_opened_at_ms,
+        last_reply_count_seen = excluded.last_reply_count_seen,
+        last_read_post_id = excluded.last_read_post_id
+    ''',
+      [now.toIso8601String().substring(0, 10), nowMs, siteId, threadId],
+    );
+  });
+
+  Future<List<DailyReadLogRow>> loadDailyReads(String dateKey) async {
+    final rows = await (db.select(
+      db.dailyReadLogTable,
+    )..where((t) => t.siteId.equals(siteId) & t.dateKey.equals(dateKey))).get();
+    if (rows.isNotEmpty) return rows;
+    final day = DateTime.parse(dateKey);
+    final next = DateTime(day.year, day.month, day.day + 1);
+    final legacy =
+        await (db.select(db.readStateTable)..where(
+              (t) =>
+                  t.siteId.equals(siteId) &
+                  t.lastOpenedAtMs.isBetweenValues(
+                    day.millisecondsSinceEpoch,
+                    next.millisecondsSinceEpoch - 1,
+                  ),
+            ))
+            .get();
+    return [
+      for (final row in legacy)
+        DailyReadLogRow(
+          siteId: siteId,
+          dateKey: dateKey,
+          threadId: row.threadId,
+          firstOpenedAtMs: row.lastOpenedAtMs,
+          lastOpenedAtMs: row.lastOpenedAtMs,
+          lastReplyCountSeen: row.lastReadReplyCount,
+          lastReadPostId: row.lastReadPostId,
+        ),
+    ];
   }
 
   /// Recent read entries joined with `thread_meta` (for Desktop Idle Editorial Cover).
@@ -595,18 +691,22 @@ class ForumRepository {
     );
   }
 
-  Future<void> _saveThreadListPage(ThreadListPage page) async {
+  Future<void> _saveThreadListPage(
+    ThreadListPage page, {
+    bool filtered = false,
+  }) async {
     final nowMs = _clock().millisecondsSinceEpoch;
     await db.transaction(() async {
-      // Detach previous members of this list page without deleting thread_meta.
-      await (db.update(db.threadMetaTable)..where(
-            (t) =>
-                t.siteId.equals(siteId) &
-                t.boardId.equals(page.boardId) &
-                t.listPage.equals(page.page),
-          ))
-          .write(const ThreadMetaTableCompanion(listPage: Value<int?>(-1)));
-
+      if (!filtered) {
+        // Detach previous members of this list page without deleting thread_meta.
+        await (db.update(db.threadMetaTable)..where(
+              (t) =>
+                  t.siteId.equals(siteId) &
+                  t.boardId.equals(page.boardId) &
+                  t.listPage.equals(page.page),
+            ))
+            .write(const ThreadMetaTableCompanion(listPage: Value<int?>(-1)));
+      }
       for (final thread in page.threads) {
         final existing = await _readThreadMeta(thread.id);
         await db
@@ -631,9 +731,15 @@ class ForumRepository {
                 hasImage: Value<bool>(thread.hasImage),
                 isDigest: Value<bool>(thread.isDigest),
                 totalPages: Value<int?>(existing?.totalPages),
-                listPage: Value<int?>(page.page),
-                listTotalPages: Value<int?>(page.totalPages),
-                listFetchedAtMs: Value<int?>(nowMs),
+                listPage: filtered
+                    ? const Value.absent()
+                    : Value<int?>(page.page),
+                listTotalPages: filtered
+                    ? const Value.absent()
+                    : Value<int?>(page.totalPages),
+                listFetchedAtMs: filtered
+                    ? const Value.absent()
+                    : Value<int?>(nowMs),
                 fetchedAtMs: existing?.fetchedAtMs ?? nowMs,
               ),
             );
@@ -928,6 +1034,41 @@ class ForumRepository {
       boardId: page.boardId,
       typeLabel: page.typeLabel,
     );
+  }
+
+  Future<({int count, int highest, int newFloors})> cachedFloorCounts(
+    String threadId, {
+    required int after,
+  }) async {
+    final row = await db
+        .customSelect(
+          'SELECT COUNT(*) AS total, COALESCE(MAX(sort_key),0) AS highest, COUNT(CASE WHEN sort_key > ? THEN 1 END) AS added FROM post_cache WHERE site_id=? AND thread_id=? AND is_deleted=0',
+          variables: [
+            Variable.withInt(after),
+            Variable.withString(siteId),
+            Variable.withString(threadId),
+          ],
+        )
+        .getSingle();
+    return (
+      count: row.read<int>('total'),
+      highest: row.read<int>('highest'),
+      newFloors: row.read<int>('added'),
+    );
+  }
+
+  Future<ThreadSummary?> cachedThread(String id) async {
+    final row = await _readThreadMeta(id);
+    return row == null ? null : _metaRowToSummary(row);
+  }
+
+  Future<int> dailyActiveSeconds(String dateKey) async {
+    final table = db.readingActivityTable;
+    final sum = table.activeSeconds.sum();
+    final query = db.selectOnly(table)
+      ..addColumns([sum])
+      ..where(table.siteId.equals(siteId) & table.dateKey.equals(dateKey));
+    return (await query.getSingle()).read(sum) ?? 0;
   }
 
   Future<ThreadMetaRow?> _readThreadMeta(String threadId) {

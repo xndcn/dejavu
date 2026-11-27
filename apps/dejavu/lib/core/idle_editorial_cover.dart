@@ -1,3 +1,4 @@
+import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
@@ -26,7 +27,7 @@ class IdleEditorialCover extends ConsumerStatefulWidget {
 
 class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
   List<RecentReadEntry> _recent = const <RecentReadEntry>[];
-  String? _todayDigestLead;
+  String? _recapLead;
 
   @override
   void initState() {
@@ -36,20 +37,17 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
 
   Future<void> _loadCoverData() async {
     final repo = ref.read(forumRepositoryProvider);
-    final digestStore = ref.read(dailyDigestStoreProvider);
+    final recapStore = ref.read(dailyRecapStoreProvider);
     final recent = await repo.loadRecentReadEntries(limit: 3);
     final now = DateTime.now();
-    final key =
-        '${now.year.toString().padLeft(4, '0')}-'
-        '${now.month.toString().padLeft(2, '0')}-'
-        '${now.day.toString().padLeft(2, '0')}';
-    final digest = await digestStore.load(repo.siteId, key, 'all');
+    final key = localDateKey(DateTime(now.year, now.month, now.day - 1));
+    final recap = await recapStore.load(repo.siteId, key);
     if (!mounted) return;
     setState(() {
       _recent = recent;
-      _todayDigestLead = digest?.highlights.isNotEmpty == true
-          ? digest!.highlights.first.headline
-          : null;
+      _recapLead = recap == null
+          ? null
+          : ThreadSummaryService.extractLeadBrief(recap.markdown);
     });
   }
 
@@ -79,7 +77,7 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
                 Text('DÉJÀ VU', style: type.masthead.copyWith(fontSize: 34)),
                 const SizedBox(height: 6),
                 Text(
-                  '从左侧选择一篇帖子开始沉浸阅读，或翻阅今日 AI 社区简报。',
+                  '从左侧选择一篇帖子开始沉浸阅读，或翻阅昨日回顾与社区专题。',
                   style: type.quoteBody.copyWith(color: tokens.inkSecondary),
                 ),
                 const SizedBox(height: 26),
@@ -103,14 +101,14 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
                             Text(
-                              'AI DAILY BRIEFING',
+                              'YESTERDAY’S RECAP',
                               style: type.microCaps.copyWith(
                                 color: tokens.accentAi,
                               ),
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              _todayDigestLead ?? '一键提炼今日 Discovery 与买卖区核心看点',
+                              _recapLead ?? '回看已读脉络，发现昨日遗珠',
                               style: type.uiLabel.copyWith(
                                 fontWeight: FontWeight.w600,
                               ),

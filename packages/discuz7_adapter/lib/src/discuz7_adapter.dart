@@ -168,8 +168,11 @@ class Discuz7Adapter implements UserProfileAdapter {
     String boardId, {
     int page = 1,
     ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   }) async {
+    page = timeQuery?.page ?? page;
     if (page < 1) {
       throw ArgumentError.value(page, 'page', 'must be >= 1');
     }
@@ -178,17 +181,26 @@ class Discuz7Adapter implements UserProfileAdapter {
     }
 
     final query = <String, String>{'fid': boardId, 'page': '$page'};
-    switch (mode) {
-      case ThreadListMode.latest:
-        break;
-      case ThreadListMode.hot:
-        query['orderby'] = 'heats';
-      case ThreadListMode.digest:
-        query['filter'] = 'digest';
+    if (timeQuery != null) {
+      if (timeQuery.filterSeconds <= 0) {
+        throw ArgumentError.value(timeQuery.filterSeconds, 'filterSeconds');
+      }
+      query['filter'] = timeQuery.filterSeconds.toString();
+      query['orderby'] = timeQuery.sort.name.toLowerCase();
+    } else {
+      switch (mode) {
+        case ThreadListMode.latest:
+          break;
+        case ThreadListMode.hot:
+          query['orderby'] = 'heats';
+        case ThreadListMode.digest:
+          query['filter'] = 'digest';
+      }
     }
 
     final response = await _sendRequest(
       'forumdisplay.php',
+      cancellation: cancellation,
       queryParameters: query,
       onProgress: onProgress,
     );
@@ -219,7 +231,11 @@ class Discuz7Adapter implements UserProfileAdapter {
   }
 
   @override
-  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) async {
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) async {
     final _RawResponse response;
     switch (at) {
       case PageNumber(:final page):
@@ -228,18 +244,20 @@ class Discuz7Adapter implements UserProfileAdapter {
         }
         response = await _sendRequest(
           'viewthread.php',
+          cancellation: cancellation,
           queryParameters: <String, String>{'tid': threadId, 'page': '$page'},
         );
       case LastPage():
         response = await _sendRequest(
           'redirect.php',
+          cancellation: cancellation,
           queryParameters: <String, String>{
             'tid': threadId,
             'goto': 'lastpost',
           },
         );
       case ContainingPost(:final postId):
-        response = await _resolveContainingPost(threadId, postId);
+        response = await _resolveContainingPost(threadId, postId, cancellation);
     }
 
     final rawBytes = response.bytes;
@@ -263,9 +281,11 @@ class Discuz7Adapter implements UserProfileAdapter {
   Future<_RawResponse> _resolveContainingPost(
     String threadId,
     String postId,
+    ForumCancellation? cancellation,
   ) async {
     final probe = await _sendRequest(
       'redirect.php',
+      cancellation: cancellation,
       queryParameters: <String, String>{
         'goto': 'findpost',
         'pid': postId,
@@ -277,7 +297,7 @@ class Discuz7Adapter implements UserProfileAdapter {
       final location = probe.location;
       if (location != null && location.isNotEmpty) {
         final target = baseUri.resolve(location);
-        return _sendRequest(target.toString());
+        return _sendRequest(target.toString(), cancellation: cancellation);
       }
     }
     return probe;
@@ -406,12 +426,16 @@ class Discuz7Adapter implements UserProfileAdapter {
     Object? data,
     String? contentType,
     bool followRedirects = true,
+    ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   }) async {
+    final abort = CancelToken();
+    final detach = cancellation?.addListener(abort.cancel);
     try {
       final response = await _dio.request<List<int>>(
         path,
         data: data,
+        cancelToken: abort,
         queryParameters: queryParameters,
         options: Options(
           method: method,
@@ -478,6 +502,8 @@ class Discuz7Adapter implements UserProfileAdapter {
       throw NetworkException(msg, error);
     } catch (error) {
       throw NetworkException('网络请求异常', error);
+    } finally {
+      detach?.call();
     }
   }
 

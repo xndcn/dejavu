@@ -292,7 +292,7 @@ void main() {
         if (overflowCall == 1) {
           throw const LlmContextOverflow('context_length_exceeded');
         }
-        final isFinalMerge = messages.first.content.contains('## 概要');
+        final isFinalMerge = messages.last.content.contains('合并最终总结');
         yield const LlmChunk(text: '## 概要\n溢出回退摘要\n## 要点\n- 点 [1]\n## 分歧\n无');
         yield LlmChunk(
           usage: const LlmUsage(promptTokens: 40, completionTokens: 15),

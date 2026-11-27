@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:forum_core/forum_core.dart';
 
 enum LlmRole { system, user, assistant }
 
@@ -60,10 +61,11 @@ final class LlmChunk {
 }
 
 /// Cooperative cancellation token enabling instant stream & request abort.
-class LlmCancelToken {
+class LlmCancelToken implements ForumCancellation {
   bool _cancelled = false;
   final List<void Function()> _listeners = <void Function()>[];
 
+  @override
   bool get isCancelled => _cancelled;
 
   void cancel() {
@@ -75,6 +77,7 @@ class LlmCancelToken {
     _listeners.clear();
   }
 
+  @override
   void Function() addListener(void Function() listener) {
     if (_cancelled) {
       listener();

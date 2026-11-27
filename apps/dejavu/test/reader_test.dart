@@ -47,6 +47,8 @@ class _ReaderStubAdapter implements ForumAdapter {
     String boardId, {
     int page = 1,
     ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   }) async => ThreadListPage(
     boardId: boardId,
@@ -56,7 +58,11 @@ class _ReaderStubAdapter implements ForumAdapter {
   );
 
   @override
-  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) async {
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) async {
     requestedLocators.add(at);
     return switch (at) {
       PageNumber(:final page) => pages[page] ?? pages.values.first,

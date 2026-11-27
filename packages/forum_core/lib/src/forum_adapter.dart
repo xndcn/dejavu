@@ -58,9 +58,15 @@ abstract interface class ForumAdapter {
     String boardId, {
     int page = 1,
     ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   });
-  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at);
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  });
 
   /// Canonical web URL for "Open in browser" fallbacks and sharing.
   Uri threadWebUri(String threadId, {String? postId});
@@ -110,4 +116,9 @@ abstract interface class UserProfileAdapter implements ForumAdapter {
   Future<UserThreadsPage> fetchUserThreads(String userId, {String? pagePath});
 
   Uri userProfileWebUri(String userId);
+}
+
+abstract interface class ForumCancellation {
+  bool get isCancelled;
+  void Function() addListener(void Function() listener);
 }

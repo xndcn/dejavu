@@ -28,3 +28,7 @@
 - [AuthorPreview](../../packages/forum_core/lib/src/user_profile.dart)的 JSON 往返保留楼层作者的可空字段、在线标记及 UTC 时间，供离线缓存重建成员预览。
 
 - [UserThreadsPage](../../packages/forum_core/lib/src/user_profile.dart) 提供作者搜索页 JSON 往返，保留有序条目、日期、交易信号和服务端下一页路径，供离线读取及分页续查。
+
+## 情报时间窗口
+
+`ThreadListTimeQuery` 描述相对秒数、排序和页码。`ForumAdapter.fetchThreadList` 的普通调用沿用既有列表语义。时间查询复用桌面 UA、PageGuard 和 Isolate 列表解析器，请求 `forumdisplay.php` 的 `fid/filter/orderby/page`，保留分类与交易信号。列表及页号正文支持取消正在传输的请求。[领域契约](../../packages/forum_core/lib/src/forum_adapter.dart) · [Discuz7 实现](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) · [GBK 请求与解析回归](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart)

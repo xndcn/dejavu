@@ -132,6 +132,7 @@ class AiSummaryTable extends Table {
   TextColumn get postIdsBySequenceJson => text()();
   TextColumn get mode => text().withDefault(const Constant('standard'))();
   TextColumn get model => text()();
+  TextColumn get promptHash => text().withDefault(const Constant(''))();
   IntColumn get promptVersion => integer()();
   IntColumn get createdAtMs => integer()();
 
@@ -241,4 +242,113 @@ class MemberTopicPageTable extends Table {
   IntColumn get fetchedAtMs => integer()();
   @override
   Set<Column<Object>> get primaryKey => {siteId, userId, page};
+}
+
+@DataClassName('DailyReadLogRow')
+@TableIndex(name: 'daily_read_log_date_idx', columns: {#siteId, #dateKey})
+class DailyReadLogTable extends Table {
+  @override
+  String get tableName => 'daily_read_log';
+  TextColumn get siteId => text()();
+  TextColumn get dateKey => text()();
+  TextColumn get threadId => text()();
+  IntColumn get firstOpenedAtMs => integer()();
+  IntColumn get lastOpenedAtMs => integer()();
+  IntColumn get lastReplyCountSeen => integer().nullable()();
+  TextColumn get lastReadPostId => text().nullable()();
+  @override
+  Set<Column<Object>> get primaryKey => {siteId, dateKey, threadId};
+}
+
+@DataClassName('AiThreadQaSessionRow')
+class AiThreadQaSessionTable extends Table {
+  @override
+  String get tableName => 'ai_thread_qa_session';
+  TextColumn get siteId => text()();
+  TextColumn get threadId => text()();
+  TextColumn get turnsJson => text()();
+  TextColumn get postIdsBySequenceJson => text()();
+  TextColumn get suggestedFollowupsJson => text()();
+  IntColumn get coveredUntilSortKey => integer()();
+  TextColumn get model => text()();
+  TextColumn get promptHash => text()();
+  IntColumn get updatedAtMs => integer()();
+  @override
+  Set<Column<Object>> get primaryKey => {siteId, threadId};
+}
+
+@DataClassName('AiPromptOverrideRow')
+class AiPromptOverrideTable extends Table {
+  @override
+  String get tableName => 'ai_prompt_override';
+  TextColumn get promptKey => text()();
+  TextColumn get customInstruction => text()();
+  BoolColumn get fullOverride => boolean().withDefault(const Constant(false))();
+  TextColumn get fullSystemPrompt => text().nullable()();
+  IntColumn get updatedAtMs => integer()();
+  @override
+  Set<Column<Object>> get primaryKey => {promptKey};
+}
+
+@DataClassName('AiWatchlistTopicRow')
+class AiWatchlistTopicTable extends Table {
+  @override
+  String get tableName => 'ai_watchlist_topic';
+  TextColumn get id => text()();
+  TextColumn get title => text()();
+  TextColumn get keywordsJson => text()();
+  TextColumn get boardScope => text()();
+  BoolColumn get enabled => boolean().withDefault(const Constant(true))();
+  IntColumn get sortOrder => integer()();
+  IntColumn get createdAtMs => integer()();
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
+@DataClassName('AiDailyRecapRow')
+class AiDailyRecapTable extends Table {
+  @override
+  String get tableName => 'ai_daily_recap';
+  TextColumn get siteId => text()();
+  TextColumn get dateKey => text()();
+  TextColumn get recapMd => text()();
+  TextColumn get readHighlightsJson => text()();
+  TextColumn get missedHighlightsJson => text()();
+  TextColumn get followupAlertsJson => text()();
+  TextColumn get statsJson => text()();
+  TextColumn get model => text()();
+  TextColumn get promptHash => text()();
+  IntColumn get createdAtMs => integer()();
+  @override
+  Set<Column<Object>> get primaryKey => {siteId, dateKey};
+}
+
+@DataClassName('AiTopicBroadsheetRow')
+class AiTopicBroadsheetTable extends Table {
+  @override
+  String get tableName => 'ai_topic_broadsheet';
+  TextColumn get siteId => text()();
+  TextColumn get dateKey => text()();
+  TextColumn get broadsheetMd => text()();
+  TextColumn get topicsJson => text()();
+  IntColumn get coveredThreadCount => integer()();
+  TextColumn get model => text()();
+  TextColumn get promptHash => text()();
+  IntColumn get createdAtMs => integer()();
+  @override
+  Set<Column<Object>> get primaryKey => {siteId, dateKey};
+}
+
+@DataClassName('AiWatchlistBriefingRow')
+class AiWatchlistBriefingTable extends Table {
+  @override
+  String get tableName => 'ai_watchlist_briefing';
+  TextColumn get siteId => text()();
+  TextColumn get briefingMd => text()();
+  TextColumn get hitsJson => text()();
+  TextColumn get model => text()();
+  TextColumn get promptHash => text()();
+  IntColumn get createdAtMs => integer()();
+  @override
+  Set<Column<Object>> get primaryKey => {siteId};
 }

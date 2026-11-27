@@ -49,6 +49,7 @@ class RequestScheduler {
     Future<T> Function() action, {
     RequestPriority priority = RequestPriority.user,
     String? scope,
+    ForumCancellation? cancellation,
   }) {
     if (_closed) {
       return Future<T>.error(
@@ -56,13 +57,16 @@ class RequestScheduler {
       );
     }
     final task = _ScheduledTask<T>(action: action, scope: scope);
+    final detach = cancellation?.addListener(task.cancel);
     if (priority == RequestPriority.user) {
       _userQueue.addLast(task);
     } else {
       _prefetchQueue.addLast(task);
     }
     _pump();
-    return task.completer.future;
+    return detach == null
+        ? task.completer.future
+        : task.completer.future.whenComplete(detach);
   }
 
   /// Cancels all queued tasks belonging to [scope].
@@ -118,6 +122,10 @@ class RequestScheduler {
 
       var attempt = 0;
       while (true) {
+        if (task.cancelled || _closed) {
+          task.cancel();
+          return;
+        }
         try {
           final result = await task.run();
           if (!task.completer.isCompleted) {

@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:forui/forui.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'primitives.dart';
@@ -184,7 +185,7 @@ class EditorialSheetContainer extends StatelessWidget {
                               visualDensity: VisualDensity.compact,
                               onPressed: () => Navigator.of(context).maybePop(),
                               icon: Icon(
-                                Icons.close,
+                                FLucideIcons.x,
                                 size: 17,
                                 color: tokens.inkSecondary,
                               ),
@@ -233,6 +234,7 @@ Future<T?> showEditorialAdaptiveSheet<T>({
   }
   return showModalBottomSheet<T>(
     context: context,
+    useSafeArea: true,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
     builder: (ctx) => builder(ctx, false),
@@ -687,7 +689,7 @@ class EditorialFloatingPill extends StatelessWidget {
                       child: Padding(
                         padding: const EdgeInsets.all(4),
                         child: Icon(
-                          Icons.close,
+                          FLucideIcons.x,
                           size: 13,
                           color: tokens.inkTertiary,
                         ),

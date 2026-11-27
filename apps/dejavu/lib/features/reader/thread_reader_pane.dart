@@ -44,7 +44,10 @@ class ReaderKeyboardHandle {
   VoidCallback? jumpLastPage;
   VoidCallback? refresh;
   Future<void> Function(String postId, {bool isAiCitation})? locatePost;
-  Future<({String title, String boardId, List<Post> posts})> Function()?
+  Future<({String title, String boardId, List<Post> posts})> Function({
+    LlmCancelToken? cancelToken,
+    void Function(int, int)? onPage,
+  })?
   loadAllPosts;
   ({String threadId, String title, String boardId, List<Post> loadedPosts})
   Function()?
@@ -178,6 +181,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   StreamSubscription<StoredSummary?>? _summarySub;
 
   StreamSubscription<ThreadPage>? _anchorSub;
+  LlmCancelToken? _anchorCancel;
 
   String get _scopeKey => 'thread:${widget.selection.threadId}';
 
@@ -294,6 +298,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     unawaited(_flushReadProgress());
     _readFlusher.unregister(_flushReadProgress);
     _unbindKeyboardHandle();
+    _anchorCancel?.cancel();
     unawaited(_anchorSub?.cancel());
     _prefetcher.cancelScope(_scopeKey);
     _chrome.dispose();
@@ -464,6 +469,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     bool highlightIsAi = false,
   }) async {
     final gen = ++_generation;
+    _anchorCancel?.cancel();
     unawaited(_anchorSub?.cancel());
     _prefetcher.cancelScope(_scopeKey);
 
@@ -479,11 +485,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     });
 
     final repo = ref.read(forumRepositoryProvider);
+    _anchorCancel = LlmCancelToken();
     final stream = repo.watchThreadPage(
       widget.selection.threadId,
       locator,
       force: force,
       scope: _scopeKey,
+      cancellation: _anchorCancel,
     );
 
     var firstEmission = true;
@@ -754,16 +762,26 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   /// Loads every page of the current thread for full-thread AI Summary.
-  Future<({String title, String boardId, List<Post> posts})>
-  loadAllPosts() async {
+  Future<({String title, String boardId, List<Post> posts})> loadAllPosts({
+    LlmCancelToken? cancelToken,
+    void Function(int, int)? onPage,
+  }) async {
+    final threadId = widget.selection.threadId;
     final repo = ref.read(forumRepositoryProvider);
     for (var p = 1; p <= _totalPages; p++) {
+      cancelToken?.check();
+      onPage?.call(p, _totalPages);
       if (_loadedPages.containsKey(p)) continue;
       final page = await repo.refreshThreadPage(
         widget.selection.threadId,
         PageNumber(p),
+        cancellation: cancelToken,
         scope: _scopeKey,
       );
+      cancelToken?.check();
+      if (!mounted || widget.selection.threadId != threadId) {
+        throw const LlmCancelledException();
+      }
       if (mounted) {
         setState(() {
           _storePage(page);

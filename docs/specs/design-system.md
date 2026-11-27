@@ -22,3 +22,7 @@
 - Obsidian 浮层具备 `1px` 顶边微高光；Paper 浮层具备柔和纸面落影。
 - 全站图标统一采用 `forui` 内置 `1.5px` 线性 Lucide 图标（`FIcons`）。
 - [SwipeActionTile](../../packages/dejavu_ui/lib/src/interaction_primitives.dart)仅在存在横向偏移时启动回弹，触点离开或纵向列表滚动赢得手势竞争时，静止行无需逐帧更新。回归见 [dejavu_ui_test.dart](../../packages/dejavu_ui/test/dejavu_ui_test.dart)。
+
+- [EditorialStageProgressCard](../../packages/dejavu_ui/lib/src/primitives.dart) 采用 Studio Indigo `4.5px` 胶囊确定性进度轨、阶段指示节段、微染发丝边框及等宽步骤徽标，操作区附 Lucide 图标并允许换行。减少动态效果时即时更新轨道；预窥可跳过，所有生成可停止。[双主题与大字号控件测试](../../packages/dejavu_ui/test/dejavu_ui_test.dart)
+
+- [studioEditorTheme](../../packages/dejavu_ui/lib/src/theme_bridge.dart) 统一提示词工坊和关注主题表单的焦点、光标与选区颜色。主要 AI 操作使用 Studio Indigo，返回和次要操作使用中性色。[自适应面板](../../packages/dejavu_ui/lib/src/interaction_primitives.dart) 在紧凑端避开状态栏，桌面关闭按钮使用 Lucide 图标。

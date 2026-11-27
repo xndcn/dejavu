@@ -1,6 +1,6 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：M1.3 已实现（AI 读写 Store 将在 M2.5 接入已建好的 4 张 AI 表）  
+> 状态：Schema v5 已接入个人情报局
 > 核对日期：2026-11-26  
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
@@ -8,7 +8,7 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 12 表定义与数据库（Schema v4，兼容 v1–v3） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart` |
+| Drift 19 表定义与数据库（Schema v5，支持 v1–v4 升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | 本地阅读洞察、足迹、成员本地交集与档案 SWR 缓存 | [`profile_stats_store.dart`](../../packages/forum_store/lib/src/profile_stats_store.dart) | `packages/forum_store/test/profile_stats_store_test.dart` |
 | 编辑/删除区间校正与免网重解析 | [`page_reconciler.dart`](../../packages/forum_store/lib/src/page_reconciler.dart)、[`reparser.dart`](../../packages/forum_store/lib/src/reparser.dart) | `forum_store_test.dart` |
@@ -27,3 +27,13 @@
 
 - Schema v4 增加 `member_topic_page`。作者搜索按站点、作者和页号保存服务端实际返回的有序结果、总数和分页游标。重启可恢复连续的缓存页；新搜索失败保留旧结果，首页成员和顺序未变的后台刷新保留后续页，显式刷新成功或结果集变化后重新分页。[Repository](../../packages/forum_store/lib/src/forum_repository.dart)、[迁移及离线回归](../../packages/forum_store/test/profile_stats_store_test.dart)
 - 显式标记已读在单事务内补齐缺失的主题元数据并保存断点；版块列表归属和现有断点保留。旧版已有断点但缺少元数据时，足迹按帖子 ID 提供续读入口。
+
+## Schema v5 与用户资产
+
+- v4 已使用 12 张表。v5 新增 `daily_read_log`、`ai_thread_qa_session`、`ai_prompt_override`、`ai_watchlist_topic`、`ai_daily_recap`、`ai_topic_broadsheet`、`ai_watchlist_briefing`，为 `ai_summary` 增加默认空串的 `prompt_hash`。升级保留每帖最近一次旧断点能证明的本地日期。此前被覆盖的打开时间无法重建。[迁移](../../packages/forum_store/lib/src/database.dart)
+- `saveReadProgress` 在同一事务内更新阅读断点和本地自然日足迹，保留当天首次打开时间。跨日重开保留前一天最后读到的楼层与已知回复数。缺少日记录时按本地午夜边界查询旧断点。`fetchThreadsInTimeWindow` 记录元数据及速度快照，保留默认列表的页号、总页数与刷新时间。预窥只走正文缓存路径。[Repository](../../packages/forum_store/lib/src/forum_repository.dart) · [跨日与缓存隔离测试](../../packages/forum_store/test/forum_store_test.dart)
+- 容量淘汰和清理正文缓存仅删除 `post_cache`、`thread_page`。七张新增表、阅读断点和活动、历史摘要与简报、用量账本均保留。会话写入比较之前读取的版本，防止慢请求覆盖新对话。[Drift Stores](../../packages/forum_store/lib/src/ai_stores.dart) · [重启与整帖淘汰回归](../../packages/forum_store/test/intelligence_stores_test.dart)
+
+- `watchThreadPage` 接受操作级取消信号，并传给调度器和适配器。SWR 在请求撤销后停止发布结果，取消订阅可在传输失败后正常完成。[实现](../../packages/forum_store/lib/src/forum_repository.dart) · [在途取消与活动请求失败测试](../../packages/forum_store/test/forum_store_test.dart)
+
+- [DriftThreadQaStore](../../packages/forum_store/lib/src/ai_stores.dart) 恢复动态芯片时复用新回答的追问解析规则；无需重写旧数据库，已完成轮次的原问题和引用映射均保留。[测试](../../packages/forum_store/test/intelligence_stores_test.dart)

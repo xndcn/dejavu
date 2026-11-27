@@ -325,6 +325,19 @@ class EditorialButton extends StatelessWidget {
       ),
     };
 
+    final Color hoverColor = switch (variant) {
+      EditorialButtonVariant.primary ||
+      EditorialButtonVariant.ai => const Color(0x18FFFFFF),
+      EditorialButtonVariant.subtle || EditorialButtonVariant.ghost =>
+        tokens.inkPrimary.withValues(alpha: tokens.isDark ? 0.08 : 0.05),
+    };
+    final Color splashColor = switch (variant) {
+      EditorialButtonVariant.primary ||
+      EditorialButtonVariant.ai => const Color(0x26FFFFFF),
+      EditorialButtonVariant.subtle || EditorialButtonVariant.ghost =>
+        tokens.inkPrimary.withValues(alpha: tokens.isDark ? 0.14 : 0.09),
+    };
+
     return TactilePress(
       enabled: !disabled,
       child: Opacity(
@@ -334,6 +347,8 @@ class EditorialButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
           child: InkWell(
             onTap: onPressed,
+            hoverColor: hoverColor,
+            splashColor: splashColor,
             borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
             child: Container(
               padding: EdgeInsets.symmetric(
@@ -575,6 +590,192 @@ class ReadingProgressHairline extends StatelessWidget {
           widthFactor: clamped,
           child: ColoredBox(color: color ?? tokens.accentEditorial),
         ),
+      ),
+    );
+  }
+}
+
+/// Precision multi-stage progress card with Studio Indigo hairline rail,
+/// step pip telemetry, optional skip affordance, and immediate stop control.
+class EditorialStageProgressCard extends StatelessWidget {
+  const EditorialStageProgressCard({
+    required this.stepIndex,
+    required this.totalSteps,
+    required this.title,
+    required this.fraction,
+    required this.onStop,
+    this.detail,
+    this.onSkip,
+    super.key,
+  });
+
+  final int stepIndex;
+  final int totalSteps;
+  final String title;
+  final double fraction;
+  final String? detail;
+  final VoidCallback onStop;
+  final VoidCallback? onSkip;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final pct = fraction.clamp(0.0, 1.0);
+    final tintBg = Color.alphaBlend(
+      t.accentAi.withValues(alpha: t.isDark ? 0.08 : 0.035),
+      t.bgSurface,
+    );
+    final reduce = MediaQuery.disableAnimationsOf(context);
+
+    return DejavuSurface(
+      color: tintBg,
+      borderColor: t.accentAi.withValues(alpha: t.isDark ? 0.36 : 0.28),
+      padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: t.accentAiSoft,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+                  border: Border.all(color: t.accentAi.withValues(alpha: 0.28)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(FLucideIcons.sparkles, size: 11.5, color: t.accentAi),
+                    const SizedBox(width: 5),
+                    Text(
+                      '步骤 $stepIndex/$totalSteps · ${(pct * 100).round()}%',
+                      style: type.metaMono.copyWith(
+                        color: t.accentAi,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (totalSteps > 1 && totalSteps <= 6)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    for (var i = 1; i <= totalSteps; i++) ...<Widget>[
+                      AnimatedContainer(
+                        duration: reduce
+                            ? Duration.zero
+                            : const Duration(milliseconds: 180),
+                        curve: DejavuMotion.microCurve,
+                        width: i == stepIndex ? 18 : 8,
+                        height: 3.5,
+                        decoration: BoxDecoration(
+                          color: i <= stepIndex
+                              ? t.accentAi
+                              : t.borderStrong.withValues(alpha: 0.7),
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rPill,
+                          ),
+                        ),
+                      ),
+                      if (i < totalSteps) const SizedBox(width: 4),
+                    ],
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          Text(
+            title,
+            style: type.uiLabel.copyWith(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: t.inkPrimary,
+            ),
+          ),
+          const SizedBox(height: 9),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+            child: ColoredBox(
+              color: t.bgSubtle,
+              child: SizedBox(
+                height: 4.5,
+                width: double.infinity,
+                child: AnimatedFractionallySizedBox(
+                  duration: reduce
+                      ? Duration.zero
+                      : const Duration(milliseconds: 220),
+                  curve: DejavuMotion.standardCurve,
+                  alignment: Alignment.centerLeft,
+                  widthFactor: pct,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: t.accentAi,
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rPill,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (detail != null && detail!.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Icon(
+                      FLucideIcons.activity,
+                      size: 12,
+                      color: t.inkTertiary,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      detail!,
+                      style: type.metaMono.copyWith(
+                        color: t.inkSecondary,
+                        height: 1.45,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 11),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: <Widget>[
+              if (onSkip != null)
+                EditorialButton(
+                  label: '跳过此步',
+                  icon: FLucideIcons.fastForward,
+                  compact: true,
+                  variant: EditorialButtonVariant.ai,
+                  onPressed: onSkip,
+                ),
+              EditorialButton(
+                label: '停止',
+                icon: FLucideIcons.square,
+                compact: true,
+                variant: EditorialButtonVariant.subtle,
+                onPressed: onStop,
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

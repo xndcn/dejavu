@@ -72,6 +72,56 @@ void main() {
       DejavuThemeTokens.obsidian,
     ]) {
       testWidgets(
+        'stage progress and controls in ${tokens.brightness.name} at large type',
+        (tester) async {
+          var stopped = false, skipped = false;
+          Future<void> show(double fraction) async => tester.pumpWidget(
+            MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(tokens),
+              home: MediaQuery(
+                data: const MediaQueryData(
+                  textScaler: TextScaler.linear(1.5),
+                  disableAnimations: true,
+                ),
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 320,
+                    child: EditorialStageProgressCard(
+                      stepIndex: 3,
+                      totalSteps: 4,
+                      fraction: fraction,
+                      title: '预窥遗珠第 1 页',
+                      detail: '正在获取第 3/6 篇',
+                      onStop: () => stopped = true,
+                      onSkip: () => skipped = true,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await show(.40);
+          expect(find.text('步骤 3/4 · 40%'), findsOneWidget);
+          await show(.65);
+          expect(
+            tester
+                .widget<AnimatedFractionallySizedBox>(
+                  find.byType(AnimatedFractionallySizedBox),
+                )
+                .widthFactor,
+            .65,
+          );
+          expect(
+            contrastRatio(tokens.accentAi, tokens.bgSurface),
+            greaterThanOrEqualTo(4.5),
+          );
+          await tester.tap(find.text('跳过此步'));
+          await tester.tap(find.text('停止'));
+          expect(skipped && stopped, isTrue);
+          expect(tester.takeException(), isNull);
+        },
+      );
+      testWidgets(
         'renders all core editorial primitives in ${tokens.brightness.name} theme',
         (tester) async {
           var tapped = 0;
@@ -256,7 +306,12 @@ void main() {
         await tester.pump();
         expect(pillTapped, 1);
 
-        await tester.tap(find.byIcon(Icons.close));
+        await tester.tap(
+          find.descendant(
+            of: find.byType(EditorialFloatingPill),
+            matching: find.byIcon(FLucideIcons.x),
+          ),
+        );
         await tester.pump();
         expect(pillDismissed, 1);
 

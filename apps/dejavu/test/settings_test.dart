@@ -98,6 +98,8 @@ class _SettingsStubAdapter implements UserProfileAdapter {
     String boardId, {
     int page = 1,
     ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   }) async {
     final topic = threadPage!;
@@ -123,7 +125,11 @@ class _SettingsStubAdapter implements UserProfileAdapter {
   }
 
   @override
-  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) async {
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) async {
     if (threadId == '99001') {
       detailRequests++;
       if (failReader) throw const NetworkException('正文请求失败');
@@ -219,6 +225,56 @@ class _SettingsStubAdapter implements UserProfileAdapter {
 }
 
 void main() {
+  test(
+    'restart restores only the chosen secret store and recovers legacy 0600 Linux credentials',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final dir = await Directory.systemTemp.createTemp('dejavu-legacy-mode');
+      addTearDown(() => dir.delete(recursive: true));
+      final legacy = File0600SecretStore(dir.path);
+      await legacy.writeApiKey('test-local-file');
+      Future<ProviderContainer> restart(SecretStore initial) async {
+        final c = ProviderContainer(
+          overrides: [
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: initial,
+                supportDirPath: dir.path,
+              ),
+            ),
+          ],
+        );
+        addTearDown(c.dispose);
+        await c.read(appSettingsProvider.notifier).loadSecret();
+        return c;
+      }
+
+      final working = MemorySecretStore();
+      await working.writeApiKey('test-keyring');
+      expect(
+        (await restart(working)).read(appSettingsProvider).apiKey,
+        'test-keyring',
+      );
+      final first = await restart(_FailingSecretStore());
+      expect(first.read(appSettingsProvider).apiKey, 'test-local-file');
+      expect(
+        first.read(appSettingsProvider).secretFallbackMode,
+        SecretFallbackMode.file0600,
+      );
+      final second = await restart(working);
+      expect(second.read(appSettingsProvider).apiKey, 'test-local-file');
+      await second
+          .read(appSettingsProvider.notifier)
+          .switchSecretFallback(SecretFallbackMode.memoryOnly);
+      expect(
+        (await restart(working)).read(appSettingsProvider).apiKey,
+        isEmpty,
+      );
+    },
+    skip: !Platform.isLinux,
+  );
   test('forum calendar dates retain their year, month and day', () {
     expect(formatShortDate(DateTime.utc(2012, 7, 23)), '2012-07-23');
   });
@@ -385,6 +441,9 @@ void main() {
       await tester.pump();
       expect(find.text('连接正常 · 145ms'), findsOneWidget);
 
+      final interests = find.widgetWithText(TextField, '个人阅读偏好 / 兴趣画像');
+      await tester.ensureVisible(interests);
+      await tester.enterText(interests, 'NAS 与摄影');
       // Save with failing libsecret -> explicit fallback dialog -> choose 0600 file!
       await tester.enterText(
         find.byKey(const Key('settings_api_key')),
@@ -403,29 +462,80 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 300));
 
+      expect(prefs.getString('aiUserInterests'), 'NAS 与摄影');
+      final workshop = find.text('提示词工坊 · 已自定义 0/8 项');
+      await tester.ensureVisible(workshop);
+      await tester.tap(workshop);
+      await tester.pumpAndSettle();
+      final core = find.widgetWithText(TextField, '核心编辑指令');
+      await tester.ensureVisible(core);
+      await tester.enterText(core, '优先关注 ');
+      await tester.ensureVisible(find.text('{{user_interests}}'));
+      await tester.tap(find.text('{{user_interests}}'));
+      await tester.pump();
+      for (final scene in ['综合脉络', '争议与正反方', '综合脉络']) {
+        final button = find.widgetWithText(EditorialButton, scene);
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pump();
+        if (scene == '综合脉络') {
+          expect(
+            tester.widget<TextField>(core).controller!.text,
+            '优先关注 {{user_interests}}',
+          );
+        }
+      }
+      expect(await DriftPromptOverrideStore(db).list(), isEmpty);
+      await tester.ensureVisible(find.text('预览最终拼装'));
+      await tester.tap(find.text('预览最终拼装'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('优先关注 NAS 与摄影'), findsOneWidget);
+      Navigator.of(tester.element(find.byType(SelectableText).last)).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(
+        (await DriftPromptOverrideStore(
+          db,
+        ).load(AiPromptKey.summaryStandard))!.customInstruction,
+        '优先关注 {{user_interests}}',
+      );
+      await tester.tap(find.text('恢复默认'));
+      await tester.pump();
+      expect(await DriftPromptOverrideStore(db).list(), hasLength(1));
+      await tester.tap(find.text('确认恢复默认？'));
+      await tester.pumpAndSettle();
+      expect(await DriftPromptOverrideStore(db).list(), isEmpty);
+      await tester.ensureVisible(find.text('返回 AI 引擎'));
+      await tester.tap(find.text('返回 AI 引擎'));
+      await tester.pumpAndSettle();
       expect(
         container.read(appSettingsProvider).secretFallbackMode,
         SecretFallbackMode.file0600,
       );
       expect(File('${tmp.path}/llmApiKey.secret').existsSync(), isTrue);
 
+      await tester.binding.setSurfaceSize(const Size(320, 720));
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('本月用量'));
+      expect(find.textContaining('600 /'), findsWidgets);
+      expect(tester.takeException(), isNull);
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.binding.setSurfaceSize(const Size(1100, 1200));
+      await tester.pumpAndSettle();
+
       // Export RFC 4180 CSV inside AI & Usage Ledger panel
       await tester.ensureVisible(find.byKey(const Key('export_usage_csv')));
       await tester.pump();
-      await tester.tap(find.byKey(const Key('export_usage_csv')));
-      for (var i = 0; i < 50; i++) {
-        await tester.pump(const Duration(milliseconds: 25));
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 50)),
-        );
-        await tester.pump();
-        if (find
-            .textContaining('已导出 RFC 4180 CSV', skipOffstage: false)
-            .evaluate()
-            .isNotEmpty) {
-          break;
-        }
-      }
+      // The button writes and flushes a real file. Await its wired handler
+      // before checking both the on-disk result and the completion banner.
+      final exportButton = tester.widget<EditorialButton>(
+        find.byKey(const Key('export_usage_csv')),
+      );
+      await tester.runAsync(exportButton.onPressed! as Future<void> Function());
+      await tester.pump();
       final csvFiles = exportDir.listSync().whereType<File>().toList();
       expect(csvFiles.length, 1);
       final csvText = csvFiles.first.readAsStringSync();

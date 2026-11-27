@@ -18,13 +18,20 @@ part 'database.g.dart';
     ReadingActivityTable,
     UserProfileCacheTable,
     MemberTopicPageTable,
+    DailyReadLogTable,
+    AiThreadQaSessionTable,
+    AiPromptOverrideTable,
+    AiWatchlistTopicTable,
+    AiDailyRecapTable,
+    AiTopicBroadsheetTable,
+    AiWatchlistBriefingTable,
   ],
 )
 class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -35,6 +42,23 @@ class DejavuDatabase extends _$DejavuDatabase {
       if (from < 2) {
         await m.createTable(readingActivityTable);
         await m.createTable(userProfileCacheTable);
+      }
+      if (from < 5) {
+        await m.addColumn(aiSummaryTable, aiSummaryTable.promptHash);
+        await m.createTable(dailyReadLogTable);
+        await m.createTable(aiThreadQaSessionTable);
+        await m.createTable(aiPromptOverrideTable);
+        await m.createTable(aiWatchlistTopicTable);
+        await m.createTable(aiDailyRecapTable);
+        await m.createTable(aiTopicBroadsheetTable);
+        await m.createTable(aiWatchlistBriefingTable);
+        await m.createIndex(dailyReadLogDateIdx);
+        await customStatement("""
+          INSERT INTO daily_read_log
+          SELECT site_id, date(last_opened_at_ms / 1000, 'unixepoch','localtime'),
+                 thread_id, last_opened_at_ms, last_opened_at_ms,
+                 last_read_reply_count, last_read_post_id FROM read_state
+        """);
       }
       if (from < 4) await m.createTable(memberTopicPageTable);
       if (from < 3) {

@@ -68,7 +68,81 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   SummaryMode _mode = SummaryMode.standard;
   bool _loadingCache = true;
   bool _generating = false;
-  String _stageText = '';
+  AiStageProgress _progress = const AiStageProgress(
+    stepIndex: 1,
+    totalSteps: 2,
+    fraction: 0,
+    title: '整理全帖楼层',
+    detail: '读取本地缓存',
+  );
+  AiStageProgress _qaProgress = const AiStageProgress(
+    stepIndex: 1,
+    totalSteps: 2,
+    fraction: 0,
+    title: '整理追问上下文',
+    detail: '读取本地缓存',
+  );
+  StoredThreadQaSession? _session;
+  StreamSubscription<Object?>? _updates;
+  int _loadVersion = 0;
+  int _newQaFloors = 0;
+  Future<void> _inspectNewFloors() async {
+    final id = widget.selection.threadId;
+    final session = _session;
+    final counts = await ref
+        .read(forumRepositoryProvider)
+        .cachedFloorCounts(id, after: session?.coveredUntilSortKey ?? 0);
+    if (!mounted ||
+        id != widget.selection.threadId ||
+        !identical(session, _session)) {
+      return;
+    }
+    setState(() {
+      _highestKnownSortKey = counts.highest;
+      _loadedPostsCount = counts.count;
+      _newQaFloors = counts.newFloors;
+    });
+  }
+
+  Future<void> _inspectPrompt() async {
+    final cached = _cached;
+    if (cached == null) return;
+    final prompt = await _prompts.resolve(
+      AiPromptKey.values[cached.mode.index],
+      variables: {'board_name': _boardName},
+    );
+    if (mounted && identical(cached, _cached)) {
+      setState(() => _currentHash = prompt.promptHash);
+    }
+  }
+
+  int? _editing;
+  String? _currentHash;
+  PromptRegistry get _prompts => PromptRegistry(
+    store: ref.read(promptOverrideStoreProvider),
+    userInterests: ref.read(appSettingsProvider).aiUserInterests,
+  );
+  String get _boardName => boardLabel(widget.selection.boardId ?? '2');
+  void _applySession(StoredThreadQaSession? session) {
+    _session = session;
+    _newQaFloors = 0;
+    _qaTurns
+      ..clear()
+      ..addAll(session?.turns ?? []);
+    _qaPostIdsBySeq = session?.postIdsBySequence ?? {};
+    _editing = null;
+  }
+
+  Widget _progressCard(AiStageProgress p, VoidCallback stop) =>
+      EditorialStageProgressCard(
+        stepIndex: p.stepIndex,
+        totalSteps: p.totalSteps,
+        fraction: p.fraction,
+        title: p.title,
+        detail: p.detail,
+        onStop: stop,
+      );
+
   final _streamDisplay = AiTextBuffer();
   LlmCancelToken? _cancelToken;
 
@@ -90,10 +164,39 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   LlmCancelToken? _qaCancelToken;
   String? _focusedPostId;
   int? _focusedFloor;
+  int? _copiedTurnIndex;
+  bool _copiedSummary = false;
+  Timer? _copyFeedbackTimer;
+
+  void _markCopied({int? turnIndex, bool summary = false}) {
+    _copyFeedbackTimer?.cancel();
+    setState(() {
+      _copiedTurnIndex = turnIndex;
+      _copiedSummary = summary;
+    });
+    _copyFeedbackTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (!mounted) return;
+      setState(() {
+        _copiedTurnIndex = null;
+        _copiedSummary = false;
+      });
+    });
+  }
 
   @override
   void initState() {
     super.initState();
+    _updates = ref.read(forumRepositoryProvider).db.tableUpdates().listen((
+      events,
+    ) {
+      if (!mounted) return;
+      if (events.any((e) => e.table == 'thread_page')) {
+        unawaited(_inspectNewFloors());
+      }
+      if (events.any((e) => e.table == 'ai_prompt_override')) {
+        unawaited(_inspectPrompt());
+      }
+    });
     _activeTab = widget.initialTab;
     _focusedPostId = widget.initialFocusedPostId;
     _focusedFloor = widget.initialFocusedFloor;
@@ -120,7 +223,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       _errorMessage = null;
       _budgetExceeded = false;
       _notices = const <SummaryNotice>{};
-      _qaTurns.clear();
+      _applySession(null);
       _qaPostIdsBySeq = const <int, String>{};
       _focusedPostId = widget.initialFocusedPostId;
       _focusedFloor = widget.initialFocusedFloor;
@@ -131,6 +234,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
   @override
   void dispose() {
+    _copyFeedbackTimer?.cancel();
+    _updates?.cancel();
     _streamDisplay.dispose();
     _cancelToken?.cancel();
     _qaStreamDisplay.dispose();
@@ -146,20 +251,39 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   }
 
   Future<void> _loadCachedAndInspectPosts() async {
+    final version = ++_loadVersion;
     setState(() => _loadingCache = true);
     final repo = ref.read(forumRepositoryProvider);
     final summaryStore = ref.read(summaryStoreProvider);
     final threadId = widget.selection.threadId;
+    final qaStore = ref.read(threadQaStoreProvider);
+    final registry = _prompts, board = _boardName;
     final cached = await summaryStore.load(repo.siteId, threadId);
+    final session = await qaStore.load(repo.siteId, threadId);
+    final prompt = await registry.resolve(
+      AiPromptKey.values[(cached?.mode ?? _mode).index],
+      variables: {'board_name': board},
+    );
     final cachedPosts = await repo.loadCachedThreadPosts(threadId);
-    if (!mounted || threadId != widget.selection.threadId) return;
+    if (!mounted ||
+        version != _loadVersion ||
+        threadId != widget.selection.threadId) {
+      return;
+    }
     setState(() {
+      _applySession(session);
+      _currentHash = prompt.promptHash;
       _loadingCache = false;
       _cached = cached;
       if (cached != null) _mode = cached.mode;
       _loadedPostsCount = cachedPosts.length;
       _highestKnownSortKey = cachedPosts.isEmpty ? 0 : cachedPosts.last.sortKey;
       _postIndexById = <String, Post>{for (final p in cachedPosts) p.id: p};
+      _newQaFloors = session == null
+          ? 0
+          : cachedPosts
+                .where((p) => p.sortKey > session.coveredUntilSortKey)
+                .length;
     });
   }
 
@@ -173,15 +297,35 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     _qaStreamDisplay.clear();
   }
 
-  Future<({String title, List<Post> posts})> _resolveThreadPosts() async {
+  Future<({String title, List<Post> posts})> _resolveThreadPosts(
+    LlmCancelToken token,
+    ProgressCallback report,
+  ) async {
     final readerHandle = ref.read(readerKeyboardHandleProvider);
     final repo = ref.read(forumRepositoryProvider);
     final threadId = widget.selection.threadId;
     String title = widget.selection.initialTitle ?? '未命名帖子';
     List<Post> posts;
 
-    if (readerHandle.loadAllPosts != null) {
-      final loaded = await readerHandle.loadAllPosts!();
+    final activeReader = readerHandle.currentSnapshot?.call();
+    if (readerHandle.loadAllPosts != null &&
+        (activeReader == null || activeReader.threadId == threadId)) {
+      final loaded = await readerHandle.loadAllPosts!(
+        cancelToken: token,
+        onPage: (p, n) {
+          if (mounted && !token.isCancelled) {
+            report(
+              AiStageProgress(
+                stepIndex: 1,
+                totalSteps: 2,
+                fraction: .5 * (p - 1) / n,
+                title: '加载全帖楼层',
+                detail: '正在获取第 $p/$n 页',
+              ),
+            );
+          }
+        },
+      );
       title = loaded.title;
       posts = loaded.posts.where((p) => !p.isDeleted).toList();
     } else {
@@ -214,7 +358,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
     setState(() {
       _generating = true;
-      _stageText = '正在整理全帖楼层…';
+      _progress = const AiStageProgress(
+        stepIndex: 1,
+        totalSteps: 2,
+        fraction: 0,
+        title: '整理全帖楼层',
+        detail: '读取本地缓存',
+      );
       _errorMessage = null;
       _budgetExceeded = false;
       _notices = const <SummaryNotice>{};
@@ -222,7 +372,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
     try {
       final repo = ref.read(forumRepositoryProvider);
-      final (:title, :posts) = await _resolveThreadPosts();
+      final (:title, :posts) = await _resolveThreadPosts(
+        token,
+        (p) => setState(() => _progress = p),
+      );
 
       if (token.isCancelled) {
         if (mounted && _cancelToken == token) {
@@ -236,6 +389,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
       final service = ThreadSummaryService(
         provider: provider,
+        prompts: _prompts,
         summaryStore: ref.read(summaryStoreProvider),
         usageLedger: ref.read(usageLedgerProvider),
         model: settings.llmModel.isEmpty ? 'gpt-6.1-terra' : settings.llmModel,
@@ -250,10 +404,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         mode: _mode,
         forceRegenerate: forceRegenerate,
         cancelToken: token,
-        onStageChange: (stage) {
-          if (mounted && _cancelToken == token) {
-            setState(() => _stageText = stage);
-          }
+        boardName: _boardName,
+        onProgress: (p) {
+          if (mounted && _cancelToken == token) setState(() => _progress = p);
         },
         onTextDelta: (delta) {
           if (mounted && !token.isCancelled) _streamDisplay.append(delta);
@@ -264,8 +417,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       unawaited(HapticFeedback.lightImpact());
       setState(() {
         _generating = false;
-        _stageText = '';
+
         _cached = result.summary;
+        _currentHash = result.summary.promptHash;
         _lastUsage = result.usage;
         _notices = result.notices;
         _loadedPostsCount = posts.length;
@@ -275,13 +429,12 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       if (!mounted || _cancelToken != token) return;
       setState(() {
         _generating = false;
-        _stageText = '';
       });
     } on LlmBudgetExceededException catch (error) {
       if (!mounted || _cancelToken != token) return;
       setState(() {
         _generating = false;
-        _stageText = '';
+
         _budgetExceeded = true;
         _errorMessage = error.message;
       });
@@ -289,8 +442,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       if (!mounted || _cancelToken != token) return;
       setState(() {
         _generating = false;
-        _stageText = '';
-        _errorMessage = error is LlmException
+
+        _errorMessage = token.isCancelled
+            ? null
+            : error is LlmException
             ? error.message
             : '生成摘要失败，请检查网络或模型配置';
       });
@@ -303,9 +458,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     }
   }
 
-  Future<void> _askQuestion(String rawQuestion) async {
+  Future<void> _askQuestion(
+    String rawQuestion, {
+    int? index,
+    bool refresh = false,
+  }) async {
     final question = rawQuestion.trim();
-    if (question.isEmpty || _qaGenerating) return;
+    if (question.isEmpty || _qaGenerating || _loadingCache) return;
 
     final settings = ref.read(appSettingsProvider);
     final deps = ref.read(appDependenciesProvider);
@@ -330,6 +489,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     setState(() {
       _activeTab = AiStudioTab.qa;
       _qaGenerating = true;
+      _qaProgress = AiStageProgress(
+        stepIndex: 1,
+        totalSteps: refresh ? 1 : 2,
+        fraction: 0,
+        title: refresh ? '生成新一批追问' : '加载追问上下文',
+        detail: refresh ? '最近 ${_qaTurns.length.clamp(0, 2)} 轮' : '读取本地缓存',
+      );
       _qaActiveQuestion = question;
       _errorMessage = null;
       _budgetExceeded = false;
@@ -337,7 +503,35 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
     try {
       final repo = ref.read(forumRepositoryProvider);
-      final (:title, :posts) = await _resolveThreadPosts();
+      final qaService = ThreadQaService(
+        provider: provider,
+        store: ref.read(threadQaStoreProvider),
+        prompts: _prompts,
+        usageLedger: ref.read(usageLedgerProvider),
+        model: settings.llmModel.isEmpty ? 'gpt-6.1-terra' : settings.llmModel,
+        budget: settings.toBudgetConfig(),
+      );
+
+      if (refresh) {
+        final session = await qaService.refreshFollowups(
+          repo.siteId,
+          widget.selection.threadId,
+          title: widget.selection.initialTitle ?? '',
+          summary: _cached?.summaryMd ?? '',
+          cancelToken: token,
+        );
+        if (mounted && _qaCancelToken == token) {
+          setState(() {
+            _applySession(session);
+            _qaGenerating = false;
+          });
+        }
+        return;
+      }
+      final (:title, :posts) = await _resolveThreadPosts(
+        token,
+        (p) => setState(() => _qaProgress = p),
+      );
       if (token.isCancelled) {
         if (mounted && _qaCancelToken == token) {
           setState(() => _qaGenerating = false);
@@ -348,14 +542,20 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         throw StateError('当前帖子尚无可用于问答的楼层内容');
       }
 
-      final qaService = ThreadQaService(
-        provider: provider,
-        usageLedger: ref.read(usageLedgerProvider),
-        model: settings.llmModel.isEmpty ? 'gpt-6.1-terra' : settings.llmModel,
-        budget: settings.toBudgetConfig(),
+      setState(
+        () => _qaProgress = AiStageProgress(
+          stepIndex: 2,
+          totalSteps: 2,
+          fraction: .5,
+          title: '生成追问回答',
+          detail: '已整理 ${posts.length} 楼',
+        ),
       );
-
       final result = await qaService.ask(
+        boardName: _boardName,
+        threadId: widget.selection.threadId,
+        turnIndex: index ?? _editing,
+        focusedFloor: focusFloor,
         siteId: repo.siteId,
         threadTitle: title,
         posts: posts,
@@ -377,14 +577,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         _lastUsage = result.usage;
         _focusedPostId = null;
         _focusedFloor = null;
-        _qaTurns.add(
-          ThreadQaTurn(
-            question: question,
-            answer: result.answer,
-            usage: result.usage,
-            focusedFloor: focusFloor,
-          ),
-        );
+        _applySession(result.session);
       });
     } on LlmCancelledException {
       if (!mounted || _qaCancelToken != token) return;
@@ -405,7 +598,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       setState(() {
         _qaGenerating = false;
         _qaActiveQuestion = '';
-        _errorMessage = error is LlmException
+        _errorMessage = token.isCancelled
+            ? null
+            : error is LlmException
             ? error.message
             : '追问失败，请检查网络或模型配置';
       });
@@ -415,6 +610,58 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         _qaStreamDisplay.clear();
       }
       provider.close();
+    }
+  }
+
+  Future<void> _clearQa() async {
+    final id = widget.selection.threadId,
+        site = ref.read(forumRepositoryProvider).siteId;
+    final ok = await showEditorialAdaptiveSheet<bool>(
+      context: context,
+      builder: (ctx, isDialog) {
+        final tokens = DejavuThemeTokens.of(ctx);
+        final type = DejavuTypography.of(ctx);
+        return EditorialSheetContainer(
+          title: '清空本帖追问历史？',
+          subtitle: '开启全新对话，不影响已生成的单帖脉络总结',
+          isDialog: isDialog,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                '本地缓存的多轮追问与动态推荐问题将被清除，你可以随时围绕本帖重新提问。',
+                style: type.quoteBody.copyWith(color: tokens.inkSecondary),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
+                children: <Widget>[
+                  EditorialButton(
+                    label: '保留历史',
+                    variant: EditorialButtonVariant.subtle,
+                    onPressed: () => Navigator.pop(ctx, false),
+                  ),
+                  EditorialButton(
+                    label: '确认新对话',
+                    icon: FLucideIcons.rotateCcw,
+                    variant: EditorialButtonVariant.ai,
+                    onPressed: () => Navigator.pop(ctx, true),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (ok != true || !mounted || id != widget.selection.threadId) return;
+    await ref.read(threadQaStoreProvider).clear(site, id);
+    unawaited(HapticFeedback.lightImpact());
+    if (mounted && id == widget.selection.threadId) {
+      setState(() => _applySession(null));
     }
   }
 
@@ -471,6 +718,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final settings = ref.watch(appSettingsProvider);
+    ref.listen(
+      appSettingsProvider.select((s) => s.aiUserInterests),
+      (_, _) => unawaited(_inspectPrompt()),
+    );
     final launchIntent = ref.watch(aiStudioLaunchIntentProvider);
     _consumeLaunchIntentIfMatching(launchIntent);
 
@@ -656,13 +907,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         controller: widget.scrollController,
         padding: const EdgeInsets.all(16),
         children: <Widget>[
-          if (_stageText.isNotEmpty) ...<Widget>[
-            Text(
-              _stageText,
-              style: type.metaMono.copyWith(color: tokens.accentAi),
-            ),
-            const SizedBox(height: 12),
-          ],
+          _progressCard(_progress, _cancelGeneration),
+          const SizedBox(height: 14),
           StreamingAiMarkdown(
             buffer: _streamDisplay,
             placeholder: const Column(
@@ -684,6 +930,19 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         controller: widget.scrollController,
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
         children: <Widget>[
+          if (_currentHash != null && _currentHash != _cached!.promptHash)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                child: EditorialStatusBanner(
+                  tone: EditorialBannerTone.ai,
+                  message: '提示词已更新，可重新生成',
+                  actionLabel: '重新生成',
+                  onAction: () => unawaited(_generate(forceRegenerate: true)),
+                ),
+              ),
+            ),
           if (_notices.contains(SummaryNotice.truncated))
             const Padding(
               padding: EdgeInsets.only(bottom: 10),
@@ -744,7 +1003,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 340),
-        child: Padding(
+        child: SingleChildScrollView(
+          controller: widget.scrollController,
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -796,7 +1056,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     DejavuTypography type,
     AppSettings settings,
   ) {
-    if (!settings.isLlmConfigured && widget.providerBuilder == null) {
+    if (_qaTurns.isEmpty &&
+        !settings.isLlmConfigured &&
+        widget.providerBuilder == null) {
       return EditorialEmptyState(
         icon: FLucideIcons.messageSquare,
         title: '配置模型后即可追问本帖',
@@ -814,6 +1076,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       controller: widget.scrollController,
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
       children: <Widget>[
+        if (_qaGenerating) ...<Widget>[
+          _progressCard(_qaProgress, _cancelQaGeneration),
+          const SizedBox(height: 14),
+        ],
         if (_qaTurns.isEmpty && !_qaGenerating) ...<Widget>[
           Text('基于本帖内容推荐追问', style: type.microCaps),
           const SizedBox(height: 10),
@@ -858,7 +1124,68 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
             ),
           ],
         ],
-        for (final turn in _qaTurns) ...<Widget>[
+        if (_session != null && _newQaFloors > 0)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              child: EditorialStatusBanner(
+                tone: EditorialBannerTone.ai,
+                message: '帖子新增 +$_newQaFloors 楼，新追问将自动纳入最新楼层',
+              ),
+            ),
+          ),
+        if (_qaTurns.isNotEmpty && !_qaGenerating)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.semanticTrade.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(
+                      DejavuThemeTokens.rPill,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        FLucideIcons.database,
+                        size: 11,
+                        color: tokens.semanticTrade,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        '已缓存 · ${_qaTurns.length} 轮追问',
+                        style: type.metaMono.copyWith(
+                          fontSize: 10.5,
+                          color: tokens.semanticTrade,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                EditorialButton(
+                  label: '新对话',
+                  icon: FLucideIcons.rotateCcw,
+                  variant: EditorialButtonVariant.subtle,
+                  compact: true,
+                  onPressed: _clearQa,
+                ),
+              ],
+            ),
+          ),
+        for (final (index, turn) in _qaTurns.indexed) ...<Widget>[
           _QaQuestionBubble(
             question: turn.question,
             focusedFloor: turn.focusedFloor,
@@ -866,17 +1193,178 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
           const SizedBox(height: 8),
           DejavuSurface(
             color: tokens.bgCanvas,
-            padding: const EdgeInsets.all(14),
-            child: AiEditorialMarkdownView(
-              markdown: turn.answer,
-              onTapFloorCitation: (seq) =>
-                  _handleCitationTap(seq, fromQa: true),
-              citationPreviewBuilder: (seq) =>
-                  _buildCitationPreview(seq, fromQa: true),
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Container(
+                    width: 2.5,
+                    color: tokens.accentAi.withValues(
+                      alpha: tokens.isDark ? 0.55 : 0.42,
+                    ),
+                  ),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(13, 14, 14, 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          AiEditorialMarkdownView(
+                            markdown: turn.answer,
+                            onTapFloorCitation: (seq) =>
+                                _handleCitationTap(seq, fromQa: true),
+                            citationPreviewBuilder: (seq) =>
+                                _buildCitationPreview(seq, fromQa: true),
+                          ),
+                          if (!_qaGenerating) ...<Widget>[
+                            const SizedBox(height: 10),
+                            Divider(height: 1, color: tokens.borderHairline),
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 4,
+                              runSpacing: 4,
+                              alignment: WrapAlignment.end,
+                              children: <Widget>[
+                                EditorialButton(
+                                  label: '编辑重问',
+                                  icon: FLucideIcons.pencil,
+                                  compact: true,
+                                  variant: EditorialButtonVariant.ghost,
+                                  onPressed: () {
+                                    unawaited(HapticFeedback.selectionClick());
+                                    setState(() {
+                                      _editing = index;
+                                      _qaController.text = turn.question;
+                                    });
+                                  },
+                                ),
+                                EditorialButton(
+                                  label: _copiedTurnIndex == index
+                                      ? '已复制'
+                                      : '复制',
+                                  icon: _copiedTurnIndex == index
+                                      ? FLucideIcons.check
+                                      : FLucideIcons.copy,
+                                  compact: true,
+                                  variant: EditorialButtonVariant.ghost,
+                                  onPressed: () {
+                                    unawaited(
+                                      Clipboard.setData(
+                                        ClipboardData(text: turn.answer),
+                                      ),
+                                    );
+                                    unawaited(HapticFeedback.lightImpact());
+                                    _markCopied(turnIndex: index);
+                                  },
+                                ),
+                                EditorialButton(
+                                  label: '重新生成',
+                                  icon: FLucideIcons.refreshCw,
+                                  compact: true,
+                                  variant: EditorialButtonVariant.ghost,
+                                  onPressed: () =>
+                                      _askQuestion(turn.question, index: index),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 14),
         ],
+        if (_qaTurns.isNotEmpty && !_qaGenerating)
+          TweenAnimationBuilder<double>(
+            key: ValueKey(_session?.updatedAt),
+            tween: Tween(begin: 0, end: 1),
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 220),
+            curve: DejavuMotion.standardCurve,
+            builder: (_, opacity, child) =>
+                Opacity(opacity: opacity, child: child),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(
+                          FLucideIcons.sparkles,
+                          size: 12.5,
+                          color: tokens.accentAi,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          'AI 动态后续追问',
+                          style: type.microCaps.copyWith(
+                            color: tokens.accentAi,
+                          ),
+                        ),
+                      ],
+                    ),
+                    EditorialButton(
+                      label: '换一批',
+                      variant: EditorialButtonVariant.subtle,
+                      icon: FLucideIcons.refreshCw,
+                      compact: true,
+                      onPressed: () => _askQuestion('换一批', refresh: true),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                for (final q
+                    in _session?.suggestedFollowups ??
+                        const <String>[]) ...<Widget>[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 7),
+                    child: _HoverFollowupCard(
+                      question: q,
+                      onTap: () {
+                        _editing = null;
+                        unawaited(_askQuestion(q));
+                      },
+                      onLongPress: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        setState(() {
+                          _editing = null;
+                          _qaController.text = q;
+                        });
+                      },
+                    ),
+                  ),
+                ],
+                if ((_session?.suggestedFollowups ?? const <String>[])
+                    .isNotEmpty)
+                  Text(
+                    '轻点直接追问 · 长按填入输入框微调',
+                    style: type.metaMono.copyWith(
+                      fontSize: 10.5,
+                      color: tokens.inkTertiary,
+                    ),
+                  )
+                else
+                  Text(
+                    '可点击右侧「换一批」获取新的追问角度',
+                    style: type.metaMono.copyWith(
+                      fontSize: 10.5,
+                      color: tokens.inkTertiary,
+                    ),
+                  ),
+              ],
+            ),
+          ),
         if (_qaGenerating) ...<Widget>[
           _QaQuestionBubble(
             question: _qaActiveQuestion,
@@ -955,7 +1443,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                     ),
                     if (_cached != null)
                       IconButton(
-                        tooltip: '复制摘要 Markdown',
+                        tooltip: _copiedSummary ? '已复制摘要' : '复制摘要 Markdown',
                         visualDensity: VisualDensity.compact,
                         onPressed: () {
                           unawaited(
@@ -964,11 +1452,16 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                             ),
                           );
                           unawaited(HapticFeedback.lightImpact());
+                          _markCopied(summary: true);
                         },
                         icon: Icon(
-                          FLucideIcons.copy,
+                          _copiedSummary
+                              ? FLucideIcons.check
+                              : FLucideIcons.copy,
                           size: 14,
-                          color: tokens.inkSecondary,
+                          color: _copiedSummary
+                              ? tokens.semanticTrade
+                              : tokens.inkSecondary,
                         ),
                       ),
                   ],
@@ -985,6 +1478,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   ) {
     final canAsk =
         !_qaGenerating &&
+        !_loadingCache &&
         (settings.isLlmConfigured || widget.providerBuilder != null);
 
     return Container(
@@ -1000,6 +1494,61 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
+              if (_editing != null && !_qaGenerating) ...<Widget>[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.accentAiSoft,
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                    border: Border.all(
+                      color: tokens.accentAi.withValues(alpha: 0.28),
+                    ),
+                  ),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            FLucideIcons.pencil,
+                            size: 11.5,
+                            color: tokens.accentAi,
+                          ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              '重问第 ${_editing! + 1} 轮 · 成功后替换后续对话',
+                              style: type.metaMono.copyWith(
+                                fontSize: 10.5,
+                                color: tokens.accentAi,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      EditorialButton(
+                        label: '取消编辑',
+                        compact: true,
+                        variant: EditorialButtonVariant.ghost,
+                        onPressed: () => setState(() {
+                          _editing = null;
+                          _qaController.clear();
+                        }),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+              ],
               if (_focusedPostId != null) ...<Widget>[
                 Row(
                   mainAxisSize: MainAxisSize.min,
@@ -1035,7 +1584,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                               _focusedFloor = null;
                             }),
                             child: Icon(
-                              Icons.close,
+                              FLucideIcons.x,
                               size: 12,
                               color: tokens.accentAi,
                             ),
@@ -1058,7 +1607,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                       onSubmitted: (value) => unawaited(_askQuestion(value)),
                       style: type.uiLabel.copyWith(fontSize: 13.5),
                       decoration: InputDecoration(
-                        hintText: '追问本帖任意细节（附 [n] 溯源）…',
+                        hintText: _editing == null
+                            ? '追问本帖任意细节（附 [n] 溯源）…'
+                            : '编辑第 ${_editing! + 1} 轮问题',
                         hintStyle: TextStyle(
                           color: tokens.inkTertiary,
                           fontSize: 12.5,
@@ -1160,7 +1711,12 @@ class _QaQuestionBubble extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
           color: tokens.accentAiSoft,
-          borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(DejavuThemeTokens.rMd),
+            topRight: Radius.circular(DejavuThemeTokens.rMd),
+            bottomLeft: Radius.circular(DejavuThemeTokens.rMd),
+            bottomRight: Radius.circular(DejavuThemeTokens.rXs),
+          ),
           border: Border.all(color: tokens.accentAi.withValues(alpha: 0.28)),
         ),
         child: Column(
@@ -1238,6 +1794,86 @@ class _ModeChip extends StatelessWidget {
               fontSize: 11.5,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
               color: selected ? tokens.accentAi : tokens.inkSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HoverFollowupCard extends StatefulWidget {
+  const _HoverFollowupCard({
+    required this.question,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  final String question;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+
+  @override
+  State<_HoverFollowupCard> createState() => _HoverFollowupCardState();
+}
+
+class _HoverFollowupCardState extends State<_HoverFollowupCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final reduce = MediaQuery.disableAnimationsOf(context);
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: TactilePress(
+        child: DejavuSurface(
+          color: _hovered
+              ? Color.alphaBlend(
+                  tokens.accentAi.withValues(
+                    alpha: tokens.isDark ? 0.10 : 0.04,
+                  ),
+                  tokens.bgCanvas,
+                )
+              : tokens.bgCanvas,
+          borderColor: _hovered
+              ? tokens.accentAi.withValues(alpha: 0.48)
+              : tokens.accentAi.withValues(alpha: 0.22),
+          child: InkWell(
+            hoverColor: Colors.transparent,
+            splashColor: tokens.accentAi.withValues(alpha: 0.12),
+            onLongPress: widget.onLongPress,
+            onTap: widget.onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: <Widget>[
+                  Icon(FLucideIcons.sparkles, size: 13, color: tokens.accentAi),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      widget.question,
+                      style: type.uiLabel.copyWith(fontSize: 12.5, height: 1.4),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  AnimatedSlide(
+                    offset: _hovered && !reduce
+                        ? const Offset(0.14, -0.14)
+                        : Offset.zero,
+                    duration: DejavuMotion.micro(context),
+                    curve: DejavuMotion.microCurve,
+                    child: Icon(
+                      FLucideIcons.arrowUpRight,
+                      size: 13.5,
+                      color: _hovered ? tokens.accentAi : tokens.inkTertiary,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

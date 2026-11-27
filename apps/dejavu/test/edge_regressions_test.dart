@@ -8,6 +8,7 @@ import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/ai_studio/intelligence_hub_page.dart';
+import 'package:dejavu/features/ai_studio/thread_summary_panel.dart';
 import 'package:dejavu/features/feed/feed_page.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu/features/settings/settings_page.dart';
@@ -58,6 +59,8 @@ class _EdgeStubAdapter implements ForumAdapter {
     String boardId, {
     int page = 1,
     ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   }) async {
     if (throwNetworkOnList) {
@@ -85,50 +88,53 @@ class _EdgeStubAdapter implements ForumAdapter {
   }
 
   @override
-  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) async =>
-      ThreadPage(
-        threadId: threadId,
-        boardId: '2',
-        title: '极端 320px 与 1.5x 字号缩放压测长标题帖',
-        page: 1,
-        totalPages: 3,
-        posts: <Post>[
-          Post(
-            id: 'ep1',
-            sortKey: 1,
-            floor: 1,
-            authorName: 'ExtraordinarilyLongAuthorNameWithoutSpaces',
-            authorId: '77',
-            postedAt: DateTime.utc(2026, 11, 27, 8, 0),
-            clientTag: '来自 4D4Y Linux Desktop 客户端',
-            rawHtml: '<p>edge</p>',
-            contentHash: 'h1',
-            content: Content(<Block>[
-              TextBlock(const <Inline>[TextRun('正文内容在窄屏与大字号下应平滑换行无溢出。')]),
-              const EmbedBlock(
-                kind: EmbedKind.video,
-                platform: VideoPlatform.youtube,
-                url: 'https://youtu.be/dQw4w9WgXcQ',
-                mediaId: 'dQw4w9WgXcQ',
-                title: 'Very Long Video Title For Narrow Screen Stress Testing',
-              ),
-              const FallbackBlock(source: 'table', text: '复杂表格降级内容'),
-            ]),
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) async => ThreadPage(
+    threadId: threadId,
+    boardId: '2',
+    title: '极端 320px 与 1.5x 字号缩放压测长标题帖',
+    page: 1,
+    totalPages: 3,
+    posts: <Post>[
+      Post(
+        id: 'ep1',
+        sortKey: 1,
+        floor: 1,
+        authorName: 'ExtraordinarilyLongAuthorNameWithoutSpaces',
+        authorId: '77',
+        postedAt: DateTime.utc(2026, 11, 27, 8, 0),
+        clientTag: '来自 4D4Y Linux Desktop 客户端',
+        rawHtml: '<p>edge</p>',
+        contentHash: 'h1',
+        content: Content(<Block>[
+          TextBlock(const <Inline>[TextRun('正文内容在窄屏与大字号下应平滑换行无溢出。')]),
+          const EmbedBlock(
+            kind: EmbedKind.video,
+            platform: VideoPlatform.youtube,
+            url: 'https://youtu.be/dQw4w9WgXcQ',
+            mediaId: 'dQw4w9WgXcQ',
+            title: 'Very Long Video Title For Narrow Screen Stress Testing',
           ),
-          Post(
-            id: 'ep2',
-            sortKey: 2,
-            floor: 2,
-            authorName: 'mod',
-            authorId: '78',
-            postedAt: DateTime.utc(2026, 11, 27, 9, 0),
-            rawHtml: '',
-            contentHash: 'h2',
-            isDeleted: true,
-            content: Content(const <Block>[]),
-          ),
-        ],
-      );
+          const FallbackBlock(source: 'table', text: '复杂表格降级内容'),
+        ]),
+      ),
+      Post(
+        id: 'ep2',
+        sortKey: 2,
+        floor: 2,
+        authorName: 'mod',
+        authorId: '78',
+        postedAt: DateTime.utc(2026, 11, 27, 9, 0),
+        rawHtml: '',
+        contentHash: 'h2',
+        isDeleted: true,
+        content: Content(const <Block>[]),
+      ),
+    ],
+  );
 
   @override
   Uri threadWebUri(String threadId, {String? postId}) =>
@@ -253,6 +259,76 @@ void main() {
         wrap(IntelligenceHubPage(onOpenThread: (_) {}, onOpenSettings: () {})),
       );
       await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.takeException(), isNull);
+
+      for (final tab in ['关注雷达', '社区专题']) {
+        await tester.tap(find.text(tab).first);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        if (tab == '关注雷达') {
+          await tester.tap(find.text('管理关注主题'));
+          await tester.pumpAndSettle();
+          const inset = 240.0;
+          tester.view.viewInsets = FakeViewPadding(
+            bottom: inset * tester.view.devicePixelRatio,
+          );
+          try {
+            await tester.pumpAndSettle();
+            final add = find.text('添加主题');
+            await tester.ensureVisible(add);
+            await tester.pump();
+            expect(
+              tester.getBottomLeft(add).dy,
+              lessThanOrEqualTo(720 - inset),
+            );
+            expect(add.hitTestable(), findsOneWidget);
+            expect(find.text('完成').hitTestable(), findsOneWidget);
+            expect(
+              find.ancestor(
+                of: add,
+                matching: find.byType(SingleChildScrollView),
+              ),
+              findsNothing,
+            );
+          } finally {
+            tester.view.resetViewInsets();
+          }
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('完成'));
+          await tester.pumpAndSettle();
+        }
+      }
+      // A partially open mobile sheet leaves less height for the summary body.
+      await tester.pumpWidget(
+        wrap(
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: SizedBox(
+              height: 390,
+              child: ThreadSummaryPanel(
+                selection: const ThreadSelection(
+                  threadId: 'edge_1',
+                  locator: PageNumber(1),
+                  boardId: '2',
+                ),
+                onLocatePost: (_) {},
+                onOpenSettings: () {},
+                providerBuilder: (_) => null,
+              ),
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      final generate = find.text('开始 AI 总结');
+      await tester.ensureVisible(generate);
+      await tester.pumpAndSettle();
+      expect(generate.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // 3. Settings at 320px / 1.5x

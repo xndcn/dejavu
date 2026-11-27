@@ -14,8 +14,8 @@ Dejavu 是面向 4D4Y（Discuz! 7.2，GBK，全站需登录）的**纯客户端�
 apps/dejavu (组合根 · Riverpod 3 + go_router + Android/Linux)
  ├── packages/dejavu_ui          (Flutter + forui + flutter_animate · 无业务逻辑/网络)
  ├── packages/linux_secret_store (纯 Dart secret-tool 联邦实现 · 免 libsecret-1-dev)
- ├── packages/forum_store        (纯 Dart · Drift 9 表 / SWR / 删改校正 / 预取 / 淘汰)
- │    ├── packages/ai_core       (纯 Dart · LLM / 4 视角摘要 / 追问本帖 / 雷达 / 简报)
+ ├── packages/forum_store        (纯 Dart · Drift v5 · 19 表 / SWR / 删改校正 / 预取 / 淘汰)
+ │    ├── packages/ai_core       (纯 Dart · LLM / P1 工坊 / Q1 会话 / 昨日回顾 / 关注雷达 / 社区专题)
  │    └── packages/forum_core    (纯 Dart · 零外部依赖 · 领域模型 / Canonical Content IR)
  └── packages/discuz7_adapter    (纯 Dart · Dio / Isolate Gzip+GBK+HTML / 视频识别)
       └── packages/forum_core
@@ -25,7 +25,7 @@ apps/dejavu (组合根 · Riverpod 3 + go_router + Android/Linux)
 - **纯 Dart 隔离**：`forum_core`、`discuz7_adapter`、`ai_core`、`forum_store` 严禁引入 `package:flutter`，保证毫秒级 `dart test` 回归与 `≥ 80%` 行覆盖率门禁。
 - **一源三用 Content IR**：4D4Y 原始 HTML 在 Isolate 中单次完成 Gzip 解压 + GBK 解码 + DOM 解析，统一产出 `Content`（8 Block + 5 Inline），同时服务 UI 渲染、`contentHash` 编辑检测与 LLM `PostCompressor`；禁用运行时 HTML 富文本插件。
 - **4D4Y 协议事实**：全程固定桌面 UA（`kDiscuzDesktopUserAgent`）；登录态必须靠 HTML DOM 特征判定（`PageGuard`），不可信任 HTTP 状态码；明文密码仅在内存求 UTF-8 MD5，绝不落盘。
-- **单事务一致性与缓存安全**：`PageReconciler` 在单事务内校正编辑与 `(lo, hi)` 严格区间内删除；`CacheEvictor`（默认 200 MiB）按最久未读整帖淘汰，**永不淘汰** `read_state`、`ai_summary`、`ai_daily_digest`、`llm_usage_log`。
+- **单事务一致性与缓存安全**：`PageReconciler` 在单事务内校正编辑与 `(lo, hi)` 严格区间内删除；`CacheEvictor`（默认 200 MiB）按最久未读整帖淘汰，只淘汰 `post_cache` 与 `thread_page`，阅读足迹、AI 归档、追问会话、提示词、关注主题和用量账本均保留。
 - **AI 可控与安全**：所有 LLM 请求必须支持 `LlmCancelToken`（取消立即断连并保旧摘要）、受日/月 Token 预算约束、记入用量账本；异常与日志自动脱敏 API Key / `Bearer`。
 - **仓库卫生**：严禁提交 `research/`、`*.secret`、`*.key`、`*.cookies`、`.env*` 或未脱敏 HTML 样本；Fixture 必须通过 `tool/scrub_fixture.dart --verify`。
 
@@ -65,12 +65,12 @@ apps/dejavu (组合根 · Riverpod 3 + go_router + Android/Linux)
 |---|---|---|---|
 | `architecture.md` | `pubspec.yaml`, `analysis_options.yaml`, `tool/`, `packages/linux_secret_store/` | 工作区边界、门禁、脱敏、Secret 联邦 | `./tool/check.sh` |
 | `forum.md` | `packages/{forum_core,discuz7_adapter}/` | 领域模型、Content IR、Discuz7/GBK/视频 | 同包 `test/` |
-| `storage.md` | `packages/forum_store/`（除 `ai_stores.dart`） | Drift 9 表、SWR、删改校正、预取、淘汰 | `forum_store/test/forum_store_test.dart` |
-| `ai.md` | `packages/ai_core/`, `forum_store/lib/src/ai_stores.dart` | LLM/取消、4 视角、追问、雷达、简报、账本 | `ai_core/test/`, `forum_store/test/ai_stores_test.dart` |
+| `storage.md` | `packages/forum_store/`（除 `ai_stores.dart`） | Drift v5 · 19 表、SWR、删改校正、预取、淘汰 | `forum_store/test/forum_store_test.dart` |
+| `ai.md` | `packages/ai_core/`, `forum_store/lib/src/ai_stores.dart` | PromptRegistry、4 视角、持久追问、三核情报、账本 | `ai_core/test/`, `forum_store/test/ai_stores_test.dart` |
 | `design-system.md` | `packages/dejavu_ui/`, `apps/dejavu/assets/fonts/` | 双主题 Token、12 字体、排印、Forui 桥接、原语 | `dejavu_ui/test/`, `apps/dejavu/test/font_assets_test.dart` |
 | `app-shell.md` | `apps/dejavu/lib/{main.dart,core/,features/{auth,command_palette}/}` | 入口/路由/DI、三档壳层、窗口、快捷键、登录 | `apps/dejavu/test/{shell,keyboard_shortcuts,login_page}_test.dart` |
 | `feed-reader.md` | `apps/dejavu/lib/features/{feed,reader,gallery}/` | 列表/手势/SWR、IR 渲染、680px 画布、跳页、画廊 | `apps/dejavu/test/{feed,reader,scroll_perf_and_anchor,edge_regressions}_test.dart` |
-| `ai-studio.md` | `apps/dejavu/lib/features/{ai_studio,settings}/` | Markdown 芯片、单帖 AI 室、情报中心、设置、账本 | `apps/dejavu/test/{ai_studio,settings}_test.dart` |
+| `ai-studio.md` | `apps/dejavu/lib/features/{ai_studio,settings}/` | Markdown 芯片、单帖 AI 室、三核情报局、提示词工坊、账本 | `apps/dejavu/test/{ai_studio,settings}_test.dart` |
 
 > 跨 Spec 约束：`packages/{forum_core,discuz7_adapter}` 同受 `architecture.md` 约束；`linux_secret_store` 同受 `app-shell.md` 约束；`ai_stores.dart` 同受 `storage.md` 约束。
 
@@ -84,3 +84,5 @@ apps/dejavu (组合根 · Riverpod 3 + go_router + Android/Linux)
 - **单包快速验证**：
   - 纯 Dart 包：`cd packages/<pkg> && dart test`
   - UI / App：`cd packages/dejavu_ui && flutter test` 或 `cd apps/dejavu && flutter test test/<file>_test.dart`
+
+- 新增或修改 AI 工作流时，通过 `AiStageProgress` 和 `EditorialStageProgressCard` 展示真实的阶段、页数、篇数或分段数。论坛同步、预窥及 LLM 调用沿同一操作传递取消信号。

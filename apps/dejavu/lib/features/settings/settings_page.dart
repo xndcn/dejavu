@@ -401,6 +401,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       MeWorkspaceSection.appearance =>
                         const AppearanceSettingsPanel(),
                       MeWorkspaceSection.ai => AiEngineSettingsPanel(
+                        desktopSplit: true,
                         providerBuilder: widget.providerBuilder,
                         csvExportDirectoryOverride:
                             widget.csvExportDirectoryOverride,

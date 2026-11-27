@@ -205,7 +205,8 @@ void main() {
             req.response.write(
               jsonEncode(<String, Object?>{
                 'error': <String, Object?>{
-                  'message': 'Invalid key sk-secret-xyz and Bearer abc123',
+                  'message':
+                      'Invalid key sk-secret-xyz and Bearer abc123 (sk-proj-******tail)',
                 },
               }),
             );
@@ -252,7 +253,9 @@ void main() {
       } on LlmAuthException catch (e) {
         expect(e.message, isNot(contains('sk-secret-xyz')));
         expect(e.message, isNot(contains('abc123')));
-        expect(e.message, contains('[REDACTED]'));
+        expect(e.message, contains('AI 引擎设置'));
+        expect(e.message, isNot(contains('tail')));
+        expect(provider.redactSecrets('sk-proj-******tail'), '[REDACTED]');
       }
 
       mode = '429';

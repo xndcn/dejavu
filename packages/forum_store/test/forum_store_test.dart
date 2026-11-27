@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_core/ai_core.dart' show LlmCancelToken;
 import 'package:drift/native.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
@@ -47,6 +48,8 @@ class _FakeAdapter implements ForumAdapter {
     String boardId, {
     int page = 1,
     ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   }) async {
     listCalls++;
@@ -54,7 +57,11 @@ class _FakeAdapter implements ForumAdapter {
   }
 
   @override
-  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) async {
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) async {
     pageCalls++;
     return onPage!(threadId, at);
   }
@@ -375,6 +382,97 @@ void main() {
         scheduler.close();
         await db.close();
       });
+
+      test(
+        'retiring a reader during a network request completes subscription cancellation cleanly',
+        () async {
+          final start = Completer<void>(), network = Completer<ThreadPage>();
+          adapter.onPage = (_, _) async {
+            start.complete();
+            return network.future;
+          };
+          final token = LlmCancelToken();
+          final errors = <Object>[];
+          final subscription = repo
+              .watchThreadPage(
+                'thread',
+                const PageNumber(1),
+                cancellation: token,
+              )
+              .listen((_) {}, onError: errors.add);
+          await start.future;
+          token.cancel();
+          final retired = subscription.cancel();
+          network.completeError(
+            const NetworkException('late transport failure'),
+          );
+          await retired;
+          expect(errors, isEmpty);
+          adapter.onPage = (_, _) async =>
+              throw const NetworkException('active failure');
+          await expectLater(
+            repo.watchThreadPage('thread', const PageNumber(1)).first,
+            throwsA(isA<NetworkException>()),
+          );
+        },
+      );
+
+      test(
+        'filtered metadata preserves SWR slots, page peek stays unread, and daily progress survives reopening',
+        () async {
+          adapter.onList = (b, p, m) async => ThreadListPage(
+            boardId: b,
+            page: p,
+            totalPages: 4,
+            threads: [_makeSummary('A', replies: 10)],
+          );
+          await repo.refreshThreadList('2', page: 2);
+          adapter.onList = (b, p, m) async => ThreadListPage(
+            boardId: b,
+            page: p,
+            totalPages: 1,
+            threads: [_makeSummary('A', replies: 25), _makeSummary('B')],
+          );
+          now = now.add(const Duration(seconds: 1));
+          await repo.fetchThreadsInTimeWindow('2', filterSeconds: 172800);
+          final meta = await db.select(db.threadMetaTable).get();
+          expect(meta.firstWhere((r) => r.threadId == 'A').listPage, 2);
+          expect(meta.firstWhere((r) => r.threadId == 'A').replyCount, 25);
+          expect(meta.firstWhere((r) => r.threadId == 'B').listPage, isNull);
+          expect((await repo.loadStatSnapshots(['A']))['A']!.length, 2);
+          adapter.onPage = (id, _) async => ThreadPage(
+            threadId: id,
+            title: id,
+            page: 1,
+            totalPages: 1,
+            posts: [_makePost(1, 'hello')],
+          );
+          await repo.refreshThreadPage('A', const PageNumber(1));
+          expect((await repo.cachedFirstPage('A'))!.posts.single.id, '1');
+          expect(await db.select(db.readStateTable).get(), isEmpty);
+          expect(await db.select(db.dailyReadLogTable).get(), isEmpty);
+          final yesterday = now.toLocal().toIso8601String().substring(0, 10),
+              at = now.millisecondsSinceEpoch;
+          await repo.saveReadProgress(
+            threadId: 'A',
+            lastReadReplyCount: 10,
+            lastReadPostId: '1',
+          );
+          now = now.add(const Duration(minutes: 10));
+          await repo.saveReadProgress(
+            threadId: 'A',
+            lastReadPostId: '2',
+            lastReadReplyCount: 10,
+          );
+          now = now.add(const Duration(days: 1));
+          await repo.saveReadProgress(threadId: 'A', lastReadReplyCount: 25);
+          final log = (await repo.loadDailyReads(yesterday)).single;
+          expect(log.firstOpenedAtMs, at);
+          expect(log.lastReadPostId, '2');
+          expect(log.lastReplyCountSeen, 10);
+          expect((await repo.loadReadProgress('A'))!.lastReadReplyCount, 25);
+        },
+      );
 
       test(
         'cache hit preserves author preview and history uses the known reply count for a direct open',

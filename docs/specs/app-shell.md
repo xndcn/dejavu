@@ -36,3 +36,9 @@
 - [成员主题导航](../../apps/dejavu/lib/core/app.dart)在手机使用 `/members/:uid/threads`，打开帖子后返回作者列表，再返回原帖；桌面在工作台左栏内压入作者列表，右栏继续承担阅读。左栏返回恢复先前列表和滚动位置，数字键 1/2 和命令面板使用相同的切版入口，退出作者栈并加载指定版块。[双端回归](../../apps/dejavu/test/settings_test.dart)
 
 - 工作台的列表 Navigator 在 Compact 与桌面布局间复用，作者栈、未读筛选、分页及列表位置随窗口缩放保留。读帖和列表快捷键只调用当前有效的组件回调；旧阅读器退场不影响新阅读器。[导航](../../apps/dejavu/lib/core/app.dart)、[快捷键](../../apps/dejavu/lib/core/keyboard_shortcuts.dart)、[双端回归](../../apps/dejavu/test/settings_test.dart)
+
+- [命令面板](../../apps/dejavu/lib/features/command_palette/command_palette_dialog.dart) 可直接进入三个情报分区。桌面待机封面优先展示本地昨日回顾导语。[组合根](../../apps/dejavu/lib/core/providers.dart) 装配提示词、会话、关注主题与刊期归档 Store。
+
+- Linux 启动按已选密钥存储方式恢复 AI 配置。旧版未保存选择时优先读取密钥环，若没有可用密钥，再识别用户先前保存的应用专用 0600 普通文件。显式选择仅在内存保存后，重启保持空密钥。[设置状态](../../apps/dejavu/lib/core/settings_state.dart) · [重启回归](../../apps/dejavu/test/settings_test.dart)
+
+- [手机单帖 AI 抽屉](../../apps/dejavu/lib/core/app.dart) 在软键盘弹出后按剩余高度计算可拖动范围，发送按钮位于键盘上方。[双端走查](../validation.md#三核情报局的-linux-与-android-界面走查)

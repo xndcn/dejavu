@@ -38,11 +38,16 @@ class _StubAdapter implements ForumAdapter {
     String boardId, {
     int page = 1,
     ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   }) => throw UnimplementedError();
   @override
-  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) =>
-      throw UnimplementedError();
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) => throw UnimplementedError();
   @override
   Uri threadWebUri(String threadId, {String? postId}) =>
       Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=$threadId');

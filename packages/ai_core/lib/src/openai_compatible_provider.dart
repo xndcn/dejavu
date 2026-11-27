@@ -297,8 +297,11 @@ final class OpenAiCompatibleProvider implements LlmProvider {
       error is oai.OpenAIException ? error.message : error.toString(),
     );
     final status = error is oai.ApiException ? error.statusCode : null;
-    if (error is oai.AuthenticationException) {
-      return LlmAuthException(safeMsg, statusCode: status);
+    if (error is oai.AuthenticationException || status == 401) {
+      return LlmAuthException(
+        '模型端点拒绝了 API Key，请在 AI 引擎设置中检查密钥。',
+        statusCode: status,
+      );
     }
     if (error is oai.RateLimitException) {
       return LlmRateLimitException(safeMsg, statusCode: status);
@@ -347,7 +350,11 @@ final class OpenAiCompatibleProvider implements LlmProvider {
     final withoutKey = _apiKey.isEmpty
         ? raw
         : raw.replaceAll(_apiKey, '[REDACTED]');
-    return withoutKey.replaceAllMapped(
+    final withoutFragments = withoutKey.replaceAll(
+      RegExp(r'\bsk-[A-Za-z0-9_*….-]+', caseSensitive: false),
+      '[REDACTED]',
+    );
+    return withoutFragments.replaceAllMapped(
       RegExp(r'Bearer\s+\S+', caseSensitive: false),
       (_) => 'Bearer [REDACTED]',
     );

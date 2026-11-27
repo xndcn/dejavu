@@ -95,7 +95,7 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
               const EditorialPulseSkeleton(width: 8, height: 14),
               const SizedBox(width: 6),
               Text(
-                '正在流式推演…',
+                '正在撰写…',
                 style: type.metaMono.copyWith(color: tokens.accentAi),
               ),
             ],
@@ -287,7 +287,11 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
           full.length > 4) {
         spans.add(
           TextSpan(
-            text: full.substring(2, full.length - 2),
+            children: _parseInlines(
+              full.substring(2, full.length - 2),
+              tokens,
+              type,
+            ),
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
         );

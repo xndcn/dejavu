@@ -72,6 +72,20 @@ abstract final class DejavuThemeFactory {
     );
   }
 
+  /// Material text-field focus, caret and selection inside a Studio editor.
+  static ThemeData studioEditorTheme(BuildContext context) {
+    final base = Theme.of(context);
+    final accent = DejavuThemeTokens.of(context).accentAi;
+    return base.copyWith(
+      colorScheme: base.colorScheme.copyWith(primary: accent),
+      textSelectionTheme: base.textSelectionTheme.copyWith(
+        cursorColor: accent,
+        selectionHandleColor: accent,
+        selectionColor: accent.withValues(alpha: .24),
+      ),
+    );
+  }
+
   /// Syncs Forui controls (`FDialog`, `FTextFormField`, `FSwitch`, `FSelect`, `FContextMenu`)
   /// seamlessly with Editorial Paper or Obsidian Ink.
   static FThemeData foruiTheme(

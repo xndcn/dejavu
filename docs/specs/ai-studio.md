@@ -10,7 +10,7 @@
 |---|---|---|
 | Studio Indigo 出版级 Markdown 渲染器（支持 `[n]` 跳楼芯片 + 悬浮原文摘录预览与 `[T#]` 简报芯片） | [`markdown_editorial_view.dart`](../../apps/dejavu/lib/features/ai_studio/markdown_editorial_view.dart) | `apps/dejavu/test/ai_studio_test.dart` |
 | 单帖 AI 工作室（`脉络总结` 4 视角分析 + `追问本帖` 多轮带 `[n]` 溯源问答 + 语境推荐问题 + 单楼聚焦解读 + 40ms 防抖流式与取消保旧） | [`thread_summary_panel.dart`](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) | `apps/dejavu/test/ai_studio_test.dart` |
-| AI 情报中心（双发丝线报头每日简报 + 去重单一主 CTA + 热帖雷达 Top 01 领衔主卡、版块筛选与两阶段聚类推荐） | [`intelligence_hub_page.dart`](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart) | `apps/dejavu/test/ai_studio_test.dart` |
+| 个人情报局（昨日回顾 / 关注雷达 / 社区专题） | [`intelligence_hub_page.dart`](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart) | `apps/dejavu/test/ai_studio_test.dart` |
 | 「我的」精装个人档案室与分级设置（4D4Y `space.php` 档案、8 周阅读热力图、24h 节律、近期/全部足迹；桌面 Master-Detail / 移动二级推页承接外观排印、BYO LLM、`GET /models`、Linux `libsecret` 降级与缓存账号） | [`settings_page.dart`](../../apps/dejavu/lib/features/settings/settings_page.dart)、[`settings_subpages.dart`](../../apps/dejavu/lib/features/settings/settings_subpages.dart)、[`profile_widgets.dart`](../../apps/dejavu/lib/features/profile/profile_widgets.dart)、[`footprint_page.dart`](../../apps/dejavu/lib/features/profile/footprint_page.dart) | `apps/dejavu/test/settings_test.dart` |
 | 他人成员档案弹层/抽屉（点击楼层头像零等待预览→SWR `space.php` 补齐、本帖只看 TA、本地交集含买卖区历史、跳转至作者主题列表） | [`member_dossier_sheet.dart`](../../apps/dejavu/lib/features/profile/member_dossier_sheet.dart) | `apps/dejavu/test/settings_test.dart` |
 | Token 用量账本（含 `单帖脉络总结`/`追问本帖问答`/`热帖雷达聚类`/`每日社区简报` 分布与 RFC 4180 CSV 导出） | [`usage_ledger_page.dart`](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart) | `apps/dejavu/test/settings_test.dart` |
@@ -20,8 +20,25 @@
 - 生成期间底部固定提供「停止生成」按钮，中断后完整保留此前缓存的 `StoredSummary` 不被损坏文本覆盖。
 - 单帖工作室提供 4 种结构化分析视角（`综合脉络` / `争议与正反方` / `干货清单` / `买卖验机估价`）以及双模式切换至「追问本帖」交互式多轮问答；支持从阅读画布任意楼层长按/右键「问 AI 解读本楼」直达聚焦问答。
 - 点击任意 `[n]` 芯片通过持久化 `postIdsBySequence[n]` 定位目标楼层并播放 `650ms` Studio Indigo 柔光脉冲；悬停/长按呈现原楼作者与摘录预览；移动端自动收起 Sheet 并浮现「`返回 #X 楼`」与「`回到 AI 摘要`」双上下文胶囊。
-- 每日简报空态仅展示单一聚焦主 CTA；热帖雷达 Rank #01 采用领衔主卡视觉层级，并支持按 `全部版块 / Discovery / Buy & Sell` 与 AI 话题聚类即时过滤。
+- 情报局默认打开昨日回顾，最近 14 个自然日按刊期切换。关注雷达与社区增速榜可仅看未读。
 - 单帖摘要、追问与简报通过 [streaming_markdown.dart](../../apps/dejavu/lib/features/ai_studio/streaming_markdown.dart) 合批显示，文字到达只更新当前输出区。流式 Markdown 复用已换行的内容，每批继续解析尾行。替换文本或切换主题时重新排版，完成后由正式结果渲染可点击的引用。回归见 [ai_studio_test.dart](../../apps/dejavu/test/ai_studio_test.dart)。
 
 - [档案首页](../../apps/dejavu/lib/features/settings/settings_page.dart)订阅读断点和本地阅读活动变更，手动刷新等待空间资料返回；失败时保留已有档案并显示错误。阅读占比的整数标签合计为 100%，汇总项和成员缓存交集在窄屏大字号下换行。
 - [全部足迹](../../apps/dejavu/lib/features/profile/footprint_page.dart)按时间和主题 ID 稳定分页，每次加载 100 条。手机读帖返回保留列表、版块和关键词。[成员档案](../../apps/dejavu/lib/features/profile/member_dossier_sheet.dart)的「查看 TA 的主题」关闭档案并打开[主帖子列表](../../apps/dejavu/lib/features/feed/feed_page.dart)的作者视图。注册日与主题发表日按论坛日历字段显示。[回归测试](../../apps/dejavu/test/settings_test.dart)
+
+## 阅读与生成
+
+[三页情报工作台](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart) 采用精装报头栏、双发丝线日期标尺、微动效三段切换与桌面悬浮微光反馈，主生成按钮固定于首屏报头区；打开时读取本地刊物、双色占比阅读印记与实时关注命中，关注雷达的主题动态简报置顶于命中流上方，显式同步或生成时展示确定性阶段进度条、停止与可用跳过操作。追更项带 Editorial Vermilion 新回复徽标并通过上次楼层 ID 恢复位置；历史社区刊期可打开旧每日简报。[数据装配](../../apps/dejavu/lib/features/ai_studio/forum_intelligence_source.dart) · [关注主题编辑器](../../apps/dejavu/lib/features/ai_studio/watchlist_editor.dart)
+
+[单帖面板](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) 恢复每帖独立的问答、动态追问和楼层映射，采用非对称问题气泡、Studio Indigo 左侧回答发丝线与桌面悬浮箭头微动效，支持编辑重问横幅、重试、带瞬态「已复制」反馈的复制与自适应确认新对话。页码、分段与生成状态可见，流式正文合批显示。点按 AI 动态追问卡直接生成，长按填入输入框微调。
+
+[提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 提供八种场景分组、未保存更改提示、变量芯片点击插入及说明图例、自动保护的输出格式约束折叠卡、完整自定义双按钮确认、变量替换预览（支持带反馈复制）及单项二次确认恢复默认。阅读偏好与提示词入口以独立分组卡片呈现在设置页，预窥默认开启。[设置入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart) · [情报与问答回归](../../apps/dejavu/test/ai_studio_test.dart)
+
+- 2026-11-27 使用已登录的 4D4Y 会话和配置的模型端点实际验证了预窥与跳过、跨帖比价、从专题引用打开原帖以及跨帖恢复动态追问。[联调记录](../validation.md#三核情报与持久追问的真实联调)
+
+- 手机上编辑关注词和追问时，弹层按系统键盘的实际遮挡高度缩小。关注主题的操作栏固定在可用区域底部，长表单可独立滚动；窄屏大字号下，关键词说明可换行。半展开单帖工作室的摘要空态也可滚动到生成按钮。[主题编辑器](../../apps/dejavu/lib/features/ai_studio/watchlist_editor.dart) · [单帖工作室](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) · [窄屏键盘回归](../../apps/dejavu/test/edge_regressions_test.dart)
+- 专题卡展开后，关联帖按正文宽度左对齐，逐行显示与正文一致的来源编号。提示词预览使用带标题的自适应面板，移动端设置子页提供可被辅助技术识别的返回按钮。[情报局](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart) · [工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart)
+
+- 在同一次打开提示词工坊期间，重选场景保留当前输入和光标，切换场景再返回会恢复该场景的草稿。只有点击「保存」才写入自定义提示词并更新计数，确认恢复默认只清理当前场景。[工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) · [草稿切换回归](../../apps/dejavu/test/settings_test.dart)
+- 窄屏编辑长关注主题时，标题最多显示两行并为「取消编辑」预留宽度，名称输入框保留完整文本。[编辑器](../../apps/dejavu/lib/features/ai_studio/watchlist_editor.dart) · [窄屏回归](../../apps/dejavu/test/ai_studio_test.dart)
+- 追问编辑栏的替换说明和账本的预算、费用数字在窄屏按可用宽度换行。[追问编辑栏](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) · [用量账本](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart)

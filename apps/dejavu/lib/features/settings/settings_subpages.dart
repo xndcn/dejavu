@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
 import '../ai_studio/thread_summary_panel.dart';
+import 'prompt_workshop.dart';
 import 'usage_ledger_page.dart';
 
 String formatStorageBytes(int bytes) {
@@ -43,6 +44,7 @@ class EditorialSettingsSubpageScaffold extends StatelessWidget {
         elevation: 0,
         scrolledUnderElevation: 0,
         leading: IconButton(
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
           icon: Icon(
             FLucideIcons.arrowLeft,
             size: 18,
@@ -231,8 +233,10 @@ class AiEngineSettingsPanel extends ConsumerStatefulWidget {
     super.key,
     this.providerBuilder,
     this.csvExportDirectoryOverride,
+    this.desktopSplit = false,
   });
 
+  final bool desktopSplit;
   final LlmProviderBuilder? providerBuilder;
   final Directory? csvExportDirectoryOverride;
 
@@ -255,8 +259,15 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
   String _presetId = 'openai';
   bool _aiEnabled = true;
   bool _threadSummaryEnabled = true;
-  bool _digestDeepOpPeek = false;
+  late final TextEditingController _interests;
   bool _obscureApiKey = true;
+
+  bool _showWorkshop = false;
+  int _customCount = 0;
+  Future<void> _refreshCount() async {
+    final list = await ref.read(promptOverrideStoreProvider).list();
+    if (mounted) setState(() => _customCount = list.length);
+  }
 
   bool _testingConnection = false;
   String? _connectionStatus;
@@ -270,10 +281,11 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
   void initState() {
     super.initState();
     final s = ref.read(appSettingsProvider);
+    unawaited(_refreshCount());
     _presetId = s.llmPresetId;
     _aiEnabled = s.aiEnabled;
     _threadSummaryEnabled = s.threadSummaryEnabled;
-    _digestDeepOpPeek = s.digestDeepOpPeek;
+    _interests = TextEditingController(text: s.aiUserInterests);
 
     _baseUrlCtrl = TextEditingController(text: s.llmBaseUrl);
     _modelCtrl = TextEditingController(text: s.llmModel);
@@ -292,6 +304,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
 
   @override
   void dispose() {
+    _interests.dispose();
     _baseUrlCtrl.dispose();
     _modelCtrl.dispose();
     _apiKeyCtrl.dispose();
@@ -309,7 +322,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     return current.copyWith(
       aiEnabled: _aiEnabled,
       threadSummaryEnabled: _threadSummaryEnabled,
-      digestDeepOpPeek: _digestDeepOpPeek,
+      aiUserInterests: _interests.text.trim(),
       llmPresetId: _presetId,
       llmBaseUrl: _baseUrlCtrl.text.trim(),
       llmModel: _modelCtrl.text.trim(),
@@ -330,7 +343,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     final ok = await ctrl.saveLlmConfig(
       aiEnabled: _aiEnabled,
       threadSummaryEnabled: _threadSummaryEnabled,
-      digestDeepOpPeek: _digestDeepOpPeek,
+      aiUserInterests: _interests.text.trim(),
       presetId: _presetId,
       baseUrl: _baseUrlCtrl.text,
       model: _modelCtrl.text,
@@ -476,6 +489,29 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     final type = DejavuTypography.of(context);
     final settings = ref.watch(appSettingsProvider);
 
+    Widget workshop() => PromptWorkshop(
+      store: ref.read(promptOverrideStoreProvider),
+      interests: _interests.text.trim(),
+      onSaved: _refreshCount,
+    );
+    if (_showWorkshop) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: EditorialButton(
+              label: '返回 AI 引擎',
+              icon: FLucideIcons.arrowLeft,
+              variant: EditorialButtonVariant.ghost,
+              onPressed: () => setState(() => _showWorkshop = false),
+            ),
+          ),
+          const SizedBox(height: 12),
+          workshop(),
+        ],
+      );
+    }
     final fallbackLabel = switch (settings.secretFallbackMode) {
       SecretFallbackMode.secure => '系统密钥环',
       SecretFallbackMode.memoryOnly => '仅本次内存',
@@ -715,6 +751,154 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                   style: type.metaMono.copyWith(color: tokens.semanticTrade),
                 ),
               ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        Text('阅读偏好与提示词', style: type.microCaps),
+        const SizedBox(height: 8),
+        DejavuSurface(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  Text(
+                    '个人阅读偏好',
+                    style: type.uiLabel.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.accentAiSoft,
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rPill,
+                      ),
+                    ),
+                    child: Text(
+                      '关联 {{user_interests}}',
+                      style: type.metaMono.copyWith(
+                        fontSize: 10,
+                        color: tokens.accentAi,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '用于昨日回顾的未读精选、关注雷达摘要与社区专题排序。',
+                style: type.quoteBody.copyWith(
+                  fontSize: 12.5,
+                  color: tokens.inkTertiary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Theme(
+                data: DejavuThemeFactory.studioEditorTheme(context),
+                child: TextField(
+                  controller: _interests,
+                  minLines: 2,
+                  maxLines: 4,
+                  style: type.uiLabel.copyWith(fontSize: 13.5, height: 1.5),
+                  decoration: InputDecoration(
+                    labelText: '个人阅读偏好 / 兴趣画像',
+                    labelStyle: type.uiLabel.copyWith(
+                      fontSize: 12,
+                      color: tokens.inkSecondary,
+                    ),
+                    hintText: '关注数码硬件、NAS、高性价比苹果二手',
+                    hintStyle: TextStyle(
+                      color: tokens.inkTertiary,
+                      fontSize: 12.5,
+                    ),
+                    filled: true,
+                    fillColor: tokens.bgSubtle,
+                    contentPadding: const EdgeInsets.all(12),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rSm,
+                      ),
+                      borderSide: BorderSide(color: tokens.borderHairline),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rSm,
+                      ),
+                      borderSide: BorderSide(color: tokens.borderHairline),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rSm,
+                      ),
+                      borderSide: BorderSide(
+                        color: tokens.accentAi,
+                        width: 1.3,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Divider(height: 1, color: tokens.borderHairline),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        '自定义提示词',
+                        style: type.uiLabel.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '按场景调整分析侧重点与表达风格，系统自动保护引用跳转格式',
+                        style: type.metaMono.copyWith(
+                          fontSize: 11,
+                          color: tokens.inkTertiary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  EditorialButton(
+                    label: '提示词工坊 · 已自定义 $_customCount/8 项',
+                    icon: FLucideIcons.slidersHorizontal,
+                    variant: EditorialButtonVariant.subtle,
+                    onPressed: () {
+                      if (widget.desktopSplit) {
+                        setState(() => _showWorkshop = true);
+                        return;
+                      }
+                      final child = workshop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => EditorialSettingsSubpageScaffold(
+                            title: 'AI 提示词工坊',
+                            kicker: '高级选项',
+                            child: child,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
             ],
           ),
         ),

@@ -31,6 +31,7 @@ final class CompressedThread {
 abstract final class PostCompressor {
   static CompressedThread compress(
     List<Post> posts, {
+    bool reuseSequences = false,
     int startingSequence = 1,
     Map<String, int> existingSeqByPostId = const <String, int>{},
   }) {
@@ -41,7 +42,13 @@ abstract final class PostCompressor {
     }
 
     var nextSeq = startingSequence;
+    if (reuseSequences) {
+      for (final n in postIdsBySequence.keys) {
+        if (n >= nextSeq) nextSeq = n + 1;
+      }
+    }
     for (final post in posts) {
+      if (reuseSequences && seqByPostId.containsKey(post.id)) continue;
       final seq = nextSeq++;
       seqByPostId[post.id] = seq;
       postIdsBySequence[seq] = post.id;
@@ -50,7 +57,7 @@ abstract final class PostCompressor {
     final units = <CompressedPostUnit>[];
     var seq = startingSequence;
     for (final post in posts) {
-      final currentSeq = seq++;
+      final currentSeq = reuseSequences ? seqByPostId[post.id]! : seq++;
       final ts = _formatTimestamp(post.postedAt);
       final body = _compressContent(post.content, seqByPostId);
       final header = '[$currentSeq] ${post.authorName} | $ts';

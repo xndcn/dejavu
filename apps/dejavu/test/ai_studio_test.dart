@@ -9,6 +9,7 @@ import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/ai_studio/intelligence_hub_page.dart';
 import 'package:dejavu/features/ai_studio/markdown_editorial_view.dart';
 import 'package:dejavu/features/ai_studio/thread_summary_panel.dart';
+import 'package:dejavu/features/ai_studio/watchlist_editor.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
@@ -83,11 +84,16 @@ class _StubAdapter implements ForumAdapter {
     String boardId, {
     int page = 1,
     ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   }) => throw UnimplementedError();
   @override
-  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) =>
-      throw UnimplementedError();
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) => throw UnimplementedError();
   @override
   Uri threadWebUri(String threadId, {String? postId}) =>
       Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=$threadId');
@@ -98,6 +104,51 @@ class _StubAdapter implements ForumAdapter {
 }
 
 void main() {
+  testWidgets('长关注主题在 320px 大字号编辑器内可取消编辑', (tester) async {
+    const title = '家庭网络和存储设备的长期价格、保修及兼容性观察';
+    await tester.binding.setSurfaceSize(const Size(320, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final db = DejavuDatabase(NativeDatabase.memory());
+    final store = DriftWatchlistStore(db);
+    await store.save(
+      WatchlistTopic(
+        id: 'nas',
+        title: title,
+        keywords: ['NAS'],
+        createdAt: DateTime(2026),
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 720),
+            textScaler: TextScaler.linear(1.5),
+          ),
+          child: Scaffold(body: WatchlistEditor(store)),
+        ),
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump();
+    await tester.tap(find.text(title));
+    await tester.pump();
+    final name = find.widgetWithText(TextField, '主题名称');
+    expect(tester.widget<TextField>(name).controller!.text, title);
+    final cancel = find.text('取消编辑');
+    await tester.ensureVisible(cancel);
+    await tester.tap(cancel);
+    await tester.pump();
+    expect(tester.widget<TextField>(name).controller!.text, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(db.close);
+  });
+
   testWidgets(
     'Appending Markdown reuses completed lines and updates the active line',
     (tester) async {
@@ -209,15 +260,25 @@ void main() {
       ];
 
       final readerHandle = ReaderKeyboardHandle()
-        ..loadAllPosts = () async =>
+        ..loadAllPosts = ({cancelToken, onPage}) async =>
             (title: '双模键盘实测', boardId: '2', posts: posts);
 
+      var qaMode = false, qaRuns = 0;
+      final selected = ValueNotifier('t_500');
       var holdSecondRun = false;
       final secondRunCompleter = Completer<void>();
       final extraChunks = StreamController<LlmChunk>();
 
       LlmProvider buildProvider(AppSettings _) => _StubLlmProvider(
         onStream: (cancel) async* {
+          if (qaMode) {
+            qaRuns++;
+            yield const LlmChunk(text: '结论 [2]。\n<!--DEJA');
+            yield LlmChunk(
+              text: 'VU_FOLLOWUPS-->\n- 验证方法$qaRuns？\n- 有反例吗？\n- 后续如何？',
+            );
+            return;
+          }
           if (holdSecondRun) {
             yield const LlmChunk(text: '## 正在重新生成\n- 部分输出');
             yield* extraChunks.stream;
@@ -263,16 +324,19 @@ void main() {
           child: MaterialApp(
             theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
             home: Scaffold(
-              body: ThreadSummaryPanel(
-                selection: const ThreadSelection(
-                  threadId: 't_500',
-                  locator: PageNumber(1),
-                  initialTitle: '双模键盘实测',
-                  boardId: '2',
+              body: ValueListenableBuilder(
+                valueListenable: selected,
+                builder: (_, id, _) => ThreadSummaryPanel(
+                  selection: ThreadSelection(
+                    threadId: id,
+                    locator: const PageNumber(1),
+                    initialTitle: '双模键盘实测',
+                    boardId: '2',
+                  ),
+                  onLocatePost: (pid) => locatedPostId = pid,
+                  onOpenSettings: () {},
+                  providerBuilder: buildProvider,
                 ),
-                onLocatePost: (pid) => locatedPostId = pid,
-                onOpenSettings: () {},
-                providerBuilder: buildProvider,
               ),
             ),
           ),
@@ -344,6 +408,7 @@ void main() {
 
       // Switch to Grounded Q&A ("追问本帖") and tap a suggested starter question!
       holdSecondRun = false;
+      qaMode = true;
       await tester.tap(find.text('追问本帖'));
       await tester.pumpAndSettle();
       expect(find.text('基于本帖内容推荐追问'), findsOneWidget);
@@ -361,6 +426,70 @@ void main() {
       await tester.pump();
       expect(locatedPostId, 'pid_20');
 
+      Future<void> finishQa() async {
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await tester.binding.setSurfaceSize(const Size(850, 1400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pump();
+      expect(find.text('验证方法1？'), findsOneWidget);
+      selected.value = 'different';
+      await finishQa();
+      await tester.tap(find.text('追问本帖'));
+      await finishQa();
+      expect(find.text('基于本帖内容推荐追问'), findsOneWidget);
+      selected.value = 't_500';
+      await finishQa();
+      await tester.tap(find.text('追问本帖'));
+      await finishQa();
+      await tester.tap(find.text('验证方法1？'));
+      await finishQa();
+      expect(
+        (await DriftThreadQaStore(db).load(repo.siteId, 't_500'))!.turns.length,
+        2,
+      );
+      await tester.tap(find.text('换一批'));
+      await finishQa();
+      expect(find.text('验证方法3？'), findsOneWidget);
+      await tester.tap(find.text('重新生成').last);
+      await finishQa();
+      expect(find.text('验证方法4？'), findsOneWidget);
+      await tester.tap(find.text('编辑重问').first);
+      await tester.binding.setSurfaceSize(const Size(320, 720));
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      expect(find.text('重问第 1 轮 · 成功后替换后续对话'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.binding.setSurfaceSize(const Size(850, 1400));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('ai_qa_input')), '重新核实');
+      await tester.tap(find.byKey(const Key('ai_qa_send')));
+      await finishQa();
+      expect(
+        (await DriftThreadQaStore(
+          db,
+        ).load(repo.siteId, 't_500'))!.turns.single.question,
+        '重新核实',
+      );
+      await tester.tap(find.text('新对话'));
+      await finishQa();
+      await tester.tap(find.text('保留历史'));
+      await finishQa();
+      expect(find.text('重新核实'), findsOneWidget);
+      await tester.tap(find.text('新对话'));
+      await finishQa();
+      await tester.tap(find.text('确认新对话'));
+      await finishQa();
+      expect(await DriftThreadQaStore(db).load(repo.siteId, 't_500'), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
       await tester.runAsync(() => db.close());
@@ -368,7 +497,7 @@ void main() {
   );
 
   testWidgets(
-    'IntelligenceHubPage generates Daily Broadsheet with clickable highlights and runs 2-stage Hot Radar',
+    'Intelligence hub opens topic citations, imports watchlist topics and saves a directed briefing',
     (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{
         'llmModel': 'gpt-6.1-terra',
@@ -376,8 +505,10 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final db = DejavuDatabase(NativeDatabase.memory());
       final tmp = Directory.systemTemp.createTempSync('dejavu_hub_test_');
-      final now = DateTime.utc(2026, 11, 27, 8, 0);
+      final now = DateTime.now().subtract(const Duration(hours: 1));
 
+      final today = DateTime.now();
+      final previousDay = DateTime(today.year, today.month, today.day - 1, 12);
       final adapter = _ListStubAdapter(<String, ThreadListPage>{
         '2': ThreadListPage(
           boardId: '2',
@@ -409,7 +540,7 @@ void main() {
               title: '[出] HHKB Hybrid Type-S ¥1250 包邮',
               authorName: 'seller',
               authorId: '2',
-              createdDate: now.subtract(const Duration(hours: 1)),
+              createdDate: previousDay,
               replyCount: 15,
               viewCount: 400,
               lastPostAt: now,
@@ -428,8 +559,10 @@ void main() {
         minSpacing: Duration.zero,
         maxSpacing: Duration.zero,
       );
+      DateTime readClock = previousDay;
       final repo = ForumRepository(
         adapter: adapter,
+        clock: () => readClock,
         db: db,
         scheduler: scheduler,
         reparser: const DiscuzIsolateReparser(useIsolate: false),
@@ -437,6 +570,12 @@ void main() {
       // Pre-populate cached lists
       await repo.refreshThreadList('2', page: 1);
       await repo.refreshThreadList('6', page: 1);
+      await repo.saveReadProgress(
+        threadId: 't_hot_1',
+        lastReadReplyCount: 30,
+        lastReadPostId: 'old-floor',
+      );
+      readClock = now;
 
       final deps = AppDependencies(
         adapter: adapter,
@@ -510,41 +649,84 @@ void main() {
       );
       await tester.pump();
 
-      // Generate Daily Broadsheet
-      await tester.tap(find.byKey(const Key('generate_digest_button')));
-      for (var i = 0; i < 6; i++) {
-        await tester.pump(const Duration(milliseconds: 40));
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 25)),
-        );
+      Future<void> settleStore() async {
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+        }
+        await tester.pump();
       }
-      await tester.pump();
 
-      expect(find.text('今日精选看点'), findsOneWidget);
-      expect(find.text('Linux 桌面工具横评'), findsOneWidget);
-
-      // Tap highlight card -> opens thread
-      await tester.tap(find.text('Linux 桌面工具横评'));
-      await tester.pump();
+      await settleStore();
+      expect(find.text('生成昨日回顾'), findsOneWidget);
+      await tester.tap(find.text('+38 新回复'));
+      expect(opened?.locator, const ContainingPost('old-floor'));
+      await tester.tap(find.text('生成昨日回顾'));
+      await settleStore();
+      expect(find.text('预窥遗珠第 1 页'), findsOneWidget);
+      await tester.tap(find.text('跳过此步'));
+      await settleStore();
+      expect(
+        (await DriftDailyRecapStore(
+          db,
+        ).load(repo.siteId, localDateKey(previousDay)))!.read.single.threadId,
+        't_hot_1',
+      );
+      expect(adapter.peekCancelled, isTrue);
+      await tester.tap(find.text('社区专题').first);
+      await settleStore();
+      await tester.tap(find.text('生成专题简报'));
+      await settleStore();
+      final card = find.widgetWithText(ExpansionTile, '今日头条');
+      expect(card, findsOneWidget);
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      final source = find.text('开源 Linux 桌面效率工具年度横评').first;
+      await tester.ensureVisible(source);
+      await tester.tap(source);
       expect(opened?.threadId, 't_hot_1');
-
-      // Switch to Hot Radar -> Stage 1 zero-token list appears immediately
-      await tester.tap(find.byKey(const Key('hub_tab_radar')));
-      await tester.pump();
-      expect(find.text('开源 Linux 桌面效率工具年度横评'), findsOneWidget);
-
-      // Trigger Stage 2 LLM clustering & pitches
-      await tester.tap(find.byKey(const Key('radar_enrich_button')));
-      for (var i = 0; i < 6; i++) {
-        await tester.pump(const Duration(milliseconds: 40));
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 25)),
-        );
-      }
-      await tester.pump();
-
-      expect(find.text('极客热议年度效率工作流'), findsOneWidget);
-      expect(find.text('桌面效率'), findsWidgets);
+      await tester.tap(find.text('关注雷达').first);
+      await settleStore();
+      await tester.tap(find.text('管理关注主题'));
+      await settleStore();
+      await tester.enterText(find.widgetWithText(TextField, '主题名称'), '测试主题');
+      await tester.enterText(find.widgetWithText(TextField, '关键词'), 'HHKB');
+      await tester.tap(find.text('添加主题'));
+      await settleStore();
+      await tester.tap(find.byTooltip('删除 测试主题'));
+      await settleStore();
+      expect(find.text('测试主题'), findsNothing);
+      await tester.tap(find.text('导入推荐预设'));
+      await settleStore();
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+      // This post matches both the hardware and technology subscriptions.
+      expect(find.text('开源 Linux 桌面效率工具年度横评'), findsNWidgets(2));
+      await repo.saveReadProgress(threadId: 't_hot_1', lastReadReplyCount: 68);
+      await settleStore();
+      await tester.tap(find.byType(EditorialSwitch));
+      await settleStore();
+      expect(find.text('开源 Linux 桌面效率工具年度横评'), findsNothing);
+      await tester.tap(find.byType(EditorialSwitch));
+      await settleStore();
+      final generate = find.text('生成定向动态/行情简报');
+      await tester.ensureVisible(generate);
+      await tester.tap(generate);
+      await settleStore();
+      expect(
+        (await DriftWatchlistBriefingStore(
+          db,
+        ).load(repo.siteId, ''))?.sources.first.threadId,
+        't_hot_1',
+      );
+      await tester.tap(find.text('昨日回顾').first);
+      await settleStore();
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
@@ -556,12 +738,29 @@ void main() {
 class _ListStubAdapter extends _StubAdapter {
   _ListStubAdapter(this.lists);
   final Map<String, ThreadListPage> lists;
+  bool peekCancelled = false;
+  @override
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) async {
+    final wait = Completer<void>();
+    cancellation!.addListener(() {
+      peekCancelled = true;
+      wait.complete();
+    });
+    await wait.future;
+    throw const NetworkException('cancelled');
+  }
 
   @override
   Future<ThreadListPage> fetchThreadList(
     String boardId, {
     int page = 1,
     ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   }) async =>
       lists[boardId] ??

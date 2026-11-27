@@ -385,3 +385,27 @@ class ActiveReadFlusher {
 final activeReadFlusherProvider = Provider<ActiveReadFlusher>(
   (ref) => ActiveReadFlusher(),
 );
+
+final threadQaStoreProvider = Provider<ThreadQaStore>(
+  (ref) => DriftThreadQaStore(ref.watch(forumRepositoryProvider).db),
+);
+
+final promptOverrideStoreProvider = Provider<PromptOverrideStore>(
+  (ref) => DriftPromptOverrideStore(ref.watch(forumRepositoryProvider).db),
+);
+
+final watchlistStoreProvider = Provider<WatchlistStore>(
+  (ref) => DriftWatchlistStore(ref.watch(forumRepositoryProvider).db),
+);
+
+final dailyRecapStoreProvider = Provider<DailyRecapStore>(
+  (ref) => DriftDailyRecapStore(ref.watch(forumRepositoryProvider).db),
+);
+
+final topicBroadsheetStoreProvider = Provider<TopicBroadsheetStore>(
+  (ref) => DriftTopicBroadsheetStore(ref.watch(forumRepositoryProvider).db),
+);
+
+final watchlistBriefingStoreProvider = Provider<WatchlistBriefingStore>(
+  (ref) => DriftWatchlistBriefingStore(ref.watch(forumRepositoryProvider).db),
+);

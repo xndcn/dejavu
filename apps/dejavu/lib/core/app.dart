@@ -440,84 +440,87 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         context: context,
         isScrollControlled: true,
         backgroundColor: Colors.transparent,
-        builder: (ctx) => ClipRRect(
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(DejavuThemeTokens.rLg),
-          ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: tokens.bgSurface,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(DejavuThemeTokens.rLg),
-              ),
-              border: Border(
-                top: BorderSide(
-                  color: tokens.isDark
-                      ? tokens.borderStrong
-                      : tokens.borderHairline,
+        builder: (ctx) => Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+          child: ClipRRect(
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(DejavuThemeTokens.rLg),
+            ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: tokens.bgSurface,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(DejavuThemeTokens.rLg),
+                ),
+                border: Border(
+                  top: BorderSide(
+                    color: tokens.isDark
+                        ? tokens.borderStrong
+                        : tokens.borderHairline,
+                  ),
                 ),
               ),
-            ),
-            child: DraggableScrollableSheet(
-              initialChildSize: 0.68,
-              minChildSize: 0.40,
-              maxChildSize: 0.92,
-              expand: false,
-              builder: (context, controller) {
-                final panel = widget.aiSidePaneBuilder != null
-                    ? widget.aiSidePaneBuilder!(context, selection)
-                    : ThreadSummaryPanel(
-                        selection: selection,
-                        scrollController: controller,
-                        initialTab: initialTab,
-                        initialFocusedPostId: focusedPost?.id,
-                        initialFocusedFloor: focusedPost?.floor,
-                        initialQuestion: focusedPost != null
-                            ? '请解读该楼层的核心观点与事实依据'
-                            : null,
-                        onLocatePost: (postId) {
-                          Navigator.of(ctx).pop();
-                          unawaited(
+              child: DraggableScrollableSheet(
+                initialChildSize: 0.68,
+                minChildSize: 0.40,
+                maxChildSize: 0.92,
+                expand: false,
+                builder: (context, controller) {
+                  final panel = widget.aiSidePaneBuilder != null
+                      ? widget.aiSidePaneBuilder!(context, selection)
+                      : ThreadSummaryPanel(
+                          selection: selection,
+                          scrollController: controller,
+                          initialTab: initialTab,
+                          initialFocusedPostId: focusedPost?.id,
+                          initialFocusedFloor: focusedPost?.floor,
+                          initialQuestion: focusedPost != null
+                              ? '请解读该楼层的核心观点与事实依据'
+                              : null,
+                          onLocatePost: (postId) {
+                            Navigator.of(ctx).pop();
+                            unawaited(
+                              ref
+                                  .read(readerKeyboardHandleProvider)
+                                  .locatePost
+                                  ?.call(postId, isAiCitation: true),
+                            );
+                          },
+                          onOpenSettings: () {
+                            Navigator.of(ctx).pop();
+                            if (_router.canPop()) _router.pop();
                             ref
-                                .read(readerKeyboardHandleProvider)
-                                .locatePost
-                                ?.call(postId, isAiCitation: true),
-                          );
-                        },
-                        onOpenSettings: () {
-                          Navigator.of(ctx).pop();
-                          if (_router.canPop()) _router.pop();
-                          ref
-                              .read(meWorkspaceSectionProvider.notifier)
-                              .set(MeWorkspaceSection.ai);
-                          ref.read(activeNavTabProvider.notifier).set(2);
-                        },
-                        onClose: () => Navigator.of(ctx).pop(),
-                      );
-                return Column(
-                  children: <Widget>[
-                    Container(
-                      color: tokens.accentAi.withValues(
-                        alpha: tokens.isDark ? 0.12 : 0.055,
-                      ),
-                      padding: const EdgeInsets.only(top: 10, bottom: 2),
-                      child: Center(
-                        child: Container(
-                          width: 36,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: tokens.borderStrong,
-                            borderRadius: BorderRadius.circular(
-                              DejavuThemeTokens.rPill,
+                                .read(meWorkspaceSectionProvider.notifier)
+                                .set(MeWorkspaceSection.ai);
+                            ref.read(activeNavTabProvider.notifier).set(2);
+                          },
+                          onClose: () => Navigator.of(ctx).pop(),
+                        );
+                  return Column(
+                    children: <Widget>[
+                      Container(
+                        color: tokens.accentAi.withValues(
+                          alpha: tokens.isDark ? 0.12 : 0.055,
+                        ),
+                        padding: const EdgeInsets.only(top: 10, bottom: 2),
+                        child: Center(
+                          child: Container(
+                            width: 36,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: tokens.borderStrong,
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rPill,
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                    Expanded(child: panel),
-                  ],
-                );
-              },
+                      Expanded(child: panel),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),

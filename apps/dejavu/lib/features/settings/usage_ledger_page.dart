@@ -245,24 +245,31 @@ class _BudgetMeterRow extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
             Text(label, style: type.uiLabel.copyWith(fontSize: 13)),
-            const Spacer(),
-            Text(
-              limit > 0 ? '$used / $limit tok' : '$used tok（无上限）',
-              style: type.metaMono.copyWith(
-                color: ratio >= 0.8 ? barColor : tokens.inkSecondary,
-                fontWeight: FontWeight.w600,
-              ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: <Widget>[
+                Text(
+                  limit > 0 ? '$used / $limit tok' : '$used tok（无上限）',
+                  style: type.metaMono.copyWith(
+                    color: ratio >= 0.8 ? barColor : tokens.inkSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (trailingExtra != null)
+                  Text(
+                    trailingExtra!,
+                    style: type.metaMono.copyWith(color: tokens.semanticTrade),
+                  ),
+              ],
             ),
-            if (trailingExtra != null) ...<Widget>[
-              const SizedBox(width: 8),
-              Text(
-                trailingExtra!,
-                style: type.metaMono.copyWith(color: tokens.semanticTrade),
-              ),
-            ],
           ],
         ),
         const SizedBox(height: 6),
@@ -296,6 +303,9 @@ class _FeatureUsageRow extends StatelessWidget {
     final label = switch (feature) {
       AiFeature.threadSummary => '单帖脉络总结',
       AiFeature.threadQa => '追问本帖问答',
+      AiFeature.dailyRecap => '昨日回顾',
+      AiFeature.watchlistRadar => '关注雷达',
+      AiFeature.topicBroadsheet => '社区专题',
       AiFeature.hotRadar => '热帖雷达聚类',
       AiFeature.dailyDigest => '每日社区简报',
     };

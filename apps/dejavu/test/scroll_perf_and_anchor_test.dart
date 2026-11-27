@@ -43,10 +43,16 @@ class _MultiPageAdapter implements ForumAdapter {
     String boardId, {
     int page = 1,
     ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   }) => throw UnimplementedError();
   @override
-  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) async {
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) async {
     return switch (at) {
       PageNumber(:final page) => pages[page] ?? pages.values.first,
       LastPage() => pages[pages.keys.reduce((a, b) => a > b ? a : b)]!,

@@ -47,6 +47,7 @@ class DriftSummaryStore implements SummaryStore {
             postIdsBySequenceJson: encodedMap,
             mode: Value<String>(summary.mode.name),
             model: summary.model,
+            promptHash: Value(summary.promptHash),
             promptVersion: summary.promptVersion,
             createdAtMs: summary.createdAt.toUtc().millisecondsSinceEpoch,
           ),
@@ -84,6 +85,7 @@ class DriftSummaryStore implements SummaryStore {
       postIdsBySequence: seqMap,
       mode: mode,
       model: row.model,
+      promptHash: row.promptHash,
       promptVersion: row.promptVersion,
       createdAt: DateTime.fromMillisecondsSinceEpoch(
         row.createdAtMs,
@@ -525,4 +527,308 @@ String _escapeCsvCell(String value) {
     return '"${value.replaceAll('"', '""')}"';
   }
   return value;
+}
+
+class DriftPromptOverrideStore implements PromptOverrideStore {
+  DriftPromptOverrideStore(this.db);
+  final DejavuDatabase db;
+  PromptOverride _decode(AiPromptOverrideRow row) => PromptOverride(
+    AiPromptKey.values.byName(row.promptKey),
+    row.customInstruction,
+    fullOverride: row.fullOverride,
+    fullSystemPrompt: row.fullSystemPrompt,
+  );
+  @override
+  Future<PromptOverride?> load(AiPromptKey key) async {
+    final row = await (db.select(
+      db.aiPromptOverrideTable,
+    )..where((t) => t.promptKey.equals(key.name))).getSingleOrNull();
+    return row == null ? null : _decode(row);
+  }
+
+  @override
+  Future<List<PromptOverride>> list() async =>
+      (await db.select(db.aiPromptOverrideTable).get()).map(_decode).toList();
+  @override
+  Future<void> save(PromptOverride value) async {
+    await db
+        .into(db.aiPromptOverrideTable)
+        .insertOnConflictUpdate(
+          AiPromptOverrideTableCompanion.insert(
+            promptKey: value.key.name,
+            customInstruction: value.customInstruction,
+            fullOverride: Value(value.fullOverride),
+            fullSystemPrompt: Value(value.fullSystemPrompt),
+            updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+  }
+
+  @override
+  Future<void> reset(AiPromptKey key) async {
+    await (db.delete(
+      db.aiPromptOverrideTable,
+    )..where((t) => t.promptKey.equals(key.name))).go();
+  }
+}
+
+class DriftThreadQaStore implements ThreadQaStore {
+  DriftThreadQaStore(this.db);
+  final DejavuDatabase db;
+  @override
+  Future<StoredThreadQaSession?> load(String siteId, String threadId) async {
+    final r =
+        await (db.select(db.aiThreadQaSessionTable)..where(
+              (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
+            ))
+            .getSingleOrNull();
+    if (r == null) return null;
+    return StoredThreadQaSession(
+      siteId: siteId,
+      threadId: threadId,
+      turns: _objects(r.turnsJson).map(ThreadQaTurn.fromJson).toList(),
+      postIdsBySequence:
+          (jsonDecode(r.postIdsBySequenceJson) as Map<String, dynamic>).map(
+            (k, v) => MapEntry(int.parse(k), v as String),
+          ),
+      suggestedFollowups: normalizeFollowups(
+        (jsonDecode(r.suggestedFollowupsJson) as List).cast<String>(),
+      ),
+      coveredUntilSortKey: r.coveredUntilSortKey,
+      model: r.model,
+      promptHash: r.promptHash,
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(
+        r.updatedAtMs,
+        isUtc: true,
+      ),
+    );
+  }
+
+  @override
+  Future<void> save(
+    StoredThreadQaSession s, {
+    required DateTime? previousUpdate,
+  }) => db.transaction(() async {
+    final previous = await load(s.siteId, s.threadId);
+    if (previous?.updatedAt.millisecondsSinceEpoch !=
+        previousUpdate?.millisecondsSinceEpoch) {
+      throw StateError('会话已更新，请重新打开后重试');
+    }
+    final ms = s.updatedAt.millisecondsSinceEpoch;
+    final previousMs = previous?.updatedAt.millisecondsSinceEpoch ?? -1;
+    await db
+        .into(db.aiThreadQaSessionTable)
+        .insertOnConflictUpdate(
+          AiThreadQaSessionTableCompanion.insert(
+            siteId: s.siteId,
+            threadId: s.threadId,
+            turnsJson: jsonEncode(s.turns),
+            postIdsBySequenceJson: jsonEncode(
+              s.postIdsBySequence.map((k, v) => MapEntry(k.toString(), v)),
+            ),
+            suggestedFollowupsJson: jsonEncode(s.suggestedFollowups),
+            coveredUntilSortKey: s.coveredUntilSortKey,
+            model: s.model,
+            promptHash: s.promptHash,
+            updatedAtMs: ms > previousMs ? ms : previousMs + 1,
+          ),
+        );
+  });
+  @override
+  Future<void> clear(String siteId, String threadId) async {
+    await (db.delete(db.aiThreadQaSessionTable)
+          ..where((t) => t.siteId.equals(siteId) & t.threadId.equals(threadId)))
+        .go();
+  }
+}
+
+List<Map<String, dynamic>> _objects(String json) =>
+    (jsonDecode(json) as List).cast<Map<String, dynamic>>();
+List<EditionSource> _sources(String json) =>
+    _objects(json).map(EditionSource.fromJson).toList();
+
+class DriftWatchlistStore implements WatchlistStore {
+  DriftWatchlistStore(this.db);
+  final DejavuDatabase db;
+  @override
+  Stream<List<WatchlistTopic>> watch() =>
+      (db.select(db.aiWatchlistTopicTable)..orderBy([
+            (t) => OrderingTerm.asc(t.sortOrder),
+            (t) => OrderingTerm.asc(t.createdAtMs),
+          ]))
+          .watch()
+          .map(
+            (rows) => [
+              for (final r in rows)
+                WatchlistTopic(
+                  id: r.id,
+                  title: r.title,
+                  keywords: (jsonDecode(r.keywordsJson) as List).cast<String>(),
+                  boardScope: r.boardScope,
+                  enabled: r.enabled,
+                  sortOrder: r.sortOrder,
+                  createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAtMs),
+                ),
+            ],
+          );
+  @override
+  Future<void> save(WatchlistTopic t) async {
+    await db
+        .into(db.aiWatchlistTopicTable)
+        .insertOnConflictUpdate(
+          AiWatchlistTopicTableCompanion.insert(
+            id: t.id,
+            title: t.title,
+            keywordsJson: jsonEncode(t.keywords),
+            boardScope: t.boardScope,
+            enabled: Value(t.enabled),
+            sortOrder: t.sortOrder,
+            createdAtMs: t.createdAt.millisecondsSinceEpoch,
+          ),
+        );
+  }
+
+  @override
+  Future<void> remove(String id) async {
+    await (db.delete(
+      db.aiWatchlistTopicTable,
+    )..where((t) => t.id.equals(id))).go();
+  }
+}
+
+class DriftDailyRecapStore implements DailyRecapStore {
+  DriftDailyRecapStore(this.db);
+  final DejavuDatabase db;
+  @override
+  Future<IntelligenceEdition?> load(String siteId, String dateKey) async {
+    final r =
+        await (db.select(db.aiDailyRecapTable)..where(
+              (t) => t.siteId.equals(siteId) & t.dateKey.equals(dateKey),
+            ))
+            .getSingleOrNull();
+    if (r == null) return null;
+
+    return IntelligenceEdition(
+      siteId: siteId,
+      dateKey: dateKey,
+      markdown: r.recapMd,
+      model: r.model,
+      promptHash: r.promptHash,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAtMs),
+      read: _sources(r.readHighlightsJson),
+      sources: _sources(r.missedHighlightsJson),
+      alerts: _sources(r.followupAlertsJson),
+      stats: (jsonDecode(r.statsJson) as Map).cast<String, int>(),
+    );
+  }
+
+  @override
+  Future<void> save(IntelligenceEdition e) async {
+    await db
+        .into(db.aiDailyRecapTable)
+        .insertOnConflictUpdate(
+          AiDailyRecapTableCompanion.insert(
+            siteId: e.siteId,
+            dateKey: e.dateKey,
+            recapMd: e.markdown,
+            model: e.model,
+            promptHash: e.promptHash,
+            createdAtMs: e.createdAt.millisecondsSinceEpoch,
+            readHighlightsJson: jsonEncode(e.read),
+            missedHighlightsJson: jsonEncode(e.sources),
+            followupAlertsJson: jsonEncode(e.alerts),
+            statsJson: jsonEncode(e.stats),
+          ),
+        );
+  }
+}
+
+class DriftTopicBroadsheetStore implements TopicBroadsheetStore {
+  DriftTopicBroadsheetStore(this.db);
+  final DejavuDatabase db;
+  @override
+  Future<IntelligenceEdition?> load(String siteId, String dateKey) async {
+    final r =
+        await (db.select(db.aiTopicBroadsheetTable)..where(
+              (t) => t.siteId.equals(siteId) & t.dateKey.equals(dateKey),
+            ))
+            .getSingleOrNull();
+    if (r == null) return null;
+    final sections = jsonDecode(r.topicsJson) as Map<String, dynamic>;
+    return IntelligenceEdition(
+      siteId: siteId,
+      dateKey: dateKey,
+      markdown: r.broadsheetMd,
+      model: r.model,
+      promptHash: r.promptHash,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAtMs),
+      cards: (sections['cards'] as List)
+          .cast<Map<String, dynamic>>()
+          .map(TopicClusterCard.fromJson)
+          .toList(),
+      sources: (sections['sources'] as List)
+          .cast<Map<String, dynamic>>()
+          .map(EditionSource.fromJson)
+          .toList(),
+    );
+  }
+
+  @override
+  Future<void> save(IntelligenceEdition e) async {
+    await db
+        .into(db.aiTopicBroadsheetTable)
+        .insertOnConflictUpdate(
+          AiTopicBroadsheetTableCompanion.insert(
+            siteId: e.siteId,
+            dateKey: e.dateKey,
+            broadsheetMd: e.markdown,
+            model: e.model,
+            promptHash: e.promptHash,
+            createdAtMs: e.createdAt.millisecondsSinceEpoch,
+            topicsJson: jsonEncode({'cards': e.cards, 'sources': e.sources}),
+            coveredThreadCount: e.sources.length,
+          ),
+        );
+  }
+}
+
+class DriftWatchlistBriefingStore implements WatchlistBriefingStore {
+  DriftWatchlistBriefingStore(this.db);
+  final DejavuDatabase db;
+  @override
+  Future<IntelligenceEdition?> load(String siteId, String dateKey) async {
+    final r = await (db.select(
+      db.aiWatchlistBriefingTable,
+    )..where((t) => t.siteId.equals(siteId))).getSingleOrNull();
+    if (r == null) return null;
+    final sections = jsonDecode(r.hitsJson) as Map<String, dynamic>;
+    return IntelligenceEdition(
+      siteId: siteId,
+      dateKey: sections['date'] as String,
+      markdown: r.briefingMd,
+      model: r.model,
+      promptHash: r.promptHash,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAtMs),
+      sources: (sections['sources'] as List)
+          .cast<Map<String, dynamic>>()
+          .map(EditionSource.fromJson)
+          .toList(),
+    );
+  }
+
+  @override
+  Future<void> save(IntelligenceEdition e) async {
+    await db
+        .into(db.aiWatchlistBriefingTable)
+        .insertOnConflictUpdate(
+          AiWatchlistBriefingTableCompanion.insert(
+            siteId: e.siteId,
+            briefingMd: e.markdown,
+            model: e.model,
+            promptHash: e.promptHash,
+            createdAtMs: e.createdAt.millisecondsSinceEpoch,
+            hitsJson: jsonEncode({'date': e.dateKey, 'sources': e.sources}),
+          ),
+        );
+  }
 }

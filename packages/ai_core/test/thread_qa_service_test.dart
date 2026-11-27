@@ -106,6 +106,7 @@ Post _makePost(int floor, String id, String author, String text) {
 }
 
 void main() {
+  _editorialTests();
   test(
     'ThreadQaService streams grounded citations, includes multi-turn history, and logs AiFeature.threadQa',
     () async {
@@ -230,6 +231,440 @@ void main() {
       );
       expect(lead, contains('核心结论：这是一台非常安静的 ARM 迷你主机 [1]。'));
       expect(lead, isNot(contains('##')));
+    },
+  );
+}
+
+class _QaStore implements ThreadQaStore {
+  StoredThreadQaSession? value;
+  @override
+  Future<StoredThreadQaSession?> load(String siteId, String threadId) async =>
+      value;
+  @override
+  Future<void> save(
+    StoredThreadQaSession session, {
+    required DateTime? previousUpdate,
+  }) async {
+    value = session;
+  }
+
+  @override
+  Future<void> clear(String siteId, String threadId) async {
+    value = null;
+  }
+}
+
+class _Editions
+    implements DailyRecapStore, WatchlistBriefingStore, TopicBroadsheetStore {
+  IntelligenceEdition? value;
+  @override
+  Future<void> save(IntelligenceEdition edition) async {
+    value = edition;
+  }
+
+  @override
+  Future<IntelligenceEdition?> load(String siteId, String dateKey) async =>
+      value;
+}
+
+class _Forum implements IntelligenceSource {
+  final now = DateTime(2026, 11, 27, 10);
+  final calls = <String>[];
+  int peeks = 0;
+  bool noReads = false;
+  @override
+  String get siteId => 'forum';
+  ThreadSummary thread(int i) => ThreadSummary(
+    id: '$i',
+    boardId: i.isEven ? '2' : '6',
+    title: 'NAS $i',
+    authorName: 'A',
+    authorId: '1',
+    createdDate: DateTime(2026, 11, 26),
+    replyCount: 20 + i,
+    viewCount: 100,
+    lastPostAt: now.subtract(const Duration(hours: 15)),
+    lastPosterName: 'B',
+    tradeSignal: i.isOdd
+        ? const TradeSignal(priceText: '¥800', kind: TradeKind.sell)
+        : null,
+  );
+  @override
+  Future<List<ThreadSummary>> cachedCandidates() async =>
+      List.generate(8, thread);
+  @override
+  Future<int> activeSeconds(String date) async => 120;
+  @override
+  Future<Set<String>> unread(List<ThreadSummary> pool) async => {'1', '3'};
+  @override
+  Future<List<DailyFootprint>> reads(String date) async => noReads
+      ? []
+      : [
+          (
+            source: const EditionSource('0', '2', '昨日帖', lastReadPostId: 'p2'),
+            repliesSeen: 10,
+          ),
+        ];
+  @override
+  Future<ThreadSummary?> metadata(String id) async => thread(int.parse(id));
+  @override
+  Future<List<ThreadSummary>> fetch(
+    String board,
+    int seconds,
+    ThreadListSort sort,
+    LlmCancelToken token,
+  ) async {
+    calls.add('$board/$seconds/${sort.name}');
+    return [thread(1)];
+  }
+
+  @override
+  Future<List<Post>> firstPage(String id, {LlmCancelToken? peek}) async {
+    if (peek != null) peeks++;
+    if (id == '6' && peek != null) throw StateError('offline');
+    return [_makePost(1, 'p1', 'a', '物品已出')];
+  }
+
+  @override
+  Future<Map<String, double>> velocities(List<ThreadSummary> pool) async => {
+    '1': 12,
+  };
+}
+
+void _editorialTests() {
+  test(
+    'truncated editions keep the previous publication and account for all billed tokens',
+    () async {
+      final source = _Forum(), store = _Editions(), ledger = _MemUsageLedger();
+      bool truncated = false;
+      final provider = _FakeQaProvider((_, _) async* {
+        yield LlmChunk(
+          text: truncated
+              ? '## 不完整'
+              : '## 存储专题\n来源 [T1]。\n## Buy & Sell 市场切面\n行情 [T2]。',
+        );
+        yield LlmChunk(
+          finishReason: truncated ? 'length' : 'stop',
+          usage: const LlmUsage(promptTokens: 40, completionTokens: 20),
+        );
+      });
+      final service = TopicBroadsheetService(
+        source,
+        EditorialRequest(
+          provider: provider,
+          usageLedger: ledger,
+          model: 'm',
+          clock: () => source.now,
+        ),
+        store,
+      );
+      final old = await service.generate(
+        '2026-11-27',
+        cancelToken: LlmCancelToken(),
+      );
+      truncated = true;
+      await expectLater(
+        service.generate('2026-11-27', cancelToken: LlmCancelToken()),
+        throwsA(
+          isA<LlmOtherException>().having(
+            (e) => e.message,
+            'visible reason',
+            contains('输出达到 Token 上限'),
+          ),
+        ),
+      );
+      expect(store.value, same(old));
+      expect(ledger.records.length, 2);
+      expect(ledger.records.last.completionTokens, 20);
+    },
+  );
+  test(
+    'eight P1 definitions render isolated overrides, variables and stable hashes',
+    () async {
+      const registry = PromptRegistry(userInterests: 'NAS');
+      for (final definition in PromptRegistry.definitions) {
+        expect(definition.description, isNotEmpty);
+        expect(definition.group, isNotEmpty);
+        expect(
+          definition.supportedVariables.containsKey('user_interests'),
+          isTrue,
+        );
+        final prompt = await registry.resolve(definition.key);
+        expect(prompt.text, contains(definition.protocolGuard));
+        expect(prompt.text, contains('NAS'));
+        expect(prompt.text, isNot(contains('{{')));
+        final custom = PromptOverride(
+          definition.key,
+          '按 {{board_name}} 分析\n{{missing}}',
+        );
+        final changed = registry.assemble(
+          definition.key,
+          custom,
+          variables: {'board_name': '交易'},
+        );
+        expect(changed.text, '按 交易 分析\n\n${definition.protocolGuard}');
+        expect(changed.promptHash, isNot(prompt.promptHash));
+        expect(
+          registry.assemble(definition.key, null).promptHash,
+          prompt.promptHash,
+        );
+        expect(
+          registry
+              .assemble(
+                definition.key,
+                PromptOverride(
+                  definition.key,
+                  'A',
+                  fullOverride: true,
+                  fullSystemPrompt: '{{user_interests}}',
+                ),
+              )
+              .text,
+          'NAS',
+        );
+      }
+    },
+  );
+  test(
+    'hidden suffix is never emitted at any chunk boundary; inline suggestions are bounded',
+    () {
+      const answer = '事实见 [1]。\n',
+          tail = '$followupMarker\n- 怎么验证？\n1. 有什么反例？\n* 下一步呢？\n- 怎么验证？';
+      final raw = answer + tail;
+      for (var i = 0; i <= raw.length; i++) {
+        final f = FollowupStreamFilter();
+        expect(
+          f.add(raw.substring(0, i)) + f.add(raw.substring(i)) + f.finish(),
+          answer,
+        );
+      }
+      final f = FollowupStreamFilter();
+      expect(raw.split('').map(f.add).join(), answer);
+      expect(parseAnswerAndFollowups(raw).followups, [
+        '怎么验证？',
+        '有什么反例？',
+        '下一步呢？',
+      ]);
+      expect(parseAnswerAndFollowups('事实<!--').answer, '事实');
+      expect(parseFollowups('- 如何验证？ [2] [5]\n- 如何验证？[1]\n- [2] 楼的依据呢？'), [
+        '如何验证？',
+        '[2] 楼的依据呢？',
+      ]);
+      expect(parseFollowups('- 重复\n- 重复\n${'字' * 24}'), ['重复']);
+    },
+  );
+  test(
+    'excerpt caps OP, prioritizes seller updates, omits quotes and water replies',
+    () {
+      final posts = [
+        _makePost(1, 'op', 'seller', '首' * 500).copyWith(
+          content: Content([
+            QuoteBlock([
+              TextBlock([const TextRun('嵌套引用')]),
+            ]),
+            TextBlock([TextRun('首' * 500)]),
+          ]),
+        ),
+        _makePost(2, 'water', '谁', '帮顶'),
+        _makePost(1, 'update', 'seller', '已出'),
+        for (var i = 3; i < 10; i++) _makePost(i, 'p$i', 'reply', '长' * 200),
+      ];
+      final excerpt = PostExcerptBuilder.build(posts);
+      expect(excerpt.runes.length, lessThanOrEqualTo(700));
+      expect(excerpt, startsWith('${'首' * 260}\n#1 seller 已出'));
+      expect(excerpt, isNot(contains('帮顶')));
+      expect(excerpt, isNot(contains('嵌套引用')));
+    },
+  );
+  test(
+    'Q1 restores, retries, branches, refreshes with bounded input, then clears',
+    () async {
+      final store = _QaStore(),
+          ledger = _MemUsageLedger(),
+          p = _FakeQaProvider((_, _) async* {
+            for (final s in [
+              '答 [1]。',
+              '<!--DEJA',
+              'VU_FOLLOWUPS-->\n- 验证？\n* 反例？\n1. 下一步？',
+            ]) {
+              yield LlmChunk(text: s);
+            }
+          });
+      ThreadQaService service() => ThreadQaService(
+        provider: p,
+        usageLedger: ledger,
+        model: 'm',
+        store: store,
+      );
+      final posts = [
+            _makePost(1, 'p1', 'A', 'secret body'),
+            _makePost(2, 'p2', 'B', '详情'),
+          ],
+          deltas = <String>[];
+      final result = await service().ask(
+        siteId: 's',
+        threadId: 't',
+        threadTitle: 'T',
+        posts: posts,
+        question: '起因',
+        onTextDelta: deltas.add,
+      );
+      expect(deltas.join(), '答 [1]。');
+      expect(result.session!.suggestedFollowups.length, 3);
+      posts.add(_makePost(3, 'p3', 'C', '新回复'));
+      await service().ask(
+        siteId: 's',
+        threadId: 't',
+        threadTitle: 'T',
+        posts: posts,
+        question: '后续',
+      );
+      expect(store.value!.coveredUntilSortKey, 3);
+      expect(store.value!.turns.length, 2);
+      await service().regenerateTurn(
+        1,
+        siteId: 's',
+        threadId: 't',
+        threadTitle: 'T',
+        posts: posts,
+      );
+      await service().editAndReaskFrom(
+        0,
+        '新问题',
+        siteId: 's',
+        threadId: 't',
+        threadTitle: 'T',
+        posts: posts,
+      );
+      expect(store.value!.turns.single.question, '新问题');
+      await service().refreshFollowups('s', 't', title: '帖子');
+      expect(p.calls.last.last.content, isNot(contains('secret body')));
+      expect(ledger.records.length, 5);
+      await expectLater(
+        service().ask(
+          siteId: 's',
+          threadId: 't',
+          threadTitle: 'T',
+          posts: posts,
+          question: '取消',
+          cancelToken: LlmCancelToken()..cancel(),
+        ),
+        throwsA(isA<LlmCancelledException>()),
+      );
+      expect(store.value!.turns.single.question, '新问题');
+      await service().clearSession('s', 't');
+      expect(await service().loadSession('s', 't'), isNull);
+    },
+  );
+  test(
+    'recap reports four stages, computes floor alerts, skips peek and preserves successful edition on cancel',
+    () async {
+      final source = _Forum(), store = _Editions(), ledger = _MemUsageLedger();
+      final provider = _FakeQaProvider((_, _) async* {
+        yield const LlmChunk(text: '## 昨日已读脉络\n[T1]');
+      });
+      final request = EditorialRequest(
+        provider: provider,
+        usageLedger: ledger,
+        model: 'm',
+        clock: () => source.now,
+      );
+      final service = DailyRecapService(source, request, store),
+          progress = <AiStageProgress>[];
+      final result = await service.generate(
+        dateKey: '2026-11-26',
+        cancelToken: LlmCancelToken(),
+        skipPeek: LlmCancelToken(),
+        onProgress: progress.add,
+      );
+      expect(progress.map((p) => p.stepIndex).toSet(), {1, 2, 3, 4});
+      expect(progress.last.fraction, 1);
+      expect(result.alerts.single.deltaReplies, 10);
+      expect(result.alerts.single.lastReadPostId, 'p2');
+      expect(result.stats['seconds'], 120);
+      expect(source.peeks, 6);
+      expect(result.sources.any((s) => s.cached), isTrue);
+      expect(source.calls, [
+        '2/172800/replies',
+        '2/172800/dateline',
+        '6/172800/replies',
+        '6/172800/dateline',
+      ]);
+      source.noReads = true;
+      final skip = LlmCancelToken();
+      await service.generate(
+        dateKey: '2026-11-26',
+        cancelToken: LlmCancelToken(),
+        skipPeek: skip,
+        onProgress: (p) {
+          if (p.canSkip) skip.cancel();
+        },
+      );
+      expect(source.peeks, 6);
+      expect(provider.calls.last.last.content, contains('昨日未上线'));
+      final old = store.value;
+      final token = LlmCancelToken();
+      await expectLater(
+        service.generate(
+          dateKey: '2026-11-26',
+          cancelToken: token,
+          skipPeek: LlmCancelToken(),
+          onProgress: (p) {
+            if (p.stepIndex == 4) token.cancel();
+          },
+        ),
+        throwsA(isA<LlmCancelledException>()),
+      );
+      expect(store.value, same(old));
+    },
+  );
+  test(
+    'watchlist matches scoped OR terms with zero calls; editions use citations and separate ledger categories',
+    () async {
+      final source = _Forum(), store = _Editions(), ledger = _MemUsageLedger();
+      final provider = _FakeQaProvider((_, _) async* {
+        yield const LlmChunk(
+          text: '## 家用存储\n共识 [T1] 与质疑 [T2]\n## Buy & Sell 市场切面\n价格 [T2]',
+        );
+      });
+      final request = EditorialRequest(
+        provider: provider,
+        usageLedger: ledger,
+        model: 'm',
+        clock: () => source.now,
+      );
+      final topics = [
+        WatchlistTopic(
+          id: '1',
+          title: '存储',
+          keywords: ['SSD，nas'],
+          boardScope: '6',
+          createdAt: source.now,
+        ),
+      ];
+      final radar = WatchlistRadarService(source),
+          pool = await source.cachedCandidates();
+      final hits = await radar.match(topics, pool, now: source.now);
+      expect(hits.first.thread.id, '1');
+      expect(hits.where((h) => h.isUnread).length, 2);
+      expect(provider.calls, isEmpty);
+      await radar.generate(
+        request,
+        store,
+        topics,
+        cancelToken: LlmCancelToken(),
+        onProgress: (_) {},
+      );
+      expect(provider.calls.single.last.content, contains('¥800'));
+      expect(ledger.records.last.feature, AiFeature.watchlistRadar);
+      final edition = await TopicBroadsheetService(source, request, store)
+          .generate(
+            '2026-11-27',
+            cancelToken: LlmCancelToken(),
+            onProgress: (_) {},
+          );
+      expect(edition.cards.single.references, [1, 2]);
+      expect(ledger.records.last.feature, AiFeature.topicBroadsheet);
     },
   );
 }

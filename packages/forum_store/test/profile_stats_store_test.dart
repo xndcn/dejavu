@@ -35,11 +35,16 @@ class _StubProfileAdapter implements UserProfileAdapter {
     String boardId, {
     int page = 1,
     ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   }) => throw UnimplementedError();
   @override
-  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) =>
-      throw UnimplementedError();
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) => throw UnimplementedError();
   @override
   Uri threadWebUri(String threadId, {String? postId}) =>
       Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=$threadId');
@@ -79,6 +84,7 @@ void main() {
               lastOpenedAtMs: 42,
             ),
           );
+      await _removeV5Schema(old);
       await old.customStatement('DROP TABLE member_topic_page');
       await old.customStatement('PRAGMA user_version = 3');
       await old.close();
@@ -197,6 +203,37 @@ void main() {
     },
   );
 
+  test(
+    'v4 upgrades existing member pages and seeds the latest historical footprint',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('dejavu_v4');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/old.sqlite'),
+          old = DejavuDatabase(NativeDatabase(File('${dir.path}/old.sqlite')));
+      await old.customStatement(
+        "INSERT INTO member_topic_page VALUES('site','9',1,'{}',1)",
+      );
+      await old.customStatement(
+        "INSERT INTO read_state(site_id,thread_id,last_read_post_id,last_opened_at_ms,last_read_reply_count) VALUES('site','topic','floor',100000,8)",
+      );
+      await _removeV5Schema(old);
+      await old.customStatement('PRAGMA user_version=4');
+      await old.close();
+      final upgraded = DejavuDatabase(NativeDatabase(file));
+      addTearDown(upgraded.close);
+      expect(
+        (await upgraded.select(upgraded.memberTopicPageTable).get())
+            .single
+            .userId,
+        '9',
+      );
+      final footprint =
+          (await upgraded.select(upgraded.dailyReadLogTable).get()).single;
+      expect(footprint.lastReadPostId, 'floor');
+      expect(footprint.lastReplyCountSeen, 8);
+    },
+  );
+
   for (final version in [1, 2]) {
     test(
       'schema v$version migrates historical hours exactly once and retains active time',
@@ -231,10 +268,25 @@ void main() {
             activeSecondsDelta: 90,
           );
         }
+        await _removeV5Schema(old);
         await old.customStatement('DROP TABLE member_topic_page');
         await old.customStatement('PRAGMA user_version = $version');
         await old.close();
         final upgraded = DejavuDatabase(NativeDatabase(file));
+        expect(upgraded.schemaVersion, 5);
+        expect(
+          (await upgraded.select(upgraded.dailyReadLogTable).get()).length,
+          8,
+        );
+        expect(
+          (await upgraded
+                  .customSelect(
+                    "SELECT name FROM sqlite_master WHERE type='index' AND name='daily_read_log_date_idx'",
+                  )
+                  .get())
+              .length,
+          1,
+        );
         final store = ProfileStatsStore(upgraded);
         await store.recordReadingActivity(
           siteId: 'site',
@@ -543,4 +595,19 @@ void main() {
       expect(adapter.fetchCount, 2);
     });
   });
+}
+
+Future<void> _removeV5Schema(DejavuDatabase old) async {
+  for (final table in [
+    'daily_read_log',
+    'ai_thread_qa_session',
+    'ai_prompt_override',
+    'ai_watchlist_topic',
+    'ai_daily_recap',
+    'ai_topic_broadsheet',
+    'ai_watchlist_briefing',
+  ]) {
+    await old.customStatement('DROP TABLE $table');
+  }
+  await old.customStatement('ALTER TABLE ai_summary DROP COLUMN prompt_hash');
 }

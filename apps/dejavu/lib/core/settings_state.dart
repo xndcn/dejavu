@@ -83,6 +83,10 @@ class File0600SecretStore implements SecretStore {
   final String supportDirPath;
 
   File get _file => File(p.join(supportDirPath, 'llmApiKey.secret'));
+  Future<bool> hasPrivateFile() async =>
+      await FileSystemEntity.type(_file.path, followLinks: false) ==
+          FileSystemEntityType.file &&
+      ((await _file.stat()).mode & 511) == 384;
 
   @override
   Future<String?> readApiKey() async {
@@ -123,7 +127,7 @@ class AppSettings {
     this.aiPaneWidth = 392,
     this.aiEnabled = true,
     this.threadSummaryEnabled = true,
-    this.digestDeepOpPeek = false,
+    this.aiUserInterests = '',
     this.llmPresetId = 'openai',
     this.llmBaseUrl = 'https://api.openai.com/v1',
     this.llmModel = '',
@@ -146,7 +150,7 @@ class AppSettings {
 
   final bool aiEnabled;
   final bool threadSummaryEnabled;
-  final bool digestDeepOpPeek;
+  final String aiUserInterests;
   final String llmPresetId;
   final String llmBaseUrl;
   final String llmModel;
@@ -181,7 +185,7 @@ class AppSettings {
     double? aiPaneWidth,
     bool? aiEnabled,
     bool? threadSummaryEnabled,
-    bool? digestDeepOpPeek,
+    String? aiUserInterests,
     String? llmPresetId,
     String? llmBaseUrl,
     String? llmModel,
@@ -205,7 +209,7 @@ class AppSettings {
       aiPaneWidth: aiPaneWidth ?? this.aiPaneWidth,
       aiEnabled: aiEnabled ?? this.aiEnabled,
       threadSummaryEnabled: threadSummaryEnabled ?? this.threadSummaryEnabled,
-      digestDeepOpPeek: digestDeepOpPeek ?? this.digestDeepOpPeek,
+      aiUserInterests: aiUserInterests ?? this.aiUserInterests,
       llmPresetId: llmPresetId ?? this.llmPresetId,
       llmBaseUrl: llmBaseUrl ?? this.llmBaseUrl,
       llmModel: llmModel ?? this.llmModel,
@@ -231,11 +235,14 @@ class AppSettingsController extends Notifier<AppSettings> {
     required this.prefs,
     required SecretStore initialSecretStore,
     this.supportDirPath,
-  }) : _secretStore = initialSecretStore;
+  }) : _initialSecretStore = initialSecretStore,
+       _secretStore = initialSecretStore;
 
   final SharedPreferences prefs;
   final String? supportDirPath;
+  final SecretStore _initialSecretStore;
   SecretStore _secretStore;
+  static const _modePreference = 'secretFallbackMode';
 
   @override
   AppSettings build() => _loadSync();
@@ -246,7 +253,14 @@ class AppSettingsController extends Notifier<AppSettings> {
       (v) => v.name == themeRaw,
       orElse: () => DejavuThemePreference.system,
     );
+    final mode =
+        SecretFallbackMode.values
+            .where((m) => m.name == prefs.getString(_modePreference))
+            .firstOrNull ??
+        SecretFallbackMode.secure;
+    _selectSecretStore(mode);
     return AppSettings(
+      secretFallbackMode: mode,
       themePreference: themePref,
       bodyFontSize: (prefs.getDouble('bodyFontSize') ?? 15.5).clamp(14.0, 19.0),
       useSerifHeadings: prefs.getBool('useSerifHeadings') ?? true,
@@ -257,7 +271,7 @@ class AppSettingsController extends Notifier<AppSettings> {
       aiPaneWidth: (prefs.getDouble('aiPaneWidth') ?? 392).clamp(340.0, 460.0),
       aiEnabled: prefs.getBool('aiEnabled') ?? true,
       threadSummaryEnabled: prefs.getBool('threadSummaryEnabled') ?? true,
-      digestDeepOpPeek: prefs.getBool('digestDeepOpPeek') ?? false,
+      aiUserInterests: prefs.getString('aiUserInterests') ?? '',
       llmPresetId: prefs.getString('llmPresetId') ?? 'openai',
       llmBaseUrl: prefs.getString('llmBaseUrl') ?? 'https://api.openai.com/v1',
       llmModel: prefs.getString('llmModel') ?? '',
@@ -277,18 +291,45 @@ class AppSettingsController extends Notifier<AppSettings> {
   }
 
   Future<void> loadSecret() async {
+    // Legacy Linux profiles recorded the user's explicit file fallback only
+    // through the private file itself. Give a working keyring precedence.
+    String? key;
+    var unavailable = false;
     try {
-      final key = await _secretStore.readApiKey();
-      state = state.copyWith(apiKey: key ?? '', secureStorageFailed: false);
+      key = await _secretStore.readApiKey();
     } on SecureStorageUnavailableException {
-      state = state.copyWith(secureStorageFailed: true);
+      unavailable = true;
     }
+    if ((key == null || key.isEmpty) &&
+        Platform.isLinux &&
+        supportDirPath != null &&
+        state.secretFallbackMode == SecretFallbackMode.secure &&
+        !prefs.containsKey(_modePreference)) {
+      final legacy = File0600SecretStore(supportDirPath!);
+      if (await legacy.hasPrivateFile()) {
+        final saved = await legacy.readApiKey();
+        if (saved != null && saved.isNotEmpty) {
+          _secretStore = legacy;
+          state = state.copyWith(
+            apiKey: saved,
+            secureStorageFailed: false,
+            secretFallbackMode: SecretFallbackMode.file0600,
+          );
+          await prefs.setString(
+            _modePreference,
+            SecretFallbackMode.file0600.name,
+          );
+          return;
+        }
+      }
+    }
+    state = state.copyWith(apiKey: key ?? '', secureStorageFailed: unavailable);
   }
 
-  Future<void> switchSecretFallback(SecretFallbackMode mode) async {
+  void _selectSecretStore(SecretFallbackMode mode) {
     switch (mode) {
       case SecretFallbackMode.secure:
-        _secretStore = PlatformSecretStore();
+        _secretStore = _initialSecretStore;
       case SecretFallbackMode.memoryOnly:
         _secretStore = MemorySecretStore();
       case SecretFallbackMode.file0600:
@@ -296,6 +337,11 @@ class AppSettingsController extends Notifier<AppSettings> {
           _secretStore = File0600SecretStore(supportDirPath!);
         }
     }
+  }
+
+  Future<void> switchSecretFallback(SecretFallbackMode mode) async {
+    _selectSecretStore(mode);
+    await prefs.setString(_modePreference, mode.name);
     state = state.copyWith(
       secretFallbackMode: mode,
       secureStorageFailed: false,
@@ -350,7 +396,7 @@ class AppSettingsController extends Notifier<AppSettings> {
   Future<bool> saveLlmConfig({
     required bool aiEnabled,
     required bool threadSummaryEnabled,
-    required bool digestDeepOpPeek,
+    required String aiUserInterests,
     required String presetId,
     required String baseUrl,
     required String model,
@@ -367,7 +413,7 @@ class AppSettingsController extends Notifier<AppSettings> {
     final next = state.copyWith(
       aiEnabled: aiEnabled,
       threadSummaryEnabled: threadSummaryEnabled,
-      digestDeepOpPeek: digestDeepOpPeek,
+      aiUserInterests: aiUserInterests,
       llmPresetId: presetId,
       llmBaseUrl: trimmedUrl,
       llmModel: trimmedModel,
@@ -385,7 +431,7 @@ class AppSettingsController extends Notifier<AppSettings> {
 
     await prefs.setBool('aiEnabled', next.aiEnabled);
     await prefs.setBool('threadSummaryEnabled', next.threadSummaryEnabled);
-    await prefs.setBool('digestDeepOpPeek', next.digestDeepOpPeek);
+    await prefs.setString('aiUserInterests', next.aiUserInterests);
     await prefs.setString('llmPresetId', next.llmPresetId);
     await prefs.setString('llmBaseUrl', next.llmBaseUrl);
     await prefs.setString('llmModel', next.llmModel);

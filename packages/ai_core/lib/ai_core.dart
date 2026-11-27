@@ -1,11 +1,20 @@
 /// Client-side AI core: LLM providers, thread summaries, hot radar, and daily digests.
 library;
 
+export 'src/daily_recap_service.dart';
+export 'src/intelligence_source.dart';
+export 'src/watchlist_radar_service.dart';
+export 'src/topic_broadsheet_service.dart';
 export 'src/daily_digest_service.dart';
 export 'src/hot_radar_service.dart';
 export 'src/llm_provider.dart';
 export 'src/openai_compatible_provider.dart';
 export 'src/post_compressor.dart';
+export 'src/progress.dart';
+export 'src/prompt_registry.dart';
+export 'src/editorial_request.dart';
+export 'src/followup_stream_filter.dart';
+export 'src/post_excerpt_builder.dart';
 export 'src/stores.dart';
 export 'src/thread_qa_service.dart';
 export 'src/thread_summary_service.dart';

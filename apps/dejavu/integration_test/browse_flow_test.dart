@@ -47,6 +47,8 @@ class _FlowStubAdapter implements ForumAdapter {
     String boardId, {
     int page = 1,
     ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   }) async => ThreadListPage(
     boardId: boardId,
@@ -68,29 +70,32 @@ class _FlowStubAdapter implements ForumAdapter {
     ],
   );
   @override
-  Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) async =>
-      ThreadPage(
-        threadId: threadId,
-        boardId: '2',
-        title: '端到端流程验证帖子',
-        page: 1,
-        totalPages: 1,
-        posts: <Post>[
-          Post(
-            id: 'flow_p1',
-            sortKey: 1,
-            floor: 1,
-            authorName: 'alice',
-            authorId: '10',
-            postedAt: DateTime.utc(2026, 11, 27, 8, 0),
-            rawHtml: '<p>hello</p>',
-            contentHash: 'h1',
-            content: Content(<Block>[
-              TextBlock(const <Inline>[TextRun('这是端到端验证的正文内容。')]),
-            ]),
-          ),
-        ],
-      );
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) async => ThreadPage(
+    threadId: threadId,
+    boardId: '2',
+    title: '端到端流程验证帖子',
+    page: 1,
+    totalPages: 1,
+    posts: <Post>[
+      Post(
+        id: 'flow_p1',
+        sortKey: 1,
+        floor: 1,
+        authorName: 'alice',
+        authorId: '10',
+        postedAt: DateTime.utc(2026, 11, 27, 8, 0),
+        rawHtml: '<p>hello</p>',
+        contentHash: 'h1',
+        content: Content(<Block>[
+          TextBlock(const <Inline>[TextRun('这是端到端验证的正文内容。')]),
+        ]),
+      ),
+    ],
+  );
   @override
   Uri threadWebUri(String threadId, {String? postId}) =>
       Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=$threadId');
