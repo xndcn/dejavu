@@ -200,7 +200,87 @@ void main() {
       expect(find.text('DÉJÀ VU'), findsWidgets);
       expect(find.text('进入情报中心'), findsOneWidget);
 
+      // 3) Minimum Desktop size (800x540) renders cleanly with zero RenderFlex overflow
+      await tester.binding.setSurfaceSize(const Size(800, 540));
+      await tester.pumpWidget(wrap(const Size(800, 540)));
+      await tester.pumpAndSettle();
+      expect(find.text('FEED_WIDE'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
       await tester.binding.setSurfaceSize(null);
+    },
+  );
+
+  testWidgets(
+    'showEditorialAdaptiveSheet renders elevated Dialog on desktop and BottomSheet on mobile',
+    (tester) async {
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      tester.view.devicePixelRatio = 1.0;
+
+      // Desktop (>= 760px) -> Dialog
+      tester.view.physicalSize = const Size(1200, 800);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () {
+                  showEditorialAdaptiveSheet<void>(
+                    context: context,
+                    builder: (_, isDialog) => EditorialSheetContainer(
+                      isDialog: isDialog,
+                      title: '排印测试',
+                      child: Text(isDialog ? 'DIALOG_MODE' : 'SHEET_MODE'),
+                    ),
+                  );
+                },
+                child: const Text('OPEN_ADAPTIVE'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('OPEN_ADAPTIVE'));
+      await tester.pumpAndSettle();
+      expect(find.text('DIALOG_MODE'), findsOneWidget);
+      expect(find.byType(Dialog), findsOneWidget);
+      Navigator.of(tester.element(find.text('DIALOG_MODE'))).pop();
+      await tester.pumpAndSettle();
+
+      // Mobile (< 760px) -> BottomSheet
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey<String>('mobile_adaptive_app'),
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () {
+                  showEditorialAdaptiveSheet<void>(
+                    context: context,
+                    builder: (_, isDialog) => EditorialSheetContainer(
+                      isDialog: isDialog,
+                      title: '排印测试',
+                      child: Text(isDialog ? 'DIALOG_MODE' : 'SHEET_MODE'),
+                    ),
+                  );
+                },
+                child: const Text('OPEN_ADAPTIVE'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OPEN_ADAPTIVE'));
+      await tester.pumpAndSettle();
+      expect(find.text('SHEET_MODE'), findsOneWidget);
+      expect(find.byType(Dialog), findsNothing);
     },
   );
 }

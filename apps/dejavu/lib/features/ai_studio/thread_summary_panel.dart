@@ -496,7 +496,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       if (!mounted) return;
       ref.read(aiStudioLaunchIntentProvider.notifier).set(null);
       setState(() {
-        if (intent.startInQa) _activeTab = AiStudioTab.qa;
+        _activeTab = intent.startInQa ? AiStudioTab.qa : AiStudioTab.summary;
         if (intent.focusedPostId != null) {
           _focusedPostId = intent.focusedPostId;
           _focusedFloor = intent.focusedFloor;
@@ -1153,7 +1153,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                     TactilePress(
                       enabled: canAsk,
                       child: Material(
-                        color: canAsk ? tokens.accentAi : tokens.bgSubtle,
+                        color: canAsk ? tokens.accentAiFilled : tokens.bgSubtle,
                         borderRadius: BorderRadius.circular(
                           DejavuThemeTokens.rPill,
                         ),

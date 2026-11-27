@@ -437,37 +437,40 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 820),
-                  child: Wrap(
-                    spacing: 12,
-                    runSpacing: 8,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: <Widget>[
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(
-                            FLucideIcons.sparkles,
-                            size: 16,
-                            color: tokens.accentAi,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'AI 情报中心',
-                            style: type.sectionHeading.copyWith(fontSize: 16),
-                          ),
-                        ],
-                      ),
-                      _HubTabSwitch(
-                        active: tab,
-                        onChange: (next) {
-                          unawaited(HapticFeedback.selectionClick());
-                          ref
-                              .read(activeIntelligenceTabProvider.notifier)
-                              .set(next);
-                        },
-                      ),
-                    ],
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      spacing: 12,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              FLucideIcons.sparkles,
+                              size: 16,
+                              color: tokens.accentAi,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'AI 情报中心',
+                              style: type.sectionHeading.copyWith(fontSize: 16),
+                            ),
+                          ],
+                        ),
+                        _HubTabSwitch(
+                          active: tab,
+                          onChange: (next) {
+                            unawaited(HapticFeedback.selectionClick());
+                            ref
+                                .read(activeIntelligenceTabProvider.notifier)
+                                .set(next);
+                          },
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

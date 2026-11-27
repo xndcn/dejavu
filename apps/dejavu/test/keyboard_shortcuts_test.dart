@@ -132,4 +132,87 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  testWidgets(
+    'Modal overlay blocks background single-key shortcuts and Esc closes modal before AI side pane',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'themePreference': 'paper',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final container = ProviderContainer(
+        overrides: [
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container.read(aiSidePaneOpenProvider.notifier).set(true);
+      var modalOpen = false;
+      final navKey = GlobalKey<NavigatorState>();
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            navigatorKey: navKey,
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: Builder(
+              builder: (context) => DejavuKeyboardShortcutsLayer(
+                hasModalOverlay: () =>
+                    modalOpen || (navKey.currentState?.canPop() ?? false),
+                onDismissModal: () => navKey.currentState?.maybePop(),
+                isCheatsheetOpen: () => modalOpen,
+                onOpenCommandPalette: () {},
+                onOpenShortcutsCheatsheet: () {
+                  if (modalOpen) {
+                    navKey.currentState?.maybePop();
+                    return;
+                  }
+                  modalOpen = true;
+                  ShortcutsCheatsheetDialog.open(context).whenComplete(() {
+                    modalOpen = false;
+                  });
+                },
+                child: const Scaffold(body: Text('Workspace')),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Open cheatsheet via `?` while AI pane is open.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('快捷键速查'), findsOneWidget);
+
+      // Background single-key shortcuts (`t`, `2`) MUST NOT fire behind the modal!
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+      await tester.pump();
+      expect(
+        container.read(appSettingsProvider).themePreference,
+        DejavuThemePreference.paper,
+      );
+      expect(container.read(activeParentBoardProvider), '2');
+
+      // Pressing Esc while cheatsheet is open closes cheatsheet FIRST without closing AI pane!
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('快捷键速查'), findsNothing);
+      expect(container.read(aiSidePaneOpenProvider), isTrue);
+
+      // Pressing Esc a second time now peels back the AI side pane!
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(container.read(aiSidePaneOpenProvider), isFalse);
+    },
+  );
 }

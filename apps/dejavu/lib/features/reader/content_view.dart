@@ -155,20 +155,20 @@ class PostContentView extends StatelessWidget {
       );
     }
 
-    final spans = <InlineSpan>[];
-    for (final inline in block.inlines) {
-      spans.add(_buildInlineSpan(context, inline, blockStyle, tokens, type));
-    }
-
     final textAlign = switch (block.align) {
       BlockAlign.start => TextAlign.start,
       BlockAlign.center => TextAlign.center,
       BlockAlign.end => TextAlign.end,
     };
 
-    Widget textWidget = Text.rich(
-      TextSpan(style: blockStyle, children: spans),
+    Widget textWidget = _ManagedInlineRichText(
+      inlines: block.inlines,
+      baseStyle: blockStyle,
       textAlign: textAlign,
+      isInsideQuote: isInsideQuote,
+      imageWidgetBuilder: imageWidgetBuilder,
+      onLocatePost: onLocatePost,
+      onLaunchUrl: _launchUrl,
     );
 
     if (block.list != null) {
@@ -195,160 +195,6 @@ class PostContentView extends StatelessWidget {
     }
 
     return textWidget;
-  }
-
-  InlineSpan _buildInlineSpan(
-    BuildContext context,
-    Inline inline,
-    TextStyle baseStyle,
-    DejavuThemeTokens tokens,
-    DejavuTypography type,
-  ) {
-    switch (inline) {
-      case TextRun():
-        final hasBold = (inline.marks & Marks.bold) != 0;
-        final hasItalic = (inline.marks & Marks.italic) != 0;
-        final hasUnderline = (inline.marks & Marks.underline) != 0;
-        final hasStrike = (inline.marks & Marks.strike) != 0;
-        final hasCode = (inline.marks & Marks.code) != 0;
-        final hasSupOrSub = (inline.marks & (Marks.sup | Marks.sub)) != 0;
-
-        final decorations = <TextDecoration>[
-          if (hasUnderline || inline.href != null) TextDecoration.underline,
-          if (hasStrike) TextDecoration.lineThrough,
-        ];
-
-        final fontScale = switch (inline.size) {
-          TextSize.small => 0.86,
-          TextSize.normal => 1.0,
-          TextSize.large => 1.15,
-          TextSize.xLarge => 1.30,
-        };
-
-        Color? color;
-        if (inline.href != null) {
-          color = tokens.accentEditorial;
-        } else if (inline.color != null) {
-          color = adaptForumColor(
-            Color(inline.color!),
-            isInsideQuote ? tokens.bgSubtle : tokens.bgCanvas,
-          );
-        }
-
-        final style = baseStyle.copyWith(
-          fontFamily: hasCode ? DejavuFonts.mono : baseStyle.fontFamily,
-          fontSize:
-              (baseStyle.fontSize ?? 15.5) *
-              fontScale *
-              (hasSupOrSub ? 0.8 : 1.0),
-          fontWeight: hasBold ? FontWeight.w600 : baseStyle.fontWeight,
-          fontStyle: hasItalic ? FontStyle.italic : baseStyle.fontStyle,
-          decoration: decorations.isEmpty
-              ? null
-              : TextDecoration.combine(decorations),
-          decorationColor: color?.withValues(alpha: 0.65),
-          color: color,
-          backgroundColor: hasCode ? tokens.bgSubtle : null,
-        );
-
-        return TextSpan(
-          text: inline.text,
-          style: style,
-          recognizer: inline.href == null
-              ? null
-              : (TapGestureRecognizer()
-                  ..onTap = () => _launchUrl(inline.href!)),
-        );
-
-      case EmojiInline():
-        return WidgetSpan(
-          alignment: PlaceholderAlignment.middle,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: inline.url == null || imageWidgetBuilder != null
-                ? Text(
-                    '[${inline.code}]',
-                    style: type.metaMono.copyWith(color: tokens.inkTertiary),
-                  )
-                : SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: ExtendedImage.network(
-                      inline.url!,
-                      width: 20,
-                      height: 20,
-                      cache: true,
-                      cacheWidth: 64,
-                      fit: BoxFit.contain,
-                      loadStateChanged: (state) {
-                        if (state.extendedImageLoadState == LoadState.failed) {
-                          return Text(
-                            '[${inline.code}]',
-                            style: type.metaMono.copyWith(
-                              fontSize: 10,
-                              color: tokens.inkTertiary,
-                            ),
-                          );
-                        }
-                        if (state.extendedImageLoadState == LoadState.loading) {
-                          return const SizedBox(width: 20, height: 20);
-                        }
-                        return null;
-                      },
-                    ),
-                  ),
-          ),
-        );
-
-      case PostRefInline():
-        return WidgetSpan(
-          alignment: PlaceholderAlignment.middle,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: InkWell(
-              onTap: () => onLocatePost(inline.postId),
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 6,
-                  vertical: 1.5,
-                ),
-                decoration: BoxDecoration(
-                  color: tokens.accentEditorialSoft,
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-                ),
-                child: Text(
-                  inline.authorName != null
-                      ? '${inline.label} @${inline.authorName}'
-                      : inline.label,
-                  style: type.metaMono.copyWith(
-                    color: tokens.accentEditorial,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-
-      case MentionInline():
-        return TextSpan(
-          text: '@${inline.name}',
-          style: baseStyle.copyWith(
-            color: tokens.accentEditorial,
-            fontWeight: FontWeight.w500,
-          ),
-        );
-
-      case FallbackInline():
-        return TextSpan(
-          text: inline.text,
-          style: type.metaMono.copyWith(
-            color: tokens.inkSecondary,
-            backgroundColor: tokens.bgSubtle,
-          ),
-        );
-    }
   }
 
   Widget _buildQuoteBlock(
@@ -1116,5 +962,221 @@ class _FallbackBlockView extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Stateful rich-text renderer that owns and cleanly disposes [TapGestureRecognizer]
+/// instances created for linked [TextRun] nodes across widget rebuilds.
+class _ManagedInlineRichText extends StatefulWidget {
+  const _ManagedInlineRichText({
+    required this.inlines,
+    required this.baseStyle,
+    required this.textAlign,
+    required this.isInsideQuote,
+    required this.onLocatePost,
+    required this.onLaunchUrl,
+    this.imageWidgetBuilder,
+  });
+
+  final List<Inline> inlines;
+  final TextStyle baseStyle;
+  final TextAlign textAlign;
+  final bool isInsideQuote;
+  final ValueChanged<String> onLocatePost;
+  final ValueChanged<String> onLaunchUrl;
+  final ContentImageWidgetBuilder? imageWidgetBuilder;
+
+  @override
+  State<_ManagedInlineRichText> createState() => _ManagedInlineRichTextState();
+}
+
+class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
+  final List<TapGestureRecognizer> _recognizers = <TapGestureRecognizer>[];
+
+  void _disposeRecognizers() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  @override
+  void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _disposeRecognizers();
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+
+    final spans = <InlineSpan>[
+      for (final inline in widget.inlines)
+        _buildInlineSpan(inline, tokens, type),
+    ];
+
+    return Text.rich(
+      TextSpan(style: widget.baseStyle, children: spans),
+      textAlign: widget.textAlign,
+    );
+  }
+
+  InlineSpan _buildInlineSpan(
+    Inline inline,
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+  ) {
+    final baseStyle = widget.baseStyle;
+    switch (inline) {
+      case TextRun():
+        final hasBold = (inline.marks & Marks.bold) != 0;
+        final hasItalic = (inline.marks & Marks.italic) != 0;
+        final hasUnderline = (inline.marks & Marks.underline) != 0;
+        final hasStrike = (inline.marks & Marks.strike) != 0;
+        final hasCode = (inline.marks & Marks.code) != 0;
+        final hasSupOrSub = (inline.marks & (Marks.sup | Marks.sub)) != 0;
+
+        final decorations = <TextDecoration>[
+          if (hasUnderline || inline.href != null) TextDecoration.underline,
+          if (hasStrike) TextDecoration.lineThrough,
+        ];
+
+        final fontScale = switch (inline.size) {
+          TextSize.small => 0.86,
+          TextSize.normal => 1.0,
+          TextSize.large => 1.15,
+          TextSize.xLarge => 1.30,
+        };
+
+        Color? color;
+        if (inline.href != null) {
+          color = tokens.accentEditorial;
+        } else if (inline.color != null) {
+          color = adaptForumColor(
+            Color(inline.color!),
+            widget.isInsideQuote ? tokens.bgSubtle : tokens.bgCanvas,
+          );
+        }
+
+        final style = baseStyle.copyWith(
+          fontFamily: hasCode ? DejavuFonts.mono : baseStyle.fontFamily,
+          fontSize:
+              (baseStyle.fontSize ?? 15.5) *
+              fontScale *
+              (hasSupOrSub ? 0.8 : 1.0),
+          fontWeight: hasBold ? FontWeight.w600 : baseStyle.fontWeight,
+          fontStyle: hasItalic ? FontStyle.italic : baseStyle.fontStyle,
+          decoration: decorations.isEmpty
+              ? null
+              : TextDecoration.combine(decorations),
+          decorationColor: color?.withValues(alpha: 0.65),
+          color: color,
+          backgroundColor: hasCode ? tokens.bgSubtle : null,
+        );
+
+        TapGestureRecognizer? recognizer;
+        if (inline.href != null) {
+          recognizer = TapGestureRecognizer()
+            ..onTap = () => widget.onLaunchUrl(inline.href!);
+          _recognizers.add(recognizer);
+        }
+
+        return TextSpan(
+          text: inline.text,
+          style: style,
+          recognizer: recognizer,
+        );
+
+      case EmojiInline():
+        return WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: inline.url == null || widget.imageWidgetBuilder != null
+                ? Text(
+                    '[${inline.code}]',
+                    style: type.metaMono.copyWith(color: tokens.inkTertiary),
+                  )
+                : SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: ExtendedImage.network(
+                      inline.url!,
+                      width: 20,
+                      height: 20,
+                      cache: true,
+                      cacheWidth: 64,
+                      fit: BoxFit.contain,
+                      loadStateChanged: (state) {
+                        if (state.extendedImageLoadState == LoadState.failed) {
+                          return Text(
+                            '[${inline.code}]',
+                            style: type.metaMono.copyWith(
+                              fontSize: 10,
+                              color: tokens.inkTertiary,
+                            ),
+                          );
+                        }
+                        if (state.extendedImageLoadState == LoadState.loading) {
+                          return const SizedBox(width: 20, height: 20);
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+          ),
+        );
+
+      case PostRefInline():
+        return WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: InkWell(
+              onTap: () => widget.onLocatePost(inline.postId),
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 1.5,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.accentEditorialSoft,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                ),
+                child: Text(
+                  inline.authorName != null
+                      ? '${inline.label} @${inline.authorName}'
+                      : inline.label,
+                  style: type.metaMono.copyWith(
+                    color: tokens.accentEditorial,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+      case MentionInline():
+        return TextSpan(
+          text: '@${inline.name}',
+          style: baseStyle.copyWith(
+            color: tokens.accentEditorial,
+            fontWeight: FontWeight.w500,
+          ),
+        );
+
+      case FallbackInline():
+        return TextSpan(
+          text: inline.text,
+          style: type.metaMono.copyWith(
+            color: tokens.inkSecondary,
+            backgroundColor: tokens.bgSubtle,
+          ),
+        );
+    }
   }
 }

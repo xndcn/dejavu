@@ -11,12 +11,12 @@ import '../../core/providers.dart';
 /// Bespoke `Aa` Typography & Reading Canvas Studio sheet replacing raw Material
 /// Slider/Switch popovers with miniature Paper/Obsidian/System theme swatch cards,
 /// tactile `A- / px / A+` font stepper + precision hairline ruler, and Serif/Sans specimens.
+/// Adapts cleanly to an elevated centered dialog on desktop and a bottom sheet on mobile.
 Future<void> showEditorialTypographySheet(BuildContext context) {
-  return showModalBottomSheet<void>(
+  return showEditorialAdaptiveSheet<void>(
     context: context,
-    backgroundColor: Colors.transparent,
-    isScrollControlled: true,
-    builder: (ctx) => Consumer(
+    desktopMaxWidth: 440,
+    builder: (ctx, isDialog) => Consumer(
       builder: (context, ref, _) {
         final settings = ref.watch(appSettingsProvider);
         final tokens = DejavuThemeTokens.of(context);
@@ -34,6 +34,7 @@ Future<void> showEditorialTypographySheet(BuildContext context) {
         }
 
         return EditorialSheetContainer(
+          isDialog: isDialog,
           title: '排印与阅读画布',
           subtitle: '实时平滑生效，不重置当前阅读位置',
           child: Column(
@@ -159,10 +160,10 @@ Future<void> showHapticPageScrubberSheet(
 }) {
   var selectedPage = currentPage.clamp(1, totalPages);
 
-  return showModalBottomSheet<void>(
+  return showEditorialAdaptiveSheet<void>(
     context: context,
-    backgroundColor: Colors.transparent,
-    builder: (ctx) => StatefulBuilder(
+    desktopMaxWidth: 420,
+    builder: (ctx, isDialog) => StatefulBuilder(
       builder: (context, setModalState) {
         final tokens = DejavuThemeTokens.of(context);
         final type = DejavuTypography.of(context);
@@ -173,6 +174,7 @@ Future<void> showHapticPageScrubberSheet(
             : (selectedPage - 1) / (totalPages - 1);
 
         return EditorialSheetContainer(
+          isDialog: isDialog,
           title: '快速跳页',
           subtitle: '拖动刻度标尺定位目标页码',
           child: Column(

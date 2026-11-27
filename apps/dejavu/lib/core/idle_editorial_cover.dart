@@ -13,10 +13,12 @@ class IdleEditorialCover extends ConsumerStatefulWidget {
     required this.onSelectThread,
     required this.onOpenIntelligence,
     super.key,
+    this.onOpenShortcutsCheatsheet,
   });
 
   final void Function(ThreadSelection selection) onSelectThread;
   final VoidCallback onOpenIntelligence;
+  final VoidCallback? onOpenShortcutsCheatsheet;
 
   @override
   ConsumerState<IdleEditorialCover> createState() => _IdleEditorialCoverState();
@@ -69,22 +71,24 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(
-                  dateStr.toUpperCase(),
-                  style: type.microCaps.copyWith(color: tokens.accentEditorial),
+                EditorialDatelineRule(
+                  leading: dateStr.toUpperCase(),
+                  trailing: '4D4Y EDITION',
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 14),
                 Text('DÉJÀ VU', style: type.masthead.copyWith(fontSize: 34)),
                 const SizedBox(height: 6),
                 Text(
                   '从左侧选择一篇帖子开始沉浸阅读，或翻阅今日 AI 社区简报。',
                   style: type.quoteBody.copyWith(color: tokens.inkSecondary),
                 ),
-                const SizedBox(height: 28),
+                const SizedBox(height: 26),
                 // Daily Digest teaser card
                 DejavuSurface(
                   padding: const EdgeInsets.all(18),
-                  color: tokens.accentAiSoft,
+                  color: tokens.accentAi.withValues(
+                    alpha: tokens.isDark ? 0.11 : 0.055,
+                  ),
                   borderColor: tokens.accentAi.withValues(alpha: 0.25),
                   child: Row(
                     children: <Widget>[
@@ -195,16 +199,29 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
                   ),
                 ],
                 const SizedBox(height: 32),
-                const Wrap(
+                Wrap(
                   spacing: 14,
                   runSpacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: <Widget>[
-                    _ShortcutHint('J / K', '切帖'),
-                    _ShortcutHint('Enter', '打开'),
-                    _ShortcutHint('S', 'AI 侧栏'),
-                    _ShortcutHint('T', '切主题'),
-                    _ShortcutHint('Ctrl+K', '指令面板'),
+                    const _ShortcutHint('J / K', '切帖'),
+                    const _ShortcutHint('Enter', '打开'),
+                    const _ShortcutHint('S', 'AI 侧栏'),
+                    const _ShortcutHint('T', '切主题'),
+                    const _ShortcutHint('Ctrl+K', '指令面板'),
+                    InkWell(
+                      onTap: widget.onOpenShortcutsCheatsheet,
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rXs,
+                      ),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 2,
+                          vertical: 1,
+                        ),
+                        child: _ShortcutHint('?', '全部快捷键'),
+                      ),
+                    ),
                   ],
                 ),
               ],

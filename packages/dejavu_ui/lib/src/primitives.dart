@@ -304,12 +304,12 @@ class EditorialButton extends StatelessWidget {
 
     final (Color bg, Color fg, Color border) = switch (variant) {
       EditorialButtonVariant.primary => (
-        tokens.accentEditorial,
-        tokens.isDark ? const Color(0xFF0A0A0C) : const Color(0xFFFCFBF8),
+        tokens.accentEditorialFilled,
+        const Color(0xFFFCFBF8),
         Colors.transparent,
       ),
       EditorialButtonVariant.ai => (
-        tokens.accentAi,
+        tokens.accentAiFilled,
         const Color(0xFFFCFBF8),
         Colors.transparent,
       ),
@@ -525,11 +525,15 @@ class MonogramAvatar extends StatelessWidget {
 
     if (imageProvider == null) return fallback;
 
-    return ClipRRect(
-      borderRadius: radius,
-      child: SizedBox(
-        width: size,
-        height: size,
+    return Container(
+      width: size,
+      height: size,
+      foregroundDecoration: BoxDecoration(
+        borderRadius: radius,
+        border: Border.all(color: tokens.borderHairline),
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
         child: Image(
           image: imageProvider!,
           fit: BoxFit.cover,

@@ -53,8 +53,9 @@ class _TactilePressState extends State<TactilePress> {
   }
 }
 
-/// Architectural bottom sheet container with precision drag handle,
-/// Obsidian 1px top specular highlight, and SafeArea protection.
+/// Architectural sheet / desktop popover container with precision drag handle
+/// on mobile, elevated card framing on desktop, Obsidian 1px top specular
+/// highlight, and SafeArea protection.
 class EditorialSheetContainer extends StatelessWidget {
   const EditorialSheetContainer({
     required this.child,
@@ -62,6 +63,7 @@ class EditorialSheetContainer extends StatelessWidget {
     this.title,
     this.subtitle,
     this.trailing,
+    this.isDialog = false,
     this.padding = const EdgeInsets.fromLTRB(20, 10, 20, 18),
   });
 
@@ -69,30 +71,47 @@ class EditorialSheetContainer extends StatelessWidget {
   final String? title;
   final String? subtitle;
   final Widget? trailing;
+  final bool isDialog;
   final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    final radius = isDialog
+        ? BorderRadius.circular(DejavuThemeTokens.rLg)
+        : const BorderRadius.vertical(
+            top: Radius.circular(DejavuThemeTokens.rLg),
+          );
 
     return ClipRRect(
-      borderRadius: const BorderRadius.vertical(
-        top: Radius.circular(DejavuThemeTokens.rLg),
-      ),
+      borderRadius: radius,
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: tokens.bgSurface,
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(DejavuThemeTokens.rLg),
-          ),
-          border: Border(
-            top: BorderSide(
-              color: tokens.isDark
-                  ? tokens.borderStrong
-                  : tokens.borderHairline,
-            ),
-          ),
+          borderRadius: radius,
+          border: isDialog
+              ? Border.all(
+                  color: tokens.isDark
+                      ? tokens.borderStrong
+                      : tokens.borderHairline,
+                )
+              : Border(
+                  top: BorderSide(
+                    color: tokens.isDark
+                        ? tokens.borderStrong
+                        : tokens.borderHairline,
+                  ),
+                ),
+          boxShadow: isDialog
+              ? <BoxShadow>[
+                  BoxShadow(
+                    color: tokens.floatingShadowColor,
+                    blurRadius: tokens.isDark ? 32 : 24,
+                    offset: const Offset(0, 10),
+                  ),
+                ]
+              : null,
         ),
         child: Stack(
           children: <Widget>[
@@ -106,25 +125,29 @@ class EditorialSheetContainer extends StatelessWidget {
               ),
             SafeArea(
               top: false,
+              bottom: !isDialog,
               child: Padding(
-                padding: padding,
+                padding: isDialog
+                    ? const EdgeInsets.fromLTRB(22, 18, 22, 20)
+                    : padding,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    Center(
-                      child: Container(
-                        width: 36,
-                        height: 4,
-                        margin: const EdgeInsets.only(bottom: 14),
-                        decoration: BoxDecoration(
-                          color: tokens.borderStrong,
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rPill,
+                    if (!isDialog)
+                      Center(
+                        child: Container(
+                          width: 36,
+                          height: 4,
+                          margin: const EdgeInsets.only(bottom: 14),
+                          decoration: BoxDecoration(
+                            color: tokens.borderStrong,
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rPill,
+                            ),
                           ),
                         ),
                       ),
-                    ),
                     if (title != null) ...<Widget>[
                       Row(
                         children: <Widget>[
@@ -154,6 +177,19 @@ class EditorialSheetContainer extends StatelessWidget {
                             ),
                           ),
                           ?trailing,
+                          if (isDialog) ...<Widget>[
+                            const SizedBox(width: 4),
+                            IconButton(
+                              tooltip: '关闭 (Esc)',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => Navigator.of(context).maybePop(),
+                              icon: Icon(
+                                Icons.close,
+                                size: 17,
+                                color: tokens.inkSecondary,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                       const SizedBox(height: 14),
@@ -168,6 +204,39 @@ class EditorialSheetContainer extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Presents a sleek centered popover [Dialog] (`maxWidth`) on desktop/wide
+/// viewports (`>= mediumBreakpoint`), and a native [showModalBottomSheet] on
+/// compact mobile screens.
+Future<T?> showEditorialAdaptiveSheet<T>({
+  required BuildContext context,
+  required Widget Function(BuildContext context, bool isDialog) builder,
+  double desktopMaxWidth = 440,
+}) {
+  final isWide =
+      MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+  if (isWide) {
+    return showDialog<T>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.36),
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: desktopMaxWidth),
+          child: builder(ctx, true),
+        ),
+      ),
+    );
+  }
+  return showModalBottomSheet<T>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (ctx) => builder(ctx, false),
+  );
 }
 
 /// Non-interactive bottom gradient veil so scrolling editorial prose dissolves

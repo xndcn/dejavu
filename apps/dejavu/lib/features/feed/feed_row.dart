@@ -36,6 +36,7 @@ class EditorialFeedRow extends StatefulWidget {
     required this.onOpenLastPage,
     required this.onPrefetchIntent,
     super.key,
+    this.highlighted = false,
     this.enableSwipeActions = false,
     this.onMarkRead,
     this.onQuickAiSummary,
@@ -46,6 +47,7 @@ class EditorialFeedRow extends StatefulWidget {
   final ThreadSummary thread;
   final ThreadReadVisualState readState;
   final bool selected;
+  final bool highlighted;
   final bool hasAiSummary;
   final AvatarDiskCache avatarCache;
   final Uri? avatarUri;
@@ -112,8 +114,8 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
 
     final bgColor = widget.selected
         ? tokens.bgActive
-        : _hovered
-        ? tokens.bgSubtle.withValues(alpha: 0.65)
+        : (widget.highlighted || _hovered)
+        ? tokens.bgSubtle.withValues(alpha: 0.72)
         : Colors.transparent;
 
     Widget rowContent = AnimatedContainer(
@@ -125,6 +127,8 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
           left: BorderSide(
             color: widget.selected
                 ? tokens.accentEditorial
+                : widget.highlighted
+                ? tokens.borderStrong
                 : Colors.transparent,
             width: 2.5,
           ),
@@ -246,7 +250,6 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                     if (t.typeLabel != null ||
                         t.tradeSignal?.kind == TradeKind.sold ||
                         t.tradeSignal?.isFreeShipping == true ||
-                        t.hasImage ||
                         t.isDigest ||
                         widget.hasAiSummary) ...<Widget>[
                       const SizedBox(height: 6),
@@ -330,7 +333,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        // Right-side dual anchor: reply count + lastPostAt -> LastPage()
+                        // Right-side dual anchor: optional inline photo glyph + reply count + lastPostAt -> LastPage()
                         Expanded(
                           flex: 6,
                           child: Tooltip(
@@ -350,6 +353,21 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                                     mainAxisSize: MainAxisSize.min,
                                     mainAxisAlignment: MainAxisAlignment.end,
                                     children: <Widget>[
+                                      if (t.hasImage &&
+                                          t.typeLabel == null &&
+                                          t.tradeSignal?.kind !=
+                                              TradeKind.sold &&
+                                          t.tradeSignal?.isFreeShipping !=
+                                              true &&
+                                          !t.isDigest &&
+                                          !widget.hasAiSummary) ...<Widget>[
+                                        Icon(
+                                          FLucideIcons.image,
+                                          size: 11.5,
+                                          color: tokens.inkTertiary,
+                                        ),
+                                        const SizedBox(width: 5),
+                                      ],
                                       Text(
                                         '${t.replyCount}·',
                                         style: type.metaMono.copyWith(
@@ -465,11 +483,19 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
         Rect.fromLTWH(globalPos.dx, globalPos.dy, 1, 1),
         Offset.zero & overlay.size,
       ),
-      items: const <PopupMenuEntry<String>>[
-        PopupMenuItem<String>(value: 'open', child: Text('打开帖子')),
-        PopupMenuItem<String>(value: 'last', child: Text('直达最新回复页')),
-        PopupMenuItem<String>(value: 'copy', child: Text('复制帖子链接')),
-        PopupMenuItem<String>(value: 'browser', child: Text('在浏览器中打开')),
+      items: <PopupMenuEntry<String>>[
+        const PopupMenuItem<String>(value: 'open', child: Text('打开帖子')),
+        const PopupMenuItem<String>(value: 'last', child: Text('直达最新回复页')),
+        if (widget.onQuickAiSummary != null)
+          const PopupMenuItem<String>(
+            value: 'ai',
+            child: Text('✦ 生成 / 查看 AI 总结'),
+          ),
+        if (widget.onMarkRead != null &&
+            widget.readState != ThreadReadVisualState.caughtUp)
+          const PopupMenuItem<String>(value: 'mark_read', child: Text('标记为已读')),
+        const PopupMenuItem<String>(value: 'copy', child: Text('复制帖子链接')),
+        const PopupMenuItem<String>(value: 'browser', child: Text('在浏览器中打开')),
       ],
     );
     switch (choice) {
@@ -477,6 +503,10 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
         widget.onOpenThread();
       case 'last':
         widget.onOpenLastPage();
+      case 'ai':
+        widget.onQuickAiSummary?.call();
+      case 'mark_read':
+        widget.onMarkRead?.call();
       case 'copy':
         widget.onCopyLink?.call();
       case 'browser':
@@ -512,6 +542,19 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                 widget.onOpenLastPage();
               },
             ),
+            if (widget.onQuickAiSummary != null)
+              ListTile(
+                leading: Icon(
+                  FLucideIcons.sparkles,
+                  size: 18,
+                  color: DejavuThemeTokens.of(context).accentAi,
+                ),
+                title: const Text('生成 / 查看 AI 总结'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  widget.onQuickAiSummary?.call();
+                },
+              ),
             if (widget.onMarkRead != null &&
                 widget.readState != ThreadReadVisualState.caughtUp)
               ListTile(

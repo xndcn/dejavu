@@ -61,8 +61,13 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
       widget.onOpenCommandPalette!();
       return;
     }
+    final nav = _rootNavKey.currentState;
     final navContext = _rootNavKey.currentContext;
-    if (navContext == null || _paletteOpen) return;
+    if (nav == null || navContext == null) return;
+    if (_paletteOpen) {
+      nav.maybePop();
+      return;
+    }
     _paletteOpen = true;
     unawaited(
       CommandPaletteDialog.open(navContext).whenComplete(() {
@@ -72,14 +77,29 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
   }
 
   void _openShortcutsCheatsheet() {
+    final nav = _rootNavKey.currentState;
     final navContext = _rootNavKey.currentContext;
-    if (navContext == null || _cheatsheetOpen) return;
+    if (nav == null || navContext == null) return;
+    if (_cheatsheetOpen) {
+      nav.maybePop();
+      return;
+    }
     _cheatsheetOpen = true;
     unawaited(
       ShortcutsCheatsheetDialog.open(navContext).whenComplete(() {
         _cheatsheetOpen = false;
       }),
     );
+  }
+
+  bool _hasModalOverlay() {
+    if (_paletteOpen || _cheatsheetOpen) return true;
+    return _rootNavKey.currentState?.canPop() ?? false;
+  }
+
+  bool _isOnWorkspace() {
+    final location = _router.routeInformationProvider.value.uri.path;
+    return location == '/';
   }
 
   @override
@@ -177,6 +197,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     return AdaptiveWorkspaceShell(
       enableWindowControls: widget.enableWindowControls,
       onOpenCommandPalette: _openCommandPalette,
+      onOpenShortcutsCheatsheet: _openShortcutsCheatsheet,
       onMobileOpenThread: (selection) {
         unawaited(
           _router.push('/thread/${selection.threadId}', extra: selection),
@@ -190,6 +211,17 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         onOpenThread: (selection) {
           if (isWide) {
             ref.read(selectedThreadProvider.notifier).select(selection);
+            if (selection.openAiOnEnter) {
+              ref
+                  .read(aiStudioLaunchIntentProvider.notifier)
+                  .set(
+                    AiStudioLaunchIntent(
+                      threadId: selection.threadId,
+                      startInQa: false,
+                    ),
+                  );
+              ref.read(aiSidePaneOpenProvider.notifier).set(true);
+            }
           } else {
             unawaited(
               _router.push('/thread/${selection.threadId}', extra: selection),
@@ -201,8 +233,19 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         key: ValueKey<String>('reader_${selection.threadId}'),
         selection: selection,
         isWide: true,
-        onOpenAiSummary: () =>
+        onToggleAiSummary: () =>
             ref.read(aiSidePaneOpenProvider.notifier).toggle(),
+        onOpenAiSummary: () {
+          ref
+              .read(aiStudioLaunchIntentProvider.notifier)
+              .set(
+                AiStudioLaunchIntent(
+                  threadId: selection.threadId,
+                  startInQa: false,
+                ),
+              );
+          ref.read(aiSidePaneOpenProvider.notifier).set(true);
+        },
         onOpenAiQa: () {
           ref
               .read(aiStudioLaunchIntentProvider.notifier)
@@ -416,6 +459,10 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
           child: DejavuKeyboardShortcutsLayer(
             onOpenCommandPalette: _openCommandPalette,
             onOpenShortcutsCheatsheet: _openShortcutsCheatsheet,
+            hasModalOverlay: _hasModalOverlay,
+            onDismissModal: () => _rootNavKey.currentState?.maybePop(),
+            isCheatsheetOpen: () => _cheatsheetOpen,
+            isOnWorkspace: _isOnWorkspace,
             child: child ?? const SizedBox.shrink(),
           ),
         );

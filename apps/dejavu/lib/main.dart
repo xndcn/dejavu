@@ -10,8 +10,8 @@ import 'core/window_chrome.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await initDesktopWindow();
   final deps = await AppDependencies.createProduction();
+  await initDesktopWindow(prefs: deps.prefs);
   final settingsController = AppSettingsController(
     prefs: deps.prefs,
     initialSecretStore: deps.secretStore,

@@ -62,6 +62,7 @@ class ThreadReaderPane extends ConsumerStatefulWidget {
     this.isWide = false,
     this.onBack,
     this.onOpenAiSummary,
+    this.onToggleAiSummary,
     this.onOpenAiQa,
     this.onAskFloor,
     this.imageWidgetBuilder,
@@ -72,6 +73,7 @@ class ThreadReaderPane extends ConsumerStatefulWidget {
   final bool isWide;
   final VoidCallback? onBack;
   final VoidCallback? onOpenAiSummary;
+  final VoidCallback? onToggleAiSummary;
   final VoidCallback? onOpenAiQa;
   final ValueChanged<Post>? onAskFloor;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
@@ -243,6 +245,17 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _dismissedInlineNudge = false;
       _watchThreadSummary();
       unawaited(_loadAnchor(widget.selection.locator, force: false));
+      if (widget.selection.openAiOnEnter && widget.onOpenAiSummary != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) widget.onOpenAiSummary?.call();
+        });
+      }
+    } else if (widget.selection.openAiOnEnter &&
+        !oldWidget.selection.openAiOnEnter &&
+        widget.onOpenAiSummary != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onOpenAiSummary?.call();
+      });
     }
   }
 
@@ -817,246 +830,282 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       child: Column(
         children: <Widget>[
           // Contextual Auto-Hiding Editorial Reader Header Bar
-          SafeArea(
-            bottom: false,
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: hideChrome
-                  ? () => setState(() => _chromeHidden = false)
-                  : null,
-              child: AnimatedSize(
-                duration: DejavuMotion.standard(context),
-                curve: DejavuMotion.standardCurve,
-                alignment: Alignment.topCenter,
-                child: hideChrome
-                    ? const SizedBox(height: 6, width: double.infinity)
-                    : Container(
-                        height: 50,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: BoxDecoration(
-                          color: tokens.bgSurface,
-                          border: Border(
-                            bottom: BorderSide(color: tokens.borderHairline),
-                          ),
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            if (!widget.isWide &&
-                                widget.onBack != null) ...<Widget>[
-                              IconButton(
-                                tooltip: '返回',
-                                onPressed: widget.onBack,
-                                visualDensity: VisualDensity.compact,
-                                icon: Icon(
-                                  FLucideIcons.arrowLeft,
-                                  size: 18,
-                                  color: tokens.inkPrimary,
+          ColoredBox(
+            color: hideChrome ? tokens.bgCanvas : tokens.bgSurface,
+            child: SafeArea(
+              bottom: false,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: hideChrome
+                    ? () => setState(() => _chromeHidden = false)
+                    : null,
+                child: AnimatedSize(
+                  duration: DejavuMotion.standard(context),
+                  curve: DejavuMotion.standardCurve,
+                  alignment: Alignment.topCenter,
+                  child: hideChrome
+                      ? const SizedBox(height: 2, width: double.infinity)
+                      : LayoutBuilder(
+                          builder: (context, headerConstraints) {
+                            final compactHeader =
+                                !widget.isWide ||
+                                headerConstraints.maxWidth < 460;
+                            final aiPaneOpen =
+                                widget.isWide &&
+                                ref.watch(aiSidePaneOpenProvider);
+                            return Container(
+                              height: 50,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.bgSurface,
+                                border: Border(
+                                  bottom: BorderSide(
+                                    color: tokens.borderHairline,
+                                  ),
                                 ),
                               ),
-                              const SizedBox(width: 2),
-                            ],
-                            // Scroll-linked dynamic thread title + clickable folio scrubber
-                            Expanded(
-                              child: InkWell(
-                                key: const Key('reader_page_scrubber_trigger'),
-                                onTap: _totalPages > 1
-                                    ? () => _showPageScrubber(context)
-                                    : null,
-                                borderRadius: BorderRadius.circular(
-                                  DejavuThemeTokens.rXs,
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 4,
-                                  ),
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      if (_showHeaderTitle &&
-                                          _title.isNotEmpty) ...<Widget>[
-                                        Text(
-                                          _title,
-                                          style: type.uiLabel.copyWith(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
-                                            height: 1.15,
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        const SizedBox(height: 1),
-                                      ],
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: <Widget>[
-                                          Flexible(
-                                            child: Text(
-                                              pageRangeLabel,
-                                              style: type.metaMono.copyWith(
-                                                fontSize: _showHeaderTitle
-                                                    ? 10.5
-                                                    : 12,
-                                                color: _showHeaderTitle
-                                                    ? tokens.inkTertiary
-                                                    : tokens.inkSecondary,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                          if (_showHeaderTitle &&
-                                              _lastVisibleFloor !=
-                                                  null) ...<Widget>[
-                                            Text(
-                                              ' · $_lastVisibleFloor 楼',
-                                              style: type.metaMono.copyWith(
-                                                fontSize: 10.5,
-                                                color: tokens.accentEditorial,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                              maxLines: 1,
-                                            ),
-                                          ],
-                                          if (_totalPages > 1) ...<Widget>[
-                                            const SizedBox(width: 3),
-                                            Icon(
-                                              FLucideIcons.chevronsUpDown,
-                                              size: 11,
-                                              color: tokens.inkTertiary,
-                                            ),
-                                          ],
-                                        ],
+                              child: Row(
+                                children: <Widget>[
+                                  if (!widget.isWide &&
+                                      widget.onBack != null) ...<Widget>[
+                                    IconButton(
+                                      tooltip: '返回',
+                                      onPressed: widget.onBack,
+                                      visualDensity: VisualDensity.compact,
+                                      icon: Icon(
+                                        FLucideIcons.arrowLeft,
+                                        size: 18,
+                                        color: tokens.inkPrimary,
                                       ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                            // 1-Tap OP-Only (只看楼主) live filter chip
-                            if (opAuthorId != null) ...<Widget>[
-                              TactilePress(
-                                child: InkWell(
-                                  key: const Key('reader_op_only_button'),
-                                  onTap: () {
-                                    unawaited(HapticFeedback.selectionClick());
-                                    setState(() => _opOnly = !_opOnly);
-                                  },
-                                  borderRadius: BorderRadius.circular(
-                                    DejavuThemeTokens.rPill,
-                                  ),
-                                  child: AnimatedContainer(
-                                    duration: DejavuMotion.micro(context),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 4,
                                     ),
-                                    decoration: BoxDecoration(
-                                      color: _opOnly
-                                          ? tokens.accentEditorialSoft
-                                          : tokens.bgSubtle,
+                                    const SizedBox(width: 2),
+                                  ],
+                                  // Scroll-linked dynamic thread title + clickable folio scrubber
+                                  Expanded(
+                                    child: InkWell(
+                                      key: const Key(
+                                        'reader_page_scrubber_trigger',
+                                      ),
+                                      onTap: _totalPages > 1
+                                          ? () => _showPageScrubber(context)
+                                          : null,
                                       borderRadius: BorderRadius.circular(
-                                        DejavuThemeTokens.rPill,
+                                        DejavuThemeTokens.rXs,
                                       ),
-                                      border: Border.all(
-                                        color: _opOnly
-                                            ? tokens.accentEditorial.withValues(
-                                                alpha: 0.45,
-                                              )
-                                            : tokens.borderHairline,
-                                      ),
-                                    ),
-                                    child: Text(
-                                      widget.isWide ? '只看楼主' : '楼主',
-                                      style: type.uiLabel.copyWith(
-                                        fontSize: 11.5,
-                                        fontWeight: _opOnly
-                                            ? FontWeight.w600
-                                            : FontWeight.w500,
-                                        color: _opOnly
-                                            ? tokens.accentEditorial
-                                            : tokens.inkSecondary,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 4,
+                                        ),
+                                        child: Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: <Widget>[
+                                            if (_showHeaderTitle &&
+                                                _title.isNotEmpty) ...<Widget>[
+                                              Text(
+                                                _title,
+                                                style: type.uiLabel.copyWith(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  height: 1.15,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                              const SizedBox(height: 1),
+                                            ],
+                                            Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: <Widget>[
+                                                Flexible(
+                                                  child: Text(
+                                                    pageRangeLabel,
+                                                    style: type.metaMono.copyWith(
+                                                      fontSize: _showHeaderTitle
+                                                          ? 10.5
+                                                          : 12,
+                                                      color: _showHeaderTitle
+                                                          ? tokens.inkTertiary
+                                                          : tokens.inkSecondary,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                                if (_showHeaderTitle &&
+                                                    _lastVisibleFloor !=
+                                                        null) ...<Widget>[
+                                                  Text(
+                                                    ' · $_lastVisibleFloor 楼',
+                                                    style: type.metaMono
+                                                        .copyWith(
+                                                          fontSize: 10.5,
+                                                          color: tokens
+                                                              .accentEditorial,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                        ),
+                                                    maxLines: 1,
+                                                  ),
+                                                ],
+                                                if (_totalPages >
+                                                    1) ...<Widget>[
+                                                  const SizedBox(width: 3),
+                                                  Icon(
+                                                    FLucideIcons.chevronsUpDown,
+                                                    size: 11,
+                                                    color: tokens.inkTertiary,
+                                                  ),
+                                                ],
+                                              ],
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              ),
-                              const SizedBox(width: 2),
-                            ],
-                            // Live `Aa` Typography Studio Sheet Trigger
-                            IconButton(
-                              key: const Key('reader_typography_button'),
-                              tooltip: '排印与主题设置 (Aa)',
-                              onPressed: () => _showTypographySheet(context),
-                              visualDensity: VisualDensity.compact,
-                              icon: Text(
-                                'Aa',
-                                style: type.uiLabel.copyWith(
-                                  fontFamily: DejavuFonts.serif,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 14,
-                                  color: tokens.inkSecondary,
-                                ),
-                              ),
-                            ),
-                            if (widget.isWide &&
-                                settings.aiEnabled &&
-                                widget.onOpenAiSummary != null)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 2,
-                                ),
-                                child: EditorialButton(
-                                  key: const Key('reader_ai_button'),
-                                  label: 'AI 摘要',
-                                  icon: FLucideIcons.sparkles,
-                                  compact: true,
-                                  variant: EditorialButtonVariant.ai,
-                                  onPressed: widget.onOpenAiSummary,
-                                ),
-                              ),
-                            IconButton(
-                              tooltip: '刷新当前页 (R)',
-                              onPressed: () => unawaited(
-                                _loadAnchor(
-                                  PageNumber(_minLoadedPage),
-                                  force: true,
-                                ),
-                              ),
-                              visualDensity: VisualDensity.compact,
-                              icon: Icon(
-                                FLucideIcons.refreshCw,
-                                size: 15,
-                                color: tokens.inkSecondary,
-                              ),
-                            ),
-                            if (widget.isWide)
-                              IconButton(
-                                tooltip: '在浏览器中打开原帖',
-                                onPressed: () {
-                                  final uri = ref
-                                      .read(forumAdapterProvider)
-                                      .threadWebUri(widget.selection.threadId);
-                                  unawaited(
-                                    launchUrl(
-                                      uri,
-                                      mode: LaunchMode.externalApplication,
+                                  // 1-Tap OP-Only (只看楼主) live filter chip
+                                  if (opAuthorId != null) ...<Widget>[
+                                    TactilePress(
+                                      child: InkWell(
+                                        key: const Key('reader_op_only_button'),
+                                        onTap: () {
+                                          unawaited(
+                                            HapticFeedback.selectionClick(),
+                                          );
+                                          setState(() => _opOnly = !_opOnly);
+                                        },
+                                        borderRadius: BorderRadius.circular(
+                                          DejavuThemeTokens.rPill,
+                                        ),
+                                        child: AnimatedContainer(
+                                          duration: DejavuMotion.micro(context),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: _opOnly
+                                                ? tokens.accentEditorialSoft
+                                                : tokens.bgSubtle,
+                                            borderRadius: BorderRadius.circular(
+                                              DejavuThemeTokens.rPill,
+                                            ),
+                                            border: Border.all(
+                                              color: _opOnly
+                                                  ? tokens.accentEditorial
+                                                        .withValues(alpha: 0.45)
+                                                  : tokens.borderHairline,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            compactHeader ? '楼主' : '只看楼主',
+                                            style: type.uiLabel.copyWith(
+                                              fontSize: 11.5,
+                                              fontWeight: _opOnly
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w500,
+                                              color: _opOnly
+                                                  ? tokens.accentEditorial
+                                                  : tokens.inkSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                  );
-                                },
-                                visualDensity: VisualDensity.compact,
-                                icon: Icon(
-                                  FLucideIcons.externalLink,
-                                  size: 15,
-                                  color: tokens.inkSecondary,
-                                ),
+                                    const SizedBox(width: 2),
+                                  ],
+                                  // Live `Aa` Typography Studio Sheet Trigger
+                                  IconButton(
+                                    key: const Key('reader_typography_button'),
+                                    tooltip: '排印与主题设置 (Aa)',
+                                    onPressed: () =>
+                                        _showTypographySheet(context),
+                                    visualDensity: VisualDensity.compact,
+                                    icon: Text(
+                                      'Aa',
+                                      style: type.uiLabel.copyWith(
+                                        fontFamily: DejavuFonts.serif,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14,
+                                        color: tokens.inkSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                  if (widget.isWide &&
+                                      settings.aiEnabled &&
+                                      (widget.onToggleAiSummary != null ||
+                                          widget.onOpenAiSummary != null))
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 2,
+                                      ),
+                                      child: EditorialButton(
+                                        key: const Key('reader_ai_button'),
+                                        label: compactHeader ? 'AI' : 'AI 摘要',
+                                        icon: FLucideIcons.sparkles,
+                                        compact: true,
+                                        variant: aiPaneOpen
+                                            ? EditorialButtonVariant.subtle
+                                            : EditorialButtonVariant.ai,
+                                        onPressed:
+                                            widget.onToggleAiSummary ??
+                                            widget.onOpenAiSummary,
+                                      ),
+                                    ),
+                                  IconButton(
+                                    tooltip: '刷新当前页 (R)',
+                                    onPressed: () => unawaited(
+                                      _loadAnchor(
+                                        PageNumber(_minLoadedPage),
+                                        force: true,
+                                      ),
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    icon: Icon(
+                                      FLucideIcons.refreshCw,
+                                      size: 15,
+                                      color: tokens.inkSecondary,
+                                    ),
+                                  ),
+                                  if (widget.isWide && !compactHeader)
+                                    IconButton(
+                                      tooltip: '在浏览器中打开原帖',
+                                      onPressed: () {
+                                        final uri = ref
+                                            .read(forumAdapterProvider)
+                                            .threadWebUri(
+                                              widget.selection.threadId,
+                                            );
+                                        unawaited(
+                                          launchUrl(
+                                            uri,
+                                            mode:
+                                                LaunchMode.externalApplication,
+                                          ),
+                                        );
+                                      },
+                                      visualDensity: VisualDensity.compact,
+                                      icon: Icon(
+                                        FLucideIcons.externalLink,
+                                        size: 15,
+                                        color: tokens.inkSecondary,
+                                      ),
+                                    ),
+                                ],
                               ),
-                          ],
+                            );
+                          },
                         ),
-                      ),
+                ),
               ),
             ),
           ),
@@ -1276,6 +1325,29 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           ),
                         ),
                 ),
+
+                // Soft top fade veil when mobile chrome auto-hides so text dissolves gracefully under status bar
+                if (hideChrome)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: 18,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: <Color>[
+                              tokens.bgCanvas,
+                              tokens.bgCanvas.withValues(alpha: 0.0),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
 
                 // Jump-Back Context Pill (`← 返回 #X 楼`) + Mobile Return-to-AI Pill
                 if (_jumpBackOrigin != null)
@@ -1551,7 +1623,7 @@ class _MobileReaderCapsule extends StatelessWidget {
             Container(width: 1, height: 18, color: tokens.borderHairline),
             TactilePress(
               child: Material(
-                color: tokens.accentAi,
+                color: tokens.accentAiFilled,
                 borderRadius: const BorderRadius.horizontal(
                   right: Radius.circular(DejavuThemeTokens.rPill),
                 ),

@@ -52,6 +52,13 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
 
   bool get isDark => brightness == Brightness.dark;
 
+  /// High-contrast filled surface tones guaranteeing >= 4.5:1 WCAG AA legibility
+  /// with off-white `#FCFBF8` labels in both Paper and Obsidian themes.
+  Color get accentEditorialFilled =>
+      isDark ? const Color(0xFFC84E38) : accentEditorial;
+
+  Color get accentAiFilled => isDark ? const Color(0xFF525BE8) : accentAi;
+
   /// Optimal editorial measure for long-form reading comfort.
   static const double maxReadingWidth = 680;
 

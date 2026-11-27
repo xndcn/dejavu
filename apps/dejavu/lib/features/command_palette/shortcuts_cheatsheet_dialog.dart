@@ -66,39 +66,68 @@ class ShortcutsCheatsheetDialog extends StatelessWidget {
                 child: SingleChildScrollView(
                   padding: EdgeInsets.all(20),
                   child: Wrap(
-                    spacing: 24,
-                    runSpacing: 20,
+                    spacing: 28,
+                    runSpacing: 22,
                     children: <Widget>[
-                      _ShortcutGroup(
-                        title: '全局与导航',
-                        items: <(String, String)>[
-                          ('Ctrl+K', '打开命令面板'),
-                          ('?', '打开快捷键速查'),
-                          ('1 / 2', '切换 Discovery / Buy & Sell'),
-                          ('3', '进入 AI 情报中心'),
-                          ('T', '切换 Paper / Obsidian 主题'),
-                          ('Esc', '逐层收起浮层或 AI 侧栏'),
-                        ],
+                      SizedBox(
+                        width: 266,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            _ShortcutGroup(
+                              title: '全局与导航',
+                              items: <(String, String)>[
+                                ('Ctrl+K', '打开 / 关闭命令面板'),
+                                ('?', '打开 / 关闭快捷键速查'),
+                                ('1 / 2', '切换 Discovery / Buy & Sell'),
+                                ('3', '进入 AI 情报中心'),
+                                ('T', '切换 Paper / Obsidian 主题'),
+                                ('Esc', '逐层收起画廊 / 浮层 / AI 侧栏'),
+                              ],
+                            ),
+                            SizedBox(height: 18),
+                            _ShortcutGroup(
+                              title: '列表浏览',
+                              items: <(String, String)>[
+                                ('J / K', '下一条 / 上一条（自动滚动）'),
+                                ('Enter / O', '打开当前选中帖子'),
+                                ('U', '开关「只看未读」筛选'),
+                                ('R', '强制刷新当前列表或页'),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
-                      _ShortcutGroup(
-                        title: '列表浏览',
-                        items: <(String, String)>[
-                          ('J / K', '下一条 / 上一条帖子'),
-                          ('Enter / O', '打开当前选中帖子'),
-                          ('U', '开关「只看未读」筛选'),
-                          ('R', '强制刷新当前列表或页'),
-                        ],
-                      ),
-                      _ShortcutGroup(
-                        title: '正文阅读与 AI 工作室',
-                        items: <(String, String)>[
-                          ('Space', '向下翻阅一屏'),
-                          ('Shift+Space', '向上翻阅一屏'),
-                          ('] / [', '跳至下一楼 / 上一楼'),
-                          ('G G', '跳至首楼（第 1 页）'),
-                          ('Shift+G', '跳至最新末页'),
-                          ('S', '展开 / 折叠 AI 摘要侧栏'),
-                        ],
+                      SizedBox(
+                        width: 266,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            _ShortcutGroup(
+                              title: '正文阅读与 AI 工作室',
+                              items: <(String, String)>[
+                                ('Space', '向下翻阅一屏'),
+                                ('Shift+Space', '向上翻阅一屏'),
+                                ('] / [', '跳至下一楼 / 上一楼'),
+                                ('G G', '跳至首楼（第 1 页）'),
+                                ('Shift+G', '跳至最新末页'),
+                                ('S', '展开 / 折叠 AI 摘要侧栏'),
+                              ],
+                            ),
+                            SizedBox(height: 18),
+                            _ShortcutGroup(
+                              title: '鼠标与画廊',
+                              items: <(String, String)>[
+                                ('右键列表行', '直达末页 / 快速 AI 总结'),
+                                ('右键楼层', '问 AI 解读本楼 / 复制文本'),
+                                ('悬停 [n]', '预览 AI 溯源原楼摘录'),
+                                ('← / →', '暗房画廊切换上下图'),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),

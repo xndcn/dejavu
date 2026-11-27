@@ -252,7 +252,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 64),
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 540, maxHeight: 460),
+        constraints: const BoxConstraints(maxWidth: 540, maxHeight: 492),
         child: CallbackShortcuts(
           bindings: <ShortcutActivator, VoidCallback>{
             const SingleActivator(LogicalKeyboardKey.arrowDown): () {
@@ -393,6 +393,45 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                             );
                           },
                         ),
+                ),
+                Divider(height: 1, color: tokens.borderHairline),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 7,
+                  ),
+                  color: tokens.bgSubtle.withValues(alpha: 0.55),
+                  child: Row(
+                    children: <Widget>[
+                      const KeyCapBadge('↑↓'),
+                      const SizedBox(width: 5),
+                      Text(
+                        '选择',
+                        style: type.metaMono.copyWith(
+                          fontSize: 10.5,
+                          color: tokens.inkTertiary,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      const KeyCapBadge('Enter'),
+                      const SizedBox(width: 5),
+                      Text(
+                        '执行',
+                        style: type.metaMono.copyWith(
+                          fontSize: 10.5,
+                          color: tokens.inkTertiary,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        '共 ${filtered.length} 项',
+                        style: type.metaMono.copyWith(
+                          fontSize: 10.5,
+                          color: tokens.inkTertiary,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),

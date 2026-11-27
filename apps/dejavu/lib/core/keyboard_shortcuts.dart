@@ -19,17 +19,29 @@ bool isEditableTextFocused() {
 
 /// Global focus-safe desktop keyboard shortcut coordinator (`Ctrl+K`, `?`, `1/2/3`,
 /// `j/k`, `Enter/o`, `Space/Shift+Space`, `[/]`, `g g`/`Shift+G`, `s`, `r`, `u`, `t`, `Esc`).
+///
+/// Strictly respects modal layering (`hasModalOverlay`) and workspace scoping
+/// (`isOnWorkspace`) so `Esc` peels back Gallery → Modals/Palette/Cheatsheet →
+/// AI Side Pane → Feed focus without ever leaking single-key shortcuts behind modals.
 class DejavuKeyboardShortcutsLayer extends ConsumerStatefulWidget {
   const DejavuKeyboardShortcutsLayer({
     required this.child,
     required this.onOpenCommandPalette,
     super.key,
     this.onOpenShortcutsCheatsheet,
+    this.hasModalOverlay,
+    this.onDismissModal,
+    this.isCheatsheetOpen,
+    this.isOnWorkspace,
   });
 
   final Widget child;
   final VoidCallback onOpenCommandPalette;
   final VoidCallback? onOpenShortcutsCheatsheet;
+  final bool Function()? hasModalOverlay;
+  final VoidCallback? onDismissModal;
+  final bool Function()? isCheatsheetOpen;
+  final bool Function()? isOnWorkspace;
 
   @override
   ConsumerState<DejavuKeyboardShortcutsLayer> createState() =>
@@ -60,21 +72,35 @@ class _DejavuKeyboardShortcutsLayerState
         HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed;
     final shift = HardwareKeyboard.instance.isShiftPressed;
+    final onWorkspace = widget.isOnWorkspace?.call() ?? true;
+    final modalOpen = widget.hasModalOverlay?.call() ?? false;
 
-    // Ctrl+K / Meta+K always opens Command Palette (even from inputs).
-    if (ctrlOrMeta && key == LogicalKeyboardKey.keyK) {
+    // Ctrl+K / Meta+K always toggles Command Palette on workspace (even from inputs).
+    if (onWorkspace && ctrlOrMeta && key == LogicalKeyboardKey.keyK) {
       widget.onOpenCommandPalette();
       return true;
     }
 
-    // Esc peels back AI side pane or unfocuses input.
+    // Esc strict peel-back order:
+    // 1. Any pushed route / Gallery / Dialog / Sheet pops deterministically first.
     if (key == LogicalKeyboardKey.escape) {
+      if (modalOpen) {
+        if (widget.onDismissModal != null) {
+          widget.onDismissModal!();
+          return true;
+        }
+        return false;
+      }
       if (isEditableTextFocused()) {
         FocusManager.instance.primaryFocus?.unfocus();
         return false;
       }
       if (ref.read(aiSidePaneOpenProvider)) {
         ref.read(aiSidePaneOpenProvider.notifier).set(false);
+        return true;
+      }
+      if (onWorkspace && ref.read(selectedThreadProvider) != null) {
+        ref.read(selectedThreadProvider.notifier).select(null);
         return true;
       }
       return false;
@@ -84,6 +110,22 @@ class _DejavuKeyboardShortcutsLayerState
     if (isEditableTextFocused() ||
         ctrlOrMeta ||
         HardwareKeyboard.instance.isAltPressed) {
+      return false;
+    }
+
+    // `?` toggles the Shortcuts Cheatsheet open or closed when no other modal is open.
+    if (onWorkspace &&
+        (key == LogicalKeyboardKey.question ||
+            (shift && key == LogicalKeyboardKey.slash))) {
+      if (!modalOpen || (widget.isCheatsheetOpen?.call() ?? false)) {
+        widget.onOpenShortcutsCheatsheet?.call();
+        return true;
+      }
+      return false;
+    }
+
+    // Never fire background workspace shortcuts while a modal/gallery/login is on top!
+    if (!onWorkspace || modalOpen) {
       return false;
     }
 
@@ -109,11 +151,6 @@ class _DejavuKeyboardShortcutsLayerState
     }
     if (key == LogicalKeyboardKey.digit3) {
       ref.read(activeNavTabProvider.notifier).set(1);
-      return true;
-    }
-    if (key == LogicalKeyboardKey.question ||
-        (shift && key == LogicalKeyboardKey.slash)) {
-      widget.onOpenShortcutsCheatsheet?.call();
       return true;
     }
     if (key == LogicalKeyboardKey.keyT) {

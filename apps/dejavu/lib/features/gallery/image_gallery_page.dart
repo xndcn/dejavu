@@ -150,6 +150,13 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
     final scrimOpacity = (0.96 - _dismissProgress * 0.76).clamp(0.20, 0.96);
     final dragScale = (1.0 - _dismissProgress * 0.14).clamp(0.86, 1.0);
 
+    final topHideOffset = -(MediaQuery.paddingOf(context).top + 96);
+    final showDesktopArrows =
+        DejavuMotion.isDesktopPlatform() &&
+        widget.items.length > 1 &&
+        _chromeVisible &&
+        _dragOffsetY == 0;
+
     return KeyboardListener(
       focusNode: _focusNode,
       autofocus: true,
@@ -196,11 +203,47 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
                 ),
               ),
             ),
+            if (showDesktopArrows && _currentIndex > 0)
+              Positioned(
+                left: 20,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: _GalleryNavArrow(
+                    icon: FLucideIcons.chevronLeft,
+                    tooltip: '上一张 (←)',
+                    onTap: () => unawaited(
+                      _pageController.previousPage(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (showDesktopArrows && _currentIndex < widget.items.length - 1)
+              Positioned(
+                right: 20,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: _GalleryNavArrow(
+                    icon: FLucideIcons.chevronRight,
+                    tooltip: '下一张 (→)',
+                    onTap: () => unawaited(
+                      _pageController.nextPage(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             // Minimal darkroom top overlay bar
             AnimatedPositioned(
               duration: DejavuMotion.micro(context),
               curve: DejavuMotion.microCurve,
-              top: _chromeVisible && _dragOffsetY == 0 ? 0 : -88,
+              top: _chromeVisible && _dragOffsetY == 0 ? 0 : topHideOffset,
               left: 0,
               right: 0,
               child: Container(
@@ -381,6 +424,40 @@ class _GallerySlide extends StatelessWidget {
 
     return Center(
       child: Hero(tag: item.heroTag, child: child),
+    );
+  }
+}
+
+class _GalleryNavArrow extends StatelessWidget {
+  const _GalleryNavArrow({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.black.withValues(alpha: 0.45),
+        shape: CircleBorder(
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
+        ),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(
+            width: 42,
+            height: 42,
+            child: Icon(icon, size: 22, color: Colors.white),
+          ),
+        ),
+      ),
     );
   }
 }

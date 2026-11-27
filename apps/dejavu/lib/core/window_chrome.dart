@@ -1,32 +1,231 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
-/// Initializes frameless Linux/Desktop window constraints (`min 800x540`).
-Future<void> initDesktopWindow() async {
+const String _kWinWidthKey = 'dejavu.window.width';
+const String _kWinHeightKey = 'dejavu.window.height';
+const String _kWinXKey = 'dejavu.window.x';
+const String _kWinYKey = 'dejavu.window.y';
+const String _kWinMaximizedKey = 'dejavu.window.maximized';
+
+_DesktopWindowBoundsPersister? _boundsPersister;
+
+/// Initializes frameless Linux/Desktop window constraints (`min 800x540`) and
+/// restores/persists the last window size, position, and maximized state.
+Future<void> initDesktopWindow({SharedPreferences? prefs}) async {
   if (kIsWeb || !(Platform.isLinux || Platform.isMacOS || Platform.isWindows)) {
     return;
   }
   await windowManager.ensureInitialized();
-  const options = WindowOptions(
-    size: Size(1360, 860),
-    minimumSize: Size(800, 540),
-    center: true,
+  final store = prefs ?? await SharedPreferences.getInstance();
+
+  final savedW = (store.getDouble(_kWinWidthKey) ?? 1360.0).clamp(
+    800.0,
+    3840.0,
+  );
+  final savedH = (store.getDouble(_kWinHeightKey) ?? 860.0).clamp(
+    540.0,
+    2160.0,
+  );
+  final savedX = store.getDouble(_kWinXKey);
+  final savedY = store.getDouble(_kWinYKey);
+  final savedMaximized = store.getBool(_kWinMaximizedKey) ?? false;
+
+  final options = WindowOptions(
+    size: Size(savedW, savedH),
+    minimumSize: const Size(800, 540),
+    center: savedX == null || savedY == null,
     title: 'DÉJÀ VU',
     titleBarStyle: TitleBarStyle.hidden,
   );
   await windowManager.waitUntilReadyToShow(options, () async {
+    if (savedX != null &&
+        savedY != null &&
+        savedX >= -40 &&
+        savedY >= -40 &&
+        savedX <= 3600 &&
+        savedY <= 2000) {
+      await windowManager.setPosition(Offset(savedX, savedY));
+    }
+    if (savedMaximized) {
+      await windowManager.maximize();
+    }
     await windowManager.show();
     await windowManager.focus();
   });
+
+  if (_boundsPersister == null) {
+    _boundsPersister = _DesktopWindowBoundsPersister(store);
+    windowManager.addListener(_boundsPersister!);
+  }
+}
+
+class _DesktopWindowBoundsPersister with WindowListener {
+  _DesktopWindowBoundsPersister(this._prefs);
+
+  final SharedPreferences _prefs;
+  Timer? _debounce;
+
+  void _scheduleSave() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), _persistNow);
+  }
+
+  Future<void> _persistNow() async {
+    try {
+      final maximized = await windowManager.isMaximized();
+      await _prefs.setBool(_kWinMaximizedKey, maximized);
+      if (!maximized) {
+        final bounds = await windowManager.getBounds();
+        if (bounds.width >= 800 && bounds.height >= 540) {
+          await _prefs.setDouble(_kWinWidthKey, bounds.width);
+          await _prefs.setDouble(_kWinHeightKey, bounds.height);
+          await _prefs.setDouble(_kWinXKey, bounds.left);
+          await _prefs.setDouble(_kWinYKey, bounds.top);
+        }
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void onWindowResized() => _scheduleSave();
+
+  @override
+  void onWindowMoved() => _scheduleSave();
+
+  @override
+  void onWindowMaximize() => _scheduleSave();
+
+  @override
+  void onWindowUnmaximize() => _scheduleSave();
+
+  @override
+  void onWindowClose() {
+    _debounce?.cancel();
+    unawaited(_persistNow());
+  }
+}
+
+/// Minimal 40px frameless desktop title bar for the Login screen so Linux/macOS/Windows
+/// users can drag, maximize, toggle theme, and close cleanly before signing in.
+class DejavuDesktopLoginBar extends StatelessWidget {
+  const DejavuDesktopLoginBar({
+    required this.onToggleTheme,
+    super.key,
+    this.enableWindowControls = true,
+  });
+
+  final VoidCallback onToggleTheme;
+  final bool enableWindowControls;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final isDesktopOs =
+        !kIsWeb &&
+        enableWindowControls &&
+        (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+
+    return Container(
+      height: 40,
+      decoration: BoxDecoration(
+        color: tokens.bgCanvas,
+        border: Border(
+          bottom: BorderSide(
+            color: tokens.borderHairline.withValues(alpha: 0.6),
+          ),
+        ),
+      ),
+      child: Row(
+        children: <Widget>[
+          const SizedBox(width: 14),
+          Text(
+            'DÉJÀ VU',
+            style: type.microCaps.copyWith(
+              fontFamily: DejavuFonts.serif,
+              fontSize: 12,
+              letterSpacing: 2.0,
+              color: tokens.inkSecondary,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            width: 5,
+            height: 5,
+            decoration: BoxDecoration(
+              color: tokens.accentEditorial,
+              shape: BoxShape.circle,
+            ),
+          ),
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onPanStart: isDesktopOs
+                  ? (_) => windowManager.startDragging()
+                  : null,
+              onDoubleTap: isDesktopOs
+                  ? () async {
+                      if (await windowManager.isMaximized()) {
+                        await windowManager.unmaximize();
+                      } else {
+                        await windowManager.maximize();
+                      }
+                    }
+                  : null,
+              child: const SizedBox.expand(),
+            ),
+          ),
+          _TitleIconButton(
+            icon: tokens.isDark ? FLucideIcons.sun : FLucideIcons.moon,
+            tooltip: '切换主题 Paper / Obsidian',
+            onTap: onToggleTheme,
+          ),
+          if (isDesktopOs) ...<Widget>[
+            Container(
+              width: 1,
+              height: 16,
+              margin: const EdgeInsets.symmetric(horizontal: 6),
+              color: tokens.borderHairline,
+            ),
+            _TitleIconButton(
+              icon: FLucideIcons.minus,
+              tooltip: '最小化',
+              onTap: () => windowManager.minimize(),
+            ),
+            _TitleIconButton(
+              icon: FLucideIcons.square,
+              tooltip: '最大化',
+              onTap: () async {
+                if (await windowManager.isMaximized()) {
+                  await windowManager.unmaximize();
+                } else {
+                  await windowManager.maximize();
+                }
+              },
+            ),
+            _TitleIconButton(
+              icon: FLucideIcons.x,
+              tooltip: '关闭',
+              dangerHover: true,
+              onTap: () => windowManager.close(),
+            ),
+          ],
+          const SizedBox(width: 6),
+        ],
+      ),
+    );
+  }
 }
 
 /// 40px architectural desktop titlebar with drag region, Command Palette trigger,
-/// quick theme switch, AI drawer toggle, and window controls.
+/// shortcuts cheatsheet button, quick theme switch, AI drawer toggle, and window controls.
 class DejavuDesktopTitleBar extends StatelessWidget {
   const DejavuDesktopTitleBar({
     required this.onOpenCommandPalette,
@@ -35,12 +234,14 @@ class DejavuDesktopTitleBar extends StatelessWidget {
     required this.aiPaneOpen,
     required this.showAiToggle,
     super.key,
+    this.onOpenShortcutsCheatsheet,
     this.enableWindowControls = true,
   });
 
   final VoidCallback onOpenCommandPalette;
   final VoidCallback onToggleTheme;
   final VoidCallback onToggleAiPane;
+  final VoidCallback? onOpenShortcutsCheatsheet;
   final bool aiPaneOpen;
   final bool showAiToggle;
   final bool enableWindowControls;
@@ -82,7 +283,7 @@ class DejavuDesktopTitleBar extends StatelessWidget {
               shape: BoxShape.circle,
             ),
           ),
-          // Center draggable area + Command Palette pill
+          // Center draggable area + responsive Command Palette pill
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
@@ -98,43 +299,53 @@ class DejavuDesktopTitleBar extends StatelessWidget {
                       }
                     }
                   : null,
-              child: Center(
-                child: Material(
-                  color: tokens.bgSubtle,
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                  child: InkWell(
-                    onTap: onOpenCommandPalette,
-                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                    child: Container(
-                      width: 280,
-                      height: 26,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      decoration: BoxDecoration(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 280),
+                    child: Material(
+                      color: tokens.bgSubtle,
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rSm,
+                      ),
+                      child: InkWell(
+                        onTap: onOpenCommandPalette,
                         borderRadius: BorderRadius.circular(
                           DejavuThemeTokens.rSm,
                         ),
-                        border: Border.all(color: tokens.borderHairline),
-                      ),
-                      child: Row(
-                        children: <Widget>[
-                          Icon(
-                            FLucideIcons.search,
-                            size: 13,
-                            color: tokens.inkTertiary,
+                        child: Container(
+                          height: 26,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rSm,
+                            ),
+                            border: Border.all(color: tokens.borderHairline),
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              '快速跳转版块、简报与指令…',
-                              style: type.uiLabel.copyWith(
-                                fontSize: 11.5,
+                          child: Row(
+                            children: <Widget>[
+                              Icon(
+                                FLucideIcons.search,
+                                size: 13,
                                 color: tokens.inkTertiary,
                               ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '快速跳转版块、简报与指令…',
+                                  style: type.uiLabel.copyWith(
+                                    fontSize: 11.5,
+                                    color: tokens.inkTertiary,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              const KeyCapBadge('Ctrl+K'),
+                            ],
                           ),
-                          const KeyCapBadge('Ctrl+K'),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -150,6 +361,12 @@ class DejavuDesktopTitleBar extends StatelessWidget {
               active: aiPaneOpen,
               activeColor: tokens.accentAi,
               onTap: onToggleAiPane,
+            ),
+          if (onOpenShortcutsCheatsheet != null)
+            _TitleIconButton(
+              icon: FLucideIcons.keyboard,
+              tooltip: '快捷键速查 (?)',
+              onTap: onOpenShortcutsCheatsheet!,
             ),
           _TitleIconButton(
             icon: tokens.isDark ? FLucideIcons.sun : FLucideIcons.moon,

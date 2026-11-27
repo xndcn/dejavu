@@ -50,6 +50,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
 
   final Map<int, List<ThreadSummary>> _pages = <int, List<ThreadSummary>>{};
   final Set<int> _requestedPages = <int>{};
+  final Map<String, GlobalKey> _rowKeys = <String, GlobalKey>{};
   List<Board> _subforums = const <Board>[];
   List<ThreadSummary> _stickyThreads = const <ThreadSummary>[];
   Map<String, ReadProgress> _readStates = const <String, ReadProgress>{};
@@ -69,6 +70,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
 
   bool _pinnedExpanded = false;
   bool _chromeHidden = false;
+  bool _scrolledPastTop = false;
   double _lastScrollPixels = 0;
 
   // Non-disruptive SWR update buffer (replaces PoC jump + backtrack band-aid).
@@ -171,6 +173,11 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final pos = _scrollController.position;
+
+    final pastTop = pos.pixels > 24;
+    if (pastTop != _scrolledPastTop) {
+      setState(() => _scrolledPastTop = pastTop);
+    }
 
     // Contextual auto-hiding mobile chrome (collapses Tier 2 sort bar & bottom nav).
     if (!widget.isWide) {
@@ -461,15 +468,46 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   void _moveKeyboardSelection(int delta) {
     final items = _visibleThreads(ref.read(unreadOnlyProvider));
     if (items.isEmpty) return;
+    final nextIndex = (_highlightedIndex + delta).clamp(0, items.length - 1);
     setState(() {
-      _highlightedIndex = (_highlightedIndex + delta).clamp(
-        0,
-        items.length - 1,
-      );
+      _highlightedIndex = nextIndex;
     });
+    _scrollHighlightedIntoView(items[nextIndex].id, nextIndex);
     if (widget.isWide) {
-      _openThread(items[_highlightedIndex], toLastPage: false);
+      _openThread(items[nextIndex], toLastPage: false);
     }
+  }
+
+  void _scrollHighlightedIntoView(String threadId, int index) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final rowCtx = _rowKeys[threadId]?.currentContext;
+      if (rowCtx != null) {
+        unawaited(
+          Scrollable.ensureVisible(
+            rowCtx,
+            duration: DejavuMotion.micro(context),
+            curve: DejavuMotion.microCurve,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          ),
+        );
+        return;
+      }
+      if (_scrollController.hasClients) {
+        const approxRowHeight = 86.0;
+        final target = (index * approxRowHeight).clamp(
+          0.0,
+          _scrollController.position.maxScrollExtent,
+        );
+        unawaited(
+          _scrollController.animateTo(
+            target,
+            duration: DejavuMotion.standard(context),
+            curve: DejavuMotion.standardCurve,
+          ),
+        );
+      }
+    });
   }
 
   void _openKeyboardHighlighted() {
@@ -696,7 +734,25 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
               onAction: () => _reload(force: true, isStartup: false),
             ),
 
-          // Main Feed List + Non-Disruptive Top "N 条新动态" Pill
+          // Non-overlapping inline SWR update bar when user is at top of feed
+          AnimatedSize(
+            duration: DejavuMotion.standard(context),
+            curve: DejavuMotion.standardCurve,
+            alignment: Alignment.topCenter,
+            child:
+                (_pendingFreshPage != null &&
+                    _pendingNewCount > 0 &&
+                    !_scrolledPastTop)
+                ? _InlineNewPostsStrip(
+                    key: const Key('feed_new_posts_pill'),
+                    count: _pendingNewCount,
+                    onTap: _applyPendingFreshPage,
+                    onDismiss: _dismissPendingFreshPage,
+                  )
+                : const SizedBox.shrink(),
+          ),
+
+          // Main Feed List + Floating "N 条新动态" Pill when scrolled down
           Expanded(
             child: Stack(
               children: <Widget>[
@@ -745,51 +801,68 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                             );
                           }
                           final thread = visible[index];
-                          final row = EditorialFeedRow(
-                            key: ValueKey<String>('feed_${thread.id}'),
-                            thread: thread,
-                            readState: _visualStateFor(thread),
-                            selected: widget.isWide && selectedId == thread.id,
-                            hasAiSummary: _summarizedIds.contains(thread.id),
-                            avatarCache: avatarCache,
-                            avatarUri: adapter.avatarUri(thread.authorId),
-                            enableSwipeActions: !widget.isWide,
-                            onOpenThread: () =>
-                                _openThread(thread, toLastPage: false),
-                            onOpenLastPage: () =>
-                                _openThread(thread, toLastPage: true),
-                            onMarkRead: () => _markThreadRead(thread),
-                            onQuickAiSummary: () => _openThread(
-                              thread,
-                              toLastPage: false,
-                              openAiOnEnter: true,
+                          final rowKey = _rowKeys.putIfAbsent(
+                            thread.id,
+                            GlobalKey.new,
+                          );
+                          final row = KeyedSubtree(
+                            key: rowKey,
+                            child: EditorialFeedRow(
+                              key: ValueKey<String>('feed_${thread.id}'),
+                              thread: thread,
+                              readState: _visualStateFor(thread),
+                              selected:
+                                  widget.isWide && selectedId == thread.id,
+                              highlighted:
+                                  widget.isWide && index == _highlightedIndex,
+                              hasAiSummary: _summarizedIds.contains(thread.id),
+                              avatarCache: avatarCache,
+                              avatarUri: adapter.avatarUri(thread.authorId),
+                              enableSwipeActions: !widget.isWide,
+                              onOpenThread: () {
+                                _highlightedIndex = index;
+                                _openThread(thread, toLastPage: false);
+                              },
+                              onOpenLastPage: () {
+                                _highlightedIndex = index;
+                                _openThread(thread, toLastPage: true);
+                              },
+                              onMarkRead: () => _markThreadRead(thread),
+                              onQuickAiSummary: () {
+                                _highlightedIndex = index;
+                                _openThread(
+                                  thread,
+                                  toLastPage: false,
+                                  openAiOnEnter: true,
+                                );
+                              },
+                              onPrefetchIntent: () {
+                                unawaited(
+                                  ref
+                                      .read(prefetcherProvider)
+                                      .prefetchThreadIntent(
+                                        thread.id,
+                                        scope: _scopeKey,
+                                      ),
+                                );
+                              },
+                              onCopyLink: () {
+                                final url = adapter
+                                    .threadWebUri(thread.id)
+                                    .toString();
+                                unawaited(
+                                  Clipboard.setData(ClipboardData(text: url)),
+                                );
+                              },
+                              onOpenInBrowser: () {
+                                unawaited(
+                                  launchUrl(
+                                    adapter.threadWebUri(thread.id),
+                                    mode: LaunchMode.externalApplication,
+                                  ),
+                                );
+                              },
                             ),
-                            onPrefetchIntent: () {
-                              unawaited(
-                                ref
-                                    .read(prefetcherProvider)
-                                    .prefetchThreadIntent(
-                                      thread.id,
-                                      scope: _scopeKey,
-                                    ),
-                              );
-                            },
-                            onCopyLink: () {
-                              final url = adapter
-                                  .threadWebUri(thread.id)
-                                  .toString();
-                              unawaited(
-                                Clipboard.setData(ClipboardData(text: url)),
-                              );
-                            },
-                            onOpenInBrowser: () {
-                              unawaited(
-                                launchUrl(
-                                  adapter.threadWebUri(thread.id),
-                                  mode: LaunchMode.externalApplication,
-                                ),
-                              );
-                            },
                           );
                           if (index < 6 && _pages.length == 1) {
                             return _CappedStaggerEntrance(
@@ -803,8 +876,10 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                     ),
                   ),
 
-                // Non-Disruptive Top "有 N 条新动态 · 点击更新" Pill
-                if (_pendingFreshPage != null && _pendingNewCount > 0)
+                // Non-Disruptive Floating "有 N 条新动态 · 点击更新" Pill when scrolled down
+                if (_pendingFreshPage != null &&
+                    _pendingNewCount > 0 &&
+                    _scrolledPastTop)
                   Positioned(
                     top: 12,
                     left: 0,
@@ -877,10 +952,11 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     final parentName = ref.read(activeParentBoardProvider) == '6'
         ? 'Buy & Sell'
         : 'Discovery';
-    await showModalBottomSheet<void>(
+    await showEditorialAdaptiveSheet<void>(
       context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => EditorialSheetContainer(
+      desktopMaxWidth: 380,
+      builder: (ctx, isDialog) => EditorialSheetContainer(
+        isDialog: isDialog,
         title: '$parentName 子版块',
         subtitle: '选择子版块或返回主版块',
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
@@ -923,6 +999,84 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                 },
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Non-overlapping slim inline SWR update bar shown right below the masthead
+/// when the user is at the top of the feed (transitions to floating pill on scroll).
+class _InlineNewPostsStrip extends StatelessWidget {
+  const _InlineNewPostsStrip({
+    required this.count,
+    required this.onTap,
+    required this.onDismiss,
+    super.key,
+  });
+
+  final int count;
+  final VoidCallback onTap;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: tokens.accentEditorial.withValues(
+          alpha: tokens.isDark ? 0.14 : 0.075,
+        ),
+        border: Border(
+          bottom: BorderSide(
+            color: tokens.accentEditorial.withValues(alpha: 0.28),
+          ),
+        ),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 7, 10, 7),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  FLucideIcons.arrowUp,
+                  size: 13.5,
+                  color: tokens.accentEditorial,
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    '有 $count 条新动态 · 点击更新',
+                    style: type.uiLabel.copyWith(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.accentEditorial,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onDismiss,
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.close,
+                      size: 14,
+                      color: tokens.inkTertiary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

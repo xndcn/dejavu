@@ -22,6 +22,7 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
     required this.onOpenCommandPalette,
     required this.onMobileOpenThread,
     super.key,
+    this.onOpenShortcutsCheatsheet,
     this.hideMobileChrome = false,
     this.enableWindowControls = true,
   });
@@ -34,6 +35,7 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
   final WidgetBuilder intelligenceHubBuilder;
   final WidgetBuilder settingsBuilder;
   final VoidCallback onOpenCommandPalette;
+  final VoidCallback? onOpenShortcutsCheatsheet;
   final void Function(ThreadSelection selection) onMobileOpenThread;
   final bool hideMobileChrome;
   final bool enableWindowControls;
@@ -73,6 +75,7 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
             children: <Widget>[
               DejavuDesktopTitleBar(
                 onOpenCommandPalette: onOpenCommandPalette,
+                onOpenShortcutsCheatsheet: onOpenShortcutsCheatsheet,
                 onToggleTheme: () => ref
                     .read(appSettingsProvider.notifier)
                     .toggleThemeQuick(currentlyDark: tokens.isDark),
@@ -99,9 +102,10 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
                           ref,
                           tokens: tokens,
                           selection: selection,
+                          availableWidth: (width - 61).clamp(320.0, 9999.0),
                           masterWidth: isExpanded
                               ? settings.masterPaneWidth
-                              : 340,
+                              : 332,
                           aiWidth: settings.aiPaneWidth,
                           showAiDock: showAiDock && isExpanded,
                           showAiOverlay: showAiDock && !isExpanded,
@@ -125,11 +129,30 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
     WidgetRef ref, {
     required DejavuThemeTokens tokens,
     required ThreadSelection? selection,
+    required double availableWidth,
     required double masterWidth,
     required double aiWidth,
     required bool showAiDock,
     required bool showAiOverlay,
   }) {
+    // Guarantee Reading Canvas always keeps >= 380px even at narrow window widths
+    // or with maxed-out user-dragged panes.
+    const minReaderWidth = 380.0;
+    final dividerBudget = (showAiDock && selection != null) ? 14.0 : 7.0;
+    final effectiveAiWidth = (showAiDock && selection != null)
+        ? aiWidth.clamp(
+            320.0,
+            (availableWidth - minReaderWidth - 320.0 - dividerBudget).clamp(
+              320.0,
+              460.0,
+            ),
+          )
+        : 0.0;
+    final maxMasterAllowed =
+        (availableWidth - minReaderWidth - effectiveAiWidth - dividerBudget)
+            .clamp(280.0, 480.0);
+    final effectiveMasterWidth = masterWidth.clamp(280.0, maxMasterAllowed);
+
     final detailPane = AnimatedSwitcher(
       duration: DejavuMotion.standard(context),
       switchInCurve: DejavuMotion.standardCurve,
@@ -141,6 +164,7 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
                   ref.read(selectedThreadProvider.notifier).select(sel),
               onOpenIntelligence: () =>
                   ref.read(activeNavTabProvider.notifier).set(1),
+              onOpenShortcutsCheatsheet: onOpenShortcutsCheatsheet,
             )
           : KeyedSubtree(
               key: ValueKey<String>(
@@ -154,12 +178,15 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
       children: <Widget>[
         Row(
           children: <Widget>[
-            SizedBox(width: masterWidth, child: feedBuilder(context, true)),
+            SizedBox(
+              width: effectiveMasterWidth,
+              child: feedBuilder(context, true),
+            ),
             _PaneDragDivider(
               onDelta: (dx) {
                 ref
                     .read(appSettingsProvider.notifier)
-                    .updatePaneWidths(masterWidth: masterWidth + dx);
+                    .updatePaneWidths(masterWidth: effectiveMasterWidth + dx);
               },
             ),
             Expanded(child: detailPane),
@@ -168,28 +195,49 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
                 onDelta: (dx) {
                   ref
                       .read(appSettingsProvider.notifier)
-                      .updatePaneWidths(aiWidth: aiWidth - dx);
+                      .updatePaneWidths(aiWidth: effectiveAiWidth - dx);
                 },
               ),
               SizedBox(
-                width: aiWidth,
+                width: effectiveAiWidth,
                 child: aiSidePaneBuilder(context, selection),
               ),
             ],
           ],
         ),
-        if (showAiOverlay && selection != null)
+        if (showAiOverlay && selection != null) ...<Widget>[
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => ref.read(aiSidePaneOpenProvider.notifier).set(false),
+              child: ColoredBox(
+                color: Colors.black.withValues(
+                  alpha: tokens.isDark ? 0.36 : 0.16,
+                ),
+              ),
+            ),
+          ),
           Positioned(
             top: 0,
             bottom: 0,
             right: 0,
-            width: 380,
-            child: DejavuSurface(
-              elevated: true,
-              borderRadius: 0,
+            width: availableWidth < 460 ? availableWidth - 40 : 380,
+            child: Container(
+              decoration: BoxDecoration(
+                color: tokens.bgSurface,
+                border: Border(left: BorderSide(color: tokens.borderStrong)),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: tokens.floatingShadowColor,
+                    blurRadius: 28,
+                    offset: const Offset(-6, 0),
+                  ),
+                ],
+              ),
               child: aiSidePaneBuilder(context, selection),
             ),
           ),
+        ],
       ],
     );
   }
