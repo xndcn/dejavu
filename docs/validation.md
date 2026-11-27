@@ -88,7 +88,26 @@
 ### 二次真机视觉审计捕获并闭环修复的微瑕疵
 1. **Feed 滚动底栏联动**：通过 `mobileChromeHiddenProvider` 让 `AdaptiveWorkspaceShell` 直接响应 `EditorialFeedPane` 滚动信号，实机复验向下滚动时次层排序条与底部悬浮胶囊同步优雅隐匿。
 2. **移动端 AI Sheet 视觉层次**：将顶栏色带由 `0.45` 修正为羽量级 Studio Indigo 纸面浅染（亮 `0.055` / 暗 `0.12`），空态主按钮升级为统一 Studio Indigo 视觉声道，底部模型状态栏补齐 `SafeArea(top: false)` 避让手势条。
-3. **Obsidian Ink 实机验色**：在 `Aa` 排印工作室抽屉实机切换至 Obsidian Ink，确认 `1px` 顶边高光、微缩色卡与刻度标尺对比度与质感均达到获奖级标准，全流程 `logcat` 零报错。
+## 7. v3.0 全面品质跃升（UI 精修 · 交互逻辑 · AI-Native 体验）
+
+对照 2025–2026 Awwwards / Webby / FWA 获奖出版类与 AI-Native 产品标杆（Readwise Ghostreader、Particle News、Perplexity Discover、Linear、Apple Books）对 UI、交互与 AI 能力实施深度重构与实机复验：
+
+### 三大维度跃升
+1. **全站零原生 Material 控件（UI 工艺跃升）**：
+   - 新增共享出版级原语 `EditorialSwitch`、`EditorialRulerSlider`、`EditorialThemeSwatchRow` 与 `EditorialDatelineRule`，彻底替换 `SettingsPage` 中残余的原生 `Slider` 与 `Switch`，升级为含实时杂志排印标本（`DISCOVERY · 实时排印标本`）的统一工作室设计语言；
+   - `LoginPage` 引入双发丝线版头 `EditorialDatelineRule` 与刊尾声明，树立杂志扉页质感；
+   - `Buy & Sell` 列表行标价升级为右对齐等宽翡翠绿 **Market Price Pill**，缓存过 AI 摘要的帖子标注 `✦ AI 已析` 靛蓝微标；
+   - `IntelligenceHubPage` 热帖雷达修复窄屏顶栏折行，新增 `全部版块 / Discovery / Buy & Sell` 过滤与 **Top 01 领衔主卡**，每日简报引入双发丝线报头。
+2. **2026 AI-Native 阅读伙伴（AI 能力跃升）**：
+   - **4 大结构化分析视角（破除共识偏差）**：`SummaryMode` 扩展为 `综合脉络` / `争议与正反方` / `干货清单` / `买卖验机估价`，显式保留少数派与反方质疑；
+   - **交互式多轮「追问本帖」(`ThreadQaService`)**：支持语境推荐追问卡、多轮上下文、流式 40ms 合并输出、日/月预算护栏、记入 `AiFeature.threadQa` 账本，以及超长帖预算安全裁切；
+   - **渐进式披露内联 AI 脉络速览卡 (`_InlineAiBriefCard`)**：在阅读画布首楼下方自然呈现 2 句精炼速览或长帖静默提示条；
+   - **可查证引文预览与单楼问 AI**：`AiCitationChip` 支持悬浮/长按预览原楼作者与摘录；长按/右键任意楼层可直达「问 AI 解读本楼」聚焦问答；列表左滑「AI 速览」进帖自动唤出 AI Studio。
+3. **全链路实测结果**：
+   - **全仓门禁 `./tool/check.sh` 100% 通过**：0 格式差异（104 files）、0 静态分析告警、20/20 GBK Fixture 通过、纯 Dart 覆盖率 `86.21%–90.46%`（`ai_core` 86.50%）、`dejavu_ui` 7/7、`apps/dejavu` 18/18；
+   - **OpenAI `gpt-6.1-terra` 实测**：在真实 34 楼 4D4Y 帖上，`SummaryMode.debate` 流式输出 484 deltas / 2098 tok（完整含正反方与 34 条 `[n]` 映射），`ThreadQaService` 流式输出 229 deltas / 1781 tok（含准确 `[n]` 引用并记入 `threadQa`）；
+   - **双端 Release 与 Android API 36 真机实测**：Android Release APK (`73.1 MB`) 与 Linux x64 Release Bundle 均编出通过；Android 模拟器逐屏视觉复验 Obsidian Ink 设置页、热帖雷达 Top 01 领衔主卡、每日简报、Buy & Sell 右对齐价格丸、4 视角 AI Studio 与追问本帖，全流程 `logcat` 0 异常。
+
 
 
 
