@@ -630,5 +630,119 @@ void main() {
         await adapter.close();
       },
     );
+
+    test(
+      'parses real space.php profiles, search.php user threads, and viewthread author previews',
+      () async {
+        // 1. AuthorPreview from real d-thread-3259384.html
+        final threadHtml = decodeGbkResponse(
+          _loadFixture('d-thread-3259384.html'),
+        );
+        final threadDoc = PageGuard.inspect(threadHtml).document;
+        final threadPage = DiscuzThreadPageParser.parse(
+          threadDoc,
+          threadId: '3259384',
+        );
+        final firstAuthor = threadPage.posts.first.authorPreview;
+        expect(firstAuthor, isNotNull);
+        expect(firstAuthor!.userId, '141634');
+        expect(firstAuthor.username, 'hummer1114');
+        expect(firstAuthor.userGroup, '西方失落～');
+        expect(firstAuthor.rankLevel, 7);
+        expect(firstAuthor.isOnline, isTrue);
+        expect(firstAuthor.postCount, 36527);
+        expect(firstAuthor.digestCount, 1);
+        expect(firstAuthor.readAccess, 10);
+        expect(firstAuthor.onlineHours, 14544);
+        expect(firstAuthor.registeredAt, DateTime.utc(2005, 1, 25));
+
+        // 2. Real self & public space.php fixtures + search.php user threads via Discuz7Adapter
+        final adapter = makeAdapter((options) async {
+          final uri = options.uri.toString();
+          if (uri.contains('space.php') &&
+              options.uri.queryParameters['uid'] == '1') {
+            return ResponseBody.fromBytes(
+              _loadFixture('d-space-self.html'),
+              200,
+            );
+          }
+          if (uri.contains('space.php') &&
+              options.uri.queryParameters['uid'] == '141634') {
+            return ResponseBody.fromBytes(
+              _loadFixture('d-space-141634.html'),
+              200,
+            );
+          }
+          if (uri.contains('search.php')) {
+            return ResponseBody.fromBytes(
+              _loadFixture('d-user-threads-141634.html'),
+              200,
+            );
+          }
+          return ResponseBody.fromBytes(const <int>[], 404);
+        });
+
+        expect(
+          adapter.capabilities.contains(ForumCapability.userProfile),
+          isTrue,
+        );
+        expect(
+          adapter.userProfileWebUri('141634').toString(),
+          'https://www.4d4y.com/forum/space.php?uid=141634',
+        );
+
+        final selfProfile = await adapter.fetchUserProfile('1');
+        expect(selfProfile.userId, '1');
+        expect(selfProfile.username, 'testuser');
+        expect(selfProfile.userGroup, '初级会员');
+        expect(selfProfile.postLevelTitle, '刚开始');
+        expect(selfProfile.postCount, 57);
+        expect(selfProfile.postsPerDay, 0.01);
+        expect(selfProfile.pageViews, 4200);
+        expect(selfProfile.readAccess, 10);
+        expect(selfProfile.onlineHours, 224.17);
+        expect(selfProfile.monthlyOnlineHours, 13.33);
+        expect(selfProfile.upgradeRemainingHours, 16);
+        expect(selfProfile.extCredits['威望'], 0);
+        expect(selfProfile.extCredits['金钱'], 0);
+        expect(selfProfile.buyerCredit, 0);
+        expect(selfProfile.sellerCredit, 0);
+        expect(selfProfile.registeredAt, DateTime.utc(2012, 7, 23));
+
+        final otherProfile = await adapter.fetchUserProfile('141634');
+        expect(otherProfile.userId, '141634');
+        expect(otherProfile.username, 'hummer1114');
+        expect(otherProfile.postLevelTitle, '西方失落～');
+        expect(otherProfile.rankLevel, 7);
+        expect(otherProfile.postCount, 36534);
+        expect(otherProfile.digestCount, 1);
+        expect(otherProfile.pageViews, 295143);
+        expect(otherProfile.onlineHours, 14547.5);
+        expect(otherProfile.monthlyOnlineHours, 11.5);
+        expect(
+          otherProfile.threadsSearchPath,
+          contains('search.php?srchuid=141634'),
+        );
+
+        final threadsPage = await adapter.fetchUserThreads('141634');
+        expect(threadsPage.userId, '141634');
+        expect(threadsPage.page, 1);
+        expect(threadsPage.totalPages, 14);
+        expect(threadsPage.items, isNotEmpty);
+        expect(threadsPage.items.first.threadId, '3259384');
+        expect(threadsPage.items.first.title, '苏州旅游汇总');
+        expect(threadsPage.items.first.boardId, '2');
+        expect(threadsPage.items.first.boardName, 'Discovery');
+        expect(threadsPage.items.first.isDigest, isTrue);
+        expect(threadsPage.items.first.hasImage, isTrue);
+        expect(threadsPage.hasMore, isTrue);
+        expect(threadsPage.nextPagePath, contains('searchid=415'));
+
+        expect(() => adapter.fetchUserProfile('0'), throwsArgumentError);
+        expect(() => adapter.fetchUserThreads('abc'), throwsArgumentError);
+
+        await adapter.close();
+      },
+    );
   });
 }

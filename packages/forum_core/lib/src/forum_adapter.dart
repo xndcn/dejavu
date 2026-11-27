@@ -1,4 +1,5 @@
 import 'models.dart';
+import 'user_profile.dart';
 
 typedef TransferProgressCallback = void Function(int received, int total);
 
@@ -100,4 +101,13 @@ final class CreateThreadRequest {
 abstract interface class WritableForumAdapter implements ForumAdapter {
   Future<Post> createReply(ReplyRequest request);
   Future<ThreadSummary> createThread(CreateThreadRequest request);
+}
+
+/// Optional profile & authored-threads read contract for adapters that support member spaces.
+abstract interface class UserProfileAdapter implements ForumAdapter {
+  Future<UserProfile> fetchUserProfile(String userId);
+
+  Future<UserThreadsPage> fetchUserThreads(String userId, {String? pagePath});
+
+  Uri userProfileWebUri(String userId);
 }

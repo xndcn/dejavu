@@ -17,6 +17,7 @@ import '../../core/avatar_cache.dart';
 import '../../core/providers.dart';
 import '../ai_studio/thread_summary_panel.dart';
 import '../gallery/image_gallery_page.dart';
+import '../profile/member_dossier_sheet.dart';
 import 'content_view.dart';
 import 'reader_sheets.dart';
 
@@ -67,6 +68,7 @@ class ThreadReaderPane extends ConsumerStatefulWidget {
     this.onToggleAiSummary,
     this.onOpenAiQa,
     this.onAskFloor,
+    this.onOpenThread,
     this.imageWidgetBuilder,
     this.galleryImageBuilder,
   });
@@ -78,6 +80,7 @@ class ThreadReaderPane extends ConsumerStatefulWidget {
   final VoidCallback? onToggleAiSummary;
   final VoidCallback? onOpenAiQa;
   final ValueChanged<Post>? onAskFloor;
+  final ValueChanged<ThreadSelection>? onOpenThread;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
   final GalleryImageWidgetBuilder? galleryImageBuilder;
 
@@ -146,9 +149,17 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   final _chrome = ValueNotifier((showTitle: false, hidden: false));
   double _lastScrollPixels = 0;
 
-  // Live "OP Only" (只看楼主) filter
+  // Live "OP Only" (只看楼主) or arbitrary "Only This Author" (本帖只看 TA) filter
   bool _opOnly = false;
   String? _opAuthorId;
+  String? _filterAuthorId;
+  String? _filterAuthorName;
+
+  // Discourse-style active reading duration tracker (pauses after 90s idle)
+  static const Duration _readingIdleTimeout = Duration(seconds: 90);
+  DateTime? _activeReadSegmentStart;
+  DateTime? _lastReadingInteraction;
+  int _pendingActiveSeconds = 0;
 
   // Jump-back context pill after quote / PostRef / AI [n] citation jump
   _JumpBackOrigin? _jumpBackOrigin;
@@ -171,9 +182,16 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   _ReaderPageIndex? _cachedIndex;
   _ReaderPageIndex get _index =>
       _cachedIndex ??= _ReaderPageIndex(_loadedPages, _opAuthorId);
+  String? get _effectiveFilterAuthorId =>
+      _filterAuthorId ?? (_opOnly ? _opAuthorId : null);
   List<Post> get _allPosts => _index.posts;
-  List<Post> get _visiblePosts =>
-      _opOnly && _opAuthorId != null ? _index.opPosts : _allPosts;
+  List<Post> get _visiblePosts {
+    final targetId = _effectiveFilterAuthorId;
+    if (targetId == null) return _allPosts;
+    if (targetId == _opAuthorId) return _index.opPosts;
+    return _allPosts.where((p) => p.authorId == targetId).toList();
+  }
+
   int get _minLoadedPage => _index.firstPage;
   int get _maxLoadedPage => _index.lastPage;
 
@@ -202,6 +220,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _scrollController.addListener(_onScroll);
     _listController.addListener(_scheduleReadingPositionUpdate);
     _watchThreadSummary();
+    _beginReadingSession();
     unawaited(_loadAnchor(widget.selection.locator, force: false));
     if (widget.selection.openAiOnEnter && widget.onOpenAiSummary != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -240,11 +259,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _lastScrollPixels = 0;
       _opOnly = false;
       _opAuthorId = null;
+      _filterAuthorId = null;
+      _filterAuthorName = null;
       _jumpBackTimer?.cancel();
       _jumpBackOrigin = null;
       _cachedSummary = null;
       _dismissedInlineNudge = false;
       _watchThreadSummary();
+      _beginReadingSession();
       unawaited(_loadAnchor(widget.selection.locator, force: false));
       if (widget.selection.openAiOnEnter && widget.onOpenAiSummary != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -312,7 +334,95 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _keyboardHandle.currentSnapshot = null;
   }
 
+  void _beginReadingSession() {
+    final now = DateTime.now();
+    _activeReadSegmentStart = now;
+    _lastReadingInteraction = now;
+    _pendingActiveSeconds = 0;
+    final siteId = ref.read(forumRepositoryProvider).siteId;
+    unawaited(
+      ref
+          .read(profileStatsStoreProvider)
+          .recordReadingActivity(siteId: siteId, at: now, openedDelta: 1)
+          .catchError((Object _) {}),
+    );
+  }
+
+  void _touchReadingInteraction() {
+    final now = DateTime.now();
+    final start = _activeReadSegmentStart;
+    final last = _lastReadingInteraction;
+    if (start != null && last != null) {
+      if (now.difference(last) > _readingIdleTimeout) {
+        final cappedEnd = last.add(_readingIdleTimeout);
+        final elapsed = cappedEnd.difference(start).inSeconds;
+        if (elapsed > 0) _pendingActiveSeconds += elapsed;
+        _activeReadSegmentStart = now;
+      }
+    } else {
+      _activeReadSegmentStart = now;
+    }
+    _lastReadingInteraction = now;
+  }
+
+  int _consumeActiveReadingSeconds() {
+    final now = DateTime.now();
+    final start = _activeReadSegmentStart;
+    final last = _lastReadingInteraction;
+    var total = _pendingActiveSeconds;
+    if (start != null && last != null) {
+      final cap = last.add(_readingIdleTimeout);
+      final effectiveEnd = now.isAfter(cap) ? cap : now;
+      final elapsed = effectiveEnd.difference(start).inSeconds;
+      if (elapsed > 0) total += elapsed;
+    }
+    _pendingActiveSeconds = 0;
+    _activeReadSegmentStart = now;
+    _lastReadingInteraction = now;
+    return total.clamp(0, 7200);
+  }
+
+  void _openAuthorDossier(Post post) {
+    if (post.authorId.isEmpty || post.authorId == '0') return;
+    _touchReadingInteraction();
+    final floorsCount = _allPosts
+        .where((p) => p.authorId == post.authorId)
+        .length;
+    unawaited(
+      showMemberDossier(
+        context,
+        userId: post.authorId,
+        username: post.authorName,
+        initialPreview: post.authorPreview,
+        floorsInCurrentThread: floorsCount > 0 ? floorsCount : null,
+        onFilterOnlyAuthor: () {
+          setState(() {
+            _filterAuthorId = post.authorId;
+            _filterAuthorName = post.authorName;
+            _opOnly = _opAuthorId != null && post.authorId == _opAuthorId;
+          });
+        },
+        onOpenThread: (selection) {
+          widget.onOpenThread?.call(selection);
+        },
+      ),
+    );
+  }
+
   Future<void> _flushReadProgress([ThreadSelection? selection]) async {
+    final activeSeconds = _consumeActiveReadingSeconds();
+    if (activeSeconds > 0) {
+      try {
+        final siteId = ref.read(forumRepositoryProvider).siteId;
+        await ref
+            .read(profileStatsStoreProvider)
+            .recordReadingActivity(
+              siteId: siteId,
+              activeSecondsDelta: activeSeconds,
+            );
+      } catch (_) {}
+    }
+
     final target = selection ?? widget.selection;
     final postId = _lastVisiblePostId;
     final posts = _allPosts;
@@ -588,12 +698,17 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       });
     }
 
-    // If OP-only filter would hide the cited floor, switch back to all floors smoothly.
-    if (_opOnly) {
+    // If author filter would hide the cited floor, switch back to all floors smoothly.
+    final activeFilterId = _effectiveFilterAuthorId;
+    if (activeFilterId != null) {
       final all = _allPosts;
       final target = all.where((p) => p.id == postId).firstOrNull;
-      if (target != null && target.authorId != _opAuthorId) {
-        setState(() => _opOnly = false);
+      if (target != null && target.authorId != activeFilterId) {
+        setState(() {
+          _opOnly = false;
+          _filterAuthorId = null;
+          _filterAuthorName = null;
+        });
       }
     }
 
@@ -694,6 +809,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
   void _onScroll() {
     if (!_scrollController.hasClients) return;
+    _touchReadingInteraction();
     final pos = _scrollController.position;
 
     var hidden = _chrome.value.hidden;
@@ -903,13 +1019,19 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
             onAction: () =>
                 unawaited(_loadAnchor(widget.selection.locator, force: true)),
           )
-        : (_opOnly && posts.isEmpty)
+        : (_effectiveFilterAuthorId != null && posts.isEmpty)
         ? EditorialEmptyState(
             icon: FLucideIcons.user,
-            title: '当前已加载页暂无楼主发言',
+            title: _filterAuthorName != null
+                ? '当前已加载页暂无 $_filterAuthorName 发言'
+                : '当前已加载页暂无楼主发言',
             subtitle: '可切回全部楼层，或前往其他页查看。',
             actionLabel: '查看全部楼层',
-            onAction: () => setState(() => _opOnly = false),
+            onAction: () => setState(() {
+              _opOnly = false;
+              _filterAuthorId = null;
+              _filterAuthorName = null;
+            }),
           )
         : SelectionArea(
             child: Scrollbar(
@@ -944,7 +1066,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         posts.length,
                         _minLoadedPage,
                         _maxLoadedPage,
-                        _opOnly,
+                        _effectiveFilterAuthorId,
                         _spotlightPostId,
                         _spotlightIsAi,
                         tokens.brightness,
@@ -1069,6 +1191,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                         post.authorId == opAuthorId,
                                     backgroundColor: headerBg,
                                     avatarProvider: avatarProvider,
+                                    onTapAuthor: () => _openAuthorDossier(post),
                                   ),
                                 ),
                               ),
@@ -1186,6 +1309,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                   !post.isDeleted)
                               ? () => widget.onAskFloor!(post)
                               : null,
+                          onTapAuthor: () => _openAuthorDossier(post),
                           imageWidgetBuilder: widget.imageWidgetBuilder,
                           trailing: trailingWidgets.isEmpty
                               ? null
@@ -1398,7 +1522,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                       ),
                                     ),
                                   ),
-                                  // 1-Tap OP-Only (只看楼主) live filter chip
+                                  // 1-Tap OP-Only (只看楼主) or Custom Author (只看 TA) live filter chip
                                   if (_allPosts.isNotEmpty ||
                                       _opAuthorId != null) ...<Widget>[
                                     TactilePress(
@@ -1408,7 +1532,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                           unawaited(
                                             HapticFeedback.selectionClick(),
                                           );
-                                          setState(() => _opOnly = !_opOnly);
+                                          setState(() {
+                                            if (_filterAuthorId != null) {
+                                              _filterAuthorId = null;
+                                              _filterAuthorName = null;
+                                              _opOnly = false;
+                                            } else {
+                                              _opOnly = !_opOnly;
+                                            }
+                                          });
                                         },
                                         borderRadius: BorderRadius.circular(
                                           DejavuThemeTokens.rPill,
@@ -1420,27 +1552,40 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                             vertical: 4,
                                           ),
                                           decoration: BoxDecoration(
-                                            color: _opOnly
+                                            color:
+                                                _effectiveFilterAuthorId != null
                                                 ? tokens.accentEditorialSoft
                                                 : tokens.bgSubtle,
                                             borderRadius: BorderRadius.circular(
                                               DejavuThemeTokens.rPill,
                                             ),
                                             border: Border.all(
-                                              color: _opOnly
+                                              color:
+                                                  _effectiveFilterAuthorId !=
+                                                      null
                                                   ? tokens.accentEditorial
                                                         .withValues(alpha: 0.45)
                                                   : tokens.borderHairline,
                                             ),
                                           ),
                                           child: Text(
-                                            compactHeader ? '楼主' : '只看楼主',
+                                            _filterAuthorId != null &&
+                                                    _filterAuthorId !=
+                                                        _opAuthorId
+                                                ? '只看 ${_filterAuthorName ?? 'TA'} ×'
+                                                : (compactHeader
+                                                      ? '楼主'
+                                                      : '只看楼主'),
                                             style: type.uiLabel.copyWith(
                                               fontSize: 11.5,
-                                              fontWeight: _opOnly
+                                              fontWeight:
+                                                  _effectiveFilterAuthorId !=
+                                                      null
                                                   ? FontWeight.w600
                                                   : FontWeight.w500,
-                                              color: _opOnly
+                                              color:
+                                                  _effectiveFilterAuthorId !=
+                                                      null
                                                   ? tokens.accentEditorial
                                                   : tokens.inkSecondary,
                                             ),
@@ -2004,6 +2149,7 @@ class _FloorBylineHeader extends StatelessWidget {
     required this.isOpAuthor,
     required this.backgroundColor,
     required this.avatarProvider,
+    this.onTapAuthor,
   });
 
   final Post post;
@@ -2011,11 +2157,14 @@ class _FloorBylineHeader extends StatelessWidget {
   final bool isOpAuthor;
   final Color backgroundColor;
   final ImageProvider<Object>? avatarProvider;
+  final VoidCallback? onTapAuthor;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    final canTapAuthor =
+        onTapAuthor != null && post.authorId.isNotEmpty && post.authorId != '0';
     return AnimatedContainer(
       duration: DejavuMotion.standard(context),
       curve: DejavuMotion.standardCurve,
@@ -2023,11 +2172,21 @@ class _FloorBylineHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
       child: Row(
         children: <Widget>[
-          MonogramAvatar(
-            name: post.authorName,
-            seed: post.authorId,
-            size: isOpHero ? 38 : 30,
-            imageProvider: avatarProvider,
+          MouseRegion(
+            cursor: canTapAuthor
+                ? SystemMouseCursors.click
+                : SystemMouseCursors.basic,
+            child: GestureDetector(
+              key: ValueKey<String>('floor_avatar_${post.id}'),
+              behavior: HitTestBehavior.opaque,
+              onTap: canTapAuthor ? onTapAuthor : null,
+              child: MonogramAvatar(
+                name: post.authorName,
+                seed: post.authorId,
+                size: isOpHero ? 38 : 30,
+                imageProvider: avatarProvider,
+              ),
+            ),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -2037,14 +2196,23 @@ class _FloorBylineHeader extends StatelessWidget {
                 Row(
                   children: <Widget>[
                     Flexible(
-                      child: Text(
-                        post.authorName,
-                        style: type.uiLabel.copyWith(
-                          fontWeight: FontWeight.w600,
-                          fontSize: isOpHero ? 14 : 13.5,
+                      child: MouseRegion(
+                        cursor: canTapAuthor
+                            ? SystemMouseCursors.click
+                            : SystemMouseCursors.basic,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: canTapAuthor ? onTapAuthor : null,
+                          child: Text(
+                            post.authorName,
+                            style: type.uiLabel.copyWith(
+                              fontWeight: FontWeight.w600,
+                              fontSize: isOpHero ? 14 : 13.5,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     if (isOpAuthor) ...<Widget>[
@@ -2124,6 +2292,7 @@ class _FloorCard extends StatelessWidget {
     required this.onCopyPlainText,
     required this.onCopyPostLink,
     this.onAskFloor,
+    this.onTapAuthor,
     this.imageWidgetBuilder,
     this.trailing,
   });
@@ -2146,6 +2315,7 @@ class _FloorCard extends StatelessWidget {
   final VoidCallback onCopyPlainText;
   final VoidCallback onCopyPostLink;
   final VoidCallback? onAskFloor;
+  final VoidCallback? onTapAuthor;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
   final Widget? trailing;
 
@@ -2249,6 +2419,7 @@ class _FloorCard extends StatelessWidget {
                 isOpAuthor: isOpAuthor,
                 backgroundColor: headerBg,
                 avatarProvider: avatarProvider,
+                onTapAuthor: onTapAuthor,
               ),
               body: Column(
                 mainAxisSize: MainAxisSize.min,

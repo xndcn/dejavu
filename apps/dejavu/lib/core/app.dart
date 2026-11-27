@@ -159,6 +159,11 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                   initialTab: AiStudioTab.qa,
                   focusedPost: post,
                 ),
+                onOpenThread: (next) {
+                  unawaited(
+                    _router.push('/thread/${next.threadId}', extra: next),
+                  );
+                },
               ),
             );
           },
@@ -271,6 +276,9 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
               );
           ref.read(aiSidePaneOpenProvider.notifier).set(true);
         },
+        onOpenThread: (next) {
+          ref.read(selectedThreadProvider.notifier).select(next);
+        },
       ),
       aiSidePaneBuilder: (ctx, selection) {
         if (widget.aiSidePaneBuilder != null) {
@@ -285,7 +293,12 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                 .locatePost
                 ?.call(postId, isAiCitation: true),
           ),
-          onOpenSettings: () => ref.read(activeNavTabProvider.notifier).set(2),
+          onOpenSettings: () {
+            ref
+                .read(meWorkspaceSectionProvider.notifier)
+                .set(MeWorkspaceSection.ai);
+            ref.read(activeNavTabProvider.notifier).set(2);
+          },
           onClose: () => ref.read(aiSidePaneOpenProvider.notifier).set(false),
         );
       },
@@ -307,7 +320,12 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
               );
             }
           },
-          onOpenSettings: () => ref.read(activeNavTabProvider.notifier).set(2),
+          onOpenSettings: () {
+            ref
+                .read(meWorkspaceSectionProvider.notifier)
+                .set(MeWorkspaceSection.ai);
+            ref.read(activeNavTabProvider.notifier).set(2);
+          },
         );
       },
       settingsBuilder: (ctx) {
@@ -315,6 +333,19 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
           return widget.settingsBuilder!(ctx);
         }
         return SettingsPage(
+          onOpenThread: (selection) {
+            final isWide =
+                MediaQuery.sizeOf(ctx).width >=
+                DejavuThemeTokens.mediumBreakpoint;
+            if (isWide) {
+              ref.read(selectedThreadProvider.notifier).select(selection);
+              ref.read(activeNavTabProvider.notifier).set(0);
+            } else {
+              unawaited(
+                _router.push('/thread/${selection.threadId}', extra: selection),
+              );
+            }
+          },
           onLoggedOut: () {
             ref.read(selectedThreadProvider.notifier).select(null);
             _router.go('/login');
@@ -383,6 +414,9 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                         onOpenSettings: () {
                           Navigator.of(ctx).pop();
                           if (_router.canPop()) _router.pop();
+                          ref
+                              .read(meWorkspaceSectionProvider.notifier)
+                              .set(MeWorkspaceSection.ai);
                           ref.read(activeNavTabProvider.notifier).set(2);
                         },
                         onClose: () => Navigator.of(ctx).pop(),

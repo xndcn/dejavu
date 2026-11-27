@@ -12,9 +12,11 @@ import 'http_client_factory.dart';
 import 'page_guard.dart';
 import 'thread_list_parser.dart';
 import 'thread_page_parser.dart';
+import 'user_profile_parser.dart';
+import 'user_threads_parser.dart';
 
 /// Discuz! 7.2 adapter for 4D4Y (Discovery `fid=2` & Buy & Sell `fid=6`).
-class Discuz7Adapter implements ForumAdapter {
+class Discuz7Adapter implements UserProfileAdapter {
   Discuz7Adapter({
     Uri? baseUri,
     CookieJar? cookieJar,
@@ -69,6 +71,7 @@ class Discuz7Adapter implements ForumAdapter {
     ForumCapability.subforums,
     ForumCapability.hot,
     ForumCapability.digest,
+    ForumCapability.userProfile,
   };
 
   @override
@@ -278,6 +281,68 @@ class Discuz7Adapter implements ForumAdapter {
       }
     }
     return probe;
+  }
+
+  @override
+  Future<UserProfile> fetchUserProfile(String userId) async {
+    final numeric = int.tryParse(userId);
+    if (numeric == null || numeric <= 0) {
+      throw ArgumentError.value(userId, 'userId', 'must be a positive integer');
+    }
+    final response = await _sendRequest(
+      'space.php',
+      queryParameters: <String, String>{'uid': userId},
+    );
+    final rawBytes = response.bytes;
+    final encoding = response.contentEncoding;
+    final resolvedBase = baseUri;
+
+    final profile = await _runOffMain(() {
+      final html = decodeGbkResponse(rawBytes, contentEncoding: encoding);
+      final inspected = PageGuard.inspect(html, requireAuth: true);
+      return DiscuzUserProfileParser.parse(
+        inspected.document,
+        requestedUserId: userId,
+        baseUri: resolvedBase,
+      );
+    });
+    _expiredNotified = false;
+    return profile;
+  }
+
+  @override
+  Future<UserThreadsPage> fetchUserThreads(
+    String userId, {
+    String? pagePath,
+  }) async {
+    final numeric = int.tryParse(userId);
+    if (numeric == null || numeric <= 0) {
+      throw ArgumentError.value(userId, 'userId', 'must be a positive integer');
+    }
+    final path = (pagePath != null && pagePath.isNotEmpty)
+        ? pagePath
+        : 'search.php?srchuid=$userId&srchfid=all&srchfrom=0&searchsubmit=yes';
+    final response = await _sendRequest(path);
+    final rawBytes = response.bytes;
+    final encoding = response.contentEncoding;
+    final buySellIds = Set<String>.of(_buySellBoards);
+
+    final page = await _runOffMain(() {
+      final html = decodeGbkResponse(rawBytes, contentEncoding: encoding);
+      final inspected = PageGuard.inspect(html, requireAuth: true);
+      return DiscuzUserThreadsParser.parse(
+        inspected.document,
+        userId: userId,
+        buySellBoardIds: buySellIds,
+      );
+    });
+    _expiredNotified = false;
+    return page;
+  }
+
+  @override
+  Uri userProfileWebUri(String userId) {
+    return baseUri.resolve('space.php?uid=$userId');
   }
 
   @override

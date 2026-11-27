@@ -10,6 +10,8 @@ export 'src/http_client_factory.dart';
 export 'src/page_guard.dart';
 export 'src/thread_list_parser.dart';
 export 'src/thread_page_parser.dart';
+export 'src/user_profile_parser.dart';
+export 'src/user_threads_parser.dart';
 export 'src/video_link_recognizer.dart';
 
 String discuz7AdapterPackageVersion() => '0.1.0';

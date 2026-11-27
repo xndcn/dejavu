@@ -9,5 +9,6 @@ export 'src/exceptions.dart';
 export 'src/forum_adapter.dart';
 export 'src/models.dart';
 export 'src/trade_signal.dart';
+export 'src/user_profile.dart';
 
 String forumCorePackageVersion() => '0.1.0';

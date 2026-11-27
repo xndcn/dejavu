@@ -22,6 +22,9 @@ const _expectedFixtures = <String>[
   'd-thread-3477894.html',
   'd-thread-3477930.html',
   'd-thread-3477968.html',
+  'd-space-self.html',
+  'd-space-141634.html',
+  'd-user-threads-141634.html',
   'logging.html',
   'login-result.html',
 ];

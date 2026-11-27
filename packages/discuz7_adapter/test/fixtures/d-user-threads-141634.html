@@ -1,0 +1,2277 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=gbk" />
+<title> 4D4Y  </title>
+<meta name="keywords" content="" />
+<meta name="generator" content="Discuz! 7.2" />
+<meta name="description" content=" 4D4Y  - Board" />
+<meta name="MSSmartTagsPreventParsing" content="True" />
+<meta http-equiv="MSThemeCompatible" content="Yes" />
+<meta http-equiv="x-ua-compatible" content="ie=7" />
+<link rel="archives" title="4D4Y" href="https://www.4d4y.com/forum/archiver/" />
+<link rel="stylesheet" type="text/css" href="https://img02.4d4y.com/forum/forumdata/cache/style_1_common.css?WB2" /><link rel="stylesheet" type="text/css" href="https://img02.4d4y.com/forum/forumdata/cache/scriptstyle_1_search.css?WB2" />
+<script type="text/javascript">var STYLEID = '1', IMGDIR = 'images/default', VERHASH = 'WB2', charset = 'gbk', discuz_uid = 1, cookiedomain = '', cookiepath = '/', attackevasive = '0', disallowfloat = 'login|register|sendpm|newthread|reply|viewratings|viewwarning|viewthreadmod|viewvote|tradeorder|activity|debate|nav|usergroups|task', creditnotice = ',', gid = 0, fid = parseInt('0'), tid = parseInt('0')</script>
+<script src="https://img02.4d4y.com/forum/forumdata/cache/common.js?WB2" type="text/javascript"></script>
+</head>
+
+<body id="search" onkeydown="if(event.keyCode==27) return false;">
+
+<div id="append_parent"></div><div id="ajaxwaitid"></div>
+
+<div id="header">
+<div class="wrap s_clear">
+<h2><a href="index.php" title="4D4Y"><img src="templates/default/images/logo.gif" alt="4D4Y" border="0" /></a></h2>
+<div id="umenu">
+<cite><a href="space.php?uid=1" class="noborder">testuser</a></cite>
+<span class="pipe">|</span>
+<a id="myprompt" href="notice.php" >提醒</a>
+<span id="myprompt_check"></span>
+<a href="pm.php" id="pm_ntc" target="_blank">短消息</a>
+
+<span class="pipe">|</span>
+<a href="memcp.php">个人中心</a>
+<a href="logging.php?action=logout&amp;formhash=00000000">退出</a>
+</div>
+<div id="ad_headerbanner"></div>
+<div id="menu">
+<ul>
+<li class="menu_1"><a href="index.php" hidefocus="true" id="mn_index">论坛</a></li><li class="menu_2"><a href="search.php" hidefocus="true" id="mn_search">搜索</a></li></ul>
+<script type="text/javascript">
+var currentMenu = $('mn_search') ? $('mn_search') : $('mn_index');
+currentMenu.parentNode.className = 'current';
+</script>
+</div>
+</div>
+<div id="myprompt_menu" style="display:none" class="promptmenu">
+<div class="promptcontent">
+<ul class="s_clear"><li style="display:none"><a id="prompt_pm" href="pm.php?filter=newpm" target="_blank">私人消息 (0)</a></li><li style="display:none"><a id="prompt_announcepm" href="pm.php?filter=announcepm" target="_blank">公共消息 (0)</a></li><li style="display:none"><a id="prompt_systempm" href="notice.php?filter=systempm" target="_blank">系统消息 (0)</a></li><li style="display:none"><a id="prompt_friend" href="notice.php?filter=friend" target="_blank">好友消息 (0)</a></li><li style="display:none"><a id="prompt_threads" href="notice.php?filter=threads" target="_blank">帖子消息 (0)</a></li></ul>
+</div>
+</div>
+</div>
+<div id="nav"><a href="index.php">4D4Y</a> &raquo; 搜索</div>
+<div id="wrap" class="wrap">
+<form class="searchform" method="post" action="search.php">
+<input type="hidden" name="formhash" value="00000000" />
+
+<label for="srchtxt" class="searchlabel">
+搜索
+<strong>
+帖子
+</strong>
+</label>
+
+<p class="searchkey">
+<input type="text" id="srchtxt" name="srchtxt" prompt="search_kw" size="45" maxlength="40" value="" class="txt" tabindex="1" />
+<script type="text/javascript">$('srchtxt').focus();</script>
+<select name='srchtype'>
+<option value="title">标题</option>
+</select>
+<button type="submit" name="searchsubmit" id="searchsubmit" value="true" prompt="search_submit">搜索</button>
+<a href="javascript:;" onclick="userdisplay = $('search_option').style.display == '' ? '0' : '1'; display('search_option'); ajaxget('ajax.php?action=displaysearch_adv&display='+userdisplay);">高级</a>
+</p>
+
+<p>
+<input type="radio" name="st" onclick="window.location=('search.php')" checked id="srchtypeposts"/> <label for="srchtypeposts">帖子</label>
+<input type="radio" name="st" onclick="window.location=('search.php?srchtype=trade')"  id="srchtypetrade"/> <label for="srchtypetrade">商品</label>
+<input type="radio" name="st" onclick="window.location=('search.php?srchtype=threadsort')"  id="srchtypesort"/> <label for="srchtypesort">分类信息</label>
+</p><div id="search_option" style="display: none;">
+<hr class="shadowline"/>
+<h3>搜索选项</h3>
+<table summary="搜索" cellspacing="0" cellpadding="0" class="formtable">
+<tr>
+<td>作者</td>
+<td><input type="text" id="srchname" name="srchuname" size="45" maxlength="40" class="txt" /></td>
+</tr>
+
+<tr>
+<td>主题范围</td>
+<td>
+<label><input type="radio" name="srchfilter" value="all" checked="checked" /> 全部主题</label>
+<label><input type="radio" name="srchfilter" value="digest" /> 精华主题</label>
+<label><input type="radio" name="srchfilter" value="top" /> 置顶主题</label>
+</td>
+</tr>
+<tr>
+<td>特殊主题</td>
+<td>
+<label><input type="checkbox" name="special[]" value="1" /> 投票主题</label>
+<label><input type="checkbox" name="special[]" value="2" /> 商品主题</label>
+<label><input type="checkbox" name="special[]" value="3" /> 悬赏主题</label>
+<label><input type="checkbox" name="special[]" value="4" /> 活动主题</label>
+<label><input type="checkbox" name="special[]" value="5" /> 辩论主题</label></td>
+</tr>
+<tr>
+<th><label for="srchfrom">搜索时间</label></th>
+<td>
+<select id="srchfrom" name="srchfrom">
+<option value="0">全部时间</option>
+<option value="86400">1 天</option>
+<option value="172800">2 天</option>
+<option value="604800">1 周</option>
+<option value="2592000">1 个月</option>
+<option value="7776000">3 个月</option>
+<option value="15552000">6 个月</option>
+<option value="31536000">1 年</option>
+</select>
+<label><input type="radio" name="before" value="" checked="checked" /> 以内</label>
+<label><input type="radio" name="before" value="1" /> 以前</label>
+</td>
+</tr>
+
+<tr>
+<td><label for="orderby">排序类型</label></td>
+<td>
+<select id="orderby1" name="orderby">
+<option value="lastpost" selected="selected">回复时间</option>
+<option value="dateline">发布时间</option>
+<option value="replies">回复数量</option>
+<option value="views">浏览次数</option>
+</select>
+<select id="orderby2" name="orderby" style="position: absolute; display: none" disabled>
+<option value="dateline" selected="selected">发布时间</option>
+<option value="price">商品价格</option>
+<option value="expiration">剩余时间</option>
+</select>
+<label><input type="radio" name="ascdesc" value="asc" /> 按升序排列</label>
+<label><input type="radio" name="ascdesc" value="desc" checked="checked" /> 按降序排列</label>
+</td>
+</tr>
+
+<tr>
+<td valign="top"><label for="srchfid">搜索范围</label></td>
+<td>
+<select id="srchfid" name="srchfid[]" multiple="multiple" size="10" style="width: 26em;">
+<option value="all" selected="selected">全部版块</option>
+<optgroup label="--4D4Y"><option value="6">Buy & Sell 交易服务区</option><option value="63">&nbsp; &nbsp; &nbsp; 已完成交易</option></optgroup><optgroup label="--技术版区"><option value="7">Geek Talks · 奇客怪谈</option><option value="62">&nbsp; &nbsp; &nbsp; Joggler</option><option value="9">Smartphone</option><option value="56">iPhone, iPod Touch，iPad</option><option value="60">Android, Chrome, & Google</option><option value="12">PalmOS ，Treo</option><option value="54">&nbsp; &nbsp; &nbsp; Hello Foleo</option><option value="53">&nbsp; &nbsp; &nbsp; 巨硬拼音输入法</option><option value="40">&nbsp; &nbsp; &nbsp; Palm芝麻宝典</option><option value="52">&nbsp; &nbsp; &nbsp; 1·26来电门</option><option value="22">麦客爱苹果</option><option value="14">Windows Mobile，PocketPC，HPC</option><option value="50">DC,NB,MP3,Gadgets...</option></optgroup><optgroup label="--生活版区"><option value="2">Discovery</option><option value="70">&nbsp; &nbsp; &nbsp; 俄乌战争</option><option value="64">&nbsp; &nbsp; &nbsp; 只讨论2.0</option><option value="24">意欲蔓延</option><option value="23">随笔与个人文集</option><option value="25">吃喝玩乐</option><option value="51">La Femme</option></optgroup><optgroup label="--其它"></optgroup></select>
+</td>
+</tr>
+
+</table>
+</div>
+<hr class="shadowline"/>
+<h3>便捷搜索</h3>
+<table cellspacing="4" cellpadding="0" width="100%">
+<tr>
+<td><a href="search.php?srchfrom=3600&amp;searchsubmit=yes">1 小时以内的新帖</a></td>
+<td><a href="search.php?srchfrom=14400&amp;searchsubmit=yes">4 小时以内的新帖</a></td>
+<td><a href="search.php?srchfrom=28800&amp;searchsubmit=yes">8 小时以内的新帖</a></td>
+<td><a href="search.php?srchfrom=86400&amp;searchsubmit=yes">24 小时以内的新帖</a></td>
+</tr>
+<tr>
+<td><a href="search.php?srchfrom=604800&amp;searchsubmit=yes">1 周内帖子</a></td>
+<td><a href="search.php?srchfrom=2592000&amp;searchsubmit=yes">1 月内帖子</a></td>
+<td><a href="search.php?srchfrom=15552000&amp;searchsubmit=yes">6 月内帖子</a></td>
+<td><a href="search.php?srchfrom=31536000&amp;searchsubmit=yes">1 年内帖子</a></td>
+</tr>
+</table>
+</form>
+
+<div class="searchlist threadlist datalist">
+<div class="itemtitle s_clear">
+<h1>结果: <em>找到相关主题 1024 个</em></h1>
+<div class="pages"><strong>1</strong><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=2">2</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=3">3</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=4">4</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=5">5</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=6">6</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=7">7</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=8">8</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=9">9</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=10">10</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=14" class="last">... 14</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=2" class="next">下一页</a></div></div>
+<table summary="搜索" cellspacing="0" cellpadding="0" width="100%" class="datatable">
+<thead>
+<tr class="colplural">
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th>标题</th>
+<td class="forum">版块</td>
+<td class="author">作者</td>
+<td class="nums">回复/查看</td>
+<td class="lastpost"><cite>最后发表</cite></td>
+</tr>
+</thead><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3259384&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+<img src="https://img02.4d4y.com/forum/images/default/digest_1.gif" alt="精华 1" />
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3259384&amp;highlight=" target="_blank" style="font-weight: bold;color: #3C9D40">苏州旅游汇总</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+<span class="threadpages">... <a href="viewthread.php?tid=3259384&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3259384&page=2" target="_blank">2</a> <a href="viewthread.php?tid=3259384&page=3" target="_blank">3</a> <a href="viewthread.php?tid=3259384&page=4" target="_blank">4</a> <a href="viewthread.php?tid=3259384&page=5" target="_blank">5</a> <a href="viewthread.php?tid=3259384&page=6" target="_blank">6</a>  .. <a href="viewthread.php?tid=3259384&page=7" target="_blank">7</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2024-2-16</em>
+</td>
+<td class="nums"><strong>329</strong> / <em>15915</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=moondust">moondust</a></cite>
+<em><a href="redirect.php?tid=3259384&amp;goto=lastpost#lastpost">2026-11-26 19:18</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3468608&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3468608&amp;highlight=" target="_blank" >上世纪 80 年代，炮仗都是捏手里放的。</a>
+<span class="threadpages">... <a href="viewthread.php?tid=3468608&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3468608&page=2" target="_blank">2</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-24</em>
+</td>
+<td class="nums"><strong>54</strong> / <em>1484</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=hummer1114">hummer1114</a></cite>
+<em><a href="redirect.php?tid=3468608&amp;goto=lastpost#lastpost">2026-11-25 19:20</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3472493&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3472493&amp;highlight=" target="_blank" >美国队长大战巴黎水炮</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/common.gif" alt="附件" class="attach" />
+<span class="threadpages">... <a href="viewthread.php?tid=3472493&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3472493&page=2" target="_blank">2</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-10-19</em>
+</td>
+<td class="nums"><strong>64</strong> / <em>3267</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=hikech">hikech</a></cite>
+<em><a href="redirect.php?tid=3472493&amp;goto=lastpost#lastpost">2026-10-21 12:28</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3472409&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_lock.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3472409&amp;highlight=" target="_blank" >终于有媒体关注最低工资和社保最低缴费基数的差异了。</a>
+<span class="threadpages">... <a href="viewthread.php?tid=3472409&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3472409&page=2" target="_blank">2</a> <a href="viewthread.php?tid=3472409&page=3" target="_blank">3</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-10-19</em>
+</td>
+<td class="nums"><strong>110</strong> / <em>3195</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=271099607">271099607</a></cite>
+<em><a href="redirect.php?tid=3472409&amp;goto=lastpost#lastpost">2026-10-19 19:18</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3471942&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3471942&amp;highlight=" target="_blank" >还是古人讲究，三妻四妾</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-10-16</em>
+</td>
+<td class="nums"><strong>35</strong> / <em>2690</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=lancelot1979">lancelot1979</a></cite>
+<em><a href="redirect.php?tid=3471942&amp;goto=lastpost#lastpost">2026-10-18 22:04</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3471245&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3471245&amp;highlight=" target="_blank" >有知道什么情况？流感疫苗免费打。</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+<span class="threadpages">... <a href="viewthread.php?tid=3471245&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3471245&page=2" target="_blank">2</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-10-12</em>
+</td>
+<td class="nums"><strong>58</strong> / <em>2048</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=jazzyman">jazzyman</a></cite>
+<em><a href="redirect.php?tid=3471245&amp;goto=lastpost#lastpost">2026-10-16 09:38</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3471531&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3471531&amp;highlight=" target="_blank" >这届网友好无聊，翻出来当年三鹿奶粉也符合国标</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-10-13</em>
+</td>
+<td class="nums"><strong>49</strong> / <em>2048</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=breeze7777">breeze7777</a></cite>
+<em><a href="redirect.php?tid=3471531&amp;goto=lastpost#lastpost">2026-10-14 22:55</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3471074&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3471074&amp;highlight=" target="_blank" >有没有对某个品牌产生生理性厌恶？</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/common.gif" alt="附件" class="attach" />
+<span class="threadpages">... <a href="viewthread.php?tid=3471074&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3471074&page=2" target="_blank">2</a> <a href="viewthread.php?tid=3471074&page=3" target="_blank">3</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-10-11</em>
+</td>
+<td class="nums"><strong>127</strong> / <em>3919</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=hua229">hua229</a></cite>
+<em><a href="redirect.php?tid=3471074&amp;goto=lastpost#lastpost">2026-10-13 18:42</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3470624&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3470624&amp;highlight=" target="_blank" >关于测评发布专业化、职业化的建议</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-10-8</em>
+</td>
+<td class="nums"><strong>9</strong> / <em>573</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=jiandanbill">jiandanbill</a></cite>
+<em><a href="redirect.php?tid=3470624&amp;goto=lastpost#lastpost">2026-10-9 09:43</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3470517&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3470517&amp;highlight=" target="_blank" >ai 短剧看的很爽啊，意淫红魔的老板</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-10-8</em>
+</td>
+<td class="nums"><strong>2</strong> / <em>359</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=hummer1114">hummer1114</a></cite>
+<em><a href="redirect.php?tid=3470517&amp;goto=lastpost#lastpost">2026-10-8 08:41</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3470432&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_lock.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3470432&amp;highlight=" target="_blank" >曾经存在过的真正的工人阶级领导的社会主义国家</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-10-7</em>
+</td>
+<td class="nums"><strong>42</strong> / <em>1579</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=mycarl88">mycarl88</a></cite>
+<em><a href="redirect.php?tid=3470432&amp;goto=lastpost#lastpost">2026-10-7 23:25</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3470222&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3470222&amp;highlight=" target="_blank" >恭喜华粉，攻陷摄影圈</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-10-6</em>
+</td>
+<td class="nums"><strong>0</strong> / <em>441</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=hummer1114">hummer1114</a></cite>
+<em><a href="redirect.php?tid=3470222&amp;goto=lastpost#lastpost">2026-10-6 07:26</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3468116&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3468116&amp;highlight=" target="_blank" >听说老贾起诉老罗了</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-22</em>
+</td>
+<td class="nums"><strong>36</strong> / <em>1871</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=roc.wang">roc.wang</a></cite>
+<em><a href="redirect.php?tid=3468116&amp;goto=lastpost#lastpost">2026-10-1 23:04</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3469317&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3469317&amp;highlight=" target="_blank" >最好听的戏剧当属越剧</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-29</em>
+</td>
+<td class="nums"><strong>3</strong> / <em>210</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=stevenflp">stevenflp</a></cite>
+<em><a href="redirect.php?tid=3469317&amp;goto=lastpost#lastpost">2026-9-29 21:14</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3469164&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3469164&amp;highlight=" target="_blank" >86 年的舞蹈《担鲜藕》，现在看都不过时</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-28</em>
+</td>
+<td class="nums"><strong>10</strong> / <em>877</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=%B9%E2%B9%E2">光光</a></cite>
+<em><a href="redirect.php?tid=3469164&amp;goto=lastpost#lastpost">2026-9-29 01:49</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3468533&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3468533&amp;highlight=" target="_blank" >又是一年中秋，哪个企业福利最好？</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-24</em>
+</td>
+<td class="nums"><strong>4</strong> / <em>299</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=hummer1114">hummer1114</a></cite>
+<em><a href="redirect.php?tid=3468533&amp;goto=lastpost#lastpost">2026-9-24 13:34</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3468028&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3468028&amp;highlight=" target="_blank" >德生大利好</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-21</em>
+</td>
+<td class="nums"><strong>42</strong> / <em>2973</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=bofan">bofan</a></cite>
+<em><a href="redirect.php?tid=3468028&amp;goto=lastpost#lastpost">2026-9-23 11:14</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3468239&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3468239&amp;highlight=" target="_blank" >单身的可以参考一下，n 个跑路的理由</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-22</em>
+</td>
+<td class="nums"><strong>0</strong> / <em>359</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=hummer1114">hummer1114</a></cite>
+<em><a href="redirect.php?tid=3468239&amp;goto=lastpost#lastpost">2026-9-22 19:38</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3468173&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3468173&amp;highlight=" target="_blank" >程序员的反扑</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-22</em>
+</td>
+<td class="nums"><strong>6</strong> / <em>638</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=%BA%C3%C8%CB%BF%A8%CA%D5%BC%AF%C6%F7">好人卡收集器</a></cite>
+<em><a href="redirect.php?tid=3468173&amp;goto=lastpost#lastpost">2026-9-22 14:53</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3468024&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3468024&amp;highlight=" target="_blank" >电子税务局进化太快，扯到蛋了</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-21</em>
+</td>
+<td class="nums"><strong>9</strong> / <em>1039</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=%B0%CB%B5%E3%CA%AE%C8%FD">八点十三</a></cite>
+<em><a href="redirect.php?tid=3468024&amp;goto=lastpost#lastpost">2026-9-21 18:51</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3467716&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3467716&amp;highlight=" target="_blank" >又一起包庇企业的案件</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-19</em>
+</td>
+<td class="nums"><strong>0</strong> / <em>312</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=hummer1114">hummer1114</a></cite>
+<em><a href="redirect.php?tid=3467716&amp;goto=lastpost#lastpost">2026-9-19 18:38</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3467458&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3467458&amp;highlight=" target="_blank" >有趣的“公”用水龙头</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-18</em>
+</td>
+<td class="nums"><strong>9</strong> / <em>994</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=hamhamha">hamhamha</a></cite>
+<em><a href="redirect.php?tid=3467458&amp;goto=lastpost#lastpost">2026-9-18 16:09</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3466963&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3466963&amp;highlight=" target="_blank" >音乐界已经废了</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+<span class="threadpages">... <a href="viewthread.php?tid=3466963&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3466963&page=2" target="_blank">2</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-15</em>
+</td>
+<td class="nums"><strong>55</strong> / <em>2868</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=r4wmzw">r4wmzw</a></cite>
+<em><a href="redirect.php?tid=3466963&amp;goto=lastpost#lastpost">2026-9-15 20:15</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3466050&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3466050&amp;highlight=" target="_blank" >社会对孩子的容忍度在降低</a>
+<span class="threadpages">... <a href="viewthread.php?tid=3466050&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3466050&page=2" target="_blank">2</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-9</em>
+</td>
+<td class="nums"><strong>64</strong> / <em>2049</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=upup_stark">upup_stark</a></cite>
+<em><a href="redirect.php?tid=3466050&amp;goto=lastpost#lastpost">2026-9-11 15:12</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3466283&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3466283&amp;highlight=" target="_blank" >抖音刷到一个智商税的 ai 短剧，有点意思</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-10</em>
+</td>
+<td class="nums"><strong>1</strong> / <em>540</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=zydmj">zydmj</a></cite>
+<em><a href="redirect.php?tid=3466283&amp;goto=lastpost#lastpost">2026-9-11 07:47</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3466024&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3466024&amp;highlight=" target="_blank" >星宇科技厉害，本世纪的顶级阳谋</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-9</em>
+</td>
+<td class="nums"><strong>7</strong> / <em>755</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=cha0s">cha0s</a></cite>
+<em><a href="redirect.php?tid=3466024&amp;goto=lastpost#lastpost">2026-9-9 17:58</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3465173&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3465173&amp;highlight=" target="_blank" >搞笑了，没有人力总监这个岗位</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-3</em>
+</td>
+<td class="nums"><strong>17</strong> / <em>1049</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=hummer1114">hummer1114</a></cite>
+<em><a href="redirect.php?tid=3465173&amp;goto=lastpost#lastpost">2026-9-4 16:32</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3464862&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3464862&amp;highlight=" target="_blank" >开学第一天，班主任布置任务了</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+<span class="threadpages">... <a href="viewthread.php?tid=3464862&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3464862&page=2" target="_blank">2</a> <a href="viewthread.php?tid=3464862&page=3" target="_blank">3</a> <a href="viewthread.php?tid=3464862&page=4" target="_blank">4</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-9-1</em>
+</td>
+<td class="nums"><strong>167</strong> / <em>4581</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=01802">01802</a></cite>
+<em><a href="redirect.php?tid=3464862&amp;goto=lastpost#lastpost">2026-9-4 09:58</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3449322&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3449322&amp;highlight=" target="_blank" >龙牙被女性发现了</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+<span class="threadpages">... <a href="viewthread.php?tid=3449322&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3449322&page=2" target="_blank">2</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-24</em>
+</td>
+<td class="nums"><strong>55</strong> / <em>6661</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=soomther">soomther</a></cite>
+<em><a href="redirect.php?tid=3449322&amp;goto=lastpost#lastpost">2026-8-27 08:01</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3463808&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3463808&amp;highlight=" target="_blank" >无语，一年内，第二次手机sim卡损坏了</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-8-25</em>
+</td>
+<td class="nums"><strong>27</strong> / <em>721</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=NewAngei">NewAngei</a></cite>
+<em><a href="redirect.php?tid=3463808&amp;goto=lastpost#lastpost">2026-8-27 07:31</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3442769&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3442769&amp;highlight=" target="_blank" >亲身体验，婚姻案件避坑基础法院。</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-4-13</em>
+</td>
+<td class="nums"><strong>14</strong> / <em>1510</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=cctvmtv8">cctvmtv8</a></cite>
+<em><a href="redirect.php?tid=3442769&amp;goto=lastpost#lastpost">2026-8-20 09:01</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3460594&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_lock.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3460594&amp;highlight=" target="_blank" >抖音上到处都是竹知了的呱呱声</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+<span class="threadpages">... <a href="viewthread.php?tid=3460594&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3460594&page=2" target="_blank">2</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-8-3</em>
+</td>
+<td class="nums"><strong>73</strong> / <em>2863</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=shamorry">shamorry</a></cite>
+<em><a href="redirect.php?tid=3460594&amp;goto=lastpost#lastpost">2026-8-4 11:55</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3460219&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3460219&amp;highlight=" target="_blank" >垃圾的社保系统，故意多收钱</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-7-31</em>
+</td>
+<td class="nums"><strong>7</strong> / <em>733</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=xuyn2003">xuyn2003</a></cite>
+<em><a href="redirect.php?tid=3460219&amp;goto=lastpost#lastpost">2026-8-1 08:42</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3457086&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3457086&amp;highlight=" target="_blank" >梅雨季方向盘发霉长毛了</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-7-10</em>
+</td>
+<td class="nums"><strong>3</strong> / <em>400</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=%E3%EB%CB%AE%CE%F7%C1%F7">汶水西流</a></cite>
+<em><a href="redirect.php?tid=3457086&amp;goto=lastpost#lastpost">2026-7-10 21:25</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3456078&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3456078&amp;highlight=" target="_blank" >暑假期间，没啥电影好选择</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-7-3</em>
+</td>
+<td class="nums"><strong>1</strong> / <em>224</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=42%B6%C8">42度</a></cite>
+<em><a href="redirect.php?tid=3456078&amp;goto=lastpost#lastpost">2026-7-4 09:38</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3455968&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3455968&amp;highlight=" target="_blank" >老登们，现在夏天出门还带折扇么？</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-7-3</em>
+</td>
+<td class="nums"><strong>24</strong> / <em>695</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=%BB%A8%BF%AA%C4%A7%CD%F5">花开魔王</a></cite>
+<em><a href="redirect.php?tid=3455968&amp;goto=lastpost#lastpost">2026-7-4 06:07</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3455885&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3455885&amp;highlight=" target="_blank" >老式的螺旋桨战斗机对付无人机怎么样？</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+<span class="threadpages">... <a href="viewthread.php?tid=3455885&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3455885&page=2" target="_blank">2</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-7-2</em>
+</td>
+<td class="nums"><strong>60</strong> / <em>1677</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=roc.wang">roc.wang</a></cite>
+<em><a href="redirect.php?tid=3455885&amp;goto=lastpost#lastpost">2026-7-3 18:51</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3453000&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3453000&amp;highlight=" target="_blank" >老登的烦心事，毛发乱长</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-6-15</em>
+</td>
+<td class="nums"><strong>24</strong> / <em>885</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=alzeng">alzeng</a></cite>
+<em><a href="redirect.php?tid=3453000&amp;goto=lastpost#lastpost">2026-6-15 16:14</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3452562&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3452562&amp;highlight=" target="_blank" >现在的老干妈辣酱真的不香</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-6-12</em>
+</td>
+<td class="nums"><strong>30</strong> / <em>877</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=%C8%E2%CD%E8%D7%D3">肉丸子</a></cite>
+<em><a href="redirect.php?tid=3452562&amp;goto=lastpost#lastpost">2026-6-13 11:40</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3450311&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3450311&amp;highlight=" target="_blank" >针哥，问你个问题。激光打蚊子是常州产的。</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-29</em>
+</td>
+<td class="nums"><strong>22</strong> / <em>1221</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=01802">01802</a></cite>
+<em><a href="redirect.php?tid=3450311&amp;goto=lastpost#lastpost">2026-6-10 16:36</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3451994&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3451994&amp;highlight=" target="_blank" >东北搞经济就是差那么点意思。</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-6-9</em>
+</td>
+<td class="nums"><strong>6</strong> / <em>490</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=%D0%A1%B9%D4%D3%E3">小乖鱼</a></cite>
+<em><a href="redirect.php?tid=3451994&amp;goto=lastpost#lastpost">2026-6-9 10:09</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3450536&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3450536&amp;highlight=" target="_blank" >阿嬷的情书破13亿票房了。</a>
+<span class="threadpages">... <a href="viewthread.php?tid=3450536&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3450536&page=2" target="_blank">2</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-31</em>
+</td>
+<td class="nums"><strong>58</strong> / <em>1514</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=nieqbh">nieqbh</a></cite>
+<em><a href="redirect.php?tid=3450536&amp;goto=lastpost#lastpost">2026-6-1 14:41</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3450238&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3450238&amp;highlight=" target="_blank" >江浙沪一个在默默流传的回复：8.4277</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+<span class="threadpages">... <a href="viewthread.php?tid=3450238&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3450238&page=2" target="_blank">2</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-29</em>
+</td>
+<td class="nums"><strong>61</strong> / <em>2742</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=JP.%BB%C6">JP.黄</a></cite>
+<em><a href="redirect.php?tid=3450238&amp;goto=lastpost#lastpost">2026-5-29 17:07</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3450289&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3450289&amp;highlight=" target="_blank" >现在的小姑娘和小伙子聊不到一起啊！</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-29</em>
+</td>
+<td class="nums"><strong>4</strong> / <em>712</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=bati33">bati33</a></cite>
+<em><a href="redirect.php?tid=3450289&amp;goto=lastpost#lastpost">2026-5-29 16:56</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3449418&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3449418&amp;highlight=" target="_blank" >差的婚姻就是个大坑</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-24</em>
+</td>
+<td class="nums"><strong>18</strong> / <em>1611</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=aiki3066">aiki3066</a></cite>
+<em><a href="redirect.php?tid=3449418&amp;goto=lastpost#lastpost">2026-5-25 10:03</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3449232&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3449232&amp;highlight=" target="_blank" >哎，又买了个蝈蝈</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-23</em>
+</td>
+<td class="nums"><strong>19</strong> / <em>653</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=%C8%F5%CB%AE">弱水</a></cite>
+<em><a href="redirect.php?tid=3449232&amp;goto=lastpost#lastpost">2026-5-23 20:15</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3437331&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3437331&amp;highlight=" target="_blank" >车位换不换？</a>
+<span class="threadpages">... <a href="viewthread.php?tid=3437331&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3437331&page=2" target="_blank">2</a> <a href="viewthread.php?tid=3437331&page=3" target="_blank">3</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-3-12</em>
+</td>
+<td class="nums"><strong>103</strong> / <em>2575</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=scwaaa">scwaaa</a></cite>
+<em><a href="redirect.php?tid=3437331&amp;goto=lastpost#lastpost">2026-5-22 09:32</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3448233&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3448233&amp;highlight=" target="_blank" >刚刷到王心凌的抖音官方号，最多的评论就是</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-17</em>
+</td>
+<td class="nums"><strong>23</strong> / <em>2297</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=8192">8192</a></cite>
+<em><a href="redirect.php?tid=3448233&amp;goto=lastpost#lastpost">2026-5-18 10:36</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3448190&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3448190&amp;highlight=" target="_blank" >要相信古人的审美</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-17</em>
+</td>
+<td class="nums"><strong>42</strong> / <em>2004</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=aspxp">aspxp</a></cite>
+<em><a href="redirect.php?tid=3448190&amp;goto=lastpost#lastpost">2026-5-18 09:54</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3448181&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3448181&amp;highlight=" target="_blank" >今天露营，学到个新知识</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-17</em>
+</td>
+<td class="nums"><strong>17</strong> / <em>1147</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=china_jian">china_jian</a></cite>
+<em><a href="redirect.php?tid=3448181&amp;goto=lastpost#lastpost">2026-5-17 22:06</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3448073&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3448073&amp;highlight=" target="_blank" >应激的苏州队</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-16</em>
+</td>
+<td class="nums"><strong>3</strong> / <em>455</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=mcswang">mcswang</a></cite>
+<em><a href="redirect.php?tid=3448073&amp;goto=lastpost#lastpost">2026-5-17 08:23</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3446831&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3446831&amp;highlight=" target="_blank" >没事别折腾</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-9</em>
+</td>
+<td class="nums"><strong>21</strong> / <em>1132</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=blueraymond">blueraymond</a></cite>
+<em><a href="redirect.php?tid=3446831&amp;goto=lastpost#lastpost">2026-5-10 09:05</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3446908&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3446908&amp;highlight=" target="_blank" >5月16日，苏超扬州vs镇江</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-9</em>
+</td>
+<td class="nums"><strong>9</strong> / <em>424</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=hummer1114">hummer1114</a></cite>
+<em><a href="redirect.php?tid=3446908&amp;goto=lastpost#lastpost">2026-5-10 06:40</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3446905&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3446905&amp;highlight=" target="_blank" >洛阳遍地185cm的贵妃么？</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/common.gif" alt="附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-9</em>
+</td>
+<td class="nums"><strong>22</strong> / <em>1492</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=yayiyocn">yayiyocn</a></cite>
+<em><a href="redirect.php?tid=3446905&amp;goto=lastpost#lastpost">2026-5-9 22:25</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3446720&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3446720&amp;highlight=" target="_blank" >蚊子进化了</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/common.gif" alt="附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-8</em>
+</td>
+<td class="nums"><strong>22</strong> / <em>954</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=fft2006">fft2006</a></cite>
+<em><a href="redirect.php?tid=3446720&amp;goto=lastpost#lastpost">2026-5-9 16:28</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3445955&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3445955&amp;highlight=" target="_blank" >苏州好惨，一座拉不出屎的城市</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-3</em>
+</td>
+<td class="nums"><strong>2</strong> / <em>636</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=nieqbh">nieqbh</a></cite>
+<em><a href="redirect.php?tid=3445955&amp;goto=lastpost#lastpost">2026-5-3 18:00</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3445706&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3445706&amp;highlight=" target="_blank" >五一苏州旅游友情提示</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-5-2</em>
+</td>
+<td class="nums"><strong>24</strong> / <em>1071</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=hummer1114">hummer1114</a></cite>
+<em><a href="redirect.php?tid=3445706&amp;goto=lastpost#lastpost">2026-5-3 09:36</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3445430&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3445430&amp;highlight=" target="_blank" >徐州这家饭店的物价夸张了。</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-4-30</em>
+</td>
+<td class="nums"><strong>11</strong> / <em>1027</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=Soprano">Soprano</a></cite>
+<em><a href="redirect.php?tid=3445430&amp;goto=lastpost#lastpost">2026-4-30 19:34</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3445316&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3445316&amp;highlight=" target="_blank" >羊毛党，有新羊毛打卡白嫖。</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-4-29</em>
+</td>
+<td class="nums"><strong>16</strong> / <em>950</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=%B4%F3%D2%CC%B5%F9">大姨爹</a></cite>
+<em><a href="redirect.php?tid=3445316&amp;goto=lastpost#lastpost">2026-4-30 07:55</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3444375&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3444375&amp;highlight=" target="_blank" >苏超南京队主教练尹优优</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-4-23</em>
+</td>
+<td class="nums"><strong>6</strong> / <em>591</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=wshyiyi">wshyiyi</a></cite>
+<em><a href="redirect.php?tid=3444375&amp;goto=lastpost#lastpost">2026-4-23 20:19</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3443959&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3443959&amp;highlight=" target="_blank" >还是浙江人有钱</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-4-21</em>
+</td>
+<td class="nums"><strong>2</strong> / <em>654</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=%B0%D7%D2%F8">白银</a></cite>
+<em><a href="redirect.php?tid=3443959&amp;goto=lastpost#lastpost">2026-4-21 12:22</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3439572&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3439572&amp;highlight=" target="_blank" >从一个商品感觉到了局势变化</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-3-24</em>
+</td>
+<td class="nums"><strong>27</strong> / <em>1971</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=xcode">xcode</a></cite>
+<em><a href="redirect.php?tid=3439572&amp;goto=lastpost#lastpost">2026-4-19 12:48</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3443179&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3443179&amp;highlight=" target="_blank" >大行是不是现在没有这么骚气的配色了？</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-4-16</em>
+</td>
+<td class="nums"><strong>6</strong> / <em>393</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=lhofei">lhofei</a></cite>
+<em><a href="redirect.php?tid=3443179&amp;goto=lastpost#lastpost">2026-4-16 10:47</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3442569&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3442569&amp;highlight=" target="_blank" >避坑一下贴牌生产的品牌。</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/common.gif" alt="附件" class="attach" />
+<span class="threadpages">... <a href="viewthread.php?tid=3442569&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3442569&page=2" target="_blank">2</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-4-12</em>
+</td>
+<td class="nums"><strong>52</strong> / <em>1892</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=%BD%E0%C8%E1%BE%ED%D6%BD">洁柔卷纸</a></cite>
+<em><a href="redirect.php?tid=3442569&amp;goto=lastpost#lastpost">2026-4-13 15:49</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3442295&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3442295&amp;highlight=" target="_blank" >老登们，这才是我们的座驾</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-4-10</em>
+</td>
+<td class="nums"><strong>4</strong> / <em>789</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=yl323">yl323</a></cite>
+<em><a href="redirect.php?tid=3442295&amp;goto=lastpost#lastpost">2026-4-10 14:24</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3442096&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3442096&amp;highlight=" target="_blank" >万事不决问d版，小天才手表哪款好？</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+<span class="threadpages">... <a href="viewthread.php?tid=3442096&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3442096&page=2" target="_blank">2</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-4-8</em>
+</td>
+<td class="nums"><strong>89</strong> / <em>1602</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=xwjrain">xwjrain</a></cite>
+<em><a href="redirect.php?tid=3442096&amp;goto=lastpost#lastpost">2026-4-10 10:56</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3441828&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3441828&amp;highlight=" target="_blank" >后知后觉，安装了搜狗输入法医学版</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-4-7</em>
+</td>
+<td class="nums"><strong>17</strong> / <em>1265</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=lifejoy">lifejoy</a></cite>
+<em><a href="redirect.php?tid=3441828&amp;goto=lastpost#lastpost">2026-4-8 12:07</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3439620&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3439620&amp;highlight=" target="_blank" >借张雪峰的话题，想起一个消失的机构：疗养院</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+<span class="threadpages">... <a href="viewthread.php?tid=3439620&page=1" target="_blank">1</a> <a href="viewthread.php?tid=3439620&page=2" target="_blank">2</a> <a href="viewthread.php?tid=3439620&page=3" target="_blank">3</a> <a href="viewthread.php?tid=3439620&page=4" target="_blank">4</a> <a href="viewthread.php?tid=3439620&page=5" target="_blank">5</a> </span></th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-3-25</em>
+</td>
+<td class="nums"><strong>235</strong> / <em>8475</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=doudouxi">doudouxi</a></cite>
+<em><a href="redirect.php?tid=3439620&amp;goto=lastpost#lastpost">2026-3-25 15:24</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3438892&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3438892&amp;highlight=" target="_blank" >笑喷了，连云港的苏超吉祥物叫港嘟嘟。</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-3-21</em>
+</td>
+<td class="nums"><strong>7</strong> / <em>543</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=lordcatus">lordcatus</a></cite>
+<em><a href="redirect.php?tid=3438892&amp;goto=lastpost#lastpost">2026-3-21 12:20</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3438901&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3438901&amp;highlight=" target="_blank" >针哥，四期和法院不联通数据的么？</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-3-21</em>
+</td>
+<td class="nums"><strong>2</strong> / <em>224</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=hummer1114">hummer1114</a></cite>
+<em><a href="redirect.php?tid=3438901&amp;goto=lastpost#lastpost">2026-3-21 09:18</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3438440&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3438440&amp;highlight=" target="_blank" >我有一个从来不用的电话号码，精准定位信息泄露源</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-3-18</em>
+</td>
+<td class="nums"><strong>23</strong> / <em>1182</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=cybvat">cybvat</a></cite>
+<em><a href="redirect.php?tid=3438440&amp;goto=lastpost#lastpost">2026-3-18 21:15</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3438298&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3438298&amp;highlight=" target="_blank" >现在的学校啊，越来越懒了。</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-3-17</em>
+</td>
+<td class="nums"><strong>4</strong> / <em>626</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=arlonzy">arlonzy</a></cite>
+<em><a href="redirect.php?tid=3438298&amp;goto=lastpost#lastpost">2026-3-18 09:15</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3438348&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3438348&amp;highlight=" target="_blank" >脑洞一下，是不是应该开个出口关税</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-3-18</em>
+</td>
+<td class="nums"><strong>3</strong> / <em>217</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=refrain">refrain</a></cite>
+<em><a href="redirect.php?tid=3438348&amp;goto=lastpost#lastpost">2026-3-18 07:38</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3436935&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+<img src="https://img02.4d4y.com/forum/images/default/pollsmall.gif" alt="投票" />
+</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3436935&amp;highlight=" target="_blank" >有男同胞觉得美甲好看的么？</a>
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-3-9</em>
+</td>
+<td class="nums"><strong>19</strong> / <em>863</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=zldrover">zldrover</a></cite>
+<em><a href="redirect.php?tid=3436935&amp;goto=lastpost#lastpost">2026-3-10 18:37</a></em>
+</td>
+</tr>
+</tbody><tbody>
+<tr>
+<td class="folder">
+<a href="viewthread.php?tid=3436507&amp;highlight=" title="新窗口打开" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th class="subject">
+<label>
+&nbsp;
+</label>
+<a href="viewthread.php?tid=3436507&amp;highlight=" target="_blank" >对比了下生物质燃料取暖炉，差距还是蛮大的。</a>
+<img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+</th>
+<td class="forum"><a href="forumdisplay.php?fid=2">Discovery</a></td>
+<td class="author">
+<cite>
+<a href="space.php?uid=141634">hummer1114</a>
+</cite>
+<em>2026-3-7</em>
+</td>
+<td class="nums"><strong>45</strong> / <em>1338</em></td>
+<td class="lastpost">
+<cite><a href="space.php?username=Kvass">Kvass</a></cite>
+<em><a href="redirect.php?tid=3436507&amp;goto=lastpost#lastpost">2026-3-8 11:22</a></em>
+</td>
+</tr>
+</tbody>
+</table>
+<div class="pages_btns s_clear"><div class="pages"><strong>1</strong><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=2">2</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=3">3</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=4">4</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=5">5</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=6">6</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=7">7</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=8">8</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=9">9</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=10">10</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=14" class="last">... 14</a><a href="search.php?searchid=415&orderby=lastpost&ascdesc=desc&searchsubmit=yes&amp;page=2" class="next">下一页</a></div></div></div>
+</div>
+
+
+<script type="text/javascript">
+</script></div><div id="ad_footerbanner1"></div><div id="ad_footerbanner2"></div><div id="ad_footerbanner3"></div>
+
+<div id="footer">
+<div class="wrap s_clear">
+<div id="footlink">
+<p>
+<strong><a href="https://www.4d4y.com/" target="_blank">4D4Y</a></strong>
+<span class="pipe">|</span><a href="/cdn-cgi/l/email-protection#741a1b161b100d344010400d5a171b19">联系我们</a>
+<span class="pipe">|</span><a href="stats.php">论坛统计</a></p>
+<p class="smalltext">
+GMT+8, 2026-11-27 15:59.
+</p>
+</div>
+<div id="rightinfo">
+<p>Powered by Discuz!</p>
+<p></p>
+
+
+
+</div></div>
+</div>
+<script data-cfasync="false" src="/cdn-cgi/scripts/5c5dd728/cloudflare-static/email-decode.min.js"></script><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"5139f259ef7446659a350f2ed7f97713","r":1,"spa":2}' crossorigin="anonymous"></script>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a60f98319b6d0893',t:'MTc5NTc2NjM3Nw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a60f98319b6d0893',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
+

@@ -1,11 +1,19 @@
 import 'content.dart';
 import 'trade_signal.dart';
+import 'user_profile.dart';
 
 enum ThreadListMode { latest, hot, digest }
 
 enum SessionState { authenticated, expired, unauthenticated }
 
-enum ForumCapability { passwordLogin, securityQuestion, subforums, hot, digest }
+enum ForumCapability {
+  passwordLogin,
+  securityQuestion,
+  subforums,
+  hot,
+  digest,
+  userProfile,
+}
 
 final class Board {
   const Board({
@@ -203,6 +211,7 @@ final class Post {
     this.clientTag,
     this.changedAt,
     this.isDeleted = false,
+    this.authorPreview,
   });
 
   final String id;
@@ -219,6 +228,7 @@ final class Post {
   final String contentHash;
   final DateTime? changedAt;
   final bool isDeleted;
+  final AuthorPreview? authorPreview;
 
   Post copyWith({
     int? floor,
@@ -229,6 +239,7 @@ final class Post {
     String? clientTag,
     DateTime? changedAt,
     bool? isDeleted,
+    AuthorPreview? authorPreview,
   }) {
     return Post(
       id: id,
@@ -245,6 +256,7 @@ final class Post {
       contentHash: contentHash ?? this.contentHash,
       changedAt: changedAt ?? this.changedAt,
       isDeleted: isDeleted ?? this.isDeleted,
+      authorPreview: authorPreview ?? this.authorPreview,
     );
   }
 

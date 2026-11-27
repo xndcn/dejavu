@@ -22,6 +22,9 @@
 | `d-thread-3477540.html` | `research/site-v5/d-thread-3477540.html`（2026-11-25） | 非法 `http://data:` 图片 URL 不中止整页，24 楼 |
 | `d-thread-3477299.html` | `research/site-v5/d-thread-3477299.html`（2026-11-25） | 带 `#/job/…` fragment 的绝对链接，23 楼 |
 | `d-thread-3477968.html` | `research/site-v5/d-thread-3477968.html`（2026-11-25） | 真实 `blockcode`、复制按钮排除、代码换行和空行，6 楼 |
+| `d-space-self.html` | 2026-11-27 真实登录态 `space.php`（已脱敏为 `testuser`/`uid=1`） | 本人空间资料、在线时长（总计/本月/升级剩余）、积分、信用评价、IP 已脱敏 |
+| `d-space-141634.html` | 2026-11-27 真实登录态 `space.php?uid=141634`（已脱敏） | 他人空间资料、发帖数级别/星标、每日均帖、页面访问量、信用评价、搜索帖子入口 |
+| `d-user-threads-141634.html` | 2026-11-27 真实登录态 `search.php?srchuid=141634`（已脱敏） | 用户主题搜索结果表、精华/图片标记、版块名与 `searchid` 分页 |
 | `logging.html` | `research/site/logging.html` | 登录表单与 formhash |
 | `login-result.html` | `research/site/login-result.html` | 登录成功结果 |
 

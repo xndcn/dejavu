@@ -195,3 +195,36 @@ class LlmUsageLogTable extends Table {
   IntColumn get cachedTokens => integer().nullable()();
   RealColumn get estimatedCost => real().nullable()();
 }
+
+@DataClassName('ReadingActivityRow')
+class ReadingActivityTable extends Table {
+  @override
+  String get tableName => 'reading_activity';
+
+  TextColumn get siteId => text()();
+  TextColumn get dateKey => text()();
+  IntColumn get hourBucket => integer()();
+  IntColumn get openedCount => integer().withDefault(const Constant(0))();
+  IntColumn get activeSeconds => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{
+    siteId,
+    dateKey,
+    hourBucket,
+  };
+}
+
+@DataClassName('UserProfileCacheRow')
+class UserProfileCacheTable extends Table {
+  @override
+  String get tableName => 'user_profile_cache';
+
+  TextColumn get siteId => text()();
+  TextColumn get userId => text()();
+  TextColumn get profileJson => text()();
+  IntColumn get fetchedAtMs => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, userId};
+}

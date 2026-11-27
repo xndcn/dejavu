@@ -5716,6 +5716,710 @@ class LlmUsageLogTableCompanion extends UpdateCompanion<LlmUsageLogRow> {
   }
 }
 
+class $ReadingActivityTableTable extends ReadingActivityTable
+    with TableInfo<$ReadingActivityTableTable, ReadingActivityRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ReadingActivityTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _dateKeyMeta = const VerificationMeta(
+    'dateKey',
+  );
+  @override
+  late final GeneratedColumn<String> dateKey = GeneratedColumn<String>(
+    'date_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _hourBucketMeta = const VerificationMeta(
+    'hourBucket',
+  );
+  @override
+  late final GeneratedColumn<int> hourBucket = GeneratedColumn<int>(
+    'hour_bucket',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _openedCountMeta = const VerificationMeta(
+    'openedCount',
+  );
+  @override
+  late final GeneratedColumn<int> openedCount = GeneratedColumn<int>(
+    'opened_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _activeSecondsMeta = const VerificationMeta(
+    'activeSeconds',
+  );
+  @override
+  late final GeneratedColumn<int> activeSeconds = GeneratedColumn<int>(
+    'active_seconds',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    dateKey,
+    hourBucket,
+    openedCount,
+    activeSeconds,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'reading_activity';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ReadingActivityRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('date_key')) {
+      context.handle(
+        _dateKeyMeta,
+        dateKey.isAcceptableOrUnknown(data['date_key']!, _dateKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_dateKeyMeta);
+    }
+    if (data.containsKey('hour_bucket')) {
+      context.handle(
+        _hourBucketMeta,
+        hourBucket.isAcceptableOrUnknown(data['hour_bucket']!, _hourBucketMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_hourBucketMeta);
+    }
+    if (data.containsKey('opened_count')) {
+      context.handle(
+        _openedCountMeta,
+        openedCount.isAcceptableOrUnknown(
+          data['opened_count']!,
+          _openedCountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('active_seconds')) {
+      context.handle(
+        _activeSecondsMeta,
+        activeSeconds.isAcceptableOrUnknown(
+          data['active_seconds']!,
+          _activeSecondsMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, dateKey, hourBucket};
+  @override
+  ReadingActivityRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ReadingActivityRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      dateKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}date_key'],
+      )!,
+      hourBucket: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}hour_bucket'],
+      )!,
+      openedCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}opened_count'],
+      )!,
+      activeSeconds: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}active_seconds'],
+      )!,
+    );
+  }
+
+  @override
+  $ReadingActivityTableTable createAlias(String alias) {
+    return $ReadingActivityTableTable(attachedDatabase, alias);
+  }
+}
+
+class ReadingActivityRow extends DataClass
+    implements Insertable<ReadingActivityRow> {
+  final String siteId;
+  final String dateKey;
+  final int hourBucket;
+  final int openedCount;
+  final int activeSeconds;
+  const ReadingActivityRow({
+    required this.siteId,
+    required this.dateKey,
+    required this.hourBucket,
+    required this.openedCount,
+    required this.activeSeconds,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['date_key'] = Variable<String>(dateKey);
+    map['hour_bucket'] = Variable<int>(hourBucket);
+    map['opened_count'] = Variable<int>(openedCount);
+    map['active_seconds'] = Variable<int>(activeSeconds);
+    return map;
+  }
+
+  ReadingActivityTableCompanion toCompanion(bool nullToAbsent) {
+    return ReadingActivityTableCompanion(
+      siteId: Value(siteId),
+      dateKey: Value(dateKey),
+      hourBucket: Value(hourBucket),
+      openedCount: Value(openedCount),
+      activeSeconds: Value(activeSeconds),
+    );
+  }
+
+  factory ReadingActivityRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ReadingActivityRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      dateKey: serializer.fromJson<String>(json['dateKey']),
+      hourBucket: serializer.fromJson<int>(json['hourBucket']),
+      openedCount: serializer.fromJson<int>(json['openedCount']),
+      activeSeconds: serializer.fromJson<int>(json['activeSeconds']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'dateKey': serializer.toJson<String>(dateKey),
+      'hourBucket': serializer.toJson<int>(hourBucket),
+      'openedCount': serializer.toJson<int>(openedCount),
+      'activeSeconds': serializer.toJson<int>(activeSeconds),
+    };
+  }
+
+  ReadingActivityRow copyWith({
+    String? siteId,
+    String? dateKey,
+    int? hourBucket,
+    int? openedCount,
+    int? activeSeconds,
+  }) => ReadingActivityRow(
+    siteId: siteId ?? this.siteId,
+    dateKey: dateKey ?? this.dateKey,
+    hourBucket: hourBucket ?? this.hourBucket,
+    openedCount: openedCount ?? this.openedCount,
+    activeSeconds: activeSeconds ?? this.activeSeconds,
+  );
+  ReadingActivityRow copyWithCompanion(ReadingActivityTableCompanion data) {
+    return ReadingActivityRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      dateKey: data.dateKey.present ? data.dateKey.value : this.dateKey,
+      hourBucket: data.hourBucket.present
+          ? data.hourBucket.value
+          : this.hourBucket,
+      openedCount: data.openedCount.present
+          ? data.openedCount.value
+          : this.openedCount,
+      activeSeconds: data.activeSeconds.present
+          ? data.activeSeconds.value
+          : this.activeSeconds,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReadingActivityRow(')
+          ..write('siteId: $siteId, ')
+          ..write('dateKey: $dateKey, ')
+          ..write('hourBucket: $hourBucket, ')
+          ..write('openedCount: $openedCount, ')
+          ..write('activeSeconds: $activeSeconds')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(siteId, dateKey, hourBucket, openedCount, activeSeconds);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ReadingActivityRow &&
+          other.siteId == this.siteId &&
+          other.dateKey == this.dateKey &&
+          other.hourBucket == this.hourBucket &&
+          other.openedCount == this.openedCount &&
+          other.activeSeconds == this.activeSeconds);
+}
+
+class ReadingActivityTableCompanion
+    extends UpdateCompanion<ReadingActivityRow> {
+  final Value<String> siteId;
+  final Value<String> dateKey;
+  final Value<int> hourBucket;
+  final Value<int> openedCount;
+  final Value<int> activeSeconds;
+  final Value<int> rowid;
+  const ReadingActivityTableCompanion({
+    this.siteId = const Value.absent(),
+    this.dateKey = const Value.absent(),
+    this.hourBucket = const Value.absent(),
+    this.openedCount = const Value.absent(),
+    this.activeSeconds = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ReadingActivityTableCompanion.insert({
+    required String siteId,
+    required String dateKey,
+    required int hourBucket,
+    this.openedCount = const Value.absent(),
+    this.activeSeconds = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       dateKey = Value(dateKey),
+       hourBucket = Value(hourBucket);
+  static Insertable<ReadingActivityRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? dateKey,
+    Expression<int>? hourBucket,
+    Expression<int>? openedCount,
+    Expression<int>? activeSeconds,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (dateKey != null) 'date_key': dateKey,
+      if (hourBucket != null) 'hour_bucket': hourBucket,
+      if (openedCount != null) 'opened_count': openedCount,
+      if (activeSeconds != null) 'active_seconds': activeSeconds,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ReadingActivityTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? dateKey,
+    Value<int>? hourBucket,
+    Value<int>? openedCount,
+    Value<int>? activeSeconds,
+    Value<int>? rowid,
+  }) {
+    return ReadingActivityTableCompanion(
+      siteId: siteId ?? this.siteId,
+      dateKey: dateKey ?? this.dateKey,
+      hourBucket: hourBucket ?? this.hourBucket,
+      openedCount: openedCount ?? this.openedCount,
+      activeSeconds: activeSeconds ?? this.activeSeconds,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (dateKey.present) {
+      map['date_key'] = Variable<String>(dateKey.value);
+    }
+    if (hourBucket.present) {
+      map['hour_bucket'] = Variable<int>(hourBucket.value);
+    }
+    if (openedCount.present) {
+      map['opened_count'] = Variable<int>(openedCount.value);
+    }
+    if (activeSeconds.present) {
+      map['active_seconds'] = Variable<int>(activeSeconds.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReadingActivityTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('dateKey: $dateKey, ')
+          ..write('hourBucket: $hourBucket, ')
+          ..write('openedCount: $openedCount, ')
+          ..write('activeSeconds: $activeSeconds, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $UserProfileCacheTableTable extends UserProfileCacheTable
+    with TableInfo<$UserProfileCacheTableTable, UserProfileCacheRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $UserProfileCacheTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<String> userId = GeneratedColumn<String>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _profileJsonMeta = const VerificationMeta(
+    'profileJson',
+  );
+  @override
+  late final GeneratedColumn<String> profileJson = GeneratedColumn<String>(
+    'profile_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _fetchedAtMsMeta = const VerificationMeta(
+    'fetchedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> fetchedAtMs = GeneratedColumn<int>(
+    'fetched_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    userId,
+    profileJson,
+    fetchedAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'user_profile_cache';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<UserProfileCacheRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('profile_json')) {
+      context.handle(
+        _profileJsonMeta,
+        profileJson.isAcceptableOrUnknown(
+          data['profile_json']!,
+          _profileJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_profileJsonMeta);
+    }
+    if (data.containsKey('fetched_at_ms')) {
+      context.handle(
+        _fetchedAtMsMeta,
+        fetchedAtMs.isAcceptableOrUnknown(
+          data['fetched_at_ms']!,
+          _fetchedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_fetchedAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, userId};
+  @override
+  UserProfileCacheRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return UserProfileCacheRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}user_id'],
+      )!,
+      profileJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}profile_json'],
+      )!,
+      fetchedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}fetched_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $UserProfileCacheTableTable createAlias(String alias) {
+    return $UserProfileCacheTableTable(attachedDatabase, alias);
+  }
+}
+
+class UserProfileCacheRow extends DataClass
+    implements Insertable<UserProfileCacheRow> {
+  final String siteId;
+  final String userId;
+  final String profileJson;
+  final int fetchedAtMs;
+  const UserProfileCacheRow({
+    required this.siteId,
+    required this.userId,
+    required this.profileJson,
+    required this.fetchedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['user_id'] = Variable<String>(userId);
+    map['profile_json'] = Variable<String>(profileJson);
+    map['fetched_at_ms'] = Variable<int>(fetchedAtMs);
+    return map;
+  }
+
+  UserProfileCacheTableCompanion toCompanion(bool nullToAbsent) {
+    return UserProfileCacheTableCompanion(
+      siteId: Value(siteId),
+      userId: Value(userId),
+      profileJson: Value(profileJson),
+      fetchedAtMs: Value(fetchedAtMs),
+    );
+  }
+
+  factory UserProfileCacheRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return UserProfileCacheRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      userId: serializer.fromJson<String>(json['userId']),
+      profileJson: serializer.fromJson<String>(json['profileJson']),
+      fetchedAtMs: serializer.fromJson<int>(json['fetchedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'userId': serializer.toJson<String>(userId),
+      'profileJson': serializer.toJson<String>(profileJson),
+      'fetchedAtMs': serializer.toJson<int>(fetchedAtMs),
+    };
+  }
+
+  UserProfileCacheRow copyWith({
+    String? siteId,
+    String? userId,
+    String? profileJson,
+    int? fetchedAtMs,
+  }) => UserProfileCacheRow(
+    siteId: siteId ?? this.siteId,
+    userId: userId ?? this.userId,
+    profileJson: profileJson ?? this.profileJson,
+    fetchedAtMs: fetchedAtMs ?? this.fetchedAtMs,
+  );
+  UserProfileCacheRow copyWithCompanion(UserProfileCacheTableCompanion data) {
+    return UserProfileCacheRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      userId: data.userId.present ? data.userId.value : this.userId,
+      profileJson: data.profileJson.present
+          ? data.profileJson.value
+          : this.profileJson,
+      fetchedAtMs: data.fetchedAtMs.present
+          ? data.fetchedAtMs.value
+          : this.fetchedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UserProfileCacheRow(')
+          ..write('siteId: $siteId, ')
+          ..write('userId: $userId, ')
+          ..write('profileJson: $profileJson, ')
+          ..write('fetchedAtMs: $fetchedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(siteId, userId, profileJson, fetchedAtMs);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is UserProfileCacheRow &&
+          other.siteId == this.siteId &&
+          other.userId == this.userId &&
+          other.profileJson == this.profileJson &&
+          other.fetchedAtMs == this.fetchedAtMs);
+}
+
+class UserProfileCacheTableCompanion
+    extends UpdateCompanion<UserProfileCacheRow> {
+  final Value<String> siteId;
+  final Value<String> userId;
+  final Value<String> profileJson;
+  final Value<int> fetchedAtMs;
+  final Value<int> rowid;
+  const UserProfileCacheTableCompanion({
+    this.siteId = const Value.absent(),
+    this.userId = const Value.absent(),
+    this.profileJson = const Value.absent(),
+    this.fetchedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  UserProfileCacheTableCompanion.insert({
+    required String siteId,
+    required String userId,
+    required String profileJson,
+    required int fetchedAtMs,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       userId = Value(userId),
+       profileJson = Value(profileJson),
+       fetchedAtMs = Value(fetchedAtMs);
+  static Insertable<UserProfileCacheRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? userId,
+    Expression<String>? profileJson,
+    Expression<int>? fetchedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (userId != null) 'user_id': userId,
+      if (profileJson != null) 'profile_json': profileJson,
+      if (fetchedAtMs != null) 'fetched_at_ms': fetchedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  UserProfileCacheTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? userId,
+    Value<String>? profileJson,
+    Value<int>? fetchedAtMs,
+    Value<int>? rowid,
+  }) {
+    return UserProfileCacheTableCompanion(
+      siteId: siteId ?? this.siteId,
+      userId: userId ?? this.userId,
+      profileJson: profileJson ?? this.profileJson,
+      fetchedAtMs: fetchedAtMs ?? this.fetchedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (userId.present) {
+      map['user_id'] = Variable<String>(userId.value);
+    }
+    if (profileJson.present) {
+      map['profile_json'] = Variable<String>(profileJson.value);
+    }
+    if (fetchedAtMs.present) {
+      map['fetched_at_ms'] = Variable<int>(fetchedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UserProfileCacheTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('userId: $userId, ')
+          ..write('profileJson: $profileJson, ')
+          ..write('fetchedAtMs: $fetchedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$DejavuDatabase extends GeneratedDatabase {
   _$DejavuDatabase(QueryExecutor e) : super(e);
   $DejavuDatabaseManager get managers => $DejavuDatabaseManager(this);
@@ -5738,6 +6442,10 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
   late final $LlmUsageLogTableTable llmUsageLogTable = $LlmUsageLogTableTable(
     this,
   );
+  late final $ReadingActivityTableTable readingActivityTable =
+      $ReadingActivityTableTable(this);
+  late final $UserProfileCacheTableTable userProfileCacheTable =
+      $UserProfileCacheTableTable(this);
   late final Index postCacheThreadIdx = Index(
     'post_cache_thread_idx',
     'CREATE INDEX post_cache_thread_idx ON post_cache (site_id, thread_id, sort_key)',
@@ -5764,6 +6472,8 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     aiHotRadarTable,
     aiDailyDigestTable,
     llmUsageLogTable,
+    readingActivityTable,
+    userProfileCacheTable,
     postCacheThreadIdx,
     aiHotRadarLookupIdx,
     llmUsageLogTsIdx,
@@ -8678,6 +9388,454 @@ typedef $$LlmUsageLogTableTableProcessedTableManager =
       LlmUsageLogRow,
       PrefetchHooks Function()
     >;
+typedef $$ReadingActivityTableTableCreateCompanionBuilder =
+    ReadingActivityTableCompanion Function({
+      required String siteId,
+      required String dateKey,
+      required int hourBucket,
+      Value<int> openedCount,
+      Value<int> activeSeconds,
+      Value<int> rowid,
+    });
+typedef $$ReadingActivityTableTableUpdateCompanionBuilder =
+    ReadingActivityTableCompanion Function({
+      Value<String> siteId,
+      Value<String> dateKey,
+      Value<int> hourBucket,
+      Value<int> openedCount,
+      Value<int> activeSeconds,
+      Value<int> rowid,
+    });
+
+class $$ReadingActivityTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $ReadingActivityTableTable> {
+  $$ReadingActivityTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get dateKey => $composableBuilder(
+    column: $table.dateKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get hourBucket => $composableBuilder(
+    column: $table.hourBucket,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get openedCount => $composableBuilder(
+    column: $table.openedCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get activeSeconds => $composableBuilder(
+    column: $table.activeSeconds,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ReadingActivityTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $ReadingActivityTableTable> {
+  $$ReadingActivityTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get dateKey => $composableBuilder(
+    column: $table.dateKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get hourBucket => $composableBuilder(
+    column: $table.hourBucket,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get openedCount => $composableBuilder(
+    column: $table.openedCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get activeSeconds => $composableBuilder(
+    column: $table.activeSeconds,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ReadingActivityTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $ReadingActivityTableTable> {
+  $$ReadingActivityTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get dateKey =>
+      $composableBuilder(column: $table.dateKey, builder: (column) => column);
+
+  GeneratedColumn<int> get hourBucket => $composableBuilder(
+    column: $table.hourBucket,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get openedCount => $composableBuilder(
+    column: $table.openedCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get activeSeconds => $composableBuilder(
+    column: $table.activeSeconds,
+    builder: (column) => column,
+  );
+}
+
+class $$ReadingActivityTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $ReadingActivityTableTable,
+          ReadingActivityRow,
+          $$ReadingActivityTableTableFilterComposer,
+          $$ReadingActivityTableTableOrderingComposer,
+          $$ReadingActivityTableTableAnnotationComposer,
+          $$ReadingActivityTableTableCreateCompanionBuilder,
+          $$ReadingActivityTableTableUpdateCompanionBuilder,
+          (
+            ReadingActivityRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $ReadingActivityTableTable,
+              ReadingActivityRow
+            >,
+          ),
+          ReadingActivityRow,
+          PrefetchHooks Function()
+        > {
+  $$ReadingActivityTableTableTableManager(
+    _$DejavuDatabase db,
+    $ReadingActivityTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ReadingActivityTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ReadingActivityTableTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ReadingActivityTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> dateKey = const Value.absent(),
+                Value<int> hourBucket = const Value.absent(),
+                Value<int> openedCount = const Value.absent(),
+                Value<int> activeSeconds = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ReadingActivityTableCompanion(
+                siteId: siteId,
+                dateKey: dateKey,
+                hourBucket: hourBucket,
+                openedCount: openedCount,
+                activeSeconds: activeSeconds,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String dateKey,
+                required int hourBucket,
+                Value<int> openedCount = const Value.absent(),
+                Value<int> activeSeconds = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ReadingActivityTableCompanion.insert(
+                siteId: siteId,
+                dateKey: dateKey,
+                hourBucket: hourBucket,
+                openedCount: openedCount,
+                activeSeconds: activeSeconds,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ReadingActivityTableTable, ReadingActivityRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $ReadingActivityTableTable,
+                    ReadingActivityRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ReadingActivityTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $ReadingActivityTableTable,
+      ReadingActivityRow,
+      $$ReadingActivityTableTableFilterComposer,
+      $$ReadingActivityTableTableOrderingComposer,
+      $$ReadingActivityTableTableAnnotationComposer,
+      $$ReadingActivityTableTableCreateCompanionBuilder,
+      $$ReadingActivityTableTableUpdateCompanionBuilder,
+      (
+        ReadingActivityRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $ReadingActivityTableTable,
+          ReadingActivityRow
+        >,
+      ),
+      ReadingActivityRow,
+      PrefetchHooks Function()
+    >;
+typedef $$UserProfileCacheTableTableCreateCompanionBuilder =
+    UserProfileCacheTableCompanion Function({
+      required String siteId,
+      required String userId,
+      required String profileJson,
+      required int fetchedAtMs,
+      Value<int> rowid,
+    });
+typedef $$UserProfileCacheTableTableUpdateCompanionBuilder =
+    UserProfileCacheTableCompanion Function({
+      Value<String> siteId,
+      Value<String> userId,
+      Value<String> profileJson,
+      Value<int> fetchedAtMs,
+      Value<int> rowid,
+    });
+
+class $$UserProfileCacheTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $UserProfileCacheTableTable> {
+  $$UserProfileCacheTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get profileJson => $composableBuilder(
+    column: $table.profileJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get fetchedAtMs => $composableBuilder(
+    column: $table.fetchedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$UserProfileCacheTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $UserProfileCacheTableTable> {
+  $$UserProfileCacheTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get profileJson => $composableBuilder(
+    column: $table.profileJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get fetchedAtMs => $composableBuilder(
+    column: $table.fetchedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$UserProfileCacheTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $UserProfileCacheTableTable> {
+  $$UserProfileCacheTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<String> get profileJson => $composableBuilder(
+    column: $table.profileJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get fetchedAtMs => $composableBuilder(
+    column: $table.fetchedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$UserProfileCacheTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $UserProfileCacheTableTable,
+          UserProfileCacheRow,
+          $$UserProfileCacheTableTableFilterComposer,
+          $$UserProfileCacheTableTableOrderingComposer,
+          $$UserProfileCacheTableTableAnnotationComposer,
+          $$UserProfileCacheTableTableCreateCompanionBuilder,
+          $$UserProfileCacheTableTableUpdateCompanionBuilder,
+          (
+            UserProfileCacheRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $UserProfileCacheTableTable,
+              UserProfileCacheRow
+            >,
+          ),
+          UserProfileCacheRow,
+          PrefetchHooks Function()
+        > {
+  $$UserProfileCacheTableTableTableManager(
+    _$DejavuDatabase db,
+    $UserProfileCacheTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$UserProfileCacheTableTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$UserProfileCacheTableTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$UserProfileCacheTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> userId = const Value.absent(),
+                Value<String> profileJson = const Value.absent(),
+                Value<int> fetchedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => UserProfileCacheTableCompanion(
+                siteId: siteId,
+                userId: userId,
+                profileJson: profileJson,
+                fetchedAtMs: fetchedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String userId,
+                required String profileJson,
+                required int fetchedAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => UserProfileCacheTableCompanion.insert(
+                siteId: siteId,
+                userId: userId,
+                profileJson: profileJson,
+                fetchedAtMs: fetchedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$UserProfileCacheTableTable, UserProfileCacheRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $UserProfileCacheTableTable,
+                    UserProfileCacheRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$UserProfileCacheTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $UserProfileCacheTableTable,
+      UserProfileCacheRow,
+      $$UserProfileCacheTableTableFilterComposer,
+      $$UserProfileCacheTableTableOrderingComposer,
+      $$UserProfileCacheTableTableAnnotationComposer,
+      $$UserProfileCacheTableTableCreateCompanionBuilder,
+      $$UserProfileCacheTableTableUpdateCompanionBuilder,
+      (
+        UserProfileCacheRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $UserProfileCacheTableTable,
+          UserProfileCacheRow
+        >,
+      ),
+      UserProfileCacheRow,
+      PrefetchHooks Function()
+    >;
 
 class $DejavuDatabaseManager {
   final _$DejavuDatabase _db;
@@ -8703,4 +9861,8 @@ class $DejavuDatabaseManager {
       $$AiDailyDigestTableTableTableManager(_db, _db.aiDailyDigestTable);
   $$LlmUsageLogTableTableTableManager get llmUsageLogTable =>
       $$LlmUsageLogTableTableTableManager(_db, _db.llmUsageLogTable);
+  $$ReadingActivityTableTableTableManager get readingActivityTable =>
+      $$ReadingActivityTableTableTableManager(_db, _db.readingActivityTable);
+  $$UserProfileCacheTableTableTableManager get userProfileCacheTable =>
+      $$UserProfileCacheTableTableTableManager(_db, _db.userProfileCacheTable);
 }

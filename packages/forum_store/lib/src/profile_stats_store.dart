@@ -1,0 +1,572 @@
+import 'dart:convert';
+
+import 'package:drift/drift.dart';
+import 'package:forum_core/forum_core.dart';
+
+import 'database.dart';
+import 'request_scheduler.dart';
+
+final class DailyReadingBucket {
+  const DailyReadingBucket({
+    required this.dateKey,
+    required this.openedCount,
+    required this.activeSeconds,
+  });
+
+  final String dateKey;
+  final int openedCount;
+  final int activeSeconds;
+
+  int get intensityScore => openedCount * 60 + activeSeconds;
+}
+
+final class BoardReadingShare {
+  const BoardReadingShare({
+    required this.boardGroupId,
+    required this.label,
+    required this.readCount,
+    required this.fraction,
+  });
+
+  final String boardGroupId;
+  final String label;
+  final int readCount;
+  final double fraction;
+}
+
+final class FootprintItem {
+  const FootprintItem({
+    required this.threadId,
+    required this.boardId,
+    required this.title,
+    required this.authorId,
+    required this.authorName,
+    required this.lastOpenedAt,
+    required this.replyCount,
+    this.lastReadPostId,
+    this.tradeSignal,
+  });
+
+  final String threadId;
+  final String boardId;
+  final String title;
+  final String authorId;
+  final String authorName;
+  final DateTime lastOpenedAt;
+  final int replyCount;
+  final String? lastReadPostId;
+  final TradeSignal? tradeSignal;
+}
+
+final class ReadingInsightsSnapshot {
+  const ReadingInsightsSnapshot({
+    required this.totalThreadsRead,
+    required this.totalActiveSeconds,
+    required this.weekActiveSeconds,
+    required this.weekThreadsOpened,
+    required this.hourlySeconds,
+    required this.hourlyOpens,
+    required this.dailyHeatmap,
+    required this.boardShares,
+    required this.aiSummaryCount,
+    required this.aiDigestCount,
+  });
+
+  final int totalThreadsRead;
+  final int totalActiveSeconds;
+  final int weekActiveSeconds;
+  final int weekThreadsOpened;
+  final List<int> hourlySeconds;
+  final List<int> hourlyOpens;
+  final List<DailyReadingBucket> dailyHeatmap;
+  final List<BoardReadingShare> boardShares;
+  final int aiSummaryCount;
+  final int aiDigestCount;
+
+  /// Hour (0..23) with highest combined reading signal, or null if no activity yet.
+  int? get peakHour {
+    var bestHour = -1;
+    var bestScore = 0;
+    for (var h = 0; h < 24; h++) {
+      final score = hourlySeconds[h] + hourlyOpens[h] * 45;
+      if (score > bestScore) {
+        bestScore = score;
+        bestHour = h;
+      }
+    }
+    return bestHour >= 0 ? bestHour : null;
+  }
+
+  /// Concise circadian rhythm persona derived from [peakHour].
+  String get rhythmPersona {
+    final h = peakHour;
+    if (h == null) return '等待记录';
+    if (h >= 22 || h < 4) return '深夜读者';
+    if (h >= 5 && h < 11) return '晨间读报';
+    if (h >= 11 && h < 15) return '午休摸鱼';
+    if (h >= 15 && h < 19) return '午后漫游';
+    return '晚间精选';
+  }
+}
+
+final class LocalUserIntersection {
+  const LocalUserIntersection({
+    required this.userId,
+    required this.readThreads,
+    required this.cachedThreads,
+    required this.cachedPostCount,
+    required this.tradeThreadCount,
+  });
+
+  final String userId;
+  final List<FootprintItem> readThreads;
+  final List<ThreadSummary> cachedThreads;
+  final int cachedPostCount;
+  final int tradeThreadCount;
+}
+
+/// Manages local reading telemetry (`reading_activity`), footprint history,
+/// local member cross-references, and SWR `UserProfile` caching.
+class ProfileStatsStore {
+  ProfileStatsStore(this._db, {DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now;
+
+  final DejavuDatabase _db;
+  final DateTime Function() _clock;
+
+  static String formatLocalDateKey(DateTime dt) {
+    final local = dt.isUtc ? dt.toLocal() : dt;
+    final y = local.year.toString().padLeft(4, '0');
+    final m = local.month.toString().padLeft(2, '0');
+    final d = local.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  /// Atomically increments local reading activity for the given timestamp's local date & hour.
+  Future<void> recordReadingActivity({
+    required String siteId,
+    DateTime? at,
+    int openedDelta = 0,
+    int activeSecondsDelta = 0,
+  }) async {
+    if (openedDelta <= 0 && activeSecondsDelta <= 0) return;
+    final local = (at ?? _clock()).toLocal();
+    final dateKey = formatLocalDateKey(local);
+    final hour = local.hour.clamp(0, 23);
+
+    await _db.customStatement(
+      '''
+      INSERT INTO reading_activity (site_id, date_key, hour_bucket, opened_count, active_seconds)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(site_id, date_key, hour_bucket) DO UPDATE SET
+        opened_count = opened_count + excluded.opened_count,
+        active_seconds = active_seconds + excluded.active_seconds
+      ''',
+      <Object>[
+        siteId,
+        dateKey,
+        hour,
+        openedDelta < 0 ? 0 : openedDelta,
+        activeSecondsDelta < 0 ? 0 : activeSecondsDelta,
+      ],
+    );
+  }
+
+  /// Computes complete local reading insights (heatmap, 24h distribution, board share, AI counts).
+  Future<ReadingInsightsSnapshot> loadReadingInsights(
+    String siteId, {
+    DateTime? now,
+    int heatmapDays = 56,
+  }) async {
+    final localNow = (now ?? _clock()).toLocal();
+    final today = DateTime(localNow.year, localNow.month, localNow.day);
+    final weekCutoffKey = formatLocalDateKey(
+      today.subtract(const Duration(days: 6)),
+    );
+    final heatmapStart = today.subtract(Duration(days: heatmapDays - 1));
+
+    final readCountRow = await _db
+        .customSelect(
+          'SELECT COUNT(*) AS cnt FROM read_state WHERE site_id = ?',
+          variables: <Variable<Object>>[Variable.withString(siteId)],
+        )
+        .getSingle();
+    final totalThreadsRead = readCountRow.read<int>('cnt');
+
+    final activityRows = await (_db.select(
+      _db.readingActivityTable,
+    )..where((t) => t.siteId.equals(siteId))).get();
+
+    var totalActiveSeconds = 0;
+    var weekActiveSeconds = 0;
+    var weekThreadsOpened = 0;
+    final hourlySeconds = List<int>.filled(24, 0);
+    final hourlyOpens = List<int>.filled(24, 0);
+    final dailyOpens = <String, int>{};
+    final dailySeconds = <String, int>{};
+
+    for (final row in activityRows) {
+      totalActiveSeconds += row.activeSeconds;
+      if (row.dateKey.compareTo(weekCutoffKey) >= 0) {
+        weekActiveSeconds += row.activeSeconds;
+        weekThreadsOpened += row.openedCount;
+      }
+      if (row.hourBucket >= 0 && row.hourBucket < 24) {
+        hourlySeconds[row.hourBucket] += row.activeSeconds;
+        hourlyOpens[row.hourBucket] += row.openedCount;
+      }
+      dailyOpens[row.dateKey] =
+          (dailyOpens[row.dateKey] ?? 0) + row.openedCount;
+      dailySeconds[row.dateKey] =
+          (dailySeconds[row.dateKey] ?? 0) + row.activeSeconds;
+    }
+
+    // Backfill sparse read_state timestamps into heatmap/hourly if reading_activity is empty
+    if (activityRows.isEmpty && totalThreadsRead > 0) {
+      final readRows = await (_db.select(
+        _db.readStateTable,
+      )..where((t) => t.siteId.equals(siteId))).get();
+      for (final r in readRows) {
+        final local = DateTime.fromMillisecondsSinceEpoch(
+          r.lastOpenedAtMs,
+          isUtc: true,
+        ).toLocal();
+        final key = formatLocalDateKey(local);
+        dailyOpens[key] = (dailyOpens[key] ?? 0) + 1;
+        hourlyOpens[local.hour] += 1;
+        if (key.compareTo(weekCutoffKey) >= 0) {
+          weekThreadsOpened += 1;
+        }
+      }
+    }
+
+    final heatmap = <DailyReadingBucket>[];
+    for (var i = 0; i < heatmapDays; i++) {
+      final day = heatmapStart.add(Duration(days: i));
+      final key = formatLocalDateKey(day);
+      heatmap.add(
+        DailyReadingBucket(
+          dateKey: key,
+          openedCount: dailyOpens[key] ?? 0,
+          activeSeconds: dailySeconds[key] ?? 0,
+        ),
+      );
+    }
+
+    // Board reading share from read_state joined with thread_meta
+    final boardRows = await _db
+        .customSelect(
+          '''
+          SELECT m.board_id, COUNT(*) AS cnt
+          FROM read_state r
+          INNER JOIN thread_meta m
+            ON m.site_id = r.site_id AND m.thread_id = r.thread_id
+          WHERE r.site_id = ?
+          GROUP BY m.board_id
+          ''',
+          variables: <Variable<Object>>[Variable.withString(siteId)],
+        )
+        .get();
+
+    var discoveryCnt = 0;
+    var buySellCnt = 0;
+    var otherCnt = 0;
+    for (final row in boardRows) {
+      final bid = row.read<String>('board_id');
+      final cnt = row.read<int>('cnt');
+      if (bid == '2' || bid == '64' || bid == '70') {
+        discoveryCnt += cnt;
+      } else if (bid == '6' || bid == '63') {
+        buySellCnt += cnt;
+      } else {
+        otherCnt += cnt;
+      }
+    }
+    final boardTotal = discoveryCnt + buySellCnt + otherCnt;
+    final boardShares = <BoardReadingShare>[];
+    if (boardTotal > 0) {
+      if (discoveryCnt > 0) {
+        boardShares.add(
+          BoardReadingShare(
+            boardGroupId: '2',
+            label: 'Discovery',
+            readCount: discoveryCnt,
+            fraction: discoveryCnt / boardTotal,
+          ),
+        );
+      }
+      if (buySellCnt > 0) {
+        boardShares.add(
+          BoardReadingShare(
+            boardGroupId: '6',
+            label: 'Buy & Sell',
+            readCount: buySellCnt,
+            fraction: buySellCnt / boardTotal,
+          ),
+        );
+      }
+      if (otherCnt > 0) {
+        boardShares.add(
+          BoardReadingShare(
+            boardGroupId: 'other',
+            label: '其他版块',
+            readCount: otherCnt,
+            fraction: otherCnt / boardTotal,
+          ),
+        );
+      }
+    }
+
+    final aiSummaryCount =
+        (await _db
+                .customSelect(
+                  'SELECT COUNT(*) AS cnt FROM ai_summary WHERE site_id = ?',
+                  variables: <Variable<Object>>[Variable.withString(siteId)],
+                )
+                .getSingle())
+            .read<int>('cnt');
+    final aiDigestCount =
+        (await _db
+                .customSelect(
+                  'SELECT COUNT(*) AS cnt FROM ai_daily_digest WHERE site_id = ?',
+                  variables: <Variable<Object>>[Variable.withString(siteId)],
+                )
+                .getSingle())
+            .read<int>('cnt');
+
+    return ReadingInsightsSnapshot(
+      totalThreadsRead: totalThreadsRead,
+      totalActiveSeconds: totalActiveSeconds,
+      weekActiveSeconds: weekActiveSeconds,
+      weekThreadsOpened: weekThreadsOpened,
+      hourlySeconds: hourlySeconds,
+      hourlyOpens: hourlyOpens,
+      dailyHeatmap: heatmap,
+      boardShares: boardShares,
+      aiSummaryCount: aiSummaryCount,
+      aiDigestCount: aiDigestCount,
+    );
+  }
+
+  /// Loads local reading footprint joined with `thread_meta`, with optional board & search filters.
+  Future<List<FootprintItem>> loadFootprint(
+    String siteId, {
+    int limit = 100,
+    int offset = 0,
+    String? boardGroupFilter,
+    String? searchQuery,
+  }) async {
+    final whereParts = <String>['r.site_id = ?'];
+    final vars = <Variable<Object>>[Variable.withString(siteId)];
+
+    if (boardGroupFilter == '2') {
+      whereParts.add("m.board_id IN ('2', '64', '70')");
+    } else if (boardGroupFilter == '6') {
+      whereParts.add("m.board_id IN ('6', '63')");
+    }
+
+    final q = searchQuery?.trim() ?? '';
+    if (q.isNotEmpty) {
+      whereParts.add('(m.title LIKE ? OR m.author_name LIKE ?)');
+      final pattern = '%$q%';
+      vars.add(Variable.withString(pattern));
+      vars.add(Variable.withString(pattern));
+    }
+
+    vars.add(Variable.withInt(limit));
+    vars.add(Variable.withInt(offset));
+
+    final rows = await _db.customSelect('''
+          SELECT r.thread_id, r.last_read_post_id, r.last_opened_at_ms,
+                 m.board_id, m.title, m.author_id, m.author_name, m.reply_count
+          FROM read_state r
+          INNER JOIN thread_meta m
+            ON m.site_id = r.site_id AND m.thread_id = r.thread_id
+          WHERE ${whereParts.join(' AND ')}
+          ORDER BY r.last_opened_at_ms DESC
+          LIMIT ? OFFSET ?
+          ''', variables: vars).get();
+
+    return rows.map((row) {
+      final boardId = row.read<String>('board_id');
+      final title = row.read<String>('title');
+      final isBuySell = boardId == '6' || boardId == '63';
+      return FootprintItem(
+        threadId: row.read<String>('thread_id'),
+        boardId: boardId,
+        title: title,
+        authorId: row.read<String>('author_id'),
+        authorName: row.read<String>('author_name'),
+        lastReadPostId: row.readNullable<String>('last_read_post_id'),
+        lastOpenedAt: DateTime.fromMillisecondsSinceEpoch(
+          row.read<int>('last_opened_at_ms'),
+          isUtc: true,
+        ),
+        replyCount: row.read<int>('reply_count'),
+        tradeSignal: isBuySell ? TradeSignalExtractor.extract(title) : null,
+      );
+    }).toList();
+  }
+
+  Future<void> deleteFootprintEntry(String siteId, String threadId) async {
+    await (_db.delete(_db.readStateTable)
+          ..where((t) => t.siteId.equals(siteId) & t.threadId.equals(threadId)))
+        .go();
+  }
+
+  /// Queries local cache for threads authored by [userId] that I read or cached, plus Buy & Sell signals.
+  Future<LocalUserIntersection> loadLocalUserIntersection(
+    String siteId,
+    String userId,
+  ) async {
+    final readRows = await _db
+        .customSelect(
+          '''
+          SELECT r.thread_id, r.last_read_post_id, r.last_opened_at_ms,
+                 m.board_id, m.title, m.author_id, m.author_name, m.reply_count
+          FROM read_state r
+          INNER JOIN thread_meta m
+            ON m.site_id = r.site_id AND m.thread_id = r.thread_id
+          WHERE r.site_id = ? AND m.author_id = ?
+          ORDER BY r.last_opened_at_ms DESC
+          LIMIT 30
+          ''',
+          variables: <Variable<Object>>[
+            Variable.withString(siteId),
+            Variable.withString(userId),
+          ],
+        )
+        .get();
+
+    final readThreads = readRows.map((row) {
+      final boardId = row.read<String>('board_id');
+      final title = row.read<String>('title');
+      final isBuySell = boardId == '6' || boardId == '63';
+      return FootprintItem(
+        threadId: row.read<String>('thread_id'),
+        boardId: boardId,
+        title: title,
+        authorId: row.read<String>('author_id'),
+        authorName: row.read<String>('author_name'),
+        lastReadPostId: row.readNullable<String>('last_read_post_id'),
+        lastOpenedAt: DateTime.fromMillisecondsSinceEpoch(
+          row.read<int>('last_opened_at_ms'),
+          isUtc: true,
+        ),
+        replyCount: row.read<int>('reply_count'),
+        tradeSignal: isBuySell ? TradeSignalExtractor.extract(title) : null,
+      );
+    }).toList();
+
+    final metaRows =
+        await (_db.select(_db.threadMetaTable)
+              ..where(
+                (t) => t.siteId.equals(siteId) & t.authorId.equals(userId),
+              )
+              ..orderBy([(t) => OrderingTerm.desc(t.lastPostAtMs)])
+              ..limit(40))
+            .get();
+
+    var tradeCount = 0;
+    final cachedThreads = metaRows.map((row) {
+      final isBuySell = row.boardId == '6' || row.boardId == '63';
+      if (isBuySell) tradeCount++;
+      return ThreadSummary(
+        id: row.threadId,
+        boardId: row.boardId,
+        title: row.title,
+        typeLabel: row.typeLabel,
+        authorName: row.authorName,
+        authorId: row.authorId,
+        createdDate: DateTime.fromMillisecondsSinceEpoch(
+          row.createdDateMs,
+          isUtc: true,
+        ),
+        replyCount: row.replyCount,
+        viewCount: row.viewCount,
+        lastPostAt: DateTime.fromMillisecondsSinceEpoch(
+          row.lastPostAtMs,
+          isUtc: true,
+        ),
+        lastPosterName: row.lastPosterName,
+        isSticky: row.isSticky,
+        hasImage: row.hasImage,
+        isDigest: row.isDigest,
+        tradeSignal: isBuySell ? TradeSignalExtractor.extract(row.title) : null,
+      );
+    }).toList();
+
+    final postCountRow = await _db
+        .customSelect(
+          'SELECT COUNT(*) AS cnt FROM post_cache WHERE site_id = ? AND author_id = ?',
+          variables: <Variable<Object>>[
+            Variable.withString(siteId),
+            Variable.withString(userId),
+          ],
+        )
+        .getSingle();
+
+    return LocalUserIntersection(
+      userId: userId,
+      readThreads: readThreads,
+      cachedThreads: cachedThreads,
+      cachedPostCount: postCountRow.read<int>('cnt'),
+      tradeThreadCount: tradeCount,
+    );
+  }
+
+  Future<UserProfile?> readCachedProfile(String siteId, String userId) async {
+    final row =
+        await (_db.select(_db.userProfileCacheTable)
+              ..where((t) => t.siteId.equals(siteId) & t.userId.equals(userId)))
+            .getSingleOrNull();
+    if (row == null) return null;
+    try {
+      final map = jsonDecode(row.profileJson) as Map<String, Object?>;
+      return UserProfile.fromJson(map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveCachedProfile(String siteId, UserProfile profile) async {
+    await _db
+        .into(_db.userProfileCacheTable)
+        .insertOnConflictUpdate(
+          UserProfileCacheTableCompanion.insert(
+            siteId: siteId,
+            userId: profile.userId,
+            profileJson: jsonEncode(profile.toJson()),
+            fetchedAtMs: profile.fetchedAt.toUtc().millisecondsSinceEpoch,
+          ),
+        );
+  }
+
+  /// SWR stream for a member's [UserProfile]: yields cached immediately if present,
+  /// then revalidates from [adapter] when stale or [force] is true.
+  Stream<UserProfile> watchUserProfile(
+    String siteId,
+    String userId, {
+    required UserProfileAdapter adapter,
+    required RequestScheduler scheduler,
+    bool force = false,
+    Duration ttl = const Duration(minutes: 15),
+    String? scope,
+  }) async* {
+    final cached = await readCachedProfile(siteId, userId);
+    if (cached != null) {
+      yield cached;
+    }
+    final isStale =
+        cached == null || _clock().toUtc().difference(cached.fetchedAt) >= ttl;
+    if (!force && !isStale) return;
+
+    final fresh = await scheduler.schedule(
+      () => adapter.fetchUserProfile(userId),
+      priority: RequestPriority.user,
+      scope: scope,
+    );
+    await saveCachedProfile(siteId, fresh);
+    yield fresh;
+  }
+}

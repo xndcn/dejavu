@@ -386,6 +386,108 @@ void main() {
         const CreateThreadRequest(boardId: '2', title: 't', body: 'b').boardId,
         '2',
       );
+
+      final preview = AuthorPreview(
+        userId: '141634',
+        username: 'hummer1114',
+        userGroup: '西方失落～',
+        rankLevel: 7,
+        isOnline: true,
+        postCount: 36527,
+        digestCount: 1,
+        credits: 1,
+        readAccess: 10,
+        onlineHours: 14544,
+        registeredAt: DateTime.utc(2005, 1, 25),
+        lastVisitAt: DateTime.utc(2026, 11, 24),
+      );
+      expect(
+        preview,
+        equals(
+          AuthorPreview(
+            userId: '141634',
+            username: 'hummer1114',
+            userGroup: '西方失落～',
+            rankLevel: 7,
+            isOnline: true,
+            postCount: 36527,
+            digestCount: 1,
+            credits: 1,
+            readAccess: 10,
+            onlineHours: 14544,
+            registeredAt: DateTime.utc(2005, 1, 25),
+            lastVisitAt: DateTime.utc(2026, 11, 24),
+          ),
+        ),
+      );
+      expect(preview.hashCode, isNonZero);
+
+      final fromPreview = UserProfile.fromPreview(preview, now);
+      expect(fromPreview.displayTitle, '西方失落～');
+      expect(fromPreview.tenureYears(DateTime.utc(2026, 11, 27)), 21);
+
+      final fullProfile = UserProfile(
+        userId: '1',
+        username: 'testuser',
+        fetchedAt: now,
+        avatarUrl: 'https://img02.4d4y.com/avatar.jpg',
+        userGroup: '初级会员',
+        postLevelTitle: '刚开始',
+        rankLevel: 1,
+        gender: '保密',
+        bioFields: const <String, String>{'来自': '上海'},
+        postCount: 57,
+        postsPerDay: 0.01,
+        digestCount: 0,
+        pageViews: 4200,
+        readAccess: 10,
+        credits: 0,
+        extCredits: const <String, int>{'威望': 0, '金钱': 0},
+        buyerCredit: 0,
+        sellerCredit: 0,
+        onlineHours: 224.17,
+        monthlyOnlineHours: 13.33,
+        upgradeRemainingHours: 16,
+        registeredAt: DateTime.utc(2012, 7, 23),
+        lastVisitAt: now,
+        lastPostAt: now,
+        threadsSearchPath: 'search.php?srchuid=1',
+      );
+      final roundTrip = UserProfile.fromJson(fullProfile.toJson());
+      expect(roundTrip.userId, '1');
+      expect(roundTrip.username, 'testuser');
+      expect(roundTrip.bioFields['来自'], '上海');
+      expect(roundTrip.extCredits['威望'], 0);
+      expect(roundTrip.onlineHours, 224.17);
+      expect(roundTrip.monthlyOnlineHours, 13.33);
+      expect(roundTrip.upgradeRemainingHours, 16);
+
+      final utPage = UserThreadsPage(
+        userId: '141634',
+        page: 1,
+        totalPages: 14,
+        totalCount: 300,
+        nextPagePath: 'search.php?searchid=415&page=2',
+        items: <UserThreadItem>[
+          UserThreadItem(
+            threadId: '3259384',
+            title: '苏州旅游汇总',
+            boardId: '2',
+            boardName: 'Discovery',
+            authorId: '141634',
+            authorName: 'hummer1114',
+            createdDate: now,
+            replyCount: 329,
+            viewCount: 15915,
+            lastPostAt: now,
+            lastPosterName: 'moondust',
+            isDigest: true,
+            hasImage: true,
+          ),
+        ],
+      );
+      expect(utPage.hasMore, isTrue);
+      expect(utPage.items.single.isDigest, isTrue);
     });
   });
 }

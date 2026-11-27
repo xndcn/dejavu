@@ -1,33 +1,37 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
-import '../../core/settings_state.dart';
 import '../ai_studio/thread_summary_panel.dart';
-import 'usage_ledger_page.dart';
+import '../profile/footprint_page.dart';
+import '../profile/profile_widgets.dart';
+import 'settings_subpages.dart';
 
-/// Editorial Settings & Preferences Hub:
-/// - Appearance & live typography preview (Paper / Obsidian / System)
-/// - BYO OpenAI-compatible LLM configuration, presets, `GET /models`, connection test
-/// - Explicit Linux `libsecret` fallback dialog (Memory-only vs `0600` file)
-/// - Token Usage Ledger + RFC 4180 CSV export
-/// - Cache metrics, clear cache (preserving read progress & AI assets), and Logout
+/// Proposal A — Editorial Dossier ("我的" 精装个人档案室):
+/// - Real 4D4Y `space.php` profile masthead (SWR cached + offline resilient)
+/// - Local reading telemetry (8-week heatmap, 24h circadian rhythm, Discovery vs Buy & Sell share)
+/// - Recent reading footprint preview with full searchable history drill-down
+/// - Grouped secondary menus for Appearance & Typography, AI Engine & Usage Ledger, and Cache & Account
+/// - Desktop (>=840px): Master-Detail workbench; Mobile (<840px): single-column dossier + pushed secondary pages
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({
     required this.onLoggedOut,
     super.key,
+    this.onOpenThread,
     this.providerBuilder,
     this.csvExportDirectoryOverride,
   });
 
   final VoidCallback onLoggedOut;
+  final ValueChanged<ThreadSelection>? onOpenThread;
   final LlmProviderBuilder? providerBuilder;
   final Directory? csvExportDirectoryOverride;
 
@@ -36,906 +40,856 @@ class SettingsPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
-  late final TextEditingController _baseUrlCtrl;
-  late final TextEditingController _modelCtrl;
-  late final TextEditingController _apiKeyCtrl;
-  late final TextEditingController _contextCtrl;
-  late final TextEditingController _maxOutCtrl;
-  late final TextEditingController _dailyLimitCtrl;
-  late final TextEditingController _monthlyLimitCtrl;
-  late final TextEditingController _inPriceCtrl;
-  late final TextEditingController _outPriceCtrl;
+  UserProfile? _profile;
+  bool _loadingProfile = false;
+  StreamSubscription<UserProfile>? _profileSub;
 
-  String _presetId = 'openai';
-  bool _aiEnabled = true;
-  bool _threadSummaryEnabled = true;
-  bool _digestDeepOpPeek = false;
-  bool _obscureApiKey = true;
-
-  bool _testingConnection = false;
-  String? _connectionStatus;
-  bool _connectionOk = false;
-
-  bool _loadingModels = false;
-  List<String> _discoveredModels = const <String>[];
-  String? _saveNotice;
-
+  ReadingInsightsSnapshot? _insights;
+  List<FootprintItem> _recentFootprint = const <FootprintItem>[];
   int? _logicalCacheBytes;
-  bool _clearingCache = false;
+  bool _resolvingSession = false;
+  bool _handledMobileDeepLink = false;
 
   @override
   void initState() {
     super.initState();
-    final s = ref.read(appSettingsProvider);
-    _presetId = s.llmPresetId;
-    _aiEnabled = s.aiEnabled;
-    _threadSummaryEnabled = s.threadSummaryEnabled;
-    _digestDeepOpPeek = s.digestDeepOpPeek;
-
-    _baseUrlCtrl = TextEditingController(text: s.llmBaseUrl);
-    _modelCtrl = TextEditingController(text: s.llmModel);
-    _apiKeyCtrl = TextEditingController(text: s.apiKey);
-    _contextCtrl = TextEditingController(text: '${s.contextWindow}');
-    _maxOutCtrl = TextEditingController(text: '${s.maxOutputTokens}');
-    _dailyLimitCtrl = TextEditingController(text: '${s.dailyTokenLimit}');
-    _monthlyLimitCtrl = TextEditingController(text: '${s.monthlyTokenLimit}');
-    _inPriceCtrl = TextEditingController(
-      text: s.inputPricePerMillion?.toString() ?? '',
-    );
-    _outPriceCtrl = TextEditingController(
-      text: s.outputPricePerMillion?.toString() ?? '',
-    );
-
-    unawaited(_refreshCacheSize());
+    unawaited(_bootstrapData(forceProfile: false));
   }
 
   @override
   void dispose() {
-    _baseUrlCtrl.dispose();
-    _modelCtrl.dispose();
-    _apiKeyCtrl.dispose();
-    _contextCtrl.dispose();
-    _maxOutCtrl.dispose();
-    _dailyLimitCtrl.dispose();
-    _monthlyLimitCtrl.dispose();
-    _inPriceCtrl.dispose();
-    _outPriceCtrl.dispose();
+    unawaited(_profileSub?.cancel());
     super.dispose();
   }
 
-  Future<void> _refreshCacheSize() async {
+  Future<void> _bootstrapData({required bool forceProfile}) async {
+    unawaited(_loadLocalTelemetry());
+    var session = ref.read(currentSessionProvider);
+    if (session == null && !_resolvingSession) {
+      _resolvingSession = true;
+      try {
+        final restored = await ref.read(forumAdapterProvider).restoreSession();
+        if (restored != null && mounted) {
+          await ref.read(currentSessionProvider.notifier).setSession(restored);
+          session = restored;
+        }
+      } catch (_) {
+      } finally {
+        _resolvingSession = false;
+      }
+    }
+    if (session != null && mounted) {
+      _watchSelfProfile(session.userId, force: forceProfile);
+    }
+  }
+
+  void _watchSelfProfile(String userId, {required bool force}) {
+    unawaited(_profileSub?.cancel());
+    final adapter = ref.read(forumAdapterProvider);
+    if (adapter is! UserProfileAdapter) return;
+    if (mounted) setState(() => _loadingProfile = true);
+    final deps = ref.read(appDependenciesProvider);
+    _profileSub = deps.profileStatsStore
+        .watchUserProfile(
+          adapter.siteId,
+          userId,
+          adapter: adapter,
+          scheduler: deps.scheduler,
+          force: force,
+          scope: 'profile:self',
+        )
+        .listen(
+          (fresh) {
+            if (!mounted) return;
+            setState(() {
+              _profile = fresh;
+              _loadingProfile = false;
+            });
+          },
+          onError: (_) {
+            if (mounted) setState(() => _loadingProfile = false);
+          },
+          onDone: () {
+            if (mounted && _loadingProfile) {
+              setState(() => _loadingProfile = false);
+            }
+          },
+        );
+  }
+
+  Future<void> _loadLocalTelemetry() async {
+    final deps = ref.read(appDependenciesProvider);
+    final siteId = deps.repository.siteId;
     try {
-      final bytes = await ref
-          .read(appDependenciesProvider)
-          .cacheEvictor
-          .computeLogicalCacheBytes();
-      if (mounted) setState(() => _logicalCacheBytes = bytes);
+      final results = await Future.wait<Object>(<Future<Object>>[
+        deps.profileStatsStore.loadReadingInsights(siteId),
+        deps.profileStatsStore.loadFootprint(siteId, limit: 4),
+        deps.cacheEvictor.computeLogicalCacheBytes(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _insights = results[0] as ReadingInsightsSnapshot;
+        _recentFootprint = results[1] as List<FootprintItem>;
+        _logicalCacheBytes = results[2] as int;
+      });
     } catch (_) {}
   }
 
-  AppSettings _draftSettings() {
-    final current = ref.read(appSettingsProvider);
-    return current.copyWith(
-      aiEnabled: _aiEnabled,
-      threadSummaryEnabled: _threadSummaryEnabled,
-      digestDeepOpPeek: _digestDeepOpPeek,
-      llmPresetId: _presetId,
-      llmBaseUrl: _baseUrlCtrl.text.trim(),
-      llmModel: _modelCtrl.text.trim(),
-      apiKey: _apiKeyCtrl.text.trim(),
-      contextWindow: int.tryParse(_contextCtrl.text.trim()) ?? 128000,
-      maxOutputTokens: int.tryParse(_maxOutCtrl.text.trim()) ?? 900,
-      dailyTokenLimit: int.tryParse(_dailyLimitCtrl.text.trim()) ?? 300000,
-      monthlyTokenLimit: int.tryParse(_monthlyLimitCtrl.text.trim()) ?? 5000000,
-      inputPricePerMillion: double.tryParse(_inPriceCtrl.text.trim()),
-      clearInputPrice: _inPriceCtrl.text.trim().isEmpty,
-      outputPricePerMillion: double.tryParse(_outPriceCtrl.text.trim()),
-      clearOutputPrice: _outPriceCtrl.text.trim().isEmpty,
-    );
-  }
-
-  Future<void> _saveLlmSettings() async {
-    final ctrl = ref.read(appSettingsProvider.notifier);
-    final ok = await ctrl.saveLlmConfig(
-      aiEnabled: _aiEnabled,
-      threadSummaryEnabled: _threadSummaryEnabled,
-      digestDeepOpPeek: _digestDeepOpPeek,
-      presetId: _presetId,
-      baseUrl: _baseUrlCtrl.text,
-      model: _modelCtrl.text,
-      contextWindow: int.tryParse(_contextCtrl.text.trim()) ?? 128000,
-      maxOutputTokens: int.tryParse(_maxOutCtrl.text.trim()) ?? 900,
-      dailyTokenLimit: int.tryParse(_dailyLimitCtrl.text.trim()) ?? 300000,
-      monthlyTokenLimit: int.tryParse(_monthlyLimitCtrl.text.trim()) ?? 5000000,
-      inputPricePerMillion: double.tryParse(_inPriceCtrl.text.trim()),
-      outputPricePerMillion: double.tryParse(_outPriceCtrl.text.trim()),
-      apiKey: _apiKeyCtrl.text,
-    );
-    if (!mounted) return;
-    if (!ok) {
-      await _showSecretFallbackDialog();
-      return;
-    }
-    unawaited(HapticFeedback.lightImpact());
-    setState(() => _saveNotice = 'AI 配置已安全保存');
-  }
-
-  Future<void> _showSecretFallbackDialog() async {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    final choice = await showDialog<SecretFallbackMode>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: tokens.bgSurface,
-        title: Text('系统密钥环不可用', style: type.sectionHeading),
-        content: Text(
-          '当前 Linux 环境无法访问 libsecret / 系统密钥环。为保障安全，Dejavu 绝不静默降级明文存储，请选择 API Key 的保存方式：',
-          style: type.quoteBody,
-        ),
-        actions: <Widget>[
-          EditorialButton(
-            key: const Key('fallback_memory_only'),
-            label: '仅本次运行保存在内存',
-            compact: true,
-            variant: EditorialButtonVariant.subtle,
-            onPressed: () => Navigator.pop(ctx, SecretFallbackMode.memoryOnly),
-          ),
-          EditorialButton(
-            key: const Key('fallback_file_0600'),
-            label: '以 0600 权限保存至私有目录',
-            compact: true,
-            onPressed: () => Navigator.pop(ctx, SecretFallbackMode.file0600),
-          ),
-        ],
+  void _openSectionOnMobile(MeWorkspaceSection section) {
+    final Widget page = switch (section) {
+      MeWorkspaceSection.appearance => const EditorialSettingsSubpageScaffold(
+        kicker: 'TYPOGRAPHY & THEME',
+        title: '外观与阅读排印',
+        child: AppearanceSettingsPanel(),
       ),
+      MeWorkspaceSection.ai => EditorialSettingsSubpageScaffold(
+        kicker: 'BYO AI STUDIO & LEDGER',
+        title: 'AI 引擎与预算账本',
+        child: AiEngineSettingsPanel(
+          providerBuilder: widget.providerBuilder,
+          csvExportDirectoryOverride: widget.csvExportDirectoryOverride,
+        ),
+      ),
+      MeWorkspaceSection.storage => EditorialSettingsSubpageScaffold(
+        kicker: 'STORAGE & SESSION',
+        title: '本地缓存与账号',
+        child: StorageAccountSettingsPanel(
+          onLoggedOut: widget.onLoggedOut,
+          onCacheCleared: () => unawaited(_loadLocalTelemetry()),
+        ),
+      ),
+      MeWorkspaceSection.overview => const SizedBox.shrink(),
+    };
+    if (section == MeWorkspaceSection.overview) return;
+    unawaited(
+      Navigator.of(context)
+          .push<void>(MaterialPageRoute<void>(builder: (_) => page))
+          .whenComplete(() {
+            if (mounted) unawaited(_loadLocalTelemetry());
+          }),
     );
-    if (choice == null || !mounted) return;
-    final ctrl = ref.read(appSettingsProvider.notifier);
-    await ctrl.switchSecretFallback(choice);
-    await _saveLlmSettings();
   }
 
-  Future<void> _fetchModels() async {
-    final draft = _draftSettings();
-    final deps = ref.read(appDependenciesProvider);
-    final provider = widget.providerBuilder != null
-        ? widget.providerBuilder!(draft)
-        : OpenAiCompatibleProvider(
-            apiKey: draft.apiKey,
-            baseUrl: draft.llmBaseUrl,
-            model: draft.llmModel.isEmpty ? 'gpt-6.1-terra' : draft.llmModel,
-            id: draft.llmPresetId,
+  void _openFootprintPage() {
+    unawaited(
+      Navigator.of(context)
+          .push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => FootprintPage(
+                onOpenThread: (selection) =>
+                    widget.onOpenThread?.call(selection),
+              ),
+            ),
+          )
+          .whenComplete(() {
+            if (mounted) unawaited(_loadLocalTelemetry());
+          }),
+    );
+  }
+
+  void _openSelfSpaceInBrowser(Session? session) {
+    if (session == null) return;
+    final adapter = ref.read(forumAdapterProvider);
+    final uri = adapter is UserProfileAdapter
+        ? adapter.userProfileWebUri(session.userId)
+        : Uri.parse(
+            'https://www.4d4y.com/forum/space.php?uid=${session.userId}',
           );
-    if (provider == null) return;
-
-    setState(() {
-      _loadingModels = true;
-      _connectionStatus = null;
-    });
-    try {
-      final models = await provider.listModels();
-      if (!mounted) return;
-      setState(() {
-        _discoveredModels = models;
-        _loadingModels = false;
-        if (_modelCtrl.text.trim().isEmpty && models.isNotEmpty) {
-          _modelCtrl.text = models.first;
-        }
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _loadingModels = false;
-        _connectionOk = false;
-        _connectionStatus = '拉取模型列表失败（可手动填写模型名）';
-      });
-    } finally {
-      provider.close();
-    }
-    // Keep reference to deps used cleanly
-    assert(deps.prefs == ref.read(appDependenciesProvider).prefs);
-  }
-
-  Future<void> _testConnection() async {
-    final draft = _draftSettings();
-    final provider = widget.providerBuilder != null
-        ? widget.providerBuilder!(draft)
-        : OpenAiCompatibleProvider(
-            apiKey: draft.apiKey,
-            baseUrl: draft.llmBaseUrl,
-            model: draft.llmModel,
-            id: draft.llmPresetId,
-          );
-    if (provider == null) {
-      setState(() {
-        _connectionOk = false;
-        _connectionStatus = '请先填写 Base URL 与模型名';
-      });
-      return;
-    }
-
-    setState(() {
-      _testingConnection = true;
-      _connectionStatus = null;
-    });
-    try {
-      final latency = await provider.testConnection();
-      if (!mounted) return;
-      unawaited(HapticFeedback.lightImpact());
-      setState(() {
-        _testingConnection = false;
-        _connectionOk = true;
-        _connectionStatus = '连接正常 · ${latency.inMilliseconds}ms';
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _testingConnection = false;
-        _connectionOk = false;
-        _connectionStatus = error is LlmException
-            ? error.message
-            : '连接失败，请检查端点与 API Key';
-      });
-    } finally {
-      provider.close();
-    }
-  }
-
-  Future<void> _clearPostCache() async {
-    setState(() => _clearingCache = true);
-    await ref.read(appDependenciesProvider).cacheEvictor.clearPostCache();
-    await _refreshCacheSize();
-    unawaited(HapticFeedback.mediumImpact());
-    if (mounted) {
-      setState(() {
-        _clearingCache = false;
-        _saveNotice = '已清空帖子正文缓存（阅读进度与 AI 摘要已完整保留）';
-      });
-    }
-  }
-
-  Future<void> _logout() async {
-    await ref.read(activeReadFlusherProvider).flushNow();
-    await ref.read(forumAdapterProvider).logout();
-    widget.onLoggedOut();
+    unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
   }
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    final settings = ref.watch(appSettingsProvider);
-
-    final fallbackLabel = switch (settings.secretFallbackMode) {
-      SecretFallbackMode.secure => '系统密钥环',
-      SecretFallbackMode.memoryOnly => '仅本次内存',
-      SecretFallbackMode.file0600 => '0600 私有文件',
-    };
+    final session = ref.watch(currentSessionProvider);
+    final activeSection = ref.watch(meWorkspaceSectionProvider);
 
     return ColoredBox(
       color: tokens.bgCanvas,
       child: SafeArea(
         bottom: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 22, 20, 96),
-              children: <Widget>[
-                Text(
-                  'PREFERENCES & AI STUDIO',
-                  style: type.microCaps.copyWith(color: tokens.accentEditorial),
-                ),
-                const SizedBox(height: 6),
-                Text('偏好设置与账本', style: type.masthead.copyWith(fontSize: 26)),
-                const SizedBox(height: 12),
-                const EditorialDatelineRule(
-                  leading: 'DÉJÀ VU · CLIENT-SIDE STUDIO',
-                  trailing: '4D4Y',
-                ),
-                const SizedBox(height: 20),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isDesktopSplit = constraints.maxWidth >= 840;
 
-                // 1. Appearance & Typography (Zero raw Material Slider/Switch!)
-                const _SectionTitle('外观与阅读排印'),
-                const SizedBox(height: 8),
-                DejavuSurface(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+            // Handle incoming deep-links (e.g., AI Studio "去配置 AI") on compact mobile
+            if (!isDesktopSplit &&
+                activeSection != MeWorkspaceSection.overview &&
+                !_handledMobileDeepLink) {
+              _handledMobileDeepLink = true;
+              final target = activeSection;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                ref
+                    .read(meWorkspaceSectionProvider.notifier)
+                    .set(MeWorkspaceSection.overview);
+                _handledMobileDeepLink = false;
+                _openSectionOnMobile(target);
+              });
+            }
+
+            if (isDesktopSplit) {
+              return _buildDesktopWorkbench(
+                context,
+                session: session,
+                activeSection: activeSection,
+              );
+            }
+            return _buildMobileDossier(context, session: session);
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopWorkbench(
+    BuildContext context, {
+    required Session? session,
+    required MeWorkspaceSection activeSection,
+  }) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final adapter = ref.watch(forumAdapterProvider);
+    final avatarCache = ref.watch(avatarCacheProvider);
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1120),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            // Left Master Column: Self Identity Card + Grouped Navigation Menu
+            SizedBox(
+              width: 344,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 22, 14, 32),
+                children: <Widget>[
+                  Row(
                     children: <Widget>[
-                      EditorialThemeSwatchRow(
-                        selected: settings.themePreference,
-                        onSelected: (pref) => ref
-                            .read(appSettingsProvider.notifier)
-                            .updateAppearance(themePreference: pref),
-                      ),
-                      const SizedBox(height: 18),
-                      Row(
-                        children: <Widget>[
-                          Text('正文字号', style: type.uiLabel),
-                          const Spacer(),
-                          Text(
-                            '${settings.bodyFontSize.toStringAsFixed(1)} px',
-                            style: type.metaMono.copyWith(
-                              color: tokens.accentEditorial,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: <Widget>[
-                          _CompactFontStep(
-                            label: 'A-',
-                            enabled: settings.bodyFontSize > 14.0,
-                            onTap: () {
-                              final next =
-                                  ((settings.bodyFontSize - 0.5) * 2).round() /
-                                  2.0;
-                              ref
-                                  .read(appSettingsProvider.notifier)
-                                  .updateAppearance(
-                                    bodyFontSize: next.clamp(14.0, 19.0),
-                                  );
-                            },
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: EditorialRulerSlider(
-                              value: (settings.bodyFontSize - 14.0) / 5.0,
-                              steps: 10,
-                              onChanged: (fraction) {
-                                final raw = 14.0 + fraction * 5.0;
-                                final snapped = ((raw * 2).round() / 2.0).clamp(
-                                  14.0,
-                                  19.0,
-                                );
-                                if (snapped != settings.bodyFontSize) {
-                                  unawaited(HapticFeedback.selectionClick());
-                                  ref
-                                      .read(appSettingsProvider.notifier)
-                                      .updateAppearance(bodyFontSize: snapped);
-                                }
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          _CompactFontStep(
-                            label: 'A+',
-                            enabled: settings.bodyFontSize < 19.0,
-                            onTap: () {
-                              final next =
-                                  ((settings.bodyFontSize + 0.5) * 2).round() /
-                                  2.0;
-                              ref
-                                  .read(appSettingsProvider.notifier)
-                                  .updateAppearance(
-                                    bodyFontSize: next.clamp(14.0, 19.0),
-                                  );
-                            },
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Text(
-                              '主标题使用衬线体（杂志排印风格）',
-                              style: type.uiLabel,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          EditorialSwitch(
-                            value: settings.useSerifHeadings,
-                            activeColor: tokens.accentEditorial,
-                            onChanged: (v) => ref
-                                .read(appSettingsProvider.notifier)
-                                .updateAppearance(useSerifHeadings: v),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      // Miniature Live Editorial Magazine Specimen Preview
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: tokens.bgCanvas,
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rMd,
-                          ),
-                          border: Border.all(color: tokens.borderHairline),
-                        ),
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
                             Text(
-                              'DISCOVERY · 实时排印标本',
+                              'PERSONAL DOSSIER',
                               style: type.microCaps.copyWith(
-                                fontSize: 10,
                                 color: tokens.accentEditorial,
                               ),
                             ),
-                            const SizedBox(height: 5),
+                            const SizedBox(height: 4),
                             Text(
-                              '克制的字距与留白，让长帖拥有精装书的呼吸感',
-                              style: type.threadHeroTitle.copyWith(
-                                fontSize: 18,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              '在 680px 黄金测度与 1.72 倍行高下，每一次阅读都安静、清晰、毫不费眼。',
-                              style: type.readingBody,
+                              '我的档案',
+                              style: type.masthead.copyWith(fontSize: 24),
                             ),
                           ],
                         ),
                       ),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 24),
-
-                // 2. BYO LLM Configuration
-                const _SectionTitle('AI 引擎配置（自带 OpenAI 兼容端点）'),
-                const SizedBox(height: 8),
-                DejavuSurface(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Text(
-                              '启用 AI 能力（总结 / 追问 / 简报 / 雷达）',
-                              style: type.uiLabel,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          EditorialSwitch(
-                            value: _aiEnabled,
-                            activeColor: tokens.accentAi,
-                            onChanged: (v) => setState(() => _aiEnabled = v),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Text('端点预设', style: type.microCaps),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: <Widget>[
-                          for (final preset in LlmEndpointPreset.all)
-                            InkWell(
-                              onTap: () {
-                                setState(() {
-                                  _presetId = preset.id;
-                                  if (preset.baseUrl.isNotEmpty) {
-                                    _baseUrlCtrl.text = preset.baseUrl;
-                                  }
-                                  _contextCtrl.text =
-                                      '${preset.defaultContextWindow}';
-                                });
-                              },
-                              borderRadius: BorderRadius.circular(
-                                DejavuThemeTokens.rPill,
-                              ),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: _presetId == preset.id
-                                      ? tokens.accentAiSoft
-                                      : tokens.bgSubtle,
-                                  borderRadius: BorderRadius.circular(
-                                    DejavuThemeTokens.rPill,
-                                  ),
-                                  border: Border.all(
-                                    color: _presetId == preset.id
-                                        ? tokens.accentAi.withValues(alpha: 0.4)
-                                        : tokens.borderHairline,
-                                  ),
-                                ),
-                                child: Text(
-                                  preset.label,
-                                  style: type.uiLabel.copyWith(
-                                    fontSize: 12,
-                                    color: _presetId == preset.id
-                                        ? tokens.accentAi
-                                        : tokens.inkSecondary,
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      _LabeledInput(
-                        label: 'Base URL',
-                        controller: _baseUrlCtrl,
-                        hint: 'https://api.openai.com/v1',
-                        fieldKey: const Key('settings_base_url'),
-                      ),
-                      const SizedBox(height: 12),
-                      _LabeledInput(
-                        label: 'API Key（当前存储：$fallbackLabel）',
-                        controller: _apiKeyCtrl,
-                        hint: 'sk-...',
-                        obscureText: _obscureApiKey,
-                        fieldKey: const Key('settings_api_key'),
-                        suffix: IconButton(
-                          onPressed: () =>
-                              setState(() => _obscureApiKey = !_obscureApiKey),
+                      if (session != null)
+                        IconButton(
+                          tooltip: '刷新 4D4Y 空间资料',
                           icon: Icon(
-                            _obscureApiKey
-                                ? FLucideIcons.eye
-                                : FLucideIcons.eyeOff,
+                            FLucideIcons.refreshCw,
                             size: 16,
-                            color: tokens.inkTertiary,
+                            color: tokens.inkSecondary,
                           ),
+                          onPressed: () =>
+                              unawaited(_bootstrapData(forceProfile: true)),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: <Widget>[
-                          Expanded(
-                            child: _LabeledInput(
-                              label: '模型名',
-                              controller: _modelCtrl,
-                              hint: '例如 gpt-6.1-terra / deepseek-chat',
-                              fieldKey: const Key('settings_model'),
-                            ),
+                      if (session != null)
+                        IconButton(
+                          tooltip: '在浏览器打开 space.php',
+                          icon: Icon(
+                            FLucideIcons.externalLink,
+                            size: 16,
+                            color: tokens.inkSecondary,
                           ),
-                          const SizedBox(width: 8),
-                          EditorialButton(
-                            key: const Key('settings_list_models'),
-                            label: _loadingModels ? '拉取中…' : '拉取模型',
-                            compact: true,
-                            variant: EditorialButtonVariant.subtle,
-                            onPressed: _loadingModels ? null : _fetchModels,
-                          ),
-                        ],
-                      ),
-                      if (_discoveredModels.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: <Widget>[
-                            for (final m in _discoveredModels.take(10))
-                              InkWell(
-                                onTap: () =>
-                                    setState(() => _modelCtrl.text = m),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: tokens.bgSubtle,
-                                    borderRadius: BorderRadius.circular(
-                                      DejavuThemeTokens.rXs,
-                                    ),
-                                  ),
-                                  child: Text(m, style: type.metaMono),
-                                ),
-                              ),
-                          ],
+                          onPressed: () => _openSelfSpaceInBrowser(session),
                         ),
-                      ],
-                      const SizedBox(height: 14),
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: _LabeledInput(
-                              label: '日预算上限 (tok)',
-                              controller: _dailyLimitCtrl,
-                              hint: '300000',
-                              keyboardType: TextInputType.number,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _LabeledInput(
-                              label: '月预算上限 (tok)',
-                              controller: _monthlyLimitCtrl,
-                              hint: '5000000',
-                              keyboardType: TextInputType.number,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: _LabeledInput(
-                              label: '输入单价 (\$/1M，可选)',
-                              controller: _inPriceCtrl,
-                              hint: '例如 2.5',
-                              keyboardType: TextInputType.number,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _LabeledInput(
-                              label: '输出单价 (\$/1M，可选)',
-                              controller: _outPriceCtrl,
-                              hint: '例如 10.0',
-                              keyboardType: TextInputType.number,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: <Widget>[
-                          EditorialButton(
-                            key: const Key('settings_save_llm'),
-                            label: '保存配置',
-                            icon: FLucideIcons.check,
-                            variant: EditorialButtonVariant.ai,
-                            onPressed: _saveLlmSettings,
-                          ),
-                          EditorialButton(
-                            key: const Key('settings_test_connection'),
-                            label: _testingConnection ? '测试中…' : '测试连接',
-                            icon: FLucideIcons.activity,
-                            variant: EditorialButtonVariant.subtle,
-                            onPressed: _testingConnection
-                                ? null
-                                : _testConnection,
-                          ),
-                          if (_connectionStatus != null)
-                            Text(
-                              _connectionStatus!,
-                              style: type.metaMono.copyWith(
-                                color: _connectionOk
-                                    ? tokens.semanticTrade
-                                    : tokens.semanticDanger,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                        ],
-                      ),
-                      if (_saveNotice != null) ...<Widget>[
-                        const SizedBox(height: 10),
-                        Text(
-                          _saveNotice!,
-                          style: type.metaMono.copyWith(
-                            color: tokens.semanticTrade,
-                          ),
-                        ),
-                      ],
                     ],
                   ),
-                ),
-
-                const SizedBox(height: 24),
-
-                // 3. Token Usage Ledger
-                UsageLedgerCard(
-                  exportDirectoryOverride: widget.csvExportDirectoryOverride,
-                ),
-
-                const SizedBox(height: 24),
-
-                // 4. Storage & Session
-                const _SectionTitle('本地存储与账号'),
-                const SizedBox(height: 8),
-                DejavuSurface(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Text(
-                                  '帖子缓存占用（200 MiB 自动淘汰上限）',
-                                  style: type.uiLabel,
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  _logicalCacheBytes == null
-                                      ? '计算中…'
-                                      : _formatBytes(_logicalCacheBytes!),
-                                  style: type.metaMono,
-                                ),
-                              ],
-                            ),
-                          ),
-                          EditorialButton(
-                            key: const Key('settings_clear_cache'),
-                            label: _clearingCache ? '清理中…' : '清空帖子缓存',
-                            icon: FLucideIcons.trash2,
-                            compact: true,
-                            variant: EditorialButtonVariant.subtle,
-                            onPressed: _clearingCache ? null : _clearPostCache,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      Divider(height: 1, color: tokens.borderHairline),
-                      const SizedBox(height: 14),
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Text(
-                              '退出当前 4D4Y 账号并清除本地 Cookie',
-                              style: type.uiLabel.copyWith(
-                                color: tokens.inkSecondary,
-                              ),
-                            ),
-                          ),
-                          EditorialButton(
-                            key: const Key('settings_logout'),
-                            label: '退出登录',
-                            icon: FLucideIcons.logOut,
-                            compact: true,
-                            variant: EditorialButtonVariant.subtle,
-                            onPressed: _logout,
-                          ),
-                        ],
-                      ),
-                    ],
+                  const SizedBox(height: 12),
+                  UserProfileIdentityCard(
+                    userId: session?.userId ?? '0',
+                    username: session?.username ?? '4D4Y 成员',
+                    avatarCache: avatarCache,
+                    avatarUri: session != null
+                        ? adapter.avatarUri(session.userId)
+                        : null,
+                    profile: _profile,
+                    loading: _loadingProfile,
                   ),
-                ),
-              ],
+                  const SizedBox(height: 18),
+                  Text('工作台导航', style: type.microCaps),
+                  const SizedBox(height: 8),
+                  DejavuSurface(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    child: _buildSettingsMenuColumn(
+                      context,
+                      includeOverview: true,
+                      activeSection: activeSection,
+                      onSelect: (sec) {
+                        ref.read(meWorkspaceSectionProvider.notifier).set(sec);
+                        if (sec == MeWorkspaceSection.overview) {
+                          unawaited(_loadLocalTelemetry());
+                        }
+                      },
+                    ),
+                  ),
+                ],
+              ),
             ),
+            VerticalDivider(width: 1, color: tokens.borderHairline),
+            // Right Detail Column: Active Dossier / Secondary Settings Panel
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(28, 22, 28, 48),
+                children: <Widget>[
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 720),
+                    child: switch (activeSection) {
+                      MeWorkspaceSection.overview => _buildInsightsAndFootprint(
+                        context,
+                        wide: true,
+                      ),
+                      MeWorkspaceSection.appearance =>
+                        const AppearanceSettingsPanel(),
+                      MeWorkspaceSection.ai => AiEngineSettingsPanel(
+                        providerBuilder: widget.providerBuilder,
+                        csvExportDirectoryOverride:
+                            widget.csvExportDirectoryOverride,
+                      ),
+                      MeWorkspaceSection.storage => StorageAccountSettingsPanel(
+                        onLoggedOut: widget.onLoggedOut,
+                        onCacheCleared: () => unawaited(_loadLocalTelemetry()),
+                      ),
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileDossier(
+    BuildContext context, {
+    required Session? session,
+  }) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final adapter = ref.watch(forumAdapterProvider);
+    final avatarCache = ref.watch(avatarCacheProvider);
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: RefreshIndicator(
+          color: tokens.accentEditorial,
+          onRefresh: () => _bootstrapData(forceProfile: true),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 100),
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'PERSONAL DOSSIER',
+                          style: type.microCaps.copyWith(
+                            color: tokens.accentEditorial,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '我的档案',
+                          style: type.masthead.copyWith(fontSize: 26),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '快速切换主题',
+                    onPressed: () => ref
+                        .read(appSettingsProvider.notifier)
+                        .toggleThemeQuick(currentlyDark: tokens.isDark),
+                    icon: Icon(
+                      tokens.isDark ? FLucideIcons.sun : FLucideIcons.moon,
+                      size: 18,
+                      color: tokens.inkSecondary,
+                    ),
+                  ),
+                  if (session != null)
+                    IconButton(
+                      tooltip: '在浏览器打开 space.php',
+                      onPressed: () => _openSelfSpaceInBrowser(session),
+                      icon: Icon(
+                        FLucideIcons.externalLink,
+                        size: 17,
+                        color: tokens.inkSecondary,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              const EditorialDatelineRule(
+                leading: '4D4Y · SPACE & LOCAL TELEMETRY',
+                trailing: 'DÉJÀ VU',
+              ),
+              const SizedBox(height: 16),
+              UserProfileIdentityCard(
+                userId: session?.userId ?? '0',
+                username: session?.username ?? '4D4Y 成员',
+                avatarCache: avatarCache,
+                avatarUri: session != null
+                    ? adapter.avatarUri(session.userId)
+                    : null,
+                profile: _profile,
+                loading: _loadingProfile,
+              ),
+              const SizedBox(height: 20),
+              _buildInsightsAndFootprint(context, wide: false),
+              const SizedBox(height: 22),
+              Text('工作台偏好与设置', style: type.microCaps),
+              const SizedBox(height: 8),
+              DejavuSurface(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                child: _buildSettingsMenuColumn(
+                  context,
+                  includeOverview: false,
+                  activeSection: null,
+                  onSelect: _openSectionOnMobile,
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  String _formatBytes(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
-  }
-}
-
-class _SectionTitle extends StatelessWidget {
-  const _SectionTitle(this.title);
-  final String title;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildInsightsAndFootprint(
+    BuildContext context, {
+    required bool wide,
+  }) {
+    final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    return Text(title, style: type.microCaps);
+    final insights = _insights;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            Text('本地阅读洞察 · 近 8 周', style: type.microCaps),
+            if (insights != null)
+              Text(
+                '本周 ${formatReadingDuration(insights.weekActiveSeconds)} · ${insights.weekThreadsOpened} 帖',
+                style: type.metaMono.copyWith(
+                  color: tokens.accentEditorial,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (insights == null)
+          const DejavuSurface(
+            padding: EdgeInsets.all(20),
+            child: Center(
+              child: EditorialPulseSkeleton(width: 180, height: 16),
+            ),
+          )
+        else ...<Widget>[
+          if (wide)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Expanded(
+                  child: DejavuSurface(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            Text(
+                              '阅读热力图',
+                              style: type.uiLabel.copyWith(fontSize: 13),
+                            ),
+                            const Spacer(),
+                            Text(
+                              '累计 ${insights.totalThreadsRead} 帖',
+                              style: type.metaMono,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        ReadingHeatmapView(buckets: insights.dailyHeatmap),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: DejavuSurface(
+                    padding: const EdgeInsets.all(16),
+                    child: CircadianRhythmChart(insights: insights),
+                  ),
+                ),
+              ],
+            )
+          else
+            DejavuSurface(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  ReadingHeatmapView(buckets: insights.dailyHeatmap),
+                  const SizedBox(height: 14),
+                  Divider(height: 1, color: tokens.borderHairline),
+                  const SizedBox(height: 12),
+                  CircadianRhythmChart(insights: insights),
+                ],
+              ),
+            ),
+          const SizedBox(height: 10),
+          // Compact summary strip for lifetime reading & AI assets
+          DejavuSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: _MiniStatPill(
+                    label: '累计阅读',
+                    value: '${insights.totalThreadsRead} 帖',
+                    color: tokens.inkPrimary,
+                  ),
+                ),
+                Expanded(
+                  child: _MiniStatPill(
+                    label: '累计时长',
+                    value: formatReadingDuration(insights.totalActiveSeconds),
+                    color: tokens.accentEditorial,
+                  ),
+                ),
+                Expanded(
+                  child: _MiniStatPill(
+                    label: 'AI 摘要/简报',
+                    value:
+                        '${insights.aiSummaryCount} / ${insights.aiDigestCount}',
+                    color: tokens.accentAi,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+
+        const SizedBox(height: 20),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            Text('近期阅读足迹', style: type.microCaps),
+            InkWell(
+              key: const Key('me_open_all_footprint'),
+              onTap: _openFootprintPage,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      insights != null && insights.totalThreadsRead > 0
+                          ? '全部 ${insights.totalThreadsRead} 帖'
+                          : '全部足迹',
+                      style: type.metaMono.copyWith(
+                        color: tokens.accentEditorial,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      FLucideIcons.chevronRight,
+                      size: 13,
+                      color: tokens.accentEditorial,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        DejavuSurface(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          child: _recentFootprint.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Text(
+                    '打开任意帖子阅读后，这里会呈现你的最新足迹与断点续读入口。',
+                    style: type.quoteBody.copyWith(color: tokens.inkTertiary),
+                  ),
+                )
+              : Column(
+                  children: <Widget>[
+                    for (
+                      var i = 0;
+                      i < _recentFootprint.length;
+                      i++
+                    ) ...<Widget>[
+                      if (i > 0)
+                        Divider(height: 1, color: tokens.borderHairline),
+                      FootprintThreadRow(
+                        title: _recentFootprint[i].title,
+                        boardLabel: boardDisplayLabel(
+                          _recentFootprint[i].boardId,
+                        ),
+                        isBuySell:
+                            _recentFootprint[i].boardId == '6' ||
+                            _recentFootprint[i].boardId == '63',
+                        tradeSignal: _recentFootprint[i].tradeSignal,
+                        subtitle:
+                            '${_recentFootprint[i].authorName} · ${formatRelativeMoment(_recentFootprint[i].lastOpenedAt)}',
+                        onTap: () {
+                          final item = _recentFootprint[i];
+                          widget.onOpenThread?.call(
+                            ThreadSelection(
+                              threadId: item.threadId,
+                              locator: item.lastReadPostId != null
+                                  ? ContainingPost(item.lastReadPostId!)
+                                  : const PageNumber(1),
+                              initialTitle: item.title,
+                              boardId: item.boardId,
+                              authorName: item.authorName,
+                              replyCount: item.replyCount,
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSettingsMenuColumn(
+    BuildContext context, {
+    required bool includeOverview,
+    required MeWorkspaceSection? activeSection,
+    required ValueChanged<MeWorkspaceSection> onSelect,
+  }) {
+    final tokens = DejavuThemeTokens.of(context);
+    final settings = ref.watch(appSettingsProvider);
+
+    final themeName = switch (settings.themePreference) {
+      DejavuThemePreference.system => '跟随系统',
+      DejavuThemePreference.paper => '暖棉纸',
+      DejavuThemePreference.obsidian => '黑曜碳',
+    };
+    final appearanceSubtitle =
+        '$themeName · ${settings.bodyFontSize.toStringAsFixed(1)} px · ${settings.useSerifHeadings ? '衬线标题' : '无衬线'}';
+    final aiSubtitle = !settings.aiEnabled
+        ? '已关闭'
+        : settings.isLlmConfigured
+        ? '已启用 · ${settings.llmModel}'
+        : '未配置模型端点';
+    final cacheSubtitle = _logicalCacheBytes == null
+        ? '200 MiB 上限 · 账号与退出'
+        : '缓存 ${formatStorageBytes(_logicalCacheBytes!)} / 200 MiB · 退出登录';
+
+    final items = <Widget>[
+      if (includeOverview)
+        _MeMenuRow(
+          key: const Key('me_menu_overview'),
+          icon: FLucideIcons.barChart2,
+          iconColor: tokens.accentEditorial,
+          iconBg: tokens.accentEditorialSoft,
+          title: '阅读洞察与足迹',
+          subtitle: _insights == null
+              ? '热力图 · 24h 节律 · 足迹'
+              : '累计 ${_insights!.totalThreadsRead} 帖 · ${_insights!.rhythmPersona}',
+          selected: activeSection == MeWorkspaceSection.overview,
+          onTap: () => onSelect(MeWorkspaceSection.overview),
+        ),
+      _MeMenuRow(
+        key: const Key('me_menu_appearance'),
+        icon: FLucideIcons.type,
+        iconColor: tokens.accentEditorial,
+        iconBg: tokens.accentEditorialSoft,
+        title: '外观与阅读排印',
+        subtitle: appearanceSubtitle,
+        selected: activeSection == MeWorkspaceSection.appearance,
+        onTap: () => onSelect(MeWorkspaceSection.appearance),
+      ),
+      _MeMenuRow(
+        key: const Key('me_menu_ai'),
+        icon: FLucideIcons.sparkles,
+        iconColor: tokens.accentAi,
+        iconBg: tokens.accentAiSoft,
+        title: 'AI 引擎与预算账本',
+        subtitle: aiSubtitle,
+        selected: activeSection == MeWorkspaceSection.ai,
+        onTap: () => onSelect(MeWorkspaceSection.ai),
+      ),
+      _MeMenuRow(
+        key: const Key('me_menu_storage'),
+        icon: FLucideIcons.hardDrive,
+        iconColor: tokens.inkSecondary,
+        iconBg: tokens.bgSubtle,
+        title: '本地缓存与账号',
+        subtitle: cacheSubtitle,
+        selected: activeSection == MeWorkspaceSection.storage,
+        onTap: () => onSelect(MeWorkspaceSection.storage),
+      ),
+    ];
+
+    return Column(
+      children: <Widget>[
+        for (var i = 0; i < items.length; i++) ...<Widget>[
+          if (i > 0) Divider(height: 1, color: tokens.borderHairline),
+          items[i],
+        ],
+      ],
+    );
   }
 }
 
-class _CompactFontStep extends StatelessWidget {
-  const _CompactFontStep({
-    required this.label,
-    required this.enabled,
+class _MeMenuRow extends StatelessWidget {
+  const _MeMenuRow({
+    required this.icon,
+    required this.iconColor,
+    required this.iconBg,
+    required this.title,
+    required this.subtitle,
+    required this.selected,
     required this.onTap,
+    super.key,
   });
 
-  final String label;
-  final bool enabled;
+  final IconData icon;
+  final Color iconColor;
+  final Color iconBg;
+  final String title;
+  final String subtitle;
+  final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    return TactilePress(
-      enabled: enabled,
-      child: Opacity(
-        opacity: enabled ? 1.0 : 0.4,
-        child: InkWell(
-          onTap: enabled
-              ? () {
-                  unawaited(HapticFeedback.selectionClick());
-                  onTap();
-                }
-              : null,
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 11),
+        decoration: BoxDecoration(
+          color: selected ? tokens.bgSubtle : Colors.transparent,
           borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-          child: Container(
-            width: 38,
-            height: 32,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: tokens.bgSubtle,
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              border: Border.all(color: tokens.borderHairline),
+        ),
+        child: Row(
+          children: <Widget>[
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: iconBg,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              ),
+              child: Icon(icon, size: 16, color: iconColor),
             ),
-            child: Text(
-              label,
-              style: type.uiLabel.copyWith(
-                fontFamily: DejavuFonts.serif,
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    title,
+                    style: type.uiLabel.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: type.metaMono.copyWith(
+                      fontSize: 11,
+                      color: tokens.inkTertiary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ),
             ),
-          ),
+            const SizedBox(width: 6),
+            Icon(
+              FLucideIcons.chevronRight,
+              size: 16,
+              color: selected ? tokens.inkPrimary : tokens.inkTertiary,
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _LabeledInput extends StatelessWidget {
-  const _LabeledInput({
+class _MiniStatPill extends StatelessWidget {
+  const _MiniStatPill({
     required this.label,
-    required this.controller,
-    required this.hint,
-    this.fieldKey,
-    this.obscureText = false,
-    this.keyboardType,
-    this.suffix,
+    required this.value,
+    required this.color,
   });
 
   final String label;
-  final TextEditingController controller;
-  final String hint;
-  final Key? fieldKey;
-  final bool obscureText;
-  final TextInputType? keyboardType;
-  final Widget? suffix;
+  final String value;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         Text(
-          label,
-          style: type.uiLabel.copyWith(
-            fontSize: 12,
-            color: tokens.inkSecondary,
+          value,
+          style: type.metaMono.copyWith(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+            color: color,
           ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
-        const SizedBox(height: 5),
-        TextField(
-          key: fieldKey,
-          controller: controller,
-          obscureText: obscureText,
-          keyboardType: keyboardType,
-          style: type.uiLabel.copyWith(fontSize: 13.5),
-          decoration: InputDecoration(
-            hintText: hint,
-            hintStyle: TextStyle(color: tokens.inkTertiary, fontSize: 13),
-            filled: true,
-            fillColor: tokens.bgSubtle,
-            isDense: true,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 11,
-              vertical: 10,
-            ),
-            suffixIcon: suffix,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              borderSide: BorderSide(color: tokens.borderHairline),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              borderSide: BorderSide(color: tokens.borderHairline),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              borderSide: BorderSide(color: tokens.accentAi, width: 1.3),
-            ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: type.metaMono.copyWith(
+            fontSize: 10.5,
+            color: tokens.inkTertiary,
           ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
       ],
     );

@@ -89,6 +89,12 @@ abstract final class DiscuzThreadPageParser {
         clientTag: parsed.clientTag,
       );
 
+      final authorPreview = _extractAuthorPreview(
+        table,
+        authorId: authorId,
+        authorName: authorName,
+      );
+
       posts.add(
         Post(
           id: pid,
@@ -103,6 +109,7 @@ abstract final class DiscuzThreadPageParser {
           clientTag: parsed.clientTag,
           rawHtml: rawHtmlBuffer.toString(),
           contentHash: contentHash,
+          authorPreview: authorPreview,
         ),
       );
     }
@@ -190,5 +197,96 @@ abstract final class DiscuzThreadPageParser {
       if (textPage != null && textPage > maxPage) maxPage = textPage;
     }
     return (current: current, total: maxPage);
+  }
+
+  static final RegExp _rankPattern = RegExp(r'Rank:\s*(\d+)');
+  static final RegExp _doublePattern = RegExp(r'\d+(?:\.\d+)?');
+
+  static AuthorPreview? _extractAuthorPreview(
+    dom.Element table, {
+    required String authorId,
+    required String authorName,
+  }) {
+    final authorCell = table.querySelector('td.postauthor');
+    if (authorCell == null || authorId == '0') return null;
+
+    final isOnline =
+        authorCell.querySelector('div.popuserinfo')?.text.contains('当前在线') ??
+        false;
+    final userGroup = authorCell
+        .querySelector('a[href*="grouppermission"]')
+        ?.text
+        .trim();
+    final rankAlt =
+        authorCell.querySelector('img[alt^="Rank:"]')?.attributes['alt'] ?? '';
+    final rankLevel = int.tryParse(
+      _rankPattern.firstMatch(rankAlt)?.group(1) ?? '',
+    );
+
+    int? postCount;
+    int? digestCount;
+    int? credits;
+    int? readAccess;
+    double? onlineHours;
+    DateTime? registeredAt;
+    DateTime? lastVisitAt;
+
+    for (final dl in authorCell.querySelectorAll('dl')) {
+      final children = dl.children;
+      for (var i = 0; i + 1 < children.length; i++) {
+        if (children[i].localName != 'dt' ||
+            children[i + 1].localName != 'dd') {
+          continue;
+        }
+        final key = children[i].text.trim();
+        final value = children[i + 1].text
+            .replaceAll('\u00A0', ' ')
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim();
+        switch (key) {
+          case '帖子':
+            postCount = int.tryParse(
+              _digitsPattern.firstMatch(value)?.group(1) ?? '',
+            );
+          case '精华':
+            digestCount = int.tryParse(
+              _digitsPattern.firstMatch(value)?.group(1) ?? '',
+            );
+          case '积分':
+            credits = int.tryParse(
+              RegExp(r'-?\d+').firstMatch(value)?.group(0) ?? '',
+            );
+          case '阅读权限':
+            readAccess = int.tryParse(
+              _digitsPattern.firstMatch(value)?.group(1) ?? '',
+            );
+          case '在线时间':
+            onlineHours = double.tryParse(
+              _doublePattern.firstMatch(value)?.group(0) ?? '',
+            );
+          case '注册时间':
+            registeredAt = DiscuzDates.tryParseDateOnly(value);
+          case '最后登录':
+            lastVisitAt =
+                DiscuzDates.tryParseDateTime(value) ??
+                DiscuzDates.tryParseDateOnly(value);
+        }
+      }
+    }
+
+    return AuthorPreview(
+      userId: authorId,
+      username: authorName,
+      userGroup: (userGroup != null && userGroup.isNotEmpty) ? userGroup : null,
+      rankLevel: rankLevel,
+      isOnline: isOnline,
+      postCount: postCount,
+      digestCount: digestCount,
+      credits: credits,
+      readAccess: readAccess,
+      onlineHours: onlineHours,
+      registeredAt: registeredAt,
+      lastVisitAt: lastVisitAt,
+    );
   }
 }

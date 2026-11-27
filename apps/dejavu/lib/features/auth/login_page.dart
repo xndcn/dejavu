@@ -105,6 +105,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       final session = await adapter.restoreSession();
       if (!mounted) return;
       if (session != null && !_observedExpired) {
+        unawaited(
+          ref.read(currentSessionProvider.notifier).setSession(session),
+        );
         _enterHomeOnce();
         return;
       }
@@ -154,7 +157,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         : 0;
 
     try {
-      await adapter.login(
+      final session = await adapter.login(
         LoginRequest(
           username: _usernameController.text,
           password: _passwordController.text,
@@ -163,6 +166,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         ),
       );
       if (!mounted) return;
+      unawaited(ref.read(currentSessionProvider.notifier).setSession(session));
       unawaited(HapticFeedback.lightImpact());
       _enterHomeOnce();
     } on ForumException catch (error) {

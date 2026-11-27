@@ -301,7 +301,7 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
                                   onTap: () => selectTab(1),
                                 ),
                                 _MobileNavItem(
-                                  icon: FLucideIcons.slidersHorizontal,
+                                  icon: FLucideIcons.user,
                                   label: '我的',
                                   selected: activeTab == 2,
                                   onTap: () => selectTab(2),
@@ -355,10 +355,10 @@ class _DesktopIconRail extends StatelessWidget {
           ),
           const Spacer(),
           _RailButton(
-            icon: FLucideIcons.slidersHorizontal,
-            tooltip: '设置与 Token 账本',
+            icon: FLucideIcons.user,
+            tooltip: '我的档案与偏好设置',
             selected: activeIndex == 2,
-            accentColor: tokens.inkPrimary,
+            accentColor: tokens.accentEditorial,
             onTap: () => onSelect(2),
           ),
         ],

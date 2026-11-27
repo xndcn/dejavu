@@ -55,6 +55,9 @@ final class AiStudioLaunchIntent {
   final String? prefilledQuestion;
 }
 
+/// Active section inside the "我的" Editorial Dossier & Secondary Settings hub.
+enum MeWorkspaceSection { overview, appearance, ai, storage }
+
 /// Complete production dependency graph initialized before [runApp].
 final class AppDependencies {
   AppDependencies({
@@ -72,8 +75,9 @@ final class AppDependencies {
     required this.avatarCache,
     required this.prefs,
     required this.secretStore,
+    ProfileStatsStore? profileStatsStore,
     this.supportDirPath,
-  });
+  }) : profileStatsStore = profileStatsStore ?? ProfileStatsStore(database);
 
   final ForumAdapter adapter;
   final DejavuDatabase database;
@@ -89,6 +93,7 @@ final class AppDependencies {
   final AvatarDiskCache avatarCache;
   final SharedPreferences prefs;
   final SecretStore secretStore;
+  final ProfileStatsStore profileStatsStore;
   final String? supportDirPath;
 
   static Future<AppDependencies> createProduction() async {
@@ -201,6 +206,65 @@ final usageLedgerProvider = Provider<UsageLedger>(
 final avatarCacheProvider = Provider<AvatarDiskCache>(
   (ref) => ref.watch(appDependenciesProvider).avatarCache,
 );
+
+final profileStatsStoreProvider = Provider<ProfileStatsStore>(
+  (ref) => ref.watch(appDependenciesProvider).profileStatsStore,
+);
+
+/// Persisted & live current authenticated session (uid + username).
+class CurrentSessionController extends Notifier<Session?> {
+  static const String _uidKey = 'session_user_id';
+  static const String _usernameKey = 'session_username';
+  static const String _siteIdKey = 'session_site_id';
+
+  @override
+  Session? build() {
+    final prefs = ref.watch(appDependenciesProvider).prefs;
+    final uid = prefs.getString(_uidKey);
+    final username = prefs.getString(_usernameKey);
+    final siteId = prefs.getString(_siteIdKey) ?? '4d4y';
+    if (uid == null || uid.isEmpty || username == null || username.isEmpty) {
+      return null;
+    }
+    return Session(
+      siteId: siteId,
+      userId: uid,
+      username: username,
+      restoredAt: DateTime.now().toUtc(),
+    );
+  }
+
+  Future<void> setSession(Session session) async {
+    state = session;
+    final prefs = ref.read(appDependenciesProvider).prefs;
+    await prefs.setString(_siteIdKey, session.siteId);
+    await prefs.setString(_uidKey, session.userId);
+    await prefs.setString(_usernameKey, session.username);
+  }
+
+  Future<void> clearSession() async {
+    state = null;
+    final prefs = ref.read(appDependenciesProvider).prefs;
+    await prefs.remove(_uidKey);
+    await prefs.remove(_usernameKey);
+  }
+}
+
+final currentSessionProvider =
+    NotifierProvider<CurrentSessionController, Session?>(
+      CurrentSessionController.new,
+    );
+
+class _MeSectionNotifier extends Notifier<MeWorkspaceSection> {
+  @override
+  MeWorkspaceSection build() => MeWorkspaceSection.overview;
+  void set(MeWorkspaceSection value) => state = value;
+}
+
+final meWorkspaceSectionProvider =
+    NotifierProvider<_MeSectionNotifier, MeWorkspaceSection>(
+      _MeSectionNotifier.new,
+    );
 
 /// Active navigation destination index (0=Feed, 1=AI Intelligence, 2=Settings).
 class _IntStateNotifier extends Notifier<int> {
