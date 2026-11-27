@@ -27,6 +27,9 @@ class AvatarDiskCache {
   final Map<String, Future<Uint8List?>> _inFlight =
       <String, Future<Uint8List?>>{};
 
+  Future<void>? _trimTask;
+  bool _trimRequested = false;
+
   Future<Uint8List?> load(String userId, Uri uri) {
     final numeric = int.tryParse(userId);
     if (numeric == null || numeric <= 0) return Future<Uint8List?>.value(null);
@@ -44,17 +47,19 @@ class AvatarDiskCache {
     final file = dir == null ? null : File(p.join(dir.path, '$userId.jpg'));
     Uint8List? staleBytes;
 
-    if (file != null && file.existsSync()) {
+    if (file != null) {
       try {
-        final stat = file.statSync();
-        final bytes = await file.readAsBytes();
-        if (bytes.isNotEmpty) {
-          if (DateTime.now().difference(stat.modified) <= ttl) {
-            return bytes;
+        final stat = await file.stat();
+        if (stat.type == FileSystemEntityType.file) {
+          final bytes = await file.readAsBytes();
+          if (bytes.isNotEmpty) {
+            if (DateTime.now().difference(stat.modified) <= ttl) return bytes;
+            staleBytes = bytes;
           }
-          staleBytes = bytes;
         }
-      } catch (_) {}
+      } on FileSystemException {
+        // A concurrent eviction is a cache miss.
+      }
     }
 
     final downloaded = await _fetcher(uri);
@@ -79,33 +84,57 @@ class AvatarDiskCache {
     final dir = directory;
     if (dir == null) return;
     final file = File(p.join(dir.path, '$userId.jpg'));
-    if (file.existsSync()) {
-      try {
-        await file.delete();
-      } catch (_) {}
+    try {
+      await file.delete();
+    } on FileSystemException {
+      // The cache file may already have been evicted.
     }
   }
 
-  Future<void> enforceCap() async {
+  Future<void> enforceCap() {
     final dir = directory;
-    if (dir == null || !dir.existsSync()) return;
-    try {
-      final files =
-          dir
-              .listSync()
-              .whereType<File>()
-              .where((f) => f.path.endsWith('.jpg'))
-              .map((f) => (file: f, stat: f.statSync()))
-              .toList()
-            ..sort((a, b) => a.stat.modified.compareTo(b.stat.modified));
+    if (dir == null) return Future<void>.value();
+    _trimRequested = true;
+    return _trimTask ??= Future.microtask(() async {
+      try {
+        while (_trimRequested) {
+          _trimRequested = false;
+          await compute(_trimFiles, (path: dir.path, maxBytes: maxTotalBytes));
+        }
+      } finally {
+        _trimTask = null;
+      }
+    });
+  }
 
-      var total = files.fold<int>(0, (sum, e) => sum + e.stat.size);
+  static void _trimFiles(({String path, int maxBytes}) cache) {
+    final dir = Directory(cache.path);
+    try {
+      final files = <({File file, FileStat stat})>[];
+      var total = 0;
+      for (final entry in dir.listSync(followLinks: false)) {
+        if (entry is! File || !entry.path.endsWith('.jpg')) continue;
+        final stat = entry.statSync();
+        if (stat.type != FileSystemEntityType.file) continue;
+        files.add((file: entry, stat: stat));
+        total += stat.size;
+      }
+      if (total <= cache.maxBytes) return;
+      files.sort((a, b) => a.stat.modified.compareTo(b.stat.modified));
       for (final entry in files) {
-        if (total <= maxTotalBytes) break;
-        await entry.file.delete();
+        if (total <= cache.maxBytes) break;
+        // Keep avatars refreshed since the scan. Their write requests another pass.
+        final current = entry.file.statSync();
+        if (current.modified != entry.stat.modified ||
+            current.size != entry.stat.size) {
+          continue;
+        }
+        entry.file.deleteSync();
         total -= entry.stat.size;
       }
-    } catch (_) {}
+    } on FileSystemException {
+      // Cache maintenance is best effort (including a missing directory).
+    }
   }
 
   static Future<Uint8List?> _defaultFetch(Uri uri) async {

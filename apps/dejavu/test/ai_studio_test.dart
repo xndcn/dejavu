@@ -7,6 +7,7 @@ import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/ai_studio/intelligence_hub_page.dart';
+import 'package:dejavu/features/ai_studio/markdown_editorial_view.dart';
 import 'package:dejavu/features/ai_studio/thread_summary_panel.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
@@ -98,6 +99,46 @@ class _StubAdapter implements ForumAdapter {
 
 void main() {
   testWidgets(
+    'Appending Markdown reuses completed lines and updates the active line',
+    (tester) async {
+      final paper = DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper);
+      final ink = DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian);
+      Future<void> show(String text, {bool dark = false}) => tester.pumpWidget(
+        MaterialApp(
+          themeAnimationDuration: Duration.zero,
+          theme: dark ? ink : paper,
+          home: Scaffold(
+            body: AiEditorialMarkdownView(markdown: text, isStreaming: true),
+          ),
+        ),
+      );
+      const prefix = '## 已完成段落\n第一段\n';
+      await show(prefix);
+      final original = tester.widget<Text>(find.text('已完成段落'));
+      var replacements = 0;
+      var tail = '';
+      for (var i = 0; i < 12; i++) {
+        final previous = tester.widget<Text>(find.text('已完成段落'));
+        tail += '字';
+        await show(prefix + tail);
+        if (!identical(previous, tester.widget<Text>(find.text('已完成段落')))) {
+          replacements++;
+        }
+      }
+      expect(find.text(tail), findsOneWidget);
+      expect(replacements, 0);
+      await show(prefix + tail, dark: true);
+      expect(
+        tester.widget<Text>(find.text('已完成段落')).style?.color,
+        isNot(original.style?.color),
+      );
+      await show('## 新段落\n替换内容');
+      expect(find.text('已完成段落'), findsNothing);
+      expect(find.text('替换内容'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'ThreadSummaryPanel streams summary, resolves [n] citation clicks, and safely preserves cache on cancel',
     (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{
@@ -173,11 +214,13 @@ void main() {
 
       var holdSecondRun = false;
       final secondRunCompleter = Completer<void>();
+      final extraChunks = StreamController<LlmChunk>();
 
       LlmProvider buildProvider(AppSettings _) => _StubLlmProvider(
         onStream: (cancel) async* {
           if (holdSecondRun) {
             yield const LlmChunk(text: '## 正在重新生成\n- 部分输出');
+            yield* extraChunks.stream;
             final cancelled = Completer<void>();
             if (cancel?.isCancelled == true) {
               cancelled.complete();
@@ -270,6 +313,18 @@ void main() {
       await tester.pump(const Duration(milliseconds: 60));
 
       expect(find.byKey(const Key('ai_summary_cancel')), findsOneWidget);
+      final cancelButton = find.byKey(const Key('ai_summary_cancel'));
+      var footerUpdates = 0;
+      for (var i = 0; i < 12; i++) {
+        final previous = tester.widget(cancelButton);
+        extraChunks.add(const LlmChunk(text: '字'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 41));
+        if (!identical(previous, tester.widget(cancelButton))) footerUpdates++;
+      }
+      expect(find.textContaining('字字字字字字字字字字字字'), findsOneWidget);
+      expect(footerUpdates, 0);
+      unawaited(extraChunks.close());
       await tester.tap(find.byKey(const Key('ai_summary_cancel')));
       await tester.pump();
       await tester.runAsync(

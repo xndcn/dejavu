@@ -137,9 +137,6 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
       ),
       child: InkWell(
         onTap: widget.onOpenThread,
-        onSecondaryTapDown: isDesktop
-            ? (details) => _showContextMenu(context, details.globalPosition)
-            : null,
         onLongPress: !isDesktop ? () => _showMobileActionSheet(context) : null,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 13, 14, 13),
@@ -429,7 +426,11 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
           setState(() => _hovered = false);
           _cancelIntent();
         },
-        child: rowContent,
+        child: GestureDetector(
+          onSecondaryTapDown: (details) =>
+              _showContextMenu(context, details.globalPosition),
+          child: rowContent,
+        ),
       );
     } else if (defaultTargetPlatform == TargetPlatform.android) {
       rowContent = Listener(
@@ -479,6 +480,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
     if (overlay == null) return;
     final choice = await showMenu<String>(
       context: context,
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       position: RelativeRect.fromRect(
         Rect.fromLTWH(globalPos.dx, globalPos.dy, 1, 1),
         Offset.zero & overlay.size,

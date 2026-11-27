@@ -95,6 +95,7 @@ void main() {
         var fetches = 0;
         final cache = AvatarDiskCache(
           tmp,
+          maxTotalBytes: 4,
           fetcher: (uri) async {
             fetches++;
             return Uint8List.fromList(<int>[1, 2, 3, 4]);
@@ -106,6 +107,19 @@ void main() {
         expect(first, <int>[1, 2, 3, 4]);
         expect(second, <int>[1, 2, 3, 4]);
         expect(fetches, 1);
+
+        final old = File('${tmp.path}/100.jpg');
+        await old.setLastModified(DateTime.utc(2000));
+        final recent = File('${tmp.path}/200.jpg');
+        await recent.writeAsBytes([5, 6, 7, 8]);
+        final partial = File('${tmp.path}/300.jpg.download');
+        await partial.writeAsBytes([9]);
+        final trim = cache.enforceCap();
+        expect(identical(trim, cache.enforceCap()), isTrue);
+        await trim;
+        expect(await old.exists(), isFalse);
+        expect(await recent.exists(), isTrue);
+        expect(await partial.exists(), isTrue);
 
         const reparser = DiscuzIsolateReparser(useIsolate: false);
         final reparsed = await reparser.reparse(
@@ -130,6 +144,7 @@ void main() {
         tmp.deleteSync(recursive: true);
       });
 
+      var feedBuilds = 0;
       Widget wrap(Size size) {
         return ProviderScope(
           overrides: [
@@ -160,8 +175,10 @@ void main() {
                     ),
                     child: AdaptiveWorkspaceShell(
                       enableWindowControls: false,
-                      feedBuilder: (_, isWide) =>
-                          Text(isWide ? 'FEED_WIDE' : 'FEED_MOBILE'),
+                      feedBuilder: (_, isWide) {
+                        feedBuilds++;
+                        return Text(isWide ? 'FEED_WIDE' : 'FEED_MOBILE');
+                      },
                       readerBuilder: (_, sel) => Text('READER:${sel.threadId}'),
                       aiSidePaneBuilder: (_, sel) =>
                           Text('AI_PANE:${sel.threadId}'),
@@ -199,6 +216,37 @@ void main() {
       expect(find.text('FEED_WIDE'), findsOneWidget);
       expect(find.text('DÉJÀ VU'), findsWidgets);
       expect(find.text('进入情报中心'), findsOneWidget);
+
+      final initialBuilds = feedBuilds;
+      for (var step = 1; step <= 20; step++) {
+        await tester.binding.setSurfaceSize(Size(1440 - step * 4, 900));
+        await tester.pump();
+      }
+      expect(
+        feedBuilds - initialBuilds,
+        0,
+        reason: 'Resize rebuilt the feed within the expanded layout',
+      );
+
+      // Pointer updates can arrive together between frames. Only commit on release.
+      final feed = find.text('FEED_WIDE');
+      final originalWidth = tester.getSize(feed).width;
+      final divider = tester.getTopRight(feed) + const Offset(3, 30);
+      final drag = await tester.startGesture(divider);
+      await drag.moveBy(const Offset(20, 0));
+      await tester.pump();
+      final firstWidth = tester.getSize(feed).width;
+      await drag.moveBy(const Offset(8, 0));
+      await drag.moveBy(const Offset(12, 0));
+      await tester.pump();
+      expect(tester.getSize(feed).width, firstWidth + 20);
+      expect(deps.prefs.getDouble('masterPaneWidth'), isNull);
+      final committed = tester.getSize(feed).width;
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(deps.prefs.getDouble('masterPaneWidth'), committed);
+      expect(deps.prefs.getDouble('aiPaneWidth'), isNull);
+      expect(committed, greaterThan(originalWidth));
 
       // 3) Minimum Desktop size (800x540) renders cleanly with zero RenderFlex overflow
       await tester.binding.setSurfaceSize(const Size(800, 540));

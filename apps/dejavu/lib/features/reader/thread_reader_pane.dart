@@ -83,6 +83,32 @@ class ThreadReaderPane extends ConsumerStatefulWidget {
   ConsumerState<ThreadReaderPane> createState() => _ThreadReaderPaneState();
 }
 
+/// Reading order and page dividers for one version of the loaded pages.
+class _ReaderPageIndex {
+  _ReaderPageIndex(Map<int, List<Post>> pages, this.opAuthorId) {
+    final numbers = pages.keys.toList()..sort();
+    firstPage = numbers.firstOrNull ?? 1;
+    lastPage = numbers.lastOrNull ?? 1;
+    final seen = <String>{};
+    for (final number in numbers) {
+      final start = posts.length;
+      for (final post in pages[number]!) {
+        if (seen.add(post.id)) posts.add(post);
+      }
+      if (number != firstPage && start < posts.length) {
+        pageStarts[posts[start].id] = number;
+      }
+    }
+  }
+
+  final String? opAuthorId;
+  late final int firstPage;
+  late final int lastPage;
+  final posts = <Post>[];
+  final pageStarts = <String, int>{};
+  late final opPosts = posts.where((p) => p.authorId == opAuthorId).toList();
+}
+
 class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   final ScrollController _scrollController = ScrollController();
   final ListController _listController = ListController();
@@ -104,10 +130,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   bool _isOffline = false;
   int _generation = 0;
 
-  double _readingProgress = 0.0;
+  final _readingPosition = ValueNotifier<({double progress, int? floor})>((
+    progress: 0,
+    floor: null,
+  ));
   String? _lastVisiblePostId;
   int? _lastVisibleSortKey;
-  int? _lastVisibleFloor;
+
+  bool _positionUpdateScheduled = false;
   Timer? _readFlushDebounce;
 
   // Scroll-linked header title + contextual mobile chrome hiding
@@ -137,54 +167,25 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
   String get _scopeKey => 'thread:${widget.selection.threadId}';
 
-  List<Post> get _allPosts {
-    final pageNums = _loadedPages.keys.toList()..sort();
-    final seen = <String>{};
-    final out = <Post>[];
-    for (final p in pageNums) {
-      for (final post in _loadedPages[p] ?? const <Post>[]) {
-        if (seen.add(post.id)) out.add(post);
-      }
+  _ReaderPageIndex? _cachedIndex;
+  _ReaderPageIndex get _index =>
+      _cachedIndex ??= _ReaderPageIndex(_loadedPages, _opAuthorId);
+  List<Post> get _allPosts => _index.posts;
+  List<Post> get _visiblePosts =>
+      _opOnly && _opAuthorId != null ? _index.opPosts : _allPosts;
+  int get _minLoadedPage => _index.firstPage;
+  int get _maxLoadedPage => _index.lastPage;
+
+  void _storePage(ThreadPage page) {
+    _loadedPages[page.page] = page.posts;
+    if (_opAuthorId == null && page.posts.isNotEmpty) {
+      _opAuthorId =
+          page.posts.where((post) => post.floor == 1).firstOrNull?.authorId ??
+          (page.page == 1 ? page.posts.first.authorId : null);
     }
-    return out;
+    _cachedIndex = null;
+    _scheduleReadingPositionUpdate();
   }
-
-  List<Post> get _visiblePosts {
-    final all = _allPosts;
-    if (!_opOnly || _opAuthorId == null) return all;
-    return all.where((p) => p.authorId == _opAuthorId).toList();
-  }
-
-  /// Maps the first postId of each appended page (`page > _minLoadedPage`) to its page number
-  /// so book-style folio dividers render seamlessly at page seams.
-  Map<String, int> get _pageStartByPostId {
-    final pageNums = _loadedPages.keys.toList()..sort();
-    final map = <String, int>{};
-    if (pageNums.length <= 1) return map;
-    final firstPage = pageNums.first;
-    final seen = <String>{};
-    for (final p in pageNums) {
-      final list = _loadedPages[p] ?? const <Post>[];
-      String? firstUnique;
-      for (final post in list) {
-        if (seen.add(post.id)) {
-          firstUnique ??= post.id;
-        }
-      }
-      if (p > firstPage && firstUnique != null) {
-        map[firstUnique] = p;
-      }
-    }
-    return map;
-  }
-
-  int get _minLoadedPage => _loadedPages.isEmpty
-      ? 1
-      : _loadedPages.keys.reduce((a, b) => a < b ? a : b);
-
-  int get _maxLoadedPage => _loadedPages.isEmpty
-      ? 1
-      : _loadedPages.keys.reduce((a, b) => a > b ? a : b);
 
   @override
   void initState() {
@@ -198,6 +199,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _readFlusher.register(_flushReadProgress);
     _bindKeyboardHandle();
     _scrollController.addListener(_onScroll);
+    _listController.addListener(_scheduleReadingPositionUpdate);
     _watchThreadSummary();
     unawaited(_loadAnchor(widget.selection.locator, force: false));
     if (widget.selection.openAiOnEnter && widget.onOpenAiSummary != null) {
@@ -223,18 +225,16 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selection.threadId != widget.selection.threadId ||
         oldWidget.selection.locator != widget.selection.locator) {
-      unawaited(_flushReadProgress());
+      _readFlushDebounce?.cancel();
+      unawaited(_flushReadProgress(oldWidget.selection));
       _prefetcher.cancelScope('thread:${oldWidget.selection.threadId}');
       _title = widget.selection.initialTitle ?? '加载中…';
       _boardId = widget.selection.boardId ?? '2';
       _typeLabel = null;
-      _loadedPages.clear();
-      _loadingPages.clear();
       _postKeys.clear();
       _lastVisiblePostId = null;
       _lastVisibleSortKey = null;
-      _lastVisibleFloor = null;
-      _readingProgress = 0;
+      _readingPosition.value = (progress: 0, floor: null);
       _showHeaderTitle = false;
       _chromeHidden = false;
       _opOnly = false;
@@ -270,6 +270,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _unbindKeyboardHandle();
     unawaited(_anchorSub?.cancel());
     _prefetcher.cancelScope(_scopeKey);
+    _readingPosition.dispose();
     _scrollController.dispose();
     _listController.dispose();
     super.dispose();
@@ -292,7 +293,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       threadId: widget.selection.threadId,
       title: _title,
       boardId: _boardId,
-      loadedPosts: _allPosts,
+      loadedPosts: List.of(_allPosts),
     );
   }
 
@@ -309,7 +310,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _keyboardHandle.currentSnapshot = null;
   }
 
-  Future<void> _flushReadProgress() async {
+  Future<void> _flushReadProgress([ThreadSelection? selection]) async {
+    final target = selection ?? widget.selection;
     final postId = _lastVisiblePostId;
     final posts = _allPosts;
     final effectivePost = postId ?? (posts.isNotEmpty ? posts.first.id : null);
@@ -320,10 +322,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       await ref
           .read(forumRepositoryProvider)
           .saveReadProgress(
-            threadId: widget.selection.threadId,
+            threadId: target.threadId,
             lastReadPostId: effectivePost,
             lastReadSortKey: effectiveSortKey,
-            lastReadReplyCount: widget.selection.replyCount,
+            lastReadReplyCount: target.replyCount,
           );
     } catch (_) {}
   }
@@ -341,6 +343,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     setState(() {
       if (!force) {
         _loadedPages.clear();
+        _cachedIndex = null;
         _loadingPages.clear();
         _initialLoading = true;
       }
@@ -368,15 +371,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           }
           if (page.typeLabel != null) _typeLabel = page.typeLabel;
           _totalPages = page.totalPages < 1 ? 1 : page.totalPages;
-          _loadedPages[page.page] = page.posts;
-          if (_opAuthorId == null && page.posts.isNotEmpty) {
-            final opPost = page.posts.where((p) => p.floor == 1).firstOrNull;
-            if (opPost != null) {
-              _opAuthorId = opPost.authorId;
-            } else if (page.page == 1) {
-              _opAuthorId = page.posts.first.authorId;
-            }
-          }
+          _storePage(page);
           _errorMessage = null;
           _isOffline = false;
         });
@@ -408,7 +403,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           } else if (page.posts.isNotEmpty) {
             _lastVisiblePostId = page.posts.first.id;
             _lastVisibleSortKey = page.posts.first.sortKey;
-            _lastVisibleFloor = page.posts.first.floor;
+            _readingPosition.value = (
+              progress: _readingPosition.value.progress,
+              floor: page.posts.first.floor,
+            );
             unawaited(_flushReadProgress());
           }
         }
@@ -441,7 +439,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       if (!mounted || gen != _generation) return;
       setState(() {
         _loadingPages.remove(nextPage);
-        _loadedPages[page.page] = page.posts;
+        _storePage(page);
         if (page.totalPages > _totalPages) _totalPages = page.totalPages;
       });
     } catch (_) {
@@ -477,7 +475,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
       setState(() {
         _loadingPages.remove(prevPage);
-        _loadedPages[page.page] = page.posts;
+        _storePage(page);
       });
 
       if (anchor != null && _scrollController.hasClients) {
@@ -578,7 +576,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       setState(() {
         _jumpBackOrigin = _JumpBackOrigin(
           postId: _lastVisiblePostId!,
-          floor: _lastVisibleFloor,
+          floor: _readingPosition.value.floor,
           fromAiSummary: isAiCitation,
         );
         _chromeHidden = false;
@@ -633,12 +631,12 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       );
       if (mounted) {
         setState(() {
-          _loadedPages[page.page] = page.posts;
+          _storePage(page);
           if (page.totalPages > _totalPages) _totalPages = page.totalPages;
         });
       }
     }
-    return (title: _title, boardId: _boardId, posts: _allPosts);
+    return (title: _title, boardId: _boardId, posts: List.of(_allPosts));
   }
 
   void _jumpToLoadedPost(String postId, {bool animate = false}) {
@@ -722,17 +720,31 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         _maxLoadedPage < _totalPages) {
       unawaited(_loadNextPage());
     }
+  }
 
-    // Update normalized hairline progress + topmost visible floor.
+  void _scheduleReadingPositionUpdate() {
+    // The sliver reports its new visible range during layout. Read the final
+    // range after layout, including jumps and reflow without another scroll.
+    if (_positionUpdateScheduled) return;
+    _positionUpdateScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _positionUpdateScheduled = false;
+      if (!mounted || !_listController.isAttached) return;
+      _updateReadingPosition();
+    });
+  }
+
+  void _updateReadingPosition() {
     final visibleRange = _listController.visibleRange;
     final posts = _visiblePosts;
     if (visibleRange != null && posts.isNotEmpty) {
       final firstIdx = visibleRange.$1.clamp(0, posts.length - 1);
       final post = posts[firstIdx];
-      final floorChanged = _lastVisibleFloor != post.floor;
+      final previous = _readingPosition.value;
+      final postChanged =
+          post.id != _lastVisiblePostId || post.sortKey != _lastVisibleSortKey;
       _lastVisiblePostId = post.id;
       _lastVisibleSortKey = post.sortKey;
-      _lastVisibleFloor = post.floor;
 
       final pageSpan = (_maxLoadedPage - _minLoadedPage + 1).clamp(1, 9999);
       final withinLoaded = posts.length <= 1
@@ -740,10 +752,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           : firstIdx / (posts.length - 1);
       final normalized =
           ((_minLoadedPage - 1) + withinLoaded * pageSpan) / _totalPages;
-      if ((normalized - _readingProgress).abs() > 0.01 || floorChanged) {
-        setState(() => _readingProgress = normalized.clamp(0.0, 1.0));
+      if ((normalized - previous.progress).abs() > 0.01 ||
+          post.floor != previous.floor) {
+        _readingPosition.value = (
+          progress: normalized.clamp(0.0, 1.0),
+          floor: post.floor,
+        );
       }
 
+      if (!postChanged) return;
       _readFlushDebounce?.cancel();
       _readFlushDebounce = Timer(
         const Duration(milliseconds: 1200),
@@ -818,7 +835,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final posts = _visiblePosts;
     final opAuthorId =
         _opAuthorId ?? (allPosts.isNotEmpty ? allPosts.first.authorId : null);
-    final pageStarts = _pageStartByPostId;
+    final pageStarts = _index.pageStarts;
 
     final pageRangeLabel = _minLoadedPage == _maxLoadedPage
         ? '第 $_minLoadedPage / $_totalPages 页'
@@ -940,22 +957,28 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                                         TextOverflow.ellipsis,
                                                   ),
                                                 ),
-                                                if (_showHeaderTitle &&
-                                                    _lastVisibleFloor !=
-                                                        null) ...<Widget>[
-                                                  Text(
-                                                    ' · $_lastVisibleFloor 楼',
-                                                    style: type.metaMono
-                                                        .copyWith(
-                                                          fontSize: 10.5,
-                                                          color: tokens
-                                                              .accentEditorial,
-                                                          fontWeight:
-                                                              FontWeight.w600,
-                                                        ),
-                                                    maxLines: 1,
+                                                if (_showHeaderTitle)
+                                                  ValueListenableBuilder(
+                                                    valueListenable:
+                                                        _readingPosition,
+                                                    builder: (_, position, _) =>
+                                                        position.floor == null
+                                                        ? const SizedBox.shrink()
+                                                        : Text(
+                                                            ' · ${position.floor} 楼',
+                                                            style: type.metaMono
+                                                                .copyWith(
+                                                                  fontSize:
+                                                                      10.5,
+                                                                  color: tokens
+                                                                      .accentEditorial,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w600,
+                                                                ),
+                                                            maxLines: 1,
+                                                          ),
                                                   ),
-                                                ],
                                                 if (_totalPages >
                                                     1) ...<Widget>[
                                                   const SizedBox(width: 3),
@@ -1110,7 +1133,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
             ),
           ),
           // 2px hairline reading progress (always visible quietly even when chrome hides)
-          ReadingProgressHairline(progress: _readingProgress),
+          ValueListenableBuilder(
+            valueListenable: _readingPosition,
+            builder: (_, position, _) =>
+                ReadingProgressHairline(progress: position.progress),
+          ),
           if (_errorMessage != null && allPosts.isNotEmpty)
             EditorialStatusBanner(
               message: _isOffline ? '离线模式 · 正在阅读本地缓存' : _errorMessage!,
@@ -1724,11 +1751,10 @@ class _FloorCard extends StatelessWidget {
         ? (spotlightIsAi ? tokens.accentAiSoft : tokens.accentEditorialSoft)
         : Colors.transparent;
 
-    final plainCharCount = post.content.plainText().length;
-    final estMinutes = ((plainCharCount + replyCount * 45) / 420).ceil().clamp(
-      1,
-      60,
-    );
+    late final estMinutes =
+        ((post.content.plainText().length + replyCount * 45) / 420)
+            .ceil()
+            .clamp(1, 60);
 
     return AnimatedContainer(
       duration: DejavuMotion.standard(context),
@@ -1944,6 +1970,7 @@ class _FloorCard extends StatelessWidget {
     if (overlay == null) return;
     final choice = await showMenu<String>(
       context: context,
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       position: RelativeRect.fromRect(
         Rect.fromLTWH(globalPos.dx, globalPos.dy, 1, 1),
         Offset.zero & overlay.size,

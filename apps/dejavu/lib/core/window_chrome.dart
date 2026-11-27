@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -112,6 +113,45 @@ class _DesktopWindowBoundsPersister with WindowListener {
   }
 }
 
+Future<void> _toggleWindowMaximized() async {
+  if (await windowManager.isMaximized()) {
+    await windowManager.unmaximize();
+  } else {
+    await windowManager.maximize();
+  }
+}
+
+/// Give the Linux window manager the mouse grab at the original press position.
+class _TitleBarDragArea extends StatelessWidget {
+  const _TitleBarDragArea({required this.enabled});
+
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled) return const SizedBox.expand();
+    return Listener(
+      onPointerDown: (event) {
+        if (Platform.isLinux &&
+            event.kind == PointerDeviceKind.mouse &&
+            event.buttons == kPrimaryMouseButton) {
+          unawaited(windowManager.startDragging());
+        }
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onDoubleTap: _toggleWindowMaximized,
+        onPanStart: (details) {
+          if (!Platform.isLinux || details.kind != PointerDeviceKind.mouse) {
+            unawaited(windowManager.startDragging());
+          }
+        },
+        child: const SizedBox.expand(),
+      ),
+    );
+  }
+}
+
 /// Minimal 40px frameless desktop title bar for the Login screen so Linux/macOS/Windows
 /// users can drag, maximize, toggle theme, and close cleanly before signing in.
 class DejavuDesktopLoginBar extends StatelessWidget {
@@ -164,24 +204,7 @@ class DejavuDesktopLoginBar extends StatelessWidget {
               shape: BoxShape.circle,
             ),
           ),
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onPanStart: isDesktopOs
-                  ? (_) => windowManager.startDragging()
-                  : null,
-              onDoubleTap: isDesktopOs
-                  ? () async {
-                      if (await windowManager.isMaximized()) {
-                        await windowManager.unmaximize();
-                      } else {
-                        await windowManager.maximize();
-                      }
-                    }
-                  : null,
-              child: const SizedBox.expand(),
-            ),
-          ),
+          Expanded(child: _TitleBarDragArea(enabled: isDesktopOs)),
           _TitleIconButton(
             icon: tokens.isDark ? FLucideIcons.sun : FLucideIcons.moon,
             tooltip: '切换主题 Paper / Obsidian',
@@ -199,16 +222,10 @@ class DejavuDesktopLoginBar extends StatelessWidget {
               tooltip: '最小化',
               onTap: () => windowManager.minimize(),
             ),
-            _TitleIconButton(
+            const _TitleIconButton(
               icon: FLucideIcons.square,
               tooltip: '最大化',
-              onTap: () async {
-                if (await windowManager.isMaximized()) {
-                  await windowManager.unmaximize();
-                } else {
-                  await windowManager.maximize();
-                }
-              },
+              onTap: _toggleWindowMaximized,
             ),
             _TitleIconButton(
               icon: FLucideIcons.x,
@@ -285,72 +302,72 @@ class DejavuDesktopTitleBar extends StatelessWidget {
           ),
           // Center draggable area + responsive Command Palette pill
           Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onPanStart: isDesktopOs
-                  ? (_) => windowManager.startDragging()
-                  : null,
-              onDoubleTap: isDesktopOs
-                  ? () async {
-                      if (await windowManager.isMaximized()) {
-                        await windowManager.unmaximize();
-                      } else {
-                        await windowManager.maximize();
-                      }
-                    }
-                  : null,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 280),
-                    child: Material(
-                      color: tokens.bgSubtle,
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rSm,
-                      ),
-                      child: InkWell(
-                        onTap: onOpenCommandPalette,
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rSm,
-                        ),
-                        child: Container(
-                          height: 26,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _TitleBarDragArea(enabled: isDesktopOs),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 280),
+                      child: GestureDetector(
+                        onPanStart: isDesktopOs
+                            ? (_) => windowManager.startDragging()
+                            : null,
+                        child: Material(
+                          color: tokens.bgSubtle,
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rSm,
+                          ),
+                          child: InkWell(
+                            onTap: onOpenCommandPalette,
                             borderRadius: BorderRadius.circular(
                               DejavuThemeTokens.rSm,
                             ),
-                            border: Border.all(color: tokens.borderHairline),
-                          ),
-                          child: Row(
-                            children: <Widget>[
-                              Icon(
-                                FLucideIcons.search,
-                                size: 13,
-                                color: tokens.inkTertiary,
+                            child: Container(
+                              height: 26,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
                               ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  '快速跳转版块、简报与指令…',
-                                  style: type.uiLabel.copyWith(
-                                    fontSize: 11.5,
-                                    color: tokens.inkTertiary,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rSm,
+                                ),
+                                border: Border.all(
+                                  color: tokens.borderHairline,
                                 ),
                               ),
-                              const SizedBox(width: 6),
-                              const KeyCapBadge('Ctrl+K'),
-                            ],
+                              child: Row(
+                                children: <Widget>[
+                                  Icon(
+                                    FLucideIcons.search,
+                                    size: 13,
+                                    color: tokens.inkTertiary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      '快速跳转版块、简报与指令…',
+                                      style: type.uiLabel.copyWith(
+                                        fontSize: 11.5,
+                                        color: tokens.inkTertiary,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  const KeyCapBadge('Ctrl+K'),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
           // Right utility controls
@@ -385,16 +402,10 @@ class DejavuDesktopTitleBar extends StatelessWidget {
               tooltip: '最小化',
               onTap: () => windowManager.minimize(),
             ),
-            _TitleIconButton(
+            const _TitleIconButton(
               icon: FLucideIcons.square,
               tooltip: '最大化',
-              onTap: () async {
-                if (await windowManager.isMaximized()) {
-                  await windowManager.unmaximize();
-                } else {
-                  await windowManager.maximize();
-                }
-              },
+              onTap: _toggleWindowMaximized,
             ),
             _TitleIconButton(
               icon: FLucideIcons.x,

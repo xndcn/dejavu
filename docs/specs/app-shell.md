@@ -19,3 +19,10 @@
 | 三档自适应壳层（移动柔渐隐底幕 / 双栏 `AnimatedSwitcher` 淡切 / 可拖拽三栏与 ≥380px 正文保护夹紧 / 中屏 AI 浮层点击外部遮罩） | [`adaptive_shell.dart`](../../apps/dejavu/lib/core/adaptive_shell.dart) | `shell_test.dart` |
 | 桌面端待机杂志扉页封面（`EditorialDatelineRule`、羽量级 AI 导览与可点 `? 全部快捷键`） | [`idle_editorial_cover.dart`](../../apps/dejavu/lib/core/idle_editorial_cover.dart) | `shell_test.dart` |
 | 建筑感登录页（桌面无边框控制栏 + 缓存抢跑恢复） | [`login_page.dart`](../../apps/dejavu/lib/features/auth/login_page.dart) | `apps/dejavu/test/login_page_test.dart` |
+
+## Linux 桌面交互性能契约
+
+- 登录页和工作台的标题栏空白区在鼠标主键按下时即把移动交给窗口管理器，保留双击最大化/还原。命令面板按钮独立命中，点击打开面板。
+- Expanded 分栏在拖动期间只更新当前布局的预览宽度，同一帧内的多次位移累计生效。拖动结束后仅保存有变化的栏宽。Medium 使用固定列表宽度。实现见 [adaptive_shell.dart](../../apps/dejavu/lib/core/adaptive_shell.dart) 和 [settings_state.dart](../../apps/dejavu/lib/core/settings_state.dart)，回归见 [shell_test.dart](../../apps/dejavu/test/shell_test.dart)。
+- [头像缓存](../../apps/dejavu/lib/core/avatar_cache.dart)异步读取文件元数据，容量检查在后台 isolate 遍历目录，超限才按修改时间排序并淘汰。并发检查共享同一个任务，扫描中收到的新请求会再检查一次。[回归测试](../../apps/dejavu/test/shell_test.dart)覆盖合并、容量上限和未完成下载文件的保留。
+- [自适应外壳](../../apps/dejavu/lib/core/adaptive_shell.dart)在同一宽度档内复用工作台。连续调整窗口大小仅重排栏宽与正文布局，跨档时切换壳层，主题和业务状态继续独立更新。[shell_test.dart](../../apps/dejavu/test/shell_test.dart)覆盖同档连续缩放与跨档切换。

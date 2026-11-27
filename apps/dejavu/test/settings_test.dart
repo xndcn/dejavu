@@ -374,9 +374,15 @@ void main() {
       var specimen = tester.widget<Text>(find.text(previewTitle));
       var masthead = tester.widget<Text>(find.text('偏好设置与账本'));
       expect(specimen.style?.fontFamily, DejavuFonts.serif);
-      expect(specimen.style?.fontFamilyFallback, contains(DejavuFonts.serifCjk));
+      expect(
+        specimen.style?.fontFamilyFallback,
+        contains(DejavuFonts.serifCjk),
+      );
       expect(masthead.style?.fontFamily, DejavuFonts.serif);
-      expect(masthead.style?.fontFamilyFallback, contains(DejavuFonts.serifCjk));
+      expect(
+        masthead.style?.fontFamilyFallback,
+        contains(DejavuFonts.serifCjk),
+      );
 
       // Toggle off serif headings via the EditorialSwitch on the heading row
       await tester.tap(find.byType(EditorialSwitch).first);

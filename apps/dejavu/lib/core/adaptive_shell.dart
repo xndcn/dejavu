@@ -7,12 +7,14 @@ import 'idle_editorial_cover.dart';
 import 'providers.dart';
 import 'window_chrome.dart';
 
+enum _WorkspaceSize { compact, medium, expanded }
+
 /// Adaptive 3-breakpoint shell:
 /// - Compact (<760px): Mobile edge-to-edge single pane + floating auto-hiding bottom bar
 /// - Medium (760..1199px): 64px Icon Rail + Master-Detail split
 /// - Expanded (>=1200px): Custom Desktop TitleBar + Icon Rail + Resizable Master Feed
 ///                        + 680px Reading Canvas + Dockable 3rd-Pane AI Studio
-class AdaptiveWorkspaceShell extends ConsumerWidget {
+class AdaptiveWorkspaceShell extends StatelessWidget {
   const AdaptiveWorkspaceShell({
     required this.feedBuilder,
     required this.readerBuilder,
@@ -41,20 +43,31 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
   final bool enableWindowControls;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final tokens = DejavuThemeTokens.of(context);
-    final activeTab = ref.watch(activeNavTabProvider);
-    final selection = ref.watch(selectedThreadProvider);
-    final aiPaneOpen = ref.watch(aiSidePaneOpenProvider);
-    final settings = ref.watch(appSettingsProvider);
-
+  Widget build(BuildContext context) {
+    // Reuse the active subtree while resizing within a breakpoint. Its Consumer
+    // still rebuilds normally for provider and inherited theme changes.
+    late final compact = _workspace(_WorkspaceSize.compact);
+    late final medium = _workspace(_WorkspaceSize.medium);
+    late final expanded = _workspace(_WorkspaceSize.expanded);
     return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        final isCompact = width < DejavuThemeTokens.mediumBreakpoint;
-        final isExpanded = width >= DejavuThemeTokens.expandedBreakpoint;
+      builder: (_, constraints) {
+        if (constraints.maxWidth < DejavuThemeTokens.mediumBreakpoint) {
+          return compact;
+        }
+        if (constraints.maxWidth < DejavuThemeTokens.expandedBreakpoint) {
+          return medium;
+        }
+        return expanded;
+      },
+    );
+  }
 
-        if (isCompact) {
+  Widget _workspace(_WorkspaceSize size) {
+    return Consumer(
+      builder: (context, ref, _) {
+        final tokens = DejavuThemeTokens.of(context);
+        final activeTab = ref.watch(activeNavTabProvider);
+        if (size == _WorkspaceSize.compact) {
           return _buildCompactMobile(
             context,
             ref,
@@ -63,6 +76,10 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
           );
         }
 
+        final selection = ref.watch(selectedThreadProvider);
+        final aiPaneOpen = ref.watch(aiSidePaneOpenProvider);
+        final settings = ref.watch(appSettingsProvider);
+        final isExpanded = size == _WorkspaceSize.expanded;
         final showAiDock =
             activeTab == 0 &&
             selection != null &&
@@ -102,10 +119,9 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
                           ref,
                           tokens: tokens,
                           selection: selection,
-                          availableWidth: (width - 61).clamp(320.0, 9999.0),
                           masterWidth: isExpanded
                               ? settings.masterPaneWidth
-                              : 332,
+                              : null,
                           aiWidth: settings.aiPaneWidth,
                           showAiDock: showAiDock && isExpanded,
                           showAiOverlay: showAiDock && !isExpanded,
@@ -129,30 +145,11 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
     WidgetRef ref, {
     required DejavuThemeTokens tokens,
     required ThreadSelection? selection,
-    required double availableWidth,
-    required double masterWidth,
+    required double? masterWidth,
     required double aiWidth,
     required bool showAiDock,
     required bool showAiOverlay,
   }) {
-    // Guarantee Reading Canvas always keeps >= 380px even at narrow window widths
-    // or with maxed-out user-dragged panes.
-    const minReaderWidth = 380.0;
-    final dividerBudget = (showAiDock && selection != null) ? 14.0 : 7.0;
-    final effectiveAiWidth = (showAiDock && selection != null)
-        ? aiWidth.clamp(
-            320.0,
-            (availableWidth - minReaderWidth - 320.0 - dividerBudget).clamp(
-              320.0,
-              460.0,
-            ),
-          )
-        : 0.0;
-    final maxMasterAllowed =
-        (availableWidth - minReaderWidth - effectiveAiWidth - dividerBudget)
-            .clamp(280.0, 480.0);
-    final effectiveMasterWidth = masterWidth.clamp(280.0, maxMasterAllowed);
-
     final detailPane = AnimatedSwitcher(
       duration: DejavuMotion.standard(context),
       switchInCurve: DejavuMotion.standardCurve,
@@ -176,34 +173,15 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
 
     return Stack(
       children: <Widget>[
-        Row(
-          children: <Widget>[
-            SizedBox(
-              width: effectiveMasterWidth,
-              child: feedBuilder(context, true),
-            ),
-            _PaneDragDivider(
-              onDelta: (dx) {
-                ref
-                    .read(appSettingsProvider.notifier)
-                    .updatePaneWidths(masterWidth: effectiveMasterWidth + dx);
-              },
-            ),
-            Expanded(child: detailPane),
-            if (showAiDock && selection != null) ...<Widget>[
-              _PaneDragDivider(
-                onDelta: (dx) {
-                  ref
-                      .read(appSettingsProvider.notifier)
-                      .updatePaneWidths(aiWidth: effectiveAiWidth - dx);
-                },
-              ),
-              SizedBox(
-                width: effectiveAiWidth,
-                child: aiSidePaneBuilder(context, selection),
-              ),
-            ],
-          ],
+        _DesktopPanes(
+          masterWidth: masterWidth,
+          aiWidth: aiWidth,
+          feed: feedBuilder(context, true),
+          detail: detailPane,
+          ai: showAiDock && selection != null
+              ? aiSidePaneBuilder(context, selection)
+              : null,
+          onCommit: ref.read(appSettingsProvider.notifier).updatePaneWidths,
         ),
         if (showAiOverlay && selection != null) ...<Widget>[
           Positioned.fill(
@@ -221,7 +199,7 @@ class AdaptiveWorkspaceShell extends ConsumerWidget {
             top: 0,
             bottom: 0,
             right: 0,
-            width: availableWidth < 460 ? availableWidth - 40 : 380,
+            width: 380,
             child: Container(
               decoration: BoxDecoration(
                 color: tokens.bgSurface,
@@ -493,11 +471,108 @@ class _MobileNavItem extends StatelessWidget {
   }
 }
 
+/// Keep drag previews local so pointer events only relayout the existing panes.
+class _DesktopPanes extends StatefulWidget {
+  const _DesktopPanes({
+    required this.masterWidth,
+    required this.aiWidth,
+    required this.feed,
+    required this.detail,
+    required this.ai,
+    required this.onCommit,
+  });
+
+  final double? masterWidth;
+  final double aiWidth;
+  final Widget feed;
+  final Widget detail;
+  final Widget? ai;
+  final void Function({double? masterWidth, double? aiWidth}) onCommit;
+
+  @override
+  State<_DesktopPanes> createState() => _DesktopPanesState();
+}
+
+class _DesktopPanesState extends State<_DesktopPanes> {
+  double? _masterPreview;
+  double? _aiPreview;
+
+  @override
+  void didUpdateWidget(_DesktopPanes oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.masterWidth == null) _masterPreview = null;
+    if (widget.ai == null) _aiPreview = null;
+  }
+
+  void _finishDrag() {
+    if (_masterPreview != null || _aiPreview != null) {
+      widget.onCommit(masterWidth: _masterPreview, aiWidth: _aiPreview);
+    }
+    setState(() {
+      _masterPreview = null;
+      _aiPreview = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const readerMin = 380.0;
+        final dividerBudget = widget.ai == null ? 7.0 : 14.0;
+        final available = constraints.maxWidth - readerMin - dividerBudget;
+        final aiMax = (available - 320).clamp(320.0, 460.0);
+        final aiWidth = widget.ai == null
+            ? 0.0
+            : (_aiPreview ?? widget.aiWidth).clamp(320.0, aiMax);
+        final masterMax = (available - aiWidth).clamp(280.0, 480.0);
+        final masterWidth = (_masterPreview ?? widget.masterWidth ?? 332.0)
+            .clamp(280.0, masterMax);
+        return Row(
+          children: [
+            SizedBox(width: masterWidth, child: widget.feed),
+            if (widget.masterWidth != null)
+              _PaneDragDivider(
+                onDelta: (dx) => setState(() {
+                  _masterPreview = ((_masterPreview ?? masterWidth) + dx).clamp(
+                    320.0,
+                    masterMax,
+                  );
+                }),
+                onFinish: _finishDrag,
+              )
+            else
+              VerticalDivider(
+                width: 7,
+                thickness: 1,
+                color: DejavuThemeTokens.of(context).borderHairline,
+              ),
+            Expanded(child: widget.detail),
+            if (widget.ai != null) ...[
+              _PaneDragDivider(
+                onDelta: (dx) => setState(() {
+                  _aiPreview = ((_aiPreview ?? aiWidth) - dx).clamp(
+                    340.0,
+                    aiMax,
+                  );
+                }),
+                onFinish: _finishDrag,
+              ),
+              SizedBox(width: aiWidth, child: widget.ai),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
 /// 1px hairline divider with 8px invisible drag hit-target for resizing desktop panes.
 class _PaneDragDivider extends StatefulWidget {
-  const _PaneDragDivider({required this.onDelta});
+  const _PaneDragDivider({required this.onDelta, required this.onFinish});
 
   final void Function(double dx) onDelta;
+  final VoidCallback onFinish;
 
   @override
   State<_PaneDragDivider> createState() => _PaneDragDividerState();
@@ -519,7 +594,10 @@ class _PaneDragDividerState extends State<_PaneDragDivider> {
         behavior: HitTestBehavior.translucent,
         onHorizontalDragStart: (_) => setState(() => _dragging = true),
         onHorizontalDragUpdate: (details) => widget.onDelta(details.delta.dx),
-        onHorizontalDragEnd: (_) => setState(() => _dragging = false),
+        onHorizontalDragEnd: (_) {
+          setState(() => _dragging = false);
+          widget.onFinish();
+        },
         child: SizedBox(
           width: 7,
           child: Center(

@@ -404,7 +404,8 @@ class _FixedSlotImageCard extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final decodeWidth = (slotWidth * dpr).round().clamp(160, 2048);
+    // Nearby window widths share a decoded image. Layout still tracks every pixel.
+    final decodeWidth = ((slotWidth * dpr / 64).ceil() * 64).clamp(160, 2048);
 
     final Widget imageContent = imageWidgetBuilder != null
         ? imageWidgetBuilder!(context, block, slotWidth, slotHeight)

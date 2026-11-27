@@ -14,32 +14,35 @@ void main() {
     expect(DejavuFonts.monoFallback, isNotEmpty);
   });
 
-  test('useSerifHeadings switches masthead, threadHeroTitle, and sectionHeading', () {
-    final serifType = DejavuTypography.fromTokens(
-      DejavuThemeTokens.paper,
-      useSerifHeadings: true,
-    );
-    final sansType = DejavuTypography.fromTokens(
-      DejavuThemeTokens.paper,
-      useSerifHeadings: false,
-    );
+  test(
+    'useSerifHeadings switches masthead, threadHeroTitle, and sectionHeading',
+    () {
+      final serifType = DejavuTypography.fromTokens(
+        DejavuThemeTokens.paper,
+        useSerifHeadings: true,
+      );
+      final sansType = DejavuTypography.fromTokens(
+        DejavuThemeTokens.paper,
+        useSerifHeadings: false,
+      );
 
-    for (final style in [
-      serifType.masthead,
-      serifType.threadHeroTitle,
-      serifType.sectionHeading,
-    ]) {
-      expect(style.fontFamily, DejavuFonts.serif);
-      expect(style.fontFamilyFallback, contains(DejavuFonts.serifCjk));
-    }
+      for (final style in [
+        serifType.masthead,
+        serifType.threadHeroTitle,
+        serifType.sectionHeading,
+      ]) {
+        expect(style.fontFamily, DejavuFonts.serif);
+        expect(style.fontFamilyFallback, contains(DejavuFonts.serifCjk));
+      }
 
-    for (final style in [
-      sansType.masthead,
-      sansType.threadHeroTitle,
-      sansType.sectionHeading,
-    ]) {
-      expect(style.fontFamily, DejavuFonts.sans);
-      expect(style.fontFamilyFallback, DejavuFonts.sansFallback);
-    }
-  });
+      for (final style in [
+        sansType.masthead,
+        sansType.threadHeroTitle,
+        sansType.sectionHeading,
+      ]) {
+        expect(style.fontFamily, DejavuFonts.sans);
+        expect(style.fontFamilyFallback, DejavuFonts.sansFallback);
+      }
+    },
+  );
 }

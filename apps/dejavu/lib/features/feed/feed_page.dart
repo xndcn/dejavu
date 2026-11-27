@@ -63,7 +63,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   bool _initialLoading = true;
   bool _networkBusy = false;
   bool _loadingMore = false;
-  double? _downloadFraction;
+  final _downloadFraction = ValueNotifier<double?>(null);
   String? _errorMessage;
   bool _isOffline = false;
   int _highlightedIndex = -1;
@@ -112,6 +112,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     unawaited(_readSub?.cancel());
     unawaited(_summarySub?.cancel());
     _prefetcher.cancelScope(_activeScopeKey);
+    _downloadFraction.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -228,7 +229,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       _pendingFreshPage = null;
       _pendingNewCount = 0;
       _networkBusy = true;
-      _downloadFraction = null;
+      _downloadFraction.value = null;
       _errorMessage = null;
       _isOffline = false;
     });
@@ -243,7 +244,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       onProgress: (received, total) {
         if (!mounted || gen != _generation || op != _progressOp) return;
         if (total > 0) {
-          setState(() => _downloadFraction = (received / total).clamp(0, 1));
+          _downloadFraction.value = (received / total).clamp(0, 1);
         }
       },
     );
@@ -294,7 +295,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         setState(() {
           _initialLoading = false;
           _networkBusy = false;
-          _downloadFraction = null;
+          _downloadFraction.value = null;
           _isOffline = error is NetworkException;
           _errorMessage = error is ForumException
               ? error.message
@@ -306,7 +307,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         setState(() {
           _initialLoading = false;
           _networkBusy = false;
-          _downloadFraction = null;
+          _downloadFraction.value = null;
         });
       },
     );
@@ -372,7 +373,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     setState(() {
       _loadingMore = true;
       _networkBusy = true;
-      _downloadFraction = null;
+      _downloadFraction.value = null;
     });
 
     try {
@@ -386,7 +387,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         onProgress: (received, total) {
           if (!mounted || gen != _generation || op != _progressOp) return;
           if (total > 0) {
-            setState(() => _downloadFraction = (received / total).clamp(0, 1));
+            _downloadFraction.value = (received / total).clamp(0, 1);
           }
         },
       );
@@ -396,7 +397,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         if (page.totalPages > _totalPages) _totalPages = page.totalPages;
         _loadingMore = false;
         _networkBusy = false;
-        _downloadFraction = null;
+        _downloadFraction.value = null;
         _errorMessage = null;
         _isOffline = false;
       });
@@ -407,7 +408,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       setState(() {
         _loadingMore = false;
         _networkBusy = false;
-        _downloadFraction = null;
+        _downloadFraction.value = null;
         _isOffline = error is NetworkException;
         _errorMessage = error is ForumException ? error.message : '加载下一页失败';
       });
@@ -903,11 +904,14 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
           SizedBox(
             height: 3,
             child: _networkBusy
-                ? LinearProgressIndicator(
-                    value: _downloadFraction,
-                    minHeight: 3,
-                    color: tokens.accentEditorial,
-                    backgroundColor: Colors.transparent,
+                ? ValueListenableBuilder(
+                    valueListenable: _downloadFraction,
+                    builder: (_, fraction, _) => LinearProgressIndicator(
+                      value: fraction,
+                      minHeight: 3,
+                      color: tokens.accentEditorial,
+                      backgroundColor: Colors.transparent,
+                    ),
                   )
                 : const SizedBox.shrink(),
           ),

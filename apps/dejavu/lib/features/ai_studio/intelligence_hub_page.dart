@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
 import 'markdown_editorial_view.dart';
+import 'streaming_markdown.dart';
 import 'thread_summary_panel.dart';
 
 enum IntelligenceHubTab { dailyDigest, hotRadar }
@@ -54,9 +55,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   StoredDailyDigest? _digest;
   bool _digestLoading = true;
   bool _digestGenerating = false;
-  String _digestStreamText = '';
-  final StringBuffer _digestPending = StringBuffer();
-  Timer? _digestFlushTimer;
+  final _digestStreamText = AiTextBuffer();
   LlmCancelToken? _digestCancel;
   String? _digestError;
 
@@ -78,7 +77,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
 
   @override
   void dispose() {
-    _digestFlushTimer?.cancel();
+    _digestStreamText.dispose();
     _digestCancel?.cancel();
     _radarCancel?.cancel();
     super.dispose();
@@ -142,17 +141,6 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     });
   }
 
-  void _enqueueDigestDelta(String delta) {
-    _digestPending.write(delta);
-    _digestFlushTimer ??= Timer(const Duration(milliseconds: 40), () {
-      _digestFlushTimer = null;
-      if (!mounted || _digestPending.isEmpty) return;
-      final chunk = _digestPending.toString();
-      _digestPending.clear();
-      setState(() => _digestStreamText += chunk);
-    });
-  }
-
   Future<void> _generateDigest({required bool force}) async {
     final settings = ref.read(appSettingsProvider);
     final deps = ref.read(appDependenciesProvider);
@@ -167,11 +155,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
 
     final token = LlmCancelToken();
     _digestCancel = token;
-    _digestPending.clear();
 
     setState(() {
       _digestGenerating = true;
-      _digestStreamText = '';
       _digestError = null;
     });
 
@@ -198,12 +184,10 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         dateKey: _selectedDateKey,
         force: force,
         cancelToken: token,
-        onTextDelta: _enqueueDigestDelta,
+        onTextDelta: (delta) {
+          if (mounted && !token.isCancelled) _digestStreamText.append(delta);
+        },
       );
-
-      _digestFlushTimer?.cancel();
-      _digestFlushTimer = null;
-      _digestPending.clear();
 
       if (!mounted) return;
       unawaited(HapticFeedback.lightImpact());
@@ -218,25 +202,23 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         _digest = result;
         _historyDateKeys = merged;
         _digestGenerating = false;
-        _digestStreamText = '';
       });
     } on LlmCancelledException {
       if (!mounted) return;
       setState(() {
         _digestGenerating = false;
-        _digestStreamText = '';
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _digestGenerating = false;
-        _digestStreamText = '';
         _digestError = error is LlmException
             ? error.message
             : error.toString().replaceFirst('Bad state: ', '');
       });
     } finally {
       _digestCancel = null;
+      if (mounted) _digestStreamText.clear();
       provider.close();
     }
   }
@@ -623,21 +605,19 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             else if (_digestGenerating)
               DejavuSurface(
                 padding: const EdgeInsets.all(20),
-                child: _digestStreamText.isNotEmpty
-                    ? AiEditorialMarkdownView(
-                        markdown: _digestStreamText,
-                        isStreaming: true,
-                      )
-                    : const Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          EditorialPulseSkeleton(width: 150, height: 14),
-                          SizedBox(height: 12),
-                          EditorialPulseSkeleton(height: 12),
-                          SizedBox(height: 8),
-                          EditorialPulseSkeleton(width: 280, height: 12),
-                        ],
-                      ),
+                child: StreamingAiMarkdown(
+                  buffer: _digestStreamText,
+                  placeholder: const Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      EditorialPulseSkeleton(width: 150, height: 14),
+                      SizedBox(height: 12),
+                      EditorialPulseSkeleton(height: 12),
+                      SizedBox(height: 8),
+                      EditorialPulseSkeleton(width: 280, height: 12),
+                    ],
+                  ),
+                ),
               )
             else if (_digest != null) ...<Widget>[
               if (_digest!.highlights.isNotEmpty) ...<Widget>[

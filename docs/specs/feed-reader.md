@@ -22,3 +22,6 @@
 - 启动缓存已呈现后，若后台 SWR 拉回更新内容，**绝不强行顶换视口**，改为缓冲并在顶部滑出非侵入式「`有 N 条新动态 · 点击更新`」胶囊（彻底取代 PoC「回溯」补丁），点击后平滑滚回顶部并优雅合入。
 - 阅读画布正文严格限制在 `680px` 黄金测度内，使用 `SelectionArea` 支持自由划词复制；滚动越过首楼后顶栏自动淡入帖子标题与实时楼层；移动端深滚自动隐藏顶/底栏保留 `2px` 进度条，提供一键「只看楼主」筛选、书页脚分割线、统一拇指胶囊（短按下一楼/长按上一楼 + AI 摘要）及定制 `Aa` 纸面色卡与刻度触觉跳页器。
 - 前插上一页时通过顶部可见楼层 `GlobalKey` 采样 + 最多 20 帧残差修正（阈值 `≤ 0.5px`）消除视口跳变；点击引用或 AI `[n]` 芯片跳转后播放 `650ms` 柔光脉冲并浮现 10 秒 `← 返回 #X 楼`（移动端 AI 跳转另附 `回到 AI 摘要`）胶囊。
+- 桌面帖子行与阅读楼层的右键菜单在指针处直接显示全部菜单项，省去展开和逐项淡入。帖子行右键也不启动主键水波纹。实现见 [feed_row.dart](../../apps/dejavu/lib/features/feed/feed_row.dart) 与 [thread_reader_pane.dart](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)。
+- 下载分块只驱动列表底部的进度条，缓存帖行在 SWR 数据合入前保持稳定。阅读时从布局后的实际可见范围更新楼层号、阅读进度与恢复位置，单次滚动条跳转也能落到目标楼层。楼层号与进度发丝线局部更新；合并楼层、页界和楼主筛选结果随加载页变化重算，同一份数据在滚动期间复用。回归覆盖 [feed_test.dart](../../apps/dejavu/test/feed_test.dart) 和 [scroll_perf_and_anchor_test.dart](../../apps/dejavu/test/scroll_perf_and_anchor_test.dart)。
+- [正文配图](../../apps/dejavu/lib/features/reader/content_view.dart)按实际槽宽与设备像素比选择向上取整的 64 物理像素解码档位，范围 160–2048，窗口缩放时实际布局连续变化。[画廊](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart)下拉时复用已构建的图片分页，仅更新位移、缩放、背景及控件显隐；实际图片的平移与缩放手势接入同一垂直滑动容器，短距慢拖松手回位，原始比例下超过退出阈值关闭，放大后优先平移图片。回归见 [reader_test.dart](../../apps/dejavu/test/reader_test.dart)。

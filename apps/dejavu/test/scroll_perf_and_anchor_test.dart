@@ -13,6 +13,7 @@ import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:super_sliver_list/super_sliver_list.dart';
 
 class _MultiPageAdapter implements ForumAdapter {
   _MultiPageAdapter(this.pages);
@@ -223,6 +224,48 @@ void main() {
         lessThanOrEqualTo(0.5),
         reason: 'Prepend anchor drifted by ${driftPx.toStringAsFixed(2)}px',
       );
+
+      // Move through several floors after the header is already shown.
+      final canvas = find.byType(CustomScrollView);
+      final controller = tester.widget<CustomScrollView>(canvas).controller!;
+      final originalOffset = controller.offset;
+      controller.jumpTo(originalOffset + 160);
+      await tester.pump();
+      final initialProgress = tester
+          .widget<ReadingProgressHairline>(find.byType(ReadingProgressHairline))
+          .progress;
+      var canvasChanges = 0;
+      for (var step = 1; step <= 30; step++) {
+        final previous = tester.widget<CustomScrollView>(canvas);
+        controller.jumpTo(originalOffset + 160 + step * 44);
+        await tester.pump();
+        if (!identical(tester.widget<CustomScrollView>(canvas), previous)) {
+          canvasChanges++;
+        }
+      }
+      expect(
+        tester
+            .widget<ReadingProgressHairline>(
+              find.byType(ReadingProgressHairline),
+            )
+            .progress,
+        greaterThan(initialProgress),
+      );
+      expect(
+        canvasChanges,
+        0,
+        reason: 'Floor progress rebuilt the reading canvas',
+      );
+
+      // A single scrollbar jump must report the destination even with no further input.
+      controller.jumpTo(controller.offset + 1400);
+      await tester.pump();
+      await tester.pump();
+      final sliver = tester.widget<SuperSliverList>(
+        find.byType(SuperSliverList),
+      );
+      final firstVisibleFloor = sliver.listController!.visibleRange!.$1 + 1;
+      expect(find.text(' · $firstVisibleFloor 楼'), findsOneWidget);
 
       // Fling rapidly down through page 2 -> triggers page 3 seamlessly with zero exceptions
       final scrollable = find.byType(CustomScrollView);

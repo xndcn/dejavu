@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dejavu/core/avatar_cache.dart';
@@ -17,6 +18,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _FeedStubAdapter implements ForumAdapter {
   _FeedStubAdapter(this.handler);
+
+  TransferProgressCallback? progress;
 
   final Future<ThreadListPage> Function(
     String boardId,
@@ -47,7 +50,11 @@ class _FeedStubAdapter implements ForumAdapter {
     int page = 1,
     ThreadListMode mode = ThreadListMode.latest,
     TransferProgressCallback? onProgress,
-  }) => handler(boardId, page, mode);
+  }) {
+    progress = onProgress;
+    return handler(boardId, page, mode);
+  }
+
   @override
   Future<ThreadPage> fetchThreadPage(String threadId, PageLocator at) =>
       throw UnimplementedError();
@@ -268,6 +275,7 @@ void main() {
       final tmp = Directory.systemTemp.createTempSync('dejavu_feed_swr_');
       final base = DateTime.utc(2026, 11, 26, 10, 0);
       var callCount = 0;
+      final finishRefresh = Completer<void>();
 
       final adapter = _FeedStubAdapter((boardId, page, mode) async {
         callCount++;
@@ -293,6 +301,7 @@ void main() {
             ],
           );
         }
+        await finishRefresh.future;
         return ThreadListPage(
           boardId: boardId,
           page: page,
@@ -392,13 +401,39 @@ void main() {
       }
       await tester.pump();
 
+      final cachedRow = find.byType(EditorialFeedRow);
+      var rowChanges = 0;
+      for (var chunk = 1; chunk <= 20; chunk++) {
+        final previous = tester.widget<EditorialFeedRow>(cachedRow);
+        adapter.progress!(chunk, 20);
+        await tester.pump();
+        if (!identical(tester.widget<EditorialFeedRow>(cachedRow), previous)) {
+          rowChanges++;
+        }
+      }
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        1.0,
+      );
+      finishRefresh.complete();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+      expect(rowChanges, 0, reason: 'Download progress rebuilt the cached row');
+
       // Cached content stays rock-solid; non-disruptive top pill announces 1 new thread!
       expect(find.text('缓存中的旧帖子'), findsOneWidget);
       expect(find.text('刚刚发布的新热帖'), findsNothing);
       expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
       expect(find.textContaining('有 1 条新动态'), findsOneWidget);
 
-      // Tapping the pill merges fresh threads smoothly!
+      // Wait for the inline strip to expand into its hit target.
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('feed_new_posts_pill')));
       await tester.pumpAndSettle();
       expect(find.text('刚刚发布的新热帖'), findsOneWidget);

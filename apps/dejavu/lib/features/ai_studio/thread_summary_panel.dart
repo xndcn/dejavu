@@ -12,6 +12,7 @@ import '../../core/providers.dart';
 import '../../core/settings_state.dart';
 import '../reader/thread_reader_pane.dart';
 import 'markdown_editorial_view.dart';
+import 'streaming_markdown.dart';
 
 typedef LlmProviderBuilder = LlmProvider? Function(AppSettings settings);
 
@@ -68,9 +69,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   bool _loadingCache = true;
   bool _generating = false;
   String _stageText = '';
-  String _streamDisplay = '';
-  final StringBuffer _pendingBuffer = StringBuffer();
-  Timer? _flushTimer;
+  final _streamDisplay = AiTextBuffer();
   LlmCancelToken? _cancelToken;
 
   LlmUsage? _lastUsage;
@@ -87,9 +86,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   Map<String, Post> _postIndexById = const <String, Post>{};
   bool _qaGenerating = false;
   String _qaActiveQuestion = '';
-  String _qaStreamDisplay = '';
-  final StringBuffer _qaPendingBuffer = StringBuffer();
-  Timer? _qaFlushTimer;
+  final _qaStreamDisplay = AiTextBuffer();
   LlmCancelToken? _qaCancelToken;
   String? _focusedPostId;
   int? _focusedFloor;
@@ -113,16 +110,18 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     if (oldWidget.selection.threadId != widget.selection.threadId) {
       _cancelGeneration();
       _cancelQaGeneration();
+      _cancelToken = null;
+      _qaCancelToken = null;
+      _generating = false;
+      _qaGenerating = false;
       _mode = _defaultModeForBoard(widget.selection.boardId);
       _activeTab = widget.initialTab;
       _cached = null;
-      _streamDisplay = '';
       _errorMessage = null;
       _budgetExceeded = false;
       _notices = const <SummaryNotice>{};
       _qaTurns.clear();
       _qaPostIdsBySeq = const <int, String>{};
-      _qaStreamDisplay = '';
       _focusedPostId = widget.initialFocusedPostId;
       _focusedFloor = widget.initialFocusedFloor;
       _qaController.text = widget.initialQuestion ?? '';
@@ -132,9 +131,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
   @override
   void dispose() {
-    _flushTimer?.cancel();
+    _streamDisplay.dispose();
     _cancelToken?.cancel();
-    _qaFlushTimer?.cancel();
+    _qaStreamDisplay.dispose();
     _qaCancelToken?.cancel();
     _qaController.dispose();
     super.dispose();
@@ -150,14 +149,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     setState(() => _loadingCache = true);
     final repo = ref.read(forumRepositoryProvider);
     final summaryStore = ref.read(summaryStoreProvider);
-    final cached = await summaryStore.load(
-      repo.siteId,
-      widget.selection.threadId,
-    );
-    final cachedPosts = await repo.loadCachedThreadPosts(
-      widget.selection.threadId,
-    );
-    if (!mounted) return;
+    final threadId = widget.selection.threadId;
+    final cached = await summaryStore.load(repo.siteId, threadId);
+    final cachedPosts = await repo.loadCachedThreadPosts(threadId);
+    if (!mounted || threadId != widget.selection.threadId) return;
     setState(() {
       _loadingCache = false;
       _cached = cached;
@@ -168,57 +163,20 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     });
   }
 
-  void _enqueueDelta(String delta) {
-    _pendingBuffer.write(delta);
-    _flushTimer ??= Timer(const Duration(milliseconds: 40), () {
-      _flushTimer = null;
-      if (!mounted || _pendingBuffer.isEmpty) return;
-      final chunk = _pendingBuffer.toString();
-      _pendingBuffer.clear();
-      setState(() => _streamDisplay += chunk);
-    });
-  }
-
-  void _flushDeltaImmediately() {
-    _flushTimer?.cancel();
-    _flushTimer = null;
-    if (_pendingBuffer.isNotEmpty) {
-      final chunk = _pendingBuffer.toString();
-      _pendingBuffer.clear();
-      _streamDisplay += chunk;
-    }
-  }
-
   void _cancelGeneration() {
     _cancelToken?.cancel();
-    _cancelToken = null;
-    _flushTimer?.cancel();
-    _flushTimer = null;
-    _pendingBuffer.clear();
-  }
-
-  void _enqueueQaDelta(String delta) {
-    _qaPendingBuffer.write(delta);
-    _qaFlushTimer ??= Timer(const Duration(milliseconds: 40), () {
-      _qaFlushTimer = null;
-      if (!mounted || _qaPendingBuffer.isEmpty) return;
-      final chunk = _qaPendingBuffer.toString();
-      _qaPendingBuffer.clear();
-      setState(() => _qaStreamDisplay += chunk);
-    });
+    _streamDisplay.clear();
   }
 
   void _cancelQaGeneration() {
     _qaCancelToken?.cancel();
-    _qaCancelToken = null;
-    _qaFlushTimer?.cancel();
-    _qaFlushTimer = null;
-    _qaPendingBuffer.clear();
+    _qaStreamDisplay.clear();
   }
 
   Future<({String title, List<Post> posts})> _resolveThreadPosts() async {
     final readerHandle = ref.read(readerKeyboardHandleProvider);
     final repo = ref.read(forumRepositoryProvider);
+    final threadId = widget.selection.threadId;
     String title = widget.selection.initialTitle ?? '未命名帖子';
     List<Post> posts;
 
@@ -227,10 +185,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       title = loaded.title;
       posts = loaded.posts.where((p) => !p.isDeleted).toList();
     } else {
-      posts = await repo.loadCachedThreadPosts(widget.selection.threadId);
+      posts = await repo.loadCachedThreadPosts(threadId);
     }
 
-    if (mounted && posts.isNotEmpty) {
+    if (mounted && widget.selection.threadId == threadId && posts.isNotEmpty) {
       _postIndexById = <String, Post>{for (final p in posts) p.id: p};
     }
     return (title: title, posts: posts);
@@ -253,12 +211,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
     final token = LlmCancelToken();
     _cancelToken = token;
-    _pendingBuffer.clear();
 
     setState(() {
       _generating = true;
       _stageText = '正在整理全帖楼层…';
-      _streamDisplay = '';
       _errorMessage = null;
       _budgetExceeded = false;
       _notices = const <SummaryNotice>{};
@@ -269,7 +225,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       final (:title, :posts) = await _resolveThreadPosts();
 
       if (token.isCancelled) {
-        if (mounted) setState(() => _generating = false);
+        if (mounted && _cancelToken == token) {
+          setState(() => _generating = false);
+        }
         return;
       }
       if (posts.isEmpty) {
@@ -293,52 +251,54 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         forceRegenerate: forceRegenerate,
         cancelToken: token,
         onStageChange: (stage) {
-          if (mounted) setState(() => _stageText = stage);
+          if (mounted && _cancelToken == token) {
+            setState(() => _stageText = stage);
+          }
         },
-        onTextDelta: _enqueueDelta,
+        onTextDelta: (delta) {
+          if (mounted && !token.isCancelled) _streamDisplay.append(delta);
+        },
       );
 
-      _flushDeltaImmediately();
-      if (!mounted) return;
+      if (!mounted || _cancelToken != token) return;
       unawaited(HapticFeedback.lightImpact());
       setState(() {
         _generating = false;
         _stageText = '';
         _cached = result.summary;
-        _streamDisplay = '';
         _lastUsage = result.usage;
         _notices = result.notices;
         _loadedPostsCount = posts.length;
         _highestKnownSortKey = posts.last.sortKey;
       });
     } on LlmCancelledException {
-      if (!mounted) return;
+      if (!mounted || _cancelToken != token) return;
       setState(() {
         _generating = false;
         _stageText = '';
-        _streamDisplay = '';
       });
     } on LlmBudgetExceededException catch (error) {
-      if (!mounted) return;
+      if (!mounted || _cancelToken != token) return;
       setState(() {
         _generating = false;
         _stageText = '';
-        _streamDisplay = '';
         _budgetExceeded = true;
         _errorMessage = error.message;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || _cancelToken != token) return;
       setState(() {
         _generating = false;
         _stageText = '';
-        _streamDisplay = '';
         _errorMessage = error is LlmException
             ? error.message
             : '生成摘要失败，请检查网络或模型配置';
       });
     } finally {
-      _cancelToken = null;
+      if (mounted && _cancelToken == token) {
+        _cancelToken = null;
+        _streamDisplay.clear();
+      }
       provider.close();
     }
   }
@@ -363,7 +323,6 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
     final token = LlmCancelToken();
     _qaCancelToken = token;
-    _qaPendingBuffer.clear();
     _qaController.clear();
     final focusId = _focusedPostId;
     final focusFloor = _focusedFloor;
@@ -372,7 +331,6 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       _activeTab = AiStudioTab.qa;
       _qaGenerating = true;
       _qaActiveQuestion = question;
-      _qaStreamDisplay = '';
       _errorMessage = null;
       _budgetExceeded = false;
     });
@@ -381,7 +339,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       final repo = ref.read(forumRepositoryProvider);
       final (:title, :posts) = await _resolveThreadPosts();
       if (token.isCancelled) {
-        if (mounted) setState(() => _qaGenerating = false);
+        if (mounted && _qaCancelToken == token) {
+          setState(() => _qaGenerating = false);
+        }
         return;
       }
       if (posts.isEmpty) {
@@ -402,19 +362,16 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         question: question,
         history: List<ThreadQaTurn>.of(_qaTurns),
         focusedPostId: focusId,
-        onTextDelta: _enqueueQaDelta,
+        onTextDelta: (delta) {
+          if (mounted && !token.isCancelled) _qaStreamDisplay.append(delta);
+        },
         cancelToken: token,
       );
 
-      _qaFlushTimer?.cancel();
-      _qaFlushTimer = null;
-      _qaPendingBuffer.clear();
-
-      if (!mounted) return;
+      if (!mounted || _qaCancelToken != token) return;
       unawaited(HapticFeedback.lightImpact());
       setState(() {
         _qaGenerating = false;
-        _qaStreamDisplay = '';
         _qaActiveQuestion = '';
         _qaPostIdsBySeq = result.postIdsBySequence;
         _lastUsage = result.usage;
@@ -430,33 +387,33 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         );
       });
     } on LlmCancelledException {
-      if (!mounted) return;
+      if (!mounted || _qaCancelToken != token) return;
       setState(() {
         _qaGenerating = false;
-        _qaStreamDisplay = '';
         _qaActiveQuestion = '';
       });
     } on LlmBudgetExceededException catch (error) {
-      if (!mounted) return;
+      if (!mounted || _qaCancelToken != token) return;
       setState(() {
         _qaGenerating = false;
-        _qaStreamDisplay = '';
         _qaActiveQuestion = '';
         _budgetExceeded = true;
         _errorMessage = error.message;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || _qaCancelToken != token) return;
       setState(() {
         _qaGenerating = false;
-        _qaStreamDisplay = '';
         _qaActiveQuestion = '';
         _errorMessage = error is LlmException
             ? error.message
             : '追问失败，请检查网络或模型配置';
       });
     } finally {
-      _qaCancelToken = null;
+      if (mounted && _qaCancelToken == token) {
+        _qaCancelToken = null;
+        _qaStreamDisplay.clear();
+      }
       provider.close();
     }
   }
@@ -706,10 +663,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
             ),
             const SizedBox(height: 12),
           ],
-          if (_streamDisplay.isNotEmpty)
-            AiEditorialMarkdownView(markdown: _streamDisplay, isStreaming: true)
-          else
-            const Column(
+          StreamingAiMarkdown(
+            buffer: _streamDisplay,
+            placeholder: const Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 EditorialPulseSkeleton(width: 120, height: 14),
@@ -719,6 +675,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                 EditorialPulseSkeleton(width: 240, height: 12),
               ],
             ),
+          ),
         ],
       );
     }
@@ -929,19 +886,17 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
           DejavuSurface(
             color: tokens.bgCanvas,
             padding: const EdgeInsets.all(14),
-            child: _qaStreamDisplay.isNotEmpty
-                ? AiEditorialMarkdownView(
-                    markdown: _qaStreamDisplay,
-                    isStreaming: true,
-                  )
-                : const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      EditorialPulseSkeleton(width: 140, height: 12),
-                      SizedBox(height: 8),
-                      EditorialPulseSkeleton(height: 12),
-                    ],
-                  ),
+            child: StreamingAiMarkdown(
+              buffer: _qaStreamDisplay,
+              placeholder: const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  EditorialPulseSkeleton(width: 140, height: 12),
+                  SizedBox(height: 8),
+                  EditorialPulseSkeleton(height: 12),
+                ],
+              ),
+            ),
           ),
         ],
       ],

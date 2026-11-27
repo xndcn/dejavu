@@ -336,9 +336,14 @@ class AppSettingsController extends Notifier<AppSettings> {
       masterPaneWidth: masterWidth?.clamp(320.0, 480.0),
       aiPaneWidth: aiWidth?.clamp(340.0, 460.0),
     );
+    final masterChanged = next.masterPaneWidth != state.masterPaneWidth;
+    final aiChanged = next.aiPaneWidth != state.aiPaneWidth;
+    if (!masterChanged && !aiChanged) return;
     state = next;
-    await prefs.setDouble('masterPaneWidth', next.masterPaneWidth);
-    await prefs.setDouble('aiPaneWidth', next.aiPaneWidth);
+    if (masterChanged) {
+      await prefs.setDouble('masterPaneWidth', next.masterPaneWidth);
+    }
+    if (aiChanged) await prefs.setDouble('aiPaneWidth', next.aiPaneWidth);
   }
 
   /// Persists non-secret LLM config first, then writes API key to active [SecretStore].

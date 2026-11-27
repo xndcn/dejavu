@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:dejavu/core/app.dart';
 import 'package:dejavu/core/avatar_cache.dart';
@@ -7,6 +8,8 @@ import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/gallery/image_gallery_page.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
+import 'package:dejavu/features/reader/content_view.dart';
+import 'package:extended_image/extended_image.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
@@ -80,6 +83,142 @@ class _ReaderStubAdapter implements ForumAdapter {
 }
 
 void main() {
+  testWidgets(
+    'Loaded gallery images keep horizontal paging and vertical dismissal',
+    (tester) async {
+      const photos = [
+        GalleryImageItem(url: 'https://example.invalid/one', heroTag: 'one'),
+        GalleryImageItem(url: 'https://example.invalid/two', heroTag: 'two'),
+      ];
+      for (final item in photos) {
+        final bitmap = await tester.runAsync(
+          () => createTestImage(width: 600, height: 400),
+        );
+        final provider = ExtendedImage.network(item.url, cache: true).image;
+        final key = await provider.obtainKey(ImageConfiguration.empty);
+        PaintingBinding.instance.imageCache.putIfAbsent(
+          key,
+          () => OneFrameImageStreamCompleter(
+            Future.value(ImageInfo(image: bitmap!)),
+          ),
+        );
+        addTearDown(() => PaintingBinding.instance.imageCache.evict(key));
+      }
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => ImageGalleryPage.open(context, items: photos),
+                child: Hero(
+                  tag: photos.first.heroTag,
+                  child: const Text('打开画廊'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开画廊'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byWidgetPredicate((w) => w is ExtendedImageGesture),
+        findsWidgets,
+      );
+      final swipe = await tester.startGesture(
+        const Offset(640, 300),
+        kind: PointerDeviceKind.mouse,
+      );
+      for (var i = 1; i <= 20; i++) {
+        await swipe.moveBy(
+          const Offset(-28, 0),
+          timeStamp: Duration(milliseconds: 30 * i),
+        );
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      await swipe.up();
+      await swipe.removePointer();
+      await tester.pumpAndSettle();
+      expect(find.text('图 2 / 2'), findsOneWidget);
+      Future<void> doubleTapImage() async {
+        await tester.tapAt(const Offset(400, 300));
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.tapAt(const Offset(400, 300));
+        await tester.pumpAndSettle();
+      }
+
+      double currentScale() => tester
+          .state<ExtendedImageGestureState>(
+            find
+                .byWidgetPredicate((w) => w is ExtendedImageGesture)
+                .hitTestable()
+                .first,
+          )
+          .gestureDetails!
+          .totalScale!;
+
+      await doubleTapImage();
+      expect(currentScale(), greaterThan(1));
+      await tester.dragFrom(const Offset(400, 220), const Offset(0, 180));
+      await tester.pumpAndSettle();
+      expect(find.text('图 2 / 2'), findsOneWidget);
+      await doubleTapImage();
+      expect(currentScale(), closeTo(1, 0.01));
+      final drag = await tester.startGesture(const Offset(400, 220));
+      for (var i = 1; i <= 12; i++) {
+        await drag.moveBy(
+          const Offset(0, 18),
+          timeStamp: Duration(milliseconds: i * 40),
+        );
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(find.byType(ImageGalleryPage), findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets('Inline image resize reuses decode sizes at the current DPR', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final widths = <int>{};
+    for (var width = 481; width <= 500; width++) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Center(
+            child: SizedBox(
+              width: width.toDouble(),
+              child: PostContentView(
+                content: Content(const [
+                  ImageBlock(
+                    url: 'https://example.invalid/preview.jpg',
+                    width: 1200,
+                    height: 800,
+                  ),
+                ]),
+                postId: 'probe',
+                onLocatePost: (_) {},
+                onOpenImage: (_, _) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      final image = tester.widget<ExtendedImage>(find.byType(ExtendedImage));
+      final decodeWidth = (image.image as ExtendedResizeImage).width!;
+      expect(
+        tester.getSize(find.byType(ClipRRect).first).width,
+        width.toDouble(),
+      );
+      expect(decodeWidth, greaterThanOrEqualTo(width));
+      widths.add(decodeWidth);
+    }
+    expect(widths.length, 1);
+  });
+
   testWidgets(
     'ThreadReaderPane renders all 8 IR blocks, clamps tall images, opens gallery, locates quotes, and adjusts Aa typography',
     (tester) async {
@@ -250,6 +389,7 @@ void main() {
         ],
       );
 
+      var galleryBuilds = 0;
       await tester.binding.setSurfaceSize(const Size(1024, 900));
       await tester.pumpWidget(
         UncontrolledProviderScope(
@@ -271,11 +411,14 @@ void main() {
                   color: const Color(0xFF445566),
                   child: SizedBox(width: w, height: h),
                 ),
-                galleryImageBuilder: (ctx, item) => const ColoredBox(
-                  key: Key('mock_gallery_image'),
-                  color: Color(0xFF223344),
-                  child: SizedBox(width: 300, height: 300),
-                ),
+                galleryImageBuilder: (ctx, item) {
+                  galleryBuilds++;
+                  return const ColoredBox(
+                    key: Key('mock_gallery_image'),
+                    color: Color(0xFF223344),
+                    child: SizedBox(width: 300, height: 300),
+                  );
+                },
               ),
             ),
           ),
@@ -303,6 +446,24 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.byType(ImageGalleryPage), findsOneWidget);
       expect(find.text('图 1 / 1'), findsOneWidget);
+      final photo = find.byKey(const Key('mock_gallery_image'));
+      final origin = tester.getCenter(photo);
+      final drag = await tester.startGesture(origin);
+      await drag.moveBy(const Offset(0, 24));
+      await tester.pump();
+      final before = galleryBuilds;
+      for (var step = 0; step < 12; step++) {
+        await drag.moveBy(
+          const Offset(0, 3),
+          timeStamp: Duration(milliseconds: step * 40 + 40),
+        );
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      expect(tester.getCenter(photo).dy, greaterThan(origin.dy));
+      expect(galleryBuilds - before, 0);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(photo), origin);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
