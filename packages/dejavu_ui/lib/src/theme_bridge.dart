@@ -11,12 +11,14 @@ abstract final class DejavuThemeFactory {
     DejavuThemeTokens tokens, {
     double bodyFontSize = 15.5,
     bool useSerifHeadings = true,
+    DejavuReadingRhythm readingRhythm = DejavuReadingRhythm.standard,
     bool compactDesktop = false,
   }) {
     final typography = DejavuTypography.fromTokens(
       tokens,
       bodyFontSize: bodyFontSize,
       useSerifHeadings: useSerifHeadings,
+      readingRhythm: readingRhythm,
       compactDesktop: compactDesktop,
     );
 

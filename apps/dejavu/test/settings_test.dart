@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show PointerDeviceKind;
+import 'dart:ui' show ImageByteFormat, PointerDeviceKind;
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 
 import 'package:ai_core/ai_core.dart';
@@ -11,8 +11,10 @@ import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/profile/profile_widgets.dart';
 import 'package:dejavu/core/app.dart';
 import 'package:dejavu/features/settings/settings_page.dart';
+import 'package:dejavu/features/settings/settings_subpages.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -278,6 +280,111 @@ void main() {
   test('forum calendar dates retain their year, month and day', () {
     expect(formatShortDate(DateTime.utc(2012, 7, 23)), '2012-07-23');
   });
+  for (final saved in [true, false]) {
+    testWidgets(
+      'photo preview follows system brightness and preserves saved dimming ($saved)',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({'dimImagesInDarkMode': saved});
+        tester.platformDispatcher.platformBrightnessTestValue =
+            Brightness.light;
+        addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+        final prefs = await SharedPreferences.getInstance();
+        await tester.binding.setSurfaceSize(const Size(320, 540));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appSettingsProvider.overrideWith(
+                () => AppSettingsController(
+                  prefs: prefs,
+                  initialSecretStore: MemorySecretStore(),
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+              darkTheme: DejavuThemeFactory.materialTheme(
+                DejavuThemeTokens.obsidian,
+              ),
+              home: Scaffold(
+                body: RepaintBoundary(
+                  key: boundary,
+                  child: const SingleChildScrollView(
+                    child: AppearanceSettingsPanel(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final image = find.descendant(
+          of: find.byType(AppearanceSettingsPanel),
+          matching: find.byType(Image),
+        );
+        expect(image, findsOneWidget);
+        expect(find.text('画廊原图'), findsNothing);
+        await tester.runAsync(
+          () => precacheImage(
+            tester.widget<Image>(image).image,
+            tester.element(image),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final toggle = find.byKey(const ValueKey('dim_images_switch'));
+        Future<void> checkPreview({
+          required bool dark,
+          required bool dim,
+        }) async {
+          await tester.pumpAndSettle();
+          final control = tester.widget<EditorialSwitch>(toggle);
+          expect(control.onChanged != null, dark);
+          expect(control.value, dim);
+          await tester.ensureVisible(image);
+          await tester.pumpAndSettle();
+          final surface =
+              boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final point = surface.globalToLocal(
+            tester.getRect(image).topRight + const Offset(-6, 6),
+          );
+          final color = await tester.runAsync(() async {
+            final bitmap = await surface.toImage();
+            try {
+              final bytes = (await bitmap.toByteData(
+                format: ImageByteFormat.rawRgba,
+              ))!;
+              return bytes.getUint32(
+                (point.dy.floor() * bitmap.width + point.dx.floor()) * 4,
+              );
+            } finally {
+              bitmap.dispose();
+            }
+          });
+          expect(color, dim ? 0xd1d1d1ff : 0xffffffff);
+        }
+
+        await checkPreview(dark: false, dim: false);
+        await tester.ensureVisible(toggle);
+        await tester.tap(toggle);
+        expect(prefs.getBool('dimImagesInDarkMode'), saved);
+        tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+        await checkPreview(dark: true, dim: saved);
+        await tester.ensureVisible(toggle);
+        await tester.tap(toggle);
+        await checkPreview(dark: true, dim: !saved);
+        tester.platformDispatcher.platformBrightnessTestValue =
+            Brightness.light;
+        await checkPreview(dark: false, dim: false);
+        expect(prefs.getBool('dimImagesInDarkMode'), !saved);
+        tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+        await checkPreview(dark: true, dim: !saved);
+      },
+    );
+  }
+
   testWidgets('reading share labels sum to 100 for a 7:1 split', (
     tester,
   ) async {
@@ -639,8 +746,11 @@ void main() {
               final s = ref.watch(appSettingsProvider);
               return MaterialApp(
                 theme: DejavuThemeFactory.materialTheme(
-                  DejavuThemeTokens.paper,
+                  s.themePreference == DejavuThemePreference.obsidian
+                      ? DejavuThemeTokens.obsidian
+                      : DejavuThemeTokens.paper,
                   bodyFontSize: s.bodyFontSize,
+                  readingRhythm: s.readingRhythm,
                   useSerifHeadings: s.useSerifHeadings,
                 ),
                 home: Scaffold(
@@ -694,6 +804,52 @@ void main() {
       expect(
         container.read(appSettingsProvider).resumeReadingPosition,
         isFalse,
+      );
+      await tester.pumpAndSettle();
+
+      final first = find.textContaining('窗边的光');
+      final second = find.textContaining('隔了几天');
+      final image = find.bySemanticsLabel('白纸上的五色色样');
+      void expectBlockSpacing(double spacing) {
+        final rect = tester.getRect(image);
+        expect(
+          rect.top - tester.getBottomLeft(first).dy,
+          closeTo(spacing, .01),
+        );
+        expect(
+          tester.getTopLeft(second).dy - rect.bottom,
+          closeTo(spacing, .01),
+        );
+      }
+
+      expect(
+        container.read(appSettingsProvider).readingRhythm,
+        DejavuReadingRhythm.standard,
+      );
+      expect(container.read(appSettingsProvider).dimImagesInDarkMode, isTrue);
+      expectBlockSpacing(14);
+      await tester.tap(find.text('放宽'));
+      await tester.pumpAndSettle();
+      expectBlockSpacing(16);
+      expect(tester.widget<Text>(first).style!.height, 1.78);
+      expect(tester.widget<Text>(second).style!.height, 1.78);
+      expect(find.textContaining('px · 稍松'), findsOneWidget);
+      await tester.tap(find.text('暗夜墨'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('dim_images_switch')));
+      await tester.pumpAndSettle();
+      await prefs.reload();
+      container.invalidate(appSettingsProvider);
+      expect(
+        container.read(appSettingsProvider).readingRhythm,
+        DejavuReadingRhythm.slightlyLoose,
+      );
+      expect(container.read(appSettingsProvider).dimImagesInDarkMode, isFalse);
+      await prefs.setInt('readingRhythm', 42);
+      container.invalidate(appSettingsProvider);
+      expect(
+        container.read(appSettingsProvider).readingRhythm,
+        DejavuReadingRhythm.standard,
       );
       await tester.pumpAndSettle();
 

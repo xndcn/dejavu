@@ -46,3 +46,7 @@
 
 - [楼主筛选与跳页](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)：筛选期间保存进入筛选前的楼层，关闭后按楼层 ID 和楼内偏移恢复视口。楼主徽标、吸顶栏与筛选共用经版块列表或首楼确认的作者 ID；直接打开后页且缺少本地身份时，点筛选才读取首页。显式跳页在收到目标页后重设页集合，布局完成后按目标页第一楼定位，以实际可见楼层保存断点。刷新失败时保留原阅读内容。
 - [快速跳页器](../../apps/dejavu/lib/features/reader/reader_sheets.dart)显示已加载页实际楼层；未加载页依据已观察的分页边界估算、按已知总楼数截断，依据不足时显示待加载。操作按可用宽度换行，短屏可滚动。[双端集成回归](../../apps/dejavu/integration_test/browse_flow_test.dart)
+
+- [Aa 浮层](../../apps/dejavu/lib/features/reader/reader_sheets.dart)与设置页共享七档节奏。[阅读画布](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)按节奏设置楼底留白，在排印动画的每次布局中按首个可见楼层校正滚动偏移，只忽略浮点计算误差，避免逐帧亚像素位移在连续换档后累积。吸顶作者栏跟随画布的主题色逐帧更新；窄屏大字号下标题字体名称可排到 Aa 字样下方。[锚点逐帧回归](../../apps/dejavu/test/scroll_perf_and_anchor_test.dart)
+- [正文渲染](../../apps/dejavu/lib/features/reader/content_view.dart)使用主题的正文和引用段距。[长引用](../../apps/dejavu/lib/features/reader/collapsible_quote_body.dart)按实际宽度布局一次，正文高度超过「缩放后的引用行高 × 4.5 + 22px」时提供原位折叠。来源眉标始终可点，嵌套引用共用最外层展开动作，展开后可选字、打开链接及图片。在超过一屏的引文末尾收起时，视口随正文缩短而回移，使操作行留在原处。
+- Obsidian 正文单图和双图网格对已解码图片应用与[设置预览](../../apps/dejavu/lib/features/settings/settings_subpages.dart)共享的降亮矩阵，RGB 通道缩放至 82%，保留 Alpha。Hero 使用已解码缩略图随转场恢复亮度，[全屏画廊](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart)以原始颜色显示图片。[阅读器与画廊回归](../../apps/dejavu/test/reader_test.dart)

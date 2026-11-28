@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1197,6 +1198,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         tokens,
         type,
         aiEnabled: settings.aiEnabled,
+        dimImagesInDarkMode: settings.dimImagesInDarkMode,
         isLlmConfigured: settings.isLlmConfigured,
       ),
       builder: (context, chrome, canvas) => _buildReaderFrame(
@@ -1217,6 +1219,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     DejavuTypography type, {
     required bool aiEnabled,
     required bool isLlmConfigured,
+    required bool dimImagesInDarkMode,
   }) {
     final allPosts = _allPosts;
     final posts = _visiblePosts;
@@ -1273,6 +1276,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                       ),
                     ),
                   _SliverStickyFloorOverlay(
+                    readingMetrics: (type.bodyFontSize, type.blockSpacing),
                     pinnedDividerColor: tokens.borderHairline,
                     header: _PinnedFloorHeaderHost(
                       version: (
@@ -1282,7 +1286,6 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         _filterAuthorId,
                         _spotlightPostId,
                         _spotlightIsAi,
-                        tokens.brightness,
                         aiEnabled,
                       ),
                       builder: (context, activeIndex) {
@@ -1291,6 +1294,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                             activeIndex >= posts.length) {
                           return const SizedBox.shrink();
                         }
+                        final tokens = DejavuThemeTokens.of(context);
                         final post = posts[activeIndex];
                         final isOpHero =
                             activeIndex == 0 &&
@@ -1477,6 +1481,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                             ),
                         ];
                         final card = _FloorCard(
+                          dimImagesInDarkMode: dimImagesInDarkMode,
                           postIndex: index,
                           readingMarker: marked
                               ? _LastReadMarker(
@@ -2592,6 +2597,7 @@ class _FloorBylineHeader extends StatelessWidget {
 
 class _FloorCard extends StatelessWidget {
   const _FloorCard({
+    required this.dimImagesInDarkMode,
     required this.postIndex,
     required this.readingMarker,
     required this.showBottomBorder,
@@ -2617,6 +2623,7 @@ class _FloorCard extends StatelessWidget {
     this.trailing,
   });
 
+  final bool dimImagesInDarkMode;
   final int postIndex;
   final Widget? readingMarker;
   final bool showBottomBorder;
@@ -2766,7 +2773,7 @@ class _FloorCard extends StatelessWidget {
                         20,
                         isOpHero ? 8 : 4,
                         20,
-                        24,
+                        type.floorBottomPadding,
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2798,6 +2805,7 @@ class _FloorCard extends StatelessWidget {
                           else ...<Widget>[
                             PostContentView(
                               content: post.content,
+                              dimImagesInDarkMode: dimImagesInDarkMode,
                               postId: post.id,
                               onLocatePost: onLocatePost,
                               onOpenImage: onOpenImage,
@@ -3117,11 +3125,13 @@ class _SliverStickyFloorOverlay
     required this.sliver,
     required this.header,
     required this.pinnedDividerColor,
+    required this.readingMetrics,
   });
 
   final Widget sliver;
   final Widget header;
   final Color pinnedDividerColor;
+  final (double, double) readingMetrics;
 
   @override
   Iterable<_StickyOverlaySlot> get slots => _StickyOverlaySlot.values;
@@ -3134,7 +3144,7 @@ class _SliverStickyFloorOverlay
 
   @override
   _RenderSliverStickyFloorOverlay createRenderObject(BuildContext context) =>
-      _RenderSliverStickyFloorOverlay(pinnedDividerColor: pinnedDividerColor);
+      _RenderSliverStickyFloorOverlay(pinnedDividerColor, readingMetrics);
 
   @override
   void updateRenderObject(
@@ -3142,6 +3152,7 @@ class _SliverStickyFloorOverlay
     _RenderSliverStickyFloorOverlay renderObject,
   ) {
     renderObject.pinnedDividerColor = pinnedDividerColor;
+    renderObject.readingMetrics = readingMetrics;
   }
 }
 
@@ -3149,14 +3160,26 @@ class _RenderSliverStickyFloorOverlay extends RenderSliver
     with
         SlottedContainerRenderObjectMixin<_StickyOverlaySlot, RenderObject>,
         RenderSliverHelpers {
-  _RenderSliverStickyFloorOverlay({required Color pinnedDividerColor})
-    : _pinnedDividerColor = pinnedDividerColor;
+  _RenderSliverStickyFloorOverlay(
+    this._pinnedDividerColor,
+    this._readingMetrics,
+  );
 
   Color _pinnedDividerColor;
   set pinnedDividerColor(Color value) {
     if (_pinnedDividerColor == value) return;
     _pinnedDividerColor = value;
     markNeedsPaint();
+  }
+
+  (double, double) _readingMetrics;
+  ({RenderBox floor, double top})? _visibleFloor, _reflowAnchor;
+
+  set readingMetrics((double, double) metrics) {
+    if (metrics == _readingMetrics) return;
+    _readingMetrics = metrics;
+    _reflowAnchor = _visibleFloor;
+    markNeedsLayout();
   }
 
   int? _activePostIndex;
@@ -3233,6 +3256,28 @@ class _RenderSliverStickyFloorOverlay extends RenderSliver
     var activeHeaderTop = 0.0;
 
     final adaptor = _findSliverAdaptor(sliver);
+    // Preserve the first visible floor and its intra-floor offset throughout
+    // the theme animation, before painting the reflowed list or pinned byline.
+    final anchor = _reflowAnchor;
+    _reflowAnchor = null;
+    if (anchor != null && adaptor != null && anchor.floor.parent == adaptor) {
+      final info = _findFloorItem(anchor.floor);
+      final targetTop = info == null
+          ? anchor.top
+          : math.max(
+              anchor.top,
+              1 - info.extraTopOffset - info.item.totalHeight,
+            );
+      final correction =
+          adaptor.childMainAxisPosition(anchor.floor) - targetTop;
+      // The next animation frame uses this layout as its anchor. Correct
+      // subpixel shifts here as well, or they accumulate across rhythm stops.
+      if (correction.abs() > precisionErrorTolerance) {
+        geometry = SliverGeometry(scrollOffsetCorrection: correction);
+        return;
+      }
+    }
+    _visibleFloor = null;
     if (adaptor != null && constraints.scrollOffset > 0) {
       var item = adaptor.firstChild;
       while (item != null) {
@@ -3243,6 +3288,7 @@ class _RenderSliverStickyFloorOverlay extends RenderSliver
           final itemBottom =
               itemTop + floorInfo.extraTopOffset + floorInfo.item.totalHeight;
           if (itemBottom > 0) {
+            _visibleFloor = (floor: item, top: itemTop);
             final headerTop =
                 itemTop +
                 floorInfo.extraTopOffset +

@@ -9,6 +9,8 @@ import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'collapsible_quote_body.dart';
+
 typedef ContentImageWidgetBuilder =
     Widget Function(
       BuildContext context,
@@ -30,6 +32,7 @@ class PostContentView extends StatelessWidget {
     this.onOpenUrl,
     this.onOpenPostInBrowser,
     this.imageWidgetBuilder,
+    this.dimImagesInDarkMode = true,
     this.isInsideQuote = false,
     this.imageBaseIndex = 0,
   });
@@ -41,6 +44,7 @@ class PostContentView extends StatelessWidget {
   final ValueChanged<String>? onOpenUrl;
   final VoidCallback? onOpenPostInBrowser;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
+  final bool dimImagesInDarkMode;
   final bool isInsideQuote;
   final int imageBaseIndex;
 
@@ -51,6 +55,7 @@ class PostContentView extends StatelessWidget {
     final blocks = content.blocks;
     if (blocks.isEmpty) return const SizedBox.shrink();
 
+    final type = DejavuTypography.of(context);
     final children = <Widget>[];
     var imageCounter = imageBaseIndex;
 
@@ -68,7 +73,9 @@ class PostContentView extends StatelessWidget {
           run.add((block: img, heroTag: tag));
           i++;
         }
-        if (children.isNotEmpty) children.add(const SizedBox(height: 14));
+        if (children.isNotEmpty) {
+          children.add(SizedBox(height: type.blockSpacing));
+        }
         if (run.length == 1) {
           children.add(
             _buildSingleImage(context, run.first.block, run.first.heroTag),
@@ -80,7 +87,11 @@ class PostContentView extends StatelessWidget {
       }
 
       if (children.isNotEmpty) {
-        children.add(SizedBox(height: isInsideQuote ? 8 : 14));
+        children.add(
+          SizedBox(
+            height: isInsideQuote ? type.quoteSpacing : type.blockSpacing,
+          ),
+        );
       }
 
       switch (block) {
@@ -206,6 +217,19 @@ class PostContentView extends StatelessWidget {
     final type = DejavuTypography.of(context);
     final canLocate = block.postId != null && block.postId!.isNotEmpty;
 
+    final body = PostContentView(
+      content: Content(block.blocks),
+      postId: postId,
+      onLocatePost: onLocatePost,
+      onOpenImage: onOpenImage,
+      onOpenUrl: onOpenUrl,
+      onOpenPostInBrowser: onOpenPostInBrowser,
+      imageWidgetBuilder: imageWidgetBuilder,
+      isInsideQuote: true,
+      imageBaseIndex: childImageBase,
+      dimImagesInDarkMode: dimImagesInDarkMode,
+    );
+
     return Container(
       decoration: BoxDecoration(
         color: tokens.bgSubtle,
@@ -264,17 +288,7 @@ class PostContentView extends StatelessWidget {
             ),
             const SizedBox(height: 8),
           ],
-          PostContentView(
-            content: Content(block.blocks),
-            postId: postId,
-            onLocatePost: onLocatePost,
-            onOpenImage: onOpenImage,
-            onOpenUrl: onOpenUrl,
-            onOpenPostInBrowser: onOpenPostInBrowser,
-            imageWidgetBuilder: imageWidgetBuilder,
-            isInsideQuote: true,
-            imageBaseIndex: childImageBase,
-          ),
+          isInsideQuote ? body : CollapsibleQuoteBody(child: body),
         ],
       ),
     );
@@ -322,6 +336,7 @@ class PostContentView extends StatelessWidget {
             slotWidth: slotWidth,
             slotHeight: slotHeight,
             isClampedTall: isClampedTall,
+            dimImagesInDarkMode: dimImagesInDarkMode,
             containFit: block.width == null || block.height == null,
             onTap: () => onOpenImage(heroTag, block),
             imageWidgetBuilder: imageWidgetBuilder,
@@ -368,6 +383,7 @@ class PostContentView extends StatelessWidget {
                 slotWidth: tileW,
                 slotHeight: tileH,
                 isClampedTall: false,
+                dimImagesInDarkMode: dimImagesInDarkMode,
                 onTap: () => onOpenImage(entry.heroTag, entry.block),
                 imageWidgetBuilder: imageWidgetBuilder,
               ),
@@ -386,6 +402,7 @@ class _FixedSlotImageCard extends StatelessWidget {
     required this.slotHeight,
     required this.isClampedTall,
     required this.onTap,
+    required this.dimImagesInDarkMode,
     this.containFit = false,
     this.imageWidgetBuilder,
   });
@@ -395,6 +412,7 @@ class _FixedSlotImageCard extends StatelessWidget {
   final double slotWidth;
   final double slotHeight;
   final bool isClampedTall;
+  final bool dimImagesInDarkMode;
   final bool containFit;
   final VoidCallback onTap;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
@@ -407,8 +425,18 @@ class _FixedSlotImageCard extends StatelessWidget {
     // Nearby window widths share a decoded image. Layout still tracks every pixel.
     final decodeWidth = ((slotWidth * dpr / 64).ceil() * 64).clamp(160, 2048);
 
-    final Widget imageContent = imageWidgetBuilder != null
-        ? imageWidgetBuilder!(context, block, slotWidth, slotHeight)
+    final dim = dimImagesInDarkMode && tokens.isDark;
+
+    Widget imagePixels(Widget child) => dim
+        ? ColorFiltered(
+            colorFilter: DejavuThemeTokens.darkPhotoFilter,
+            child: child,
+          )
+        : child;
+    final imageContent = imageWidgetBuilder != null
+        ? imagePixels(
+            imageWidgetBuilder!(context, block, slotWidth, slotHeight),
+          )
         : ExtendedImage.network(
             block.thumbUrl ?? block.url,
             width: slotWidth,
@@ -450,7 +478,7 @@ class _FixedSlotImageCard extends StatelessWidget {
                     ),
                   );
                 case LoadState.completed:
-                  return null;
+                  return dim ? imagePixels(state.completedWidget) : null;
               }
             },
           );
@@ -472,7 +500,34 @@ class _FixedSlotImageCard extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: <Widget>[
-                Hero(tag: heroTag, child: imageContent),
+                Hero(
+                  tag: heroTag,
+                  // Blend the cropped thumbnail into the full-color, fitted
+                  // gallery image. The route animation runs in reverse on pop.
+                  flightShuttleBuilder: dim
+                      ? (_, animation, direction, from, to) {
+                          final push = direction == HeroFlightDirection.push;
+                          final reader = (push ? from : to).widget as Hero;
+                          final gallery = (push ? to : from).widget as Hero;
+                          return Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              reader.child,
+                              FadeTransition(
+                                opacity: animation,
+                                child: ColoredBox(
+                                  color: tokens.scrimGallery.withValues(
+                                    alpha: 1,
+                                  ),
+                                  child: gallery.child,
+                                ),
+                              ),
+                            ],
+                          );
+                        }
+                      : null,
+                  child: imageContent,
+                ),
                 if (isClampedTall) ...<Widget>[
                   Positioned(
                     left: 0,

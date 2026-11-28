@@ -59,6 +59,16 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
 
   Color get accentAiFilled => isDark ? const Color(0xFF525BE8) : accentAi;
 
+  /// Softens decoded reader photos on the Obsidian canvas, preserving alpha.
+  // dart format off
+  static const darkPhotoFilter = ColorFilter.matrix([
+    .82, 0, 0, 0, 0,
+    0, .82, 0, 0, 0,
+    0, 0, .82, 0, 0,
+    0, 0, 0, 1, 0,
+  ]);
+  // dart format on
+
   /// Optimal editorial measure for long-form reading comfort.
   static const double maxReadingWidth = 680;
 

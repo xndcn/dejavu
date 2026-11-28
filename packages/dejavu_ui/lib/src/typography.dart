@@ -5,10 +5,40 @@ import 'package:material_ui/material_ui.dart';
 import 'tokens.dart';
 import 'typography_fonts.dart';
 
+enum DejavuReadingRhythm {
+  compact('紧凑', 1.55, 1.48, 10, 6, 18),
+  snug('较紧', 1.61, 1.51, 11.5, 6.5, 20),
+  slightlySnug('稍紧', 1.66, 1.55, 12.5, 7.5, 22),
+  standard('标准', 1.72, 1.58, 14, 8, 24),
+  slightlyLoose('稍松', 1.78, 1.61, 16, 8.5, 26),
+  loose('较松', 1.84, 1.65, 18, 9.5, 28),
+  airy('舒展', 1.90, 1.68, 20, 10, 30);
+
+  const DejavuReadingRhythm(
+    this.label,
+    this.bodyHeight,
+    this.quoteHeight,
+    this.blockSpacing,
+    this.quoteSpacing,
+    this.floorBottomPadding,
+  );
+
+  final String label;
+  final double bodyHeight,
+      quoteHeight,
+      blockSpacing,
+      quoteSpacing,
+      floorBottomPadding;
+}
+
 /// Live-customizable editorial typography scale bound to [DejavuThemeTokens].
 @immutable
 class DejavuTypography extends ThemeExtension<DejavuTypography> {
   const DejavuTypography({
+    this.readingRhythm = DejavuReadingRhythm.standard,
+    double? blockSpacing,
+    double? quoteSpacing,
+    double? floorBottomPadding,
     required this.masthead,
     required this.threadHeroTitle,
     required this.sectionHeading,
@@ -20,8 +50,16 @@ class DejavuTypography extends ThemeExtension<DejavuTypography> {
     required this.microCaps,
     required this.bodyFontSize,
     required this.useSerifHeadings,
-  });
+  }) : _blockSpacing = blockSpacing,
+       _quoteSpacing = quoteSpacing,
+       _floorBottomPadding = floorBottomPadding;
 
+  final DejavuReadingRhythm readingRhythm;
+  final double? _blockSpacing, _quoteSpacing, _floorBottomPadding;
+  double get blockSpacing => _blockSpacing ?? readingRhythm.blockSpacing;
+  double get quoteSpacing => _quoteSpacing ?? readingRhythm.quoteSpacing;
+  double get floorBottomPadding =>
+      _floorBottomPadding ?? readingRhythm.floorBottomPadding;
   final TextStyle masthead;
   final TextStyle threadHeroTitle;
   final TextStyle sectionHeading;
@@ -38,6 +76,7 @@ class DejavuTypography extends ThemeExtension<DejavuTypography> {
     DejavuThemeTokens tokens, {
     double bodyFontSize = 15.5,
     bool useSerifHeadings = true,
+    DejavuReadingRhythm readingRhythm = DejavuReadingRhythm.standard,
     bool compactDesktop = false,
   }) {
     final headingFamily = useSerifHeadings
@@ -48,6 +87,7 @@ class DejavuTypography extends ThemeExtension<DejavuTypography> {
         : DejavuFonts.sansFallback;
 
     return DejavuTypography(
+      readingRhythm: readingRhythm,
       bodyFontSize: bodyFontSize,
       useSerifHeadings: useSerifHeadings,
       masthead: TextStyle(
@@ -91,7 +131,7 @@ class DejavuTypography extends ThemeExtension<DejavuTypography> {
         fontFamilyFallback: DejavuFonts.sansFallback,
         fontSize: bodyFontSize,
         fontWeight: FontWeight.w400,
-        height: 1.72,
+        height: readingRhythm.bodyHeight,
         letterSpacing: 0.15,
         color: tokens.inkPrimary,
       ),
@@ -100,7 +140,7 @@ class DejavuTypography extends ThemeExtension<DejavuTypography> {
         fontFamilyFallback: DejavuFonts.sansFallback,
         fontSize: (bodyFontSize - 1.5).clamp(12.5, 17.0),
         fontWeight: FontWeight.w400,
-        height: 1.58,
+        height: readingRhythm.quoteHeight,
         letterSpacing: 0.1,
         color: tokens.inkSecondary,
       ),
@@ -140,6 +180,10 @@ class DejavuTypography extends ThemeExtension<DejavuTypography> {
 
   @override
   DejavuTypography copyWith({
+    DejavuReadingRhythm? readingRhythm,
+    double? blockSpacing,
+    double? quoteSpacing,
+    double? floorBottomPadding,
     TextStyle? masthead,
     TextStyle? threadHeroTitle,
     TextStyle? sectionHeading,
@@ -153,12 +197,25 @@ class DejavuTypography extends ThemeExtension<DejavuTypography> {
     bool? useSerifHeadings,
   }) {
     return DejavuTypography(
+      readingRhythm: readingRhythm ?? this.readingRhythm,
+      blockSpacing:
+          blockSpacing ?? readingRhythm?.blockSpacing ?? this.blockSpacing,
+      quoteSpacing:
+          quoteSpacing ?? readingRhythm?.quoteSpacing ?? this.quoteSpacing,
+      floorBottomPadding:
+          floorBottomPadding ??
+          readingRhythm?.floorBottomPadding ??
+          this.floorBottomPadding,
       masthead: masthead ?? this.masthead,
       threadHeroTitle: threadHeroTitle ?? this.threadHeroTitle,
       sectionHeading: sectionHeading ?? this.sectionHeading,
       feedTitle: feedTitle ?? this.feedTitle,
-      readingBody: readingBody ?? this.readingBody,
-      quoteBody: quoteBody ?? this.quoteBody,
+      readingBody:
+          readingBody ??
+          this.readingBody.copyWith(height: readingRhythm?.bodyHeight),
+      quoteBody:
+          quoteBody ??
+          this.quoteBody.copyWith(height: readingRhythm?.quoteHeight),
       uiLabel: uiLabel ?? this.uiLabel,
       metaMono: metaMono ?? this.metaMono,
       microCaps: microCaps ?? this.microCaps,
@@ -171,6 +228,14 @@ class DejavuTypography extends ThemeExtension<DejavuTypography> {
   DejavuTypography lerp(ThemeExtension<DejavuTypography>? other, double t) {
     if (other is! DejavuTypography) return this;
     return DejavuTypography(
+      readingRhythm: t < .5 ? readingRhythm : other.readingRhythm,
+      blockSpacing: lerpDouble(blockSpacing, other.blockSpacing, t)!,
+      quoteSpacing: lerpDouble(quoteSpacing, other.quoteSpacing, t)!,
+      floorBottomPadding: lerpDouble(
+        floorBottomPadding,
+        other.floorBottomPadding,
+        t,
+      )!,
       masthead: TextStyle.lerp(masthead, other.masthead, t)!,
       threadHeroTitle: TextStyle.lerp(
         threadHeroTitle,

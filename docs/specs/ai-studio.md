@@ -52,3 +52,5 @@
 沙盒可载入一条完整脱敏 Trace 的多角色消息，临时修改模型、温度、输出限额和流式选项后确认重发。输入预览截断时拒绝还原不完整请求。单独回放已录制输出始终在本地运行。[沙盒实现](../../apps/dejavu/lib/features/debug/debug_ai_lab_tab.dart)
 
 - [外观与阅读排印](../../apps/dejavu/lib/features/settings/settings_subpages.dart)提供「打开帖子时回到上次阅读位置」开关。手机二级页与桌面详情栏使用同一控件，点击[近期足迹](../../apps/dejavu/lib/features/settings/settings_page.dart)、[全部足迹](../../apps/dejavu/lib/features/profile/footprint_page.dart)或[成员档案中的已读帖](../../apps/dejavu/lib/features/profile/member_dossier_sheet.dart)时读取当前偏好。有断点且开启时续读，关闭时从首页打开。[设置回归](../../apps/dejavu/test/settings_test.dart)
+
+- [外观与阅读排印](../../apps/dejavu/lib/features/settings/settings_subpages.dart)与 Aa 共享七档节奏，双段标本实时使用正文字号、行高与段距。[菜单副标题](../../apps/dejavu/lib/features/settings/settings_page.dart)显示当前节奏。暗色正文图片降亮默认开启。开关下方的排印标本跟随当前主题，呈现两段正文，段间嵌入单张离线色卡，图前图后均使用当前正文块间距。Paper 下开关置灰并显示关闭，样图呈现原色。进入 Obsidian 后按保存的偏好显示开关与样图，跟随系统切换时同样生效。[设置操作及重载回归](../../apps/dejavu/test/settings_test.dart)

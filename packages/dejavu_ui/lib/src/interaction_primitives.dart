@@ -273,6 +273,95 @@ class BottomChromeScrim extends StatelessWidget {
   }
 }
 
+/// Shared rhythm selector for the reader sheet and appearance settings.
+class EditorialReadingRhythmControl extends StatelessWidget {
+  const EditorialReadingRhythmControl({
+    required this.selected,
+    required this.onChanged,
+    super.key,
+  });
+
+  final DejavuReadingRhythm selected;
+  final ValueChanged<DejavuReadingRhythm> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final type = DejavuTypography.of(context);
+    final tokens = DejavuThemeTokens.of(context);
+    const levels = DejavuReadingRhythm.values;
+    final last = levels.length - 1;
+    final index = selected.index;
+    String announce(int i) =>
+        '第 ${i + 1} 档，共 ${levels.length} 档，${levels[i].label}';
+    // A drag may cross several ticks before the parent rebuilds.
+    var lastReported = index;
+    void select(int next) {
+      if (next == lastReported) return;
+      lastReported = next;
+      HapticFeedback.selectionClick();
+      onChanged(levels[next]);
+    }
+
+    final decrease = index > 0 ? () => select(index - 1) : null;
+    final increase = index < last ? () => select(index + 1) : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text('排版节奏', style: type.uiLabel)),
+            Text(
+              selected.label,
+              style: type.uiLabel.copyWith(color: tokens.inkSecondary),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '${selected.bodyHeight.toStringAsFixed(2)}×',
+              style: type.metaMono.copyWith(color: tokens.accentEditorial),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            EditorialButton(
+              label: '收紧',
+              compact: true,
+              variant: EditorialButtonVariant.subtle,
+              onPressed: decrease,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Semantics(
+                slider: true,
+                label: '排版节奏',
+                value: announce(index),
+                onDecrease: decrease,
+                decreasedValue: index > 0 ? announce(index - 1) : null,
+                onIncrease: increase,
+                increasedValue: index < last ? announce(index + 1) : null,
+                child: EditorialRulerSlider(
+                  steps: last,
+                  value: index / last,
+                  onChanged: (fraction) => select((fraction * last).round()),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            EditorialButton(
+              label: '放宽',
+              compact: true,
+              variant: EditorialButtonVariant.subtle,
+              onPressed: increase,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 /// Segment descriptor for [EditorialSegmentedControl].
 @immutable
 class EditorialSegment<T> {
@@ -945,6 +1034,7 @@ class EditorialThemeSwatchRow extends StatelessWidget {
         Expanded(
           child: _SwatchCard(
             label: 'Editorial Paper',
+            shortLabel: 'Paper',
             caption: '暖棉纸',
             previewBg: DejavuThemeTokens.paper.bgCanvas,
             previewInk: DejavuThemeTokens.paper.inkPrimary,
@@ -960,6 +1050,7 @@ class EditorialThemeSwatchRow extends StatelessWidget {
         Expanded(
           child: _SwatchCard(
             label: 'Obsidian Ink',
+            shortLabel: 'Ink',
             caption: '暗夜墨',
             previewBg: DejavuThemeTokens.obsidian.bgCanvas,
             previewInk: DejavuThemeTokens.obsidian.inkPrimary,
@@ -975,6 +1066,7 @@ class EditorialThemeSwatchRow extends StatelessWidget {
         Expanded(
           child: _SwatchCard(
             label: '跟随系统',
+            shortLabel: '系统',
             caption: '自动',
             previewBg: DejavuThemeTokens.paper.bgCanvas,
             previewInk: tokens.inkPrimary,
@@ -1002,9 +1094,11 @@ class _SwatchCard extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.isSplitSystem = false,
+    required this.shortLabel,
   });
 
   final String label;
+  final String shortLabel;
   final String caption;
   final Color previewBg;
   final Color previewInk;
@@ -1099,15 +1193,26 @@ class _SwatchCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 7),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: type.uiLabel.copyWith(
-                  fontSize: 11.5,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: selected ? tokens.accentEditorial : tokens.inkPrimary,
-                ),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final style = type.uiLabel.copyWith(
+                    fontSize: 11.5,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected
+                        ? tokens.accentEditorial
+                        : tokens.inkPrimary,
+                  );
+                  final measure = TextPainter(
+                    text: TextSpan(text: label, style: style),
+                    textDirection: Directionality.of(context),
+                    textScaler: MediaQuery.textScalerOf(context),
+                  )..layout();
+                  final name = measure.width > constraints.maxWidth
+                      ? shortLabel
+                      : label;
+                  measure.dispose();
+                  return Text(name, semanticsLabel: label, style: style);
+                },
               ),
               Text(
                 caption,

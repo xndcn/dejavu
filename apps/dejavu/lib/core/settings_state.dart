@@ -122,6 +122,8 @@ class AppSettings {
   const AppSettings({
     this.themePreference = DejavuThemePreference.system,
     this.bodyFontSize = 15.5,
+    this.readingRhythm = DejavuReadingRhythm.standard,
+    this.dimImagesInDarkMode = true,
     this.useSerifHeadings = true,
     this.resumeReadingPosition = true,
     this.masterPaneWidth = 384,
@@ -147,6 +149,8 @@ class AppSettings {
 
   final DejavuThemePreference themePreference;
   final double bodyFontSize;
+  final DejavuReadingRhythm readingRhythm;
+  final bool dimImagesInDarkMode;
   final bool useSerifHeadings;
   final bool resumeReadingPosition;
   final double masterPaneWidth;
@@ -185,6 +189,8 @@ class AppSettings {
   AppSettings copyWith({
     DejavuThemePreference? themePreference,
     double? bodyFontSize,
+    DejavuReadingRhythm? readingRhythm,
+    bool? dimImagesInDarkMode,
     bool? useSerifHeadings,
     bool? resumeReadingPosition,
     double? masterPaneWidth,
@@ -212,6 +218,8 @@ class AppSettings {
     return AppSettings(
       themePreference: themePreference ?? this.themePreference,
       bodyFontSize: bodyFontSize ?? this.bodyFontSize,
+      readingRhythm: readingRhythm ?? this.readingRhythm,
+      dimImagesInDarkMode: dimImagesInDarkMode ?? this.dimImagesInDarkMode,
       useSerifHeadings: useSerifHeadings ?? this.useSerifHeadings,
       resumeReadingPosition:
           resumeReadingPosition ?? this.resumeReadingPosition,
@@ -278,6 +286,11 @@ class AppSettingsController extends Notifier<AppSettings> {
       secretFallbackMode: mode,
       themePreference: themePref,
       bodyFontSize: (prefs.getDouble('bodyFontSize') ?? 15.5).clamp(14.0, 19.0),
+      readingRhythm: DejavuReadingRhythm.values.firstWhere(
+        (rhythm) => rhythm.name == prefs.get('readingRhythm'),
+        orElse: () => DejavuReadingRhythm.standard,
+      ),
+      dimImagesInDarkMode: prefs.get('dimImagesInDarkMode') != false,
       useSerifHeadings: prefs.getBool('useSerifHeadings') ?? true,
       resumeReadingPosition: prefs.getBool('resumeReadingPosition') ?? true,
       masterPaneWidth: (prefs.getDouble('masterPaneWidth') ?? 384).clamp(
@@ -384,17 +397,30 @@ class AppSettingsController extends Notifier<AppSettings> {
   Future<void> updateAppearance({
     DejavuThemePreference? themePreference,
     double? bodyFontSize,
+    DejavuReadingRhythm? readingRhythm,
+    bool? dimImagesInDarkMode,
     bool? useSerifHeadings,
   }) async {
     final next = state.copyWith(
       themePreference: themePreference,
       bodyFontSize: bodyFontSize?.clamp(14.0, 19.0),
+      readingRhythm: readingRhythm,
+      dimImagesInDarkMode: dimImagesInDarkMode,
       useSerifHeadings: useSerifHeadings,
     );
     state = next;
-    await prefs.setString('themePreference', next.themePreference.name);
-    await prefs.setDouble('bodyFontSize', next.bodyFontSize);
-    await prefs.setBool('useSerifHeadings', next.useSerifHeadings);
+    await Future.wait([
+      if (themePreference != null)
+        prefs.setString('themePreference', themePreference.name),
+      if (bodyFontSize != null)
+        prefs.setDouble('bodyFontSize', next.bodyFontSize),
+      if (useSerifHeadings != null)
+        prefs.setBool('useSerifHeadings', useSerifHeadings),
+      if (readingRhythm != null)
+        prefs.setString('readingRhythm', readingRhythm.name),
+      if (dimImagesInDarkMode != null)
+        prefs.setBool('dimImagesInDarkMode', dimImagesInDarkMode),
+    ]);
   }
 
   Future<void> setResumeReadingPosition(bool enabled) async {

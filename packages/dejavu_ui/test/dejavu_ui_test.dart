@@ -4,6 +4,111 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  test('reading rhythm preserves contrast and interpolates every spacing', () {
+    List<double?> metrics(DejavuTypography t) => [
+      t.readingBody.height,
+      t.quoteBody.height,
+      t.blockSpacing,
+      t.quoteSpacing,
+      t.floorBottomPadding,
+    ];
+    for (final tokens in [
+      DejavuThemeTokens.paper,
+      DejavuThemeTokens.obsidian,
+    ]) {
+      final standard = DejavuTypography.fromTokens(tokens);
+      expect(standard.readingRhythm, DejavuReadingRhythm.standard);
+      expect(metrics(standard), [1.72, 1.58, 14, 8, 24]);
+      for (final (rhythm, expected) in [
+        (DejavuReadingRhythm.compact, [1.55, 1.48, 10, 6, 18]),
+        (DejavuReadingRhythm.snug, [1.61, 1.51, 11.5, 6.5, 20]),
+        (DejavuReadingRhythm.slightlySnug, [1.66, 1.55, 12.5, 7.5, 22]),
+        (DejavuReadingRhythm.standard, [1.72, 1.58, 14, 8, 24]),
+        (DejavuReadingRhythm.slightlyLoose, [1.78, 1.61, 16, 8.5, 26]),
+        (DejavuReadingRhythm.loose, [1.84, 1.65, 18, 9.5, 28]),
+        (DejavuReadingRhythm.airy, [1.90, 1.68, 20, 10, 30]),
+      ]) {
+        final type = DejavuThemeFactory.materialTheme(
+          tokens,
+          readingRhythm: rhythm,
+        ).extension<DejavuTypography>()!;
+        expect(metrics(type.copyWith()), expected);
+        expect(metrics(standard.copyWith(readingRhythm: rhythm)), expected);
+        expect(type.readingRhythm, rhythm);
+        expect(
+          contrastRatio(type.readingBody.color!, tokens.bgCanvas),
+          greaterThanOrEqualTo(11),
+        );
+        expect(
+          contrastRatio(type.quoteBody.color!, tokens.bgSubtle),
+          greaterThanOrEqualTo(4.5),
+        );
+        expect(
+          contrastRatio(tokens.accentEditorial, tokens.bgSubtle),
+          greaterThanOrEqualTo(4.5),
+        );
+      }
+      final airy = standard.copyWith(readingRhythm: DejavuReadingRhythm.airy);
+      final mid = standard.lerp(airy, .5);
+      expect(mid.readingBody.height, closeTo(1.81, .0001));
+      expect(mid.quoteBody.height, closeTo(1.63, .0001));
+      expect(metrics(mid).skip(2), [17, 9, 27]);
+    }
+  });
+
+  testWidgets(
+    'rhythm ruler snaps to seven stops and disables the endpoint buttons',
+    (tester) async {
+      var rhythm = DejavuReadingRhythm.standard;
+      final changes = <DejavuReadingRhythm>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 280,
+                child: StatefulBuilder(
+                  builder: (context, setState) => EditorialReadingRhythmControl(
+                    selected: rhythm,
+                    onChanged: (value) {
+                      changes.add(value);
+                      setState(() => rhythm = value);
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final rect = tester.getRect(find.byType(EditorialRulerSlider));
+      Offset at(double fraction) =>
+          Offset(rect.left + fraction * rect.width, rect.center.dy);
+      await tester.tapAt(at(.02));
+      await tester.pump();
+      expect(
+        tester
+            .widget<EditorialButton>(find.widgetWithText(EditorialButton, '收紧'))
+            .onPressed,
+        isNull,
+      );
+      final drag = await tester.startGesture(at(.02));
+      for (final fraction in [.18, .34, .51, .67, .83, .98]) {
+        await drag.moveTo(at(fraction));
+        await tester.pump();
+      }
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(changes, DejavuReadingRhythm.values);
+      expect(
+        tester
+            .widget<EditorialButton>(find.widgetWithText(EditorialButton, '放宽'))
+            .onPressed,
+        isNull,
+      );
+    },
+  );
+
   group('DejavuThemeTokens contrast & adaptForumColor', () {
     test(
       'Paper and Obsidian body text exceed WCAG AAA (11:1) and secondary/accents exceed AA (4.5:1)',
@@ -365,7 +470,7 @@ void main() {
         await tester.pump();
         expect(toggled, isTrue);
 
-        await tester.tap(find.text('Obsidian Ink'));
+        await tester.tap(find.text('暗夜墨'));
         await tester.pump();
         expect(pref, DejavuThemePreference.obsidian);
       },

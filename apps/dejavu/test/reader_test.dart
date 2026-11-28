@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show PointerDeviceKind;
 
@@ -13,6 +14,7 @@ import 'package:dejavu/features/reader/content_view.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -225,6 +227,357 @@ void main() {
       expect(find.byType(ImageGalleryPage), findsNothing);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets('Aa controls scroll on a short 320dp screen at 1.5x', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 400);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showEditorialTypographySheet(context),
+                child: const Text('Aa'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Aa'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('收紧'));
+    for (final height in ['1.66×', '1.61×', '1.55×']) {
+      await tester.tap(find.text('收紧'));
+      await tester.pumpAndSettle();
+      expect(find.text(height), findsOneWidget);
+    }
+    await tester.ensureVisible(find.text('现代无衬线'));
+    expect(find.text('现代无衬线').hitTestable(), findsOneWidget);
+    for (final label in ['衬线杂志体', '现代无衬线']) {
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(label));
+      expect(paragraph.didExceedMaxLines, isFalse);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'only overflowing outer quote bodies fold at their scaled height',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 840);
+      addTearDown(tester.view.reset);
+      String? located, opened, copied;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map<Object?, Object?>)['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final content = Content([
+        QuoteBlock([
+          TextBlock(const [TextRun('短引文')]),
+        ]),
+        QuoteBlock(
+          [
+            QuoteBlock([
+              TextBlock([TextRun(List.filled(8, '一行').join('\n'))]),
+            ]),
+            TextBlock(const [
+              TextRun('引用内链接', href: 'https://example.org/article'),
+            ]),
+            const ImageBlock(url: 'quote-photo', width: 200, height: 120),
+          ],
+          authorName: '作者',
+          postId: 'original',
+        ),
+      ]);
+      for (final scale in [1.0, 1.5]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: MediaQuery(
+              data: MediaQueryData(
+                textScaler: TextScaler.linear(scale),
+                disableAnimations: true,
+              ),
+              child: Scaffold(
+                body: SingleChildScrollView(
+                  child: SelectionArea(
+                    child: PostContentView(
+                      content: content,
+                      postId: 'reply',
+                      onLocatePost: (id) => located = id,
+                      onOpenUrl: (url) => opened = url,
+                      onOpenImage: (tag, _) => opened = tag,
+                      imageWidgetBuilder: (_, _, _, _) => const ColoredBox(
+                        key: Key('quote_photo'),
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final toggle = find.text('展开完整引用');
+        expect(toggle, findsOneWidget);
+        final header = find.text('定位原楼');
+        final top = tester.getTopLeft(header).dy;
+        await tester.tap(header);
+        expect(located, 'original');
+        final body = find
+            .byWidgetPredicate((w) => w is PostContentView && w.isInsideQuote)
+            .at(1);
+        final toggleRow = find
+            .ancestor(of: toggle, matching: find.byType(InkWell))
+            .first;
+        expect(
+          tester.getTopLeft(toggleRow).dy - tester.getTopLeft(body).dy,
+          closeTo(4.5 * 14 * 1.58 * scale, .1),
+        );
+        expect(
+          find.byKey(const Key('quote_photo')).hitTestable(),
+          findsNothing,
+        );
+        await tester.tap(toggle);
+        await tester.pump();
+        expect(find.text('收起引用'), findsOneWidget);
+        expect(tester.getTopLeft(header).dy, top);
+        final selection = tester.state<SelectableRegionState>(
+          find.byType(SelectableRegion),
+        );
+        selection.selectAll(SelectionChangedCause.keyboard);
+        selection.contextMenuButtonItems
+            .firstWhere((item) => item.type == ContextMenuButtonType.copy)
+            .onPressed!();
+        await tester.pump();
+        expect(copied, contains('引用内链接'));
+        selection.clearSelection();
+        final link = find.text('引用内链接', findRichText: true);
+        await tester.tapAt(tester.getTopLeft(link).translate(10, 12));
+        expect(opened, 'https://example.org/article');
+        await tester.tap(find.byKey(const Key('quote_photo')));
+        expect(opened, 'img_reply_0');
+        await tester.ensureVisible(find.text('收起引用'));
+        await tester.tap(find.text('收起引用'));
+        await tester.pump();
+        expect(toggle, findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
+    'collapsing from the tail of a long quote keeps the action in view',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 440));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final content = Content([
+        QuoteBlock([
+          TextBlock([TextRun(List.filled(48, '引文').join('\n'))]),
+        ], authorName: '原作者'),
+      ]);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Column(
+                children: [
+                  const SizedBox(height: 400),
+                  PostContentView(
+                    content: content,
+                    postId: 'reply',
+                    onLocatePost: (_) {},
+                    onOpenImage: (_, _) {},
+                  ),
+                  const SizedBox(height: 1800),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      final expand = find.text('展开完整引用');
+      await tester.ensureVisible(expand);
+      await tester.tap(expand);
+      await tester.pumpAndSettle();
+      final collapse = find.text('收起引用');
+      await Scrollable.ensureVisible(tester.element(collapse), alignment: .5);
+      await tester.pumpAndSettle();
+      final footerY = tester.getCenter(collapse).dy;
+      await tester.tap(collapse);
+      await tester.pumpAndSettle();
+      expect(expand.hitTestable(), findsOneWidget);
+      expect(tester.getCenter(expand).dy, closeTo(footerY, 1));
+    },
+  );
+
+  testWidgets(
+    'near-threshold quote follows rhythm and animates only on toggle',
+    (tester) async {
+      Future<void> show(DejavuReadingRhythm rhythm) => tester.pumpWidget(
+        MaterialApp(
+          themeAnimationDuration: Duration.zero,
+          theme: DejavuThemeFactory.materialTheme(
+            DejavuThemeTokens.obsidian,
+            readingRhythm: rhythm,
+          ),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topCenter,
+              child: PostContentView(
+                content: Content([
+                  QuoteBlock(const [
+                    ImageBlock(url: 'photo', width: 200, height: 120),
+                  ]),
+                ]),
+                postId: 'reply',
+                onLocatePost: (_) {},
+                onOpenImage: (_, _) {},
+                imageWidgetBuilder: (_, _, _, _) =>
+                    const ColoredBox(color: Colors.white),
+              ),
+            ),
+          ),
+        ),
+      );
+      final expand = find.text('展开完整引用');
+      await show(DejavuReadingRhythm.standard);
+      expect(expand, findsNothing); // 120px is within the 22px tolerance.
+      await show(DejavuReadingRhythm.compact);
+      expect(expand, findsOneWidget);
+      final footer = find.ancestor(of: expand, matching: find.byType(InkWell));
+      final collapsed = tester.getTopLeft(footer).dy;
+      await tester.tap(expand);
+      await tester.pump();
+      final close = find.ancestor(
+        of: find.text('收起引用'),
+        matching: find.byType(InkWell),
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+      final mid = tester.getTopLeft(close).dy;
+      await tester.pumpAndSettle();
+      expect(mid, greaterThan(collapsed));
+      expect(mid, lessThan(tester.getTopLeft(close).dy));
+    },
+  );
+
+  testWidgets(
+    'dark inline photos dim only decoded pixels in single and paired slots',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final content = Content([
+        const ImageBlock(
+          url: 'https://example.invalid/single',
+          width: 128,
+          height: 800,
+        ),
+        TextBlock(const [TextRun('双图')]),
+        const ImageBlock(url: 'https://example.invalid/left'),
+        const ImageBlock(url: 'https://example.invalid/right'),
+        const ImageBlock(url: 'https://example.invalid/pending'),
+      ]);
+      Future<void> show(DejavuThemeTokens tokens, bool dim) =>
+          tester.pumpWidget(
+            MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(tokens),
+              themeAnimationDuration: Duration.zero,
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: SizedBox(
+                    width: 520,
+                    child: PostContentView(
+                      content: content,
+                      postId: 'photos',
+                      onLocatePost: (_) {},
+                      dimImagesInDarkMode: dim,
+                      onOpenImage: (_, _) {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+      // Control decoded, pending and failed states of the real image providers.
+      final pending = Completer<ImageInfo>();
+      for (final (index, block) in content.collectImages().indexed) {
+        final bitmap = await tester.runAsync(
+          () => createTestImage(width: 16, height: 16),
+        );
+        final provider = ExtendedImage.network(
+          block.url,
+          cache: true,
+          cacheWidth: index == 0 ? 160 : 256,
+        ).image;
+        final key = await provider.obtainKey(ImageConfiguration.empty);
+        PaintingBinding.instance.imageCache.putIfAbsent(
+          key,
+          () => OneFrameImageStreamCompleter(
+            index == 3
+                ? pending.future
+                : Future.value(ImageInfo(image: bitmap!)),
+          ),
+        );
+        addTearDown(() => PaintingBinding.instance.imageCache.evict(key));
+      }
+      for (final (tokens, dim, count) in [
+        (DejavuThemeTokens.obsidian, true, 3),
+        (DejavuThemeTokens.obsidian, false, 0),
+        (DejavuThemeTokens.paper, true, 0),
+      ]) {
+        await show(tokens, dim);
+        await tester.pump();
+        if (!pending.isCompleted) {
+          final skeleton = find.byType(EditorialPulseSkeleton);
+          expect(skeleton, findsOneWidget);
+          expect(
+            find.ancestor(of: skeleton, matching: find.byType(ColorFiltered)),
+            findsNothing,
+          );
+          pending.completeError(StateError('failed image fixture'));
+          await tester.pump();
+        }
+        final failure = find.text('图片加载失败 · 点击在画廊重试');
+        expect(failure, findsOneWidget);
+        expect(
+          find.ancestor(of: failure, matching: find.byType(ColorFiltered)),
+          findsNothing,
+        );
+        final filters = find.descendant(
+          of: find.byType(PostContentView),
+          matching: find.byType(ColorFiltered),
+        );
+        expect(filters, findsNWidgets(count));
+        expect(
+          find.ancestor(of: find.text('长图 · 点击展开'), matching: filters),
+          findsNothing,
+        );
+      }
+    },
   );
 
   testWidgets('Inline image resize reuses decode sizes at the current DPR', (
@@ -442,9 +795,21 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
-            home: Scaffold(
+          child: Consumer(
+            builder: (context, ref, home) {
+              final settings = ref.watch(appSettingsProvider);
+              return MaterialApp(
+                theme: DejavuThemeFactory.materialTheme(
+                  settings.themePreference == DejavuThemePreference.obsidian
+                      ? DejavuThemeTokens.obsidian
+                      : DejavuThemeTokens.paper,
+                  readingRhythm: settings.readingRhythm,
+                  bodyFontSize: settings.bodyFontSize,
+                ),
+                home: home,
+              );
+            },
+            child: Scaffold(
               body: ThreadReaderPane(
                 selection: const ThreadSelection(
                   threadId: '9001',
@@ -523,7 +888,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('排印与阅读画布'), findsOneWidget);
       expect(find.text('衬线杂志体'), findsOneWidget);
-      await tester.tap(find.text('Obsidian Ink'));
+      await tester.tap(find.text('暗夜墨'));
       await tester.pump();
       expect(
         container.read(appSettingsProvider).themePreference,
@@ -532,9 +897,65 @@ void main() {
       await tester.tap(find.text('A+'));
       await tester.pump();
       expect(container.read(appSettingsProvider).bodyFontSize, 16.0);
+      await tester.tap(find.text('放宽'));
+      await tester.pumpAndSettle();
+      expect(find.text('1.78×'), findsOneWidget);
+      expect(find.text('暗色模式柔和降低图片亮度'), findsNothing);
+      final content = find.byWidgetPredicate(
+        (w) => w is PostContentView && w.postId == 'p1',
+      );
+      final rich = tester.widget<Text>(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Text &&
+              (w.textSpan?.toPlainText().startsWith('高亮文字测试') ?? false),
+        ),
+      );
+      expect(rich.textSpan!.style!.height, 1.78);
+      final blocks = tester.widget<Column>(
+        find.descendant(of: content, matching: find.byType(Column)).first,
+      );
+      expect((blocks.children[1] as SizedBox).height, 16);
+      final padding = tester.widgetList<Padding>(
+        find.ancestor(of: content, matching: find.byType(Padding)),
+      );
+      expect(
+        padding.map((w) => w.padding),
+        contains(const EdgeInsets.fromLTRB(20, 8, 20, 26)),
+      );
       Navigator.of(tester.element(find.text('排印与阅读画布'))).pop();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+
+      final inline = find.byKey(const Key('mock_inline_image'));
+      Finder filtersAbove(Finder image) =>
+          find.ancestor(of: image, matching: find.byType(ColorFiltered));
+      expect(filtersAbove(inline), findsOneWidget);
+      await tester.tap(inline);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      final galleryBlend = find.ancestor(
+        of: photo,
+        matching: find.byType(FadeTransition),
+      );
+      expect(
+        tester
+            .widgetList<FadeTransition>(galleryBlend)
+            .any((w) => w.opacity.value > 0 && w.opacity.value < 1),
+        isTrue,
+      );
+      expect(filtersAbove(photo), findsNothing);
+      await tester.pumpAndSettle();
+      expect(photo, findsOneWidget);
+      expect(filtersAbove(photo), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(filtersAbove(inline), findsOneWidget);
+      await container
+          .read(appSettingsProvider.notifier)
+          .updateAppearance(dimImagesInDarkMode: false);
+      await tester.pumpAndSettle();
+      expect(filtersAbove(inline), findsNothing);
 
       // Toggle 1-tap OP-only (只看楼主) filter -> hides bob's reply, restores on second tap
       await tester.tap(find.byKey(const Key('reader_op_only_button')));

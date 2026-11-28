@@ -782,7 +782,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       DejavuThemePreference.obsidian => '黑曜碳',
     };
     final appearanceSubtitle =
-        '$themeName · ${settings.bodyFontSize.toStringAsFixed(1)} px · ${settings.useSerifHeadings ? '衬线标题' : '无衬线'}';
+        '$themeName · ${settings.bodyFontSize.toStringAsFixed(1)} px · ${settings.readingRhythm.label} · ${settings.useSerifHeadings ? '衬线标题' : '无衬线'}';
     final aiSubtitle = !settings.aiEnabled
         ? '已关闭'
         : settings.isLlmConfigured

@@ -90,6 +90,7 @@ class AppearanceSettingsPanel extends ConsumerWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final settings = ref.watch(appSettingsProvider);
+    final dimImages = tokens.isDark && settings.dimImagesInDarkMode;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -174,6 +175,13 @@ class AppearanceSettingsPanel extends ConsumerWidget {
                 ],
               ),
               const SizedBox(height: 16),
+              EditorialReadingRhythmControl(
+                selected: settings.readingRhythm,
+                onChanged: (value) => ref
+                    .read(appSettingsProvider.notifier)
+                    .updateAppearance(readingRhythm: value),
+              ),
+              const SizedBox(height: 16),
               Row(
                 children: <Widget>[
                   Expanded(
@@ -206,41 +214,104 @@ class AppearanceSettingsPanel extends ConsumerWidget {
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: tokens.bgCanvas,
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-                  border: Border.all(color: tokens.borderHairline),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      'DISCOVERY · 实时排印标本',
-                      style: type.microCaps.copyWith(
-                        fontSize: 10,
-                        color: tokens.accentEditorial,
+              const SizedBox(height: 12),
+              MergeSemantics(
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('暗色模式柔和降低图片亮度', style: type.uiLabel),
+                          const SizedBox(height: 4),
+                          Text(
+                            tokens.isDark ? '仅作用于正文配图，点开画廊还原原色' : '切换到暗色主题后可调节',
+                            style: type.metaMono.copyWith(
+                              color: tokens.inkSecondary,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 5),
-                    Text(
-                      '克制的字距与留白，让长帖拥有精装书的呼吸感',
-                      style: type.threadHeroTitle.copyWith(fontSize: 18),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '在 680px 黄金测度与 1.72 倍行高下，每一次阅读都安静、清晰、毫不费眼。',
-                      style: type.readingBody,
+                    const SizedBox(width: 12),
+                    EditorialSwitch(
+                      key: const ValueKey('dim_images_switch'),
+                      value: dimImages,
+                      activeColor: tokens.accentEditorial,
+                      onChanged: tokens.isDark
+                          ? (value) => ref
+                                .read(appSettingsProvider.notifier)
+                                .updateAppearance(dimImagesInDarkMode: value)
+                          : null,
                     ),
                   ],
                 ),
               ),
+              const SizedBox(height: 14),
+              _ReadingSpecimen(dimImages: dimImages),
             ],
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ReadingSpecimen extends StatelessWidget {
+  const _ReadingSpecimen({required this.dimImages});
+
+  final bool dimImages;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final image = Image.asset(
+      'assets/images/print_sample.png',
+      semanticLabel: '白纸上的五色色样',
+      fit: BoxFit.contain,
+    );
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: tokens.bgCanvas,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+        border: Border.all(color: tokens.borderHairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'DISCOVERY · 实时排印标本',
+            style: type.microCaps.copyWith(
+              fontSize: 10,
+              color: tokens.accentEditorial,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            '克制的字距与留白，让长帖拥有精装书的呼吸感',
+            style: type.threadHeroTitle.copyWith(fontSize: 18),
+          ),
+          const SizedBox(height: 6),
+          Text('窗边的光落在书页上。我把这张色卡夹在页间，给朋友留了个记号。', style: type.readingBody),
+          SizedBox(height: type.blockSpacing),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: AspectRatio(
+              aspectRatio: 860 / 440,
+              child: dimImages
+                  ? ColorFiltered(
+                      colorFilter: DejavuThemeTokens.darkPhotoFilter,
+                      child: image,
+                    )
+                  : image,
+            ),
+          ),
+          SizedBox(height: type.blockSpacing),
+          Text('隔了几天再翻开，色卡还在原处。页边多了一行铅笔字，是朋友接着写下的回答。', style: type.readingBody),
+        ],
+      ),
     );
   }
 }

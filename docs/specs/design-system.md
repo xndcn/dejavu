@@ -26,3 +26,7 @@
 - [EditorialStageProgressCard](../../packages/dejavu_ui/lib/src/primitives.dart) 采用 Studio Indigo `4.5px` 胶囊确定性进度轨、阶段指示节段、微染发丝边框及等宽步骤徽标，操作区附 Lucide 图标并允许换行。减少动态效果时即时更新轨道；预窥可跳过，所有生成可停止。[双主题与大字号控件测试](../../packages/dejavu_ui/test/dejavu_ui_test.dart)
 
 - [studioEditorTheme](../../packages/dejavu_ui/lib/src/theme_bridge.dart) 统一提示词工坊和关注主题表单的焦点、光标与选区颜色。主要 AI 操作使用 Studio Indigo，返回和次要操作使用中性色。[自适应面板](../../packages/dejavu_ui/lib/src/interaction_primitives.dart) 在紧凑端避开状态栏，桌面关闭按钮使用 Lucide 图标。
+
+- [阅读节奏与主题插值](../../packages/dejavu_ui/lib/src/typography.dart)集中定义从紧凑到舒展的七组正文与引用行高、两级段距和楼底留白。两个纸面主题由 [materialTheme](../../packages/dejavu_ui/lib/src/theme_bridge.dart) 注入同一档位，主题过渡对五个数值连续插值。[两个入口共用的七档刻度尺](../../packages/dejavu_ui/lib/src/interaction_primitives.dart)显示所选名称与等宽行高倍率。「收紧」「放宽」一次移动一档，尺上点按与拖动对齐到七个档位，跨档时提供选择触觉。纸面色卡的完整名称放不下时显示 Paper / Ink / 系统，保留中文副标与完整无障碍名称。[数值与双主题对比度测试](../../packages/dejavu_ui/test/dejavu_ui_test.dart)
+
+- 正文已加载图片与设置预览共享 [darkPhotoFilter](../../packages/dejavu_ui/lib/src/tokens.dart)，三个 RGB 通道均取原值的 82%，保留 Alpha。

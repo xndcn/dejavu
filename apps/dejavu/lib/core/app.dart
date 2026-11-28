@@ -602,12 +602,14 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     final lightMaterial = DejavuThemeFactory.materialTheme(
       DejavuThemeTokens.paper,
       bodyFontSize: settings.bodyFontSize,
+      readingRhythm: settings.readingRhythm,
       useSerifHeadings: settings.useSerifHeadings,
       compactDesktop: isDesktop,
     );
     final darkMaterial = DejavuThemeFactory.materialTheme(
       DejavuThemeTokens.obsidian,
       bodyFontSize: settings.bodyFontSize,
+      readingRhythm: settings.readingRhythm,
       useSerifHeadings: settings.useSerifHeadings,
       compactDesktop: isDesktop,
     );

@@ -178,9 +178,21 @@ void main() {
               ),
             ),
           ],
-          child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
-            home: Scaffold(
+          child: Consumer(
+            builder: (context, ref, home) {
+              final settings = ref.watch(appSettingsProvider);
+              return MaterialApp(
+                theme: DejavuThemeFactory.materialTheme(
+                  settings.themePreference == DejavuThemePreference.obsidian
+                      ? DejavuThemeTokens.obsidian
+                      : DejavuThemeTokens.paper,
+                  bodyFontSize: settings.bodyFontSize,
+                  readingRhythm: settings.readingRhythm,
+                ),
+                home: home,
+              );
+            },
+            child: Scaffold(
               body: LayoutBuilder(
                 builder: (context, constraints) => ThreadReaderPane(
                   selection: const ThreadSelection(
@@ -276,6 +288,81 @@ void main() {
       );
       final firstVisibleFloor = sliver.listController!.visibleRange!.$1 + 1;
       expect(find.text(' · $firstVisibleFloor 楼'), findsOneWidget);
+
+      final post = pages.values
+          .expand((page) => page.posts)
+          .firstWhere((post) => post.floor == firstVisibleFloor);
+      final header = find.byKey(ValueKey('floor_header_${post.id}'));
+      final anchorY = tester.getTopLeft(header).dy;
+      await tester.tap(find.byKey(const Key('reader_typography_button')));
+      await tester.pumpAndSettle();
+      final ruler = tester.getRect(
+        find.descendant(
+          of: find.byType(EditorialReadingRhythmControl),
+          matching: find.byType(EditorialRulerSlider),
+        ),
+      );
+      for (final point in [
+        tester.getCenter(find.text('放宽')),
+        ruler.centerRight - const Offset(1, 0),
+        tester.getCenter(find.text('A+')),
+        ruler.centerLeft + const Offset(1, 0),
+      ]) {
+        await tester.tapAt(point);
+        await tester.pump();
+        for (var frame = 0; frame < 16; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(tester.getTopLeft(header).dy, closeTo(anchorY, .5));
+        }
+      }
+      await tester.tap(find.text('暗夜墨'));
+      await tester.pump();
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final byline = find.byKey(ValueKey('pinned_floor_header_${post.id}'));
+      final surface = tester.widget<AnimatedContainer>(
+        find
+            .descendant(of: byline, matching: find.byType(AnimatedContainer))
+            .first,
+      );
+      expect(
+        (surface.decoration! as BoxDecoration).color,
+        DejavuThemeTokens.obsidian.bgCanvas,
+      );
+      Navigator.of(tester.element(find.text('排印与阅读画布'))).pop();
+      await tester.pumpAndSettle();
+
+      // Near the start of a thread, reflow above the anchor can be less than
+      // half a pixel per frame. It must not accumulate across multiple stops.
+      final previousOffset = controller.offset;
+      sliver.listController!.jumpToItem(
+        index: 1,
+        scrollController: controller,
+        alignment: 0,
+      );
+      await tester.pumpAndSettle();
+      controller.jumpTo(controller.offset + 4);
+      await tester.pumpAndSettle();
+      final secondFloor = find.byKey(
+        ValueKey('floor_header_${pages[1]!.posts[1].id}'),
+      );
+      final beforeReflow = tester.getTopLeft(secondFloor).dy;
+      final settings = ProviderScope.containerOf(
+        tester.element(canvas),
+      ).read(appSettingsProvider.notifier);
+      for (final rhythm in DejavuReadingRhythm.values) {
+        await settings.updateAppearance(readingRhythm: rhythm);
+        await tester.pump();
+        for (var frame = 0; frame < 30; frame++) {
+          await tester.pump(const Duration(milliseconds: 8));
+          expect(tester.getTopLeft(secondFloor).dy, closeTo(beforeReflow, .5));
+        }
+      }
+      controller.jumpTo(
+        previousOffset.clamp(0, controller.position.maxScrollExtent),
+      );
+      await tester.pumpAndSettle();
 
       // On phones the stepper stays under the thumb during its own scroll.
       await tester.binding.setSurfaceSize(const Size(412, 840));

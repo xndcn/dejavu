@@ -33,115 +33,124 @@ Future<void> showEditorialTypographySheet(BuildContext context) {
           }
         }
 
-        return EditorialSheetContainer(
-          isDialog: isDialog,
-          title: '排印与阅读画布',
-          subtitle: '实时平滑生效，不重置当前阅读位置',
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Text('纸面主题', style: type.microCaps),
-              const SizedBox(height: 10),
-              EditorialThemeSwatchRow(
-                selected: settings.themePreference,
-                onSelected: (pref) => ref
-                    .read(appSettingsProvider.notifier)
-                    .updateAppearance(themePreference: pref),
-              ),
-              const SizedBox(height: 18),
-              Row(
-                children: <Widget>[
-                  Text('正文字号', style: type.microCaps),
-                  const Spacer(),
-                  Text(
-                    '${settings.bodyFontSize.toStringAsFixed(1)} px',
-                    style: type.metaMono.copyWith(
-                      color: tokens.accentEditorial,
-                      fontWeight: FontWeight.w600,
+        return SingleChildScrollView(
+          child: EditorialSheetContainer(
+            isDialog: isDialog,
+            title: '排印与阅读画布',
+            subtitle: '实时平滑生效，不重置当前阅读位置',
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text('纸面主题', style: type.microCaps),
+                const SizedBox(height: 10),
+                EditorialThemeSwatchRow(
+                  selected: settings.themePreference,
+                  onSelected: (pref) => ref
+                      .read(appSettingsProvider.notifier)
+                      .updateAppearance(themePreference: pref),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  children: <Widget>[
+                    Text('正文字号', style: type.microCaps),
+                    const Spacer(),
+                    Text(
+                      '${settings.bodyFontSize.toStringAsFixed(1)} px',
+                      style: type.metaMono.copyWith(
+                        color: tokens.accentEditorial,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: <Widget>[
-                  _FontStepButton(
-                    label: 'A-',
-                    enabled: settings.bodyFontSize > 14.0,
-                    onTap: () => stepSize(-0.5),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: EditorialRulerSlider(
-                      value: (settings.bodyFontSize - 14.0) / 5.0,
-                      steps: 10,
-                      onChanged: (fraction) {
-                        final raw = 14.0 + fraction * 5.0;
-                        final snapped = ((raw * 2).round() / 2.0).clamp(
-                          14.0,
-                          19.0,
-                        );
-                        if (snapped != settings.bodyFontSize) {
-                          unawaited(HapticFeedback.selectionClick());
-                          ref
-                              .read(appSettingsProvider.notifier)
-                              .updateAppearance(bodyFontSize: snapped);
-                        }
-                      },
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    _FontStepButton(
+                      label: 'A-',
+                      enabled: settings.bodyFontSize > 14.0,
+                      onTap: () => stepSize(-0.5),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  _FontStepButton(
-                    label: 'A+',
-                    enabled: settings.bodyFontSize < 19.0,
-                    onTap: () => stepSize(0.5),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 18),
-              Text('标题字体风格', style: type.microCaps),
-              const SizedBox(height: 10),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: _TypeSpecimenCard(
-                      specimen: 'Aa',
-                      label: '衬线杂志体',
-                      fontFamily: DejavuFonts.serif,
-                      fontFallback: DejavuFonts.serifFallback,
-                      selected: settings.useSerifHeadings,
-                      onTap: () {
-                        if (!settings.useSerifHeadings) {
-                          unawaited(HapticFeedback.selectionClick());
-                          ref
-                              .read(appSettingsProvider.notifier)
-                              .updateAppearance(useSerifHeadings: true);
-                        }
-                      },
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: EditorialRulerSlider(
+                        value: (settings.bodyFontSize - 14.0) / 5.0,
+                        steps: 10,
+                        onChanged: (fraction) {
+                          final raw = 14.0 + fraction * 5.0;
+                          final snapped = ((raw * 2).round() / 2.0).clamp(
+                            14.0,
+                            19.0,
+                          );
+                          if (snapped != settings.bodyFontSize) {
+                            unawaited(HapticFeedback.selectionClick());
+                            ref
+                                .read(appSettingsProvider.notifier)
+                                .updateAppearance(bodyFontSize: snapped);
+                          }
+                        },
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _TypeSpecimenCard(
-                      specimen: 'Aa',
-                      label: '现代无衬线',
-                      fontFamily: DejavuFonts.sans,
-                      fontFallback: DejavuFonts.sansFallback,
-                      selected: !settings.useSerifHeadings,
-                      onTap: () {
-                        if (settings.useSerifHeadings) {
-                          unawaited(HapticFeedback.selectionClick());
-                          ref
-                              .read(appSettingsProvider.notifier)
-                              .updateAppearance(useSerifHeadings: false);
-                        }
-                      },
+                    const SizedBox(width: 10),
+                    _FontStepButton(
+                      label: 'A+',
+                      enabled: settings.bodyFontSize < 19.0,
+                      onTap: () => stepSize(0.5),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+                const SizedBox(height: 18),
+                EditorialReadingRhythmControl(
+                  selected: settings.readingRhythm,
+                  onChanged: (value) => ref
+                      .read(appSettingsProvider.notifier)
+                      .updateAppearance(readingRhythm: value),
+                ),
+                const SizedBox(height: 16),
+                Text('标题字体风格', style: type.microCaps),
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: _TypeSpecimenCard(
+                        specimen: 'Aa',
+                        label: '衬线杂志体',
+                        fontFamily: DejavuFonts.serif,
+                        fontFallback: DejavuFonts.serifFallback,
+                        selected: settings.useSerifHeadings,
+                        onTap: () {
+                          if (!settings.useSerifHeadings) {
+                            unawaited(HapticFeedback.selectionClick());
+                            ref
+                                .read(appSettingsProvider.notifier)
+                                .updateAppearance(useSerifHeadings: true);
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _TypeSpecimenCard(
+                        specimen: 'Aa',
+                        label: '现代无衬线',
+                        fontFamily: DejavuFonts.sans,
+                        fontFallback: DejavuFonts.sansFallback,
+                        selected: !settings.useSerifHeadings,
+                        onTap: () {
+                          if (settings.useSerifHeadings) {
+                            unawaited(HapticFeedback.selectionClick());
+                            ref
+                                .read(appSettingsProvider.notifier)
+                                .updateAppearance(useSerifHeadings: false);
+                          }
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -327,7 +336,10 @@ class _TypeSpecimenCard extends StatelessWidget {
               width: selected ? 1.5 : 1,
             ),
           ),
-          child: Row(
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
               Text(
                 specimen,
@@ -339,21 +351,16 @@ class _TypeSpecimenCard extends StatelessWidget {
                   color: selected ? tokens.accentEditorial : tokens.inkPrimary,
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: type.uiLabel.copyWith(
-                    fontFamily: fontFamily,
-                    fontFamilyFallback: fontFallback,
-                    fontSize: 12.5,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: selected
-                        ? tokens.accentEditorial
-                        : tokens.inkSecondary,
-                  ),
+              Text(
+                label,
+                style: type.uiLabel.copyWith(
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: fontFallback,
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected
+                      ? tokens.accentEditorial
+                      : tokens.inkSecondary,
                 ),
               ),
             ],

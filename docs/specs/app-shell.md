@@ -51,3 +51,5 @@
 
 - [阅读偏好](../../apps/dejavu/lib/core/settings_state.dart)用本机 SharedPreferences 保存 `resumeReadingPosition`，缺少此键的旧配置默认开启。[threadTitleLocator](../../apps/dejavu/lib/core/providers.dart)统一选择版块与足迹标题的落点。[偏好重载回归](../../apps/dejavu/test/settings_test.dart)
 - [登录页](../../apps/dejavu/lib/features/auth/login_page.dart)的安全提问入口在窄屏大字号下随可用宽度换行，整行可点开。
+
+- [外观偏好](../../apps/dejavu/lib/core/settings_state.dart)按枚举名保存七档 `readingRhythm`，兼容原有 compact、standard、airy 三个值，缺失、类型错误或无法识别时回退标准节奏。`dimImagesInDarkMode` 默认开启。[应用根主题](../../apps/dejavu/lib/core/app.dart)将阅读节奏传给明暗两套主题。[偏好回归](../../apps/dejavu/test/settings_test.dart)
