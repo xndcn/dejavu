@@ -718,7 +718,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ? Padding(
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   child: Text(
-                    '打开任意帖子阅读后，这里会呈现你的最新足迹与断点续读入口。',
+                    '读过的帖子会按最近打开的时间排列在这里。',
                     style: type.quoteBody.copyWith(color: tokens.inkTertiary),
                   ),
                 )
@@ -747,9 +747,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           widget.onOpenThread?.call(
                             ThreadSelection(
                               threadId: item.threadId,
-                              locator: item.lastReadPostId != null
-                                  ? ContainingPost(item.lastReadPostId!)
-                                  : const PageNumber(1),
+                              locator: threadTitleLocator(
+                                ref,
+                                item.lastReadPostId,
+                              ),
                               initialTitle: item.title,
                               boardId: item.boardId,
                               authorName: item.authorName,

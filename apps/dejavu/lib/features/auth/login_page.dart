@@ -376,11 +376,13 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                             color: tokens.inkSecondary,
                                           ),
                                           const SizedBox(width: 6),
-                                          Text(
-                                            '账号启用了安全提问？（可选）',
-                                            style: type.uiLabel.copyWith(
-                                              fontSize: 12.5,
-                                              color: tokens.inkSecondary,
+                                          Flexible(
+                                            child: Text(
+                                              '账号启用了安全提问？（可选）',
+                                              style: type.uiLabel.copyWith(
+                                                fontSize: 12.5,
+                                                color: tokens.inkSecondary,
+                                              ),
                                             ),
                                           ),
                                         ],

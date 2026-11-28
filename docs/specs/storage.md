@@ -45,3 +45,5 @@
 [RequestScheduler](../../packages/forum_store/lib/src/request_scheduler.dart) 提供即时 snapshot 与广播 snapshots，包括两级队列、并发、累计退避和最近发起时间。[Prefetcher](../../packages/forum_store/lib/src/prefetcher.dart) 暴露只读在途键。手动历史清理调用 [HistoryPruner](../../packages/forum_store/lib/src/cache_evictor.dart) 的保留账本选项，后台定期维护仍执行既有保留期限。
 
 在途预取键于开始及结束时广播变化。调度器在排队时保留请求上下文，后台 SWR 刷新和预取在跨队列执行时仍保持各自的标识。[调度上下文](../../packages/forum_core/lib/src/request_context.dart) · [SWR 发起点](../../packages/forum_store/lib/src/forum_repository.dart)
+
+- [主题作者的缓存来源](../../packages/forum_store/lib/src/forum_repository.dart)：后页可以先写入正文，但只有首楼或论坛列表能确认楼主。读取旧缓存时跳过仅由后页推断的作者，后续取得首楼时校正主题元数据。[存储回归](../../packages/forum_store/test/forum_store_test.dart)

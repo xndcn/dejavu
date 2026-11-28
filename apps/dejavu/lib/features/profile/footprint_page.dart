@@ -3,14 +3,13 @@ import 'dart:async';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
-import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
 import 'profile_widgets.dart';
 
-/// Full local reading footprint page with search, Discovery/Buy&Sell filter, and resume-at-floor.
+/// Full local reading footprint page with search, Discovery/Buy&Sell filter, and saved reading positions.
 class FootprintPage extends ConsumerStatefulWidget {
   const FootprintPage({required this.onOpenThread, super.key});
 
@@ -220,9 +219,10 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                               widget.onOpenThread(
                                 ThreadSelection(
                                   threadId: item.threadId,
-                                  locator: item.lastReadPostId != null
-                                      ? ContainingPost(item.lastReadPostId!)
-                                      : const PageNumber(1),
+                                  locator: threadTitleLocator(
+                                    ref,
+                                    item.lastReadPostId,
+                                  ),
                                   initialTitle: item.title,
                                   boardId: item.boardId,
                                   authorName: item.authorName,

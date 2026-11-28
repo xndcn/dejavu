@@ -384,6 +384,35 @@ void main() {
       });
 
       test(
+        'a sparse page cannot establish the original poster; page one repairs provisional metadata',
+        () async {
+          adapter.onPage = (id, locator) async {
+            final n = locator is LastPage ? 2 : 1;
+            return ThreadPage(
+              threadId: id,
+              title: id,
+              page: n,
+              totalPages: 2,
+              posts: [_makePost(n == 1 ? 1 : 21, 'body')],
+            );
+          };
+          await repo.refreshThreadPage('thread', const LastPage());
+          expect((await repo.cachedThread('thread'))!.authorId, isEmpty);
+          expect(await repo.cachedOriginalPosterId('thread'), isNull);
+          // Simulate data persisted by a version that inferred OP from page two.
+          await db.customStatement(
+            "UPDATE thread_meta SET author_id = '21' WHERE thread_id = 'thread'",
+          );
+          expect(await repo.cachedOriginalPosterId('thread'), isNull);
+          await repo.refreshThreadPage('thread', const PageNumber(1));
+          expect((await repo.cachedThread('thread'))!.authorId, '1');
+          expect(await repo.cachedOriginalPosterId('thread'), '1');
+          await repo.refreshThreadPage('thread', const LastPage());
+          expect((await repo.cachedThread('thread'))!.authorId, '1');
+        },
+      );
+
+      test(
         'retiring a reader during a network request completes subscription cancellation cleanly',
         () async {
           final start = Completer<void>(), network = Completer<ThreadPage>();
@@ -497,7 +526,9 @@ void main() {
             boardId: '6',
             page: 1,
             totalPages: 1,
-            posts: [_makePost(11, 'text').copyWith(authorPreview: preview)],
+            posts: [
+              _makePost(11, 'text', floor: 1).copyWith(authorPreview: preview),
+            ],
           );
           await repo.refreshThreadPage('remote', const PageNumber(1));
           expect(

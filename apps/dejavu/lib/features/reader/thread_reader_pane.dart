@@ -144,6 +144,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     progress: 0,
     floor: null,
   ));
+  // Keep the entry snapshot while this visit writes new progress and navigates pages.
+  late Future<ReadProgress?> _entryProgress;
+  String? _entryPostId;
   String? _lastVisiblePostId;
   int? _lastVisibleSortKey;
 
@@ -156,8 +159,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   double _lastScrollPixels = 0;
 
   // Live "OP Only" (只看楼主) or arbitrary "Only This Author" (本帖只看 TA) filter
-  bool _opOnly = false;
+  ({String postId, int sortKey, double inset})? _filterOrigin;
   String? _opAuthorId;
+  int? _resolvingOp;
   String? _filterAuthorId;
   String? _filterAuthorName;
 
@@ -189,11 +193,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   _ReaderPageIndex? _cachedIndex;
   _ReaderPageIndex get _index =>
       _cachedIndex ??= _ReaderPageIndex(_loadedPages, _opAuthorId);
-  String? get _effectiveFilterAuthorId =>
-      _filterAuthorId ?? (_opOnly ? _opAuthorId : null);
   List<Post> get _allPosts => _index.posts;
   List<Post> get _visiblePosts {
-    final targetId = _effectiveFilterAuthorId;
+    final targetId = _filterAuthorId;
     if (targetId == null) return _allPosts;
     if (targetId == _opAuthorId) return _index.opPosts;
     return _allPosts.where((p) => p.authorId == targetId).toList();
@@ -204,13 +206,42 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
   void _storePage(ThreadPage page) {
     _loadedPages[page.page] = page.posts;
-    if (_opAuthorId == null && page.posts.isNotEmpty) {
-      _opAuthorId =
-          page.posts.where((post) => post.floor == 1).firstOrNull?.authorId ??
-          (page.page == 1 ? page.posts.first.authorId : null);
-    }
+    final author = _originalPoster(page);
+    if (author != null) _opAuthorId = author;
     _cachedIndex = null;
     _scheduleReadingPositionUpdate();
+  }
+
+  String? _originalPoster(ThreadPage page) {
+    final first = page.posts.firstOrNull;
+    final op =
+        page.posts.where((p) => p.floor == 1).firstOrNull ??
+        (page.page == 1 && first?.floor == null ? first : null);
+    final id = op?.authorId;
+    return id == null || id.isEmpty || id == '0' ? null : id;
+  }
+
+  Future<void> _readCachedOriginalPoster() async {
+    final threadId = widget.selection.threadId;
+    String? id;
+    try {
+      id = await _readingRepository.cachedOriginalPosterId(threadId);
+    } catch (_) {
+      // Floor one can still resolve the author if the local lookup fails.
+      return;
+    }
+    if (!mounted ||
+        widget.selection.threadId != threadId ||
+        _opAuthorId != null ||
+        id == null ||
+        id.isEmpty ||
+        id == '0') {
+      return;
+    }
+    setState(() {
+      _opAuthorId = id;
+      _cachedIndex = null;
+    });
   }
 
   @override
@@ -223,6 +254,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _prefetcher = ref.read(prefetcherProvider);
 
     _readingRepository = ref.read(forumRepositoryProvider);
+    unawaited(_readCachedOriginalPoster());
+    _entryProgress = _readingRepository.loadReadProgress(
+      widget.selection.threadId,
+    );
     _profileStats = ref.read(profileStatsStoreProvider);
     _scrollController.addListener(_onScroll);
     _listController.addListener(_scheduleReadingPositionUpdate);
@@ -257,14 +292,21 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _title = widget.selection.initialTitle ?? '加载中…';
       _boardId = widget.selection.boardId ?? '2';
       _typeLabel = null;
+      if (oldWidget.selection.threadId != widget.selection.threadId) {
+        _opAuthorId = null;
+        unawaited(_readCachedOriginalPoster());
+        _entryPostId = null;
+        _entryProgress = _readingRepository.loadReadProgress(
+          widget.selection.threadId,
+        );
+      }
       _postKeys.clear();
       _lastVisiblePostId = null;
       _lastVisibleSortKey = null;
       _readingPosition.value = (progress: 0, floor: null);
       _chrome.value = (showTitle: false, hidden: false);
       _lastScrollPixels = 0;
-      _opOnly = false;
-      _opAuthorId = null;
+      _filterOrigin = null;
       _filterAuthorId = null;
       _filterAuthorName = null;
       _jumpBackTimer?.cancel();
@@ -327,10 +369,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _keyboardHandle.scrollPageUp = () => _scrollByViewportFraction(-0.85);
     _keyboardHandle.nextFloor = () => _stepFloor(1);
     _keyboardHandle.previousFloor = () => _stepFloor(-1);
-    _keyboardHandle.jumpFirstFloor = () =>
-        unawaited(_loadAnchor(const PageNumber(1), force: false));
-    _keyboardHandle.jumpLastPage = () =>
-        unawaited(_loadAnchor(const LastPage(), force: true));
+    _keyboardHandle.jumpFirstFloor = () => _navigateToPage(const PageNumber(1));
+    _keyboardHandle.jumpLastPage = () => _navigateToPage(const LastPage());
     _keyboardHandle.refresh = () =>
         unawaited(_loadAnchor(PageNumber(_minLoadedPage), force: true));
     _keyboardHandle.locatePost = locatePost;
@@ -422,13 +462,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         initialPreview: post.authorPreview,
         onOpenTopics: widget.onOpenMemberTopics,
         floorsInCurrentThread: floorsCount > 0 ? floorsCount : null,
-        onFilterOnlyAuthor: () {
-          setState(() {
-            _filterAuthorId = post.authorId;
-            _filterAuthorName = post.authorName;
-            _opOnly = _opAuthorId != null && post.authorId == _opAuthorId;
-          });
-        },
+        onFilterOnlyAuthor: () =>
+            _setAuthorFilter(post.authorId, name: post.authorName),
         onOpenThread: (selection) {
           widget.onOpenThread?.call(selection);
         },
@@ -436,14 +471,104 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     );
   }
 
+  Future<void> _toggleOpFilter() async {
+    if (_filterAuthorId != null) {
+      _setAuthorFilter(null);
+      return;
+    }
+    if (_opAuthorId == null) {
+      // A deep link may have neither a board listing nor the original floor.
+      // Resolve its author on demand without inserting page one in the viewport.
+      final gen = _generation;
+      final cancel = _anchorCancel;
+      if (_resolvingOp == gen) return;
+      _resolvingOp = gen;
+      try {
+        final first = await _readingRepository
+            .watchThreadPage(
+              widget.selection.threadId,
+              const PageNumber(1),
+              scope: _scopeKey,
+              cancellation: cancel,
+            )
+            .first;
+        if (!mounted || gen != _generation || _filterAuthorId != null) return;
+        _opAuthorId = _originalPoster(first);
+        _cachedIndex = null;
+      } catch (_) {
+        if (!mounted || gen != _generation) return;
+      } finally {
+        if (_resolvingOp == gen) _resolvingOp = null;
+      }
+      if (_opAuthorId == null) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('暂时无法确认楼主，请稍后重试')));
+        return;
+      }
+    }
+    _setAuthorFilter(_opAuthorId);
+  }
+
+  void _setAuthorFilter(String? id, {String? name}) {
+    if (_filterAuthorId == id) return;
+    if (_filterOrigin == null &&
+        _listController.isAttached &&
+        _scrollController.hasClients) {
+      final index = _listController.visibleRange?.$1;
+      final posts = _visiblePosts;
+      if (index != null && index >= 0 && index < posts.length) {
+        final post = posts[index];
+        final box = _postKeys[post.id]?.currentContext?.findRenderObject();
+        final inset = box is RenderBox && box.attached
+            ? _scrollController.offset -
+                  RenderAbstractViewport.of(
+                    box,
+                  ).getOffsetToReveal(box, 0).offset
+            : 0.0;
+        _filterOrigin = (postId: post.id, sortKey: post.sortKey, inset: inset);
+      }
+    }
+    setState(() {
+      _filterAuthorId = id;
+      _filterAuthorName = name;
+    });
+    final origin = _filterOrigin;
+    if (id != null || origin == null) return;
+    bool restoring() =>
+        mounted && _filterAuthorId == null && _filterOrigin == origin;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!restoring()) return;
+      final index = _allPosts.indexWhere((post) => post.id == origin.postId);
+      if (index >= 0 &&
+          _listController.isAttached &&
+          _scrollController.hasClients) {
+        _listController.jumpToItem(
+          index: index,
+          scrollController: _scrollController,
+          alignment: 0,
+          rect: Rect.fromLTWH(0, origin.inset, 1, 1),
+        );
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!restoring()) return;
+        _filterOrigin = null;
+        if (_listController.isAttached) _updateReadingPosition();
+      });
+      WidgetsBinding.instance.scheduleFrame();
+    });
+  }
+
   Future<void> _flushReadProgress([ThreadSelection? selection]) async {
     if (_awaitingAnchorLayout) return;
     final target = selection ?? widget.selection;
-    final postId = _lastVisiblePostId;
+    final postId = _filterOrigin?.postId ?? _lastVisiblePostId;
     final posts = _allPosts;
     final effectivePost = postId ?? (posts.isNotEmpty ? posts.first.id : null);
     final effectiveSortKey =
-        _lastVisibleSortKey ?? (posts.isNotEmpty ? posts.first.sortKey : null);
+        _filterOrigin?.sortKey ??
+        _lastVisibleSortKey ??
+        (posts.isNotEmpty ? posts.first.sortKey : null);
     if (effectivePost == null) return;
     final activeSeconds = _consumeActiveReadingSeconds();
     if (activeSeconds > 0) {
@@ -464,9 +589,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     } catch (_) {}
   }
 
+  void _navigateToPage(PageLocator locator) {
+    unawaited(_loadAnchor(locator, force: locator is LastPage, navigate: true));
+  }
+
   Future<void> _loadAnchor(
     PageLocator locator, {
     required bool force,
+    bool navigate = false,
     String? highlightPostId,
     bool highlightIsAi = false,
   }) async {
@@ -476,17 +606,26 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     unawaited(_anchorSub?.cancel());
     _prefetcher.cancelScope(_scopeKey);
 
+    final hadContent = _loadedPages.isNotEmpty;
     setState(() {
-      if (!force) {
+      _loadingPages.clear();
+      if (!force && !navigate) {
         _loadedPages.clear();
         _cachedIndex = null;
-        _loadingPages.clear();
         _initialLoading = true;
       }
       _errorMessage = null;
       _isOffline = false;
     });
 
+    // Capture before the first page can save its top floor. A missing local
+    // checkpoint must not prevent the forum page from opening.
+    ReadProgress? entry;
+    try {
+      entry = await _entryProgress;
+    } catch (_) {}
+    if (!mounted || gen != _generation) return;
+    _entryPostId = entry?.lastReadPostId;
     final repo = ref.read(forumRepositoryProvider);
     _anchorCancel = LlmCancelToken();
     final stream = repo.watchThreadPage(
@@ -498,10 +637,26 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     );
 
     var firstEmission = true;
+    int? landingPage;
     _anchorSub = stream.listen(
       (page) {
         if (!mounted || gen != _generation) return;
+        final land =
+            navigate &&
+            (firstEmission ||
+                (locator is LastPage &&
+                    landingPage != page.page &&
+                    _lastVisiblePostId ==
+                        _loadedPages[landingPage]?.firstOrNull?.id));
+        if (land) landingPage = page.page;
         setState(() {
+          if (land) {
+            _loadedPages.clear();
+            _loadingPages.clear();
+            _filterOrigin = null;
+            _filterAuthorId = null;
+            _filterAuthorName = null;
+          }
           _initialLoading = false;
           if (page.title.isNotEmpty) _title = page.title;
           if (page.boardId != null && page.boardId!.isNotEmpty) {
@@ -528,11 +683,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         if (_activeReadSegmentStart == null && page.posts.isNotEmpty) {
           _beginReadingSession();
         }
-        if (firstEmission) {
+        if (firstEmission || land) {
           firstEmission = false;
           final targetId =
               highlightPostId ??
-              (locator is ContainingPost ? locator.postId : null);
+              (locator is ContainingPost
+                  ? locator.postId
+                  : land
+                  ? page.posts.firstOrNull?.id
+                  : null);
           if (targetId != null) {
             _awaitingAnchorLayout = true;
             WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -553,7 +712,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                 _triggerSpotlight(targetId, isAi: highlightIsAi);
               }
             });
-          } else if (page.posts.isNotEmpty) {
+          } else if (page.posts.isNotEmpty && (!force || !hadContent)) {
             _lastVisiblePostId = page.posts.first.id;
             _lastVisibleSortKey = page.posts.first.sortKey;
             _readingPosition.value = (
@@ -741,13 +900,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     }
 
     // If author filter would hide the cited floor, switch back to all floors smoothly.
-    final activeFilterId = _effectiveFilterAuthorId;
+    final activeFilterId = _filterAuthorId;
     if (activeFilterId != null) {
       final all = _allPosts;
       final target = all.where((p) => p.id == postId).firstOrNull;
-      if (target != null && target.authorId != activeFilterId) {
+      if (target == null || target.authorId != activeFilterId) {
         setState(() {
-          _opOnly = false;
+          _filterOrigin = null;
           _filterAuthorId = null;
           _filterAuthorName = null;
         });
@@ -1061,8 +1220,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }) {
     final allPosts = _allPosts;
     final posts = _visiblePosts;
-    final opAuthorId =
-        _opAuthorId ?? (allPosts.isNotEmpty ? allPosts.first.authorId : null);
+    final opAuthorId = _opAuthorId;
     final pageStarts = _index.pageStarts;
     final loadingPrevious = _loadingPages.contains(_minLoadedPage - 1);
 
@@ -1079,7 +1237,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
             onAction: () =>
                 unawaited(_loadAnchor(widget.selection.locator, force: true)),
           )
-        : (_effectiveFilterAuthorId != null && posts.isEmpty)
+        : (_filterAuthorId != null && posts.isEmpty)
         ? EditorialEmptyState(
             icon: FLucideIcons.user,
             title: _filterAuthorName != null
@@ -1087,11 +1245,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                 : '当前已加载页暂无楼主发言',
             subtitle: '可切回全部楼层，或前往其他页查看。',
             actionLabel: '查看全部楼层',
-            onAction: () => setState(() {
-              _opOnly = false;
-              _filterAuthorId = null;
-              _filterAuthorName = null;
-            }),
+            onAction: () => _setAuthorFilter(null),
           )
         : SelectionArea(
             child: Scrollbar(
@@ -1125,7 +1279,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         posts.length,
                         _minLoadedPage,
                         _maxLoadedPage,
-                        _effectiveFilterAuthorId,
+                        _filterAuthorId,
                         _spotlightPostId,
                         _spotlightIsAi,
                         tokens.brightness,
@@ -1140,7 +1294,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         final post = posts[activeIndex];
                         final isOpHero =
                             activeIndex == 0 &&
-                            (_minLoadedPage == 1 || post.floor == 1);
+                            (post.floor == 1 ||
+                                (post.floor == null &&
+                                    _minLoadedPage == 1 &&
+                                    post.id == allPosts.first.id));
                         final isDesktop = DejavuMotion.isDesktopPlatform();
                         final avatarUri = adapter.avatarUri(post.authorId);
                         final avatarProvider = avatarUri == null
@@ -1270,13 +1427,25 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         );
                         final isOpHero =
                             index == 0 &&
-                            (_minLoadedPage == 1 || post.floor == 1);
+                            (post.floor == 1 ||
+                                (post.floor == null &&
+                                    _minLoadedPage == 1 &&
+                                    post.id == allPosts.first.id));
                         final leadingPageStart = index == 0
                             ? pageStarts[post.id]
                             : null;
                         final nextPageStart = index + 1 < posts.length
                             ? pageStarts[posts[index + 1].id]
                             : null;
+                        final marked = post.id == _entryPostId;
+                        final nextMarked =
+                            index + 1 < posts.length &&
+                            posts[index + 1].id == _entryPostId;
+                        final markerPage =
+                            pageStarts[post.id] ??
+                            (post.id == allPosts.first.id && _minLoadedPage > 1
+                                ? _minLoadedPage
+                                : null);
                         final showInlineBrief =
                             isOpHero &&
                             aiEnabled &&
@@ -1301,7 +1470,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                               onDismissNudge: () =>
                                   setState(() => _dismissedInlineNudge = true),
                             ),
-                          if (nextPageStart != null)
+                          if (nextPageStart != null && !nextMarked)
                             _BookFolioDivider(
                               pageNumber: nextPageStart,
                               startingFloor: posts[index + 1].floor,
@@ -1309,6 +1478,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         ];
                         final card = _FloorCard(
                           postIndex: index,
+                          readingMarker: marked
+                              ? _LastReadMarker(
+                                  key: ValueKey('last_read_${post.id}'),
+                                  page: markerPage,
+                                )
+                              : null,
+                          showBottomBorder: !nextMarked,
                           post: post,
                           threadTitle: _title,
                           boardId: _boardId,
@@ -1382,7 +1558,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
                         final keyedCard = KeyedSubtree(key: key, child: card);
 
-                        if (leadingPageStart != null) {
+                        if (leadingPageStart != null && !marked) {
                           return Column(
                             mainAxisSize: MainAxisSize.min,
                             children: <Widget>[
@@ -1583,7 +1759,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                   ),
                                   // 1-Tap OP-Only (只看楼主) or Custom Author (只看 TA) live filter chip
                                   if (_allPosts.isNotEmpty ||
-                                      _opAuthorId != null) ...<Widget>[
+                                      _filterAuthorId != null) ...<Widget>[
                                     TactilePress(
                                       child: InkWell(
                                         key: const Key('reader_op_only_button'),
@@ -1591,15 +1767,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                           unawaited(
                                             HapticFeedback.selectionClick(),
                                           );
-                                          setState(() {
-                                            if (_filterAuthorId != null) {
-                                              _filterAuthorId = null;
-                                              _filterAuthorName = null;
-                                              _opOnly = false;
-                                            } else {
-                                              _opOnly = !_opOnly;
-                                            }
-                                          });
+                                          unawaited(_toggleOpFilter());
                                         },
                                         borderRadius: BorderRadius.circular(
                                           DejavuThemeTokens.rPill,
@@ -1611,17 +1779,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                             vertical: 4,
                                           ),
                                           decoration: BoxDecoration(
-                                            color:
-                                                _effectiveFilterAuthorId != null
+                                            color: _filterAuthorId != null
                                                 ? tokens.accentEditorialSoft
                                                 : tokens.bgSubtle,
                                             borderRadius: BorderRadius.circular(
                                               DejavuThemeTokens.rPill,
                                             ),
                                             border: Border.all(
-                                              color:
-                                                  _effectiveFilterAuthorId !=
-                                                      null
+                                              color: _filterAuthorId != null
                                                   ? tokens.accentEditorial
                                                         .withValues(alpha: 0.45)
                                                   : tokens.borderHairline,
@@ -1638,13 +1803,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                             style: type.uiLabel.copyWith(
                                               fontSize: 11.5,
                                               fontWeight:
-                                                  _effectiveFilterAuthorId !=
-                                                      null
+                                                  _filterAuthorId != null
                                                   ? FontWeight.w600
                                                   : FontWeight.w500,
-                                              color:
-                                                  _effectiveFilterAuthorId !=
-                                                      null
+                                              color: _filterAuthorId != null
                                                   ? tokens.accentEditorial
                                                   : tokens.inkSecondary,
                                             ),
@@ -1916,16 +2078,113 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   Future<void> _showTypographySheet(BuildContext context) =>
       showEditorialTypographySheet(context);
 
+  String? _pageFloorRange(int page) {
+    final floors = _loadedPages[page];
+    final first = floors?.firstOrNull?.floor;
+    final last = floors?.lastOrNull?.floor;
+    if (first != null && last != null) return '#$first – #$last 楼';
+
+    // Use an observed page boundary. The last page can be shorter.
+    int? perPage;
+    for (final entry in _loadedPages.entries) {
+      final start = entry.value.firstOrNull?.floor;
+      if (entry.key > 1 &&
+          start != null &&
+          start > 1 &&
+          (start - 1) % (entry.key - 1) == 0) {
+        perPage = (start - 1) ~/ (entry.key - 1);
+        break;
+      }
+      if (entry.key == 1 && start == 1 && _totalPages > 1) {
+        perPage = entry.value.lastOrNull?.floor;
+      }
+    }
+    if (perPage == null || perPage <= 0) return null;
+    final start = (page - 1) * perPage + 1;
+    final replies = widget.selection.replyCount;
+    final total =
+        _loadedPages[_totalPages]?.lastOrNull?.floor ??
+        (replies == null ? null : replies + 1);
+    if (total != null && start > total) return null;
+    if (total == null && page == _totalPages) return '约从 #$start 楼开始';
+    final end = total == null
+        ? page * perPage
+        : math.min(page * perPage, total);
+    return '约 #$start – #$end 楼';
+  }
+
   Future<void> _showPageScrubber(BuildContext context) =>
       showHapticPageScrubberSheet(
         context,
-        currentPage: _minLoadedPage,
+        currentPage:
+            _loadedPages.entries
+                .where(
+                  (entry) => entry.value.any((p) => p.id == _lastVisiblePostId),
+                )
+                .firstOrNull
+                ?.key ??
+            _minLoadedPage,
         totalPages: _totalPages,
-        onJumpToPage: (page) =>
-            unawaited(_loadAnchor(PageNumber(page), force: false)),
-        onJumpToLastPage: () =>
-            unawaited(_loadAnchor(const LastPage(), force: true)),
+        floorRange: _pageFloorRange,
+        onJumpToPage: (page) => _navigateToPage(PageNumber(page)),
+        onJumpToLastPage: () => _navigateToPage(const LastPage()),
       );
+}
+
+/// Inline bookmark attached to the first visible floor of the previous visit.
+class _LastReadMarker extends StatelessWidget {
+  const _LastReadMarker({super.key, this.page});
+
+  final int? page;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final label = page == null ? '上次读到这里' : '上次读到这里 · 第 $page 页';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
+      child: Row(
+        children: [
+          ClipPath(
+            clipper: const _BookmarkClipper(),
+            child: ColoredBox(
+              color: tokens.accentEditorial,
+              child: const SizedBox(width: 8, height: 12),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            label,
+            style: DejavuTypography.of(
+              context,
+            ).uiLabel.copyWith(fontSize: 12, color: tokens.inkSecondary),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: ColoredBox(
+              color: tokens.borderHairline,
+              child: const SizedBox(height: 1),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BookmarkClipper extends CustomClipper<Path> {
+  const _BookmarkClipper();
+
+  @override
+  Path getClip(Size size) => Path()
+    ..lineTo(size.width, 0)
+    ..lineTo(size.width, size.height)
+    ..lineTo(size.width / 2, size.height * .74)
+    ..lineTo(0, size.height)
+    ..close();
+
+  @override
+  bool shouldReclip(_BookmarkClipper oldClipper) => false;
 }
 
 /// Book-style folio divider separating appended pages without jarring seams.
@@ -2334,6 +2593,8 @@ class _FloorBylineHeader extends StatelessWidget {
 class _FloorCard extends StatelessWidget {
   const _FloorCard({
     required this.postIndex,
+    required this.readingMarker,
+    required this.showBottomBorder,
     required this.post,
     required this.threadTitle,
     required this.boardId,
@@ -2357,6 +2618,8 @@ class _FloorCard extends StatelessWidget {
   });
 
   final int postIndex;
+  final Widget? readingMarker;
+  final bool showBottomBorder;
   final Post post;
   final String threadTitle;
   final String boardId;
@@ -2441,36 +2704,42 @@ class _FloorCard extends StatelessWidget {
             child: _StickyFloorItem(
               postIndex: postIndex,
               masthead: isOpHero
-                  ? Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 26, 20, 4),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          // Magazine Editorial Hero Masthead for OP (1#)
-                          Wrap(
-                            spacing: 8,
-                            crossAxisAlignment: WrapCrossAlignment.center,
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 26, 20, 4),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: <Widget>[
-                              Text(
-                                boardId == '6' ? 'BUY & SELL' : 'DISCOVERY',
-                                style: type.microCaps.copyWith(
-                                  color: tokens.accentEditorial,
-                                ),
+                              // Magazine Editorial Hero Masthead for OP (1#)
+                              Wrap(
+                                spacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: <Widget>[
+                                  Text(
+                                    boardId == '6' ? 'BUY & SELL' : 'DISCOVERY',
+                                    style: type.microCaps.copyWith(
+                                      color: tokens.accentEditorial,
+                                    ),
+                                  ),
+                                  if (typeLabel != null)
+                                    Text('· $typeLabel', style: type.microCaps),
+                                  Text(
+                                    '· 约 $estMinutes 分钟阅读 · ${replyCount + 1} 楼',
+                                    style: type.metaMono,
+                                  ),
+                                ],
                               ),
-                              if (typeLabel != null)
-                                Text('· $typeLabel', style: type.microCaps),
-                              Text(
-                                '· 约 $estMinutes 分钟阅读 · ${replyCount + 1} 楼',
-                                style: type.metaMono,
-                              ),
+                              const SizedBox(height: 10),
+                              Text(threadTitle, style: type.threadHeroTitle),
                             ],
                           ),
-                          const SizedBox(height: 10),
-                          Text(threadTitle, style: type.threadHeroTitle),
-                        ],
-                      ),
+                        ),
+                        ?readingMarker,
+                      ],
                     )
-                  : null,
+                  : readingMarker,
               header: _FloorBylineHeader(
                 key: ValueKey<String>('floor_header_${post.id}'),
                 post: post,
@@ -2486,9 +2755,11 @@ class _FloorCard extends StatelessWidget {
                 children: <Widget>[
                   DecoratedBox(
                     decoration: BoxDecoration(
-                      border: Border(
-                        bottom: BorderSide(color: tokens.borderHairline),
-                      ),
+                      border: showBottomBorder
+                          ? Border(
+                              bottom: BorderSide(color: tokens.borderHairline),
+                            )
+                          : null,
                     ),
                     child: Padding(
                       padding: EdgeInsets.fromLTRB(

@@ -6,6 +6,7 @@ import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
+import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -61,8 +62,8 @@ class _FlowStubAdapter implements ForumAdapter {
         id: 'flow_101',
         boardId: boardId,
         title: '端到端流程验证帖子',
-        authorName: 'alice',
-        authorId: '10',
+        authorName: 'member_1',
+        authorId: '1',
         createdDate: DateTime.utc(2026, 11, 27),
         replyCount: 39,
         viewCount: 100,
@@ -99,8 +100,8 @@ class _FlowStubAdapter implements ForumAdapter {
             id: '$floor',
             sortKey: floor,
             floor: floor,
-            authorName: 'member_$floor',
-            authorId: '$floor',
+            authorName: floor == 26 ? 'member_1' : 'member_$floor',
+            authorId: floor == 26 ? '1' : '$floor',
             postedAt: DateTime.utc(2026, 11, 27, 8, floor),
             rawHtml: '<p>楼层 $floor 的正文</p>',
             contentHash: 'h$floor',
@@ -196,6 +197,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('楼层 1 的正文 · 0'), findsOneWidget);
+    expect(find.textContaining('上次读到这里'), findsNothing);
     final reader = find.byType(ThreadReaderPane);
     final canvas = find.descendant(
       of: reader,
@@ -225,7 +227,7 @@ void main() {
       );
     }
 
-    Future<void> reopenAt(int floor) async {
+    Future<void> leaveReader() async {
       if (wide) {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       } else {
@@ -233,22 +235,76 @@ void main() {
       }
       await tester.pumpAndSettle();
       expect(reader, findsNothing);
+    }
+
+    Future<void> reopenAt(int floor) async {
+      await leaveReader();
       final saved = await repo.loadReadProgress('flow_101');
       expect(saved?.lastReadPostId, '$floor');
       expect(saved?.lastReadSortKey, floor);
 
       await tester.tap(find.text('端到端流程验证帖子').first);
       await tester.pumpAndSettle();
-      final header = find.byKey(ValueKey('floor_header_$floor'));
-      expect(header, findsOneWidget);
-      final headerOffset =
-          tester.getTopLeft(header).dy - tester.getTopLeft(canvas).dy;
+      final mark = find.byKey(ValueKey('last_read_$floor'));
+      expect(mark, findsOneWidget);
+      final markerOffset =
+          tester.getTopLeft(mark).dy - tester.getTopLeft(canvas).dy;
       expect(
-        headerOffset,
+        markerOffset,
         closeTo(0, 0.5),
-        reason: 'top of resumed floor $floor',
+        reason: 'start of resumed floor $floor',
+      );
+      expect(
+        tester.getTopLeft(find.byKey(ValueKey('floor_header_$floor'))).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(mark).dy - 0.5),
       );
     }
+
+    final scope = ProviderScope.containerOf(
+      tester.element(reader),
+      listen: false,
+    );
+    Future<String?> savedFloor() async {
+      await scope.read(activeReadFlusherProvider).flushNow();
+      return (await repo.loadReadProgress('flow_101'))?.lastReadPostId;
+    }
+
+    final filter = find.byKey(const Key('reader_op_only_button'));
+    final scrubber = find.byKey(const Key('reader_page_scrubber_trigger'));
+    await scrollToFloor(12, 300);
+    if (!wide && filter.hitTestable().evaluate().isEmpty) {
+      controller().jumpTo(controller().offset + 70);
+      await tester.pumpAndSettle();
+      await tester.drag(canvas, const Offset(0, 56));
+      await tester.pumpAndSettle();
+    }
+    final header12 = find.byKey(const ValueKey('floor_header_12'));
+    final originalTop =
+        tester.getTopLeft(header12).dy - tester.getTopLeft(canvas).dy;
+    expect(await savedFloor(), '12');
+    await tester.tap(filter);
+    await tester.pumpAndSettle();
+    expect(find.text('楼层 12 的正文 · 0'), findsNothing);
+    expect(await savedFloor(), '12');
+    await tester.tap(filter);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(header12).dy - tester.getTopLeft(canvas).dy,
+      closeTo(originalTop, 0.5),
+    );
+    expect(await savedFloor(), '12');
+
+    await tester.tap(scrubber);
+    await tester.pumpAndSettle();
+    final ruler = find.byType(EditorialRulerSlider);
+    await tester.tapAt(tester.getTopRight(ruler) + const Offset(-4, 12));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('#21 – #40 楼'), findsOneWidget);
+    expect(find.text('跳至第 2 页').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('末页'));
+    await tester.pumpAndSettle();
+    expect(find.text('楼层 21 的正文 · 0').hitTestable(), findsOneWidget);
+    expect(await savedFloor(), '21');
 
     await scrollToFloor(32, 380);
     await reopenAt(32);
@@ -276,6 +332,86 @@ void main() {
     controller().jumpTo(controller().offset + 12);
     await tester.pumpAndSettle();
     await reopenAt(21);
+
+    expect(find.text('上次读到这里 · 第 2 页'), findsOneWidget);
+    await leaveReader();
+
+    await tester.tap(wide ? find.byTooltip('我的档案与偏好设置') : find.text('我的'));
+    await tester.pumpAndSettle();
+    final appearance = find.byKey(const Key('me_menu_appearance'));
+    await tester.ensureVisible(appearance);
+    await tester.tap(appearance);
+    await tester.pumpAndSettle();
+    final toggle = find.byKey(const ValueKey('resume_reading_switch'));
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(prefs.getBool('resumeReadingPosition'), isFalse);
+    if (!wide) {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(wide ? find.byTooltip('版块浏览 (1 / 2)') : find.text('版块'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('端到端流程验证帖子').first);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<ThreadReaderPane>(reader).selection.locator,
+      isA<PageNumber>(),
+    );
+    expect(find.text('楼层 1 的正文 · 0').hitTestable(), findsOneWidget);
+    await scrollToFloor(19, 380);
+    expect(find.text('上次读到这里 · 第 2 页'), findsOneWidget);
+    expect(find.byKey(const ValueKey('last_read_19')), findsNothing);
+    await leaveReader();
+    expect((await repo.loadReadProgress('flow_101'))?.lastReadPostId, '19');
+
+    await tester.tap(wide ? find.byTooltip('我的档案与偏好设置') : find.text('我的'));
+    await tester.pumpAndSettle();
+    if (wide) {
+      final overview = find.byKey(const Key('me_menu_overview'));
+      await tester.ensureVisible(overview);
+      await tester.tap(overview);
+      await tester.pumpAndSettle();
+    }
+    final recentThread = find.text('端到端流程验证帖子');
+    await tester.ensureVisible(recentThread);
+    await tester.tap(recentThread);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<ThreadReaderPane>(reader).selection.locator,
+      const PageNumber(1),
+    );
+    expect(find.text('楼层 1 的正文 · 0').hitTestable(), findsOneWidget);
+    await scrollToFloor(18, 380);
+    expect(find.byKey(const ValueKey('last_read_19')), findsOneWidget);
+    await leaveReader();
+    if (!wide) {
+      await tester.tap(find.text('版块'));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.byTooltip('直达最新回复页'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<ThreadReaderPane>(reader).selection.locator,
+      isA<LastPage>(),
+    );
+    expect(find.text('楼层 21 的正文 · 0').hitTestable(), findsOneWidget);
+
+    final header21 = find.byKey(const ValueKey('floor_header_21'));
+    expect(
+      find.descendant(of: header21, matching: find.text('楼主')),
+      findsNothing,
+    );
+    await tester.tap(filter);
+    await tester.pumpAndSettle();
+    expect(find.text('楼层 21 的正文 · 0'), findsNothing);
+    expect(find.text('楼层 22 的正文 · 0'), findsNothing);
+    expect(find.text('楼层 26 的正文 · 0').hitTestable(), findsOneWidget);
+    await tester.tap(filter);
+    await tester.pumpAndSettle();
+    expect(await savedFloor(), '21');
 
     // Toggle theme via global 'T' shortcut
     await tester.sendKeyEvent(LogicalKeyboardKey.keyT);

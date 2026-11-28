@@ -181,6 +181,11 @@ void main() {
   testWidgets('normal startup restores valid session automatically', (
     tester,
   ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 720);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final tmp = Directory.systemTemp.createTempSync('dejavu_restore_test_');
     final adapter = _MockAuthAdapter(
       onRestore: () async => Session(

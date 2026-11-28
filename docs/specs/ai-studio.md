@@ -50,3 +50,5 @@
 [缓存透视](../../apps/dejavu/lib/features/debug/debug_cache_ir_tab.dart) 展示楼层原 HTML、IR、压缩文本（透视区横跨表目录和行列表，内部宽度达到 720 px 时三栏并排，更窄时上下对照，也可聚焦单栏）以及结构化字段级重解析 Diff 卡。点选楼层后视口定位到透视区，可返回原来选中的记录。目录版本取自当前 Drift 数据库。清理、写回与真实模型探针均需显式确认。五张用户资产表标注只读；只读预览和本地重放不产生用量。[AI 沙盒](../../apps/dejavu/lib/features/debug/debug_ai_lab_tab.dart) 可按帖子和视角分角色预览生产提示词与上下文预算占比，Trace 详情自动解码多角色消息与输出。[双主题窄屏与桌面工作台回归](../../apps/dejavu/test/debug_workbench_test.dart)
 
 沙盒可载入一条完整脱敏 Trace 的多角色消息，临时修改模型、温度、输出限额和流式选项后确认重发。输入预览截断时拒绝还原不完整请求。单独回放已录制输出始终在本地运行。[沙盒实现](../../apps/dejavu/lib/features/debug/debug_ai_lab_tab.dart)
+
+- [外观与阅读排印](../../apps/dejavu/lib/features/settings/settings_subpages.dart)提供「打开帖子时回到上次阅读位置」开关。手机二级页与桌面详情栏使用同一控件，点击[近期足迹](../../apps/dejavu/lib/features/settings/settings_page.dart)、[全部足迹](../../apps/dejavu/lib/features/profile/footprint_page.dart)或[成员档案中的已读帖](../../apps/dejavu/lib/features/profile/member_dossier_sheet.dart)时读取当前偏好。有断点且开启时续读，关闭时从首页打开。[设置回归](../../apps/dejavu/test/settings_test.dart)

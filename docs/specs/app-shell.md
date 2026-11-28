@@ -48,3 +48,6 @@
 [DebugHub](../../apps/dejavu/lib/core/debug/debug_hub.dart) 用纯 Dart Talker 统一内存事件。HTTP、LLM、错误和统一时间线分别最多保留 100、30、100、200 条，可暂停与清理。诊断包只包含环境、计数和脱敏摘要，JSON 序列化后再对字符串做一次清洗。[Riverpod 3 观察者](../../apps/dejavu/lib/core/debug/riverpod_debug_observer.dart) 只记录 Provider 标识，滚动底栏更新按 500 ms 合并。[入口](../../apps/dejavu/lib/main.dart) 转发框架与平台错误并保留原有错误处理链。
 
 [实时 HUD](../../apps/dejavu/lib/core/debug/debug_hud_overlay.dart) 由应用根层持有同一实例，在可见调试模式和持久化 HUD 开关同时生效时叠于工作台与移动阅读页，胶囊采用磨砂半透明表面、微点拖拽握把、光晕状态灯、HTTP/AI 实时指标、平滑边缘吸附，展开态内嵌紧凑耗时瀑布图与录制快捷开关。紧凑端默认安全区右上，宽屏默认右下，拖动可吸附两侧。列表与帖子往返期间，胶囊保持挂载和拖动后的吸附位置。弹窗与画廊覆盖 HUD，退场完成后恢复显示。Android 系统返回和桌面 Esc 先收起展开的 HUD，再处理底层设置子页、阅读器或 AI 侧栏。[跨路由位置与系统返回回归](../../apps/dejavu/test/settings_test.dart) · [快捷键回归](../../apps/dejavu/test/keyboard_shortcuts_test.dart)
+
+- [阅读偏好](../../apps/dejavu/lib/core/settings_state.dart)用本机 SharedPreferences 保存 `resumeReadingPosition`，缺少此键的旧配置默认开启。[threadTitleLocator](../../apps/dejavu/lib/core/providers.dart)统一选择版块与足迹标题的落点。[偏好重载回归](../../apps/dejavu/test/settings_test.dart)
+- [登录页](../../apps/dejavu/lib/features/auth/login_page.dart)的安全提问入口在窄屏大字号下随可用宽度换行，整行可点开。

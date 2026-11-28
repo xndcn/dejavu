@@ -155,6 +155,7 @@ Future<void> showHapticPageScrubberSheet(
   BuildContext context, {
   required int currentPage,
   required int totalPages,
+  required String? Function(int page) floorRange,
   required ValueChanged<int> onJumpToPage,
   required VoidCallback onJumpToLastPage,
 }) {
@@ -167,117 +168,121 @@ Future<void> showHapticPageScrubberSheet(
       builder: (context, setModalState) {
         final tokens = DejavuThemeTokens.of(context);
         final type = DejavuTypography.of(context);
-        final estStart = (selectedPage - 1) * 50 + 1;
-        final estEnd = selectedPage * 50;
+        final range = floorRange(selectedPage);
         final fraction = totalPages <= 1
             ? 0.0
             : (selectedPage - 1) / (totalPages - 1);
 
-        return EditorialSheetContainer(
-          isDialog: isDialog,
-          title: '快速跳页',
-          subtitle: '拖动刻度标尺定位目标页码',
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 14,
-                ),
-                decoration: BoxDecoration(
-                  color: tokens.bgCanvas,
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-                  border: Border.all(color: tokens.borderHairline),
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          '第 $selectedPage / $totalPages 页',
-                          style: type.sectionHeading.copyWith(
-                            fontSize: 20,
-                            fontFamily: DejavuFonts.mono,
-                            fontFeatures: const <FontFeature>[
-                              FontFeature.tabularFigures(),
-                            ],
-                            color: tokens.accentEditorial,
-                          ),
+        return SingleChildScrollView(
+          child: EditorialSheetContainer(
+            isDialog: isDialog,
+            title: '快速跳页',
+            subtitle: '拖动刻度标尺定位目标页码',
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.bgCanvas,
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+                    border: Border.all(color: tokens.borderHairline),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              '第 $selectedPage / $totalPages 页',
+                              style: type.sectionHeading.copyWith(
+                                fontSize: 20,
+                                fontFamily: DejavuFonts.mono,
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                                color: tokens.accentEditorial,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              range ?? '楼层范围待加载',
+                              style: type.metaMono.copyWith(
+                                color: tokens.inkTertiary,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '约 #$estStart – #$estEnd 楼',
-                          style: type.metaMono.copyWith(
-                            color: tokens.inkTertiary,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const Spacer(),
-                    Text(
-                      '${(fraction * 100).round()}%',
-                      style: type.metaMono.copyWith(
-                        fontSize: 13,
-                        color: tokens.inkSecondary,
-                        fontWeight: FontWeight.w600,
                       ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${(fraction * 100).round()}%',
+                        style: type.metaMono.copyWith(
+                          fontSize: 13,
+                          color: tokens.inkSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                EditorialRulerSlider(
+                  value: fraction,
+                  steps: (totalPages - 1).clamp(1, 36),
+                  onChanged: (nextFraction) {
+                    final nextPage = (1 + nextFraction * (totalPages - 1))
+                        .round()
+                        .clamp(1, totalPages);
+                    if (nextPage != selectedPage) {
+                      unawaited(HapticFeedback.selectionClick());
+                      setModalState(() => selectedPage = nextPage);
+                    }
+                  },
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: <Widget>[
+                    EditorialButton(
+                      label: '首楼 1#',
+                      icon: FLucideIcons.arrowUpToLine,
+                      compact: true,
+                      variant: EditorialButtonVariant.subtle,
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        onJumpToPage(1);
+                      },
+                    ),
+                    EditorialButton(
+                      label: '末页',
+                      icon: FLucideIcons.arrowDownToLine,
+                      compact: true,
+                      variant: EditorialButtonVariant.subtle,
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        onJumpToLastPage();
+                      },
+                    ),
+                    EditorialButton(
+                      label: '跳至第 $selectedPage 页',
+                      compact: true,
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        onJumpToPage(selectedPage);
+                      },
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 16),
-              EditorialRulerSlider(
-                value: fraction,
-                steps: (totalPages - 1).clamp(1, 36),
-                onChanged: (nextFraction) {
-                  final nextPage = (1 + nextFraction * (totalPages - 1))
-                      .round()
-                      .clamp(1, totalPages);
-                  if (nextPage != selectedPage) {
-                    unawaited(HapticFeedback.selectionClick());
-                    setModalState(() => selectedPage = nextPage);
-                  }
-                },
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: <Widget>[
-                  EditorialButton(
-                    label: '首楼 1#',
-                    icon: FLucideIcons.arrowUpToLine,
-                    compact: true,
-                    variant: EditorialButtonVariant.subtle,
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      onJumpToPage(1);
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  EditorialButton(
-                    label: '末页',
-                    icon: FLucideIcons.arrowDownToLine,
-                    compact: true,
-                    variant: EditorialButtonVariant.subtle,
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      onJumpToLastPage();
-                    },
-                  ),
-                  const Spacer(),
-                  EditorialButton(
-                    label: '跳至第 $selectedPage 页',
-                    compact: true,
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      onJumpToPage(selectedPage);
-                    },
-                  ),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },

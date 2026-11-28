@@ -189,6 +189,23 @@ class AppearanceSettingsPanel extends ConsumerWidget {
                   ),
                 ],
               ),
+              const SizedBox(height: 12),
+              MergeSemantics(
+                child: Row(
+                  children: [
+                    Expanded(child: Text('打开帖子时回到上次阅读位置', style: type.uiLabel)),
+                    const SizedBox(width: 12),
+                    EditorialSwitch(
+                      key: const ValueKey('resume_reading_switch'),
+                      value: settings.resumeReadingPosition,
+                      activeColor: tokens.accentEditorial,
+                      onChanged: ref
+                          .read(appSettingsProvider.notifier)
+                          .setResumeReadingPosition,
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 14),
               Container(
                 padding: const EdgeInsets.all(14),

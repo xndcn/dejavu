@@ -31,6 +31,9 @@
 - 滚动浏览帖子正文时，通过 Sliver 管线原生吸顶层（`_SliverStickyFloorOverlay` + `AbstractLayoutBuilder` 同步布局回调）在 `RenderViewport.performLayout` 阶段（含 `SuperSliverList` 高度校正 `scrollOffsetCorrection` 重排后）直接将当前楼层的作者、发帖时间与楼层号元信息栏固定在视口坐标 `y = 0`，避免列表项重绘、双层位移抵消抖动与 1 帧滞后；楼层间（含首楼下内联 AI 脉络卡与跨页书页脚分割线）零间隙衔接，上一楼吸顶栏保持固定直至下一楼元信息栏触及其底边并逐像素平滑顶出接替，吸顶区拦截点击穿透且支持右键/长按楼层菜单；移动端隐藏顶栏时紧贴进度发丝线下方呈现。回归覆盖 [scroll_perf_and_anchor_test.dart](../../apps/dejavu/test/scroll_perf_and_anchor_test.dart)。
 - 点击任意楼层（含吸顶栏）的作者头像或用户名弹出他人成员档案弹层/右侧抽屉（[member_dossier_sheet.dart](../../apps/dejavu/lib/features/profile/member_dossier_sheet.dart)）：利用楼层 `AuthorPreview` 零等待展示身份并后台 SWR 补齐 `space.php` 完整资料，支持一键「本帖只看 TA」、查看本地缓存交集与实时分页拉取 TA 的主题；阅读器同时以 90 秒闲置暂停策略采集有效阅读时长落入 `reading_activity`。回归覆盖 [settings_test.dart](../../apps/dejavu/test/settings_test.dart)。
 
+- [帖子列表](../../apps/dejavu/lib/features/feed/feed_page.dart)的标题、键盘打开与意图预取共享落点。默认回到上次停留的楼层，关闭自动续读后从首页打开。近期足迹、全部足迹与成员档案中的已读帖标题也按此偏好打开。桌面「继续上次阅读」、最新回复轨与指定楼层引用各自使用明确的目标。
+- [阅读器](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)在本次打开前读取一次已存楼层 ID。该楼作者行上方显示 8×12 朱砂燕尾书签、「上次读到这里」和 1px 中性发丝线，页首断点合并显示「第 N 页」。标记跟随楼层离开视口，本次滚动、页内跳转、筛选和后台更新进度均保留原位置。首次打开或当前楼层集合中没有对应 ID 时不显示。关闭自动续读仍显示标记并保存新进度。[Android / Linux 场景回归](../../apps/dejavu/integration_test/browse_flow_test.dart)
+
 - [阅读器](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)在切帖或退出时先捕获当前帖号、可见楼层和回复数，再异步写入活动与阅读断点。Android 和 Linux 重开帖子时将已存楼层的起点对齐阅读区顶部，以滚动后的首个可见楼层更新断点。恢复跳转完成布局前保留原断点。续读到页首时，后续滚动才触发自动前插上一页。前插控件在加载期间保持高度，阅读器在本帧布局完成后采样可见楼层进行位置补偿。在同一楼内小幅滚动后反复进出应仍回到该楼，主动回滚到较早楼层后则从较早楼层续读。档案首页和足迹列表可在写入完成后立即反映新的阅读位置。
 
 - [EditorialFeedPane](../../apps/dejavu/lib/features/feed/feed_page.dart) 同时承载版块与作者主题。作者视图显示作者名、搜索结果总数和独立的未读筛选，使用论坛返回的下一页链接续查；搜索结果复用主列表的去重、读点、续读、交易标记和帖子操作。翻页失败保留已加载结果并提供「重试下一页」。[双端导航与断网重试测试](../../apps/dejavu/test/settings_test.dart)
@@ -40,3 +43,6 @@
 - [读帖面板的 loadAllPosts](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) 将当前页码及总页数回报给单帖 AI 面板。停止生成或切帖后中止后续抓取与跨帖写入。
 
 - 从专题引用打开原帖后，切帖或关闭阅读器会撤销本次锚点页的网络请求。已退场页面的请求结束时，取消订阅可以正常完成；仍在阅读的页面继续显示真实网络错误。[阅读器](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) · [存储层回归](../../packages/forum_store/test/forum_store_test.dart)
+
+- [楼主筛选与跳页](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)：筛选期间保存进入筛选前的楼层，关闭后按楼层 ID 和楼内偏移恢复视口。楼主徽标、吸顶栏与筛选共用经版块列表或首楼确认的作者 ID；直接打开后页且缺少本地身份时，点筛选才读取首页。显式跳页在收到目标页后重设页集合，布局完成后按目标页第一楼定位，以实际可见楼层保存断点。刷新失败时保留原阅读内容。
+- [快速跳页器](../../apps/dejavu/lib/features/reader/reader_sheets.dart)显示已加载页实际楼层；未加载页依据已观察的分页边界估算、按已知总楼数截断，依据不足时显示待加载。操作按可用宽度换行，短屏可滚动。[双端集成回归](../../apps/dejavu/integration_test/browse_flow_test.dart)

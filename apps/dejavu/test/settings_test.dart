@@ -687,6 +687,16 @@ void main() {
         MeWorkspaceSection.appearance,
       );
 
+      expect(container.read(appSettingsProvider).resumeReadingPosition, isTrue);
+      await tester.tap(find.byKey(const ValueKey('resume_reading_switch')));
+      await tester.pumpAndSettle();
+      container.invalidate(appSettingsProvider);
+      expect(
+        container.read(appSettingsProvider).resumeReadingPosition,
+        isFalse,
+      );
+      await tester.pumpAndSettle();
+
       // Toggle off serif headings via the EditorialSwitch on the heading row
       await tester.tap(find.byType(EditorialSwitch).first);
       await tester.pumpAndSettle();
@@ -765,8 +775,8 @@ void main() {
           );
       await repo.saveReadProgress(
         threadId: 't_read_1',
-        lastReadPostId: 'p1',
-        lastReadSortKey: 1,
+        lastReadPostId: 'p18',
+        lastReadSortKey: 18,
       );
       await statsStore.recordReadingActivity(
         siteId: '4d4y',
@@ -860,6 +870,26 @@ void main() {
       expect(find.text('档案刷新失败'), findsOneWidget);
       expect(find.text('testuser'), findsOneWidget);
 
+      final title = find.text('深度评测：Linux 桌面主力三年体验');
+      Future<void> checkFootprintEntry(bool resume) async {
+        await container
+            .read(appSettingsProvider.notifier)
+            .setResumeReadingPosition(resume);
+        await tester.pumpAndSettle();
+        openedSelection = null;
+        await tester.ensureVisible(title);
+        await tester.tap(title);
+        await tester.pumpAndSettle();
+        expect(openedSelection?.threadId, 't_read_1');
+        expect(
+          openedSelection?.locator,
+          resume ? const ContainingPost('p18') : const PageNumber(1),
+        );
+      }
+
+      await checkFootprintEntry(true);
+      await checkFootprintEntry(false);
+
       // Drill down into FootprintPage and open thread
       await tester.ensureVisible(
         find.byKey(const Key('me_open_all_footprint')),
@@ -871,9 +901,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('全部阅读足迹'), findsOneWidget);
-      await tester.tap(find.text('深度评测：Linux 桌面主力三年体验'));
-      await tester.pumpAndSettle();
-      expect(openedSelection?.threadId, 't_read_1');
+      await checkFootprintEntry(false);
+      await checkFootprintEntry(true);
       expect(find.text('全部阅读足迹'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();

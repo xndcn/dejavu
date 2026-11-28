@@ -123,6 +123,7 @@ class AppSettings {
     this.themePreference = DejavuThemePreference.system,
     this.bodyFontSize = 15.5,
     this.useSerifHeadings = true,
+    this.resumeReadingPosition = true,
     this.masterPaneWidth = 384,
     this.aiPaneWidth = 392,
     this.developerDebugEnabled = false,
@@ -147,6 +148,7 @@ class AppSettings {
   final DejavuThemePreference themePreference;
   final double bodyFontSize;
   final bool useSerifHeadings;
+  final bool resumeReadingPosition;
   final double masterPaneWidth;
   final double aiPaneWidth;
 
@@ -184,6 +186,7 @@ class AppSettings {
     DejavuThemePreference? themePreference,
     double? bodyFontSize,
     bool? useSerifHeadings,
+    bool? resumeReadingPosition,
     double? masterPaneWidth,
     double? aiPaneWidth,
     bool? developerDebugEnabled,
@@ -210,6 +213,8 @@ class AppSettings {
       themePreference: themePreference ?? this.themePreference,
       bodyFontSize: bodyFontSize ?? this.bodyFontSize,
       useSerifHeadings: useSerifHeadings ?? this.useSerifHeadings,
+      resumeReadingPosition:
+          resumeReadingPosition ?? this.resumeReadingPosition,
       masterPaneWidth: masterPaneWidth ?? this.masterPaneWidth,
       aiPaneWidth: aiPaneWidth ?? this.aiPaneWidth,
       developerDebugEnabled:
@@ -274,6 +279,7 @@ class AppSettingsController extends Notifier<AppSettings> {
       themePreference: themePref,
       bodyFontSize: (prefs.getDouble('bodyFontSize') ?? 15.5).clamp(14.0, 19.0),
       useSerifHeadings: prefs.getBool('useSerifHeadings') ?? true,
+      resumeReadingPosition: prefs.getBool('resumeReadingPosition') ?? true,
       masterPaneWidth: (prefs.getDouble('masterPaneWidth') ?? 384).clamp(
         320.0,
         480.0,
@@ -389,6 +395,11 @@ class AppSettingsController extends Notifier<AppSettings> {
     await prefs.setString('themePreference', next.themePreference.name);
     await prefs.setDouble('bodyFontSize', next.bodyFontSize);
     await prefs.setBool('useSerifHeadings', next.useSerifHeadings);
+  }
+
+  Future<void> setResumeReadingPosition(bool enabled) async {
+    state = state.copyWith(resumeReadingPosition: enabled);
+    await prefs.setBool('resumeReadingPosition', enabled);
   }
 
   Future<void> toggleThemeQuick({bool? currentlyDark}) async {

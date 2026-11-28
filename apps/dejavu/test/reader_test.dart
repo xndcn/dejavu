@@ -8,6 +8,7 @@ import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/gallery/image_gallery_page.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
+import 'package:dejavu/features/reader/reader_sheets.dart';
 import 'package:dejavu/features/reader/content_view.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
@@ -89,6 +90,47 @@ class _ReaderStubAdapter implements ForumAdapter {
 }
 
 void main() {
+  testWidgets('page scrubber actions fit at 320dp with large text', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 720);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    int? selected;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showHapticPageScrubberSheet(
+                context,
+                currentPage: 2,
+                totalPages: 2,
+                floorRange: (_) => '#21 – #40 楼',
+                onJumpToPage: (page) => selected = page,
+                onJumpToLastPage: () => selected = 2,
+              ),
+              child: const Text('页码'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('页码'));
+    await tester.pumpAndSettle();
+    for (final label in ['首楼 1#', '末页', '跳至第 2 页']) {
+      final button = find.widgetWithText(EditorialButton, label);
+      expect(button.hitTestable(), findsOneWidget);
+      expect(tester.getRect(button).right, lessThanOrEqualTo(320));
+    }
+    await tester.tap(find.text('跳至第 2 页'));
+    await tester.pumpAndSettle();
+    expect(selected, 2);
+  });
+
   testWidgets(
     'Loaded gallery images keep horizontal paging and vertical dismissal',
     (tester) async {

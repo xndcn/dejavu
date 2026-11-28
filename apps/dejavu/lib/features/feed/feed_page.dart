@@ -643,16 +643,12 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     required bool toLastPage,
     bool openAiOnEnter = false,
   }) {
-    final progress = _readStates[thread.id];
-    final locator = toLastPage
-        ? const LastPage()
-        : (progress?.lastReadPostId != null
-              ? ContainingPost(progress!.lastReadPostId!)
-              : const PageNumber(1));
     widget.onOpenThread(
       ThreadSelection(
         threadId: thread.id,
-        locator: locator,
+        locator: toLastPage
+            ? const LastPage()
+            : threadTitleLocator(ref, _readStates[thread.id]?.lastReadPostId),
         initialTitle: thread.title,
         boardId: thread.boardId,
         authorName: thread.authorName,
@@ -1070,8 +1066,13 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                                 unawaited(
                                   ref
                                       .read(prefetcherProvider)
-                                      .prefetchThreadIntent(
+                                      .prefetchThreadPage(
                                         thread.id,
+                                        threadTitleLocator(
+                                          ref,
+                                          _readStates[thread.id]
+                                              ?.lastReadPostId,
+                                        ),
                                         scope: _scopeKey,
                                       ),
                                 );

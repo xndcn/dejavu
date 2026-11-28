@@ -20,6 +20,15 @@ import 'settings_state.dart';
 /// Forum search context used by the shared feed when browsing an author's topics.
 typedef MemberTopics = ({String userId, String username, String? searchPath});
 
+/// Landing page for a thread title in a feed or reading history.
+PageLocator threadTitleLocator(WidgetRef ref, String? lastReadPostId) {
+  if (lastReadPostId != null &&
+      ref.read(appSettingsProvider).resumeReadingPosition) {
+    return ContainingPost(lastReadPostId);
+  }
+  return const PageNumber(1);
+}
+
 /// Selected thread intent carried into the reader canvas / route.
 final class ThreadSelection {
   const ThreadSelection({

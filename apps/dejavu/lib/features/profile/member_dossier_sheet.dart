@@ -491,9 +491,10 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                             widget.onOpenThread(
                               ThreadSelection(
                                 threadId: item.threadId,
-                                locator: item.lastReadPostId != null
-                                    ? ContainingPost(item.lastReadPostId!)
-                                    : const PageNumber(1),
+                                locator: threadTitleLocator(
+                                  ref,
+                                  item.lastReadPostId,
+                                ),
                                 initialTitle: item.title,
                                 boardId: item.boardId,
                                 authorName: item.authorName,

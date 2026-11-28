@@ -991,6 +991,9 @@ class ForumRepository {
 
       final existingMeta = await _readThreadMeta(page.threadId);
       final firstPost = page.posts.first;
+      final original =
+          page.posts.where((post) => post.floor == 1).firstOrNull ??
+          (page.page == 1 && firstPost.floor == null ? firstPost : null);
       final lastPost = page.posts.last;
       await db
           .into(db.threadMetaTable)
@@ -1007,8 +1010,9 @@ class ForumRepository {
               typeLabel: Value<String?>(
                 page.typeLabel ?? existingMeta?.typeLabel,
               ),
-              authorName: existingMeta?.authorName ?? firstPost.authorName,
-              authorId: existingMeta?.authorId ?? firstPost.authorId,
+              authorName:
+                  original?.authorName ?? existingMeta?.authorName ?? '',
+              authorId: original?.authorId ?? existingMeta?.authorId ?? '',
               createdDateMs:
                   existingMeta?.createdDateMs ??
                   firstPost.postedAt.toUtc().millisecondsSinceEpoch,
@@ -1061,6 +1065,27 @@ class ForumRepository {
       highest: row.read<int>('highest'),
       newFloors: row.read<int>('added'),
     );
+  }
+
+  /// Older caches may contain a later page's first author in provisional metadata.
+  /// A board listing or the original floor establishes the thread's author.
+  Future<String?> cachedOriginalPosterId(String threadId) async {
+    final meta = await _readThreadMeta(threadId);
+    if (meta?.listFetchedAtMs != null &&
+        meta!.authorId.isNotEmpty &&
+        meta.authorId != '0') {
+      return meta.authorId;
+    }
+    final posts = db.postCacheTable;
+    final query = db.selectOnly(posts)
+      ..addColumns([posts.authorId])
+      ..where(
+        posts.siteId.equals(siteId) &
+            posts.threadId.equals(threadId) &
+            posts.floor.equals(1),
+      )
+      ..limit(1);
+    return (await query.getSingleOrNull())?.read(posts.authorId);
   }
 
   Future<ThreadSummary?> cachedThread(String id) async {
