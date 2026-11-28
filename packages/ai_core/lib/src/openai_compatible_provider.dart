@@ -5,6 +5,8 @@ import 'package:http/http.dart' as http;
 import 'package:openai_dart/openai_dart.dart' as oai;
 
 import 'llm_provider.dart';
+import 'llm_trace.dart';
+import 'package:forum_core/forum_core.dart';
 
 /// OpenAI-compatible [LlmProvider] with cooperative stream abort and safe
 /// `max_tokens` / `max_completion_tokens` negotiation.
@@ -13,6 +15,8 @@ final class OpenAiCompatibleProvider implements LlmProvider {
     required String apiKey,
     required String baseUrl,
     required String model,
+    this.traceObserver,
+    this.featureTag,
     this.id = 'openai-compatible',
     Duration timeout = const Duration(minutes: 2),
     http.Client Function()? clientFactory,
@@ -24,6 +28,30 @@ final class OpenAiCompatibleProvider implements LlmProvider {
        _allowTokenLimitFallback = !_isOfficialOpenAi(baseUrl),
        _useCompletionTokens = _isOfficialOpenAi(baseUrl) {
     _sharedClient = _createOpenAiClient(httpClient: _clientFactory());
+  }
+
+  final LlmTraceObserver? traceObserver;
+  final String? featureTag;
+  String get _tokenParameter =>
+      _useCompletionTokens ? 'max_completion_tokens' : 'max_tokens';
+  LlmTraceRecorder? _trace(
+    String operation,
+    List<LlmMessage> messages,
+    LlmOptions? opts,
+  ) {
+    final observer = traceObserver;
+    return observer == null || !captureDiagnostics(observer)
+        ? null
+        : LlmTraceRecorder(
+            observer,
+            id,
+            opts?.model ?? _model,
+            operation,
+            featureTag,
+            messages,
+            opts?.maxTokens == null ? 'default' : _tokenParameter,
+            redactSecrets,
+          );
   }
 
   final String _apiKey;
@@ -64,6 +92,38 @@ final class OpenAiCompatibleProvider implements LlmProvider {
     LlmOptions? opts,
     LlmCancelToken? cancelToken,
   }) async {
+    return _observedChat('chat', messages, opts, cancelToken);
+  }
+
+  Future<LlmResponse> _observedChat(
+    String operation,
+    List<LlmMessage> messages,
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  ) async {
+    final trace = _trace(operation, messages, opts);
+    Object? failure;
+    try {
+      final result = await _chat(messages, opts, cancelToken, trace);
+      trace
+        ?..add(result.text)
+        ..usage = result.usage
+        ..reason = result.finishReason;
+      return result;
+    } catch (e) {
+      failure = e;
+      rethrow;
+    } finally {
+      trace?.finish(failure);
+    }
+  }
+
+  Future<LlmResponse> _chat(
+    List<LlmMessage> messages,
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+    LlmTraceRecorder? trace,
+  ) async {
     if (cancelToken?.isCancelled == true) {
       throw const LlmCancelledException();
     }
@@ -98,6 +158,8 @@ final class OpenAiCompatibleProvider implements LlmProvider {
         if (!attemptedFallback &&
             opts?.maxTokens != null &&
             _canUseAlternateTokenLimit(error, useCompletionTokens)) {
+          trace?.negotiation =
+              'fallback: ${useCompletionTokens ? 'max_completion_tokens' : 'max_tokens'} -> $_tokenParameter';
           attemptedFallback = true;
           useCompletionTokens = !useCompletionTokens;
           continue;
@@ -118,6 +180,32 @@ final class OpenAiCompatibleProvider implements LlmProvider {
     LlmOptions? opts,
     LlmCancelToken? cancelToken,
   }) async* {
+    final trace = _trace('stream', messages, opts);
+    Object? failure;
+    var ended = false;
+    try {
+      await for (final chunk in _stream(messages, opts, cancelToken, trace)) {
+        trace
+          ?..add(chunk.text)
+          ..usage = chunk.usage ?? trace.usage
+          ..reason = chunk.finishReason ?? trace.reason;
+        yield chunk;
+      }
+      ended = true;
+    } catch (e) {
+      failure = e;
+      rethrow;
+    } finally {
+      trace?.finish(failure ?? (ended ? null : const LlmCancelledException()));
+    }
+  }
+
+  Stream<LlmChunk> _stream(
+    List<LlmMessage> messages,
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+    LlmTraceRecorder? trace,
+  ) async* {
     if (cancelToken?.isCancelled == true) {
       throw const LlmCancelledException();
     }
@@ -183,6 +271,8 @@ final class OpenAiCompatibleProvider implements LlmProvider {
             !attemptedFallback &&
             opts?.maxTokens != null &&
             _canUseAlternateTokenLimit(error, useCompletionTokens)) {
+          trace?.negotiation =
+              'fallback: ${useCompletionTokens ? 'max_completion_tokens' : 'max_tokens'} -> $_tokenParameter';
           attemptedFallback = true;
           useCompletionTokens = !useCompletionTokens;
           continue;
@@ -200,16 +290,32 @@ final class OpenAiCompatibleProvider implements LlmProvider {
 
   @override
   Future<List<String>> listModels({LlmCancelToken? cancelToken}) async {
-    if (cancelToken?.isCancelled == true) {
-      throw const LlmCancelledException();
-    }
+    final trace = _trace('listModels', const [], null);
+    final httpClient = cancelToken == null ? null : _clientFactory();
+    final client = httpClient == null
+        ? _sharedClient
+        : _createOpenAiClient(httpClient: httpClient);
+    final detach = cancelToken?.addListener(() => httpClient?.close());
+    Object? failure;
     try {
-      final result = await _sharedClient.models.list();
-      return List<String>.unmodifiable(result.data.map((m) => m.id));
+      if (cancelToken?.isCancelled == true) throw const LlmCancelledException();
+      final result = await client.models.list();
+      if (cancelToken?.isCancelled == true) throw const LlmCancelledException();
+      final models = List<String>.unmodifiable(result.data.map((m) => m.id));
+      trace?.add(models.join(', '));
+      return models;
     } on oai.NotFoundException {
-      return const <String>[];
-    } catch (error) {
-      throw _mapError(error);
+      return const [];
+    } catch (e) {
+      final error = cancelToken?.isCancelled == true
+          ? const LlmCancelledException()
+          : _mapError(e);
+      failure = error;
+      throw error;
+    } finally {
+      detach?.call();
+      if (httpClient != null) client.close();
+      trace?.finish(failure);
     }
   }
 
@@ -217,10 +323,11 @@ final class OpenAiCompatibleProvider implements LlmProvider {
   Future<Duration> testConnection({LlmCancelToken? cancelToken}) async {
     final watch = Stopwatch()..start();
     // Reserve 256 tokens so reasoning models do not fail a 1-token probe.
-    await chat(
+    await _observedChat(
+      'testConnection',
       const <LlmMessage>[LlmMessage.user('Reply with OK.')],
-      opts: const LlmOptions(maxTokens: 256),
-      cancelToken: cancelToken,
+      const LlmOptions(maxTokens: 256),
+      cancelToken,
     );
     watch.stop();
     return watch.elapsed;
@@ -346,17 +453,6 @@ final class OpenAiCompatibleProvider implements LlmProvider {
       error is TimeoutException ||
       error is IOException;
 
-  String redactSecrets(String raw) {
-    final withoutKey = _apiKey.isEmpty
-        ? raw
-        : raw.replaceAll(_apiKey, '[REDACTED]');
-    final withoutFragments = withoutKey.replaceAll(
-      RegExp(r'\bsk-[A-Za-z0-9_*….-]+', caseSensitive: false),
-      '[REDACTED]',
-    );
-    return withoutFragments.replaceAllMapped(
-      RegExp(r'Bearer\s+\S+', caseSensitive: false),
-      (_) => 'Bearer [REDACTED]',
-    );
-  }
+  String redactSecrets(String raw) =>
+      DiagnosticText.redact(raw, secret: _apiKey);
 }

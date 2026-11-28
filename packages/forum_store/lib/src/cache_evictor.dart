@@ -81,7 +81,7 @@ class HistoryPruner {
 
   final DejavuDatabase _db;
 
-  Future<void> prune(DateTime now) async {
+  Future<void> prune(DateTime now, {bool preserveUsageLedger = false}) async {
     final utcNow = now.toUtc();
     final statCutoff = utcNow
         .subtract(const Duration(days: 14))
@@ -105,9 +105,11 @@ class HistoryPruner {
       await (_db.delete(
         _db.aiHotRadarTable,
       )..where((t) => t.generatedAtMs.isSmallerThanValue(radarCutoff))).go();
-      await (_db.delete(
-        _db.llmUsageLogTable,
-      )..where((t) => t.tsMs.isSmallerThanValue(usageCutoff))).go();
+      if (!preserveUsageLedger) {
+        await (_db.delete(
+          _db.llmUsageLogTable,
+        )..where((t) => t.tsMs.isSmallerThanValue(usageCutoff))).go();
+      }
     });
   }
 }

@@ -42,3 +42,11 @@
 - 在同一次打开提示词工坊期间，重选场景保留当前输入和光标，切换场景再返回会恢复该场景的草稿。只有点击「保存」才写入自定义提示词并更新计数，确认恢复默认只清理当前场景。[工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) · [草稿切换回归](../../apps/dejavu/test/settings_test.dart)
 - 窄屏编辑长关注主题时，标题最多显示两行并为「取消编辑」预留宽度，名称输入框保留完整文本。[编辑器](../../apps/dejavu/lib/features/ai_studio/watchlist_editor.dart) · [窄屏回归](../../apps/dejavu/test/ai_studio_test.dart)
 - 追问编辑栏的替换说明和账本的预算、费用数字在窄屏按可用宽度换行。[追问编辑栏](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) · [用量账本](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart)
+
+## 开发者调试工作台
+
+[设置入口](../../apps/dejavu/lib/features/settings/settings_page.dart) 和命令面板按 Debug 构建或持久化解锁状态显示。连续轻触缓存与账号页版本条五次解锁，关闭时一并收起 HUD。桌面调试详情可用到 960 px，手机复用设置二级页。窄屏或大字号时，清理与退出登录按钮置于说明下方。[工作台](../../apps/dejavu/lib/features/debug/debug_workbench_page.dart) 采用出版级报头、单层工具栏与底发丝线双声道 Tab 导轨，提供概览与调度（含 5 层堆叠存储频谱、200 MiB 标尺水位与并发槽位灯）、缓存与 IR 透视（桌面 248 px 分组目录 Master-Detail + 一源三用流水线 + JSON/HTML 语法高亮与一键全屏放大）、4D4Y 网络与探针（含 28 槽网络/Isolate 耗时瀑布图与错误信标点、压缩率及头/HTML/JSON 子视图）、AI 追踪与沙盒（含 TTFT/流式瀑布图与上下文标尺）、Talker 状态流，全部弹窗采用自适应 `EditorialSheetContainer` 并支持脱敏 JSON 预览、瞬态复制反馈与本地保存。
+
+[缓存透视](../../apps/dejavu/lib/features/debug/debug_cache_ir_tab.dart) 展示楼层原 HTML、IR、压缩文本（透视区横跨表目录和行列表，内部宽度达到 720 px 时三栏并排，更窄时上下对照，也可聚焦单栏）以及结构化字段级重解析 Diff 卡。点选楼层后视口定位到透视区，可返回原来选中的记录。目录版本取自当前 Drift 数据库。清理、写回与真实模型探针均需显式确认。五张用户资产表标注只读；只读预览和本地重放不产生用量。[AI 沙盒](../../apps/dejavu/lib/features/debug/debug_ai_lab_tab.dart) 可按帖子和视角分角色预览生产提示词与上下文预算占比，Trace 详情自动解码多角色消息与输出。[双主题窄屏与桌面工作台回归](../../apps/dejavu/test/debug_workbench_test.dart)
+
+沙盒可载入一条完整脱敏 Trace 的多角色消息，临时修改模型、温度、输出限额和流式选项后确认重发。输入预览截断时拒绝还原不完整请求。单独回放已录制输出始终在本地运行。[沙盒实现](../../apps/dejavu/lib/features/debug/debug_ai_lab_tab.dart)

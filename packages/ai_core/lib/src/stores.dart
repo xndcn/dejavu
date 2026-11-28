@@ -11,6 +11,7 @@ enum AiFeature {
   dailyRecap,
   watchlistRadar,
   topicBroadsheet,
+  debugProbe,
 }
 
 final class AiBudgetConfig {

@@ -9,7 +9,34 @@ import 'package:path/path.dart' as p;
 
 /// Persistent disk cache for UCenter avatars (`<cacheDir>/avatars/<uid>.jpg`).
 /// - 30-day TTL, 2 MiB single-file limit, atomic temp-file swap, 500 MiB LRU cap.
+typedef AvatarCacheStats = ({int fileCount, int totalBytes});
+
 class AvatarDiskCache {
+  Future<AvatarCacheStats> inspectStats() =>
+      compute(_scan, (path: directory?.path, clear: false));
+  Future<int> clearAll() async =>
+      (await compute(_scan, (path: directory?.path, clear: true))).fileCount;
+  static AvatarCacheStats _scan(({String? path, bool clear}) args) {
+    var count = 0, bytes = 0;
+    final path = args.path;
+    if (path != null && Directory(path).existsSync()) {
+      for (final file in Directory(
+        path,
+      ).listSync(followLinks: false).whereType<File>()) {
+        if (!file.path.endsWith('.jpg')) continue;
+        try {
+          final size = file.lengthSync();
+          if (args.clear) file.deleteSync();
+          count++;
+          bytes += size;
+        } on PathNotFoundException {
+          continue;
+        }
+      }
+    }
+    return (fileCount: count, totalBytes: bytes);
+  }
+
   AvatarDiskCache(
     this.directory, {
     this.ttl = const Duration(days: 30),

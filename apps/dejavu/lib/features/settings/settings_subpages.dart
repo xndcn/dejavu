@@ -12,6 +12,7 @@ import '../../core/providers.dart';
 import '../../core/settings_state.dart';
 import '../ai_studio/thread_summary_panel.dart';
 import 'prompt_workshop.dart';
+import '../debug/debug_widgets.dart' show confirmDebug;
 import 'usage_ledger_page.dart';
 
 String formatStorageBytes(int bytes) {
@@ -405,6 +406,8 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     final provider = widget.providerBuilder != null
         ? widget.providerBuilder!(draft)
         : OpenAiCompatibleProvider(
+            traceObserver: ref.read(appDependenciesProvider).debugHub,
+            featureTag: 'settings',
             apiKey: draft.apiKey,
             baseUrl: draft.llmBaseUrl,
             model: draft.llmModel.isEmpty ? 'gpt-6.1-terra' : draft.llmModel,
@@ -443,6 +446,8 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     final provider = widget.providerBuilder != null
         ? widget.providerBuilder!(draft)
         : OpenAiCompatibleProvider(
+            traceObserver: ref.read(appDependenciesProvider).debugHub,
+            featureTag: 'settings',
             apiKey: draft.apiKey,
             baseUrl: draft.llmBaseUrl,
             model: draft.llmModel,
@@ -930,6 +935,8 @@ class StorageAccountSettingsPanel extends ConsumerStatefulWidget {
 class _StorageAccountSettingsPanelState
     extends ConsumerState<StorageAccountSettingsPanel> {
   int? _logicalCacheBytes;
+  int _taps = 0;
+  DateTime _lastTap = DateTime.fromMillisecondsSinceEpoch(0);
   bool _clearingCache = false;
   String? _notice;
 
@@ -950,6 +957,7 @@ class _StorageAccountSettingsPanelState
   }
 
   Future<void> _clearPostCache() async {
+    if (!await confirmDebug(context, '清空帖子正文与分页缓存') || !mounted) return;
     setState(() => _clearingCache = true);
     await ref.read(appDependenciesProvider).cacheEvictor.clearPostCache();
     await _refreshCacheSize();
@@ -985,41 +993,36 @@ class _StorageAccountSettingsPanelState
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text('帖子缓存占用（200 MiB 自动淘汰上限）', style: type.uiLabel),
-                        const SizedBox(height: 3),
-                        Text(
-                          _logicalCacheBytes == null
-                              ? '计算中…'
-                              : formatStorageBytes(_logicalCacheBytes!),
-                          style: type.metaMono,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '永不淘汰：阅读进度、足迹与时长统计、AI 摘要、每日简报、Token 账本',
-                          style: type.metaMono.copyWith(
-                            fontSize: 10.5,
-                            color: tokens.inkTertiary,
-                          ),
-                        ),
-                      ],
+              _StorageActionRow(
+                description: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text('帖子缓存占用（200 MiB 自动淘汰上限）', style: type.uiLabel),
+                    const SizedBox(height: 3),
+                    Text(
+                      _logicalCacheBytes == null
+                          ? '计算中…'
+                          : formatStorageBytes(_logicalCacheBytes!),
+                      style: type.metaMono,
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  EditorialButton(
-                    key: const Key('settings_clear_cache'),
-                    label: _clearingCache ? '清理中…' : '清空帖子缓存',
-                    icon: FLucideIcons.trash2,
-                    compact: true,
-                    variant: EditorialButtonVariant.subtle,
-                    onPressed: _clearingCache ? null : _clearPostCache,
-                  ),
-                ],
+                    const SizedBox(height: 4),
+                    Text(
+                      '永不淘汰：阅读进度、足迹与时长统计、AI 摘要、每日简报、Token 账本',
+                      style: type.metaMono.copyWith(
+                        fontSize: 10.5,
+                        color: tokens.inkTertiary,
+                      ),
+                    ),
+                  ],
+                ),
+                action: EditorialButton(
+                  key: const Key('settings_clear_cache'),
+                  label: _clearingCache ? '清理中…' : '清空帖子缓存',
+                  icon: FLucideIcons.trash2,
+                  compact: true,
+                  variant: EditorialButtonVariant.subtle,
+                  onPressed: _clearingCache ? null : _clearPostCache,
+                ),
               ),
               if (_notice != null) ...<Widget>[
                 const SizedBox(height: 10),
@@ -1031,31 +1034,148 @@ class _StorageAccountSettingsPanelState
               const SizedBox(height: 14),
               Divider(height: 1, color: tokens.borderHairline),
               const SizedBox(height: 14),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      '退出当前 4D4Y 账号并清除本地 Cookie',
-                      style: type.uiLabel.copyWith(color: tokens.inkSecondary),
+              _StorageActionRow(
+                description: Text(
+                  '退出当前 4D4Y 账号并清除本地 Cookie',
+                  style: type.uiLabel.copyWith(color: tokens.inkSecondary),
+                ),
+                action: EditorialButton(
+                  key: const Key('settings_logout'),
+                  label: '退出登录',
+                  icon: FLucideIcons.logOut,
+                  compact: true,
+                  variant: EditorialButtonVariant.subtle,
+                  onPressed: _logout,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        DejavuSurface(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              TactilePress(
+                child: InkWell(
+                  key: const Key('developer_version'),
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                  onTap: () {
+                    final now = DateTime.now();
+                    if (now.difference(_lastTap) > const Duration(seconds: 2)) {
+                      _taps = 0;
+                    }
+                    _lastTap = now;
+                    unawaited(HapticFeedback.selectionClick());
+                    setState(() => _taps++);
+                    if (_taps >= 5) {
+                      _taps = 0;
+                      unawaited(HapticFeedback.mediumImpact());
+                      ref
+                          .read(appSettingsProvider.notifier)
+                          .setDeveloperDebug(true);
+                    }
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 4,
+                    ),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          'Dejavu  1.0.0+1',
+                          style: type.metaMono.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: tokens.inkSecondary,
+                          ),
+                        ),
+                        if (ref
+                            .watch(appSettingsProvider)
+                            .developerDebugEnabled)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.accentAiSoft,
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rPill,
+                              ),
+                            ),
+                            child: Text(
+                              '开发者模式',
+                              style: type.metaMono.copyWith(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.accentAi,
+                              ),
+                            ),
+                          )
+                        else if (_taps > 0)
+                          Text(
+                            '再点击 ${5 - _taps} 次解锁开发者调试',
+                            style: type.metaMono.copyWith(
+                              fontSize: 11,
+                              color: tokens.accentAi,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  EditorialButton(
-                    key: const Key('settings_logout'),
-                    label: '退出登录',
-                    icon: FLucideIcons.logOut,
-                    compact: true,
-                    variant: EditorialButtonVariant.subtle,
-                    onPressed: _logout,
-                  ),
-                ],
+                ),
               ),
+              if (ref.watch(appSettingsProvider).developerDebugEnabled)
+                EditorialButton(
+                  label: '关闭开发者模式',
+                  icon: FLucideIcons.logOut,
+                  compact: true,
+                  variant: EditorialButtonVariant.subtle,
+                  onPressed: () {
+                    ref.read(hudExpandedProvider.notifier).set(false);
+                    ref
+                        .read(appSettingsProvider.notifier)
+                        .setDeveloperDebug(false);
+                  },
+                ),
             ],
           ),
         ),
       ],
     );
   }
+}
+
+class _StorageActionRow extends StatelessWidget {
+  const _StorageActionRow({required this.description, required this.action});
+  final Widget description, action;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      if (box.maxWidth <
+          340 * MediaQuery.textScalerOf(context).scale(14) / 14) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [description, const SizedBox(height: 8), action],
+        );
+      }
+      return Row(
+        children: [
+          Expanded(child: description),
+          const SizedBox(width: 10),
+          action,
+        ],
+      );
+    },
+  );
 }
 
 class _CompactFontStep extends StatelessWidget {

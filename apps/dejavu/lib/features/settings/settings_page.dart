@@ -14,6 +14,7 @@ import '../ai_studio/thread_summary_panel.dart';
 import '../profile/footprint_page.dart';
 import '../profile/profile_widgets.dart';
 import 'settings_subpages.dart';
+import '../debug/debug_workbench_page.dart';
 
 /// Proposal A — Editorial Dossier ("我的" 精装个人档案室):
 /// - Real 4D4Y `space.php` profile masthead (SWR cached + offline resilient)
@@ -162,6 +163,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           onCacheCleared: () => unawaited(_loadLocalTelemetry()),
         ),
       ),
+      MeWorkspaceSection.debug => const EditorialSettingsSubpageScaffold(
+        kicker: 'DEVELOPER',
+        title: '开发者调试',
+        child: DebugWorkbenchPage(),
+      ),
       MeWorkspaceSection.overview => const SizedBox.shrink(),
     };
   }
@@ -240,6 +246,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final tokens = DejavuThemeTokens.of(context);
     final session = ref.watch(currentSessionProvider);
     final activeSection = ref.watch(meWorkspaceSectionProvider);
+    final hudHandlesBack = ref.watch(hudHandlesBackProvider);
 
     return ColoredBox(
       color: tokens.bgCanvas,
@@ -263,7 +270,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               return PopScope<Object?>(
                 canPop: false,
                 onPopInvokedWithResult: (didPop, _) {
-                  if (!didPop) _closeMobileSection();
+                  if (!didPop && !hudHandlesBack) _closeMobileSection();
                 },
                 child: _mobileSection(activeSection),
               );
@@ -292,15 +299,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final adapter = ref.watch(forumAdapterProvider);
     final avatarCache = ref.watch(avatarCacheProvider);
 
+    const masterWidth = 344.0;
+    const detailGutter = 28.0;
+    final detailWidth = activeSection == MeWorkspaceSection.debug
+        ? 960.0
+        : 720.0;
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1120),
+        constraints: BoxConstraints(
+          maxWidth: masterWidth + 1 + detailWidth + 2 * detailGutter,
+        ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             // Left Master Column: Self Identity Card + Grouped Navigation Menu
             SizedBox(
-              width: 344,
+              width: masterWidth,
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(20, 22, 14, 32),
                 children: <Widget>[
@@ -389,28 +403,37 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             // Right Detail Column: Active Dossier / Secondary Settings Panel
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(28, 22, 28, 48),
+                padding: const EdgeInsets.fromLTRB(
+                  detailGutter,
+                  22,
+                  detailGutter,
+                  48,
+                ),
                 children: <Widget>[
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 720),
-                    child: switch (activeSection) {
-                      MeWorkspaceSection.overview => _buildInsightsAndFootprint(
-                        context,
-                        wide: true,
-                      ),
-                      MeWorkspaceSection.appearance =>
-                        const AppearanceSettingsPanel(),
-                      MeWorkspaceSection.ai => AiEngineSettingsPanel(
-                        desktopSplit: true,
-                        providerBuilder: widget.providerBuilder,
-                        csvExportDirectoryOverride:
-                            widget.csvExportDirectoryOverride,
-                      ),
-                      MeWorkspaceSection.storage => StorageAccountSettingsPanel(
-                        onLoggedOut: widget.onLoggedOut,
-                        onCacheCleared: () => unawaited(_loadLocalTelemetry()),
-                      ),
-                    },
+                  Align(
+                    alignment: Alignment.topLeft,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: detailWidth),
+                      child: switch (activeSection) {
+                        MeWorkspaceSection.debug => const DebugWorkbenchPage(),
+                        MeWorkspaceSection.overview =>
+                          _buildInsightsAndFootprint(context, wide: true),
+                        MeWorkspaceSection.appearance =>
+                          const AppearanceSettingsPanel(),
+                        MeWorkspaceSection.ai => AiEngineSettingsPanel(
+                          desktopSplit: true,
+                          providerBuilder: widget.providerBuilder,
+                          csvExportDirectoryOverride:
+                              widget.csvExportDirectoryOverride,
+                        ),
+                        MeWorkspaceSection.storage =>
+                          StorageAccountSettingsPanel(
+                            onLoggedOut: widget.onLoggedOut,
+                            onCacheCleared: () =>
+                                unawaited(_loadLocalTelemetry()),
+                          ),
+                      },
+                    ),
                   ),
                 ],
               ),
@@ -812,6 +835,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         selected: activeSection == MeWorkspaceSection.storage,
         onTap: () => onSelect(MeWorkspaceSection.storage),
       ),
+      if (ref.watch(debugVisibleProvider))
+        _MeMenuRow(
+          key: const Key('me_menu_debug'),
+          icon: FLucideIcons.activity,
+          iconColor: tokens.accentAi,
+          iconBg: tokens.accentAiSoft,
+          title: '开发者调试',
+          subtitle: settings.debugHudEnabled
+              ? '实时 HUD 已开启 · 缓存 / 网络 / AI 沙盒'
+              : '缓存 IR · 4D4Y 探针 · AI 沙盒 · 状态流',
+          selected: activeSection == MeWorkspaceSection.debug,
+          onTap: () => onSelect(MeWorkspaceSection.debug),
+        ),
     ];
 
     return Column(

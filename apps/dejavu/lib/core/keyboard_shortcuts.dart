@@ -34,6 +34,7 @@ class DejavuKeyboardShortcutsLayer extends ConsumerStatefulWidget {
     this.isCheatsheetOpen,
     this.isOnWorkspace,
     this.exitAuthorFeed,
+    this.hudRouteIsCurrent,
   });
 
   final Widget child;
@@ -43,7 +44,7 @@ class DejavuKeyboardShortcutsLayer extends ConsumerStatefulWidget {
   final VoidCallback? onDismissModal;
   final bool Function()? isCheatsheetOpen;
   final bool Function()? isOnWorkspace;
-  final bool Function()? exitAuthorFeed;
+  final bool Function()? exitAuthorFeed, hudRouteIsCurrent;
 
   @override
   ConsumerState<DejavuKeyboardShortcutsLayer> createState() =>
@@ -86,6 +87,12 @@ class _DejavuKeyboardShortcutsLayerState
     // Esc strict peel-back order:
     // 1. Any pushed route / Gallery / Dialog / Sheet pops deterministically first.
     if (key == LogicalKeyboardKey.escape) {
+      if ((widget.hudRouteIsCurrent?.call() ?? !modalOpen) &&
+          ref.read(hudExpandedProvider) &&
+          ref.read(appSettingsProvider).debugHudEnabled) {
+        ref.read(hudExpandedProvider.notifier).set(false);
+        return true;
+      }
       if (modalOpen) {
         if (widget.onDismissModal != null) {
           widget.onDismissModal!();

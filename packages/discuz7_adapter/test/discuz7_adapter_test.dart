@@ -27,7 +27,125 @@ class _FakeHttpAdapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+class _TraceSink implements DiscuzNetworkObserver, DiagnosticRecording {
+  @override
+  bool get recording => true;
+  @override
+  String redactKnownSecrets(String text) =>
+      text.replaceAll('plain-custom-key', DiagnosticText.marker);
+  final events = <DiscuzHttpTrace>[];
+  @override
+  void onTrace(DiscuzHttpTrace trace) => events.add(trace);
+}
+
 void main() {
+  test(
+    'same-origin GET probes use the isolate, mask credentials and refuse external redirects',
+    () async {
+      final sink = _TraceSink(),
+          jar = CookieJar(),
+          base = Uri.parse('https://example.test/forum/');
+      await jar.saveFromResponse(base, [
+        Cookie('cdb_auth', 'a9f2-private-81c4')
+          ..secure = true
+          ..httpOnly = true
+          ..path = '/',
+      ]);
+      var requests = 0;
+      final adapter = Discuz7Adapter(
+        baseUri: base,
+        cookieJar: jar,
+        networkObserver: sink,
+        httpClientFactory: (jar, uri) {
+          final dio = createDefaultDiscuzDio(jar, uri);
+          dio.httpClientAdapter = _FakeHttpAdapter((req) async {
+            requests++;
+            expect(req.followRedirects, isFalse);
+            expect(req.headers['cookie'], contains('private'));
+            if (req.uri.path.endsWith('redirect.php')) {
+              return ResponseBody.fromString(
+                '',
+                302,
+                headers: {
+                  'location': ['https://other.test/'],
+                  'set-cookie': ['foreign=secret'],
+                },
+              );
+            }
+            if (req.uri.path.endsWith('bad.php')) {
+              return ResponseBody.fromString(
+                'slow down sk-test plain-custom-key',
+                429,
+              );
+            }
+            return ResponseBody.fromBytes(
+              gzip.encode(_loadFixture('d-fid2.html')),
+              200,
+              headers: {
+                'content-encoding': ['gzip'],
+                'set-cookie': ['session=never-print'],
+              },
+            );
+          });
+          return dio;
+        },
+      );
+      addTearDown(adapter.close);
+      for (final path in [
+        'https://other.test/',
+        '//other.test/',
+        'https://example.test:444/forum/',
+        'http://example.test/',
+        'https://a@example.test/',
+      ]) {
+        await expectLater(adapter.debugProbe(path), throwsArgumentError);
+      }
+      expect(requests, 0);
+      final result = await adapter.debugProbe(
+        'forumdisplay.php?fid=2&formhash=secret',
+      );
+      expect(result.summary, contains('帖'));
+      expect(result.threadCount, greaterThan(0));
+      final event = sink.events.single;
+      expect(event.isDebugProbe, isTrue);
+      expect(event.redactedCurl, contains('cdb_auth [REDACTED]'));
+      expect(event.redactedCurl, isNot(contains('private')));
+      expect(event.decodedBytes, greaterThan(event.compressedBytes));
+      final metadata = (await adapter.inspectCookies()).single;
+      expect(metadata.secure, isTrue);
+      expect(metadata.maskedPreview, 'a9f2••••81c4');
+      expect(metadata.valueLength, 17);
+      final text = jsonEncode(event.toJson());
+      for (final secret in ['private', 'never-print', 'formhash=secret']) {
+        expect(text, isNot(contains(secret)));
+      }
+      expect(utf8.encode(event.htmlSnippet).length, lessThanOrEqualTo(65536));
+      await adapter.debugProbe('redirect.php');
+      expect(requests, 2);
+      expect(sink.events.last.statusCode, 302);
+      expect(
+        await jar.loadForRequest(Uri.parse('https://other.test/')),
+        isEmpty,
+      );
+      await expectLater(
+        adapter.debugProbe('bad.php'),
+        throwsA(isA<RateLimitedException>()),
+      );
+      expect(sink.events.last.statusCode, 429);
+      expect(sink.events.last.htmlSnippet, contains('slow down'));
+      expect(sink.events.last.htmlSnippet, isNot(contains('sk-test')));
+      expect(sink.events.last.htmlSnippet, isNot(contains('plain-custom-key')));
+      expect(
+        redactSensitiveHeaders({
+          'Authorization': 'Basic private',
+          'x-api-key': 'private',
+          'Cookie': 'a=123; b=456',
+          'Set-Cookie': ['c=v; HttpOnly'],
+        }).values.join(' '),
+        '[REDACTED] [REDACTED] a [REDACTED]; b [REDACTED] c [REDACTED]',
+      );
+    },
+  );
   group('GBK, Dates, VideoLinkRecognizer, ContentHash', () {
     test('decodes raw GBK and single-pass gzip GBK responses', () {
       const text = '欢迎来到 4D4Y 论坛 Discovery & Buy Sell';
@@ -311,12 +429,15 @@ void main() {
   });
 
   group('Discuz7Adapter HTTP flows', () {
+    late _TraceSink sink;
+    setUp(() => sink = _TraceSink());
     Discuz7Adapter makeAdapter(
       Future<ResponseBody> Function(RequestOptions options) handler,
     ) {
       return Discuz7Adapter(
+        networkObserver: sink,
         cookieJar: CookieJar(),
-        useIsolate: false,
+        useIsolate: true,
         httpClientFactory: (jar, baseUri) {
           final dio = Dio(BaseOptions(baseUrl: baseUri.toString()));
           dio.httpClientAdapter = _FakeHttpAdapter(handler);
@@ -380,6 +501,9 @@ void main() {
         final session = await adapter.login(
           const LoginRequest(username: 'testuser', password: 'secret'),
         );
+        final login = sink.events.singleWhere((e) => e.method == 'POST');
+        expect(login.htmlSnippet, '[REDACTED]');
+        expect(jsonEncode(login.toJson()), isNot(contains('secret')));
         expect(session.username, 'testuser');
         expect(session.userId, '1');
 

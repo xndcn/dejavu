@@ -555,6 +555,8 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.byKey(const Key('settings_clear_cache')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认执行'));
       for (var i = 0; i < 3; i++) {
         await tester.pump(const Duration(milliseconds: 30));
         await tester.runAsync(
@@ -1109,6 +1111,75 @@ void main() {
         }
 
         await settle();
+        final capsule = find.byKey(const Key('debug_hud_capsule'));
+        if (!wide) {
+          await container.read(appSettingsProvider.notifier).setDebugHud(true);
+          await settle();
+          await tester.dragFrom(
+            tester.getCenter(capsule),
+            const Offset(-235, 320),
+          );
+          await settle();
+          expect(tester.getRect(capsule).left, lessThan(30));
+          final element = tester.element(capsule);
+          final anchor = tester.getTopLeft(capsule);
+          await tester.tap(find.byKey(const ValueKey('feed_3259384')));
+          for (final step in [0, 16, 80, 160, 300]) {
+            await tester.pump(Duration(milliseconds: step));
+            expect(capsule, findsOneWidget);
+            expect(
+              tester.element(capsule),
+              same(element),
+              reason: 'reader transition must not recreate the capsule',
+            );
+            expect((tester.getTopLeft(capsule) - anchor).distance, lessThan(1));
+          }
+          await settle();
+          await tester.tap(capsule);
+          await settle();
+          await tester.binding.handlePopRoute();
+          await settle();
+          expect(container.read(hudExpandedProvider), isFalse);
+          expect(
+            find.byKey(const ValueKey('floor_avatar_102')),
+            findsOneWidget,
+          );
+          await tester.binding.handlePopRoute();
+          await settle();
+          expect(tester.element(capsule), same(element));
+          expect((tester.getTopLeft(capsule) - anchor).distance, lessThan(1));
+          container.read(activeNavTabProvider.notifier).set(2);
+          container
+              .read(meWorkspaceSectionProvider.notifier)
+              .set(MeWorkspaceSection.storage);
+          await settle();
+          await tester.tap(capsule);
+          await settle();
+          // A confirmation sheet above an expanded HUD consumes Back first.
+          await tester.tap(find.byKey(const Key('settings_clear_cache')));
+          await settle();
+          expect(find.text('确认执行'), findsOneWidget);
+          expect(capsule, findsNothing);
+          await tester.binding.handlePopRoute();
+          await settle();
+          expect(container.read(hudExpandedProvider), isTrue);
+          expect(capsule, findsOneWidget);
+          await tester.binding.handlePopRoute();
+          await settle();
+          expect(container.read(hudExpandedProvider), isFalse);
+          expect(
+            container.read(meWorkspaceSectionProvider),
+            MeWorkspaceSection.storage,
+          );
+          await tester.binding.handlePopRoute();
+          await settle();
+          expect(
+            container.read(meWorkspaceSectionProvider),
+            MeWorkspaceSection.overview,
+          );
+          container.read(activeNavTabProvider.notifier).set(0);
+          await settle();
+        }
         await tester.tap(find.byKey(const ValueKey('feed_3259384')));
         await settle();
 
@@ -1124,6 +1195,7 @@ void main() {
 
         // Verify Member Dossier rendered 4D4Y profile + local Buy & Sell intersection
         expect(find.text('MEMBER DOSSIER · 4D4Y'), findsOneWidget);
+        if (!wide) expect(capsule, findsNothing);
         expect(find.text('412'), findsOneWidget);
         expect(find.text('[已出] ThinkPad X1 Nano ¥4500'), findsOneWidget);
 

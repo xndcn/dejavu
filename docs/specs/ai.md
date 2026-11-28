@@ -37,3 +37,9 @@
 
 - 模型端点拒绝密钥时返回可操作的中文错误。认证错误不回显端点原文；其他错误同时脱敏完整密钥、Bearer 和端点自行遮盖的密钥片段。[Provider](../../packages/ai_core/lib/src/openai_compatible_provider.dart) · [回归测试](../../packages/ai_core/test/openai_compatible_provider_test.dart)
 - 动态追问列表在去重、字数校验前清理末尾楼层引用，保留句内有意义的楼层编号。读取旧会话时执行同一清理，历史问答保持原文。[追问解析](../../packages/ai_core/lib/src/followup_stream_filter.dart) · [持久化回归](../../packages/forum_store/test/intelligence_stores_test.dart)
+
+## 调试追踪与提示词预览
+
+[OpenAiCompatibleProvider](../../packages/ai_core/lib/src/openai_compatible_provider.dart) 可向 [LlmTraceObserver](../../packages/ai_core/lib/src/llm_trace.dart) 上报聊天、流、模型列表和连接测试。每次调用独立记录实际参数协商、首个非空文本块的延迟、文本块数、总耗时与用量；未收到首字时 TTFT 为空。输入输出逐项脱敏并各限 64 KiB。真实沙盒请求经过 [EditorialRequest](../../packages/ai_core/lib/src/editorial_request.dart) 的预算检查、取消与用量登记，以 debugProbe 分类。[传输与取消回归](../../packages/ai_core/test/openai_compatible_provider_test.dart)
+
+[previewSummaryPrompt](../../packages/ai_core/lib/src/thread_summary_service.dart) 通过生产 PromptRegistry、PostCompressor 与单次请求消息构建器预览全帖重新生成，使用相同校准系数和分段预算。此方法没有模型、写库或账本依赖。[零 Token 回归](../../packages/ai_core/test/prompt_preview_test.dart)

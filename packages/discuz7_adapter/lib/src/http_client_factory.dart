@@ -38,8 +38,20 @@ Dio createDefaultDiscuzDio(CookieJar cookieJar, Uri baseUri) {
       return client;
     },
   );
-  dio.interceptors.add(CookieManager(cookieJar));
+  dio.interceptors.add(_DiscuzCookieManager(cookieJar));
   return dio;
+}
+
+/// Probes authenticate with the current jar. Ignore Set-Cookie on their
+/// responses, including redirects, so inspection cannot mutate the session.
+final class _DiscuzCookieManager extends CookieManager {
+  _DiscuzCookieManager(super.cookieJar);
+  @override
+  Future<void> saveCookies(Response<dynamic> response) async {
+    if (response.requestOptions.extra['debugProbe'] != true) {
+      await super.saveCookies(response);
+    }
+  }
 }
 
 /// Hardens permissions on a Linux/Unix cookie storage directory (`0700` dir / `0600` files).

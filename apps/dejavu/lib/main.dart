@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:ui';
+import 'core/debug/riverpod_debug_observer.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +13,16 @@ import 'core/window_chrome.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final deps = await AppDependencies.createProduction();
+  final originalFlutter = FlutterError.onError;
+  FlutterError.onError = (details) {
+    deps.debugHub.recordError(details.exception, details.stack);
+    originalFlutter?.call(details);
+  };
+  final originalPlatform = PlatformDispatcher.instance.onError;
+  PlatformDispatcher.instance.onError = (error, stack) {
+    deps.debugHub.recordError(error, stack);
+    return originalPlatform?.call(error, stack) ?? false;
+  };
   await initDesktopWindow(prefs: deps.prefs);
   final settingsController = AppSettingsController(
     prefs: deps.prefs,
@@ -20,6 +32,7 @@ Future<void> main() async {
 
   runApp(
     ProviderScope(
+      observers: [DejavuRiverpodDebugObserver(deps.debugHub)],
       overrides: [
         appDependenciesProvider.overrideWithValue(deps),
         appSettingsProvider.overrideWith(() => settingsController),

@@ -103,6 +103,15 @@ void main() {
 
       expect(find.byKey(const Key('command_palette_input')), findsOneWidget);
 
+      for (final query in ['debug', '调试', 'HUD']) {
+        await tester.enterText(
+          find.byKey(const Key('command_palette_input')),
+          query,
+        );
+        await tester.pump();
+        expect(find.text('打开开发者调试工作台'), findsOneWidget);
+        expect(find.text('切换实时悬浮 HUD'), findsOneWidget);
+      }
       // Fuzzy filter for "Paper" and execute via Enter -> toggles back to paper
       await tester.enterText(
         find.byKey(const Key('command_palette_input')),
@@ -186,6 +195,8 @@ void main() {
         ),
       );
 
+      await container.read(appSettingsProvider.notifier).setDebugHud(true);
+      container.read(hudExpandedProvider.notifier).set(true);
       // Open cheatsheet via `?` while AI pane is open.
       await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.slash);
@@ -209,7 +220,12 @@ void main() {
       expect(find.text('快捷键速查'), findsNothing);
       expect(container.read(aiSidePaneOpenProvider), isTrue);
 
-      // Pressing Esc a second time now peels back the AI side pane!
+      expect(container.read(hudExpandedProvider), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(container.read(hudExpandedProvider), isFalse);
+      expect(container.read(aiSidePaneOpenProvider), isTrue);
+      // The following Esc now closes the AI pane.
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       expect(container.read(aiSidePaneOpenProvider), isFalse);

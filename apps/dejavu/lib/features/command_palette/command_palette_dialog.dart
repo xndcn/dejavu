@@ -145,6 +145,34 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           ref.read(activeNavTabProvider.notifier).set(1);
         },
       ),
+      if (ref.read(debugVisibleProvider)) ...[
+        PaletteCommand(
+          id: 'nav_debug',
+          group: '开发者',
+          title: '打开开发者调试工作台',
+          keywords: 'debug 调试 HUD',
+          icon: FLucideIcons.activity,
+          onRun: () {
+            ref
+                .read(meWorkspaceSectionProvider.notifier)
+                .set(MeWorkspaceSection.debug);
+            ref.read(activeNavTabProvider.notifier).set(2);
+          },
+        ),
+        PaletteCommand(
+          id: 'toggle_debug_hud',
+          group: '开发者',
+          title: '切换实时悬浮 HUD',
+          keywords: 'debug 调试 hud',
+          icon: FLucideIcons.activity,
+          onRun: () {
+            ref.read(hudExpandedProvider.notifier).set(false);
+            ref
+                .read(appSettingsProvider.notifier)
+                .setDebugHud(!ref.read(appSettingsProvider).debugHudEnabled);
+          },
+        ),
+      ],
       PaletteCommand(
         id: 'nav_settings',
         group: '导航',

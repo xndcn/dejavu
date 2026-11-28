@@ -12,6 +12,14 @@ class Prefetcher {
   final ForumRepository _repository;
   final Map<String, Future<void>> _inFlight = <String, Future<void>>{};
 
+  final _changes = StreamController<List<String>>.broadcast();
+  Stream<List<String>> get inFlightChanges => _changes.stream;
+  void _emit() {
+    if (_changes.hasListener) _changes.add(inFlightKeys);
+  }
+
+  List<String> get inFlightKeys => List.unmodifiable(_inFlight.keys);
+
   Future<void> prefetchThreadListPage(
     String boardId, {
     required int page,
@@ -71,8 +79,10 @@ class Prefetcher {
         })
         .whenComplete(() {
           _inFlight.remove(key);
+          _emit();
         });
     _inFlight[key] = future;
+    _emit();
     return future;
   }
 }

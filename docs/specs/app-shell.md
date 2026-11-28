@@ -42,3 +42,9 @@
 - Linux 启动按已选密钥存储方式恢复 AI 配置。旧版未保存选择时优先读取密钥环，若没有可用密钥，再识别用户先前保存的应用专用 0600 普通文件。显式选择仅在内存保存后，重启保持空密钥。[设置状态](../../apps/dejavu/lib/core/settings_state.dart) · [重启回归](../../apps/dejavu/test/settings_test.dart)
 
 - [手机单帖 AI 抽屉](../../apps/dejavu/lib/core/app.dart) 在软键盘弹出后按剩余高度计算可拖动范围，发送按钮位于键盘上方。[双端走查](../validation.md#三核情报局的-linux-与-android-界面走查)
+
+## 开发者观测与 HUD
+
+[DebugHub](../../apps/dejavu/lib/core/debug/debug_hub.dart) 用纯 Dart Talker 统一内存事件。HTTP、LLM、错误和统一时间线分别最多保留 100、30、100、200 条，可暂停与清理。诊断包只包含环境、计数和脱敏摘要，JSON 序列化后再对字符串做一次清洗。[Riverpod 3 观察者](../../apps/dejavu/lib/core/debug/riverpod_debug_observer.dart) 只记录 Provider 标识，滚动底栏更新按 500 ms 合并。[入口](../../apps/dejavu/lib/main.dart) 转发框架与平台错误并保留原有错误处理链。
+
+[实时 HUD](../../apps/dejavu/lib/core/debug/debug_hud_overlay.dart) 由应用根层持有同一实例，在可见调试模式和持久化 HUD 开关同时生效时叠于工作台与移动阅读页，胶囊采用磨砂半透明表面、微点拖拽握把、光晕状态灯、HTTP/AI 实时指标、平滑边缘吸附，展开态内嵌紧凑耗时瀑布图与录制快捷开关。紧凑端默认安全区右上，宽屏默认右下，拖动可吸附两侧。列表与帖子往返期间，胶囊保持挂载和拖动后的吸附位置。弹窗与画廊覆盖 HUD，退场完成后恢复显示。Android 系统返回和桌面 Esc 先收起展开的 HUD，再处理底层设置子页、阅读器或 AI 侧栏。[跨路由位置与系统返回回归](../../apps/dejavu/test/settings_test.dart) · [快捷键回归](../../apps/dejavu/test/keyboard_shortcuts_test.dart)

@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
+import 'dart:io';
+import 'package:html/dom.dart';
+import 'network_observer.dart';
 
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:crypto/crypto.dart';
@@ -22,6 +25,7 @@ class Discuz7Adapter implements UserProfileAdapter {
     CookieJar? cookieJar,
     String? cookieDirectory,
     HttpClientFactory? httpClientFactory,
+    this.networkObserver,
     bool useIsolate = true,
   }) : baseUri = baseUri ?? Uri.parse('https://www.4d4y.com/forum/'),
        _cookieJar =
@@ -39,6 +43,7 @@ class Discuz7Adapter implements UserProfileAdapter {
   static const String discoveryBoardId = '2';
   static const String buySellBoardId = '6';
 
+  final DiscuzNetworkObserver? networkObserver;
   final Uri baseUri;
   final CookieJar _cookieJar;
   final bool _useIsolate;
@@ -85,14 +90,16 @@ class Discuz7Adapter implements UserProfileAdapter {
 
   @override
   Future<Session> login(LoginRequest request) async {
-    final formPage = await _getRawHtml('logging.php?action=login');
-    final formHashMatch = RegExp(
-      r'name="formhash"\s+value="([0-9a-fA-F]{8})"',
-    ).firstMatch(formPage);
-    final formhash = formHashMatch?.group(1);
-    if (formhash == null) {
-      throw const ParseException('无法从登录页解析 formhash');
-    }
+    final formhash = await _readLogin(
+      await _sendRequest('logging.php?action=login'),
+      (html) {
+        final match = RegExp(
+          r'name="formhash"\s+value="([0-9a-fA-F]{8})"',
+        ).firstMatch(html);
+        if (match == null) throw const ParseException('无法从登录页解析 formhash');
+        return match[1]!;
+      },
+    );
 
     final passwordMd5 = md5.convert(utf8.encode(request.password)).toString();
     final body = encodeGbkFormBody(<String, String>{
@@ -112,18 +119,15 @@ class Discuz7Adapter implements UserProfileAdapter {
       data: body,
       contentType: 'application/x-www-form-urlencoded',
     );
-    final html = decodeGbkResponse(
-      response.bytes,
-      contentEncoding: response.contentEncoding,
-    );
-    if (PageGuard.isCloudflareChallenge(html)) {
-      throw const ChallengeRequiredException();
-    }
-    if (!html.contains('欢迎您回来')) {
-      final errorMsg = _extractLoginError(html);
-      throw AuthRequiredException(errorMsg);
-    }
-
+    await _readLogin(response, (html) {
+      if (PageGuard.isCloudflareChallenge(html)) {
+        throw const ChallengeRequiredException();
+      }
+      if (!html.contains('欢迎您回来')) {
+        final errorMsg = _extractLoginError(html);
+        throw AuthRequiredException(errorMsg);
+      }
+    });
     _expiredNotified = false;
     final restored = await restoreSession();
     if (restored != null) {
@@ -140,11 +144,14 @@ class Discuz7Adapter implements UserProfileAdapter {
   @override
   Future<Session?> restoreSession() async {
     try {
-      final html = await _getRawHtml(
+      final response = await _sendRequest(
         'forumdisplay.php?fid=$discoveryBoardId&page=1',
       );
-      final inspected = PageGuard.inspect(html, requireAuth: true);
-      final identity = inspected.identity;
+      final identity = await _parse(
+        response,
+        (doc, guard, _) => PageGuard.identityFromDocument(doc),
+        notifyExpired: false,
+      );
       if (identity == null) return null;
       _expiredNotified = false;
       return Session(
@@ -206,14 +213,10 @@ class Discuz7Adapter implements UserProfileAdapter {
     );
 
     final isBuySell = _buySellBoards.contains(boardId);
-    final rawBytes = response.bytes;
-    final encoding = response.contentEncoding;
 
-    final result = await _runOffMain(() {
-      final html = decodeGbkResponse(rawBytes, contentEncoding: encoding);
-      final inspected = PageGuard.inspect(html, requireAuth: true);
+    final result = await _parse(response, (document, guard, _) {
       return DiscuzThreadListParser.parse(
-        inspected.document,
+        document,
         boardId: boardId,
         requestedPage: page,
         mode: mode,
@@ -260,15 +263,11 @@ class Discuz7Adapter implements UserProfileAdapter {
         response = await _resolveContainingPost(threadId, postId, cancellation);
     }
 
-    final rawBytes = response.bytes;
-    final encoding = response.contentEncoding;
     final resolvedBase = baseUri;
 
-    final page = await _runOffMain(() {
-      final html = decodeGbkResponse(rawBytes, contentEncoding: encoding);
-      final inspected = PageGuard.inspect(html, requireAuth: true);
+    final page = await _parse(response, (document, guard, _) {
       return DiscuzThreadPageParser.parse(
-        inspected.document,
+        document,
         threadId: threadId,
         baseUri: resolvedBase,
       );
@@ -296,6 +295,7 @@ class Discuz7Adapter implements UserProfileAdapter {
     if (probe.statusCode == 301 || probe.statusCode == 302) {
       final location = probe.location;
       if (location != null && location.isNotEmpty) {
+        _report(probe);
         final target = baseUri.resolve(location);
         return _sendRequest(target.toString(), cancellation: cancellation);
       }
@@ -313,15 +313,11 @@ class Discuz7Adapter implements UserProfileAdapter {
       'space.php',
       queryParameters: <String, String>{'uid': userId},
     );
-    final rawBytes = response.bytes;
-    final encoding = response.contentEncoding;
     final resolvedBase = baseUri;
 
-    final profile = await _runOffMain(() {
-      final html = decodeGbkResponse(rawBytes, contentEncoding: encoding);
-      final inspected = PageGuard.inspect(html, requireAuth: true);
+    final profile = await _parse(response, (document, guard, _) {
       return DiscuzUserProfileParser.parse(
-        inspected.document,
+        document,
         requestedUserId: userId,
         baseUri: resolvedBase,
       );
@@ -343,15 +339,11 @@ class Discuz7Adapter implements UserProfileAdapter {
         ? pagePath
         : 'search.php?srchuid=$userId&srchfid=all&srchfrom=0&searchsubmit=yes';
     final response = await _sendRequest(path);
-    final rawBytes = response.bytes;
-    final encoding = response.contentEncoding;
     final buySellIds = Set<String>.of(_buySellBoards);
 
-    final page = await _runOffMain(() {
-      final html = decodeGbkResponse(rawBytes, contentEncoding: encoding);
-      final inspected = PageGuard.inspect(html, requireAuth: true);
+    final page = await _parse(response, (document, guard, _) {
       return DiscuzUserThreadsParser.parse(
-        inspected.document,
+        document,
         userId: userId,
         buySellBoardIds: buySellIds,
       );
@@ -395,21 +387,197 @@ class Discuz7Adapter implements UserProfileAdapter {
     await _sessionController.close();
   }
 
-  Future<String> _getRawHtml(String path) async {
-    final response = await _sendRequest(path);
-    return decodeGbkResponse(
-      response.bytes,
-      contentEncoding: response.contentEncoding,
-    );
-  }
+  Future<T> _readLogin<T>(
+    _RawResponse response,
+    T Function(String) inspect,
+  ) async {
+    final watch = Stopwatch()..start();
+    final bytes = response.bytes;
+    ({T value, int decoded}) read() {
+      final payload = isGzipBytes(bytes) ? gzip.decode(bytes) : bytes;
+      return (
+        value: inspect(gbkCodec.decode(payload)),
+        decoded: payload.length,
+      );
+    }
 
-  Future<T> _runOffMain<T>(T Function() work) async {
     try {
-      return _useIsolate ? await Isolate.run(work) : work();
-    } on AuthRequiredException {
-      _notifyExpired();
+      final result = _useIsolate ? await Isolate.run(read) : read();
+      _report(
+        response,
+        parseMs: watch.elapsedMilliseconds,
+        decoded: result.decoded,
+      );
+      return result.value;
+    } catch (e) {
+      _report(response, parseMs: watch.elapsedMilliseconds, error: e);
       rethrow;
     }
+  }
+
+  Future<T> _parse<T>(
+    _RawResponse response,
+    T Function(Document, String, int) parse, {
+    bool requireAuth = true,
+    bool notifyExpired = true,
+  }) async {
+    final watch = Stopwatch()..start();
+    final job = _ParseJob(
+      response.bytes,
+      requireAuth,
+      captureDiagnostics(networkObserver),
+      parse,
+    );
+    try {
+      final parsed = _useIsolate ? await Isolate.run(job.run) : job.run();
+      _report(
+        response,
+        parseMs: watch.elapsedMilliseconds,
+        guard: parsed.guard,
+        snippet: parsed.snippet,
+        decoded: parsed.decoded,
+      );
+      return parsed.value;
+    } on _ParseFailure catch (failure) {
+      if (notifyExpired &&
+          failure.error is AuthRequiredException &&
+          !response.probe) {
+        _notifyExpired();
+      }
+      _report(
+        response,
+        parseMs: watch.elapsedMilliseconds,
+        guard: failure.guard,
+        snippet: failure.snippet,
+        decoded: failure.decoded,
+        error: failure.error,
+      );
+      Error.throwWithStackTrace(failure.error, failure.stack);
+    } catch (error) {
+      _report(response, parseMs: watch.elapsedMilliseconds, error: error);
+      rethrow;
+    }
+  }
+
+  Future<List<CookieMetadataSummary>> inspectCookies() async => [
+    for (final cookie in await _cookieJar.loadForRequest(baseUri))
+      CookieMetadataSummary(cookie, baseUri),
+  ];
+
+  Future<DiscuzProbeResult> debugProbe(String relativePath) async {
+    final input = Uri.tryParse(relativePath.trim());
+    if (input == null ||
+        relativePath.trim().isEmpty ||
+        input.userInfo.isNotEmpty ||
+        relativePath.contains('\\')) {
+      throw ArgumentError('探针路径无效');
+    }
+    final uri = baseUri.resolveUri(input);
+    if (uri.scheme != baseUri.scheme ||
+        uri.host != baseUri.host ||
+        uri.port != baseUri.port ||
+        uri.userInfo.isNotEmpty) {
+      throw ArgumentError('探针仅允许同源地址');
+    }
+    final response = await _sendRequest(
+      uri.toString(),
+      followRedirects: false,
+      probe: true,
+    );
+    final status = response.statusCode, wireBytes = response.bytes.length;
+    return _parse(response, (doc, guard, decodedBytes) {
+      int? threadCount, postCount, validationErrors;
+      String? memberId;
+      final q = uri.queryParameters;
+      final endpoint = uri.pathSegments.lastOrNull;
+      var summary = 'HTML · ${doc.querySelector('title')?.text ?? ''}';
+      if (endpoint == 'viewthread.php') {
+        final page = DiscuzThreadPageParser.parse(
+          doc,
+          threadId: q['tid'] ?? '',
+          baseUri: uri,
+        );
+        postCount = page.posts.length;
+        validationErrors = page.posts.fold<int>(
+          0,
+          (n, p) => n + p.content.validate().length,
+        );
+        summary = '$postCount 楼 · Content 校验错误 $validationErrors';
+      } else if (endpoint == 'forumdisplay.php') {
+        final page = DiscuzThreadListParser.parse(
+          doc,
+          boardId: q['fid'] ?? '',
+          requestedPage: int.tryParse(q['page'] ?? '') ?? 1,
+          mode: ThreadListMode.latest,
+          isBuySellSection: q['fid'] == '6',
+        );
+        threadCount = page.threads.length;
+        summary = '$threadCount 帖 · ${page.subforums.length} 子版';
+      } else if (endpoint == 'space.php') {
+        final user = DiscuzUserProfileParser.parse(
+          doc,
+          requestedUserId: q['uid'] ?? '',
+          baseUri: uri,
+        );
+        memberId = user.userId;
+        summary = '成员 UID $memberId';
+      }
+      return (
+        summary: DiagnosticText.preview(summary),
+        pageGuardSummary: guard,
+        statusCode: status,
+        compressedBytes: wireBytes,
+        decodedBytes: decodedBytes,
+        threadCount: threadCount,
+        postCount: postCount,
+        validationErrors: validationErrors,
+        memberId: memberId,
+      );
+    }, requireAuth: false);
+  }
+
+  void _report(
+    _RawResponse r, {
+    int parseMs = 0,
+    int decoded = 0,
+    String snippet = '',
+    String guard = 'skipped',
+    Object? error,
+  }) {
+    final observer = networkObserver;
+    if (observer == null || !captureDiagnostics(observer)) return;
+    observer.onTrace(
+      DiscuzHttpTrace(
+        scrub: observer is DiagnosticRecording
+            ? (observer as DiagnosticRecording).redactKnownSecrets
+            : (value) => value,
+        id: r.id,
+        timestamp: r.at,
+        method: r.method,
+        uri: r.uri,
+        statusCode: r.statusCode,
+        priority: r.probe ? 'debugProbe' : ForumRequestContext.priority,
+        networkDurationMs: r.networkMs,
+        parseDurationMs: parseMs,
+        compressedBytes: r.bytes.length,
+        decodedBytes: decoded,
+        contentEncoding: r.contentEncoding,
+        redirectCount: r.redirects,
+        pageGuardSummary: error is ChallengeRequiredException
+            ? 'cloudflare'
+            : error is AuthRequiredException
+            ? 'authRequired'
+            : guard,
+        redactedRequestHeaders: r.requestHeaders,
+        redactedResponseHeaders: r.responseHeaders,
+        htmlSnippet: r.uri.path.endsWith('/logging.php')
+            ? DiagnosticText.marker
+            : snippet,
+        errorMessage: error?.runtimeType.toString(),
+        isDebugProbe: r.probe,
+        isSwr: ForumRequestContext.isRevalidation,
+      ),
+    );
   }
 
   void _notifyExpired() {
@@ -426,9 +594,16 @@ class Discuz7Adapter implements UserProfileAdapter {
     Object? data,
     String? contentType,
     bool followRedirects = true,
+    bool probe = false,
     ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   }) async {
+    final watch = Stopwatch()..start();
+    final raw = _RawResponse(
+      method: method,
+      uri: baseUri.resolve(path),
+      probe: probe,
+    );
     final abort = CancelToken();
     final detach = cancellation?.addListener(abort.cancel);
     try {
@@ -438,6 +613,7 @@ class Discuz7Adapter implements UserProfileAdapter {
         cancelToken: abort,
         queryParameters: queryParameters,
         options: Options(
+          extra: {if (probe) 'debugProbe': true},
           method: method,
           contentType: contentType,
           responseType: ResponseType.bytes,
@@ -456,41 +632,50 @@ class Discuz7Adapter implements UserProfileAdapter {
       final encoding = response.headers.value('content-encoding');
       final location = response.headers.value('location');
 
-      if (status == 401) {
-        _notifyExpired();
-        throw const AuthRequiredException();
+      watch.stop();
+      raw
+        ..statusCode = status
+        ..bytes = bytes
+        ..contentEncoding = encoding
+        ..location = location
+        ..uri = response.requestOptions.uri
+        ..redirects = response.redirects.length
+        ..networkMs = watch.elapsedMilliseconds;
+      if (captureDiagnostics(networkObserver)) {
+        raw
+          ..requestHeaders = response.requestOptions.headers
+          ..responseHeaders = response.headers.map;
       }
-      if (status == 429) {
-        throw const RateLimitedException();
+      if (const {401, 403, 404, 429}.contains(status) || status >= 500) {
+        final parseWatch = Stopwatch()..start();
+        final observe = captureDiagnostics(networkObserver);
+        final job = _HttpFailureJob(status, bytes, observe);
+        final failure = _useIsolate ? await Isolate.run(job.run) : job.run();
+        raw
+          ..failureParseMs = parseWatch.elapsedMilliseconds
+          ..failureSnippet = failure.snippet
+          ..failureDecoded = failure.decoded;
+        if (!probe && failure.error is AuthRequiredException) _notifyExpired();
+        throw failure.error;
       }
-      if (status == 403 || status == 404) {
-        final peek = decodeGbkResponse(bytes, contentEncoding: encoding);
-        if (PageGuard.isCloudflareChallenge(peek)) {
-          throw const ChallengeRequiredException();
-        }
-        throw ForbiddenException('HTTP $status');
-      }
-      if (status >= 500) {
-        final peek = decodeGbkResponse(bytes, contentEncoding: encoding);
-        if (PageGuard.isCloudflareChallenge(peek)) {
-          throw const ChallengeRequiredException();
-        }
-        if (peek.contains('logging.php?action=login')) {
-          _notifyExpired();
-          throw const AuthRequiredException();
-        }
-        throw NetworkException('服务端错误 HTTP $status');
-      }
-
-      return _RawResponse(
-        statusCode: status,
-        bytes: bytes,
-        contentEncoding: encoding,
-        location: location,
+      return raw;
+    } on ForumException catch (error) {
+      _report(
+        raw,
+        error: error,
+        parseMs: raw.failureParseMs,
+        snippet: raw.failureSnippet,
+        decoded: raw.failureDecoded,
       );
-    } on ForumException {
       rethrow;
     } on DioException catch (error) {
+      raw
+        ..networkMs = watch.elapsedMilliseconds
+        ..uri = error.requestOptions.uri;
+      if (captureDiagnostics(networkObserver)) {
+        raw.requestHeaders = error.requestOptions.headers;
+      }
+      _report(raw, error: error);
       final msg = switch (error.type) {
         DioExceptionType.connectionTimeout ||
         DioExceptionType.sendTimeout ||
@@ -501,13 +686,14 @@ class Discuz7Adapter implements UserProfileAdapter {
       };
       throw NetworkException(msg, error);
     } catch (error) {
+      _report(raw, error: error);
       throw NetworkException('网络请求异常', error);
     } finally {
       detach?.call();
     }
   }
 
-  String _extractLoginError(String html) {
+  static String _extractLoginError(String html) {
     final cdata = RegExp(
       r'<!\[CDATA\[(.*?)\]\]>',
       dotAll: true,
@@ -522,15 +708,90 @@ class Discuz7Adapter implements UserProfileAdapter {
 }
 
 final class _RawResponse {
-  const _RawResponse({
-    required this.statusCode,
-    required this.bytes,
-    this.contentEncoding,
-    this.location,
-  });
+  _RawResponse({required this.uri, required this.method, required this.probe});
+  static int _next = 0;
+  final String id = (++_next).toString();
+  final DateTime at = DateTime.now().toUtc();
+  final String method;
+  final bool probe;
+  Uri uri;
+  int statusCode = 0, networkMs = 0, redirects = 0;
+  int failureParseMs = 0, failureDecoded = 0;
+  String failureSnippet = '';
+  List<int> bytes = const [];
+  String? contentEncoding, location;
+  Map<String, Object?> requestHeaders = const {}, responseHeaders = const {};
+}
 
-  final int statusCode;
+final class _ParseJob<T> {
+  _ParseJob(this.bytes, this.requireAuth, this.observe, this.parse);
   final List<int> bytes;
-  final String? contentEncoding;
-  final String? location;
+  final bool requireAuth, observe;
+  final T Function(Document, String, int) parse;
+  ({T value, String guard, String snippet, int decoded}) run() {
+    final payload = isGzipBytes(bytes) ? gzip.decode(bytes) : bytes;
+    final html = gbkCodec.decode(payload);
+    final sample = observe ? _htmlSample(html) : '';
+    var guard = 'skipped';
+    try {
+      final inspected = PageGuard.inspect(html, requireAuth: requireAuth);
+      guard = inspected.identity == null
+          ? 'authRequired'
+          : 'authenticated(uid=${inspected.identity!.userId})';
+      return (
+        value: parse(inspected.document, guard, payload.length),
+        guard: guard,
+        snippet: sample,
+        decoded: payload.length,
+      );
+    } catch (e, stack) {
+      throw _ParseFailure(e, stack, guard, sample, payload.length);
+    }
+  }
+}
+
+final class _ParseFailure implements Exception {
+  _ParseFailure(this.error, this.stack, this.guard, this.snippet, this.decoded);
+  final Object error;
+  final StackTrace stack;
+  final String guard, snippet;
+  final int decoded;
+}
+
+final _sensitiveMarkup = RegExp(
+  r'<(script|style|textarea)\b[^>]*>[\s\S]*?(?:</\1\s*>|$)|<(?:input|form)\b[^>]*(?:>|$)',
+  caseSensitive: false,
+);
+String _htmlSample(String html) {
+  // Bound scrub work independently of the size of a downloaded page.
+  final prefix = html.substring(0, html.length.clamp(0, 65536));
+  return DiagnosticText.preview(
+    prefix.replaceAll(_sensitiveMarkup, DiagnosticText.marker),
+  );
+}
+
+final class _HttpFailureJob {
+  _HttpFailureJob(this.status, this.bytes, this.observe);
+  final int status;
+  final List<int> bytes;
+  final bool observe;
+  ({ForumException error, String snippet, int decoded}) run() {
+    final payload = isGzipBytes(bytes) ? gzip.decode(bytes) : bytes;
+    final html = gbkCodec.decode(payload);
+    final ForumException error = switch (status) {
+      401 => const AuthRequiredException(),
+      429 => const RateLimitedException(),
+      _ when PageGuard.isCloudflareChallenge(html) =>
+        const ChallengeRequiredException(),
+      403 || 404 => ForbiddenException('HTTP $status'),
+      _ when html.contains('logging.php?action=login') =>
+        const AuthRequiredException(),
+      _ => NetworkException('服务端错误 HTTP $status'),
+    };
+    return (
+      error: error,
+      snippet: observe ? _htmlSample(html) : '',
+      decoded: payload.length,
+    );
+  }
 }

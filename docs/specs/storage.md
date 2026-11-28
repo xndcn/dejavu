@@ -37,3 +37,11 @@
 - `watchThreadPage` 接受操作级取消信号，并传给调度器和适配器。SWR 在请求撤销后停止发布结果，取消订阅可在传输失败后正常完成。[实现](../../packages/forum_store/lib/src/forum_repository.dart) · [在途取消与活动请求失败测试](../../packages/forum_store/test/forum_store_test.dart)
 
 - [DriftThreadQaStore](../../packages/forum_store/lib/src/ai_stores.dart) 恢复动态芯片时复用新回答的追问解析规则；无需重写旧数据库，已完成轮次的原问题和引用映射均保留。[测试](../../packages/forum_store/test/intelligence_stores_test.dart)
+
+## 调试器的只读视图与写入边界
+
+[StorageInspector](../../packages/forum_store/lib/src/storage_inspector.dart) 从 v5 的 19 张表中开放固定 11 张。统计为列值逻辑字节估算，分页搜索按绑定参数匹配字面子串。仅六张缓存表可整表清理，其他名称一律拒绝。按帖清理以站点与主题为键，在同一事务删除正文和分页。重解析预览只读，写回时核对原 HTML；整帖写回共享事务。SWR 视图按本地列表和帖子页的抓取时间、页型与 TTL 计算剩余时间。[存储回归](../../packages/forum_store/test/storage_inspector_test.dart)
+
+[RequestScheduler](../../packages/forum_store/lib/src/request_scheduler.dart) 提供即时 snapshot 与广播 snapshots，包括两级队列、并发、累计退避和最近发起时间。[Prefetcher](../../packages/forum_store/lib/src/prefetcher.dart) 暴露只读在途键。手动历史清理调用 [HistoryPruner](../../packages/forum_store/lib/src/cache_evictor.dart) 的保留账本选项，后台定期维护仍执行既有保留期限。
+
+在途预取键于开始及结束时广播变化。调度器在排队时保留请求上下文，后台 SWR 刷新和预取在跨队列执行时仍保持各自的标识。[调度上下文](../../packages/forum_core/lib/src/request_context.dart) · [SWR 发起点](../../packages/forum_store/lib/src/forum_repository.dart)

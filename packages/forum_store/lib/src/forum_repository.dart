@@ -245,12 +245,15 @@ class ForumRepository {
     );
     if (!shouldFetch) return;
 
-    final fresh = await refreshThreadList(
-      boardId,
-      page: page,
-      mode: mode,
-      scope: scope,
-      onProgress: onProgress,
+    final fresh = await ForumRequestContext.run(
+      () => refreshThreadList(
+        boardId,
+        page: page,
+        mode: mode,
+        scope: scope,
+        onProgress: onProgress,
+      ),
+      revalidation: cached != null,
     );
     yield fresh;
   }
@@ -358,11 +361,14 @@ class ForumRepository {
     if (!shouldFetch || cancellation?.isCancelled == true) return;
 
     try {
-      final fresh = await refreshThreadPage(
-        threadId,
-        locator,
-        scope: scope,
-        cancellation: cancellation,
+      final fresh = await ForumRequestContext.run(
+        () => refreshThreadPage(
+          threadId,
+          locator,
+          scope: scope,
+          cancellation: cancellation,
+        ),
+        revalidation: cached != null,
       );
       if (cancellation?.isCancelled != true) yield fresh;
     } catch (_) {

@@ -8,6 +8,15 @@ import 'post_compressor.dart';
 import 'stores.dart';
 import 'token_estimator.dart';
 
+typedef SummaryDryRunPreview = ({
+  List<LlmMessage> messages,
+  String compressedText,
+  int estimatedPromptTokens,
+  int availableInputBudget,
+  bool willChunk,
+  int postCount,
+});
+
 enum SummaryNotice {
   truncated,
   usageEstimated,
@@ -53,6 +62,43 @@ class ThreadSummaryService {
   final String model;
   final AiBudgetConfig budget;
   final DateTime Function() _clock;
+
+  static Future<SummaryDryRunPreview> previewSummaryPrompt({
+    required String threadTitle,
+    required List<Post> posts,
+    required SummaryMode mode,
+    int contextWindow = 128000,
+    int maxOutputTokens = 900,
+    double calibrationFactor = 1.0,
+    PromptRegistry prompts = const PromptRegistry(),
+    String boardName = '',
+  }) async {
+    final prompt = await prompts.resolve(
+      AiPromptKey.values[mode.index],
+      variables: {'board_name': boardName},
+    );
+    final compressed = PostCompressor.compress(posts).joinUnits();
+    final messages = _buildSingleMessages(
+      title: threadTitle,
+      body: compressed,
+      system: prompt.text,
+    );
+    final estimate = TokenEstimator(
+      calibrationFactor: calibrationFactor,
+    ).estimateMessages(messages);
+    final available = TokenEstimator.availableInputBudget(
+      contextWindow: contextWindow,
+      maxOutputTokens: maxOutputTokens,
+    );
+    return (
+      messages: List<LlmMessage>.unmodifiable(messages),
+      compressedText: compressed,
+      estimatedPromptTokens: estimate,
+      availableInputBudget: available,
+      willChunk: estimate > available,
+      postCount: posts.length,
+    );
+  }
 
   Future<StoredSummary?> loadCached(String siteId, String threadId) =>
       summaryStore.load(siteId, threadId);
@@ -591,7 +637,7 @@ class ThreadSummaryService {
     }
   }
 
-  List<LlmMessage> _buildSingleMessages({
+  static List<LlmMessage> _buildSingleMessages({
     required String title,
     required String body,
     required String system,

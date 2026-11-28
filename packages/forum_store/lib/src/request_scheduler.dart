@@ -4,6 +4,15 @@ import 'dart:math';
 
 import 'package:forum_core/forum_core.dart';
 
+typedef SchedulerSnapshot = ({
+  int activeCount,
+  int maxConcurrent,
+  int userQueueLength,
+  int prefetchQueueLength,
+  int rateLimitBackoffCount,
+  DateTime? lastLaunchAt,
+});
+
 enum RequestPriority { user, prefetch }
 
 final class RequestCancelledException implements Exception {
@@ -43,6 +52,21 @@ class RequestScheduler {
 
   int _activeCount = 0;
   DateTime? _lastLaunchAt;
+  int _backoffs = 0;
+  final _changes = StreamController<SchedulerSnapshot>.broadcast();
+  Stream<SchedulerSnapshot> get snapshots => _changes.stream;
+  SchedulerSnapshot get snapshot => (
+    activeCount: _activeCount,
+    maxConcurrent: maxConcurrent,
+    userQueueLength: _userQueue.length,
+    prefetchQueueLength: _prefetchQueue.length,
+    rateLimitBackoffCount: _backoffs,
+    lastLaunchAt: _lastLaunchAt,
+  );
+  void _emit() {
+    if (_changes.hasListener && !_changes.isClosed) _changes.add(snapshot);
+  }
+
   bool _closed = false;
 
   Future<T> schedule<T>(
@@ -56,8 +80,16 @@ class RequestScheduler {
         const RequestCancelledException('scheduler_closed'),
       );
     }
-    final task = _ScheduledTask<T>(action: action, scope: scope);
-    final detach = cancellation?.addListener(task.cancel);
+    final task = _ScheduledTask<T>(
+      action: Zone.current.bindCallback(
+        () => ForumRequestContext.run(action, priority: priority.name),
+      ),
+      scope: scope,
+    );
+    final detach = cancellation?.addListener(() {
+      task.cancel();
+      if (_userQueue.remove(task) || _prefetchQueue.remove(task)) _emit();
+    });
     if (priority == RequestPriority.user) {
       _userQueue.addLast(task);
     } else {
@@ -73,6 +105,7 @@ class RequestScheduler {
   void cancelScope(String scope) {
     _cancelFromQueue(_userQueue, scope);
     _cancelFromQueue(_prefetchQueue, scope);
+    _emit();
   }
 
   void _cancelFromQueue(Queue<_ScheduledTask<dynamic>> queue, String scope) {
@@ -96,6 +129,8 @@ class RequestScheduler {
     while (_prefetchQueue.isNotEmpty) {
       _prefetchQueue.removeFirst().cancel();
     }
+    _emit();
+    unawaited(_changes.close());
   }
 
   void _pump() {
@@ -110,6 +145,7 @@ class RequestScheduler {
       _activeCount++;
       unawaited(_execute(next));
     }
+    _emit();
   }
 
   Future<void> _execute(_ScheduledTask<dynamic> task) async {
@@ -127,6 +163,8 @@ class RequestScheduler {
           return;
         }
         try {
+          _lastLaunchAt = DateTime.now();
+          _emit();
           final result = await task.run();
           if (!task.completer.isCompleted) {
             task.completeValue(result);
@@ -141,6 +179,8 @@ class RequestScheduler {
           }
           final delay = error.retryAfter ?? baseBackoff * (1 << attempt);
           attempt++;
+          _backoffs++;
+          _emit();
           await Future<void>.delayed(delay);
         } catch (error, stackTrace) {
           if (!task.completer.isCompleted) {

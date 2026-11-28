@@ -125,6 +125,8 @@ class AppSettings {
     this.useSerifHeadings = true,
     this.masterPaneWidth = 384,
     this.aiPaneWidth = 392,
+    this.developerDebugEnabled = false,
+    this.debugHudEnabled = false,
     this.aiEnabled = true,
     this.threadSummaryEnabled = true,
     this.aiUserInterests = '',
@@ -148,6 +150,7 @@ class AppSettings {
   final double masterPaneWidth;
   final double aiPaneWidth;
 
+  final bool developerDebugEnabled, debugHudEnabled;
   final bool aiEnabled;
   final bool threadSummaryEnabled;
   final String aiUserInterests;
@@ -183,6 +186,8 @@ class AppSettings {
     bool? useSerifHeadings,
     double? masterPaneWidth,
     double? aiPaneWidth,
+    bool? developerDebugEnabled,
+    bool? debugHudEnabled,
     bool? aiEnabled,
     bool? threadSummaryEnabled,
     String? aiUserInterests,
@@ -207,6 +212,9 @@ class AppSettings {
       useSerifHeadings: useSerifHeadings ?? this.useSerifHeadings,
       masterPaneWidth: masterPaneWidth ?? this.masterPaneWidth,
       aiPaneWidth: aiPaneWidth ?? this.aiPaneWidth,
+      developerDebugEnabled:
+          developerDebugEnabled ?? this.developerDebugEnabled,
+      debugHudEnabled: debugHudEnabled ?? this.debugHudEnabled,
       aiEnabled: aiEnabled ?? this.aiEnabled,
       threadSummaryEnabled: threadSummaryEnabled ?? this.threadSummaryEnabled,
       aiUserInterests: aiUserInterests ?? this.aiUserInterests,
@@ -260,6 +268,8 @@ class AppSettingsController extends Notifier<AppSettings> {
         SecretFallbackMode.secure;
     _selectSecretStore(mode);
     return AppSettings(
+      developerDebugEnabled: prefs.getBool('developerDebugEnabled') ?? false,
+      debugHudEnabled: prefs.getBool('debugHudEnabled') ?? false,
       secretFallbackMode: mode,
       themePreference: themePref,
       bodyFontSize: (prefs.getDouble('bodyFontSize') ?? 15.5).clamp(14.0, 19.0),
@@ -288,6 +298,22 @@ class AppSettingsController extends Notifier<AppSettings> {
       inputPricePerMillion: prefs.getDouble('inputPricePerMillion'),
       outputPricePerMillion: prefs.getDouble('outputPricePerMillion'),
     );
+  }
+
+  Future<void> setDeveloperDebug(bool enabled) async {
+    state = state.copyWith(
+      developerDebugEnabled: enabled,
+      debugHudEnabled: enabled ? null : false,
+    );
+    await Future.wait([
+      prefs.setBool('developerDebugEnabled', enabled),
+      if (!enabled) prefs.setBool('debugHudEnabled', false),
+    ]);
+  }
+
+  Future<void> setDebugHud(bool enabled) async {
+    state = state.copyWith(debugHudEnabled: enabled);
+    await prefs.setBool('debugHudEnabled', enabled);
   }
 
   Future<void> loadSecret() async {

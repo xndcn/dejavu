@@ -32,3 +32,7 @@
 ## 情报时间窗口
 
 `ThreadListTimeQuery` 描述相对秒数、排序和页码。`ForumAdapter.fetchThreadList` 的普通调用沿用既有列表语义。时间查询复用桌面 UA、PageGuard 和 Isolate 列表解析器，请求 `forumdisplay.php` 的 `fid/filter/orderby/page`，保留分类与交易信号。列表及页号正文支持取消正在传输的请求。[领域契约](../../packages/forum_core/lib/src/forum_adapter.dart) · [Discuz7 实现](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) · [GBK 请求与解析回归](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart)
+
+## 网络调试观测
+
+[DiscuzNetworkObserver 与 Cookie 元数据](../../packages/discuz7_adapter/lib/src/network_observer.dart) 接收每次请求的独立计时、线长、解压后字节、DOM 登录判定与限长预览。登录报文正文完全屏蔽，Cookie 头仅保留名称。生产解析和调试探针共用 GBK/DOM Isolate。[debugProbe 与 inspectCookies](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 支持同源 GET、列表/楼层/成员解析和只读 Cookie 体检。探针禁止自动跟随重定向，忽略响应 Cookie，避免写入会话或业务库。[协议与脱敏测试](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart)

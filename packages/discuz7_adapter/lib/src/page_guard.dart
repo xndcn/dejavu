@@ -18,6 +18,22 @@ abstract final class PageGuard {
         html.contains('challenges.cloudflare.com');
   }
 
+  static UserIdentity? identityFromDocument(dom.Document document) {
+    final umenu = document.querySelector('div#umenu');
+    if (umenu != null) {
+      final profileLink = umenu.querySelector('a[href*="space.php?uid="]');
+      if (profileLink != null) {
+        final href = profileLink.attributes['href'] ?? '';
+        final uid = _uidPattern.firstMatch(href)?.group(1);
+        final username = profileLink.text.trim();
+        if (uid != null && username.isNotEmpty) {
+          return UserIdentity(userId: uid, username: username);
+        }
+      }
+    }
+    return null;
+  }
+
   /// Validates [html] and returns parsed [dom.Document] plus authenticated [UserIdentity].
   /// Throws [ChallengeRequiredException] or [AuthRequiredException] when blocked.
   static ({dom.Document document, UserIdentity? identity}) inspect(
@@ -28,20 +44,10 @@ abstract final class PageGuard {
       throw const ChallengeRequiredException();
     }
     final document = html_parser.parse(html);
+    final identity = identityFromDocument(document);
+    if (identity != null) return (document: document, identity: identity);
     final umenu = document.querySelector('div#umenu');
     if (umenu != null) {
-      final profileLink = umenu.querySelector('a[href*="space.php?uid="]');
-      if (profileLink != null) {
-        final href = profileLink.attributes['href'] ?? '';
-        final uid = _uidPattern.firstMatch(href)?.group(1);
-        final username = profileLink.text.trim();
-        if (uid != null && username.isNotEmpty) {
-          return (
-            document: document,
-            identity: UserIdentity(userId: uid, username: username),
-          );
-        }
-      }
       final loginLink = umenu.querySelector(
         'a[href*="logging.php?action=login"]',
       );

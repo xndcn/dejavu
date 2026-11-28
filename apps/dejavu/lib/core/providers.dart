@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'avatar_cache.dart';
+import 'debug/debug_hub.dart';
 import 'discuz_reparser.dart';
 import 'settings_state.dart';
 
@@ -59,7 +60,7 @@ final class AiStudioLaunchIntent {
 }
 
 /// Active section inside the "我的" Editorial Dossier & Secondary Settings hub.
-enum MeWorkspaceSection { overview, appearance, ai, storage }
+enum MeWorkspaceSection { overview, appearance, ai, storage, debug }
 
 /// Complete production dependency graph initialized before [runApp].
 final class AppDependencies {
@@ -78,10 +79,15 @@ final class AppDependencies {
     required this.avatarCache,
     required this.prefs,
     required this.secretStore,
+    DebugHub? debugHub,
     ProfileStatsStore? profileStatsStore,
     this.supportDirPath,
-  }) : profileStatsStore = profileStatsStore ?? ProfileStatsStore(database);
+  }) : debugHub = debugHub ?? DebugHub(),
+       storageInspector = StorageInspector(database),
+       profileStatsStore = profileStatsStore ?? ProfileStatsStore(database);
 
+  final DebugHub debugHub;
+  final StorageInspector storageInspector;
   final ForumAdapter adapter;
   final DejavuDatabase database;
   final RequestScheduler scheduler;
@@ -102,7 +108,11 @@ final class AppDependencies {
   static Future<AppDependencies> createProduction() async {
     final supportDir = await getApplicationSupportDirectory();
     final cookieDir = p.join(supportDir.path, 'cookies');
-    final adapter = Discuz7Adapter(cookieDirectory: cookieDir);
+    final hub = DebugHub();
+    final adapter = Discuz7Adapter(
+      cookieDirectory: cookieDir,
+      networkObserver: hub,
+    );
     final db = DejavuDatabase(driftDatabase(name: 'dejavu'));
     final scheduler = RequestScheduler();
     const reparser = DiscuzIsolateReparser();
@@ -126,6 +136,7 @@ final class AppDependencies {
 
     final prefs = await SharedPreferences.getInstance();
     final deps = AppDependencies(
+      debugHub: hub,
       adapter: adapter,
       database: db,
       scheduler: scheduler,
@@ -158,9 +169,11 @@ final class AppDependencies {
   }
 
   /// Creates a fresh [LlmProvider] from current settings (caller owns `close()`).
-  LlmProvider? createLlmProvider(AppSettings settings) {
+  LlmProvider? createLlmProvider(AppSettings settings, {String? featureTag}) {
     if (!settings.aiEnabled || !settings.isLlmConfigured) return null;
     return OpenAiCompatibleProvider(
+      traceObserver: debugHub,
+      featureTag: featureTag,
       apiKey: settings.apiKey,
       baseUrl: settings.llmBaseUrl,
       model: settings.llmModel,
@@ -267,6 +280,7 @@ class _MeSectionNotifier extends Notifier<MeWorkspaceSection> {
 final meWorkspaceSectionProvider =
     NotifierProvider<_MeSectionNotifier, MeWorkspaceSection>(
       _MeSectionNotifier.new,
+      name: 'meWorkspaceSectionProvider',
     );
 
 /// Active navigation destination index (0=Feed, 1=AI Intelligence, 2=Settings).
@@ -315,37 +329,47 @@ class _FeedModeNotifier extends Notifier<ThreadListMode> {
 
 final activeNavTabProvider = NotifierProvider<_IntStateNotifier, int>(
   () => _IntStateNotifier(0),
+  name: 'activeNavTabProvider',
 );
 
 final activeParentBoardProvider =
     NotifierProvider<_StringStateNotifier, String>(
       () => _StringStateNotifier('2'),
+      name: 'activeParentBoardProvider',
     );
 
 final activeSubforumIdProvider =
     NotifierProvider<_NullableStringNotifier, String?>(
       _NullableStringNotifier.new,
+      name: 'activeSubforumIdProvider',
     );
 
 final activeSubforumNameProvider =
     NotifierProvider<_NullableStringNotifier, String?>(
       _NullableStringNotifier.new,
+      name: 'activeSubforumNameProvider',
     );
 
 final activeFeedModeProvider =
-    NotifierProvider<_FeedModeNotifier, ThreadListMode>(_FeedModeNotifier.new);
+    NotifierProvider<_FeedModeNotifier, ThreadListMode>(
+      _FeedModeNotifier.new,
+      name: 'activeFeedModeProvider',
+    );
 
 final unreadOnlyProvider = NotifierProvider<_BoolStateNotifier, bool>(
   () => _BoolStateNotifier(false),
+  name: 'unreadOnlyProvider',
 );
 
 final selectedThreadProvider =
     NotifierProvider<_ThreadSelectionNotifier, ThreadSelection?>(
       _ThreadSelectionNotifier.new,
+      name: 'selectedThreadProvider',
     );
 
 final aiSidePaneOpenProvider = NotifierProvider<_BoolStateNotifier, bool>(
   () => _BoolStateNotifier(false),
+  name: 'aiSidePaneOpenProvider',
 );
 
 class _AiStudioIntentNotifier extends Notifier<AiStudioLaunchIntent?> {
@@ -361,6 +385,7 @@ final mobileChromeHiddenProvider = NotifierProvider<_BoolStateNotifier, bool>(
 final aiStudioLaunchIntentProvider =
     NotifierProvider<_AiStudioIntentNotifier, AiStudioLaunchIntent?>(
       _AiStudioIntentNotifier.new,
+      name: 'aiStudioLaunchIntentProvider',
     );
 
 /// Callback registered by active reader so `AppLifecycleListener` can flush progress immediately.
@@ -408,4 +433,22 @@ final topicBroadsheetStoreProvider = Provider<TopicBroadsheetStore>(
 
 final watchlistBriefingStoreProvider = Provider<WatchlistBriefingStore>(
   (ref) => DriftWatchlistBriefingStore(ref.watch(forumRepositoryProvider).db),
+);
+
+final debugBuildProvider = Provider<bool>((ref) => kDebugMode);
+final debugVisibleProvider = Provider<bool>(
+  (ref) =>
+      ref.watch(debugBuildProvider) ||
+      ref.watch(appSettingsProvider.select((s) => s.developerDebugEnabled)),
+);
+final hudExpandedProvider = NotifierProvider<_BoolStateNotifier, bool>(
+  () => _BoolStateNotifier(false),
+  name: 'hudExpandedProvider',
+);
+
+final hudHandlesBackProvider = Provider<bool>(
+  (ref) =>
+      ref.watch(hudExpandedProvider) &&
+      ref.watch(debugVisibleProvider) &&
+      ref.watch(appSettingsProvider.select((s) => s.debugHudEnabled)),
 );

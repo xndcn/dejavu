@@ -301,6 +301,7 @@ class _FeatureUsageRow extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final label = switch (feature) {
+      AiFeature.debugProbe => '调试探针',
       AiFeature.threadSummary => '单帖脉络总结',
       AiFeature.threadQa => '追问本帖问答',
       AiFeature.dailyRecap => '昨日回顾',

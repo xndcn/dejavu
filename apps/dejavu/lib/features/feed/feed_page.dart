@@ -1198,7 +1198,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         ? 'Buy & Sell'
         : 'Discovery';
     await showEditorialAdaptiveSheet<void>(
-      context: context,
+      context: Navigator.of(context, rootNavigator: true).context,
       desktopMaxWidth: 380,
       builder: (ctx, isDialog) => EditorialSheetContainer(
         isDialog: isDialog,

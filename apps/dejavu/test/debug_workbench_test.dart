@@ -1,0 +1,512 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:ai_core/ai_core.dart';
+import 'package:dejavu/core/debug/riverpod_debug_observer.dart';
+import 'package:dejavu/core/avatar_cache.dart';
+import 'package:dejavu/core/debug/debug_hub.dart';
+import 'package:dejavu/core/debug/debug_hud_overlay.dart';
+import 'package:dejavu/core/providers.dart';
+import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/features/debug/debug_workbench_page.dart';
+import 'package:dejavu/features/debug/debug_widgets.dart' show DebugCodeWell;
+import 'package:dejavu/features/settings/settings_subpages.dart';
+import 'package:dejavu/features/settings/settings_page.dart';
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:discuz7_adapter/discuz7_adapter.dart';
+import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  test(
+    'avatar inspection and cleanup count only completed JPEG files',
+    () async {
+      final dir = await Directory.systemTemp.createTemp(
+        'dejavu-avatar-inspection',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      await File('${dir.path}/123.jpg').writeAsBytes([1, 2, 3]);
+      final pending = File('${dir.path}/456.jpg.download');
+      await pending.writeAsBytes([0]);
+      final cache = AvatarDiskCache(dir);
+      expect(await cache.inspectStats(), (fileCount: 1, totalBytes: 3));
+      expect(await cache.clearAll(), 1);
+      expect(await pending.exists(), isTrue);
+      expect(await cache.inspectStats(), (fileCount: 0, totalBytes: 0));
+    },
+  );
+  test('bundle remains JSON, scrubbed at export, and history is bounded', () {
+    final hub = DebugHub()..configuredSecret = 'local-custom-key';
+    for (var i = 0; i < 210; i++) {
+      hub.log('INFO', 'event $i');
+    }
+    expect(hub.events.length, 200);
+    hub.recordError('Bearer private', StackTrace.fromString('sk-stack-secret'));
+    hub.recording = false;
+    hub.log('INFO', 'discarded');
+    final json = hub.buildDiagnosticBundle(
+      environment: {
+        'secretError': 'failed local-custom-key',
+        'Authorization': 'plainHeader',
+        'nested': ['cdb_auth=private', 'sk-test', 'Bearer x'],
+      },
+    );
+    expect(jsonDecode(json), isA<Map<String, Object?>>());
+    for (final s in [
+      'private',
+      'plainHeader',
+      'local-custom-key',
+      'discarded',
+      'Bearer ',
+      'cdb_auth=',
+      'sk-',
+    ]) {
+      expect(json, isNot(contains(s)));
+    }
+    hub.clearAll();
+    expect(hub.events, isEmpty);
+  });
+
+  test('domain rings enforce capacity and pause before retaining input', () {
+    final hub = DebugHub(), time = DateTime.utc(2026);
+    for (var i = 0; i < 105; i++) {
+      hub.onTrace(
+        DiscuzHttpTrace(
+          id: '$i',
+          timestamp: time,
+          method: 'GET',
+          uri: Uri.parse(
+            'https://example.test/viewthread.php?tid=2&answer=private',
+          ),
+          statusCode: 200,
+          priority: 'user',
+          networkDurationMs: 5,
+          parseDurationMs: 2,
+          compressedBytes: 3,
+          decodedBytes: 4,
+          contentEncoding: 'gzip',
+          redirectCount: 0,
+          pageGuardSummary: 'skipped',
+          redactedRequestHeaders: {'Cookie': 'a=private'},
+          redactedResponseHeaders: {},
+          htmlSnippet: 'Bearer private',
+          isDebugProbe: false,
+        ),
+      );
+      hub.onTrace(
+        LlmTraceEvent(
+          id: '$i',
+          timestamp: time,
+          providerId: 'test',
+          model: 'm',
+          operation: 'stream',
+          status: 'completed',
+          ttftMs: 1,
+          totalDurationMs: 2,
+          chunkCount: 1,
+          tokensPerSecond: 2,
+          estimatedPromptTokens: 1,
+          parameterNegotiation: 'default',
+          redactedMessages: 'sk-private',
+          outputPreview: 'password=private',
+        ),
+      );
+    }
+    expect(hub.http.length, 100);
+    expect(hub.http.last.id, '5');
+    expect(hub.ai.length, 30);
+    expect(hub.ai.last.id, '75');
+    expect(jsonEncode(hub.http.first.toJson()), isNot(contains('private')));
+    expect(jsonEncode(hub.ai.first.toJson()), isNot(contains('private')));
+    hub.recording = false;
+    hub.onTrace(hub.http.last);
+    expect(hub.http.first.id, '104');
+    hub.clearAll(tag: 'HTTP');
+    expect(hub.http, isEmpty);
+    expect(hub.ai.length, 30);
+    expect(hub.events.every((e) => e.title == 'LLM'), isTrue);
+  });
+  testWidgets('scroll observer coalesces updates without serializing state', (
+    tester,
+  ) async {
+    final hub = DebugHub();
+    final c = ProviderContainer(observers: [DejavuRiverpodDebugObserver(hub)]);
+    addTearDown(c.dispose);
+    for (var i = 0; i < 40; i++) {
+      c.read(mobileChromeHiddenProvider.notifier).toggle();
+    }
+    expect(hub.events, isEmpty);
+    await tester.pump(const Duration(milliseconds: 501));
+    expect(hub.events.single.message, contains('× 40'));
+  });
+
+  for (final theme in [DejavuThemeTokens.paper, DejavuThemeTokens.obsidian]) {
+    testWidgets(
+      'Release unlock, tabs, offline inspection and HUD at 320px in ${theme.isDark ? 'Ink' : 'Paper'}',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final adapter = Discuz7Adapter(),
+            db = DejavuDatabase(NativeDatabase.memory()),
+            scheduler = RequestScheduler();
+        final repo = ForumRepository(
+          adapter: adapter,
+          db: db,
+          scheduler: scheduler,
+        );
+        final d = AppDependencies(
+          adapter: adapter,
+          database: db,
+          scheduler: scheduler,
+          repository: repo,
+          prefetcher: Prefetcher(repo),
+          summaryStore: DriftSummaryStore(db),
+          hotRadarStore: DriftHotRadarStore(db),
+          dailyDigestStore: DriftDailyDigestStore(db),
+          usageLedger: DriftUsageLedger(db),
+          cacheEvictor: CacheEvictor(db),
+          historyPruner: HistoryPruner(db),
+          avatarCache: AvatarDiskCache(null),
+          prefs: prefs,
+          secretStore: MemorySecretStore(),
+        );
+        final c = ProviderContainer(
+          overrides: [
+            debugBuildProvider.overrideWithValue(false),
+            appDependenciesProvider.overrideWithValue(d),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: d.secretStore,
+              ),
+            ),
+          ],
+        );
+        addTearDown(() async {
+          c.dispose();
+          scheduler.close();
+          await adapter.close();
+          await db.close();
+        });
+        await db.customStatement(
+          "INSERT INTO post_cache(site_id,post_id,thread_id,sort_key,floor,author_name,author_id,posted_at_ms,raw_html,content_json,parser_version,content_hash,fetched_at_ms) VALUES('4d4y','11','123',1,1,'作者','1',0,'<p>离线正文</p>',?,0,'old',0)",
+          [
+            ContentCodec.encode(
+              Content([
+                TextBlock([const TextRun('旧正文')]),
+              ]),
+            ),
+          ],
+        );
+        await db.customStatement("""
+          WITH RECURSIVE ids(i) AS (SELECT 2 UNION ALL SELECT i+1 FROM ids WHERE i<30)
+          INSERT INTO post_cache(site_id,post_id,thread_id,sort_key,floor,author_name,author_id,posted_at_ms,raw_html,content_json,parser_version,content_hash,fetched_at_ms)
+          SELECT site_id, 'more-' || i, thread_id,i,i,author_name,author_id,posted_at_ms,raw_html,content_json,parser_version,content_hash,fetched_at_ms FROM post_cache,ids WHERE post_id='11'
+        """);
+        await tester.binding.setSurfaceSize(const Size(320, 920));
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: c,
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(theme),
+              home: Builder(
+                builder: (ctx) => MediaQuery(
+                  data: MediaQuery.of(
+                    ctx,
+                  ).copyWith(textScaler: const TextScaler.linear(1.5)),
+                  child: Scaffold(
+                    body: DebugHudOverlay(
+                      child: SingleChildScrollView(
+                        child: Consumer(
+                          builder: (ctx, ref, _) =>
+                              ref.watch(debugVisibleProvider)
+                              ? const DebugWorkbenchPage()
+                              : StorageAccountSettingsPanel(onLoggedOut: () {}),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        Future<void> tap(Finder f) async {
+          await tester.ensureVisible(f.first);
+          await tester.pumpAndSettle();
+          await tester.tap(f.first);
+          await tester.pumpAndSettle();
+        }
+
+        final clearButton = find.byKey(const Key('settings_clear_cache'));
+        expect(
+          tester.getTopLeft(clearButton).dy,
+          greaterThanOrEqualTo(
+            tester.getBottomLeft(find.textContaining('永不淘汰')).dy,
+          ),
+        );
+        expect(c.read(debugVisibleProvider), isFalse);
+        final version = find.byKey(const Key('developer_version'));
+        for (var i = 0; i < 4; i++) {
+          await tap(version);
+        }
+        expect(c.read(debugVisibleProvider), isFalse);
+        await tap(version);
+        expect(prefs.getBool('developerDebugEnabled'), isTrue);
+        expect(find.byKey(const Key('debug_hud_capsule')), findsNothing);
+        expect(find.text('本地存储分布'), findsOneWidget);
+        await tap(find.text('缓存与 IR 透视'));
+        expect(
+          find.text('DRIFT SQLITE SCHEMA V${db.schemaVersion}'),
+          findsOneWidget,
+        );
+        final row = find.textContaining('楼层 1 · 11');
+        await tap(row);
+        final backToRow = find.text('返回所选楼层');
+        expect(backToRow.hitTestable(), findsOneWidget);
+        await tap(backToRow);
+        expect(row.hitTestable(), findsOneWidget);
+        await tap(row);
+        expect(find.text('Raw HTML'), findsOneWidget);
+        expect(find.text('Content IR JSON'), findsOneWidget);
+        expect(find.text('PostCompressor'), findsOneWidget);
+        await tap(find.text('免网重解析'));
+        for (var i = 0; i < 30 && find.text('写回缓存').evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+        }
+        expect(find.text('写回缓存'), findsOneWidget);
+        expect(
+          (await d.storageInspector.loadPostForInspection(
+            '4d4y',
+            '11',
+          ))!.contentHash,
+          'old',
+        );
+        await tap(find.text('写回缓存'));
+        await tap(find.text('确认执行'));
+        expect(
+          (await d.storageInspector.loadPostForInspection(
+            '4d4y',
+            '11',
+          ))!.contentHash,
+          isNot('old'),
+        );
+        await tap(find.text('4D4Y 网络与探针'));
+        expect(find.text('发送探针'), findsOneWidget);
+        await tap(find.text('AI 追踪与沙盒'));
+        await tap(find.text('123 · 123'));
+        await tap(find.text('预览提示词'));
+        expect(find.textContaining('帖子标题：123'), findsOneWidget);
+        expect(await d.usageLedger.exportRecords(), isEmpty);
+        await tap(find.text('Talker / 状态流'));
+        expect(find.text('事件时间线'), findsOneWidget);
+        await tap(find.text('导出诊断包'));
+        expect(find.text('脱敏诊断包 · JSON'), findsOneWidget);
+        await tap(find.text('关闭'));
+        await tap(find.byType(EditorialSwitch));
+        await tap(find.byKey(const Key('debug_hud_capsule')));
+        expect(find.text('打开完整调试工作台'), findsOneWidget);
+        await tap(find.text('隐藏 HUD'));
+        expect(c.read(appSettingsProvider).debugHudEnabled, isFalse);
+        await tap(find.byType(EditorialSwitch));
+        await tap(find.text('退出开发者模式'));
+        expect(find.byKey(const Key('debug_hud_capsule')), findsNothing);
+        expect(c.read(debugVisibleProvider), isFalse);
+        expect(prefs.getBool('debugHudEnabled'), isFalse);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets(
+    'Desktop debug workbench renders structured HTTP/AI traces, pane focus switcher, and semantic reparse diff without errors',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'developerDebugEnabled': true,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final adapter = Discuz7Adapter();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final scheduler = RequestScheduler();
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+      );
+      final d = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(null),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      final now = DateTime.utc(2026, 11, 28, 0, 30);
+      d.debugHub.onTrace(
+        DiscuzHttpTrace(
+          id: 'http-1',
+          timestamp: now,
+          method: 'GET',
+          uri: Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=123'),
+          statusCode: 200,
+          priority: 'user',
+          networkDurationMs: 182,
+          parseDurationMs: 24,
+          compressedBytes: 12000,
+          decodedBytes: 54000,
+          contentEncoding: 'gzip',
+          redirectCount: 0,
+          pageGuardSummary: 'authenticated(uid=204819)',
+          redactedRequestHeaders: const {'User-Agent': 'Dejavu'},
+          redactedResponseHeaders: const {'content-encoding': 'gzip'},
+          htmlSnippet: '<div class="t_msgfont">测试解码片段</div>',
+          isSwr: true,
+          isDebugProbe: false,
+        ),
+      );
+      d.debugHub.onTrace(
+        LlmTraceEvent(
+          id: 'ai-1',
+          timestamp: now,
+          providerId: 'deepseek',
+          model: 'deepseek-chat',
+          operation: 'stream',
+          feature: 'threadSummary',
+          status: 'completed',
+          ttftMs: 520,
+          totalDurationMs: 2400,
+          chunkCount: 42,
+          tokensPerSecond: 48.5,
+          estimatedPromptTokens: 1000,
+          actualUsage: const LlmUsage(
+            promptTokens: 1020,
+            completionTokens: 210,
+            cachedTokens: 512,
+          ),
+          parameterNegotiation: 'max_tokens',
+          redactedMessages: jsonEncode([
+            {'role': 'system', 'content': '你是编辑助手'},
+            {'role': 'user', 'content': '请总结本帖要点'},
+          ]),
+          outputPreview: '## 概要\n测试模型输出 [1]',
+        ),
+      );
+      final c = ProviderContainer(
+        overrides: [
+          debugBuildProvider.overrideWithValue(true),
+          appDependenciesProvider.overrideWithValue(d),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: d.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(() async {
+        c.dispose();
+        scheduler.close();
+        await adapter.close();
+        await db.close();
+        await tester.binding.setSurfaceSize(null);
+      });
+
+      await db.customStatement(
+        "INSERT INTO post_cache(site_id,post_id,thread_id,sort_key,floor,author_name,author_id,posted_at_ms,raw_html,content_json,parser_version,content_hash,fetched_at_ms) VALUES('4d4y','11','123',1,1,'作者','1',0,'<p>离线正文</p>',?,0,'old',0)",
+        [
+          ContentCodec.encode(
+            Content([
+              TextBlock([const TextRun('旧正文')]),
+            ]),
+          ),
+        ],
+      );
+
+      await tester.binding.setSurfaceSize(const Size(1440, 960));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+            home: Scaffold(body: SettingsPage(onLoggedOut: () {})),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f.first);
+        await tester.pumpAndSettle();
+        await tester.tap(f.first);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byKey(const Key('me_menu_debug')));
+      // Cache IR 3-pane focus switcher & structured diff card
+      await tap(find.text('缓存与 IR 透视'));
+      await tap(find.textContaining('楼层 1 · 11'));
+      final panes = ['Raw HTML', 'Content IR JSON', 'PostCompressor']
+          .map(
+            (name) => tester.getTopLeft(
+              find.ancestor(
+                of: find.text(name),
+                matching: find.byType(DebugCodeWell),
+              ),
+            ),
+          )
+          .toList();
+      expect(panes[1].dy, closeTo(panes[0].dy, 1));
+      expect(panes[2].dy, closeTo(panes[0].dy, 1));
+      expect(panes[0].dx, lessThan(panes[1].dx));
+      expect(panes[1].dx, lessThan(panes[2].dx));
+      await tap(find.text('聚焦 IR'));
+      expect(find.text('Content IR JSON'), findsOneWidget);
+      expect(find.text('Raw HTML'), findsNothing);
+      await tap(find.text('三栏并排'));
+      expect(find.text('Raw HTML'), findsOneWidget);
+      await tap(find.text('免网重解析'));
+      for (var i = 0; i < 30 && find.text('写回缓存').evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump();
+      }
+      expect(find.text('post_id · 11'), findsOneWidget);
+
+      // HTTP structured trace sub-views
+      await tap(find.text('4D4Y 网络与探针'));
+      await tap(find.text('viewthread.php'));
+      expect(find.text('摘要与头'), findsOneWidget);
+      await tap(find.text('解码 HTML'));
+      expect(find.textContaining('测试解码片段'), findsOneWidget);
+      await tap(find.text('原始 JSON'));
+      expect(find.text('TRACE PAYLOAD · REDACTED JSON'), findsOneWidget);
+
+      // AI structured trace dialogue decoding
+      await tap(find.text('AI 追踪与沙盒'));
+      await tap(find.text('deepseek-chat'));
+      expect(find.text('INPUT · SYSTEM'), findsOneWidget);
+      expect(find.text('INPUT · USER'), findsOneWidget);
+      expect(find.text('OUTPUT PREVIEW'), findsOneWidget);
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+}

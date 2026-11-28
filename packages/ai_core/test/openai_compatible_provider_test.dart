@@ -5,7 +5,15 @@ import 'dart:io';
 import 'package:ai_core/ai_core.dart';
 import 'package:test/test.dart';
 
+class _Observer implements LlmTraceObserver {
+  final events = <LlmTraceEvent>[];
+  @override
+  void onTrace(LlmTraceEvent event) => events.add(event);
+}
+
 void main() {
+  late _Observer observer;
+  setUp(() => observer = _Observer());
   late HttpServer server;
   late String baseUrl;
   late Future<void> Function(HttpRequest request) handler;
@@ -90,6 +98,7 @@ void main() {
     };
 
     final provider = OpenAiCompatibleProvider(
+      traceObserver: observer,
       apiKey: 'sk-super-secret-123',
       baseUrl: baseUrl,
       model: 'gpt-6.1-terra',
@@ -108,13 +117,28 @@ void main() {
 
     final resp = await provider.chat(const <LlmMessage>[
       LlmMessage.system('sys'),
-      LlmMessage.user('hi'),
+      LlmMessage.user('hi Bearer hidden sk-super-secret-123'),
       LlmMessage.assistant('prev'),
     ], opts: const LlmOptions(maxTokens: 100));
     expect(resp.text, 'OK');
     expect(resp.usage?.totalTokens, 14);
     expect(resp.usage?.cachedTokens, 4);
     expect(bodies[2]['max_completion_tokens'], 100);
+    expect(observer.events.map((e) => e.operation), [
+      'listModels',
+      'testConnection',
+      'chat',
+    ]);
+    expect(
+      observer.events[1].parameterNegotiation,
+      'fallback: max_tokens -> max_completion_tokens',
+    );
+    expect(observer.events.last.redactedMessages, isNot(contains('hidden')));
+    expect(
+      observer.events.last.redactedMessages,
+      isNot(contains('super-secret')),
+    );
+    expect(observer.events.last.actualUsage?.totalTokens, 14);
   });
 
   test(
@@ -163,6 +187,7 @@ void main() {
       };
 
       final provider = OpenAiCompatibleProvider(
+        traceObserver: observer,
         apiKey: 'sk-test-key',
         baseUrl: baseUrl,
         model: 'm',
@@ -176,6 +201,9 @@ void main() {
       expect(chunks.last.usage?.totalTokens, 25);
       expect(chunks.last.finishReason, 'stop');
 
+      expect(observer.events.single.chunkCount, 2);
+      expect(observer.events.single.ttftMs, isNotNull);
+      expect(observer.events.single.outputPreview, '你好世界');
       // Mid-stream cancel aborts with LlmCancelledException.
       final cancelToken = LlmCancelToken();
       await expectLater(() async {
@@ -185,6 +213,7 @@ void main() {
           if (chunk.text.isNotEmpty) cancelToken.cancel();
         }
       }, throwsA(isA<LlmCancelledException>()));
+      expect(observer.events.last.status, 'cancelled');
     },
   );
 
@@ -239,6 +268,7 @@ void main() {
       };
 
       final provider = OpenAiCompatibleProvider(
+        traceObserver: observer,
         apiKey: 'sk-secret-xyz',
         baseUrl: baseUrl,
         model: 'm',

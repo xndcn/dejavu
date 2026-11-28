@@ -26,6 +26,8 @@ class EditorialRequest {
     LlmCancelToken? cancelToken,
     void Function(String)? onDelta,
     int? outputLimit,
+    bool streaming = true,
+    double? temperature,
   }) async {
     cancelToken?.check();
     final now = clock().toUtc();
@@ -72,11 +74,25 @@ class EditorialRequest {
     LlmUsage? usage;
     String? finishReason;
     try {
-      await for (final chunk in provider.stream(
-        messages,
-        opts: LlmOptions(model: model, maxTokens: maxOut),
-        cancelToken: cancelToken,
-      )) {
+      final opts = LlmOptions(
+        model: model,
+        maxTokens: maxOut,
+        temperature: temperature,
+      );
+      final chunks = streaming
+          ? provider.stream(messages, opts: opts, cancelToken: cancelToken)
+          : Stream.fromFuture(
+              provider
+                  .chat(messages, opts: opts, cancelToken: cancelToken)
+                  .then(
+                    (r) => LlmChunk(
+                      text: r.text,
+                      usage: r.usage,
+                      finishReason: r.finishReason,
+                    ),
+                  ),
+            );
+      await for (final chunk in chunks) {
         cancelToken?.check();
         if (chunk.text.isNotEmpty) {
           buffer.write(chunk.text);

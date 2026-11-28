@@ -1,6 +1,7 @@
 /// Discuz! 7.2 adapter for 4D4Y.
 library;
 
+export 'src/network_observer.dart';
 export 'src/content_hash.dart';
 export 'src/content_parser.dart';
 export 'src/dates.dart';
