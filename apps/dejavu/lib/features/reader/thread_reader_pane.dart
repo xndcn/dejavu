@@ -148,6 +148,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   int? _lastVisibleSortKey;
 
   bool _positionUpdateScheduled = false;
+  bool _awaitingAnchorLayout = false;
   Timer? _readFlushDebounce;
 
   // Scroll-linked header title + contextual mobile chrome hiding
@@ -436,6 +437,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   Future<void> _flushReadProgress([ThreadSelection? selection]) async {
+    if (_awaitingAnchorLayout) return;
     final target = selection ?? widget.selection;
     final postId = _lastVisiblePostId;
     final posts = _allPosts;
@@ -469,6 +471,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     bool highlightIsAi = false,
   }) async {
     final gen = ++_generation;
+    _awaitingAnchorLayout = false;
     _anchorCancel?.cancel();
     unawaited(_anchorSub?.cancel());
     _prefetcher.cancelScope(_scopeKey);
@@ -531,9 +534,21 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
               highlightPostId ??
               (locator is ContainingPost ? locator.postId : null);
           if (targetId != null) {
+            _awaitingAnchorLayout = true;
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (!mounted) return;
-              _jumpToLoadedPost(targetId);
+              if (!mounted || gen != _generation) return;
+              // A bookmark records the first visible floor. Leaving space above
+              // it would make the previous floor the next bookmark.
+              _jumpToLoadedPost(
+                targetId,
+                alignment: highlightPostId == null ? 0 : 0.08,
+              );
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted || gen != _generation) return;
+                _awaitingAnchorLayout = false;
+                if (_listController.isAttached) _updateReadingPosition();
+              });
+              WidgetsBinding.instance.scheduleFrame();
               if (highlightPostId != null) {
                 _triggerSpotlight(targetId, isAi: highlightIsAi);
               }
@@ -603,6 +618,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       );
       if (!mounted || gen != _generation) return;
 
+      // A cache hit can complete between a scroll notification and layout.
+      // Sample the floor for the new scroll offset before inserting the page.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || gen != _generation) return;
       final anchor = _captureTopVisibleAnchor();
       final oldMaxExtent = _scrollController.hasClients
           ? _scrollController.position.maxScrollExtent
@@ -631,17 +650,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   ({String postId, double viewportTop})? _captureTopVisibleAnchor() {
-    for (final post in _visiblePosts) {
-      final ctx = _postKeys[post.id]?.currentContext;
-      if (ctx == null) continue;
-      final box = ctx.findRenderObject() as RenderBox?;
-      if (box == null || !box.hasSize) continue;
-      final top = box.localToGlobal(Offset.zero).dy;
-      if (top + box.size.height > 64) {
-        return (postId: post.id, viewportTop: top);
-      }
-    }
-    return null;
+    if (!_listController.isAttached) return null;
+    final index = _listController.visibleRange?.$1;
+    final posts = _visiblePosts;
+    if (index == null || index >= posts.length) return null;
+    final post = posts[index];
+    final box = _postKeys[post.id]?.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return null;
+    return (postId: post.id, viewportTop: box.localToGlobal(Offset.zero).dy);
   }
 
   void _stabilizePrependAnchor({
@@ -792,7 +808,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     return (title: _title, boardId: _boardId, posts: List.of(_allPosts));
   }
 
-  void _jumpToLoadedPost(String postId, {bool animate = false}) {
+  void _jumpToLoadedPost(
+    String postId, {
+    bool animate = false,
+    double alignment = 0.08,
+  }) {
     final posts = _visiblePosts;
     final index = posts.indexWhere((p) => p.id == postId);
     if (index == -1 || !_listController.isAttached) return;
@@ -806,7 +826,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         _listController.animateToItem(
           index: idx,
           scrollController: _scrollController,
-          alignment: 0.08,
+          alignment: alignment,
           duration: (_) => DejavuMotion.standard(context),
           curve: (_) => DejavuMotion.standardCurve,
         );
@@ -814,7 +834,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         _listController.jumpToItem(
           index: idx,
           scrollController: _scrollController,
-          alignment: 0.08,
+          alignment: alignment,
         );
       }
     }
@@ -866,7 +886,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _chrome.value = (showTitle: pos.pixels > 130, hidden: hidden);
 
     // Bidirectional auto-pagination within 200px of edges.
-    if (pos.pixels <= 200 && _minLoadedPage > 1) {
+    // Prepending samples the current layout. During a restore that layout
+    // still belongs to the initial page position until the jump is painted.
+    if (!_awaitingAnchorLayout && pos.pixels <= 200 && _minLoadedPage > 1) {
       unawaited(_loadPreviousPage());
     }
     if (pos.maxScrollExtent - pos.pixels <= 200 &&
@@ -888,6 +910,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   void _updateReadingPosition() {
+    if (_awaitingAnchorLayout) return;
     final visibleRange = _listController.visibleRange;
     final posts = _visiblePosts;
     if (visibleRange != null && posts.isNotEmpty) {
@@ -1041,6 +1064,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final opAuthorId =
         _opAuthorId ?? (allPosts.isNotEmpty ? allPosts.first.authorId : null);
     final pageStarts = _index.pageStarts;
+    final loadingPrevious = _loadingPages.contains(_minLoadedPage - 1);
 
     final avatarCache = ref.watch(avatarCacheProvider);
     final adapter = ref.watch(forumAdapterProvider);
@@ -1081,17 +1105,16 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                       child: Center(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 14),
-                          child: _loadingPages.contains(_minLoadedPage - 1)
-                              ? const EditorialPulseSkeleton(
-                                  width: 140,
-                                  height: 16,
-                                )
-                              : EditorialButton(
-                                  label: '加载上一页（第 ${_minLoadedPage - 1} 页）',
-                                  compact: true,
-                                  variant: EditorialButtonVariant.subtle,
-                                  onPressed: _loadPreviousPage,
-                                ),
+                          child: EditorialButton(
+                            label: loadingPrevious
+                                ? '正在加载上一页…'
+                                : '加载上一页（第 ${_minLoadedPage - 1} 页）',
+                            compact: true,
+                            variant: EditorialButtonVariant.subtle,
+                            onPressed: loadingPrevious
+                                ? null
+                                : _loadPreviousPage,
+                          ),
                         ),
                       ),
                     ),

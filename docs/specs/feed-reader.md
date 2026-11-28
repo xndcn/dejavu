@@ -1,7 +1,7 @@
 # 列表、阅读画布与媒体画廊（`feed-reader`）
 
 > 状态：M3.4–M3.5 & v4.0 双端走查精修已完整实现  
-> 核对日期：2026-11-27  
+> 核对日期：2026-11-28\
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.2–6.3、[`docs/interaction-spec.md`](../interaction-spec.md) §1、§3–4
 
 ## 实现锚点
@@ -11,7 +11,7 @@
 | S2 三轨列表行与共享网格 `FeedRowGrid`、标题旁注读点与头像下发帖日期、内联标题标签与双人底栏、右轨回复数胶囊与附图 / AI 图标、键盘焦点高亮、桌面右键/移动长按「生成/查看 AI 总结」、移动横滑手势与 150ms 意图预取 | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart) | `apps/dejavu/test/feed_test.dart` |
 | 复用 `FeedRowGrid` 的双行标题加载骨架、双层折叠报头、原位展开置顶抽屉、分段排序、`j/k` 自动平滑滚入视口、顶部零遮挡内联条 / 下滑悬浮胶囊双态 SWR 更新提示、自适应子版块弹窗 | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) | `apps/dejavu/test/feed_test.dart` |
 | 8 类 Block + 5 类 Inline IR 渲染、生命周期安全的 `_ManagedInlineRichText` 链接识别器释放、颜色对比度适配、智能视频卡片、480px 长图夹紧与 2-up 网格 | [`content_view.dart`](../../apps/dejavu/lib/features/reader/content_view.dart) | `apps/dejavu/test/reader_test.dart` |
-| 680px 阅读画布、响应式窄栏顶栏、楼层吸顶元信息栏（作者/时间/楼层号随楼层吸顶并随底边顶出）、首楼下内联 AI 脉络速览卡、单楼「问 AI 解读本楼」、滚动联动标题栏、一键「只看楼主」、书页脚分割线、`← 返回 #X 楼` 上下文胶囊与前插页锚点补偿 | [`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) | `apps/dejavu/test/reader_test.dart`、`scroll_perf_and_anchor_test.dart` |
+| 680px 阅读画布、响应式窄栏顶栏、按已存楼层续读、楼层吸顶元信息栏（作者/时间/楼层号随楼层吸顶并随底边顶出）、首楼下内联 AI 脉络速览卡、单楼「问 AI 解读本楼」、滚动联动标题栏、一键「只看楼主」、书页脚分割线、`← 返回 #X 楼` 上下文胶囊与前插页锚点补偿 | [`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) | `apps/dejavu/test/reader_test.dart`、`scroll_perf_and_anchor_test.dart`、[双端续读集成测试](../../apps/dejavu/integration_test/browse_flow_test.dart) |
 | 自适应 `Aa` 排印工作室（桌面居中浮层卡 / 移动底部抽屉、含中文衬线/无衬线真实字体标本卡）与精密刻度触觉跳页器 | [`reader_sheets.dart`](../../apps/dejavu/lib/features/reader/reader_sheets.dart) | `apps/dejavu/test/reader_test.dart`、`shell_test.dart` |
 | 全屏暗房图片画廊、Hero 共享转场、刘海屏安全隐藏偏移、桌面鼠标左右翻页箭头与下拉阻尼关闭 | [`image_gallery_page.dart`](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart) | `apps/dejavu/test/reader_test.dart` |
 
@@ -31,7 +31,7 @@
 - 滚动浏览帖子正文时，通过 Sliver 管线原生吸顶层（`_SliverStickyFloorOverlay` + `AbstractLayoutBuilder` 同步布局回调）在 `RenderViewport.performLayout` 阶段（含 `SuperSliverList` 高度校正 `scrollOffsetCorrection` 重排后）直接将当前楼层的作者、发帖时间与楼层号元信息栏固定在视口坐标 `y = 0`，避免列表项重绘、双层位移抵消抖动与 1 帧滞后；楼层间（含首楼下内联 AI 脉络卡与跨页书页脚分割线）零间隙衔接，上一楼吸顶栏保持固定直至下一楼元信息栏触及其底边并逐像素平滑顶出接替，吸顶区拦截点击穿透且支持右键/长按楼层菜单；移动端隐藏顶栏时紧贴进度发丝线下方呈现。回归覆盖 [scroll_perf_and_anchor_test.dart](../../apps/dejavu/test/scroll_perf_and_anchor_test.dart)。
 - 点击任意楼层（含吸顶栏）的作者头像或用户名弹出他人成员档案弹层/右侧抽屉（[member_dossier_sheet.dart](../../apps/dejavu/lib/features/profile/member_dossier_sheet.dart)）：利用楼层 `AuthorPreview` 零等待展示身份并后台 SWR 补齐 `space.php` 完整资料，支持一键「本帖只看 TA」、查看本地缓存交集与实时分页拉取 TA 的主题；阅读器同时以 90 秒闲置暂停策略采集有效阅读时长落入 `reading_activity`。回归覆盖 [settings_test.dart](../../apps/dejavu/test/settings_test.dart)。
 
-- [阅读器](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)在切帖或退出时先捕获当前帖号、可见楼层和回复数，再异步写入活动与阅读断点。档案首页和足迹列表可在写入完成后立即反映新的阅读位置。
+- [阅读器](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)在切帖或退出时先捕获当前帖号、可见楼层和回复数，再异步写入活动与阅读断点。Android 和 Linux 重开帖子时将已存楼层的起点对齐阅读区顶部，以滚动后的首个可见楼层更新断点。恢复跳转完成布局前保留原断点。续读到页首时，后续滚动才触发自动前插上一页。前插控件在加载期间保持高度，阅读器在本帧布局完成后采样可见楼层进行位置补偿。在同一楼内小幅滚动后反复进出应仍回到该楼，主动回滚到较早楼层后则从较早楼层续读。档案首页和足迹列表可在写入完成后立即反映新的阅读位置。
 
 - [EditorialFeedPane](../../apps/dejavu/lib/features/feed/feed_page.dart) 同时承载版块与作者主题。作者视图显示作者名、搜索结果总数和独立的未读筛选，使用论坛返回的下一页链接续查；搜索结果复用主列表的去重、读点、续读、交易标记和帖子操作。翻页失败保留已加载结果并提供「重试下一页」。[双端导航与断网重试测试](../../apps/dejavu/test/settings_test.dart)
 
