@@ -15,9 +15,11 @@ enum AiFeature {
 }
 
 final class AiBudgetConfig {
+  static const defaultMaxOutputTokens = 3200;
+
   const AiBudgetConfig({
     this.contextWindow = 128000,
-    this.maxOutputTokens = 900,
+    this.maxOutputTokens = defaultMaxOutputTokens,
     this.dailyTokenLimit = 300000,
     this.monthlyTokenLimit = 5000000,
     this.inputPricePerMillion,

@@ -10,8 +10,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
-import '../ai_studio/thread_summary_panel.dart';
 import 'prompt_workshop.dart';
+import 'output_limit_field.dart';
 import '../debug/debug_widgets.dart' show confirmDebug;
 import 'usage_ledger_page.dart';
 
@@ -316,6 +316,37 @@ class _ReadingSpecimen extends StatelessWidget {
   }
 }
 
+class AiEngineSettingsPage extends StatelessWidget {
+  const AiEngineSettingsPage({
+    this.providerBuilder,
+    this.csvExportDirectoryOverride,
+    this.revealOutputLimit = false,
+    super.key,
+  });
+
+  final LlmProviderBuilder? providerBuilder;
+  final Directory? csvExportDirectoryOverride;
+  final bool revealOutputLimit;
+
+  @override
+  Widget build(BuildContext context) => EditorialSettingsSubpageScaffold(
+    kicker: 'BYO AI STUDIO & LEDGER',
+    title: 'AI 引擎与预算账本',
+    child: AiEngineSettingsPanel(
+      providerBuilder: providerBuilder,
+      csvExportDirectoryOverride: csvExportDirectoryOverride,
+      revealOutputLimit: revealOutputLimit,
+    ),
+  );
+
+  static Future<void> openAtOutputLimit(BuildContext context) =>
+      Navigator.of(context, rootNavigator: true).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => const AiEngineSettingsPage(revealOutputLimit: true),
+        ),
+      );
+}
+
 /// Secondary panel 2: BYO OpenAI-compatible LLM configuration & Token Usage Ledger.
 class AiEngineSettingsPanel extends ConsumerStatefulWidget {
   const AiEngineSettingsPanel({
@@ -323,9 +354,11 @@ class AiEngineSettingsPanel extends ConsumerStatefulWidget {
     this.providerBuilder,
     this.csvExportDirectoryOverride,
     this.desktopSplit = false,
+    this.revealOutputLimit = false,
   });
 
   final bool desktopSplit;
+  final bool revealOutputLimit;
   final LlmProviderBuilder? providerBuilder;
   final Directory? csvExportDirectoryOverride;
 
@@ -335,10 +368,13 @@ class AiEngineSettingsPanel extends ConsumerStatefulWidget {
 }
 
 class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
+  final _outputLimitAnchor = GlobalKey();
   late final TextEditingController _baseUrlCtrl;
   late final TextEditingController _modelCtrl;
   late final TextEditingController _apiKeyCtrl;
-  late final TextEditingController _contextCtrl;
+  late int _contextWindow;
+  int? get _draftOutputLimit =>
+      OutputLimitField.parse(_maxOutCtrl.text, _contextWindow);
   late final TextEditingController _maxOutCtrl;
   late final TextEditingController _dailyLimitCtrl;
   late final TextEditingController _monthlyLimitCtrl;
@@ -371,6 +407,14 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     super.initState();
     final s = ref.read(appSettingsProvider);
     unawaited(_refreshCount());
+    if (widget.revealOutputLimit) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = _outputLimitAnchor.currentContext;
+        if (target != null) {
+          unawaited(Scrollable.ensureVisible(target, alignment: 0.24));
+        }
+      });
+    }
     _presetId = s.llmPresetId;
     _aiEnabled = s.aiEnabled;
     _threadSummaryEnabled = s.threadSummaryEnabled;
@@ -379,7 +423,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     _baseUrlCtrl = TextEditingController(text: s.llmBaseUrl);
     _modelCtrl = TextEditingController(text: s.llmModel);
     _apiKeyCtrl = TextEditingController(text: s.apiKey);
-    _contextCtrl = TextEditingController(text: '${s.contextWindow}');
+    _contextWindow = s.contextWindow;
     _maxOutCtrl = TextEditingController(text: '${s.maxOutputTokens}');
     _dailyLimitCtrl = TextEditingController(text: '${s.dailyTokenLimit}');
     _monthlyLimitCtrl = TextEditingController(text: '${s.monthlyTokenLimit}');
@@ -397,7 +441,6 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     _baseUrlCtrl.dispose();
     _modelCtrl.dispose();
     _apiKeyCtrl.dispose();
-    _contextCtrl.dispose();
     _maxOutCtrl.dispose();
     _dailyLimitCtrl.dispose();
     _monthlyLimitCtrl.dispose();
@@ -416,8 +459,8 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
       llmBaseUrl: _baseUrlCtrl.text.trim(),
       llmModel: _modelCtrl.text.trim(),
       apiKey: _apiKeyCtrl.text.trim(),
-      contextWindow: int.tryParse(_contextCtrl.text.trim()) ?? 128000,
-      maxOutputTokens: int.tryParse(_maxOutCtrl.text.trim()) ?? 900,
+      contextWindow: _contextWindow,
+      maxOutputTokens: _draftOutputLimit ?? current.maxOutputTokens,
       dailyTokenLimit: int.tryParse(_dailyLimitCtrl.text.trim()) ?? 300000,
       monthlyTokenLimit: int.tryParse(_monthlyLimitCtrl.text.trim()) ?? 5000000,
       inputPricePerMillion: double.tryParse(_inPriceCtrl.text.trim()),
@@ -428,6 +471,8 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
   }
 
   Future<void> _saveLlmSettings() async {
+    final maxOut = _draftOutputLimit;
+    if (maxOut == null) return;
     final ctrl = ref.read(appSettingsProvider.notifier);
     final ok = await ctrl.saveLlmConfig(
       aiEnabled: _aiEnabled,
@@ -436,8 +481,8 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
       presetId: _presetId,
       baseUrl: _baseUrlCtrl.text,
       model: _modelCtrl.text,
-      contextWindow: int.tryParse(_contextCtrl.text.trim()) ?? 128000,
-      maxOutputTokens: int.tryParse(_maxOutCtrl.text.trim()) ?? 900,
+      contextWindow: _contextWindow,
+      maxOutputTokens: maxOut,
       dailyTokenLimit: int.tryParse(_dailyLimitCtrl.text.trim()) ?? 300000,
       monthlyTokenLimit: int.tryParse(_monthlyLimitCtrl.text.trim()) ?? 5000000,
       inputPricePerMillion: double.tryParse(_inPriceCtrl.text.trim()),
@@ -652,7 +697,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                           if (preset.baseUrl.isNotEmpty) {
                             _baseUrlCtrl.text = preset.baseUrl;
                           }
-                          _contextCtrl.text = '${preset.defaultContextWindow}';
+                          _contextWindow = preset.defaultContextWindow;
                         });
                       },
                       borderRadius: BorderRadius.circular(
@@ -761,6 +806,13 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                   ],
                 ),
               ],
+              const SizedBox(height: 18),
+              OutputLimitField(
+                key: _outputLimitAnchor,
+                controller: _maxOutCtrl,
+                contextWindow: _contextWindow,
+                onChanged: () => setState(() => _saveNotice = null),
+              ),
               const SizedBox(height: 14),
               Row(
                 children: <Widget>[
@@ -816,7 +868,9 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                     label: '保存配置',
                     icon: FLucideIcons.check,
                     variant: EditorialButtonVariant.ai,
-                    onPressed: _saveLlmSettings,
+                    onPressed: _draftOutputLimit == null
+                        ? null
+                        : _saveLlmSettings,
                   ),
                   EditorialButton(
                     key: const Key('settings_test_connection'),

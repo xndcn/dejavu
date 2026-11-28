@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
-import '../ai_studio/thread_summary_panel.dart';
+import '../../core/settings_state.dart';
 import '../profile/footprint_page.dart';
 import '../profile/profile_widgets.dart';
 import 'settings_subpages.dart';
@@ -147,13 +147,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         title: '外观与阅读排印',
         child: AppearanceSettingsPanel(),
       ),
-      MeWorkspaceSection.ai => EditorialSettingsSubpageScaffold(
-        kicker: 'BYO AI STUDIO & LEDGER',
-        title: 'AI 引擎与预算账本',
-        child: AiEngineSettingsPanel(
-          providerBuilder: widget.providerBuilder,
-          csvExportDirectoryOverride: widget.csvExportDirectoryOverride,
-        ),
+      MeWorkspaceSection.ai => AiEngineSettingsPage(
+        providerBuilder: widget.providerBuilder,
+        csvExportDirectoryOverride: widget.csvExportDirectoryOverride,
       ),
       MeWorkspaceSection.storage => EditorialSettingsSubpageScaffold(
         kicker: 'STORAGE & SESSION',

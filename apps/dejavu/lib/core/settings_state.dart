@@ -118,7 +118,15 @@ class File0600SecretStore implements SecretStore {
   }
 }
 
+typedef LlmProviderBuilder = LlmProvider? Function(AppSettings settings);
+
 class AppSettings {
+  static const minimumOutputTokens = 200;
+  static int maximumOutputTokens(int contextWindow) =>
+      TokenEstimator.maximumOutputForWindow(
+        contextWindow,
+      ).clamp(minimumOutputTokens, 4000);
+
   const AppSettings({
     this.themePreference = DejavuThemePreference.system,
     this.bodyFontSize = 15.5,
@@ -137,7 +145,7 @@ class AppSettings {
     this.llmBaseUrl = 'https://api.openai.com/v1',
     this.llmModel = '',
     this.contextWindow = 128000,
-    this.maxOutputTokens = 900,
+    this.maxOutputTokens = AiBudgetConfig.defaultMaxOutputTokens,
     this.dailyTokenLimit = 300000,
     this.monthlyTokenLimit = 5000000,
     this.inputPricePerMillion,
@@ -280,6 +288,10 @@ class AppSettingsController extends Notifier<AppSettings> {
             .firstOrNull ??
         SecretFallbackMode.secure;
     _selectSecretStore(mode);
+    final contextWindow = (prefs.getInt('contextWindow') ?? 128000).clamp(
+      4000,
+      1000000,
+    );
     return AppSettings(
       developerDebugEnabled: prefs.getBool('developerDebugEnabled') ?? false,
       debugHudEnabled: prefs.getBool('debugHudEnabled') ?? false,
@@ -304,14 +316,14 @@ class AppSettingsController extends Notifier<AppSettings> {
       llmPresetId: prefs.getString('llmPresetId') ?? 'openai',
       llmBaseUrl: prefs.getString('llmBaseUrl') ?? 'https://api.openai.com/v1',
       llmModel: prefs.getString('llmModel') ?? '',
-      contextWindow: (prefs.getInt('contextWindow') ?? 128000).clamp(
-        4000,
-        1000000,
-      ),
-      maxOutputTokens: (prefs.getInt('maxOutputTokens') ?? 900).clamp(
-        200,
-        4000,
-      ),
+      contextWindow: contextWindow,
+      maxOutputTokens:
+          (prefs.getInt('maxOutputTokens') ??
+                  AiBudgetConfig.defaultMaxOutputTokens)
+              .clamp(
+                AppSettings.minimumOutputTokens,
+                AppSettings.maximumOutputTokens(contextWindow),
+              ),
       dailyTokenLimit: prefs.getInt('dailyTokenLimit') ?? 300000,
       monthlyTokenLimit: prefs.getInt('monthlyTokenLimit') ?? 5000000,
       inputPricePerMillion: prefs.getDouble('inputPricePerMillion'),
@@ -471,6 +483,7 @@ class AppSettingsController extends Notifier<AppSettings> {
     double? outputPricePerMillion,
     String? apiKey,
   }) async {
+    final window = contextWindow.clamp(4000, 1000000);
     final trimmedUrl = baseUrl.trim();
     final trimmedModel = model.trim();
     final next = state.copyWith(
@@ -480,8 +493,11 @@ class AppSettingsController extends Notifier<AppSettings> {
       llmPresetId: presetId,
       llmBaseUrl: trimmedUrl,
       llmModel: trimmedModel,
-      contextWindow: contextWindow.clamp(4000, 1000000),
-      maxOutputTokens: maxOutputTokens.clamp(200, 4000),
+      contextWindow: window,
+      maxOutputTokens: maxOutputTokens.clamp(
+        AppSettings.minimumOutputTokens,
+        AppSettings.maximumOutputTokens(window),
+      ),
       dailyTokenLimit: dailyTokenLimit < 0 ? 0 : dailyTokenLimit,
       monthlyTokenLimit: monthlyTokenLimit < 0 ? 0 : monthlyTokenLimit,
       inputPricePerMillion: inputPricePerMillion,
@@ -492,6 +508,7 @@ class AppSettingsController extends Notifier<AppSettings> {
     );
     state = next;
 
+    await prefs.setInt('maxOutputTokens', next.maxOutputTokens);
     await prefs.setBool('aiEnabled', next.aiEnabled);
     await prefs.setBool('threadSummaryEnabled', next.threadSummaryEnabled);
     await prefs.setString('aiUserInterests', next.aiUserInterests);
@@ -499,7 +516,6 @@ class AppSettingsController extends Notifier<AppSettings> {
     await prefs.setString('llmBaseUrl', next.llmBaseUrl);
     await prefs.setString('llmModel', next.llmModel);
     await prefs.setInt('contextWindow', next.contextWindow);
-    await prefs.setInt('maxOutputTokens', next.maxOutputTokens);
     await prefs.setInt('dailyTokenLimit', next.dailyTokenLimit);
     await prefs.setInt('monthlyTokenLimit', next.monthlyTokenLimit);
     if (next.inputPricePerMillion != null) {

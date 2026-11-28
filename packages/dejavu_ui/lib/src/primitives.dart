@@ -206,12 +206,14 @@ class EditorialStatusBanner extends StatelessWidget {
     this.tone = EditorialBannerTone.warn,
     this.actionLabel,
     this.onAction,
+    this.wrapActionOnNarrow = false,
   });
 
   final String message;
   final EditorialBannerTone tone;
   final String? actionLabel;
   final VoidCallback? onAction;
+  final bool wrapActionOnNarrow;
 
   @override
   Widget build(BuildContext context) {
@@ -223,6 +225,25 @@ class EditorialStatusBanner extends StatelessWidget {
       EditorialBannerTone.ai => tokens.accentAi,
     };
 
+    final action = actionLabel == null || onAction == null
+        ? null
+        : TextButton(
+            onPressed: onAction,
+            style: TextButton.styleFrom(
+              foregroundColor: color,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              actionLabel!,
+              style: type.uiLabel.copyWith(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+          );
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -232,44 +253,44 @@ class EditorialStatusBanner extends StatelessWidget {
           bottom: BorderSide(color: color.withValues(alpha: 0.25)),
         ),
       ),
-      child: Row(
-        children: <Widget>[
-          Icon(
-            tone == EditorialBannerTone.ai
-                ? FLucideIcons.sparkles
-                : FLucideIcons.triangleAlert,
-            size: 14,
-            color: color,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              message,
-              style: type.uiLabel.copyWith(fontSize: 12.5, color: color),
-            ),
-          ),
-          if (actionLabel != null && onAction != null)
-            TextButton(
-              onPressed: onAction,
-              style: TextButton.styleFrom(
-                foregroundColor: color,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              child: Text(
-                actionLabel!,
-                style: type.uiLabel.copyWith(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final textScale = MediaQuery.textScalerOf(context).scale(12.5) / 12.5;
+          final wrap =
+              wrapActionOnNarrow &&
+              action != null &&
+              constraints.maxWidth < 240 * textScale;
+          final row = Row(
+            crossAxisAlignment: wrap
+                ? CrossAxisAlignment.start
+                : CrossAxisAlignment.center,
+            children: [
+              Padding(
+                padding: EdgeInsets.only(top: wrap ? 3 : 0),
+                child: Icon(
+                  tone == EditorialBannerTone.ai
+                      ? FLucideIcons.sparkles
+                      : FLucideIcons.triangleAlert,
+                  size: 14,
                   color: color,
                 ),
               ),
-            ),
-        ],
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  message,
+                  style: type.uiLabel.copyWith(fontSize: 12.5, color: color),
+                ),
+              ),
+              if (!wrap) ?action,
+            ],
+          );
+          if (!wrap) return row;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [row, const SizedBox(height: 4), action],
+          );
+        },
       ),
     );
   }

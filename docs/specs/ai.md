@@ -43,3 +43,9 @@
 [OpenAiCompatibleProvider](../../packages/ai_core/lib/src/openai_compatible_provider.dart) 可向 [LlmTraceObserver](../../packages/ai_core/lib/src/llm_trace.dart) 上报聊天、流、模型列表和连接测试。每次调用独立记录实际参数协商、首个非空文本块的延迟、文本块数、总耗时与用量；未收到首字时 TTFT 为空。输入输出逐项脱敏并各限 64 KiB。真实沙盒请求经过 [EditorialRequest](../../packages/ai_core/lib/src/editorial_request.dart) 的预算检查、取消与用量登记，以 debugProbe 分类。[传输与取消回归](../../packages/ai_core/test/openai_compatible_provider_test.dart)
 
 [previewSummaryPrompt](../../packages/ai_core/lib/src/thread_summary_service.dart) 通过生产 PromptRegistry、PostCompressor 与单次请求消息构建器预览全帖重新生成，使用相同校准系数和分段预算。此方法没有模型、写库或账本依赖。[零 Token 回归](../../packages/ai_core/test/prompt_preview_test.dart)
+
+## 输出长度与截断恢复
+
+- [AI 预算配置](../../packages/ai_core/lib/src/stores.dart)默认单次最多输出 3200 Token。摘要提示词预览用同一默认值为输出预留空间。
+- [单帖摘要](../../packages/ai_core/lib/src/thread_summary_service.dart)与[情报和追问请求](../../packages/ai_core/lib/src/editorial_request.dart)在模型返回 `length` 时登记本次用量（无回报时估算），抛出携带实际请求上限的 `LlmOutputLimitException`。单次、增量、分段与各层合并均在写入前终止。最终摘要可携带未保存的正文供当次预览，中间分段片段仅供内部计算。旧版正文、引用映射、覆盖楼层和会话保持完整。[摘要测试](../../packages/ai_core/test/thread_summary_service_test.dart) · [情报与追问测试](../../packages/ai_core/test/thread_qa_service_test.dart)
+- [推荐追问刷新](../../packages/ai_core/lib/src/thread_qa_service.dart)使用独立的短问题指令，要求只返回三行、每问最多 16 字，专用额度为 150 Token，仍受全局单次上限约束。截断时保留原推荐并允许手动重试。

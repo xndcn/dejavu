@@ -123,9 +123,7 @@ class EditorialRequest {
     }
     cancelToken?.check();
     if (finishReason == 'length') {
-      throw const LlmOtherException(
-        '输出达到 Token 上限，本次结果未保存。可缩短提示词要求或调高最大输出 Token 后重试。',
-      );
+      throw LlmOutputLimitException(maxOut);
     }
     if (buffer.toString().trim().isEmpty) {
       throw const LlmOtherException('模型返回空正文，请重试');

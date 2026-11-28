@@ -11,10 +11,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
 import '../reader/thread_reader_pane.dart';
+import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 import 'markdown_editorial_view.dart';
 import 'streaming_markdown.dart';
-
-typedef LlmProviderBuilder = LlmProvider? Function(AppSettings settings);
 
 enum AiStudioTab { summary, qa }
 
@@ -147,7 +146,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   LlmCancelToken? _cancelToken;
 
   LlmUsage? _lastUsage;
-  Set<SummaryNotice> _notices = const <SummaryNotice>{};
+  LlmOutputLimitException? _summaryLimit;
+  bool _retryFullSummary = false;
+  LlmOutputLimitException? _qaLimit;
+  bool _followupLimit = false;
   String? _errorMessage;
   bool _budgetExceeded = false;
   int _loadedPostsCount = 0;
@@ -222,7 +224,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       _cached = null;
       _errorMessage = null;
       _budgetExceeded = false;
-      _notices = const <SummaryNotice>{};
+      _summaryLimit = null;
+      _qaLimit = null;
       _applySession(null);
       _qaPostIdsBySeq = const <int, String>{};
       _focusedPostId = widget.initialFocusedPostId;
@@ -347,6 +350,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
     if (provider == null) {
       setState(() {
+        _summaryLimit = null;
         _errorMessage = '请先在设置中配置兼容 OpenAI 的模型端点与模型名';
         _budgetExceeded = false;
       });
@@ -367,7 +371,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       );
       _errorMessage = null;
       _budgetExceeded = false;
-      _notices = const <SummaryNotice>{};
+      _summaryLimit = null;
     });
 
     try {
@@ -421,7 +425,6 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         _cached = result.summary;
         _currentHash = result.summary.promptHash;
         _lastUsage = result.usage;
-        _notices = result.notices;
         _loadedPostsCount = posts.length;
         _highestKnownSortKey = posts.last.sortKey;
       });
@@ -429,6 +432,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       if (!mounted || _cancelToken != token) return;
       setState(() {
         _generating = false;
+      });
+    } on LlmOutputLimitException catch (error) {
+      if (!mounted || _cancelToken != token) return;
+      setState(() {
+        _generating = false;
+        _summaryLimit = error;
+        _retryFullSummary = forceRegenerate;
       });
     } on LlmBudgetExceededException catch (error) {
       if (!mounted || _cancelToken != token) return;
@@ -474,6 +484,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
     if (provider == null) {
       setState(() {
+        _qaLimit = null;
         _errorMessage = '请先在设置中配置兼容 OpenAI 的模型端点与模型名';
         _budgetExceeded = false;
       });
@@ -482,13 +493,14 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
     final token = LlmCancelToken();
     _qaCancelToken = token;
-    _qaController.clear();
+    if (!refresh) _qaController.clear();
     final focusId = _focusedPostId;
     final focusFloor = _focusedFloor;
 
     setState(() {
       _activeTab = AiStudioTab.qa;
       _qaGenerating = true;
+      _qaLimit = null;
       _qaProgress = AiStageProgress(
         stepIndex: 1,
         totalSteps: refresh ? 1 : 2,
@@ -585,6 +597,21 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         _qaGenerating = false;
         _qaActiveQuestion = '';
       });
+    } on LlmOutputLimitException catch (error) {
+      if (!mounted || _qaCancelToken != token) return;
+      setState(() {
+        _qaGenerating = false;
+        _qaActiveQuestion = '';
+        _qaLimit = error;
+        _followupLimit = refresh;
+        if (!refresh) {
+          _editing = index ?? _editing;
+          _qaController.value = TextEditingValue(
+            text: question,
+            selection: TextSelection.collapsed(offset: question.length),
+          );
+        }
+      });
     } on LlmBudgetExceededException catch (error) {
       if (!mounted || _qaCancelToken != token) return;
       setState(() {
@@ -661,7 +688,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     await ref.read(threadQaStoreProvider).clear(site, id);
     unawaited(HapticFeedback.lightImpact());
     if (mounted && id == widget.selection.threadId) {
-      setState(() => _applySession(null));
+      setState(() {
+        _qaLimit = null;
+        _applySession(null);
+      });
     }
   }
 
@@ -762,6 +792,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                     ),
                     const Spacer(),
                     if (_activeTab == AiStudioTab.summary &&
+                        _summaryLimit == null &&
                         !_generating &&
                         _cached != null)
                       Padding(
@@ -842,7 +873,17 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
             ),
           ),
 
-          if (_budgetExceeded && _errorMessage != null)
+          if (_activeTab == AiStudioTab.qa && _qaLimit != null)
+            EditorialStatusBanner(
+              tone: EditorialBannerTone.warn,
+              message: _qaLimit!.message,
+              wrapActionOnNarrow: true,
+              actionLabel: _followupLimit ? '再换一批' : '调整输出上限',
+              onAction: _followupLimit
+                  ? () => _askQuestion('换一批', refresh: true)
+                  : () => AiEngineSettingsPage.openAtOutputLimit(context),
+            )
+          else if (_budgetExceeded && _errorMessage != null)
             EditorialStatusBanner(
               tone: EditorialBannerTone.warn,
               message: _errorMessage!,
@@ -925,6 +966,53 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         ],
       );
     }
+    final limit = _summaryLimit;
+    if (limit != null) {
+      return ListView(
+        controller: widget.scrollController,
+        padding: const EdgeInsets.all(16),
+        children: [
+          EditorialStatusBanner(
+            tone: EditorialBannerTone.warn,
+            message: _cached == null
+                ? limit.message
+                : '${limit.message}已保留上一版摘要。',
+            actionLabel: '调整输出上限',
+            wrapActionOnNarrow: true,
+            onAction: () => AiEngineSettingsPage.openAtOutputLimit(context),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              EditorialButton(
+                label: '重新生成',
+                compact: true,
+                variant: EditorialButtonVariant.ai,
+                onPressed: () => _generate(forceRegenerate: _retryFullSummary),
+              ),
+              if (_cached != null)
+                EditorialButton(
+                  label: '查看已保存摘要',
+                  compact: true,
+                  variant: EditorialButtonVariant.subtle,
+                  onPressed: () => setState(() => _summaryLimit = null),
+                ),
+            ],
+          ),
+          if (limit.partialSummary.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            Text(
+              '本次未完成的摘要',
+              style: type.microCaps.copyWith(color: tokens.accentAi),
+            ),
+            const SizedBox(height: 8),
+            AiEditorialMarkdownView(markdown: limit.partialSummary),
+          ],
+        ],
+      );
+    }
     if (_cached != null) {
       return ListView(
         controller: widget.scrollController,
@@ -941,14 +1029,6 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                   actionLabel: '重新生成',
                   onAction: () => unawaited(_generate(forceRegenerate: true)),
                 ),
-              ),
-            ),
-          if (_notices.contains(SummaryNotice.truncated))
-            const Padding(
-              padding: EdgeInsets.only(bottom: 10),
-              child: EditorialStatusBanner(
-                tone: EditorialBannerTone.warn,
-                message: '输出因长度上限略作截断，可在设置中调高最大输出 Token。',
               ),
             ),
           AiEditorialMarkdownView(
@@ -1430,7 +1510,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                   children: <Widget>[
                     Expanded(
                       child: Text(
-                        _cached == null
+                        _summaryLimit != null
+                            ? settings.llmModel
+                            : _cached == null
                             ? (settings.llmModel.isEmpty
                                   ? '未配置模型'
                                   : settings.llmModel)
@@ -1441,7 +1523,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    if (_cached != null)
+                    if (_summaryLimit == null && _cached != null)
                       IconButton(
                         tooltip: _copiedSummary ? '已复制摘要' : '复制摘要 Markdown',
                         visualDensity: VisualDensity.compact,

@@ -17,12 +17,7 @@ typedef SummaryDryRunPreview = ({
   int postCount,
 });
 
-enum SummaryNotice {
-  truncated,
-  usageEstimated,
-  suggestSmallerContext,
-  largeInputWarning,
-}
+enum SummaryNotice { usageEstimated, suggestSmallerContext, largeInputWarning }
 
 final class ThreadSummaryResult {
   ThreadSummaryResult({
@@ -68,7 +63,7 @@ class ThreadSummaryService {
     required List<Post> posts,
     required SummaryMode mode,
     int contextWindow = 128000,
-    int maxOutputTokens = 900,
+    int maxOutputTokens = AiBudgetConfig.defaultMaxOutputTokens,
     double calibrationFactor = 1.0,
     PromptRegistry prompts = const PromptRegistry(),
     String boardName = '',
@@ -203,7 +198,6 @@ class ThreadSummaryService {
     }
 
     late final String finalMarkdown;
-    late final String? finishReason;
 
     if (estimatedSingle <= inputBudget) {
       try {
@@ -226,7 +220,6 @@ class ThreadSummaryService {
         );
         aggregatedUsage = aggregatedUsage + res.usage;
         finalMarkdown = res.text.trim();
-        finishReason = res.finishReason;
       } on LlmContextOverflow {
         notices.add(SummaryNotice.suggestSmallerContext);
         final chunked = await _runChunked(
@@ -244,7 +237,6 @@ class ThreadSummaryService {
         );
         aggregatedUsage = aggregatedUsage + chunked.usage;
         finalMarkdown = chunked.text.trim();
-        finishReason = chunked.finishReason;
       }
     } else {
       final chunked = await _runChunked(
@@ -262,11 +254,6 @@ class ThreadSummaryService {
       );
       aggregatedUsage = aggregatedUsage + chunked.usage;
       finalMarkdown = chunked.text.trim();
-      finishReason = chunked.finishReason;
-    }
-
-    if (finishReason == 'length') {
-      notices.add(SummaryNotice.truncated);
     }
 
     if (finalMarkdown.isEmpty) throw const LlmOtherException('模型返回空正文，请重试');
@@ -303,7 +290,7 @@ class ThreadSummaryService {
     );
   }
 
-  Future<({String text, LlmUsage usage, String? finishReason})> _runChunked({
+  Future<({String text, LlmUsage usage})> _runChunked({
     required String title,
     required List<CompressedPostUnit> units,
     required String system,
@@ -352,15 +339,12 @@ class ThreadSummaryService {
       final res = await _runStreamed(
         messages,
         estimatedPrompt: est,
-        onDelta:
-            null, // Intermediate chunks do not stream raw output into final panel.
+        intermediate: true,
+        onDelta: null,
         cancelToken: cancelToken,
         notices: notices,
       );
       totalUsage = totalUsage + res.usage;
-      if (res.finishReason == 'length') {
-        throw const LlmOtherException('分段摘要被截断，请适当调大最大输出上限');
-      }
       partials.add(res.text.trim());
     }
 
@@ -399,11 +383,7 @@ class ThreadSummaryService {
           notices: notices,
         );
         totalUsage = totalUsage + res.usage;
-        return (
-          text: res.text,
-          usage: totalUsage,
-          finishReason: res.finishReason,
-        );
+        return (text: res.text, usage: totalUsage);
       }
 
       // Greedy intermediate grouping.
@@ -438,6 +418,7 @@ class ThreadSummaryService {
           final res = await _runStreamed(
             groupMsg,
             estimatedPrompt: estimator.estimateMessages(groupMsg),
+            intermediate: true,
             onDelta: null,
             cancelToken: cancelToken,
             notices: notices,
@@ -459,6 +440,7 @@ class ThreadSummaryService {
         final res = await _runStreamed(
           groupMsg,
           estimatedPrompt: estimator.estimateMessages(groupMsg),
+          intermediate: true,
           onDelta: null,
           cancelToken: cancelToken,
           notices: notices,
@@ -494,7 +476,7 @@ class ThreadSummaryService {
       notices: notices,
     );
     totalUsage = totalUsage + res.usage;
-    return (text: res.text, usage: totalUsage, finishReason: res.finishReason);
+    return (text: res.text, usage: totalUsage);
   }
 
   List<String> _partitionUnits({
@@ -542,8 +524,9 @@ class ThreadSummaryService {
     return chunks;
   }
 
-  Future<({String text, LlmUsage usage, String? finishReason})> _runStreamed(
+  Future<({String text, LlmUsage usage})> _runStreamed(
     List<LlmMessage> messages, {
+    bool intermediate = false,
     required int estimatedPrompt,
     required void Function(String delta)? onDelta,
     required LlmCancelToken? cancelToken,
@@ -596,6 +579,13 @@ class ThreadSummaryService {
       );
     }
 
+    cancelToken?.check();
+    if (finishReason == 'length') {
+      throw LlmOutputLimitException(
+        budget.maxOutputTokens,
+        partialSummary: intermediate ? '' : buffer.toString().trim(),
+      );
+    }
     final finalUsage =
         reportedUsage ??
         LlmUsage(
@@ -604,11 +594,7 @@ class ThreadSummaryService {
             buffer.toString(),
           ),
         );
-    return (
-      text: buffer.toString(),
-      usage: finalUsage,
-      finishReason: finishReason,
-    );
+    return (text: buffer.toString(), usage: finalUsage);
   }
 
   Future<void> _checkBudgets() async {

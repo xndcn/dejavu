@@ -53,3 +53,5 @@
 - [登录页](../../apps/dejavu/lib/features/auth/login_page.dart)的安全提问入口在窄屏大字号下随可用宽度换行，整行可点开。
 
 - [外观偏好](../../apps/dejavu/lib/core/settings_state.dart)按枚举名保存七档 `readingRhythm`，兼容原有 compact、standard、airy 三个值，缺失、类型错误或无法识别时回退标准节奏。`dimImagesInDarkMode` 默认开启。[应用根主题](../../apps/dejavu/lib/core/app.dart)将阅读节奏传给明暗两套主题。[偏好回归](../../apps/dejavu/test/settings_test.dart)
+
+- [模型配置](../../apps/dejavu/lib/core/settings_state.dart)优先读取本机已保存的 `maxOutputTokens`，缺少该偏好时默认 3200 Token。可设置 200–4000，并按所选上下文窗口为输入保留至少 512 Token 及 10% 安全余量；读取历史配置时校正越界值。AI 设置页随「保存配置」写入该偏好，下一次请求生效。[输入预算](../../packages/ai_core/lib/src/token_estimator.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart)

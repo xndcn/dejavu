@@ -366,10 +366,10 @@ void _editorialTests() {
       await expectLater(
         service.generate('2026-11-27', cancelToken: LlmCancelToken()),
         throwsA(
-          isA<LlmOtherException>().having(
-            (e) => e.message,
-            'visible reason',
-            contains('输出达到 Token 上限'),
+          isA<LlmOutputLimitException>().having(
+            (e) => e.limit,
+            'current limit',
+            3200,
           ),
         ),
       );
@@ -479,9 +479,14 @@ void _editorialTests() {
   test(
     'Q1 restores, retries, branches, refreshes with bounded input, then clears',
     () async {
+      var truncate = false;
       final store = _QaStore(),
           ledger = _MemUsageLedger(),
           p = _FakeQaProvider((_, _) async* {
+            if (truncate) {
+              yield const LlmChunk(text: '部分问题', finishReason: 'length');
+              return;
+            }
             for (final s in [
               '答 [1]。',
               '<!--DEJA',
@@ -540,6 +545,21 @@ void _editorialTests() {
       await service().refreshFollowups('s', 't', title: '帖子');
       expect(p.calls.last.last.content, isNot(contains('secret body')));
       expect(ledger.records.length, 5);
+      expect(p.calls.last.first.content, isNot(contains(followupMarker)));
+      final previous = store.value;
+      truncate = true;
+      await expectLater(
+        service().refreshFollowups('s', 't', title: '帖子'),
+        throwsA(
+          isA<LlmOutputLimitException>().having(
+            (e) => e.message,
+            'task limit',
+            contains('专用的 150 Token'),
+          ),
+        ),
+      );
+      expect(store.value, same(previous));
+      expect(ledger.records.length, 6);
       await expectLater(
         service().ask(
           siteId: 's',

@@ -271,26 +271,32 @@ class ThreadQaService {
   }) async {
     final old = await loadSession(siteId, threadId);
     if (old == null) throw StateError('尚无追问会话');
-    final prompt = await prompts.resolve(AiPromptKey.threadQa);
     final recent = old.turns.reversed.take(2).toList().reversed;
     String clip(String s) => String.fromCharCodes(s.runes.take(800));
-    final response = await _request.stream(
-      siteId,
-      AiFeature.threadQa,
-      [
-        LlmMessage.system(prompt.text),
-        LlmMessage.user(
-          [
-            title,
-            clip(summary),
-            for (final t in recent) '${clip(t.question)}\n${clip(t.answer)}',
-            '只输出三行新追问，每行最多22字，避免重复：${old.suggestedFollowups.join("、")}',
-          ].join('\n'),
-        ),
-      ],
-      outputLimit: 150,
-      cancelToken: cancelToken,
-    );
+    final ({String text, LlmUsage usage}) response;
+    try {
+      response = await _request.stream(
+        siteId,
+        AiFeature.threadQa,
+        [
+          const LlmMessage.system(
+            '根据材料拟三条不同的简短追问，每行一问，每问最多16字。只给问题，省略答案、编号和引用。',
+          ),
+          LlmMessage.user(
+            [
+              title,
+              clip(summary),
+              for (final t in recent) '${clip(t.question)}\n${clip(t.answer)}',
+              '已有问题，请避免重复：${old.suggestedFollowups.join("、")}',
+            ].join('\n'),
+          ),
+        ],
+        outputLimit: 150,
+        cancelToken: cancelToken,
+      );
+    } on LlmOutputLimitException catch (error) {
+      throw LlmOutputLimitException.followups(error.limit);
+    }
     final questions = parseFollowups(response.text.split(followupMarker).last);
     if (questions.isEmpty) throw const LlmOtherException('未收到有效追问');
     final next = StoredThreadQaSession(

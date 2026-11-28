@@ -30,14 +30,20 @@ final class TokenEstimator {
     return total + 3;
   }
 
+  static const minimumInputTokens = 512;
+  static int _usableWindow(int contextWindow) =>
+      contextWindow - (contextWindow * 0.10).floor();
+
+  static int maximumOutputForWindow(int contextWindow) =>
+      _usableWindow(contextWindow) - minimumInputTokens;
+
   /// Available prompt token budget after reserving output tokens and 10% safety headroom.
   static int availableInputBudget({
     required int contextWindow,
     required int maxOutputTokens,
   }) {
-    final headroom = (contextWindow * 0.10).floor();
-    final budget = contextWindow - maxOutputTokens - headroom;
-    return budget < 512 ? 512 : budget;
+    final budget = _usableWindow(contextWindow) - maxOutputTokens;
+    return budget < minimumInputTokens ? minimumInputTokens : budget;
   }
 
   static bool _isCjkOrWide(int rune) {

@@ -122,6 +122,18 @@ final class LlmBudgetExceededException extends LlmException {
   const LlmBudgetExceededException(super.message);
 }
 
+final class LlmOutputLimitException extends LlmException {
+  LlmOutputLimitException(this.limit, {this.partialSummary = ''})
+    : super('本次输出达到 $limit Token 上限，结果未保存。');
+
+  LlmOutputLimitException.followups(this.limit)
+    : partialSummary = '',
+      super('推荐问题达到专用的 $limit Token 上限，已保留上一批问题。');
+
+  final int limit;
+  final String partialSummary;
+}
+
 final class LlmOtherException extends LlmException {
   const LlmOtherException(super.message, {super.statusCode});
 }

@@ -228,6 +228,54 @@ class _SettingsStubAdapter implements UserProfileAdapter {
 
 void main() {
   test(
+    'output settings reserve input space and survive configuration reload',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'contextWindow': 4000,
+        'maxOutputTokens': 4000,
+        'dailyTokenLimit': 7500,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      ProviderContainer restart() {
+        final container = ProviderContainer(
+          overrides: [
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: MemorySecretStore(),
+              ),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        return container;
+      }
+
+      final first = restart();
+      expect(first.read(appSettingsProvider).maxOutputTokens, 3088);
+      final settings = first.read(appSettingsProvider);
+      await first
+          .read(appSettingsProvider.notifier)
+          .saveLlmConfig(
+            aiEnabled: settings.aiEnabled,
+            threadSummaryEnabled: settings.threadSummaryEnabled,
+            aiUserInterests: settings.aiUserInterests,
+            presetId: settings.llmPresetId,
+            baseUrl: settings.llmBaseUrl,
+            model: settings.llmModel,
+            contextWindow: settings.contextWindow,
+            maxOutputTokens: 1600,
+            dailyTokenLimit: settings.dailyTokenLimit,
+            monthlyTokenLimit: settings.monthlyTokenLimit,
+          );
+      final reloaded = restart().read(appSettingsProvider).toBudgetConfig();
+      expect(reloaded.maxOutputTokens, 1600);
+      expect(reloaded.dailyTokenLimit, 7500);
+      expect(reloaded.contextWindow, 4000);
+    },
+  );
+
+  test(
     'restart restores only the chosen secret store and recovers legacy 0600 Linux credentials',
     () async {
       SharedPreferences.setMockInitialValues({});
@@ -548,6 +596,20 @@ void main() {
       await tester.pump();
       expect(find.text('连接正常 · 145ms'), findsOneWidget);
 
+      final maxOutput = find.byKey(const Key('settings_max_output_tokens'));
+      await tester.ensureVisible(maxOutput);
+      expect(tester.widget<TextField>(maxOutput).controller!.text, '3200');
+      await tester.enterText(maxOutput, '4096');
+      await tester.pump();
+      expect(find.text('请输入 200–4000 之间的整数'), findsOneWidget);
+      expect(
+        tester
+            .widget<EditorialButton>(find.byKey(const Key('settings_save_llm')))
+            .onPressed,
+        isNull,
+      );
+      await tester.enterText(maxOutput, '2048');
+      await tester.pump();
       final interests = find.widgetWithText(TextField, '个人阅读偏好 / 兴趣画像');
       await tester.ensureVisible(interests);
       await tester.enterText(interests, 'NAS 与摄影');
@@ -561,6 +623,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
+      expect(prefs.getInt('maxOutputTokens'), 2048);
       expect(find.text('系统密钥环不可用'), findsOneWidget);
       await tester.tap(find.byKey(const Key('fallback_file_0600')));
       await tester.pump(const Duration(milliseconds: 300));

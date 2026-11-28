@@ -10,9 +10,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
 import 'forum_intelligence_source.dart';
+import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 import 'markdown_editorial_view.dart';
 import 'streaming_markdown.dart';
-import 'thread_summary_panel.dart';
+import '../../core/settings_state.dart';
 import 'watchlist_editor.dart';
 
 enum IntelligenceHubTab {
@@ -276,7 +277,8 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
   String _board = 'all';
   bool _onlyUnread = false;
   bool _stale = false;
-  String? _error;
+  Object?
+  _error; // Either display text or a model error with a recovery action.
   IntelligenceEdition? _edition;
   StoredDailyDigest? _legacy;
   AiStageProgress? _progress;
@@ -506,7 +508,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
       if (mounted && !token.isCancelled) {
         setState(
           () => _error = e is LlmException
-              ? e.message
+              ? e
               : e is StateError
               ? e.message
               : '同步失败，请检查论坛连接后重试',
@@ -980,6 +982,18 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
     );
     final type = DejavuTypography.of(context);
     final tokens = DejavuThemeTokens.of(context);
+    final error = _error;
+    final errorMessage = error is LlmException
+        ? error.message
+        : error.toString();
+    final (errorAction, onErrorAction) = switch (error) {
+      LlmOutputLimitException() => (
+        '调整输出上限',
+        () => AiEngineSettingsPage.openAtOutputLimit(context),
+      ),
+      _ when errorMessage.contains('端点') => ('配置模型', widget.hub.onOpenSettings),
+      _ => ('重试', () => _run()),
+    };
     final result = _edition;
     final p = _progress;
     final enabledTopics = _topics.where((t) => t.enabled).toList();
@@ -1159,16 +1173,15 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                 ),
                 const SizedBox(height: 12),
               ],
-              if (_error != null) ...<Widget>[
+              if (error != null) ...<Widget>[
                 ClipRRect(
                   borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
                   child: EditorialStatusBanner(
                     tone: EditorialBannerTone.warn,
-                    message: _error!,
-                    actionLabel: _error!.contains('端点') ? '配置模型' : '重试',
-                    onAction: _error!.contains('端点')
-                        ? widget.hub.onOpenSettings
-                        : _run,
+                    message: errorMessage,
+                    actionLabel: errorAction,
+                    wrapActionOnNarrow: error is LlmOutputLimitException,
+                    onAction: onErrorAction,
                   ),
                 ),
                 const SizedBox(height: 12),

@@ -239,7 +239,7 @@ void main() {
   );
 
   test(
-    'chunked map-reduce, overflow fallback, budget guard, and truncated notice',
+    'chunked map-reduce, overflow fallback, budget guard, and truncated final merge',
     () async {
       final store = _InMemorySummaryStore();
       final ledger = _InMemoryUsageLedger();
@@ -310,14 +310,22 @@ void main() {
           dailyTokenLimit: 10000,
         ),
       );
-      final fbRes = await fallbackService.summarize(
-        siteId: '4d4y',
-        threadId: '201',
-        threadTitle: '溢出测试',
-        posts: manyPosts.take(3).toList(),
+      final previous = store.current;
+      await expectLater(
+        fallbackService.summarize(
+          siteId: '4d4y',
+          threadId: '201',
+          threadTitle: '溢出测试',
+          posts: manyPosts.take(3).toList(),
+        ),
+        throwsA(
+          isA<LlmOutputLimitException>()
+              .having((e) => e.partialSummary, 'preview', contains('溢出回退摘要'))
+              .having((e) => e.limit, 'requested limit', 200),
+        ),
       );
-      expect(fbRes.notices, contains(SummaryNotice.suggestSmallerContext));
-      expect(fbRes.notices, contains(SummaryNotice.truncated));
+      expect(store.current, same(previous));
+      expect(ledger.records.last.completionTokens, 15);
 
       // 3) Budget exceeded throws LlmBudgetExceededException before calling provider.
       final cappedService = ThreadSummaryService(

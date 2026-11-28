@@ -30,3 +30,5 @@
 - [阅读节奏与主题插值](../../packages/dejavu_ui/lib/src/typography.dart)集中定义从紧凑到舒展的七组正文与引用行高、两级段距和楼底留白。两个纸面主题由 [materialTheme](../../packages/dejavu_ui/lib/src/theme_bridge.dart) 注入同一档位，主题过渡对五个数值连续插值。[两个入口共用的七档刻度尺](../../packages/dejavu_ui/lib/src/interaction_primitives.dart)显示所选名称与等宽行高倍率。「收紧」「放宽」一次移动一档，尺上点按与拖动对齐到七个档位，跨档时提供选择触觉。纸面色卡的完整名称放不下时显示 Paper / Ink / 系统，保留中文副标与完整无障碍名称。[数值与双主题对比度测试](../../packages/dejavu_ui/test/dejavu_ui_test.dart)
 
 - 正文已加载图片与设置预览共享 [darkPhotoFilter](../../packages/dejavu_ui/lib/src/tokens.dart)，三个 RGB 通道均取原值的 82%，保留 Alpha。
+
+- [状态提示条](../../packages/dejavu_ui/lib/src/primitives.dart)可随可用宽度和系统字号将操作移到正文下一行。单帖工作室和情报局的截断提示启用此布局。

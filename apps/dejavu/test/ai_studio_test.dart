@@ -21,8 +21,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _StubLlmProvider implements LlmProvider {
-  _StubLlmProvider({required this.onStream, this.onChat});
+  _StubLlmProvider({required this.onStream, this.onChat, this.onOptions});
 
+  final void Function(LlmOptions?)? onOptions;
   final Stream<LlmChunk> Function(LlmCancelToken? cancel) onStream;
   final Future<LlmResponse> Function(
     List<LlmMessage> messages,
@@ -48,7 +49,10 @@ class _StubLlmProvider implements LlmProvider {
     List<LlmMessage> messages, {
     LlmOptions? opts,
     LlmCancelToken? cancelToken,
-  }) => onStream(cancelToken);
+  }) {
+    onOptions?.call(opts);
+    return onStream(cancelToken);
+  }
 
   @override
   Future<Duration> testConnection({LlmCancelToken? cancelToken}) async =>
@@ -266,11 +270,18 @@ void main() {
       var qaMode = false, qaRuns = 0;
       final selected = ValueNotifier('t_500');
       var holdSecondRun = false;
+      var truncate = false;
+      final requested = <int>[];
       final secondRunCompleter = Completer<void>();
       final extraChunks = StreamController<LlmChunk>();
 
-      LlmProvider buildProvider(AppSettings _) => _StubLlmProvider(
+      LlmProvider buildProvider(AppSettings settings) => _StubLlmProvider(
+        onOptions: (opts) => requested.add(opts!.maxTokens!),
         onStream: (cancel) async* {
+          if (truncate) {
+            yield const LlmChunk(text: '未完成的内容', finishReason: 'length');
+            return;
+          }
           if (qaMode) {
             qaRuns++;
             yield const LlmChunk(text: '结论 [2]。\n<!--DEJA');
@@ -406,6 +417,60 @@ void main() {
       expect(find.text('干货清单'), findsOneWidget);
       expect(find.text('买卖验机估价'), findsOneWidget);
 
+      truncate = true;
+      holdSecondRun = false;
+      await tester.tap(find.byKey(const Key('ai_summary_refresh')));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+      }
+      await tester.pump();
+      expect(find.text('未完成的内容'), findsOneWidget);
+      expect(requested.last, 3200);
+      expect(find.textContaining('3200 Token'), findsOneWidget);
+      final callsBeforeSettings = requested.length;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 720);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.binding.setSurfaceSize(const Size(320, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pump();
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pump();
+      expect(
+        tester.getTopLeft(find.text('调整输出上限')).dy,
+        greaterThan(tester.getBottomLeft(find.textContaining('3200 Token')).dy),
+      );
+      await tester.tap(find.text('调整输出上限'));
+      await tester.pumpAndSettle();
+      final field = find.byKey(const Key('settings_max_output_tokens'));
+      expect(find.text('AI 引擎与预算账本'), findsOneWidget);
+      expect(field.hitTestable(), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
+      await tester.enterText(field, '1800');
+      await tester.pump();
+      final save = find.byKey(const Key('settings_save_llm'));
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(prefs.getInt('maxOutputTokens'), 1800);
+      expect(requested.length, callsBeforeSettings);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.pump();
+      await tester.tap(find.text('查看已保存摘要'));
+      await tester.pumpAndSettle();
+      expect(find.text('核心结论'), findsOneWidget);
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      await tester.binding.setSurfaceSize(const Size(850, 1000));
+      await tester.pump();
+      truncate = false;
       // Switch to Grounded Q&A ("追问本帖") and tap a suggested starter question!
       holdSecondRun = false;
       qaMode = true;
@@ -439,7 +504,32 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(850, 1400));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pump();
-      expect(find.text('验证方法1？'), findsOneWidget);
+      expect(requested.last, 1800);
+      truncate = true;
+      await tester.tap(find.text('验证方法1？'));
+      await finishQa();
+      expect(find.textContaining('1800 Token'), findsOneWidget);
+      final callsBeforeOpening = requested.length;
+      await tester.tap(find.text('调整输出上限'));
+      await tester.pumpAndSettle();
+      expect(find.text('AI 引擎与预算账本'), findsOneWidget);
+      final tokenField = find.byKey(const Key('settings_max_output_tokens'));
+      expect(tokenField.hitTestable(), findsOneWidget);
+      await tester.enterText(tokenField, '2200');
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(prefs.getInt('maxOutputTokens'), 1800);
+      expect(requested.length, callsBeforeOpening);
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        '验证方法1？',
+      );
+      expect(
+        (await DriftThreadQaStore(db).load(repo.siteId, 't_500'))!.turns.length,
+        1,
+      );
+      truncate = false;
       selected.value = 'different';
       await finishQa();
       await tester.tap(find.text('追问本帖'));
@@ -598,8 +688,13 @@ void main() {
         if (tmp.existsSync()) tmp.deleteSync(recursive: true);
       });
 
+      var truncateEdition = false;
       LlmProvider buildProvider(AppSettings _) => _StubLlmProvider(
         onStream: (_) async* {
+          if (truncateEdition) {
+            yield const LlmChunk(finishReason: 'length');
+            return;
+          }
           yield const LlmChunk(
             text:
                 '## 今日头条\n'
@@ -679,6 +774,20 @@ void main() {
       await settleStore();
       await tester.tap(find.text('生成专题简报'));
       await settleStore();
+      truncateEdition = true;
+      await tester.tap(find.text('重新生成').first);
+      await settleStore();
+      await tester.tap(find.text('调整输出上限'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('AI 引擎与预算账本'), findsOneWidget);
+      expect(
+        find.byKey(const Key('settings_max_output_tokens')).hitTestable(),
+        findsOneWidget,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      truncateEdition = false;
       final card = find.widgetWithText(ExpansionTile, '今日头条');
       expect(card, findsOneWidget);
       await tester.tap(card);
