@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'collapsible_quote_body.dart';
 import 'reply_ribbon.dart';
+import 'post_attachment.dart';
 import 'post_image.dart';
 import 'post_image_menu.dart';
 
@@ -51,6 +52,7 @@ class PostContentView extends StatelessWidget {
     this.onOpenReplyInBrowser,
     this.imageTagPrefix,
     this.imageEnvironment,
+    this.attachmentEnvironment,
     this.imageFloor,
     this.replyImageFloor,
   });
@@ -74,6 +76,7 @@ class PostContentView extends StatelessWidget {
   final String? imageTagPrefix;
 
   final ReaderImageEnvironment? imageEnvironment;
+  final ReaderAttachmentEnvironment? attachmentEnvironment;
   final ImageFloorActions? imageFloor;
   final ImageFloorActions Function(Post target)? replyImageFloor;
 
@@ -151,8 +154,17 @@ class PostContentView extends StatelessWidget {
         case CodeBlock():
           children.add(_CodeBlockView(block: block));
         case FileBlock():
+          final attachments = <FileBlock>[block];
+          while (i + 1 < blocks.length && blocks[i + 1] is FileBlock) {
+            attachments.add(blocks[++i] as FileBlock);
+          }
           children.add(
-            _FileBlockView(block: block, onOpenInBrowser: onOpenPostInBrowser),
+            PostAttachmentRun(
+              blocks: attachments,
+              postId: postId,
+              environment: attachmentEnvironment,
+              floor: imageFloor,
+            ),
           );
         case EmbedBlock():
           children.add(
@@ -230,6 +242,7 @@ class PostContentView extends StatelessWidget {
             isInsideQuote: true,
             imageTagPrefix: prefix,
             imageEnvironment: imageEnvironment,
+            attachmentEnvironment: attachmentEnvironment,
             imageFloor: replyImageFloor?.call(target),
           ),
         );
@@ -349,6 +362,7 @@ class PostContentView extends StatelessWidget {
       onOpenThreadPost: onOpenThreadPost,
       imageTagPrefix: imageTagPrefix,
       imageEnvironment: imageEnvironment,
+      attachmentEnvironment: attachmentEnvironment,
       imageFloor: imageFloor,
       onOpenImage: onOpenImage,
       onOpenUrl: onOpenUrl,
@@ -759,69 +773,6 @@ class _CodeBlockViewState extends State<_CodeBlockView> {
         ],
       ),
     );
-  }
-}
-
-class _FileBlockView extends StatelessWidget {
-  const _FileBlockView({required this.block, this.onOpenInBrowser});
-
-  final FileBlock block;
-  final VoidCallback? onOpenInBrowser;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    final sizeLabel = block.sizeBytes == null
-        ? '附件'
-        : _formatBytes(block.sizeBytes!);
-
-    return DejavuSurface(
-      color: tokens.bgSubtle,
-      borderRadius: DejavuThemeTokens.rSm,
-      child: InkWell(
-        onTap: onOpenInBrowser,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
-            children: <Widget>[
-              Icon(
-                FLucideIcons.paperclip,
-                size: 15,
-                color: tokens.inkSecondary,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      block.filename,
-                      style: type.uiLabel.copyWith(fontWeight: FontWeight.w500),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(sizeLabel, style: type.metaMono),
-                  ],
-                ),
-              ),
-              if (onOpenInBrowser != null)
-                Icon(
-                  FLucideIcons.externalLink,
-                  size: 14,
-                  color: tokens.inkTertiary,
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  String _formatBytes(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 }
 

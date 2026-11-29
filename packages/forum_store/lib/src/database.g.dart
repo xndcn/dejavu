@@ -1742,6 +1742,21 @@ class $ThreadMetaTableTable extends ThreadMetaTable
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _hasAttachmentMeta = const VerificationMeta(
+    'hasAttachment',
+  );
+  @override
+  late final GeneratedColumn<bool> hasAttachment = GeneratedColumn<bool>(
+    'has_attachment',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("has_attachment" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   static const VerificationMeta _isDigestMeta = const VerificationMeta(
     'isDigest',
   );
@@ -1828,6 +1843,7 @@ class $ThreadMetaTableTable extends ThreadMetaTable
     lastPosterName,
     isSticky,
     hasImage,
+    hasAttachment,
     isDigest,
     totalPages,
     listPage,
@@ -1958,6 +1974,15 @@ class $ThreadMetaTableTable extends ThreadMetaTable
         hasImage.isAcceptableOrUnknown(data['has_image']!, _hasImageMeta),
       );
     }
+    if (data.containsKey('has_attachment')) {
+      context.handle(
+        _hasAttachmentMeta,
+        hasAttachment.isAcceptableOrUnknown(
+          data['has_attachment']!,
+          _hasAttachmentMeta,
+        ),
+      );
+    }
     if (data.containsKey('is_digest')) {
       context.handle(
         _isDigestMeta,
@@ -2070,6 +2095,10 @@ class $ThreadMetaTableTable extends ThreadMetaTable
         DriftSqlType.bool,
         data['${effectivePrefix}has_image'],
       )!,
+      hasAttachment: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}has_attachment'],
+      )!,
       isDigest: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}is_digest'],
@@ -2118,6 +2147,7 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
   final String lastPosterName;
   final bool isSticky;
   final bool hasImage;
+  final bool hasAttachment;
   final bool isDigest;
   final int? totalPages;
   final int? listPage;
@@ -2139,6 +2169,7 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
     required this.lastPosterName,
     required this.isSticky,
     required this.hasImage,
+    required this.hasAttachment,
     required this.isDigest,
     this.totalPages,
     this.listPage,
@@ -2165,6 +2196,7 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
     map['last_poster_name'] = Variable<String>(lastPosterName);
     map['is_sticky'] = Variable<bool>(isSticky);
     map['has_image'] = Variable<bool>(hasImage);
+    map['has_attachment'] = Variable<bool>(hasAttachment);
     map['is_digest'] = Variable<bool>(isDigest);
     if (!nullToAbsent || totalPages != null) {
       map['total_pages'] = Variable<int>(totalPages);
@@ -2200,6 +2232,7 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
       lastPosterName: Value(lastPosterName),
       isSticky: Value(isSticky),
       hasImage: Value(hasImage),
+      hasAttachment: Value(hasAttachment),
       isDigest: Value(isDigest),
       totalPages: totalPages == null && nullToAbsent
           ? const Value.absent()
@@ -2237,6 +2270,7 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
       lastPosterName: serializer.fromJson<String>(json['lastPosterName']),
       isSticky: serializer.fromJson<bool>(json['isSticky']),
       hasImage: serializer.fromJson<bool>(json['hasImage']),
+      hasAttachment: serializer.fromJson<bool>(json['hasAttachment']),
       isDigest: serializer.fromJson<bool>(json['isDigest']),
       totalPages: serializer.fromJson<int?>(json['totalPages']),
       listPage: serializer.fromJson<int?>(json['listPage']),
@@ -2263,6 +2297,7 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
       'lastPosterName': serializer.toJson<String>(lastPosterName),
       'isSticky': serializer.toJson<bool>(isSticky),
       'hasImage': serializer.toJson<bool>(hasImage),
+      'hasAttachment': serializer.toJson<bool>(hasAttachment),
       'isDigest': serializer.toJson<bool>(isDigest),
       'totalPages': serializer.toJson<int?>(totalPages),
       'listPage': serializer.toJson<int?>(listPage),
@@ -2287,6 +2322,7 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
     String? lastPosterName,
     bool? isSticky,
     bool? hasImage,
+    bool? hasAttachment,
     bool? isDigest,
     Value<int?> totalPages = const Value.absent(),
     Value<int?> listPage = const Value.absent(),
@@ -2308,6 +2344,7 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
     lastPosterName: lastPosterName ?? this.lastPosterName,
     isSticky: isSticky ?? this.isSticky,
     hasImage: hasImage ?? this.hasImage,
+    hasAttachment: hasAttachment ?? this.hasAttachment,
     isDigest: isDigest ?? this.isDigest,
     totalPages: totalPages.present ? totalPages.value : this.totalPages,
     listPage: listPage.present ? listPage.value : this.listPage,
@@ -2345,6 +2382,9 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
           : this.lastPosterName,
       isSticky: data.isSticky.present ? data.isSticky.value : this.isSticky,
       hasImage: data.hasImage.present ? data.hasImage.value : this.hasImage,
+      hasAttachment: data.hasAttachment.present
+          ? data.hasAttachment.value
+          : this.hasAttachment,
       isDigest: data.isDigest.present ? data.isDigest.value : this.isDigest,
       totalPages: data.totalPages.present
           ? data.totalPages.value
@@ -2379,6 +2419,7 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
           ..write('lastPosterName: $lastPosterName, ')
           ..write('isSticky: $isSticky, ')
           ..write('hasImage: $hasImage, ')
+          ..write('hasAttachment: $hasAttachment, ')
           ..write('isDigest: $isDigest, ')
           ..write('totalPages: $totalPages, ')
           ..write('listPage: $listPage, ')
@@ -2390,7 +2431,7 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     siteId,
     threadId,
     boardId,
@@ -2405,13 +2446,14 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
     lastPosterName,
     isSticky,
     hasImage,
+    hasAttachment,
     isDigest,
     totalPages,
     listPage,
     listTotalPages,
     listFetchedAtMs,
     fetchedAtMs,
-  );
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2430,6 +2472,7 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
           other.lastPosterName == this.lastPosterName &&
           other.isSticky == this.isSticky &&
           other.hasImage == this.hasImage &&
+          other.hasAttachment == this.hasAttachment &&
           other.isDigest == this.isDigest &&
           other.totalPages == this.totalPages &&
           other.listPage == this.listPage &&
@@ -2453,6 +2496,7 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
   final Value<String> lastPosterName;
   final Value<bool> isSticky;
   final Value<bool> hasImage;
+  final Value<bool> hasAttachment;
   final Value<bool> isDigest;
   final Value<int?> totalPages;
   final Value<int?> listPage;
@@ -2475,6 +2519,7 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
     this.lastPosterName = const Value.absent(),
     this.isSticky = const Value.absent(),
     this.hasImage = const Value.absent(),
+    this.hasAttachment = const Value.absent(),
     this.isDigest = const Value.absent(),
     this.totalPages = const Value.absent(),
     this.listPage = const Value.absent(),
@@ -2498,6 +2543,7 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
     required String lastPosterName,
     this.isSticky = const Value.absent(),
     this.hasImage = const Value.absent(),
+    this.hasAttachment = const Value.absent(),
     this.isDigest = const Value.absent(),
     this.totalPages = const Value.absent(),
     this.listPage = const Value.absent(),
@@ -2530,6 +2576,7 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
     Expression<String>? lastPosterName,
     Expression<bool>? isSticky,
     Expression<bool>? hasImage,
+    Expression<bool>? hasAttachment,
     Expression<bool>? isDigest,
     Expression<int>? totalPages,
     Expression<int>? listPage,
@@ -2553,6 +2600,7 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
       if (lastPosterName != null) 'last_poster_name': lastPosterName,
       if (isSticky != null) 'is_sticky': isSticky,
       if (hasImage != null) 'has_image': hasImage,
+      if (hasAttachment != null) 'has_attachment': hasAttachment,
       if (isDigest != null) 'is_digest': isDigest,
       if (totalPages != null) 'total_pages': totalPages,
       if (listPage != null) 'list_page': listPage,
@@ -2578,6 +2626,7 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
     Value<String>? lastPosterName,
     Value<bool>? isSticky,
     Value<bool>? hasImage,
+    Value<bool>? hasAttachment,
     Value<bool>? isDigest,
     Value<int?>? totalPages,
     Value<int?>? listPage,
@@ -2601,6 +2650,7 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
       lastPosterName: lastPosterName ?? this.lastPosterName,
       isSticky: isSticky ?? this.isSticky,
       hasImage: hasImage ?? this.hasImage,
+      hasAttachment: hasAttachment ?? this.hasAttachment,
       isDigest: isDigest ?? this.isDigest,
       totalPages: totalPages ?? this.totalPages,
       listPage: listPage ?? this.listPage,
@@ -2656,6 +2706,9 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
     if (hasImage.present) {
       map['has_image'] = Variable<bool>(hasImage.value);
     }
+    if (hasAttachment.present) {
+      map['has_attachment'] = Variable<bool>(hasAttachment.value);
+    }
     if (isDigest.present) {
       map['is_digest'] = Variable<bool>(isDigest.value);
     }
@@ -2697,6 +2750,7 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
           ..write('lastPosterName: $lastPosterName, ')
           ..write('isSticky: $isSticky, ')
           ..write('hasImage: $hasImage, ')
+          ..write('hasAttachment: $hasAttachment, ')
           ..write('isDigest: $isDigest, ')
           ..write('totalPages: $totalPages, ')
           ..write('listPage: $listPage, ')
@@ -11333,6 +11387,7 @@ typedef $$ThreadMetaTableTableCreateCompanionBuilder =
       required String lastPosterName,
       Value<bool> isSticky,
       Value<bool> hasImage,
+      Value<bool> hasAttachment,
       Value<bool> isDigest,
       Value<int?> totalPages,
       Value<int?> listPage,
@@ -11357,6 +11412,7 @@ typedef $$ThreadMetaTableTableUpdateCompanionBuilder =
       Value<String> lastPosterName,
       Value<bool> isSticky,
       Value<bool> hasImage,
+      Value<bool> hasAttachment,
       Value<bool> isDigest,
       Value<int?> totalPages,
       Value<int?> listPage,
@@ -11442,6 +11498,11 @@ class $$ThreadMetaTableTableFilterComposer
 
   ColumnFilters<bool> get hasImage => $composableBuilder(
     column: $table.hasImage,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get hasAttachment => $composableBuilder(
+    column: $table.hasAttachment,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -11555,6 +11616,11 @@ class $$ThreadMetaTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get hasAttachment => $composableBuilder(
+    column: $table.hasAttachment,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get isDigest => $composableBuilder(
     column: $table.isDigest,
     builder: (column) => ColumnOrderings(column),
@@ -11647,6 +11713,11 @@ class $$ThreadMetaTableTableAnnotationComposer
   GeneratedColumn<bool> get hasImage =>
       $composableBuilder(column: $table.hasImage, builder: (column) => column);
 
+  GeneratedColumn<bool> get hasAttachment => $composableBuilder(
+    column: $table.hasAttachment,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<bool> get isDigest =>
       $composableBuilder(column: $table.isDigest, builder: (column) => column);
 
@@ -11725,6 +11796,7 @@ class $$ThreadMetaTableTableTableManager
                 Value<String> lastPosterName = const Value.absent(),
                 Value<bool> isSticky = const Value.absent(),
                 Value<bool> hasImage = const Value.absent(),
+                Value<bool> hasAttachment = const Value.absent(),
                 Value<bool> isDigest = const Value.absent(),
                 Value<int?> totalPages = const Value.absent(),
                 Value<int?> listPage = const Value.absent(),
@@ -11747,6 +11819,7 @@ class $$ThreadMetaTableTableTableManager
                 lastPosterName: lastPosterName,
                 isSticky: isSticky,
                 hasImage: hasImage,
+                hasAttachment: hasAttachment,
                 isDigest: isDigest,
                 totalPages: totalPages,
                 listPage: listPage,
@@ -11771,6 +11844,7 @@ class $$ThreadMetaTableTableTableManager
                 required String lastPosterName,
                 Value<bool> isSticky = const Value.absent(),
                 Value<bool> hasImage = const Value.absent(),
+                Value<bool> hasAttachment = const Value.absent(),
                 Value<bool> isDigest = const Value.absent(),
                 Value<int?> totalPages = const Value.absent(),
                 Value<int?> listPage = const Value.absent(),
@@ -11793,6 +11867,7 @@ class $$ThreadMetaTableTableTableManager
                 lastPosterName: lastPosterName,
                 isSticky: isSticky,
                 hasImage: hasImage,
+                hasAttachment: hasAttachment,
                 isDigest: isDigest,
                 totalPages: totalPages,
                 listPage: listPage,

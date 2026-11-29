@@ -1,6 +1,6 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v5 已接入个人情报局
+> 状态：Schema v6 已保存主题附件标记
 > 核对日期：2026-11-29\
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
@@ -8,7 +8,7 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 19 表定义与数据库（Schema v5，支持 v1–v4 升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart` |
+| Drift 19 表定义与数据库（Schema v6，支持 v1–v5 升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | 按楼层 ID 批量读取缓存及按版本重解析 | [`ForumRepository.loadCachedPostsByIds`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart`、`apps/dejavu/test/reader_test.dart` |
 | 本地阅读洞察、足迹、成员本地交集与档案 SWR 缓存 | [`profile_stats_store.dart`](../../packages/forum_store/lib/src/profile_stats_store.dart) | `packages/forum_store/test/profile_stats_store_test.dart` |
@@ -40,9 +40,14 @@
 
 - [DriftThreadQaStore](../../packages/forum_store/lib/src/ai_stores.dart) 恢复动态芯片时复用新回答的追问解析规则；无需重写旧数据库，已完成轮次的原问题和引用映射均保留。[测试](../../packages/forum_store/test/intelligence_stores_test.dart)
 
+## Schema v6 与附件
+
+- `thread_meta.has_attachment` 随 v6 迁移新增，既有主题默认为 false。版块列表和时间窗口写入独立的附图与附件位，正文回填保留列表标记。成员缓存交集读回两个标记，成员搜索页继续使用兼容的 JSON 记录。[数据库](../../packages/forum_store/lib/src/database.dart) · [Repository](../../packages/forum_store/lib/src/forum_repository.dart) · [v5 升级回归](../../packages/forum_store/test/profile_stats_store_test.dart)
+- Parser v3 在读取低版本正文缓存时从 `raw_html` 恢复行内附件。网络刷新仍持久化最新可用签名和下载次数。签名和计数变化保持正文编辑指纹稳定。[重解析与落盘](../../packages/forum_store/lib/src/forum_repository.dart)
+
 ## 调试器的只读视图与写入边界
 
-[StorageInspector](../../packages/forum_store/lib/src/storage_inspector.dart) 从 v5 的 19 张表中开放固定 11 张。统计为列值逻辑字节估算，分页搜索按绑定参数匹配字面子串。仅六张缓存表可整表清理，其他名称一律拒绝。按帖清理以站点与主题为键，在同一事务删除正文和分页。重解析预览只读，写回时核对原 HTML；整帖写回共享事务。SWR 视图按本地列表和帖子页的抓取时间、页型与 TTL 计算剩余时间。[存储回归](../../packages/forum_store/test/storage_inspector_test.dart)
+[StorageInspector](../../packages/forum_store/lib/src/storage_inspector.dart) 从 19 张表中开放固定 11 张。统计为列值逻辑字节估算，分页搜索按绑定参数匹配字面子串。仅六张缓存表可整表清理，其他名称一律拒绝。按帖清理以站点与主题为键，在同一事务删除正文和分页。重解析预览只读，写回时核对原 HTML；整帖写回共享事务。SWR 视图按本地列表和帖子页的抓取时间、页型与 TTL 计算剩余时间。[存储回归](../../packages/forum_store/test/storage_inspector_test.dart)
 
 [RequestScheduler](../../packages/forum_store/lib/src/request_scheduler.dart) 提供即时 snapshot 与广播 snapshots，包括两级队列、并发、累计退避和最近发起时间。[Prefetcher](../../packages/forum_store/lib/src/prefetcher.dart) 暴露只读在途键。手动历史清理调用 [HistoryPruner](../../packages/forum_store/lib/src/cache_evictor.dart) 的保留账本选项，后台定期维护仍执行既有保留期限。
 
@@ -52,6 +57,6 @@
 
 ## 应用侧配图缓存
 
-[ForumImageStore](../../apps/dejavu/lib/core/forum_image_store.dart) 在应用缓存目录的 `post_images/` 保存附件图像。下载写入临时文件，核对已知响应长度、PNG/WebP 文件结构与首帧可解码性，原子重命名后才发布就绪状态。复用就绪状态时核对文件存在性和字节数，失效文件参与同一 URL 的重新下载。已落盘原图优先于缩略图，晋升时清理仅作缩略图的文件和 Flutter 解码缓存。一个 URL 同时用作另一附件的原图时，保留其文件与已持久化的原图角色。尺寸索引独立于字节淘汰，持久保存有限条目的纵横比与格式信息供首帧布局。后台 isolate 按访问时更新的文件时间扫描，独立执行默认 300 MiB 的容量限制。
+[ForumImageStore](../../apps/dejavu/lib/core/forum_image_store.dart) 在应用缓存目录的 `post_images/` 保存附件图像。下载写入临时文件，核对已知响应长度、PNG/WebP 文件结构与首帧可解码性，原子重命名后才发布就绪状态。复用就绪状态时核对文件存在性和字节数，失效文件参与同一 URL 的重新下载。已落盘原图优先于缩略图，晋升时清理仅作缩略图的文件和 Flutter 解码缓存。一个 URL 同时用作另一附件的原图时，保留其文件与已持久化的原图角色。尺寸索引独立于字节淘汰，持久保存有限条目的纵横比与格式信息供首帧布局。后台 isolate 按访问时更新的文件时间扫描，独立执行默认 300 MiB 的容量限制。AVIF 以容器标记识别，后台完成首帧校验并向正文与画廊提供解码后的首帧，缓存和导出继续共用原始容器。
 
 正文可见任务、画廊查看和手动保存以规范化 URL 共享在途请求及字节状态。缩略图独立并发，原图队列最多两路，手动与画廊优先于可见正文，可见正文优先于后台。离开视口的未开始自动升级可以取消。设置页订阅缓存变更并提供字节数、张数、容量条及二次确认清理。清理范围限定在应用图片目录和对应解码缓存。[存储回归](../../apps/dejavu/test/forum_image_store_test.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart)

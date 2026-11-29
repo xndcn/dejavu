@@ -419,6 +419,17 @@ void main() {
           expect(page.posts.any((p) => p.clientTag != null), isTrue);
         }
         if (spec.file == 'd-thread-3477968.html') {
+          final files = page.posts
+              .expand((post) => post.content.blocks)
+              .whereType<FileBlock>();
+          final firmware = files.singleWhere(
+            (file) => file.attachmentId == '6179657',
+          );
+          expect(firmware.filename, endsWith('_1SX.bin'));
+          expect(firmware.sizeBytes, 512 * 1024);
+          expect(firmware.downloadCount, 0);
+          expect(firmware.uploadedAt, DateTime.utc(2026, 11, 24, 16, 24));
+
           expect(
             page.posts.any((p) => p.content.blocks.any((b) => b is CodeBlock)),
             isTrue,
@@ -454,7 +465,7 @@ void main() {
 <br>&nbsp;<strong><a href="redirect.php?goto=findpost&amp;pid=20">3#</a></strong> <i>乙</i>
 <br><br><strong>回复 <a href="redirect.php?goto=findpost&amp;pid=30">4#</a> </strong>&nbsp;
 正文第一行<br>正文第二行</td>''');
-      expect(DiscuzContentParser.currentParserVersion, 2);
+      expect(DiscuzContentParser.currentParserVersion, 3);
       expect(parsed.editNote, contains('最后由 alice'));
       expect(parsed.editedAt, isNotNull);
       expect(parsed.content.blocks, [

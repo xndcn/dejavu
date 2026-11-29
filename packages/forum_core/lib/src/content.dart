@@ -246,21 +246,41 @@ final class FileBlock extends Block {
     required this.attachmentId,
     required this.filename,
     this.sizeBytes,
+    this.downloadUrl,
+    this.downloadCount,
+    this.uploadedAt,
+    this.description,
   });
 
   final String attachmentId;
   final String filename;
   final int? sizeBytes;
+  final String? downloadUrl;
+  final int? downloadCount;
+  final DateTime? uploadedAt;
+  final String? description;
 
   @override
   bool operator ==(Object other) =>
       other is FileBlock &&
       other.attachmentId == attachmentId &&
       other.filename == filename &&
-      other.sizeBytes == sizeBytes;
+      other.sizeBytes == sizeBytes &&
+      other.downloadUrl == downloadUrl &&
+      other.downloadCount == downloadCount &&
+      other.uploadedAt?.toUtc() == uploadedAt?.toUtc() &&
+      other.description == description;
 
   @override
-  int get hashCode => Object.hash(attachmentId, filename, sizeBytes);
+  int get hashCode => Object.hash(
+    attachmentId,
+    filename,
+    sizeBytes,
+    downloadUrl,
+    downloadCount,
+    uploadedAt?.toUtc(),
+    description,
+  );
 }
 
 final class EmbedBlock extends Block {

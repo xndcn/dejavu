@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
@@ -234,6 +235,39 @@ void main() {
     },
   );
 
+  test(
+    'schema v5 gains an independent attachment flag and preserves existing rows',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('dejavu_v5_');
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/dejavu.sqlite');
+      final old = DejavuDatabase(NativeDatabase(file));
+      await old.customStatement(
+        "INSERT INTO thread_meta(site_id,thread_id,board_id,title,author_name,author_id,created_date_ms,last_post_at_ms,last_poster_name,fetched_at_ms,has_image) VALUES('site','42','2','topic','member','9',0,0,'member',0,1)",
+      );
+      await old.customStatement(
+        'ALTER TABLE thread_meta DROP COLUMN has_attachment',
+      );
+      await old.customStatement('PRAGMA user_version=5');
+      await old.close();
+      final db = DejavuDatabase(NativeDatabase(file));
+      final migrated = (await db.select(db.threadMetaTable).get()).single;
+      expect(migrated.hasImage, isTrue);
+      expect(migrated.hasAttachment, isFalse);
+      await db
+          .update(db.threadMetaTable)
+          .write(const ThreadMetaTableCompanion(hasAttachment: Value(true)));
+      await db.close();
+      final reopened = DejavuDatabase(NativeDatabase(file));
+      addTearDown(reopened.close);
+      final summary = (await ProfileStatsStore(
+        reopened,
+      ).loadLocalUserIntersection('site', '9')).cachedThreads.single;
+      expect(summary.hasImage, isTrue);
+      expect(summary.hasAttachment, isTrue);
+    },
+  );
+
   for (final version in [1, 2]) {
     test(
       'schema v$version migrates historical hours exactly once and retains active time',
@@ -273,7 +307,7 @@ void main() {
         await old.customStatement('PRAGMA user_version = $version');
         await old.close();
         final upgraded = DejavuDatabase(NativeDatabase(file));
-        expect(upgraded.schemaVersion, 5);
+        expect(upgraded.schemaVersion, 6);
         expect(
           (await upgraded.select(upgraded.dailyReadLogTable).get()).length,
           8,
@@ -598,6 +632,9 @@ void main() {
 }
 
 Future<void> _removeV5Schema(DejavuDatabase old) async {
+  await old.customStatement(
+    'ALTER TABLE thread_meta DROP COLUMN has_attachment',
+  );
   for (final table in [
     'daily_read_log',
     'ai_thread_qa_session',

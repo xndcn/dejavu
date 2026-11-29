@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'avatar_cache.dart';
 import 'debug/debug_hub.dart';
 import 'discuz_reparser.dart';
+import 'forum_attachment_service.dart';
 import 'forum_image_store.dart';
 import 'image_save_service.dart';
 import 'network_policy_monitor.dart';
@@ -93,6 +94,7 @@ final class AppDependencies {
     required this.secretStore,
     DebugHub? debugHub,
     ForumImageStore? imageStore,
+    this.attachmentService,
     NetworkPolicyMonitor? networkPolicy,
     ImageSaveService? imageSaveService,
     ProfileStatsStore? profileStatsStore,
@@ -119,6 +121,7 @@ final class AppDependencies {
   final HistoryPruner historyPruner;
   final AvatarDiskCache avatarCache;
   final ForumImageStore imageStore;
+  final ForumAttachmentService? attachmentService;
   final NetworkPolicyMonitor networkPolicy;
   final ImageSaveService? _imageSaveService;
   late final ImageSaveService imageSaveService =
@@ -132,12 +135,12 @@ final class AppDependencies {
     final supportDir = await getApplicationSupportDirectory();
     final cookieDir = p.join(supportDir.path, 'cookies');
     final hub = DebugHub();
-    late final Future<String?> Function(Uri) imageCookieHeader;
+    late final Future<String?> Function(Uri) forumCookieHeader;
     final adapter = Discuz7Adapter(
       cookieDirectory: cookieDir,
       networkObserver: hub,
       httpClientFactory: (jar, base) {
-        imageCookieHeader = (uri) async {
+        forumCookieHeader = (uri) async {
           final cookies = await jar.loadForRequest(uri);
           return cookies
               .map((cookie) => '${cookie.name}=${cookie.value}')
@@ -172,7 +175,7 @@ final class AppDependencies {
     final images = ForumImageStore(
       imageDir,
       forumBase: adapter.baseUri,
-      cookieHeader: imageCookieHeader,
+      cookieHeader: forumCookieHeader,
     );
     await images.initialize();
     final prefs = await SharedPreferences.getInstance();
@@ -191,6 +194,11 @@ final class AppDependencies {
       historyPruner: HistoryPruner(db),
       avatarCache: AvatarDiskCache(avatarDir),
       imageStore: images,
+      attachmentService: ForumAttachmentService(
+        forumBase: adapter.baseUri,
+        cookieHeader: forumCookieHeader,
+        onSessionExpired: adapter.notifySessionExpired,
+      ),
       networkPolicy: NetworkPolicyMonitor()..start(),
       prefs: prefs,
       secretStore: PlatformSecretStore(),
@@ -215,6 +223,7 @@ final class AppDependencies {
   void disposeImages() {
     networkPolicy.dispose();
     imageStore.dispose();
+    attachmentService?.dispose();
   }
 
   /// Creates a fresh [LlmProvider] from current settings (caller owns `close()`).

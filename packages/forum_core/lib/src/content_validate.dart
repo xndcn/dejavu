@@ -58,9 +58,18 @@ void _validateBlocks(
         if (code.contains('\r')) {
           issues.add('$loc: CodeBlock contains CR');
         }
-      case FileBlock(:final attachmentId, :final filename):
-        if (attachmentId.isEmpty || filename.isEmpty) {
+      case FileBlock():
+        if (block.attachmentId.isEmpty || block.filename.isEmpty) {
           issues.add('$loc: FileBlock missing attachmentId or filename');
+        }
+        if (block.downloadUrl case final url?) {
+          if (!_hasValidUrlScheme(url) || Uri.parse(url).host.isEmpty) {
+            issues.add('$loc: invalid file downloadUrl');
+          }
+        }
+        if ((block.sizeBytes ?? 0) < 0) issues.add('$loc: negative sizeBytes');
+        if ((block.downloadCount ?? 0) < 0) {
+          issues.add('$loc: negative downloadCount');
         }
       case EmbedBlock(:final url, :final thumbnailUrl):
         if (!_hasValidUrlScheme(url)) {

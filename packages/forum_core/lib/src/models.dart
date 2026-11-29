@@ -97,6 +97,7 @@ final class ThreadSummary {
     this.typeLabel,
     this.isSticky = false,
     this.hasImage = false,
+    this.hasAttachment = false,
     this.isDigest = false,
     this.tradeSignal,
   });
@@ -114,6 +115,7 @@ final class ThreadSummary {
   final String lastPosterName;
   final bool isSticky;
   final bool hasImage;
+  final bool hasAttachment;
   final bool isDigest;
   final TradeSignal? tradeSignal;
 
@@ -133,6 +135,7 @@ final class ThreadSummary {
       other.lastPosterName == lastPosterName &&
       other.isSticky == isSticky &&
       other.hasImage == hasImage &&
+      other.hasAttachment == hasAttachment &&
       other.isDigest == isDigest &&
       other.tradeSignal == tradeSignal;
 
@@ -151,6 +154,7 @@ final class ThreadSummary {
     lastPosterName,
     isSticky,
     hasImage,
+    hasAttachment,
     isDigest,
     tradeSignal,
   );

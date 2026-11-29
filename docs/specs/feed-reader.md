@@ -8,7 +8,7 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| S2 三轨列表行与共享网格 `FeedRowGrid`、标题旁注读点与头像下发帖日期、内联标题标签与双人底栏、右轨回复数胶囊与附图 / AI 图标、键盘焦点高亮、桌面右键/移动长按「生成/查看 AI 总结」、移动横滑手势与 150ms 意图预取 | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart) | `apps/dejavu/test/feed_test.dart` |
+| S2 三轨列表行与共享网格 `FeedRowGrid`、标题旁注读点与头像下发帖日期、内联标题标签与双人底栏、右轨回复数胶囊与附图 / 文件附件 / AI 图标、键盘焦点高亮、桌面右键/移动长按「生成/查看 AI 总结」、移动横滑手势与 150ms 意图预取 | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart) | `apps/dejavu/test/feed_test.dart` |
 | 复用 `FeedRowGrid` 的双行标题加载骨架、双层折叠报头、原位展开置顶抽屉、分段排序、`j/k` 自动平滑滚入视口、顶部零遮挡内联条 / 下滑悬浮胶囊双态 SWR 更新提示、自适应子版块弹窗 | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) | `apps/dejavu/test/feed_test.dart` |
 | 最新主题按本地日期插入微沉眉带，日期分桶 `bucketFeedDates`、`_FeedDateDivider` 与行边线 `showBottomBorder` | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart)、[`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) | `apps/dejavu/test/feed_test.dart` |
 | 8 类 Block + 5 类 Inline IR 渲染、生命周期安全的 `_ManagedInlineRichText` 链接识别器释放、颜色对比度适配、智能视频卡片、正文图片与 2-up 网格排版 | [`content_view.dart`](../../apps/dejavu/lib/features/reader/content_view.dart) | `apps/dejavu/test/reader_test.dart` |
@@ -17,6 +17,7 @@
 | 进入快照 `_entrySnapshot`、新回复计数与 `_NewRepliesDivider`，共用 `_StickyFloorItem` 的页眉槽位 | [`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) | `apps/dejavu/test/reader_test.dart` |
 | 自适应 `Aa` 排印工作室（桌面居中浮层卡 / 移动底部抽屉、含中文衬线/无衬线真实字体标本卡）与精密刻度触觉跳页器 | [`reader_sheets.dart`](../../apps/dejavu/lib/features/reader/reader_sheets.dart) | `apps/dejavu/test/reader_test.dart`、`shell_test.dart` |
 | 共享缩略图和原图状态、「加载原图」与字节发丝线、长图展开与收起、双分区图片菜单 | [`post_image.dart`](../../apps/dejavu/lib/features/reader/post_image.dart)、[`post_image_menu.dart`](../../apps/dejavu/lib/features/reader/post_image_menu.dart) | `apps/dejavu/test/reader_test.dart` |
+| 精装档案条、连续附件索引栈、双分区附件菜单与保存反馈 | [post_attachment.dart](../../apps/dejavu/lib/features/reader/post_attachment.dart)、[post_attachment_menu.dart](../../apps/dejavu/lib/features/reader/post_attachment_menu.dart) | `reader_test.dart`、`forum_attachment_service_test.dart` |
 | 全屏暗房、Hero、捏合缩放、跟手平移、桌面滚轮与快捷键、进度环和胶片索引 | [`image_gallery_page.dart`](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart)、[`gallery_slide.dart`](../../apps/dejavu/lib/features/gallery/gallery_slide.dart)、[`gallery_chrome.dart`](../../apps/dejavu/lib/features/gallery/gallery_chrome.dart)、[`photo_hero_flight.dart`](../../apps/dejavu/lib/features/gallery/photo_hero_flight.dart) | `apps/dejavu/test/reader_test.dart` |
 
 ## 关键交互契约
@@ -66,3 +67,10 @@
 - 正文图片长按打开可滚动的编辑式抽屉，桌面右键在指针处直接显示紧凑菜单。两端先显示楼号与原图可用状态，再平列图片操作和楼层操作。下载原图与等待进度共用当前传输。菜单关闭后，轻点图片主体仍可打开暗房，包括手动升级中的图片。
 - 暗房优先铺已有解码缩略图，当前页提权接力同一原图传输。原图以全分辨率解码，替换前后保留同一个缩放与平移状态。入场时仅当前照片以原始比例从正文槽过渡到适配画布的尺寸，暗房底色先淡入，工具栏稍后出现。没有可用首帧或系统减少动效时使用淡入。1.02× 以内横向切页或竖向下拉退出，退出阈值为 100px 或 600px/s。捏合可暂缩至 0.8× 后回到 1.0×，放大后手势用于平移。缩放上限按原始像素和适配幅宽动态限制在 4–12×。双击在 100% 和 220% 间缓动切换，长图首档用适应宽倍率。桌面滚轮围绕指针缩放，支持方向键、加减、0、S 和 Esc。使用 0 或倍率按钮还原后，下一次滚轮缩放从 100% 接续。
 - 点按画面同步显隐顶栏和底栏。底栏显示 18px 字节进度环、尺寸、格式、字节数、倍率、适应宽、原图保存和浏览器入口。窄屏下元信息可以换行，同一体积的数字与单位保持在一行。两图及以上显示可点击的胶片索引，当前图自动滚入中间，状态点标记原图下载与落盘。隐藏工具栏期间仅保留底部发丝线，传输完成后淡出。缩放、加载完成和保存提示使用规定的朱红或翡翠绿，画廊始终显示原色。当前画廊打开期间，每张图的「已保存 ✓」状态跨翻页与工具栏显隐保留，重复点击或按 S 不会再次导出。正文和画廊的成功提示首行以等宽字显示实际文件名，次行显示目录，「复制路径」包含文件名。
+
+
+## 帖子附件
+
+- 单个文件在原位显示精装档案条，只有相邻的两个及以上文件共享外框、计数和已知体积合计。格式印章与编辑色用于文件辨识，文件名从中间缩写并保留扩展名。状态文字使用固定排印行盒，五种状态与同一说明文字共享卡片高度。下载用同一条 2px 发丝进度，未知长度显示接收量，减少动态效果时停用脉动。窄栏动作收为图标并保留无障碍名称。WebP／AVIF 图片附件走正文配图、画廊和原图保存。AVIF 在正文和画廊显示首帧，导出保留原始文件。
+- Linux 下载先选择保存位置，取消静默退出。确认后流式写入目标同目录、每次独占的 `.dejavu-attachment-*.part`，校验后原子替换。异常退出遗留的旧暂存文件不占用下一次传输的路径。Android 直接下载并提交至公共 `Download/Dejavu/`，旧系统在缺少必需权限时显示系统授权。完成提示显示真实文件名、目录和「打开」「复制路径」。重新下载失败或受限时保留原已保存文件和打开入口，同时显示本次结果。打开、查看目录或分享前复核目标，文件缺失时回退到未下载。
+- 桌面右键或更多按钮显示指针处菜单，移动端长按或更多按钮显示可滚动抽屉，两端都保留附件与楼层操作，菜单信息头完整显示已知的下载次数和上传时间。窄屏附件在未下载、失败和受限状态也提供更多按钮。积分或权限受限时可读服务端提示并打开原帖。失效签名提示刷新当前页。S2 右轨在既有 22px 中槽独立呈现附图、文件附件和 AI 标记。

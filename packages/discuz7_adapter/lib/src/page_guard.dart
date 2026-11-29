@@ -34,6 +34,21 @@ abstract final class PageGuard {
     return null;
   }
 
+  /// Extracts an attachment denial while preserving the shared login guard.
+  static String? attachmentMessage(String html) {
+    final inspected = inspect(html);
+    final alert = inspected.document.querySelector(
+      '[class^="alert_"], [class*=" alert_"], #messagetext, .showmessage',
+    );
+    final message = alert?.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (message == null || message.isEmpty) return null;
+    if (inspected.identity == null &&
+        RegExp(r'(?:请先|尚未|没有|未|重新)登[录陆]|登录后').hasMatch(message)) {
+      throw const AuthRequiredException();
+    }
+    return String.fromCharCodes(message.runes.take(240));
+  }
+
   /// Validates [html] and returns parsed [dom.Document] plus authenticated [UserIdentity].
   /// Throws [ChallengeRequiredException] or [AuthRequiredException] when blocked.
   static ({dom.Document document, UserIdentity? identity}) inspect(

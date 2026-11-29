@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:forum_core/forum_core.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
@@ -21,14 +23,14 @@ final class ParsedPostContent {
 
 /// Parses Discuz! 7.2 post body + attachment area HTML into Canonical Content IR.
 abstract final class DiscuzContentParser {
-  static const int currentParserVersion = 2;
+  static const int currentParserVersion = 3;
   static final Uri defaultBaseUri = Uri.parse('https://www.4d4y.com/forum/');
 
   static final RegExp _zoomUrlPattern = RegExp(
     r'''zoom\s*\(\s*this\s*,\s*['"]([^'"]+)['"]''',
   );
   static final RegExp _idPattern = RegExp(r'^\d+$');
-  static final RegExp _aidPattern = RegExp(r'aimg_(\d+)');
+  static final RegExp _aidPattern = RegExp(r'^aimg_(\d+)$');
   static final RegExp _fileSizePattern = RegExp(
     r'\((\d+(?:\.\d+)?)\s*(B|KB|MB|GB)\)',
     caseSensitive: false,
@@ -66,6 +68,9 @@ abstract final class DiscuzContentParser {
       }
       div.append(node.clone(true));
     }
+    for (final attachments in div.querySelectorAll('div.postattachlist')) {
+      attachments.remove();
+    }
     return div;
   }
 
@@ -95,6 +100,11 @@ abstract final class DiscuzContentParser {
 
     if (postMessage != null) {
       final working = postMessage.clone(true);
+      if (attachList != null) {
+        for (final nested in working.querySelectorAll('div.postattachlist')) {
+          nested.remove();
+        }
+      }
 
       // Extract leading edit note `i.pstatus`.
       final pstatus = working.querySelector('i.pstatus');
@@ -107,23 +117,43 @@ abstract final class DiscuzContentParser {
         pstatus.remove();
       }
 
-      // Strip attachment hover menus and decorative icons (40% of raw HTML noise).
       for (final noise in working.querySelectorAll(
-        'span[id^="attach_"], div.t_attach, img[src*="attachimg.gif"]',
+        'div.t_attach[id^="aimg_"]',
       )) {
         noise.remove();
+      }
+      for (final trigger in working.querySelectorAll('span[id^="attach_"]')) {
+        final link = trigger.querySelector('a[href*="attachment.php"]');
+        if (trigger.querySelector('img[src*="attachimg.gif"]') != null ||
+            (link == null &&
+                _hiddenStyle.hasMatch(trigger.attributes['style'] ?? ''))) {
+          trigger.remove();
+        }
+      }
+      final menus = {
+        for (final menu in working.querySelectorAll(
+          'div.t_attach[id^="attach_"]',
+        ))
+          menu.id: menu,
+      };
+      for (final menu in menus.values) {
+        menu.remove();
       }
 
       // Extract trailing client tag (`font[size="1"]` followed only by whitespace/br).
       clientTag = _extractTrailingClientTag(working);
 
-      final builder = _BlockBuilder(baseUri: resolvedBase, quoteDepth: 0);
+      final builder = _BlockBuilder(
+        baseUri: resolvedBase,
+        quoteDepth: 0,
+        attachmentMenus: menus,
+      );
       builder.visitChildren(working.nodes, const _StyleState());
       blocks.addAll(builder.build());
     }
 
     if (attachList != null) {
-      blocks.addAll(_parseAttachList(attachList, resolvedBase));
+      blocks.addAll(_parseAttachList(attachList, resolvedBase, blocks));
     }
 
     return ParsedPostContent(
@@ -159,50 +189,185 @@ abstract final class DiscuzContentParser {
     return null;
   }
 
-  static List<Block> _parseAttachList(dom.Element attachList, Uri baseUri) {
+  static final _hiddenStyle = RegExp(
+    r'display\s*:\s*none\b',
+    caseSensitive: false,
+  );
+  static final _inlineId = RegExp(r'^attach_(\d+)$');
+  static final _listId = RegExp(r'^aid(\d+)$');
+  static final _downloadCount = RegExp(r'下载次数\s*[:：]\s*(\d+)');
+  static final _modernImage = RegExp(r'\.(webp|avif)$', caseSensitive: false);
+
+  static List<Block> _parseAttachList(
+    dom.Element attachList,
+    Uri baseUri,
+    List<Block> body,
+  ) {
     final blocks = <Block>[];
+    final seenIds = <String>{};
     final seenUrls = <String>{};
+    bool record(Block block) => switch (block) {
+      FileBlock(:final attachmentId, :final filename) => seenIds.add(
+        _idPattern.hasMatch(attachmentId)
+            ? attachmentId
+            : '$attachmentId/$filename',
+      ),
+      ImageBlock(:final url, :final attachmentId) =>
+        seenUrls.add(url) &&
+            (attachmentId == null || seenIds.add(attachmentId)),
+      _ => false,
+    };
+    for (final block in body) {
+      record(block);
+    }
 
-    for (final dl in attachList.querySelectorAll('dl.t_attachlist')) {
-      final img = dl.querySelector('img[id^="aimg_"], p.img img, img');
-      if (img != null && !_isIgnoredIcon(img)) {
-        final imageBlock = _parseImageElement(img, baseUri);
-        if (imageBlock != null && seenUrls.add(imageBlock.url)) {
-          blocks.add(imageBlock);
-          continue;
-        }
-      }
+    for (final dl in attachList.querySelectorAll(
+      'dl.t_attachlist, dl.attachimg',
+    )) {
       final link = dl.querySelector('a[href*="attachment.php"]');
-      if (link != null) {
-        final filename = _collapseInlineSpaces(link.text).trim();
-        if (filename.isNotEmpty) {
-          final idMatch = RegExp(
-            r'aid=([^&]+)',
-          ).firstMatch(link.attributes['href'] ?? '');
-          final aid = idMatch?.group(1) ?? 'attach';
-          final sizeBytes = _parseSizeBytes(dl.text);
-          blocks.add(
-            FileBlock(
-              attachmentId: aid,
-              filename: filename,
-              sizeBytes: sizeBytes,
-            ),
-          );
+      final listId = _listId.firstMatch(link?.id ?? '')?.group(1);
+      final attachment = link == null
+          ? null
+          : _parseAttachmentLink(link, baseUri, id: listId);
+      final attachmentId = attachment?.id ?? listId;
+      final popup = attachmentId != null && _idPattern.hasMatch(attachmentId)
+          ? attachList.querySelector(
+                  'div.attach_popup#aid${attachmentId}_menu',
+                ) ??
+                dl.querySelector('div.attach_popup:not([id])')
+          : dl.querySelector('div.attach_popup');
+      final popupParagraphs =
+          popup?.querySelectorAll('p').toSet() ?? <dom.Element>{};
+      final file = attachment == null
+          ? null
+          : _parseFile(
+              attachment,
+              menu: popup,
+              sizeText: _fileSizePattern.stringMatch(dl.text),
+              description: dl
+                  .querySelectorAll('p')
+                  .where(
+                    (p) =>
+                        !p.classes.contains('imgtitle') &&
+                        p.querySelector('a[href*="attachment.php"], img') ==
+                            null &&
+                        !popupParagraphs.contains(p),
+                  )
+                  .map((p) => p.text.trim())
+                  .where((text) => text.isNotEmpty)
+                  .join('\n'),
+            );
+
+      var hasPreview = false;
+      for (final img in dl.querySelectorAll('img')) {
+        if (_isIgnoredIcon(img)) continue;
+        final image = _parseImageElement(
+          img,
+          baseUri,
+          fallbackId: file?.attachmentId ?? listId,
+        );
+        if (image != null) {
+          hasPreview = true;
+          if (record(image)) blocks.add(image);
         }
       }
-    }
-
-    // Also cover `dl.attachimg` variants without `t_attachlist`.
-    for (final img in attachList.querySelectorAll('dl.attachimg img')) {
-      if (_isIgnoredIcon(img)) continue;
-      final imageBlock = _parseImageElement(img, baseUri);
-      if (imageBlock != null && seenUrls.add(imageBlock.url)) {
-        blocks.add(imageBlock);
+      if (!hasPreview && file != null) {
+        final block = _promoteImage(file);
+        if (record(block)) blocks.add(block);
       }
     }
-
     return blocks;
   }
+
+  static ({String id, String filename, String url})? _parseAttachmentLink(
+    dom.Element link,
+    Uri baseUri, {
+    String? id,
+  }) {
+    final filename = _collapseInlineSpaces(link.text).trim();
+    final url = _resolveHttpUrl(link.attributes['href'], baseUri);
+    if (filename.isEmpty || url == null) return null;
+    final uri = Uri.parse(url);
+    if (!uri.path.endsWith('/attachment.php')) return null;
+    final String? aid;
+    try {
+      aid = uri.queryParameters['aid'];
+    } on FormatException {
+      return null;
+    }
+    if (aid == null || aid.isEmpty) return null;
+    return (id: id ?? _stableAid(aid), filename: filename, url: url);
+  }
+
+  static FileBlock _parseFile(
+    ({String id, String filename, String url}) attachment, {
+    String? sizeText,
+    dom.Element? menu,
+    String? description,
+  }) {
+    final buffer = StringBuffer();
+    if (menu != null) {
+      void read(dom.Node node) {
+        if (node is dom.Text) {
+          buffer.write(node.text);
+        } else if (node is dom.Element) {
+          final separates = const {'br', 'div', 'p'}.contains(node.localName);
+          if (separates) buffer.writeln();
+          node.nodes.forEach(read);
+          if (separates && node.localName != 'br') buffer.writeln();
+        }
+      }
+
+      read(menu);
+    }
+    int? downloadCount;
+    DateTime? uploadedAt;
+    final descriptions = <String>[];
+    if (description != null && description.isNotEmpty) {
+      descriptions.add(description);
+    }
+    for (final raw in buffer.toString().split('\n')) {
+      final line = _collapseInlineSpaces(raw).trim();
+      if (line.isEmpty) continue;
+      final count = _downloadCount.firstMatch(line);
+      if (count != null) {
+        downloadCount = int.tryParse(count.group(1)!);
+        continue;
+      }
+      final date = DiscuzDates.tryParseDateTime(line);
+      if (date != null) {
+        uploadedAt ??= date;
+        continue;
+      }
+      descriptions.add(line);
+    }
+    return FileBlock(
+      attachmentId: attachment.id,
+      filename: attachment.filename,
+      sizeBytes: sizeText == null ? null : _parseSizeBytes(sizeText),
+      downloadUrl: attachment.url,
+      downloadCount: downloadCount,
+      uploadedAt: uploadedAt,
+      description: descriptions.isEmpty ? null : descriptions.join('\n'),
+    );
+  }
+
+  static String _stableAid(String aid) {
+    if (_idPattern.hasMatch(aid)) return aid;
+    try {
+      final decoded = base64.decode(base64.normalize(aid.replaceAll(' ', '+')));
+      final first = latin1.decode(decoded).split('|').first;
+      if (_idPattern.hasMatch(first)) return first;
+    } on FormatException {
+      // Historical pages and fixtures can carry opaque IDs.
+    }
+    return aid;
+  }
+
+  static Block _promoteImage(FileBlock file) =>
+      _modernImage.hasMatch(file.filename)
+      ? ImageBlock(url: file.downloadUrl!, attachmentId: file.attachmentId)
+      : file;
 
   static int? _parseSizeBytes(String text) {
     final match = _fileSizePattern.firstMatch(text);
@@ -221,16 +386,21 @@ abstract final class DiscuzContentParser {
 
   static bool _isIgnoredIcon(dom.Element img) {
     final src = (img.attributes['src'] ?? '').toLowerCase();
-    return src.contains('attachimg.gif') ||
+    return src.contains('images/attachicons/') ||
+        src.contains('attachimg.gif') ||
         src.contains('back.gif') ||
         src.contains('common.gif') ||
         src.contains('image.gif') ||
         src.contains('filetype/');
   }
 
-  static ImageBlock? _parseImageElement(dom.Element img, Uri baseUri) {
+  static ImageBlock? _parseImageElement(
+    dom.Element img,
+    Uri baseUri, {
+    String? fallbackId,
+  }) {
     final id = img.attributes['id'] ?? '';
-    final attachmentId = _aidPattern.firstMatch(id)?.group(1);
+    final attachmentId = _aidPattern.firstMatch(id)?.group(1) ?? fallbackId;
     final onclick = img.attributes['onclick'] ?? '';
     final zoomMatch = _zoomUrlPattern.firstMatch(onclick)?.group(1);
     final fileAttr = img.attributes['file']?.trim();
@@ -350,10 +520,15 @@ final class _StyleState {
 }
 
 final class _BlockBuilder {
-  _BlockBuilder({required this.baseUri, required this.quoteDepth});
+  _BlockBuilder({
+    required this.baseUri,
+    required this.quoteDepth,
+    required this.attachmentMenus,
+  });
 
   final Uri baseUri;
   final int quoteDepth;
+  final Map<String, dom.Element> attachmentMenus;
   final List<Block> _blocks = <Block>[];
   List<Inline> _currentInlines = <Inline>[];
   BlockAlign _currentAlign = BlockAlign.start;
@@ -451,6 +626,47 @@ final class _BlockBuilder {
           final nextStyle = _applyFontAttributes(node, style);
           visitChildren(node.nodes, nextStyle);
         case 'span':
+          final idMatch = DiscuzContentParser._inlineId.firstMatch(node.id);
+          final link = node.id.startsWith('attach_')
+              ? node.querySelector('a[href*="attachment.php"]')
+              : null;
+          final attachment = link == null
+              ? null
+              : DiscuzContentParser._parseAttachmentLink(
+                  link,
+                  baseUri,
+                  id: idMatch?.group(1),
+                );
+          if (attachment != null) {
+            final next = i + 1 < nodes.length ? nodes[i + 1] : null;
+            final suffix = next is dom.Text
+                ? RegExp(r'^[\s\u00a0]*').matchAsPrefix(next.text)!.end
+                : 0;
+            final size = next is dom.Text
+                ? DiscuzContentParser._fileSizePattern.matchAsPrefix(
+                    next.text,
+                    suffix,
+                  )
+                : null;
+            final file = DiscuzContentParser._parseFile(
+              attachment,
+              sizeText: size?.group(0),
+              menu: attachmentMenus['${node.id}_menu'],
+            );
+            _flushTextBlock();
+            final block = DiscuzContentParser._promoteImage(file);
+            if (block is! ImageBlock ||
+                !_blocks.whereType<ImageBlock>().any(
+                  (img) => img.attachmentId == block.attachmentId,
+                )) {
+              _blocks.add(block);
+            }
+            if (size != null && next is dom.Text) {
+              i++;
+              _appendText(next.text.substring(size.end), style);
+            }
+            continue;
+          }
           final nextStyle = _applySpanStyle(node, style);
           visitChildren(node.nodes, nextStyle);
         case 'a':
@@ -686,6 +902,7 @@ final class _BlockBuilder {
     final nestedBuilder = _BlockBuilder(
       baseUri: baseUri,
       quoteDepth: quoteDepth + 1,
+      attachmentMenus: attachmentMenus,
     );
     nestedBuilder.visitChildren(clone.nodes, const _StyleState());
     final nestedBlocks = nestedBuilder.build();
@@ -739,6 +956,7 @@ final class _BlockBuilder {
         final itemBuilder = _BlockBuilder(
           baseUri: baseUri,
           quoteDepth: quoteDepth,
+          attachmentMenus: attachmentMenus,
         );
         // Separate nested ul/ol inside li from li's direct inline content.
         final nestedLists = <dom.Element>[];
@@ -794,7 +1012,19 @@ final class _BlockBuilder {
     final imageBlock = DiscuzContentParser._parseImageElement(img, baseUri);
     if (imageBlock == null) return;
     _flushTextBlock();
-    _blocks.add(imageBlock);
+    final previous = imageBlock.attachmentId == null
+        ? -1
+        : _blocks.indexWhere(
+            (block) =>
+                block is ImageBlock &&
+                block.attachmentId == imageBlock.attachmentId &&
+                Uri.parse(block.url).path.endsWith('/attachment.php'),
+          );
+    if (previous < 0) {
+      _blocks.add(imageBlock);
+    } else {
+      _blocks[previous] = imageBlock;
+    }
   }
 
   void _handleAnchor(dom.Element anchor, _StyleState style) {

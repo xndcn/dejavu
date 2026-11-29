@@ -10,6 +10,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:path/path.dart' as p;
 
+import 'forum_avif.dart';
+
 enum ImageTransferPhase { idle, queued, loading, ready, failed }
 
 enum ImagePriority { background, visible, urgent }
@@ -266,11 +268,12 @@ final class ForumImageStore {
     int? width,
     int? height,
   }) {
-    final file = FileImage(image.file);
-    final ImageProvider<Object> provider = width == null && height == null
-        ? file
+    final ImageProvider<Object> provider = image.info.mimeExt == 'avif'
+        ? ForumAvifFileImage(image.file, width: width, height: height)
+        : width == null && height == null
+        ? FileImage(image.file)
         : ResizeImage(
-            file,
+            FileImage(image.file),
             width: width,
             height: height,
             policy: ResizeImagePolicy.fit,
@@ -285,7 +288,12 @@ final class ForumImageStore {
     final options = _providers[key];
     if (options != null) {
       for (final preview in options) {
-        if (preview is ResizeImage && (preview.width ?? 0) >= 160) {
+        final width = switch (preview) {
+          ResizeImage() => preview.width,
+          ForumAvifFileImage() => preview.width,
+          _ => null,
+        };
+        if ((width ?? 0) >= 160) {
           return preview;
         }
       }
@@ -949,6 +957,9 @@ final class ForumImageStore {
     } finally {
       await headerFile.close();
     }
+    if (ext == 'avif') {
+      return ForumImageInfo(await describeForumAvif(file.path), ext, false);
+    }
     final buffer = await ui.ImmutableBuffer.fromFilePath(file.path);
     try {
       final descriptor = await ui.ImageDescriptor.encoded(buffer);
@@ -1025,6 +1036,15 @@ final class ForumImageStore {
     if (matches(const [0x52, 0x49, 0x46, 0x46]) &&
         matches(const [0x57, 0x45, 0x42, 0x50], 8)) {
       return 'webp';
+    }
+    if (matches(const [0x66, 0x74, 0x79, 0x70], 4)) {
+      bool avifBrand(int offset) =>
+          matches(const [0x61, 0x76, 0x69, 0x66], offset) ||
+          matches(const [0x61, 0x76, 0x69, 0x73], offset);
+      if (avifBrand(8)) return 'avif';
+      for (var offset = 16; offset + 4 <= bytes.length; offset += 4) {
+        if (avifBrand(offset)) return 'avif';
+      }
     }
     return null;
   }

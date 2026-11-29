@@ -302,6 +302,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         lastPosterName: item.lastPosterName,
         isDigest: item.isDigest,
         hasImage: item.hasImage,
+        hasAttachment: item.hasAttachment,
         tradeSignal: item.tradeSignal,
       ),
   ];

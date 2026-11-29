@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dejavu/core/forum_image_store.dart';
+import 'package:dejavu/core/image_save_service.dart';
 import 'package:dejavu/core/network_policy_monitor.dart';
 import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:flutter/painting.dart';
@@ -14,6 +15,88 @@ import 'support/image_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'signed attachment WebP uses forum credentials and preserves the original bytes',
+    () async {
+      final fixture = await ImageStoreFixture.create();
+      addTearDown(fixture.dispose);
+      const url = 'https://forum.test/forum/attachment.php?aid=signed';
+      final referer = Uri.parse(
+        'https://forum.test/forum/viewthread.php?tid=42',
+      );
+      final bytes = base64Decode(
+        'UklGRjIAAABXRUJQVlA4ICYAAACQAQCdASoCAAIAAUAmJYgCdLoAA5gA/vKIfrvFpRr8koUP/tgAAA==',
+      );
+      fixture.http.reply(url, bytes);
+      final image = (await fixture.store.ensureFullImage(
+        ForumImageSource(url, referer: referer),
+      ))!;
+      expect(image.info.mimeExt, 'webp');
+      expect(image.info.dimensions.width, 2);
+      expect(await image.file.readAsBytes(), bytes);
+      final headers = fixture.http.requests.single.headers;
+      expect(headers[HttpHeaders.cookieHeader], 'session=fixture');
+      expect(headers[HttpHeaders.userAgentHeader], kDiscuzDesktopUserAgent);
+      expect(headers[HttpHeaders.refererHeader], referer.toString());
+    },
+  );
+
+  test(
+    'AVIF attachment decodes through the store and exports unchanged bytes',
+    () async {
+      final fixture = await ImageStoreFixture.create();
+      addTearDown(fixture.dispose);
+      const source = ForumImageSource(
+        'https://forum.test/forum/attachment.php?aid=avif-signed',
+      );
+      final bytes = base64Decode(
+        'AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAJwAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAAgAAAAIAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAL21kYXQSAAoIGAA2iAhoNCAyGRTHh4ZlAgggnkAAAJBLsrmrxkXHgK2HG/A=',
+      );
+      fixture.http.reply(source.fullUrl, bytes);
+      final image = (await fixture.store.ensureFullImage(source))!;
+      expect(image.info.mimeExt, 'avif');
+      expect(image.info.dimensions, (width: 2, height: 2));
+      for (final provider in [
+        fixture.store.provider(image),
+        fixture.store.provider(image, width: 1),
+      ]) {
+        final info = Completer<ImageInfo>();
+        final stream = provider.resolve(ImageConfiguration.empty);
+        final listener = ImageStreamListener(
+          (image, _) => info.complete(image),
+          onError: (error, stack) => info.completeError(error, stack),
+        );
+        stream.addListener(listener);
+        try {
+          final decoded = await info.future;
+          expect(
+            decoded.image.width,
+            provider == fixture.store.provider(image) ? 2 : 1,
+          );
+          decoded.dispose();
+        } finally {
+          stream.removeListener(listener);
+        }
+      }
+      final destination = File('${fixture.directory.path}/export.avif');
+      final saver = ImageSaveService(
+        fixture.store,
+        target: ImageSaveTarget.linux,
+        chooseLocation: (name, extension) async {
+          expect(name, 'dejavu_17_42.avif');
+          expect(extension, 'avif');
+          return destination.path;
+        },
+      );
+      expect(
+        await saver.save(source, postId: '17', attachmentId: '42'),
+        isA<ImageSaved>(),
+      );
+      expect(await destination.readAsBytes(), bytes);
+      await destination.delete();
+    },
+  );
 
   const original = 'https://forum.test/forum/full.jpg';
   const preview = 'https://forum.test/forum/preview.jpg';

@@ -17,7 +17,7 @@ typedef ImageFloorActions = ({
   VoidCallback openBrowser,
 });
 
-typedef _MenuAction = ({
+typedef ReaderMediaMenuAction = ({
   String label,
   String? hint,
   IconData icon,
@@ -87,7 +87,7 @@ Future<void> showPostImageMenu(
     ),
   );
 
-  _MenuAction action(
+  ReaderMediaMenuAction action(
     String label,
     IconData icon,
     VoidCallback run, {
@@ -116,15 +116,59 @@ Future<void> showPostImageMenu(
       () => openImageInBrowser(image.fullUrl),
     ),
   ];
-  final floors = [
-    if (floor.askAi case final ask?)
-      action('✦ 问 AI 解读本楼', FLucideIcons.sparkles, ask, color: tokens.accentAi),
-    action('复制本楼纯文本', FLucideIcons.copy, floor.copyText),
-    action('复制原楼链接', FLucideIcons.link, floor.copyLink),
-    action('在浏览器中打开本楼', FLucideIcons.externalLink, floor.openBrowser),
-  ];
+  await showReaderMediaMenu(
+    context,
+    position: position,
+    heading: heading,
+    actions: images,
+    floor: floor,
+  );
+}
 
-  Widget row(_MenuAction action, {required bool compact}) => Padding(
+Future<void> showReaderMediaMenu(
+  BuildContext context, {
+  required Offset? position,
+  required Widget heading,
+  required List<ReaderMediaMenuAction> actions,
+  ImageFloorActions? floor,
+}) async {
+  final tokens = DejavuThemeTokens.of(context);
+  final type = DejavuTypography.of(context);
+  final floors = floor == null
+      ? <ReaderMediaMenuAction>[]
+      : [
+          if (floor.askAi case final ask?)
+            (
+              label: '✦ 问 AI 解读本楼',
+              icon: FLucideIcons.sparkles,
+              run: ask,
+              color: tokens.accentAi,
+              hint: null,
+            ),
+          (
+            label: '复制本楼纯文本',
+            icon: FLucideIcons.copy,
+            run: floor.copyText,
+            color: null,
+            hint: null,
+          ),
+          (
+            label: '复制原楼链接',
+            icon: FLucideIcons.link,
+            run: floor.copyLink,
+            color: null,
+            hint: null,
+          ),
+          (
+            label: '在浏览器中打开本楼',
+            icon: FLucideIcons.externalLink,
+            run: floor.openBrowser,
+            color: null,
+            hint: null,
+          ),
+        ];
+
+  Widget row(ReaderMediaMenuAction action, {required bool compact}) => Padding(
     padding: EdgeInsets.symmetric(vertical: compact ? 4 : 8),
     child: Row(
       children: [
@@ -154,18 +198,19 @@ Future<void> showPostImageMenu(
     ),
   );
 
-  final _MenuAction? choice;
+  final ReaderMediaMenuAction? choice;
   if (position != null) {
     final overlay =
         Overlay.of(context, rootOverlay: true).context.findRenderObject()!
             as RenderBox;
     final local = overlay.globalToLocal(position);
-    PopupMenuItem<_MenuAction> item(_MenuAction action) => PopupMenuItem(
-      value: action,
-      height: 32,
-      child: row(action, compact: true),
-    );
-    choice = await showMenu<_MenuAction>(
+    PopupMenuItem<ReaderMediaMenuAction> item(ReaderMediaMenuAction action) =>
+        PopupMenuItem(
+          value: action,
+          height: 32,
+          child: row(action, compact: true),
+        );
+    choice = await showMenu<ReaderMediaMenuAction>(
       context: context,
       useRootNavigator: true,
       popUpAnimationStyle: AnimationStyle.noAnimation,
@@ -179,19 +224,19 @@ Future<void> showPostImageMenu(
       constraints: const BoxConstraints(minWidth: 220, maxWidth: 320),
       position: RelativeRect.fromSize(local & const Size(1, 1), overlay.size),
       items: [
-        PopupMenuItem<_MenuAction>(
+        PopupMenuItem<ReaderMediaMenuAction>(
           enabled: false,
           height: 0,
           padding: EdgeInsets.zero,
           child: heading,
         ),
-        for (final entry in images) item(entry),
-        const PopupMenuDivider(height: 9),
+        for (final entry in actions) item(entry),
+        if (floors.isNotEmpty) const PopupMenuDivider(height: 9),
         for (final entry in floors) item(entry),
       ],
     );
   } else {
-    choice = await showModalBottomSheet<_MenuAction>(
+    choice = await showModalBottomSheet<ReaderMediaMenuAction>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
@@ -213,7 +258,7 @@ Future<void> showPostImageMenu(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     heading,
-                    for (final entry in images)
+                    for (final entry in actions)
                       InkWell(
                         onTap: () => Navigator.pop(sheet, entry),
                         child: Padding(
@@ -221,7 +266,8 @@ Future<void> showPostImageMenu(
                           child: row(entry, compact: false),
                         ),
                       ),
-                    Divider(height: 9, color: tokens.borderHairline),
+                    if (floors.isNotEmpty)
+                      Divider(height: 9, color: tokens.borderHairline),
                     for (final entry in floors)
                       InkWell(
                         onTap: () => Navigator.pop(sheet, entry),

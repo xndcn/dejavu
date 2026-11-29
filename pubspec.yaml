@@ -16,3 +16,8 @@ workspace:
 dev_dependencies:
   enough_convert: ^1.7.0
   html: ^0.15.6
+
+hooks:
+  user_defines:
+    avif_native:
+      features: decode

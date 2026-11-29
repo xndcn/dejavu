@@ -299,6 +299,7 @@ final class UserThreadItem {
     required this.lastPosterName,
     this.isDigest = false,
     this.hasImage = false,
+    this.hasAttachment = false,
     this.tradeSignal,
   });
 
@@ -324,6 +325,7 @@ final class UserThreadItem {
       lastPosterName: json['lastPosterName'] as String,
       isDigest: json['isDigest'] as bool,
       hasImage: json['hasImage'] as bool,
+      hasAttachment: json['hasAttachment'] as bool? ?? false,
       tradeSignal: trade == null
           ? null
           : TradeSignal(
@@ -350,6 +352,7 @@ final class UserThreadItem {
     'lastPosterName': lastPosterName,
     'isDigest': isDigest,
     'hasImage': hasImage,
+    'hasAttachment': hasAttachment,
     if (tradeSignal case final trade?)
       'trade': {
         'kind': trade.kind?.name,
@@ -371,6 +374,7 @@ final class UserThreadItem {
   final String lastPosterName;
   final bool isDigest;
   final bool hasImage;
+  final bool hasAttachment;
   final TradeSignal? tradeSignal;
 }
 

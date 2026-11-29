@@ -84,10 +84,21 @@ abstract final class ContentCodec {
         return language == null
             ? <Object?>['code', code]
             : <Object?>['code', code, language];
-      case FileBlock(:final attachmentId, :final filename, :final sizeBytes):
-        return sizeBytes == null
-            ? <Object?>['file', attachmentId, filename]
-            : <Object?>['file', attachmentId, filename, sizeBytes];
+      case FileBlock():
+        final attrs = <String, Object?>{
+          if (block.downloadUrl != null) 'u': block.downloadUrl,
+          if (block.downloadCount != null) 'n': block.downloadCount,
+          if (block.uploadedAt != null)
+            't': block.uploadedAt!.toUtc().toIso8601String(),
+          if (block.description != null) 'd': block.description,
+        };
+        return <Object?>[
+          'file',
+          block.attachmentId,
+          block.filename,
+          if (block.sizeBytes != null || attrs.isNotEmpty) block.sizeBytes,
+          if (attrs.isNotEmpty) attrs,
+        ];
       case EmbedBlock(
         :final kind,
         :final platform,
@@ -230,7 +241,15 @@ abstract final class ContentCodec {
         if (raw.length < 3 || raw[1] is! String || raw[2] is! String) {
           throw const FormatException('FileBlock missing fields');
         }
+        final attrs = raw.length > 4 ? _expectMap(raw[4], 'FileBlock') : null;
+        final uploadedAt = _optionalString(attrs?['t']);
         return FileBlock(
+          downloadUrl: _optionalString(attrs?['u']),
+          downloadCount: _optionalInt(attrs?['n']),
+          uploadedAt: uploadedAt == null
+              ? null
+              : DateTime.parse(uploadedAt).toUtc(),
+          description: _optionalString(attrs?['d']),
           attachmentId: raw[1]! as String,
           filename: raw[2]! as String,
           sizeBytes: raw.length > 3 ? _optionalInt(raw[3]) : null,

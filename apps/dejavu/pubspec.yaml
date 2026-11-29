@@ -8,6 +8,7 @@ environment:
   sdk: '>=3.10.0 <4.0.0'
 
 dependencies:
+  avif_native: 0.2.0
   ai_core:
     path: ../../packages/ai_core
   connectivity_plus: ^7.3.2

@@ -15,6 +15,7 @@
 | Riverpod 组合根、当前登录 Session 持久化、我的工作台分区深链与阅读进度 Flush 注册表 | [`providers.dart`](../../apps/dejavu/lib/core/providers.dart) | `shell_test.dart` |
 | Isolate RawHtml 重解析器 | [`discuz_reparser.dart`](../../apps/dejavu/lib/core/discuz_reparser.dart) | `shell_test.dart` |
 | 正文配图缓存、单飞队列、网络策略、原图导出 | [`forum_image_store.dart`](../../apps/dejavu/lib/core/forum_image_store.dart)、[`network_policy_monitor.dart`](../../apps/dejavu/lib/core/network_policy_monitor.dart)、[`image_save_service.dart`](../../apps/dejavu/lib/core/image_save_service.dart)、[`ImageAlbumChannel.kt`](../../apps/dejavu/android/app/src/main/kotlin/com/dejavu/reader/dejavu/ImageAlbumChannel.kt) | `forum_image_store_test.dart`、`image_save_service_test.dart`、`settings_test.dart` |
+| 附件传输与导出 | [forum_attachment_service.dart](../../apps/dejavu/lib/core/forum_attachment_service.dart)、[AttachmentChannel.kt](../../apps/dejavu/android/app/src/main/kotlin/com/dejavu/reader/dejavu/AttachmentChannel.kt) | `forum_attachment_service_test.dart` |
 | 独立 UCenter 头像磁盘缓存（30d / 500MiB） | [`avatar_cache.dart`](../../apps/dejavu/lib/core/avatar_cache.dart) | `shell_test.dart` |
 | Linux 无边框标题栏（含 `?` 速查入口）、登录页无边框控制栏（`DejavuDesktopLoginBar`）与 `SharedPreferences` 窗口尺寸/位置/最大化持久化 | [`window_chrome.dart`](../../apps/dejavu/lib/core/window_chrome.dart) | `shell_test.dart` |
 | 三档自适应壳层（移动柔渐隐底幕 / 双栏 `AnimatedSwitcher` 淡切 / 可拖拽三栏与 ≥380px 正文保护夹紧 / 中屏 AI 浮层点击外部遮罩） | [`adaptive_shell.dart`](../../apps/dejavu/lib/core/adaptive_shell.dart) | `shell_test.dart` |
@@ -63,3 +64,6 @@
 - [图片偏好](../../apps/dejavu/lib/core/settings_state.dart)在 SharedPreferences 按枚举名存储。缺失或无效值回退「仅 Wi-Fi 或有线」。「外观与阅读排印 → 图片与流量」提供关闭、仅 Wi-Fi 或有线、始终开启三个选项，并实时说明流量行为。
 - 图片传输沿用 Discuz 桌面 UA。同源请求使用当前会话与 Referer，4D4Y 图片子域使用自身来源作为 Referer。跨源跳转重新判断凭据适用范围。
 - [保存服务](../../apps/dejavu/lib/core/image_save_service.dart)等待原图通过格式完整性与首帧解码校验，按 Magic Bytes 确定扩展名并制备临时原图副本。如果系统在制备副本前回收了缓存文件，保存会重新等待同一 URL 的原图请求，再从新文件制备副本。Android 用 Gal 写入 Dejavu 相册，存储权限声明限 API 29 及以下，旧系统保存到相册时由 Gal 处理系统授权。Linux 用原生 GTK 保存对话框，取消后静默返回。正文和画廊的成功提示首行显示实际文件名，下一行显示目录，「复制路径」涵盖两者。Linux 使用用户选定的绝对路径。Android 在 Gal 写入前后比较 Dejavu 相册的匹配项，读取系统落盘的名称及重名后缀。API 30 及以上使用应用自己创建的 MediaStore 条目，API 26–29 使用 Gal 写入的公共相册目录。位置核对失败时保留成功提示和相册目录。保存失败显示轻量反馈。
+
+
+- [附件服务](../../apps/dejavu/lib/core/forum_attachment_service.dart)在组合根共用 Discuz Cookie 读取回调，仅对同源附件端点发送凭据与桌面 UA。GBK 错误页使用 PageGuard，确认登录过期时复用全局会话失效事件。Linux 每次传输独占目标目录中的暂存文件并在退出时清理本次文件。重新下载失败时保留上一份已保存的位置。Android API 29 起用 MediaStore 下载集合与待提交状态原子发布，旧系统使用限于 Dejavu 下载子目录的 FileProvider 提供临时读权限。

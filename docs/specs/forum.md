@@ -24,12 +24,18 @@
 - `VideoLinkRecognizer` 在 Isolate 内执行零额外网络请求的确定性识别，覆盖 Bilibili（BV/b23.tv）、YouTube（watch/youtu.be/shorts，自动派生 `hqdefault.jpg`）、抖音与直链视频。
 - Buy & Sell 版块（`fid=6` 及其子版块）自动运行 `TradeSignalExtractor` 提取零 Token 价格/已出/包邮徽标。
 - 23 份脱敏真实 GBK 样本（含 `d-space-self.html`、`d-space-141634.html`、`d-user-threads-141634.html`）的全部楼层与空间档案均通过 `Content.validate()`、`ContentCodec` 往返及解析回归验证。
-- Discuz 回复头将 `<strong>` 内外的可选斜体作者和楼层链接解析为独立 `TextBlock`，并消费跟随的换行与空白。普通段落中的同站 `redirect.php?goto=findpost` 解析为行内 `PostRefInline`，引用正文内的链接也保留。`pid` 用于定位，链接存在 `ptid` 时保存可选主题 ID。`ContentCodec` 沿用 schema v1 并兼容旧记录，纯文本和 AI 压缩沿用已有引用表达。解析器版本为 `2`，缓存读取时以原始 HTML 更新。
+- Discuz 回复头将 `<strong>` 内外的可选斜体作者和楼层链接解析为独立 `TextBlock`，并消费跟随的换行与空白。普通段落中的同站 `redirect.php?goto=findpost` 解析为行内 `PostRefInline`，引用正文内的链接也保留。`pid` 用于定位，链接存在 `ptid` 时保存可选主题 ID。`ContentCodec` 沿用 schema v1 并兼容旧记录，纯文本和 AI 压缩沿用已有引用表达。解析器版本为 `3`，缓存读取时以原始 HTML 更新。
 - `DiscuzThreadPageParser` 在零额外网络请求下同步从 `td.postauthor` 提取 `AuthorPreview` 快照；`Discuz7Adapter` 实现 `UserProfileAdapter`，解析 `space.php?uid=...`（含在线总计/本月/升级剩余小时、威望/金钱、买/卖家信用评价）及 `search.php?srchuid=...`（含 `searchid` 分页）。
 
 - [AuthorPreview](../../packages/forum_core/lib/src/user_profile.dart)的 JSON 往返保留楼层作者的可空字段、在线标记及 UTC 时间，供离线缓存重建成员预览。
 
 - [UserThreadsPage](../../packages/forum_core/lib/src/user_profile.dart) 提供作者搜索页 JSON 往返，保留有序条目、日期、交易信号和服务端下一页路径，供离线读取及分页续查。
+
+## 附件与编辑指纹
+
+- Parser v3 保留行内 `[attach]` 的位置，消费紧邻的体积文本，从对应悬浮菜单读取次数、UTC 上传时间与说明。帖尾先解析稳定 ID，再按该 ID 关联同一附件区的独立弹层并读取元信息。按附件 ID 去重。Discuz 的附件装饰图标不进入正文或画廊。未提供预览的 WebP／AVIF 附件转为 `ImageBlock`。[解析器](../../packages/discuz7_adapter/lib/src/content_parser.dart) · [结构回归](../../packages/discuz7_adapter/test/attachments_test.dart)
+- `FileBlock` 优先采用 DOM 数字 ID，其次解码签名中的数字 ID，兼容不透明的旧 aid。Content schema v1 保留三项／四项旧文件元组，并以可选第五位属性保存 URL、次数、UTC 时间和说明。编辑指纹剔除签名 URL 和次数，图片的附件 URL 用稳定 ID 替换 aid，引用内的附件沿用同一归一规则。[Codec](../../packages/forum_core/lib/src/content_codec.dart) · [哈希](../../packages/discuz7_adapter/lib/src/content_hash.dart)
+- 版块和成员主题搜索分别读取附图与非图附件标记，两个标志可以同时成立。旧成员主题 JSON 中缺失的 `hasAttachment` 默认为 false。[版块解析](../../packages/discuz7_adapter/lib/src/thread_list_parser.dart) · [成员主题解析](../../packages/discuz7_adapter/lib/src/user_threads_parser.dart)
 
 ## 情报时间窗口
 

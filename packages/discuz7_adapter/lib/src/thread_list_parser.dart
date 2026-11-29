@@ -106,6 +106,12 @@ abstract final class DiscuzThreadListParser {
           lastPosterName: lastPosterName,
           isSticky: isSticky,
           hasImage: hasImage,
+          hasAttachment:
+              subjectCell.querySelector(
+                'img[src*="attachicons/common.gif"]:not([alt="图片附件"]), '
+                'img.attach[alt="附件"]:not([src*="image_s.gif"])',
+              ) !=
+              null,
           isDigest: isDigest,
           tradeSignal: tradeSignal,
         ),

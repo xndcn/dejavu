@@ -31,7 +31,7 @@ class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -39,6 +39,9 @@ class DejavuDatabase extends _$DejavuDatabase {
       await m.createAll();
     },
     onUpgrade: (m, from, to) async {
+      if (from < 6) {
+        await m.addColumn(threadMetaTable, threadMetaTable.hasAttachment);
+      }
       if (from < 2) {
         await m.createTable(readingActivityTable);
         await m.createTable(userProfileCacheTable);

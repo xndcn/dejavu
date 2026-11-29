@@ -73,6 +73,8 @@ class ThreadMetaTable extends Table {
   TextColumn get lastPosterName => text()();
   BoolColumn get isSticky => boolean().withDefault(const Constant(false))();
   BoolColumn get hasImage => boolean().withDefault(const Constant(false))();
+  BoolColumn get hasAttachment =>
+      boolean().withDefault(const Constant(false))();
   BoolColumn get isDigest => boolean().withDefault(const Constant(false))();
   IntColumn get totalPages => integer().nullable()();
   IntColumn get listPage => integer().nullable()();

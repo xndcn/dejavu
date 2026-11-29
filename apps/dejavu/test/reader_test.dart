@@ -7,6 +7,7 @@ import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/forum_image_store.dart';
+import 'package:dejavu/core/forum_attachment_service.dart';
 import 'package:dejavu/core/image_save_service.dart';
 import 'package:dejavu/core/network_policy_monitor.dart';
 import 'package:dejavu/core/settings_state.dart';
@@ -281,6 +282,273 @@ Text _newRepliesLabel(WidgetTester tester, int floor) => tester.widget<Text>(
 );
 
 void main() {
+  final attachment = FileBlock(
+    attachmentId: '42',
+    filename:
+        'rtlplayground-v0.1.0-build-very-long-firmware-RUIYING_RY_8GT_1SX.bin',
+    sizeBytes: 512 * 1024,
+    downloadCount: 2,
+    uploadedAt: DateTime(2026, 11, 29, 11, 54).toUtc(),
+    description: '适用于这台设备的固件',
+    downloadUrl: 'https://forum.test/forum/attachment.php?aid=signed',
+  );
+  const anotherAttachment = FileBlock(
+    attachmentId: '43',
+    filename: 'manual.pdf',
+    sizeBytes: 2 * 1024,
+  );
+  const attachmentKey = (postId: 'attachment-post', attachmentId: '42');
+
+  Widget attachmentsPage(
+    ForumAttachmentService service,
+    DejavuThemeTokens tokens,
+    List<Block> blocks,
+  ) => MaterialApp(
+    theme: DejavuThemeFactory.materialTheme(tokens),
+    home: MediaQuery(
+      data: const MediaQueryData(
+        size: Size(320, 720),
+        textScaler: TextScaler.linear(1.5),
+        disableAnimations: true,
+      ),
+      child: Scaffold(
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: PostContentView(
+            postId: 'attachment-post',
+            content: Content(blocks),
+            attachmentEnvironment: (
+              service: service,
+              referer: service.forumBase.resolve('viewthread.php?tid=1'),
+              openThread: () {},
+            ),
+            imageFloor: (
+              floor: 7,
+              askAi: () {},
+              copyText: () {},
+              copyLink: () {},
+              openBrowser: () {},
+            ),
+            onLocatePost: (_) {},
+            onOpenImage: (_, _) {},
+          ),
+        ),
+      ),
+    ),
+  );
+
+  testWidgets(
+    'attachment slip keeps its height and filename extension through five states in both themes',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 720);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final service = ForumAttachmentService(
+        forumBase: Uri.parse('https://forum.test/forum/'),
+      );
+      addTearDown(service.dispose);
+      final transfer =
+          service.watch(attachmentKey)
+              as ValueNotifier<AttachmentTransferState>;
+      final slip = find.byKey(const ValueKey('attachment-slip'));
+      for (final tokens in [
+        DejavuThemeTokens.paper,
+        DejavuThemeTokens.obsidian,
+      ]) {
+        transfer.value = ForumAttachmentService.idle;
+        await tester.pumpWidget(attachmentsPage(service, tokens, [attachment]));
+        expect(slip, findsOneWidget);
+        expect(find.textContaining(RegExp(r'….*\.bin$')), findsOneWidget);
+        final height = tester.getSize(slip).height;
+        for (final (state, status) in [
+          (
+            const AttachmentTransferState(
+              AttachmentTransferPhase.downloading,
+              receivedBytes: 256,
+              totalBytes: 400,
+            ),
+            '64%',
+          ),
+          (
+            const AttachmentTransferState(
+              AttachmentTransferPhase.downloading,
+              receivedBytes: 256,
+            ),
+            '256 B · 下载中',
+          ),
+          (
+            const AttachmentTransferState(
+              AttachmentTransferPhase.saved,
+              receivedBytes: 512 * 1024,
+            ),
+            '已保存',
+          ),
+          (
+            const AttachmentTransferState(
+              AttachmentTransferPhase.failed,
+              errorMessage: '传输中断',
+            ),
+            '传输中断',
+          ),
+          (
+            const AttachmentTransferState(
+              AttachmentTransferPhase.restricted,
+              restrictedMessage: '积分不足',
+            ),
+            '积分不足',
+          ),
+        ]) {
+          transfer.value = state;
+          await tester.pumpAndSettle();
+          expect(tester.getSize(slip).height, height);
+          final statusText = tester.widget<Text>(
+            find.textContaining(status).first,
+          );
+          expect(
+            contrastRatio(statusText.style!.color!, tokens.bgSurface),
+            greaterThanOrEqualTo(4.5),
+          );
+          expect(tester.takeException(), isNull);
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'only adjacent attachments stack and desktop right click uses the two-part menu',
+    (tester) async {
+      final service = ForumAttachmentService(
+        forumBase: Uri.parse('https://forum.test/forum/'),
+      );
+      addTearDown(service.dispose);
+      await tester.pumpWidget(
+        attachmentsPage(service, DejavuThemeTokens.paper, [
+          attachment,
+          anotherAttachment,
+          TextBlock(const [TextRun('正文')]),
+          anotherAttachment,
+        ]),
+      );
+      expect(find.byKey(const ValueKey('attachment-stack')), findsOneWidget);
+      expect(find.byKey(const ValueKey('attachment-slip')), findsOneWidget);
+      expect(find.text('ATTACHMENTS · 2 个附件'), findsOneWidget);
+      final stack = find.byKey(const ValueKey('attachment-stack'));
+      final gesture = await tester.startGesture(
+        tester.getTopLeft(stack) + const Offset(30, 48),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(
+        find.byWidgetPredicate((widget) => widget is PopupMenuItem<Object?>),
+        findsWidgets,
+      );
+      expect(find.text('#7 楼附件'), findsOneWidget);
+      expect(find.text('复制附件链接'), findsOneWidget);
+      expect(find.text('复制本楼纯文本'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.linux}),
+  );
+
+  testWidgets(
+    'narrow mobile exposes metadata and keeps opening the previous saved file after a failure',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 720);
+      addTearDown(tester.view.reset);
+      final service = ForumAttachmentService(
+        forumBase: Uri.parse('https://forum.test/forum/'),
+      );
+      addTearDown(service.dispose);
+      await tester.pumpWidget(
+        attachmentsPage(service, DejavuThemeTokens.paper, [attachment]),
+      );
+
+      final more = find.byTooltip('更多附件操作');
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      final sheet = find.byType(EditorialSheetContainer);
+      expect(
+        find.descendant(of: sheet, matching: find.textContaining('2 次下载')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.textContaining('11-29 11:54'),
+        ),
+        findsOneWidget,
+      );
+      Navigator.of(tester.element(sheet)).pop();
+      await tester.pumpAndSettle();
+
+      final transfer =
+          service.watch(attachmentKey)
+              as ValueNotifier<AttachmentTransferState>;
+      transfer.value = const AttachmentTransferState(
+        AttachmentTransferPhase.failed,
+        errorMessage: '下载不完整，请重试',
+        saved: SavedAttachment(
+          path: '/Download/Dejavu/file.bin',
+          fileName: 'file.bin',
+          directory: '/Download/Dejavu',
+          mimeType: 'application/octet-stream',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('打开'), findsOneWidget);
+      expect(find.textContaining('下载不完整'), findsOneWidget);
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(find.text('用其他应用打开'), findsOneWidget);
+      expect(find.text('重新下载'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
+
+  testWidgets(
+    'mobile long press and more expose share and the floor in the adaptive sheet',
+    (tester) async {
+      final service = ForumAttachmentService(
+        forumBase: Uri.parse('https://forum.test/forum/'),
+      );
+      addTearDown(service.dispose);
+      final transfer =
+          service.watch(attachmentKey)
+              as ValueNotifier<AttachmentTransferState>;
+      transfer.value = const AttachmentTransferState(
+        AttachmentTransferPhase.saved,
+        saved: SavedAttachment(
+          path: '/Download/Dejavu/file.bin',
+          fileName: 'file.bin',
+          directory: '/Download/Dejavu',
+          mimeType: 'application/octet-stream',
+        ),
+      );
+      await tester.pumpWidget(
+        attachmentsPage(service, DejavuThemeTokens.obsidian, [attachment]),
+      );
+      final slip = find.byKey(const ValueKey('attachment-slip'));
+      await tester.longPressAt(tester.getTopLeft(slip) + const Offset(20, 24));
+      await tester.pumpAndSettle();
+      expect(find.byType(EditorialSheetContainer), findsOneWidget);
+      expect(find.text('分享文件'), findsOneWidget);
+      expect(find.text('复制原楼链接'), findsOneWidget);
+      final sheetContext = tester.element(find.byType(EditorialSheetContainer));
+      Navigator.of(sheetContext).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('更多附件操作'));
+      await tester.pumpAndSettle();
+      expect(find.text('用其他应用打开'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
+
   testWidgets('a first visit stays free of markers after it writes progress', (
     tester,
   ) async {
@@ -831,7 +1099,7 @@ void main() {
       upgraded!
           .where((row) => ['101', '22'].contains(row.postId))
           .map((row) => row.parserVersion),
-      unorderedEquals([2, 2]),
+      unorderedEquals([3, 3]),
     );
 
     final cachedRibbon = find.ancestor(

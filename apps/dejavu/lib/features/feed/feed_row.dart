@@ -746,46 +746,60 @@ class _ActivityRail extends StatelessWidget {
         // Reserve the same slot for every row, including posts without icons.
         SizedBox(
           height: 22,
-          child: thread.hasImage || hasAiSummary
-              ? Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (thread.hasImage)
-                      Tooltip(
-                        triggerMode: TooltipTriggerMode.manual,
-                        message: '包含附图',
-                        child: Icon(
-                          FLucideIcons.image,
-                          size: 12,
-                          color: tokens.inkTertiary,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (thread.hasImage)
+                  Tooltip(
+                    triggerMode: TooltipTriggerMode.manual,
+                    message: '包含附图',
+                    child: Icon(
+                      FLucideIcons.image,
+                      size: 12,
+                      color: tokens.inkTertiary,
+                    ),
+                  ),
+                if (thread.hasAttachment) ...[
+                  if (thread.hasImage) const SizedBox(width: 3),
+                  Tooltip(
+                    message: '包含附件',
+                    triggerMode: TooltipTriggerMode.manual,
+                    child: Icon(
+                      FLucideIcons.paperclip,
+                      size: 12,
+                      color: tokens.inkTertiary,
+                    ),
+                  ),
+                ],
+                if ((thread.hasImage || thread.hasAttachment) && hasAiSummary)
+                  const SizedBox(width: 3),
+                if (hasAiSummary)
+                  Tooltip(
+                    triggerMode: TooltipTriggerMode.manual,
+                    message: 'AI 已解析',
+                    child: Container(
+                      width: 16,
+                      height: 16,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: tokens.accentAiSoft,
+                        borderRadius: BorderRadius.circular(
+                          DejavuThemeTokens.rXs,
                         ),
                       ),
-                    if (thread.hasImage && hasAiSummary)
-                      const SizedBox(width: 3),
-                    if (hasAiSummary)
-                      Tooltip(
-                        triggerMode: TooltipTriggerMode.manual,
-                        message: 'AI 已解析',
-                        child: Container(
-                          width: 16,
-                          height: 16,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: tokens.accentAiSoft,
-                            borderRadius: BorderRadius.circular(
-                              DejavuThemeTokens.rXs,
-                            ),
-                          ),
-                          child: Icon(
-                            FLucideIcons.sparkles,
-                            size: 10.5,
-                            color: tokens.accentAi,
-                          ),
-                        ),
+                      child: Icon(
+                        FLucideIcons.sparkles,
+                        size: 10.5,
+                        color: tokens.accentAi,
                       ),
-                  ],
-                )
-              : null,
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
         FittedBox(
           fit: BoxFit.scaleDown,

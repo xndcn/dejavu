@@ -580,6 +580,9 @@ class Discuz7Adapter implements UserProfileAdapter {
     );
   }
 
+  /// Publishes a login expiry confirmed by a same-origin media response.
+  void notifySessionExpired() => _notifyExpired();
+
   void _notifyExpired() {
     if (!_expiredNotified && !_sessionController.isClosed) {
       _expiredNotified = true;

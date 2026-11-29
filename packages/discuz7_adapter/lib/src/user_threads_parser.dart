@@ -48,7 +48,11 @@ abstract final class DiscuzUserThreadsParser {
       if (title.isEmpty) continue;
 
       final isDigest = subjectCell.querySelector('img[alt*="精华"]') != null;
-      final hasImage = subjectCell.querySelector('img[alt*="图片"]') != null;
+      final hasImage =
+          subjectCell.querySelector(
+            'img[alt="图片附件"], img[src*="image_s.gif"]',
+          ) !=
+          null;
 
       final forumLink = row.querySelector('td.forum a[href*="forumdisplay"]');
       final boardId =
@@ -111,6 +115,12 @@ abstract final class DiscuzUserThreadsParser {
           lastPosterName: lastPosterName,
           isDigest: isDigest,
           hasImage: hasImage,
+          hasAttachment:
+              subjectCell.querySelector(
+                'img[src*="attachicons/common.gif"]:not([alt="图片附件"]), '
+                'img.attach[alt="附件"]:not([src*="image_s.gif"])',
+              ) !=
+              null,
           tradeSignal: tradeSignal,
         ),
       );

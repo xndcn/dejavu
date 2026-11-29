@@ -114,6 +114,7 @@ EditorialFeedRow _feedRow({
   int count = 5,
   ThreadReadVisualState state = ThreadReadVisualState.neverRead,
   bool image = false,
+  bool attachment = false,
   bool ai = false,
   bool digest = false,
   String? category,
@@ -135,6 +136,7 @@ EditorialFeedRow _feedRow({
       lastPostAt: DateTime(2024, 4, 11, 9).toUtc(),
       lastPosterName: lastPoster,
       hasImage: image,
+      hasAttachment: attachment,
       isDigest: digest,
       typeLabel: category,
       tradeSignal: trade,
@@ -178,6 +180,37 @@ Future<void> _pumpFeedRows(
 }
 
 void main() {
+  testWidgets(
+    'all three activity icons fit in the fixed S2 slot at 320px and 1.5x',
+    (tester) async {
+      for (final tokens in [
+        DejavuThemeTokens.paper,
+        DejavuThemeTokens.obsidian,
+      ]) {
+        final baseline = _feedRow();
+        final all = _feedRow(image: true, attachment: true, ai: true);
+        await _pumpFeedRows(
+          tester,
+          [baseline, all],
+          scale: 1.5,
+          tokens: tokens,
+        );
+        final heights = tester.widgetList<EditorialFeedRow>(
+          find.byType(EditorialFeedRow),
+        );
+        expect(heights, hasLength(2));
+        expect(
+          tester.getSize(find.byType(EditorialFeedRow).first),
+          tester.getSize(find.byType(EditorialFeedRow).last),
+        );
+        expect(find.byTooltip('包含附件'), findsOneWidget);
+        expect(find.byTooltip('包含附图'), findsOneWidget);
+        expect(find.byTooltip('AI 已解析'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
   test(
     'feed dates use local calendar days and a strictly descending cursor',
     () {

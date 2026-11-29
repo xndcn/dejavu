@@ -510,6 +510,7 @@ class ForumRepository {
             lastPosterName: topic.lastPosterName,
             isSticky: Value(topic.isSticky),
             hasImage: Value(topic.hasImage),
+            hasAttachment: Value(topic.hasAttachment),
             isDigest: Value(topic.isDigest),
             fetchedAtMs: _clock().millisecondsSinceEpoch,
           ),
@@ -760,6 +761,7 @@ class ForumRepository {
                 lastPosterName: thread.lastPosterName,
                 isSticky: Value<bool>(thread.isSticky),
                 hasImage: Value<bool>(thread.hasImage),
+                hasAttachment: Value<bool>(thread.hasAttachment),
                 isDigest: Value<bool>(thread.isDigest),
                 totalPages: Value<int?>(existing?.totalPages),
                 listPage: filtered
@@ -1067,6 +1069,7 @@ class ForumRepository {
                   existingMeta?.lastPosterName ?? lastPost.authorName,
               isSticky: Value<bool>(existingMeta?.isSticky ?? false),
               hasImage: Value<bool>(existingMeta?.hasImage ?? false),
+              hasAttachment: Value<bool>(existingMeta?.hasAttachment ?? false),
               isDigest: Value<bool>(existingMeta?.isDigest ?? false),
               totalPages: Value<int?>(page.totalPages),
               listPage: Value<int?>(existingMeta?.listPage),
@@ -1255,6 +1258,7 @@ class ForumRepository {
       lastPosterName: row.lastPosterName,
       isSticky: row.isSticky,
       hasImage: row.hasImage,
+      hasAttachment: row.hasAttachment,
       isDigest: row.isDigest,
       tradeSignal: isBuySell ? TradeSignalExtractor.extract(row.title) : null,
     );

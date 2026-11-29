@@ -21,6 +21,7 @@ import '../ai_studio/thread_summary_panel.dart';
 import '../gallery/image_gallery_page.dart';
 import '../profile/member_dossier_sheet.dart';
 import 'content_view.dart';
+import 'post_attachment.dart';
 import 'post_image.dart';
 import 'post_image_menu.dart';
 import 'reader_sheets.dart';
@@ -1368,6 +1369,19 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final avatarCache = ref.watch(avatarCacheProvider);
     final adapter = ref.watch(forumAdapterProvider);
     final deps = ref.watch(appDependenciesProvider);
+    final service = deps.attachmentService;
+    final ReaderAttachmentEnvironment? attachmentEnvironment = service == null
+        ? null
+        : (
+            service: service,
+            referer: adapter.threadWebUri(threadId),
+            openThread: () => unawaited(
+              launchUrl(
+                adapter.threadWebUri(threadId),
+                mode: LaunchMode.externalApplication,
+              ),
+            ),
+          );
     final ReaderImageEnvironment imageEnvironment = (
       store: deps.imageStore,
       saver: deps.imageSaveService,
@@ -1678,6 +1692,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                             threadId: threadId,
                             dimImagesInDarkMode: dimImagesInDarkMode,
                             imageEnvironment: imageEnvironment,
+                            attachmentEnvironment: attachmentEnvironment,
                             imageFloor: floorActions,
                             replyImageFloor: (target) =>
                                 _imageFloorActions(target, aiEnabled),

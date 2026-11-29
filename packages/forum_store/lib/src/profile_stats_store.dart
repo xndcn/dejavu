@@ -513,6 +513,7 @@ class ProfileStatsStore {
         lastPosterName: row.lastPosterName,
         isSticky: row.isSticky,
         hasImage: row.hasImage,
+        hasAttachment: row.hasAttachment,
         isDigest: row.isDigest,
         tradeSignal: isBuySell ? TradeSignalExtractor.extract(row.title) : null,
       );
