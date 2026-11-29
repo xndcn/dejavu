@@ -7,7 +7,7 @@ import 'package:forum_store/forum_store.dart';
 import 'package:test/test.dart';
 
 class _FakeAdapter implements ForumAdapter {
-  _FakeAdapter();
+  _FakeAdapter({this.siteId = '4d4y'});
 
   int listCalls = 0;
   int pageCalls = 0;
@@ -20,7 +20,7 @@ class _FakeAdapter implements ForumAdapter {
   Future<ThreadPage> Function(String threadId, PageLocator at)? onPage;
 
   @override
-  String get siteId => '4d4y';
+  final String siteId;
 
   @override
   String get displayName => '4D4Y';
@@ -677,13 +677,95 @@ void main() {
             reparser: reparser,
             clock: () => now,
           );
+          final otherSite = _FakeAdapter(siteId: 'other')
+            ..onPage = (tid, _) async => ThreadPage(
+              threadId: tid,
+              title: 'Other site',
+              page: 1,
+              totalPages: 1,
+              posts: [_makePost(25, 'other site only')],
+            );
+          await ForumRepository(
+            adapter: otherSite,
+            db: db,
+            scheduler: scheduler,
+          ).refreshThreadPage('500', const PageNumber(1));
+          final pageCalls = adapter.pageCalls;
+          expect(await upgradedRepo.loadCachedPostsByIds('500', []), isEmpty);
+          expect(
+            await upgradedRepo.loadCachedPostsByIds('other', ['10']),
+            isEmpty,
+          );
+          final targeted = await upgradedRepo.loadCachedPostsByIds('500', [
+            '20',
+            '15',
+            '15',
+            '25',
+            '999',
+          ]);
+          expect(targeted.keys, unorderedEquals(['15', '20']));
+          expect(targeted['15']!.isDeleted, isTrue);
+          expect(
+            targeted['20']!.content.plainText(),
+            'reparsed:<p>p20_edited</p>',
+          );
+          expect(reparser.calls, 2);
+          expect(
+            (await upgradedRepo.loadCachedPostsByIds('500', [
+              '20',
+            ]))['20']!.clientTag,
+            'upgraded',
+          );
+          expect(reparser.calls, 2);
+          expect(adapter.pageCalls, pageCalls);
+
           final reparsedPosts = await upgradedRepo.loadCachedThreadPosts('500');
-          expect(reparser.calls, greaterThanOrEqualTo(2));
+          expect(reparser.calls, 3);
           expect(
             reparsedPosts.first.content.plainText(),
             startsWith('reparsed:'),
           );
           expect(reparsedPosts.first.clientTag, 'upgraded');
+        },
+      );
+
+      test(
+        'refresh compares old and fresh post hashes at the same parser version',
+        () async {
+          ThreadPage page(List<Post> posts) => ThreadPage(
+            threadId: '501',
+            title: 'Versioned edits',
+            page: 1,
+            totalPages: 1,
+            posts: posts,
+          );
+
+          adapter.onPage = (_, _) async => page([
+            _makePost(10, 'same', hash: 'v1_10'),
+            _makePost(11, 'old', hash: 'v1_11'),
+          ]);
+          await repo.refreshThreadPage('501', const PageNumber(1));
+
+          now = now.add(const Duration(minutes: 1));
+          final reparser = _UpgradingReparser(2);
+          final upgraded = ForumRepository(
+            adapter: adapter,
+            db: db,
+            scheduler: scheduler,
+            reparser: reparser,
+            clock: () => now,
+          );
+          adapter.onPage = (_, _) async => page([
+            _makePost(10, 'same', hash: 'v2_10'),
+            _makePost(11, 'new', hash: 'v2_11'),
+          ]);
+          final fresh = await upgraded.refreshThreadPage(
+            '501',
+            const PageNumber(1),
+          );
+          expect(fresh.posts.first.changedAt, isNull);
+          expect(fresh.posts.last.changedAt, now);
+          expect(reparser.calls, 1);
         },
       );
 

@@ -417,6 +417,31 @@ class ForumRepository {
     return posts;
   }
 
+  /// Reads individual cached floors, including deletion markers, without network I/O.
+  Future<Map<String, Post>> loadCachedPostsByIds(
+    String threadId,
+    Iterable<String> postIds,
+  ) async {
+    final ids = postIds.toSet().toList();
+    final posts = <String, Post>{};
+    const batchSize =
+        900; // Leave room for the site and thread bind parameters.
+    for (var offset = 0; offset < ids.length; offset += batchSize) {
+      final rows =
+          await (db.select(db.postCacheTable)..where(
+                (t) =>
+                    t.siteId.equals(siteId) &
+                    t.threadId.equals(threadId) &
+                    t.postId.isIn(ids.skip(offset).take(batchSize)),
+              ))
+              .get();
+      for (final row in rows) {
+        posts[row.postId] = await _rowToPost(row);
+      }
+    }
+    return posts;
+  }
+
   /// Reactive stream of read states for live cross-pane synchronization.
   Stream<Map<String, ReadProgress>> watchReadStates(List<String> threadIds) {
     if (threadIds.isEmpty) {
@@ -799,7 +824,10 @@ class ForumRepository {
       case ContainingPost(:final postId):
         final postRow =
             await (db.select(db.postCacheTable)..where(
-                  (t) => t.siteId.equals(siteId) & t.postId.equals(postId),
+                  (t) =>
+                      t.siteId.equals(siteId) &
+                      t.threadId.equals(threadId) &
+                      t.postId.equals(postId),
                 ))
                 .getSingleOrNull();
         if (postRow != null) {
@@ -874,7 +902,8 @@ class ForumRepository {
   Future<ThreadPage> _saveThreadPage(ThreadPage page) async {
     final now = _clock();
     final nowMs = now.millisecondsSinceEpoch;
-    final parserVersion = reparser?.currentParserVersion ?? 1;
+    final activeReparser = reparser;
+    final parserVersion = activeReparser?.currentParserVersion ?? 1;
 
     late List<Post> persistedPosts;
     await db.transaction(() async {
@@ -885,22 +914,35 @@ class ForumRepository {
               ))
               .get();
 
-      final snapshots = existingRows
-          .map(
-            (row) => CachedPostSnapshot(
-              postId: row.postId,
-              sortKey: row.sortKey,
-              contentHash: row.contentHash,
-              changedAt: row.changedAtMs == null
-                  ? null
-                  : DateTime.fromMillisecondsSinceEpoch(
-                      row.changedAtMs!,
-                      isUtc: true,
-                    ),
-              isDeleted: row.isDeleted,
-            ),
-          )
-          .toList();
+      final freshById = {for (final post in page.posts) post.id: post};
+      final snapshots = <CachedPostSnapshot>[];
+      for (final row in existingRows) {
+        final fresh = freshById[row.postId];
+        var hash = row.contentHash;
+        // A prefetch can receive v2 content before the first local cache read.
+        // Compare both versions using the active parser to detect actual edits.
+        if (fresh != null &&
+            activeReparser != null &&
+            row.parserVersion < parserVersion) {
+          hash = row.rawHtml == fresh.rawHtml
+              ? fresh.contentHash
+              : (await activeReparser.reparse(row.rawHtml)).contentHash;
+        }
+        snapshots.add(
+          CachedPostSnapshot(
+            postId: row.postId,
+            sortKey: row.sortKey,
+            contentHash: hash,
+            changedAt: row.changedAtMs == null
+                ? null
+                : DateTime.fromMillisecondsSinceEpoch(
+                    row.changedAtMs!,
+                    isUtc: true,
+                  ),
+            isDeleted: row.isDeleted,
+          ),
+        );
+      }
 
       final reconciliation = PageReconciler.reconcile(
         freshPosts: page.posts,
@@ -1119,7 +1161,12 @@ class ForumRepository {
       final reparsed = await activeReparser.reparse(row.rawHtml);
       final encoded = ContentCodec.encode(reparsed.content);
       await (db.update(db.postCacheTable)..where(
-            (t) => t.siteId.equals(row.siteId) & t.postId.equals(row.postId),
+            (t) =>
+                t.siteId.equals(row.siteId) &
+                t.threadId.equals(row.threadId) &
+                t.postId.equals(row.postId) &
+                t.rawHtml.equals(row.rawHtml) &
+                t.parserVersion.equals(row.parserVersion),
           ))
           .write(
             PostCacheTableCompanion(

@@ -194,12 +194,18 @@ final class ImageBlock extends Block {
 }
 
 final class QuoteBlock extends Block {
-  QuoteBlock(List<Block> blocks, {this.authorName, this.postId, this.postedAt})
-    : blocks = List<Block>.unmodifiable(blocks);
+  QuoteBlock(
+    List<Block> blocks, {
+    this.authorName,
+    this.postId,
+    this.postedAt,
+    this.threadId,
+  }) : blocks = List<Block>.unmodifiable(blocks);
 
   final String? authorName;
   final String? postId;
   final DateTime? postedAt;
+  final String? threadId;
   final List<Block> blocks;
 
   @override
@@ -208,11 +214,17 @@ final class QuoteBlock extends Block {
       other.authorName == authorName &&
       other.postId == postId &&
       other.postedAt == postedAt &&
+      other.threadId == threadId &&
       _listEquals(blocks, other.blocks);
 
   @override
-  int get hashCode =>
-      Object.hash(authorName, postId, postedAt, Object.hashAll(blocks));
+  int get hashCode => Object.hash(
+    authorName,
+    postId,
+    postedAt,
+    threadId,
+    Object.hashAll(blocks),
+  );
 }
 
 final class CodeBlock extends Block {
@@ -374,21 +386,24 @@ final class PostRefInline extends Inline {
     required this.postId,
     required this.label,
     this.authorName,
+    this.threadId,
   });
 
   final String postId;
   final String label;
   final String? authorName;
+  final String? threadId;
 
   @override
   bool operator ==(Object other) =>
       other is PostRefInline &&
       other.postId == postId &&
       other.label == label &&
-      other.authorName == authorName;
+      other.authorName == authorName &&
+      other.threadId == threadId;
 
   @override
-  int get hashCode => Object.hash(postId, label, authorName);
+  int get hashCode => Object.hash(postId, label, authorName, threadId);
 }
 
 final class MentionInline extends Inline {

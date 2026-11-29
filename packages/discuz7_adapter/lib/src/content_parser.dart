@@ -21,13 +21,13 @@ final class ParsedPostContent {
 
 /// Parses Discuz! 7.2 post body + attachment area HTML into Canonical Content IR.
 abstract final class DiscuzContentParser {
-  static const int currentParserVersion = 1;
+  static const int currentParserVersion = 2;
   static final Uri defaultBaseUri = Uri.parse('https://www.4d4y.com/forum/');
 
   static final RegExp _zoomUrlPattern = RegExp(
     r'''zoom\s*\(\s*this\s*,\s*['"]([^'"]+)['"]''',
   );
-  static final RegExp _pidPattern = RegExp(r'[?&]pid=(\d+)');
+  static final RegExp _idPattern = RegExp(r'^\d+$');
   static final RegExp _aidPattern = RegExp(r'aimg_(\d+)');
   static final RegExp _fileSizePattern = RegExp(
     r'\((\d+(?:\.\d+)?)\s*(B|KB|MB|GB)\)',
@@ -109,7 +109,7 @@ abstract final class DiscuzContentParser {
 
       // Strip attachment hover menus and decorative icons (40% of raw HTML noise).
       for (final noise in working.querySelectorAll(
-        'span[id^="attach_"], div.t_attach, img[src*="attachimg.gif"], img[src*="back.gif"]',
+        'span[id^="attach_"], div.t_attach, img[src*="attachimg.gif"]',
       )) {
         noise.remove();
       }
@@ -379,41 +379,11 @@ final class _BlockBuilder {
         continue;
       }
 
-      // Check for PostRefInline: `strong > a[href*=findpost]` optionally followed by `<i>author</i>`.
       if (tag == 'strong') {
-        final findpost = node.querySelector('a[href*="findpost"]');
-        if (findpost != null && node.children.length == 1) {
-          final pid = DiscuzContentParser._pidPattern
-              .firstMatch(findpost.attributes['href'] ?? '')
-              ?.group(1);
-          final label = DiscuzContentParser._collapseInlineSpaces(
-            findpost.text,
-          ).trim();
-          if (pid != null && label.isNotEmpty) {
-            String? authorName;
-            // Peek next sibling for optional whitespace + `<i>author</i>`.
-            var nextIdx = i + 1;
-            while (nextIdx < nodes.length &&
-                nodes[nextIdx] is dom.Text &&
-                nodes[nextIdx].text!.trim().isEmpty) {
-              nextIdx++;
-            }
-            if (nextIdx < nodes.length &&
-                nodes[nextIdx] is dom.Element &&
-                (nodes[nextIdx] as dom.Element).localName == 'i') {
-              final authorText = DiscuzContentParser._collapseInlineSpaces(
-                nodes[nextIdx].text ?? '',
-              ).trim();
-              if (authorText.isNotEmpty) {
-                authorName = authorText;
-                i = nextIdx;
-              }
-            }
-            _currentInlines.add(
-              PostRefInline(postId: pid, label: label, authorName: authorName),
-            );
-            continue;
-          }
+        final end = _handleReplyHeader(node, nodes, i);
+        if (end != null) {
+          i = end;
+          continue;
         }
       }
 
@@ -493,6 +463,123 @@ final class _BlockBuilder {
     }
   }
 
+  ({String postId, String? threadId})? _findPostTarget(dom.Element anchor) {
+    final href = DiscuzContentParser._resolveHttpUrl(
+      anchor.attributes['href'],
+      baseUri,
+    );
+    if (href == null) return null;
+    final uri = Uri.parse(href);
+    const forumHosts = {'www.4d4y.com', '4d4y.com'};
+    final sameHost =
+        uri.host == baseUri.host ||
+        (forumHosts.contains(uri.host) && forumHosts.contains(baseUri.host));
+    if (!sameHost || uri.path != baseUri.resolve('redirect.php').path) {
+      return null;
+    }
+    final Map<String, String> params;
+    try {
+      params = uri.queryParameters;
+    } on FormatException {
+      return null;
+    }
+    final pid = params['pid'];
+    final tid = params['ptid'];
+    if (params['goto'] != 'findpost' ||
+        pid == null ||
+        !DiscuzContentParser._idPattern.hasMatch(pid) ||
+        (tid != null && !DiscuzContentParser._idPattern.hasMatch(tid))) {
+      return null;
+    }
+    return (postId: pid, threadId: tid);
+  }
+
+  String _inlineText(dom.Node node) =>
+      DiscuzContentParser._collapseInlineSpaces(node.text ?? '').trim();
+
+  int? _handleReplyHeader(dom.Element strong, List<dom.Node> nodes, int index) {
+    final parts = strong.nodes
+        .where(
+          (n) =>
+              n is dom.Element || (n is dom.Text && _inlineText(n).isNotEmpty),
+        )
+        .toList();
+    final hasPrefix =
+        parts.firstOrNull is dom.Text && _inlineText(parts.first) == '回复';
+    final anchorIndex = hasPrefix ? 1 : 0;
+    if (parts.length <= anchorIndex || parts.length > anchorIndex + 2) {
+      return null;
+    }
+    final anchor = parts[anchorIndex];
+    if (anchor is! dom.Element || anchor.localName != 'a') return null;
+    final target = _findPostTarget(anchor);
+    final label = _inlineText(anchor);
+    if (target == null || label.isEmpty) return null;
+
+    dom.Element? author;
+    var end = index;
+    if (parts.length == anchorIndex + 2) {
+      final last = parts.last;
+      if (last is! dom.Element || last.localName != 'i') return null;
+      author = last;
+    } else {
+      final next = _skipWhitespace(nodes, end + 1);
+      if (next < nodes.length) {
+        final sibling = nodes[next];
+        if (sibling is dom.Element && sibling.localName == 'i') {
+          author = sibling;
+          end = next;
+        }
+      }
+    }
+
+    final atBlockStart = _currentInlines.every(
+      (inline) => inline is TextRun && inline.text.trim().isEmpty,
+    );
+    final after = _skipWhitespace(nodes, end + 1);
+    final next = after < nodes.length ? nodes[after] : null;
+    if (!atBlockStart ||
+        (!hasPrefix &&
+            author == null &&
+            next != null &&
+            !(next is dom.Element && next.localName == 'br'))) {
+      return null;
+    }
+
+    final authorName = author == null ? '' : _inlineText(author);
+    _flushTextBlock();
+    _blocks.add(
+      TextBlock(<Inline>[
+        PostRefInline(
+          postId: target.postId,
+          label: label,
+          authorName: authorName.isEmpty ? null : authorName,
+          threadId: target.threadId,
+        ),
+      ], align: _currentAlign),
+    );
+    // Drop only the separators between the generated header and the next block.
+    var body = after;
+    while (body < nodes.length &&
+        nodes[body] is dom.Element &&
+        (nodes[body] as dom.Element).localName == 'br') {
+      body = _skipWhitespace(nodes, body + 1);
+    }
+    return body - 1;
+  }
+
+  int _skipWhitespace(List<dom.Node> nodes, int index) {
+    while (index < nodes.length) {
+      final node = nodes[index];
+      if (node is dom.Element ||
+          (node is dom.Text && _inlineText(node).isNotEmpty)) {
+        break;
+      }
+      index++;
+    }
+    return index;
+  }
+
   void _handleDiv(dom.Element div, _StyleState style) {
     if (div.classes.contains('quote')) {
       final bq = div.querySelector('blockquote') ?? div;
@@ -529,30 +616,56 @@ final class _BlockBuilder {
   void _handleQuote(dom.Element blockquote) {
     final clone = blockquote.clone(true);
     String? authorName;
-    String? postId;
     DateTime? postedAt;
+    ({String postId, String? threadId})? target;
 
-    // Extract `a[href*=findpost]` inside quote meta.
-    final findpost = clone.querySelector('a[href*="findpost"]');
-    if (findpost != null) {
-      postId = DiscuzContentParser._pidPattern
-          .firstMatch(findpost.attributes['href'] ?? '')
-          ?.group(1);
-      findpost.remove();
+    bool belongsToQuote(dom.Element element) {
+      for (
+        var parent = element.parent;
+        parent != clone;
+        parent = parent.parent
+      ) {
+        if (parent == null ||
+            parent.localName == 'blockquote' ||
+            parent.classes.contains('quote')) {
+          return false;
+        }
+      }
+      return true;
     }
 
-    // Extract author & timestamp from `font[color="#999999"]` (or `#999`).
-    final metaFonts = clone.querySelectorAll('font');
-    for (final font in metaFonts) {
+    // The return link follows the author/date metadata in Discuz quotes.
+    // Leave ordinary findpost links in the quoted body for _handleAnchor.
+    for (final font in clone.querySelectorAll('font')) {
       final color = (font.attributes['color'] ?? '').toLowerCase().trim();
-      if (color == '#999999' || color == '#999' || color == 'gray') {
-        final raw = DiscuzContentParser._collapseInlineSpaces(font.text).trim();
-        final match = DiscuzContentParser._quoteMetaPattern.firstMatch(raw);
-        if (match != null) {
-          final parsedAuthor = match.group(1)!.trim();
-          if (parsedAuthor.isNotEmpty) authorName = parsedAuthor;
-          postedAt = DiscuzDates.tryParseDateTime(match.group(2)!.trim());
-          font.remove();
+      if (!belongsToQuote(font) ||
+          !{'#999999', '#999', 'gray'}.contains(color)) {
+        continue;
+      }
+      final match = DiscuzContentParser._quoteMetaPattern.firstMatch(
+        _inlineText(font),
+      );
+      if (match == null) continue;
+      final parsedAuthor = match.group(1)!.trim();
+      if (parsedAuthor.isNotEmpty) authorName = parsedAuthor;
+      postedAt = DiscuzDates.tryParseDateTime(match.group(2)!.trim());
+      final link = font.nextElementSibling;
+      if (link != null && link.localName == 'a') {
+        target = _findPostTarget(link);
+        if (target != null) link.remove();
+      }
+      font.remove();
+      break;
+    }
+    if (target == null) {
+      for (final link in clone.querySelectorAll('a')) {
+        if (!belongsToQuote(link) ||
+            link.querySelector('img[src*="back.gif"]') == null) {
+          continue;
+        }
+        target = _findPostTarget(link);
+        if (target != null) {
+          link.remove();
           break;
         }
       }
@@ -578,9 +691,17 @@ final class _BlockBuilder {
     final nestedBlocks = nestedBuilder.build();
 
     if (nestedBlocks.isEmpty) {
-      if (postId != null && postId.isNotEmpty) {
-        _currentInlines.add(
-          PostRefInline(postId: postId, label: '引用', authorName: authorName),
+      if (target != null) {
+        _flushTextBlock();
+        _blocks.add(
+          TextBlock(<Inline>[
+            PostRefInline(
+              postId: target.postId,
+              label: '引用',
+              authorName: authorName,
+              threadId: target.threadId,
+            ),
+          ]),
         );
       }
       return;
@@ -591,8 +712,9 @@ final class _BlockBuilder {
       QuoteBlock(
         nestedBlocks,
         authorName: authorName,
-        postId: postId,
+        postId: target?.postId,
         postedAt: postedAt,
+        threadId: target?.threadId,
       ),
     );
   }
@@ -693,6 +815,19 @@ final class _BlockBuilder {
     // Discard `javascript:;` wrapper around zoomable images.
     if (rawHref.startsWith('javascript:')) {
       visitChildren(anchor.nodes, style.copyWith(clearHref: true));
+      return;
+    }
+
+    final target = _findPostTarget(anchor);
+    final label = _inlineText(anchor);
+    if (target != null && label.isNotEmpty) {
+      _currentInlines.add(
+        PostRefInline(
+          postId: target.postId,
+          label: label,
+          threadId: target.threadId,
+        ),
+      );
       return;
     }
 

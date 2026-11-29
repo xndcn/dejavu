@@ -67,11 +67,13 @@ abstract final class ContentCodec {
         :final authorName,
         :final postId,
         :final postedAt,
+        :final threadId,
       ):
         final attrs = <String, Object?>{};
         if (authorName != null) attrs['n'] = authorName;
         if (postId != null) attrs['p'] = postId;
         if (postedAt != null) attrs['t'] = postedAt.toUtc().toIso8601String();
+        if (threadId != null) attrs['tid'] = threadId;
         final encodedChildren = <Object?>[
           for (final child in blocks) _encodeBlock(child),
         ];
@@ -128,10 +130,19 @@ abstract final class ContentCodec {
             : <Object?>['t', text, marks, attrs];
       case EmojiInline(:final code, :final url):
         return url == null ? <Object?>['e', code] : <Object?>['e', code, url];
-      case PostRefInline(:final postId, :final label, :final authorName):
-        return authorName == null
-            ? <Object?>['ref', postId, label]
-            : <Object?>['ref', postId, label, authorName];
+      case PostRefInline(
+        :final postId,
+        :final label,
+        :final authorName,
+        :final threadId,
+      ):
+        return <Object?>[
+          'ref',
+          postId,
+          label,
+          if (authorName != null || threadId != null) authorName,
+          ?threadId,
+        ];
       case MentionInline(:final userId, :final name):
         return <Object?>['at', userId, name];
       case FallbackInline(:final source, :final text):
@@ -205,6 +216,7 @@ abstract final class ContentCodec {
           authorName: _optionalString(attrs?['n']),
           postId: _optionalString(attrs?['p']),
           postedAt: postedAt,
+          threadId: _optionalString(attrs?['tid']),
         );
       case 'code':
         if (raw.length < 2 || raw[1] is! String) {
@@ -303,6 +315,7 @@ abstract final class ContentCodec {
           postId: raw[1]! as String,
           label: raw[2]! as String,
           authorName: raw.length > 3 ? _optionalString(raw[3]) : null,
+          threadId: raw.length > 4 ? _optionalString(raw[4]) : null,
         );
       case 'at':
         if (raw.length < 3 || raw[1] is! String || raw[2] is! String) {

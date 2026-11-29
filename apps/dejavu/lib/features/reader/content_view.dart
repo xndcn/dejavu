@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'collapsible_quote_body.dart';
+import 'reply_ribbon.dart';
 
 typedef ContentImageWidgetBuilder =
     Widget Function(
@@ -18,6 +19,12 @@ typedef ContentImageWidgetBuilder =
       double slotWidth,
       double slotHeight,
     );
+
+typedef ReaderReplyTargets = ({
+  Map<String, Post> loaded,
+  Future<Map<String, Post>>? cached,
+  String? previousVisiblePostId,
+});
 
 /// Renders canonical [Content] IR (all 8 Block + 5 Inline nodes) with editorial
 /// typography, contrast-adapted forum colors, smart video cards, fixed-slot
@@ -35,6 +42,12 @@ class PostContentView extends StatelessWidget {
     this.dimImagesInDarkMode = true,
     this.isInsideQuote = false,
     this.imageBaseIndex = 0,
+    this.threadId,
+    this.replyTargets,
+    this.onOpenThreadPost,
+    this.onOpenReplyImage,
+    this.onOpenReplyInBrowser,
+    this.imageTagPrefix,
   });
 
   final Content content;
@@ -47,6 +60,13 @@ class PostContentView extends StatelessWidget {
   final bool dimImagesInDarkMode;
   final bool isInsideQuote;
   final int imageBaseIndex;
+  final String? threadId;
+  final ReaderReplyTargets? replyTargets;
+  final void Function(String threadId, String postId)? onOpenThreadPost;
+  final void Function(String heroTag, Post target, String tagPrefix)?
+  onOpenReplyImage;
+  final ValueChanged<String>? onOpenReplyInBrowser;
+  final String? imageTagPrefix;
 
   static const double maxInlineImageHeight = 480;
 
@@ -58,6 +78,10 @@ class PostContentView extends StatelessWidget {
     final type = DejavuTypography.of(context);
     final children = <Widget>[];
     var imageCounter = imageBaseIndex;
+    final tagPrefix = imageTagPrefix ?? 'img_${postId}_';
+    final ribbonBlockCount = isInsideQuote
+        ? 0
+        : leadingReplyBlocks(content).length;
 
     var i = 0;
     while (i < blocks.length) {
@@ -68,7 +92,7 @@ class PostContentView extends StatelessWidget {
         final run = <({ImageBlock block, String heroTag})>[];
         while (i < blocks.length && blocks[i] is ImageBlock) {
           final img = blocks[i] as ImageBlock;
-          final tag = 'img_${postId}_$imageCounter';
+          final tag = '$tagPrefix$imageCounter';
           imageCounter++;
           run.add((block: img, heroTag: tag));
           i++;
@@ -89,16 +113,27 @@ class PostContentView extends StatelessWidget {
       if (children.isNotEmpty) {
         children.add(
           SizedBox(
-            height: isInsideQuote ? type.quoteSpacing : type.blockSpacing,
+            height: i < ribbonBlockCount
+                ? 4
+                : isInsideQuote
+                ? type.quoteSpacing
+                : type.blockSpacing,
           ),
         );
       }
 
       switch (block) {
         case TextBlock():
-          children.add(_buildTextBlock(context, block));
+          if (i < ribbonBlockCount) {
+            for (final (index, inline)
+                in block.inlines.cast<PostRefInline>().indexed) {
+              children.add(_buildReplyRibbon(inline, '${i}_$index'));
+            }
+          } else {
+            children.add(_buildTextBlock(context, block));
+          }
         case ImageBlock():
-          final tag = 'img_${postId}_$imageCounter';
+          final tag = '$tagPrefix$imageCounter';
           imageCounter++;
           children.add(_buildSingleImage(context, block, tag));
         case QuoteBlock():
@@ -133,6 +168,69 @@ class PostContentView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: children,
+    );
+  }
+
+  bool _isSameThread(String? targetThreadId) =>
+      targetThreadId == null || threadId == targetThreadId;
+
+  VoidCallback? _locateAction(String postId, String? targetThreadId) {
+    if (_isSameThread(targetThreadId)) return () => onLocatePost(postId);
+    final openThread = onOpenThreadPost;
+    return openThread == null
+        ? null
+        : () => openThread(targetThreadId!, postId);
+  }
+
+  Widget _buildReplyRibbon(PostRefInline reference, String position) {
+    final sameThread = _isSameThread(reference.threadId);
+    final targets = replyTargets;
+    final loaded = sameThread ? targets?.loaded[reference.postId] : null;
+    final cached = sameThread ? targets?.cached : null;
+
+    Widget ribbon(Post? target) => ReplyRibbon(
+      reference: reference,
+      target: target,
+      isAdjacent:
+          sameThread && targets?.previousVisiblePostId == reference.postId,
+      onLocate: _locateAction(reference.postId, reference.threadId),
+      buildPreview: (target) {
+        final prefix = 'reply_img_${postId}_${position}_${target.id}_';
+        return CollapsibleQuoteBody(
+          child: PostContentView(
+            content: target.content,
+            postId: target.id,
+            threadId: threadId,
+            replyTargets: replyTargets,
+            onLocatePost: onLocatePost,
+            onOpenThreadPost: onOpenThreadPost,
+            onOpenImage: (tag, block) {
+              final openReplyImage = onOpenReplyImage;
+              if (openReplyImage == null) {
+                onOpenImage(tag, block);
+              } else {
+                openReplyImage(tag, target, prefix);
+              }
+            },
+            onOpenUrl: onOpenUrl,
+            onOpenPostInBrowser: onOpenReplyInBrowser == null
+                ? null
+                : () => onOpenReplyInBrowser!(target.id),
+            imageWidgetBuilder: imageWidgetBuilder,
+            dimImagesInDarkMode: dimImagesInDarkMode,
+            isInsideQuote: true,
+            imageTagPrefix: prefix,
+          ),
+        );
+      },
+    );
+
+    return FutureBuilder<Map<String, Post>>(
+      key: ValueKey((postId, position, reference.postId, reference.threadId)),
+      future: loaded == null ? cached : null,
+      builder: (_, snapshot) => ribbon(
+        loaded ?? (cached == null ? null : snapshot.data?[reference.postId]),
+      ),
     );
   }
 
@@ -178,7 +276,17 @@ class PostContentView extends StatelessWidget {
       textAlign: textAlign,
       isInsideQuote: isInsideQuote,
       imageWidgetBuilder: imageWidgetBuilder,
-      onLocatePost: onLocatePost,
+      singleLine: isInsideQuote && isReplyBlock(block),
+      describeReference: (reference) => (
+        label: replyFloorLabel(
+          reference.label,
+          floor: _isSameThread(reference.threadId)
+              ? replyTargets?.loaded[reference.postId]?.floor
+              : null,
+          preserveText: true,
+        ),
+        onTap: _locateAction(reference.postId, reference.threadId),
+      ),
       onLaunchUrl: _launchUrl,
     );
 
@@ -215,12 +323,20 @@ class PostContentView extends StatelessWidget {
   ) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final canLocate = block.postId != null && block.postId!.isNotEmpty;
+    final id = block.postId;
+    final locate = id == null || id.isEmpty
+        ? null
+        : _locateAction(id, block.threadId);
+    final canLocate = locate != null;
 
     final body = PostContentView(
       content: Content(block.blocks),
       postId: postId,
+      threadId: threadId,
+      replyTargets: replyTargets,
       onLocatePost: onLocatePost,
+      onOpenThreadPost: onOpenThreadPost,
+      imageTagPrefix: imageTagPrefix,
       onOpenImage: onOpenImage,
       onOpenUrl: onOpenUrl,
       onOpenPostInBrowser: onOpenPostInBrowser,
@@ -247,7 +363,7 @@ class PostContentView extends StatelessWidget {
         children: <Widget>[
           if (block.authorName != null || canLocate) ...<Widget>[
             InkWell(
-              onTap: canLocate ? () => onLocatePost(block.postId!) : null,
+              onTap: locate,
               borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
               child: Row(
                 children: <Widget>[
@@ -1029,7 +1145,8 @@ class _ManagedInlineRichText extends StatefulWidget {
     required this.baseStyle,
     required this.textAlign,
     required this.isInsideQuote,
-    required this.onLocatePost,
+    required this.describeReference,
+    required this.singleLine,
     required this.onLaunchUrl,
     this.imageWidgetBuilder,
   });
@@ -1038,7 +1155,9 @@ class _ManagedInlineRichText extends StatefulWidget {
   final TextStyle baseStyle;
   final TextAlign textAlign;
   final bool isInsideQuote;
-  final ValueChanged<String> onLocatePost;
+  final ({String label, VoidCallback? onTap}) Function(PostRefInline)
+  describeReference;
+  final bool singleLine;
   final ValueChanged<String> onLaunchUrl;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
 
@@ -1076,6 +1195,8 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
     return Text.rich(
       TextSpan(style: widget.baseStyle, children: spans),
       textAlign: widget.textAlign,
+      maxLines: widget.singleLine ? 1 : null,
+      overflow: widget.singleLine ? TextOverflow.ellipsis : null,
     );
   }
 
@@ -1186,34 +1307,20 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
         );
 
       case PostRefInline():
-        return WidgetSpan(
-          alignment: PlaceholderAlignment.middle,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: InkWell(
-              onTap: () => widget.onLocatePost(inline.postId),
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 6,
-                  vertical: 1.5,
-                ),
-                decoration: BoxDecoration(
-                  color: tokens.accentEditorialSoft,
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-                ),
-                child: Text(
-                  inline.authorName != null
-                      ? '${inline.label} @${inline.authorName}'
-                      : inline.label,
-                  style: type.metaMono.copyWith(
-                    color: tokens.accentEditorial,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ),
+        final (:label, :onTap) = widget.describeReference(inline);
+        final recognizer = onTap == null
+            ? null
+            : (TapGestureRecognizer()..onTap = onTap);
+        if (recognizer != null) _recognizers.add(recognizer);
+        final author = inline.authorName;
+        return TextSpan(
+          text: author == null || author.isEmpty ? label : '$label $author',
+          style: type.metaMono.copyWith(
+            color: tokens.accentEditorial,
+            fontWeight: FontWeight.w600,
           ),
+          recognizer: recognizer,
+          mouseCursor: onTap == null ? null : SystemMouseCursors.click,
         );
 
       case MentionInline():

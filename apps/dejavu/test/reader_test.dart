@@ -11,6 +11,7 @@ import 'package:dejavu/features/gallery/image_gallery_page.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu/features/reader/reader_sheets.dart';
 import 'package:dejavu/features/reader/content_view.dart';
+import 'package:dejavu/features/reader/reply_ribbon.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
@@ -91,7 +92,419 @@ class _ReaderStubAdapter implements ForumAdapter {
   Future<void> close() async {}
 }
 
+Future<Post> _replyTestPost(
+  String id,
+  int floor,
+  String raw, {
+  String? author,
+}) async {
+  final parsed = await const DiscuzIsolateReparser(
+    useIsolate: false,
+  ).reparse(raw);
+  return Post(
+    id: id,
+    sortKey: int.parse(id),
+    floor: floor,
+    authorName: author ?? '作者$id',
+    authorId: id,
+    postedAt: DateTime.utc(2026, 11, 26, 10),
+    content: parsed.content,
+    rawHtml: raw,
+    contentHash: parsed.contentHash,
+  );
+}
+
 void main() {
+  for (final tokens in [DejavuThemeTokens.paper, DejavuThemeTokens.obsidian]) {
+    testWidgets(
+      'reply ribbons fit and remain selectable on ${tokens.brightness}',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 720);
+        addTearDown(tester.view.reset);
+        final located = <String>[];
+        final crossThread = <(String, String)>[];
+        final opened = <String>[];
+        String? selected;
+        final longAuthor = List.filled(25, '又一年又三年').join();
+        final target = await _replyTestPost('2', 2, '''
+<strong>回复 <a href="redirect.php?goto=findpost&amp;pid=5">5#</a><i>内层作者</i></strong><br>
+<p>${List.filled(12, '原楼正文可以选择复制').join('<br>')}</p>
+''', author: longAuthor);
+        final remote = await _replyTestPost('8', 8, '<img src="pic.jpg">');
+        final deleted = (await _replyTestPost(
+          '3',
+          3,
+          '已删除原文',
+        )).copyWith(isDeleted: true);
+        final reply = await _replyTestPost('20', 20, '''
+<strong>回复 <a href="redirect.php?goto=findpost&amp;pid=2&amp;ptid=7">99#</a> <i>旧署名</i></strong><br>
+<strong>回复 <a href="redirect.php?goto=findpost&amp;pid=8">8#</a></strong><br>
+<strong>回复 <a href="redirect.php?goto=findpost&amp;pid=3">3#</a></strong><br>
+同意 <a href="redirect.php?goto=findpost&amp;pid=2&amp;ptid=7">99#</a> 说的，
+另见 <a href="redirect.php?goto=findpost&amp;pid=33&amp;ptid=9">另一主题</a>。
+''');
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(tokens),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 720),
+                textScaler: TextScaler.linear(1.5),
+                disableAnimations: true,
+              ),
+              child: Scaffold(
+                body: SelectionArea(
+                  onSelectionChanged: (value) => selected = value?.plainText,
+                  child: SingleChildScrollView(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: PostContentView(
+                        content: reply.content,
+                        postId: reply.id,
+                        threadId: '7',
+                        replyTargets: (
+                          loaded: {'2': target, '8': remote, '3': deleted},
+                          cached: null,
+                          previousVisiblePostId: '2',
+                        ),
+                        onLocatePost: located.add,
+                        onOpenThreadPost: (tid, pid) =>
+                            crossThread.add((tid, pid)),
+                        onOpenImage: (_, _) {},
+                        onOpenUrl: opened.add,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final ribbon = find.byType(ReplyRibbon).first;
+        final heading = find.text('回复 #2  $longAuthor');
+        final preview = find.text('[图片]');
+        final deletion = find.text('该楼层已删除');
+        final locate = find.descendant(of: ribbon, matching: find.text('定位'));
+        final backdrop = find.descendant(
+          of: ribbon,
+          matching: find.byType(AnimatedContainer),
+        );
+        BoxDecoration decoration() =>
+            tester.widget<AnimatedContainer>(backdrop).decoration!
+                as BoxDecoration;
+
+        expect(find.byType(ReplyRibbon), findsNWidgets(3));
+        expect(tester.widget<Text>(heading).overflow, TextOverflow.ellipsis);
+        expect(decoration().color!.a, 0);
+        expect(
+          (decoration().border! as Border).left,
+          BorderSide(color: tokens.borderStrong, width: 2),
+        );
+        expect(find.textContaining('原楼正文可以选择复制'), findsNothing);
+        expect(preview, findsOneWidget);
+        expect(tester.widget<Text>(preview).maxLines, 1);
+        expect(
+          tester.widget<Text>(deletion).style!.fontStyle,
+          FontStyle.italic,
+        );
+        for (final background in [tokens.bgCanvas, tokens.bgSubtle]) {
+          expect(
+            contrastRatio(
+              tester.widget<Text>(preview).style!.color!,
+              background,
+            ),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
+        final locateButton = find.ancestor(
+          of: locate,
+          matching: find.byType(InkWell),
+        );
+        expect(tester.getSize(locateButton).height, greaterThanOrEqualTo(44));
+
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        await mouse.moveTo(tester.getCenter(heading));
+        await tester.pump();
+        expect(decoration().color, tokens.bgSubtle);
+        await mouse.removePointer();
+        await tester.pump();
+        expect(decoration().color!.a, 0);
+
+        await tester.tap(locate);
+        expect(located, ['2']);
+        expect(find.text('展开完整引用'), findsNothing);
+        await tester.tap(heading);
+        await tester.pump();
+        expect(decoration().color, tokens.bgSubtle);
+        expect(
+          (decoration().border! as Border).left.color,
+          tokens.accentEditorial,
+        );
+        expect(find.byType(ReplyRibbon), findsNWidgets(3));
+        expect(find.text('展开完整引用'), findsOneWidget);
+        final nested = find.text('#5 内层作者');
+        await tester.tapAt(tester.getTopLeft(nested).translate(10, 10));
+        expect(located, ['2', '5']);
+        final selection = tester.state<SelectableRegionState>(
+          find.byType(SelectableRegion),
+        );
+        selection.selectAll(SelectionChangedCause.keyboard);
+        await tester.pump();
+        expect(selected, contains('原楼正文可以选择复制'));
+        selection.clearSelection();
+        await tester.tap(heading);
+        await tester.pump();
+        expect(find.text('展开完整引用'), findsNothing);
+        expect(decoration().color!.a, 0);
+
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text('同意 #2 说的，\n另见 另一主题。'),
+            matching: find.byType(RichText),
+          ),
+        );
+        final text = paragraph.text.toPlainText();
+        for (final link in ['#2', '另一主题']) {
+          final start = text.indexOf(link);
+          final box = paragraph
+              .getBoxesForSelection(
+                TextSelection(
+                  baseOffset: start,
+                  extentOffset: start + link.length,
+                ),
+              )
+              .first;
+          await tester.tapAt(paragraph.localToGlobal(box.toRect().center));
+        }
+        expect(located, ['2', '5', '2']);
+        expect(crossThread, [('9', '33')]);
+        expect(opened, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('reader reply ribbons use upgraded cache and jump back in-app', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final prefs = await SharedPreferences.getInstance();
+    final db = DejavuDatabase(NativeDatabase.memory());
+    final temp = Directory.systemTemp.createTempSync('dejavu_reply_reader_');
+    final scheduler = RequestScheduler(
+      minSpacing: Duration.zero,
+      maxSpacing: Duration.zero,
+    );
+    final cached = await _replyTestPost(
+      '22',
+      2,
+      '<p>远距缓存原楼第一行<br>第二行</p><img src="pic.jpg" width="48" height="24">',
+    );
+    final uncached = await _replyTestPost('44', 50, '未缓存原楼正文');
+    final previous = await _replyTestPost(
+      '100',
+      100,
+      List.filled(20, '前一楼正文').join('<br>'),
+    );
+    final following = await _replyTestPost(
+      '102',
+      102,
+      List.filled(32, '下一楼正文').join('<br>'),
+    );
+    final reply = await _replyTestPost('101', 101, '''
+<strong>回复 <a href="redirect.php?goto=findpost&amp;pid=22&amp;ptid=7">9#</a> <i>原作者</i></strong><br>
+<strong>回复 <a href="redirect.php?goto=findpost&amp;pid=44">50#</a></strong><br>
+回复楼层正文
+''');
+    ThreadPage page(int number, List<Post> posts) => ThreadPage(
+      threadId: '7',
+      title: '报刊引线',
+      boardId: '2',
+      page: number,
+      totalPages: 3,
+      posts: posts,
+    );
+    final adapter = _ReaderStubAdapter({
+      1: page(1, [cached]),
+      2: page(2, [uncached]),
+      3: page(3, [
+        previous,
+        reply.copyWith(
+          content: Content([
+            TextBlock(const [
+              TextRun('回复 '),
+              TextRun(
+                '9#',
+                href:
+                    'https://www.4d4y.com/forum/redirect.php?goto=findpost&pid=22',
+              ),
+            ]),
+          ]),
+        ),
+        following,
+      ]),
+    });
+    final legacy = ForumRepository(
+      adapter: adapter,
+      db: db,
+      scheduler: scheduler,
+    );
+    final repo = ForumRepository(
+      adapter: adapter,
+      db: db,
+      scheduler: scheduler,
+      reparser: const DiscuzIsolateReparser(useIsolate: false),
+    );
+    await tester.runAsync(() async {
+      await legacy.refreshThreadPage('7', const PageNumber(1));
+      await legacy.refreshThreadPage('7', const PageNumber(3));
+      adapter.pages[3] = page(3, [previous, reply, following]);
+      adapter.requestedLocators.clear();
+    });
+    final deps = AppDependencies(
+      adapter: adapter,
+      database: db,
+      scheduler: scheduler,
+      repository: repo,
+      prefetcher: Prefetcher(repo),
+      summaryStore: DriftSummaryStore(db),
+      hotRadarStore: DriftHotRadarStore(db),
+      dailyDigestStore: DriftDailyDigestStore(db),
+      usageLedger: DriftUsageLedger(db),
+      cacheEvictor: CacheEvictor(db),
+      historyPruner: HistoryPruner(db),
+      avatarCache: AvatarDiskCache(temp),
+      prefs: prefs,
+      secretStore: MemorySecretStore(),
+    );
+    final container = ProviderContainer(
+      overrides: [
+        appDependenciesProvider.overrideWithValue(deps),
+        appSettingsProvider.overrideWith(
+          () => AppSettingsController(
+            prefs: prefs,
+            initialSecretStore: deps.secretStore,
+          ),
+        ),
+      ],
+    );
+    addTearDown(() async {
+      container.dispose();
+      scheduler.close();
+      await db.close();
+      temp.deleteSync(recursive: true);
+    });
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+          home: Scaffold(
+            body: ThreadReaderPane(
+              selection: const ThreadSelection(
+                threadId: '7',
+                locator: ContainingPost('101'),
+              ),
+              isWide: true,
+              imageWidgetBuilder: (_, _, _, _) => const ColoredBox(
+                key: Key('cached_reply_image'),
+                color: Colors.black,
+              ),
+              galleryImageBuilder: (_, _) => const SizedBox.expand(),
+            ),
+          ),
+        ),
+      ),
+    );
+    Future<void> settleReader() async {
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await settleReader();
+    final cachedHeading = find.text('回复 #2  作者22');
+    final uncachedHeading = find.text('回复 #50');
+    final excerpt = find.text('远距缓存原楼第一行 第二行 [图片]');
+    expect(cachedHeading, findsOneWidget);
+    expect(excerpt, findsOneWidget);
+    expect(tester.widget<Text>(excerpt).maxLines, 1);
+    expect(uncachedHeading, findsOneWidget);
+    expect(find.text('跳转'), findsOneWidget);
+    expect(adapter.requestedLocators, isEmpty);
+    final upgraded = await tester.runAsync(
+      () => db.select(db.postCacheTable).get(),
+    );
+    expect(
+      upgraded!
+          .where((row) => ['101', '22'].contains(row.postId))
+          .map((row) => row.parserVersion),
+      unorderedEquals([2, 2]),
+    );
+
+    final cachedRibbon = find.ancestor(
+      of: cachedHeading,
+      matching: find.byType(ReplyRibbon),
+    );
+    final restingHeight = tester.getSize(cachedRibbon).height;
+    await tester.tap(cachedHeading);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final transitionalHeight = tester.getSize(cachedRibbon).height;
+    await tester.pumpAndSettle();
+    expect(transitionalHeight, greaterThan(restingHeight));
+    expect(
+      tester.getSize(cachedRibbon).height,
+      greaterThan(transitionalHeight),
+    );
+    expect(find.text('展开完整引用'), findsOneWidget);
+    await tester.tap(find.text('展开完整引用'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('cached_reply_image')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageGalleryPage), findsOneWidget);
+    expect(find.text('图 1 / 1'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.tap(cachedHeading);
+    await tester.pumpAndSettle();
+    expect(excerpt, findsOneWidget);
+    expect(adapter.requestedLocators, isEmpty);
+
+    final scroll = tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+    scroll.jumpTo(scroll.offset + 18);
+    await tester.pumpAndSettle();
+    final replyTop = tester.getTopLeft(cachedHeading).dy;
+    await tester.tap(uncachedHeading);
+    await settleReader();
+    expect(adapter.requestedLocators, contains(const ContainingPost('44')));
+    expect(find.text('未缓存原楼正文'), findsOneWidget);
+    await tester.tap(find.text('返回 #101 楼'));
+    await settleReader();
+    expect(cachedHeading, findsOneWidget);
+    expect(tester.getTopLeft(cachedHeading).dy, closeTo(replyTop, 0.5));
+    await tester.tap(
+      find.descendant(of: cachedRibbon, matching: find.text('定位')),
+    );
+    await settleReader();
+    expect(find.text('远距缓存原楼第一行\n第二行'), findsOneWidget);
+    expect(find.text('返回 #101 楼'), findsOneWidget);
+    expect(
+      adapter.requestedLocators,
+      isNot(contains(const ContainingPost('22'))),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await settleReader();
+  });
+
   testWidgets('page scrubber actions fit at 320dp with large text', (
     tester,
   ) async {

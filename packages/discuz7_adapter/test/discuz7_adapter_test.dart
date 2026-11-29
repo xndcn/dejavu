@@ -341,6 +341,16 @@ void main() {
       (file: 'd-thread-3477299.html', tid: '3477299', minPosts: 20),
       (file: 'd-thread-3477968.html', tid: '3477968', minPosts: 5),
     ];
+    const replyCounts = <String, int>{
+      'd-thread-3259384.html': 7,
+      'd-thread-3477299.html': 2,
+      'd-thread-3477540.html': 2,
+      'd-thread-3477742-p1.html': 11,
+      'd-thread-3477811.html': 2,
+      'd-thread-3477894.html': 3,
+      'd-thread-3477930.html': 1,
+      'd-thread-3477968.html': 1,
+    };
 
     for (final spec in threadFixtures) {
       test('parses real thread fixture ${spec.file} with valid canonical IR', () {
@@ -354,6 +364,7 @@ void main() {
         expect(page.posts.length, greaterThanOrEqualTo(spec.minPosts));
 
         var prevSortKey = -1;
+        var replies = 0;
         for (final post in page.posts) {
           expect(post.sortKey, greaterThan(prevSortKey));
           prevSortKey = post.sortKey;
@@ -370,7 +381,34 @@ void main() {
           // Re-parsing rawHtml must reproduce identical canonical Content.
           final reparsed = DiscuzContentParser.parseRawHtml(post.rawHtml);
           expect(reparsed.content.validate(), isEmpty);
+
+          final message = inspected.document.getElementById(
+            'postmessage_${post.id}',
+          );
+          if (message == null) continue;
+          for (final anchor in message.querySelectorAll('strong > a')) {
+            final header = anchor.parent!;
+            if (!header.text.trimLeft().startsWith('回复 ')) continue;
+            final params = Uri.parse(
+              anchor.attributes['href']!,
+            ).queryParameters;
+            if (params['goto'] != 'findpost') continue;
+            final expected = PostRefInline(
+              postId: params['pid']!,
+              label: anchor.text.trim(),
+              authorName: header.querySelector('i')!.text.trim(),
+              threadId: params['ptid'],
+            );
+            for (final content in [post.content, reparsed.content]) {
+              final head = content.blocks.first as TextBlock;
+              expect(head.inlines, [
+                expected,
+              ], reason: '${spec.file} ${post.id}');
+            }
+            replies++;
+          }
         }
+        expect(replies, replyCounts[spec.file] ?? 0);
 
         if (spec.file == 'd-thread-3477894.html') {
           final totalImages = page.posts.fold<int>(
@@ -408,6 +446,61 @@ void main() {
         }
       });
     }
+
+    test('reparses edited and legacy reply headers as separate blocks', () {
+      final parsed = DiscuzContentParser.parseRawHtml('''
+<td id="postmessage_7"><i class="pstatus">本帖最后由 alice 于 2026-11-26 10:20 编辑</i>
+<br>&nbsp;<strong>回复 <a href="redirect.php?goto=findpost&amp;pid=10">2#</a> <i>甲</i> </strong>
+<br>&nbsp;<strong><a href="redirect.php?goto=findpost&amp;pid=20">3#</a></strong> <i>乙</i>
+<br><br><strong>回复 <a href="redirect.php?goto=findpost&amp;pid=30">4#</a> </strong>&nbsp;
+正文第一行<br>正文第二行</td>''');
+      expect(DiscuzContentParser.currentParserVersion, 2);
+      expect(parsed.editNote, contains('最后由 alice'));
+      expect(parsed.editedAt, isNotNull);
+      expect(parsed.content.blocks, [
+        TextBlock(const [
+          PostRefInline(postId: '10', label: '2#', authorName: '甲'),
+        ]),
+        TextBlock(const [
+          PostRefInline(postId: '20', label: '3#', authorName: '乙'),
+        ]),
+        TextBlock(const [PostRefInline(postId: '30', label: '4#')]),
+        TextBlock(const [TextRun('正文第一行\n正文第二行')]),
+      ]);
+      expect(parsed.content.plainText(), '2# 甲\n\n3# 乙\n\n4#\n\n正文第一行\n正文第二行');
+    });
+
+    test('keeps inline and quoted findpost links scoped to the forum', () {
+      final content = DiscuzContentParser.parseRawHtml('''
+同意 <a href="https://4d4y.com/forum/redirect.php?pid=10&amp;ptid=20&amp;goto=findpost">2#</a> 说的。
+<a href="https://example.org/forum/redirect.php?goto=findpost&amp;pid=99">外站</a>
+<a href="redirect.php?goto=lastpost&amp;pid=88">末页</a>
+<a href="redirect.php?goto=findpost&amp;pid=77x">无效楼号</a>
+<div class="quote"><blockquote>另见 <a href="redirect.php?goto=findpost&amp;pid=30&amp;ptid=40">这个回复</a>
+<br><font color="#999">甲 发表于 2026-11-26 09:00</font>
+<a href="redirect.php?goto=findpost&amp;pid=50&amp;ptid=60"><img src="images/common/back.gif"></a>
+</blockquote></div>''').content;
+      final body = content.blocks.first as TextBlock;
+      expect(body.inlines.whereType<PostRefInline>(), const [
+        PostRefInline(postId: '10', label: '2#', threadId: '20'),
+      ]);
+      expect(
+        body.inlines
+            .whereType<TextRun>()
+            .where((run) => run.href != null)
+            .map((run) => run.text),
+        ['外站', '末页', '无效楼号'],
+      );
+      final quote = content.blocks.last as QuoteBlock;
+      expect(quote.postId, '50');
+      expect(quote.threadId, '60');
+      final quoted = quote.blocks.single as TextBlock;
+      expect(
+        quoted.inlines.last,
+        const PostRefInline(postId: '30', label: '这个回复', threadId: '40'),
+      );
+      expect(ContentCodec.decode(ContentCodec.encode(content)), content);
+    });
 
     test('promotes standalone video links in post HTML to EmbedBlock', () {
       const raw =

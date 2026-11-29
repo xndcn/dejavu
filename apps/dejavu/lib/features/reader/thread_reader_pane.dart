@@ -21,17 +21,20 @@ import '../gallery/image_gallery_page.dart';
 import '../profile/member_dossier_sheet.dart';
 import 'content_view.dart';
 import 'reader_sheets.dart';
+import 'reply_ribbon.dart';
 
 final class _JumpBackOrigin {
   const _JumpBackOrigin({
     required this.postId,
     required this.floor,
     required this.fromAiSummary,
+    required this.inset,
   });
 
   final String postId;
   final int? floor;
   final bool fromAiSummary;
+  final double inset;
 }
 
 /// Imperative handle exposed by the active [ThreadReaderPane] for keyboard
@@ -96,15 +99,16 @@ class ThreadReaderPane extends ConsumerStatefulWidget {
 
 /// Reading order and page dividers for one version of the loaded pages.
 class _ReaderPageIndex {
-  _ReaderPageIndex(Map<int, List<Post>> pages, this.opAuthorId) {
+  _ReaderPageIndex(Map<int, List<Post>> pages, this.opAuthorId, this.threadId) {
     final numbers = pages.keys.toList()..sort();
     firstPage = numbers.firstOrNull ?? 1;
     lastPage = numbers.lastOrNull ?? 1;
-    final seen = <String>{};
     for (final number in numbers) {
       final start = posts.length;
       for (final post in pages[number]!) {
-        if (seen.add(post.id)) posts.add(post);
+        if (postsById.containsKey(post.id)) continue;
+        postsById[post.id] = post;
+        posts.add(post);
       }
       if (number != firstPage && start < posts.length) {
         pageStarts[posts[start].id] = number;
@@ -113,11 +117,31 @@ class _ReaderPageIndex {
   }
 
   final String? opAuthorId;
+  final String threadId;
   late final int firstPage;
   late final int lastPage;
   final posts = <Post>[];
+  final postsById = <String, Post>{};
   final pageStarts = <String, int>{};
   late final opPosts = posts.where((p) => p.authorId == opAuthorId).toList();
+
+  late final _missingReplyIds = <String>{
+    for (final post in posts)
+      if (!post.isDeleted)
+        for (final block in leadingReplyBlocks(post.content))
+          for (final target in block.inlines.cast<PostRefInline>())
+            if ((target.threadId == null || target.threadId == threadId) &&
+                !postsById.containsKey(target.postId))
+              target.postId,
+  };
+  Future<Map<String, Post>>? _cachedReplyTargets;
+
+  Future<Map<String, Post>>? cachedReplyTargets(ForumRepository repository) {
+    if (_missingReplyIds.isEmpty) return null;
+    return _cachedReplyTargets ??= repository
+        .loadCachedPostsByIds(threadId, _missingReplyIds)
+        .catchError((Object _) => const <String, Post>{});
+  }
 }
 
 class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
@@ -192,8 +216,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   String get _scopeKey => 'thread:${widget.selection.threadId}';
 
   _ReaderPageIndex? _cachedIndex;
-  _ReaderPageIndex get _index =>
-      _cachedIndex ??= _ReaderPageIndex(_loadedPages, _opAuthorId);
+  _ReaderPageIndex get _index => _cachedIndex ??= _ReaderPageIndex(
+    _loadedPages,
+    _opAuthorId,
+    widget.selection.threadId,
+  );
   List<Post> get _allPosts => _index.posts;
   List<Post> get _visiblePosts {
     final targetId = _filterAuthorId;
@@ -520,14 +547,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       final posts = _visiblePosts;
       if (index != null && index >= 0 && index < posts.length) {
         final post = posts[index];
-        final box = _postKeys[post.id]?.currentContext?.findRenderObject();
-        final inset = box is RenderBox && box.attached
-            ? _scrollController.offset -
-                  RenderAbstractViewport.of(
-                    box,
-                  ).getOffsetToReveal(box, 0).offset
-            : 0.0;
-        _filterOrigin = (postId: post.id, sortKey: post.sortKey, inset: inset);
+        _filterOrigin = (
+          postId: post.id,
+          sortKey: post.sortKey,
+          inset: _floorInset(post.id),
+        );
       }
     }
     setState(() {
@@ -600,6 +624,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     bool navigate = false,
     String? highlightPostId,
     bool highlightIsAi = false,
+    double? restoreInset,
   }) async {
     final gen = ++_generation;
     _awaitingAnchorLayout = false;
@@ -701,7 +726,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
               // it would make the previous floor the next bookmark.
               _jumpToLoadedPost(
                 targetId,
-                alignment: highlightPostId == null ? 0 : 0.08,
+                alignment: highlightPostId == null || restoreInset != null
+                    ? 0
+                    : 0.08,
+                inset: restoreInset,
               );
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (!mounted || gen != _generation) return;
@@ -878,20 +906,22 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   Future<void> locatePost(
     String postId, {
     bool isAiCitation = false,
-    bool recordJumpBack = true,
+    double? restoreInset,
   }) async {
     unawaited(HapticFeedback.selectionClick());
 
     // Capture origin so reader can effortlessly bounce back to where they were.
-    if (recordJumpBack &&
-        _lastVisiblePostId != null &&
-        _lastVisiblePostId != postId) {
+    final currentPostId = _lastVisiblePostId;
+    if (restoreInset == null &&
+        currentPostId != null &&
+        currentPostId != postId) {
       _jumpBackTimer?.cancel();
       setState(() {
         _jumpBackOrigin = _JumpBackOrigin(
-          postId: _lastVisiblePostId!,
+          postId: currentPostId,
           floor: _readingPosition.value.floor,
           fromAiSummary: isAiCitation,
+          inset: math.max(0, _floorInset(currentPostId)),
         );
         _revealChrome();
       });
@@ -903,8 +933,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     // If author filter would hide the cited floor, switch back to all floors smoothly.
     final activeFilterId = _filterAuthorId;
     if (activeFilterId != null) {
-      final all = _allPosts;
-      final target = all.where((p) => p.id == postId).firstOrNull;
+      final target = _index.postsById[postId];
       if (target == null || target.authorId != activeFilterId) {
         setState(() {
           _filterOrigin = null;
@@ -917,7 +946,12 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final posts = _visiblePosts;
     final idx = posts.indexWhere((p) => p.id == postId);
     if (idx != -1) {
-      _jumpToLoadedPost(postId, animate: true);
+      _jumpToLoadedPost(
+        postId,
+        animate: true,
+        alignment: restoreInset == null ? 0.08 : 0,
+        inset: restoreInset,
+      );
       _triggerSpotlight(postId, isAi: isAiCitation);
       return;
     }
@@ -926,6 +960,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       force: false,
       highlightPostId: postId,
       highlightIsAi: isAiCitation,
+      restoreInset: restoreInset,
     );
   }
 
@@ -934,7 +969,19 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     if (origin == null) return;
     _jumpBackTimer?.cancel();
     setState(() => _jumpBackOrigin = null);
-    await locatePost(origin.postId, isAiCitation: false, recordJumpBack: false);
+    await locatePost(origin.postId, restoreInset: origin.inset);
+  }
+
+  double _floorInset(String postId) {
+    final box = _postKeys[postId]?.currentContext?.findRenderObject();
+    if (!_scrollController.hasClients ||
+        box is! RenderBox ||
+        !box.attached ||
+        !box.hasSize) {
+      return 0;
+    }
+    return _scrollController.offset -
+        RenderAbstractViewport.of(box).getOffsetToReveal(box, 0).offset;
   }
 
   /// Loads every page of the current thread for full-thread AI Summary.
@@ -972,6 +1019,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     String postId, {
     bool animate = false,
     double alignment = 0.08,
+    double? inset,
   }) {
     final posts = _visiblePosts;
     final index = posts.indexWhere((p) => p.id == postId);
@@ -982,11 +1030,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       final currentPosts = _visiblePosts;
       final idx = currentPosts.indexWhere((p) => p.id == postId);
       if (idx == -1) return;
+      final rect = inset == null ? null : Rect.fromLTWH(0, inset, 1, 1);
       if (animate) {
         _listController.animateToItem(
           index: idx,
           scrollController: _scrollController,
           alignment: alignment,
+          rect: rect,
           duration: (_) => DejavuMotion.standard(context),
           curve: (_) => DejavuMotion.standardCurve,
         );
@@ -995,6 +1045,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           index: idx,
           scrollController: _scrollController,
           alignment: alignment,
+          rect: rect,
         );
       }
     }
@@ -1152,7 +1203,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     }
   }
 
-  List<GalleryImageItem> _buildThreadGallery(List<Post> posts) {
+  List<GalleryImageItem> _buildThreadGallery(
+    List<Post> posts, {
+    String? tagPrefix,
+  }) {
     final gallery = <GalleryImageItem>[];
     for (final post in posts) {
       final imgs = post.content.collectImages();
@@ -1161,7 +1215,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           GalleryImageItem(
             url: imgs[i].url,
             thumbUrl: imgs[i].thumbUrl,
-            heroTag: 'img_${post.id}_$i',
+            heroTag: '${tagPrefix ?? 'img_${post.id}_'}$i',
             postId: post.id,
             floor: post.floor,
             authorName: post.authorName,
@@ -1172,8 +1226,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     return gallery;
   }
 
-  void _openGalleryAt(String heroTag, List<Post> posts) {
-    final items = _buildThreadGallery(posts);
+  void _openGalleryAt(String heroTag, List<Post> posts, {String? tagPrefix}) {
+    final items = _buildThreadGallery(posts, tagPrefix: tagPrefix);
     final idx = items.indexWhere((e) => e.heroTag == heroTag);
     if (idx == -1) return;
     unawaited(
@@ -1184,6 +1238,20 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         imageBuilder: widget.galleryImageBuilder,
       ),
     );
+  }
+
+  void _openReferencedThread(String threadId, String postId) {
+    unawaited(HapticFeedback.selectionClick());
+    widget.onOpenThread?.call(
+      ThreadSelection(threadId: threadId, locator: ContainingPost(postId)),
+    );
+  }
+
+  void _openPostInBrowser(String postId) {
+    final uri = ref
+        .read(forumAdapterProvider)
+        .threadWebUri(widget.selection.threadId, postId: postId);
+    unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
   }
 
   @override
@@ -1224,7 +1292,12 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final allPosts = _allPosts;
     final posts = _visiblePosts;
     final opAuthorId = _opAuthorId;
+    final indexById = _index.postsById;
     final pageStarts = _index.pageStarts;
+    final threadId = widget.selection.threadId;
+    final cachedReplyTargets = _index.cachedReplyTargets(
+      ref.watch(forumRepositoryProvider),
+    );
     final loadingPrevious = _loadingPages.contains(_minLoadedPage - 1);
 
     final avatarCache = ref.watch(avatarCacheProvider);
@@ -1481,7 +1554,6 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                             ),
                         ];
                         final card = _FloorCard(
-                          dimImagesInDarkMode: dimImagesInDarkMode,
                           postIndex: index,
                           readingMarker: marked
                               ? _LastReadMarker(
@@ -1504,23 +1576,35 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           spotlightIsAi: _spotlightIsAi,
                           avatarCache: avatarCache,
                           avatarUri: adapter.avatarUri(post.authorId),
-                          onLocatePost: (pid) => unawaited(locatePost(pid)),
-                          onOpenImage: (tag, _) =>
-                              _openGalleryAt(tag, allPosts),
-                          onOpenPostInBrowser: () {
-                            final uri = ref
-                                .read(forumAdapterProvider)
-                                .threadWebUri(
-                                  widget.selection.threadId,
-                                  postId: post.id,
-                                );
-                            unawaited(
-                              launchUrl(
-                                uri,
-                                mode: LaunchMode.externalApplication,
-                              ),
-                            );
-                          },
+                          contentView: PostContentView(
+                            content: post.content,
+                            postId: post.id,
+                            threadId: threadId,
+                            dimImagesInDarkMode: dimImagesInDarkMode,
+                            replyTargets: (
+                              loaded: indexById,
+                              cached: cachedReplyTargets,
+                              previousVisiblePostId: index == 0
+                                  ? null
+                                  : posts[index - 1].id,
+                            ),
+                            onLocatePost: (pid) => unawaited(locatePost(pid)),
+                            onOpenThreadPost: widget.onOpenThread == null
+                                ? null
+                                : _openReferencedThread,
+                            onOpenImage: (tag, _) =>
+                                _openGalleryAt(tag, allPosts),
+                            onOpenReplyImage: (tag, target, prefix) =>
+                                _openGalleryAt(tag, [
+                                  target,
+                                ], tagPrefix: prefix),
+                            onOpenPostInBrowser: () =>
+                                _openPostInBrowser(post.id),
+                            onOpenReplyInBrowser: _openPostInBrowser,
+                            imageWidgetBuilder: widget.imageWidgetBuilder,
+                          ),
+                          onOpenPostInBrowser: () =>
+                              _openPostInBrowser(post.id),
                           onCopyPlainText: () {
                             unawaited(
                               Clipboard.setData(
@@ -1550,7 +1634,6 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                               ? () => widget.onAskFloor!(post)
                               : null,
                           onTapAuthor: () => _openAuthorDossier(post),
-                          imageWidgetBuilder: widget.imageWidgetBuilder,
                           trailing: trailingWidgets.isEmpty
                               ? null
                               : Column(
@@ -2597,7 +2680,6 @@ class _FloorBylineHeader extends StatelessWidget {
 
 class _FloorCard extends StatelessWidget {
   const _FloorCard({
-    required this.dimImagesInDarkMode,
     required this.postIndex,
     required this.readingMarker,
     required this.showBottomBorder,
@@ -2612,18 +2694,15 @@ class _FloorCard extends StatelessWidget {
     required this.spotlightIsAi,
     required this.avatarCache,
     required this.avatarUri,
-    required this.onLocatePost,
-    required this.onOpenImage,
+    required this.contentView,
     required this.onOpenPostInBrowser,
     required this.onCopyPlainText,
     required this.onCopyPostLink,
     this.onAskFloor,
     this.onTapAuthor,
-    this.imageWidgetBuilder,
     this.trailing,
   });
 
-  final bool dimImagesInDarkMode;
   final int postIndex;
   final Widget? readingMarker;
   final bool showBottomBorder;
@@ -2638,14 +2717,12 @@ class _FloorCard extends StatelessWidget {
   final bool spotlightIsAi;
   final AvatarDiskCache avatarCache;
   final Uri? avatarUri;
-  final ValueChanged<String> onLocatePost;
-  final void Function(String heroTag, ImageBlock block) onOpenImage;
+  final Widget contentView;
   final VoidCallback onOpenPostInBrowser;
   final VoidCallback onCopyPlainText;
   final VoidCallback onCopyPostLink;
   final VoidCallback? onAskFloor;
   final VoidCallback? onTapAuthor;
-  final ContentImageWidgetBuilder? imageWidgetBuilder;
   final Widget? trailing;
 
   @override
@@ -2803,15 +2880,7 @@ class _FloorCard extends StatelessWidget {
                               ),
                             )
                           else ...<Widget>[
-                            PostContentView(
-                              content: post.content,
-                              dimImagesInDarkMode: dimImagesInDarkMode,
-                              postId: post.id,
-                              onLocatePost: onLocatePost,
-                              onOpenImage: onOpenImage,
-                              onOpenPostInBrowser: onOpenPostInBrowser,
-                              imageWidgetBuilder: imageWidgetBuilder,
-                            ),
+                            contentView,
                             if (post.editNote != null &&
                                 post.editNote!.isNotEmpty) ...<Widget>[
                               const SizedBox(height: 10),
