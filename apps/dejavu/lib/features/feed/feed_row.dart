@@ -39,6 +39,7 @@ class EditorialFeedRow extends StatefulWidget {
     super.key,
     this.highlighted = false,
     this.enableSwipeActions = false,
+    this.showBottomBorder = true,
     this.onMarkRead,
     this.onQuickAiSummary,
     this.onOpenInBrowser,
@@ -56,6 +57,7 @@ class EditorialFeedRow extends StatefulWidget {
   final VoidCallback onOpenLastPage;
   final VoidCallback onPrefetchIntent;
   final bool enableSwipeActions;
+  final bool showBottomBorder;
   final VoidCallback? onMarkRead;
   final VoidCallback? onQuickAiSummary;
   final VoidCallback? onOpenInBrowser;
@@ -114,7 +116,6 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                 : Colors.transparent,
             width: 2.5,
           ),
-          bottom: BorderSide(color: tokens.borderHairline, width: 1),
         ),
       ),
       child: InkWell(
@@ -165,6 +166,15 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
           ),
         ),
       ),
+    );
+    // Switch the seam immediately when a date divider takes its place.
+    rowContent = Container(
+      decoration: BoxDecoration(
+        border: widget.showBottomBorder
+            ? Border(bottom: BorderSide(color: tokens.borderHairline))
+            : null,
+      ),
+      child: rowContent,
     );
 
     if (isDesktop) {
@@ -940,4 +950,52 @@ String formatLastPostTime(DateTime lastPostUtc, {DateTime? now}) {
   final mo = local.month.toString().padLeft(2, '0');
   final dy = local.day.toString().padLeft(2, '0');
   return '$mo-$dy';
+}
+
+typedef FeedDateBucket = ({
+  DateTime day,
+  String label,
+  String? dateLabel,
+  String eyebrow,
+});
+
+/// Returns the date headers by row index in a latest-mode feed.
+Map<int, FeedDateBucket> bucketFeedDates(
+  List<ThreadSummary> threads, {
+  DateTime? now,
+}) {
+  final localNow = (now ?? DateTime.now()).toLocal();
+  final today = DateTime(localNow.year, localNow.month, localNow.day);
+  final yesterday = DateTime(today.year, today.month, today.day - 1);
+  const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
+  const shortWeekdays = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+  final buckets = <int, FeedDateBucket>{};
+  var lastBucketDay = today;
+  for (var index = 0; index < threads.length; index++) {
+    final local = threads[index].lastPostAt.toLocal();
+    final day = DateTime(local.year, local.month, local.day);
+    if (!day.isBefore(lastBucketDay)) continue;
+    lastBucketDay = day;
+    if (day == yesterday) {
+      final month = day.month.toString().padLeft(2, '0');
+      final date = day.day.toString().padLeft(2, '0');
+      buckets[index] = (
+        day: day,
+        label: '昨天',
+        dateLabel: '$month-$date',
+        eyebrow: 'YESTERDAY',
+      );
+    } else {
+      final sameYear = day.year == today.year;
+      final yearPrefix = sameYear ? '' : '${day.year}年';
+      final weekday = day.weekday - DateTime.monday;
+      buckets[index] = (
+        day: day,
+        label: '$yearPrefix${day.month}月${day.day}日 · 周${weekdays[weekday]}',
+        dateLabel: null,
+        eyebrow: sameYear ? shortWeekdays[weekday] : '${day.year}',
+      );
+    }
+  }
+  return buckets;
 }

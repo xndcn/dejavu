@@ -52,9 +52,10 @@ Future<ImageStoreFixture> createImageFixture(WidgetTester tester) async {
 }
 
 class _ReaderStubAdapter implements ForumAdapter {
-  _ReaderStubAdapter(this.pages);
+  _ReaderStubAdapter(this.pages, {this.pageTwoReady});
 
   final Map<int, ThreadPage> pages;
+  final Future<void>? pageTwoReady;
   final List<PageLocator> requestedLocators = <PageLocator>[];
 
   @override
@@ -95,6 +96,9 @@ class _ReaderStubAdapter implements ForumAdapter {
     ForumCancellation? cancellation,
   }) async {
     requestedLocators.add(at);
+    if (at == const PageNumber(2) && pageTwoReady != null) {
+      await pageTwoReady;
+    }
     return switch (at) {
       PageNumber(:final page) => pages[page] ?? pages.values.first,
       LastPage() => pages[pages.keys.reduce((a, b) => a > b ? a : b)]!,
@@ -141,7 +145,363 @@ Future<Post> _replyTestPost(
   );
 }
 
+Post _datedFloor(int floor, DateTime postedAt, {bool tall = false}) {
+  final isOp = floor == 1 || floor == 4;
+  return Post(
+    id: 'dated_$floor',
+    sortKey: floor,
+    floor: floor,
+    authorName: isOp ? '楼主' : '读者',
+    authorId: isOp ? '100' : '101',
+    postedAt: postedAt,
+    rawHtml: '<p>第 $floor 楼正文</p>',
+    contentHash: 'dated-$floor',
+    content: Content([
+      for (var i = 0; i < (tall ? 24 : 1); i++)
+        TextBlock([TextRun('第 $floor 楼的第 ${i + 1} 段正文')]),
+    ]),
+  );
+}
+
+ThreadPage _datedPage(int page, List<Post> posts, {String id = 'dated'}) =>
+    ThreadPage(
+      threadId: id,
+      title: '阅读正文',
+      boardId: '2',
+      page: page,
+      totalPages: 2,
+      posts: posts,
+    );
+
+Future<void> _pumpReaderMotion(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
+  await tester.pump();
+}
+
+Future<
+  ({
+    ForumRepository repository,
+    ReaderKeyboardHandle keyboard,
+    Future<void> Function(ThreadSelection) open,
+    Future<void> Function() close,
+  })
+>
+_newRepliesTestReader(
+  WidgetTester tester,
+  Map<int, ThreadPage> pages, {
+  required DateTime Function() clock,
+  DejavuThemeTokens tokens = DejavuThemeTokens.paper,
+  Future<void>? pageTwoReady,
+}) async {
+  SharedPreferences.setMockInitialValues(<String, Object>{});
+  final prefs = await SharedPreferences.getInstance();
+  final db = DejavuDatabase(NativeDatabase.memory());
+  final scheduler = RequestScheduler(
+    minSpacing: Duration.zero,
+    maxSpacing: Duration.zero,
+  );
+  final adapter = _ReaderStubAdapter(pages, pageTwoReady: pageTwoReady);
+  final repo = ForumRepository(
+    adapter: adapter,
+    db: db,
+    scheduler: scheduler,
+    clock: clock,
+  );
+  final deps = AppDependencies(
+    adapter: adapter,
+    database: db,
+    scheduler: scheduler,
+    repository: repo,
+    prefetcher: Prefetcher(repo),
+    summaryStore: DriftSummaryStore(db),
+    hotRadarStore: DriftHotRadarStore(db),
+    dailyDigestStore: DriftDailyDigestStore(db),
+    usageLedger: DriftUsageLedger(db),
+    cacheEvictor: CacheEvictor(db),
+    historyPruner: HistoryPruner(db),
+    avatarCache: AvatarDiskCache(Directory.systemTemp),
+    prefs: prefs,
+    secretStore: MemorySecretStore(),
+  );
+  final container = ProviderContainer(
+    overrides: [
+      appDependenciesProvider.overrideWithValue(deps),
+      appSettingsProvider.overrideWith(
+        () => AppSettingsController(
+          prefs: prefs,
+          initialSecretStore: deps.secretStore,
+        ),
+      ),
+    ],
+  );
+  addTearDown(() {
+    container.dispose();
+    scheduler.close();
+  });
+  return (
+    repository: repo,
+    keyboard: container.read(readerKeyboardHandleProvider),
+    open: (ThreadSelection selection) async {
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(tokens),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                textScaler: TextScaler.linear(1.5),
+                disableAnimations: true,
+              ),
+              child: Scaffold(body: ThreadReaderPane(selection: selection)),
+            ),
+          ),
+        ),
+      );
+      if (pageTwoReady == null) {
+        await tester.pumpAndSettle();
+      } else {
+        // The next-page loading indicator can keep scheduling frames.
+        await _pumpReaderMotion(tester);
+      }
+    },
+    close: () async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(db.close);
+    },
+  );
+}
+
+Finder _newRepliesDivider(int floor) =>
+    find.byKey(ValueKey('new_replies_dated_$floor'));
+
+Text _newRepliesLabel(WidgetTester tester, int floor) => tester.widget<Text>(
+  find.descendant(of: _newRepliesDivider(floor), matching: find.byType(Text)),
+);
+
 void main() {
+  testWidgets('a first visit stays free of markers after it writes progress', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026, 11, 29);
+    final reader = await _newRepliesTestReader(tester, {
+      1: _datedPage(1, [_datedFloor(1, now), _datedFloor(2, now)]),
+      2: _datedPage(2, [_datedFloor(3, now.add(const Duration(hours: 1)))]),
+    }, clock: () => now);
+    await reader.open(
+      const ThreadSelection(threadId: 'dated', locator: PageNumber(1)),
+    );
+    expect(
+      await tester.runAsync(() => reader.repository.loadReadProgress('dated')),
+      isNotNull,
+    );
+    await tester.runAsync(() => reader.keyboard.loadAllPosts!());
+    await tester.pumpAndSettle();
+    expect(_newRepliesDivider(3), findsNothing);
+    expect(find.text('第 2 页'), findsOneWidget);
+    await reader.close();
+  });
+
+  for (final tokens in [DejavuThemeTokens.paper, DejavuThemeTokens.obsidian]) {
+    testWidgets(
+      'new replies merge the folio and bookmark at 320px/1.5x in ${tokens.brightness}',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 900);
+        addTearDown(tester.view.reset);
+        final entryTime = DateTime.utc(2026, 11, 28, 14);
+        final newer = entryTime.add(const Duration(minutes: 1));
+        var now = entryTime;
+        final earlier = [_datedFloor(1, newer), _datedFloor(2, entryTime)];
+        final later = [_datedFloor(3, newer), _datedFloor(4, newer)];
+        final pages = {1: _datedPage(1, earlier), 2: _datedPage(2, later)};
+        final reader = await _newRepliesTestReader(
+          tester,
+          pages,
+          clock: () => now,
+          tokens: tokens,
+        );
+        final bookmarkFloor = tokens.isDark ? 3 : 2;
+        await tester.runAsync(
+          () => reader.repository.saveReadProgress(
+            threadId: 'dated',
+            lastReadPostId: 'dated_$bookmarkFloor',
+            lastReadReplyCount: 1,
+          ),
+        );
+        now = newer.add(const Duration(hours: 1));
+        await reader.open(
+          const ThreadSelection(
+            threadId: 'dated',
+            locator: PageNumber(1),
+            replyCount: 18,
+          ),
+        );
+        expect(_newRepliesDivider(1), findsNothing);
+        expect(_newRepliesDivider(2), findsNothing);
+        expect(_newRepliesDivider(3), findsNothing);
+        await tester.runAsync(() => reader.keyboard.loadAllPosts!());
+        await tester.pumpAndSettle();
+
+        final divider = _newRepliesDivider(3);
+        final bookmark = find.byKey(ValueKey('last_read_dated_$bookmarkFloor'));
+        final floorHeader = find.byKey(const Key('floor_header_dated_3'));
+        expect(divider, findsOneWidget);
+        expect(_newRepliesDivider(4), findsNothing);
+        expect(
+          _newRepliesLabel(tester, 3).textSpan!.toPlainText(),
+          '新回复 · 2 条 · 第 2 页',
+        );
+        expect(find.text('第 2 页'), findsNothing);
+        expect(find.text('上次读到这里'), findsOneWidget);
+        expect(
+          tester.getBottomLeft(bookmark).dy,
+          lessThanOrEqualTo(tester.getTopLeft(divider).dy),
+        );
+        expect(
+          tester.getBottomLeft(divider).dy,
+          tester.getTopLeft(floorHeader).dy,
+        );
+        for (final previous in {2, bookmarkFloor - 1}) {
+          final body = find.byWidgetPredicate(
+            (w) => w is PostContentView && w.postId == 'dated_$previous',
+          );
+          final decoration =
+              tester
+                      .element(body)
+                      .findAncestorWidgetOfExactType<DecoratedBox>()!
+                      .decoration
+                  as BoxDecoration;
+          expect(decoration.border, isNull);
+        }
+        final semantics = tester.widget<Semantics>(
+          find.descendant(of: divider, matching: find.byType(Semantics)),
+        );
+        expect(semantics.properties.label, '以下为新回复，2 条 · 第 2 页');
+        for (final span
+            in (_newRepliesLabel(tester, 3).textSpan! as TextSpan).children!) {
+          expect(
+            contrastRatio(span.style!.color!, tokens.bgCanvas),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
+
+        await reader.keyboard.locatePost!('dated_3', isAiCitation: true);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 110));
+        Iterable<Color?> ancestorBackgrounds(Finder target) => tester
+            .widgetList<DecoratedBox>(
+              find.ancestor(of: target, matching: find.byType(DecoratedBox)),
+            )
+            .map((box) => (box.decoration as BoxDecoration).color);
+        final body = find.byWidgetPredicate(
+          (w) => w is PostContentView && w.postId == 'dated_3',
+        );
+        expect(
+          ancestorBackgrounds(divider),
+          isNot(contains(tokens.accentAiSoft)),
+        );
+        expect(ancestorBackgrounds(body), contains(tokens.accentAiSoft));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await reader.open(
+          const ThreadSelection(
+            threadId: 'dated',
+            locator: PageNumber(2),
+            replyCount: 18,
+          ),
+        );
+        expect(
+          _newRepliesLabel(tester, 3).textSpan!.toPlainText(),
+          '新回复 · 2 条 · 第 2 页',
+        );
+        pages[1] = _datedPage(1, earlier, id: 'another');
+        pages[2] = _datedPage(2, later, id: 'another');
+        await reader.open(
+          const ThreadSelection(threadId: 'another', locator: PageNumber(2)),
+        );
+        expect(floorHeader, findsOneWidget);
+        expect(divider, findsNothing);
+        expect(bookmark, findsNothing);
+        await reader.close();
+      },
+    );
+  }
+
+  testWidgets(
+    'new reply counts and cutoff survive progress, jumps and filters',
+    (tester) async {
+      final entryTime = DateTime.utc(2026, 11, 28, 14);
+      final newer = entryTime.add(const Duration(minutes: 1));
+      var now = entryTime;
+      final pageTwo = Completer<void>();
+      final reader = await _newRepliesTestReader(
+        tester,
+        {
+          1: _datedPage(1, [
+            _datedFloor(1, entryTime),
+            _datedFloor(2, entryTime, tall: true),
+            _datedFloor(3, newer),
+            _datedFloor(4, newer, tall: true),
+          ]),
+          2: _datedPage(2, [_datedFloor(5, newer)]),
+        },
+        clock: () => now,
+        pageTwoReady: pageTwo.future,
+      );
+      await tester.runAsync(
+        () => reader.repository.saveReadProgress(
+          threadId: 'dated',
+          lastReadPostId: 'dated_2',
+          lastReadReplyCount: 10,
+        ),
+      );
+      now = newer.add(const Duration(hours: 1));
+      Future<void> open(int? count) => reader.open(
+        ThreadSelection(
+          threadId: 'dated',
+          locator: const PageNumber(1),
+          replyCount: count,
+        ),
+      );
+      await open(15);
+      await reader.keyboard.locatePost!('dated_3');
+      await _pumpReaderMotion(tester);
+      expect(_newRepliesLabel(tester, 3).textSpan!.toPlainText(), '新回复 · 5 条');
+      await tester.pump(const Duration(milliseconds: 1300));
+      final saved = await tester.runAsync(
+        () => reader.repository.loadReadProgress('dated'),
+      );
+      expect(saved?.lastOpenedAt, now);
+      expect(saved?.lastReadPostId, anyOf('dated_2', 'dated_3'));
+      expect(saved?.lastReadReplyCount, 15);
+
+      final filter = find.byKey(const Key('reader_op_only_button'));
+      await tester.tap(filter);
+      await _pumpReaderMotion(tester);
+      expect(_newRepliesDivider(3), findsNothing);
+      expect(_newRepliesLabel(tester, 4).textSpan!.toPlainText(), '新回复 · 1+ 条');
+      await tester.tap(filter);
+      await _pumpReaderMotion(tester);
+      expect(_newRepliesLabel(tester, 3).textSpan!.toPlainText(), '新回复 · 5 条');
+
+      await open(11);
+      expect(_newRepliesLabel(tester, 3).textSpan!.toPlainText(), '新回复 · 2+ 条');
+      await open(null);
+      expect(_newRepliesLabel(tester, 3).textSpan!.toPlainText(), '新回复 · 2+ 条');
+      pageTwo.complete();
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => reader.keyboard.loadAllPosts!());
+      await tester.pumpAndSettle();
+      expect(_newRepliesLabel(tester, 3).textSpan!.toPlainText(), '新回复 · 3 条');
+      await tester.tap(filter);
+      await tester.pumpAndSettle();
+      expect(_newRepliesLabel(tester, 4).textSpan!.toPlainText(), '新回复 · 1 条');
+      await reader.close();
+    },
+  );
+
   for (final tokens in [DejavuThemeTokens.paper, DejavuThemeTokens.obsidian]) {
     testWidgets(
       'reply ribbons fit and remain selectable on ${tokens.brightness}',

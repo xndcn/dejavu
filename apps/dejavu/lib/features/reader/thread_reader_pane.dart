@@ -174,7 +174,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   ));
   // Keep the entry snapshot while this visit writes new progress and navigates pages.
   late Future<ReadProgress?> _entryProgress;
-  String? _entryPostId;
+  ReadProgress? _entrySnapshot;
   String? _lastVisiblePostId;
   int? _lastVisibleSortKey;
 
@@ -234,6 +234,36 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
   int get _minLoadedPage => _index.firstPage;
   int get _maxLoadedPage => _index.lastPage;
+
+  ({String firstPostId, String countLabel})? _newReplies(List<Post> posts) {
+    final entry = _entrySnapshot;
+    if (entry == null) return null;
+    final openedAt = entry.lastOpenedAt.toUtc();
+    String? firstPostId;
+    var loadedNewCount = 0;
+    for (final post in posts) {
+      if (post.floor == 1 || !post.postedAt.toUtc().isAfter(openedAt)) {
+        continue;
+      }
+      firstPostId ??= post.id;
+      loadedNewCount++;
+    }
+    if (firstPostId == null) return null;
+    if (_maxLoadedPage >= _totalPages) {
+      return (firstPostId: firstPostId, countLabel: '$loadedNewCount 条');
+    }
+    final currentCount = widget.selection.replyCount;
+    final previousCount = entry.lastReadReplyCount;
+    if (_filterAuthorId == null &&
+        currentCount != null &&
+        previousCount != null) {
+      final estimated = currentCount - previousCount;
+      if (estimated >= loadedNewCount) {
+        return (firstPostId: firstPostId, countLabel: '$estimated 条');
+      }
+    }
+    return (firstPostId: firstPostId, countLabel: '$loadedNewCount+ 条');
+  }
 
   void _storePage(ThreadPage page) {
     _loadedPages[page.page] = page.posts;
@@ -326,7 +356,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       if (oldWidget.selection.threadId != widget.selection.threadId) {
         _opAuthorId = null;
         unawaited(_readCachedOriginalPoster());
-        _entryPostId = null;
+        _entrySnapshot = null;
         _entryProgress = _readingRepository.loadReadProgress(
           widget.selection.threadId,
         );
@@ -654,7 +684,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       entry = await _entryProgress;
     } catch (_) {}
     if (!mounted || gen != _generation) return;
-    _entryPostId = entry?.lastReadPostId;
+    _entrySnapshot ??= entry;
     final repo = ref.read(forumRepositoryProvider);
     _anchorCancel = LlmCancelToken();
     final stream = repo.watchThreadPage(
@@ -1324,6 +1354,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }) {
     final allPosts = _allPosts;
     final posts = _visiblePosts;
+    final entryPostId = _entrySnapshot?.lastReadPostId;
+    final newReplies = _newReplies(posts);
     final opAuthorId = _opAuthorId;
     final indexById = _index.postsById;
     final pageStarts = _index.pageStarts;
@@ -1552,13 +1584,17 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         final leadingPageStart = index == 0
                             ? pageStarts[post.id]
                             : null;
-                        final nextPageStart = index + 1 < posts.length
-                            ? pageStarts[posts[index + 1].id]
+                        final nextPost = index + 1 < posts.length
+                            ? posts[index + 1]
                             : null;
-                        final marked = post.id == _entryPostId;
-                        final nextMarked =
-                            index + 1 < posts.length &&
-                            posts[index + 1].id == _entryPostId;
+                        final nextPageStart = pageStarts[nextPost?.id];
+                        final marked = post.id == entryPostId;
+                        final newReplyStart =
+                            post.id == newReplies?.firstPostId;
+                        final nextHasMarker =
+                            nextPost != null &&
+                            (nextPost.id == entryPostId ||
+                                nextPost.id == newReplies?.firstPostId);
                         final markerPage =
                             pageStarts[post.id] ??
                             (post.id == allPosts.first.id && _minLoadedPage > 1
@@ -1588,10 +1624,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                               onDismissNudge: () =>
                                   setState(() => _dismissedInlineNudge = true),
                             ),
-                          if (nextPageStart != null && !nextMarked)
+                          if (nextPageStart != null && !nextHasMarker)
                             _BookFolioDivider(
                               pageNumber: nextPageStart,
-                              startingFloor: posts[index + 1].floor,
+                              startingFloor: nextPost?.floor,
                             ),
                         ];
                         final floorActions = _imageFloorActions(
@@ -1600,13 +1636,28 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         );
                         final card = _FloorCard(
                           postIndex: index,
-                          readingMarker: marked
-                              ? _LastReadMarker(
-                                  key: ValueKey('last_read_${post.id}'),
-                                  page: markerPage,
+                          hasNewRepliesDivider: newReplyStart,
+                          masthead: marked || newReplyStart
+                              ? Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (marked)
+                                      _LastReadMarker(
+                                        key: ValueKey('last_read_${post.id}'),
+                                        page: newReplyStart ? null : markerPage,
+                                      ),
+                                    if (newReplyStart)
+                                      _NewRepliesDivider(
+                                        key: ValueKey('new_replies_${post.id}'),
+                                        countLabel: newReplies!.countLabel,
+                                        page: markerPage,
+                                      ),
+                                  ],
                                 )
                               : null,
-                          showBottomBorder: !nextMarked,
+                          showBottomBorder: !nextHasMarker,
                           post: post,
                           threadTitle: _title,
                           boardId: _boardId,
@@ -1669,7 +1720,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
                         final keyedCard = KeyedSubtree(key: key, child: card);
 
-                        if (leadingPageStart != null && !marked) {
+                        if (leadingPageStart != null &&
+                            !marked &&
+                            !newReplyStart) {
                           return Column(
                             mainAxisSize: MainAxisSize.min,
                             children: <Widget>[
@@ -2298,6 +2351,95 @@ class _BookmarkClipper extends CustomClipper<Path> {
   bool shouldReclip(_BookmarkClipper oldClipper) => false;
 }
 
+class _NewRepliesDivider extends StatelessWidget {
+  const _NewRepliesDivider({super.key, required this.countLabel, this.page});
+
+  final String countLabel;
+  final int? page;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final accent = tokens.accentEditorial;
+    final lineColor = accent.withValues(alpha: tokens.isDark ? 0.34 : 0.28);
+    final metaColor = adaptForumColor(
+      tokens.inkTertiary,
+      tokens.bgCanvas,
+      minContrast: 4.5,
+    );
+    final pageText = page == null ? '' : ' · 第 $page 页';
+    Widget rule(List<Color> colors) => Expanded(
+      child: DecoratedBox(
+        decoration: BoxDecoration(gradient: LinearGradient(colors: colors)),
+        child: const SizedBox(height: 1),
+      ),
+    );
+
+    return Semantics(
+      label: '以下为新回复，$countLabel$pageText',
+      excludeSemantics: true,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+        child: LayoutBuilder(
+          builder: (context, constraints) => Row(
+            children: [
+              rule([Colors.transparent, lineColor]),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: math.max(0.0, constraints.maxWidth - 32),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: accent,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const SizedBox.square(dimension: 5),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(
+                                text: '新回复',
+                                style: type.uiLabel.copyWith(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: accent,
+                                  letterSpacing: 0.3,
+                                ),
+                              ),
+                              TextSpan(
+                                text: ' · $countLabel$pageText',
+                                style: type.metaMono.copyWith(
+                                  fontSize: 11,
+                                  color: metaColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              rule([lineColor, Colors.transparent]),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Book-style folio divider separating appended pages without jarring seams.
 class _BookFolioDivider extends StatelessWidget {
   const _BookFolioDivider({
@@ -2704,7 +2846,8 @@ class _FloorBylineHeader extends StatelessWidget {
 class _FloorCard extends StatelessWidget {
   const _FloorCard({
     required this.postIndex,
-    required this.readingMarker,
+    required this.masthead,
+    required this.hasNewRepliesDivider,
     required this.showBottomBorder,
     required this.post,
     required this.threadTitle,
@@ -2727,7 +2870,8 @@ class _FloorCard extends StatelessWidget {
   });
 
   final int postIndex;
-  final Widget? readingMarker;
+  final Widget? masthead;
+  final bool hasNewRepliesDivider;
   final bool showBottomBorder;
   final Post post;
   final String threadTitle;
@@ -2768,16 +2912,27 @@ class _FloorCard extends StatelessWidget {
     final headerBg = spotlighted
         ? Color.alphaBlend(spotlightBg, tokens.bgCanvas)
         : tokens.bgCanvas;
+    final spotlightDuration = DejavuMotion.standard(context);
 
     late final estMinutes =
         ((post.content.plainText().length + replyCount * 45) / 420)
             .ceil()
             .clamp(1, 60);
 
+    Widget highlightBody(Widget body) => hasNewRepliesDivider
+        ? AnimatedContainer(
+            duration: spotlightDuration,
+            curve: DejavuMotion.standardCurve,
+            color: spotlightBg,
+            child: body,
+          )
+        : body;
+
     return AnimatedContainer(
-      duration: DejavuMotion.standard(context),
+      // Keep the new-replies masthead on the reading canvas during floor jumps.
+      duration: hasNewRepliesDivider ? Duration.zero : spotlightDuration,
       curve: DejavuMotion.standardCurve,
-      color: spotlightBg,
+      color: hasNewRepliesDivider ? Colors.transparent : spotlightBg,
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(
@@ -2843,10 +2998,10 @@ class _FloorCard extends StatelessWidget {
                             ],
                           ),
                         ),
-                        ?readingMarker,
+                        ?masthead,
                       ],
                     )
-                  : readingMarker,
+                  : masthead,
               header: _FloorBylineHeader(
                 key: ValueKey<String>('floor_header_${post.id}'),
                 post: post,
@@ -2856,90 +3011,94 @@ class _FloorCard extends StatelessWidget {
                 avatarProvider: avatarProvider,
                 onTapAuthor: onTapAuthor,
               ),
-              body: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      border: showBottomBorder
-                          ? Border(
-                              bottom: BorderSide(color: tokens.borderHairline),
-                            )
-                          : null,
-                    ),
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        20,
-                        isOpHero ? 8 : 4,
-                        20,
-                        type.floorBottomPadding,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          // Floor Content or Deleted Archival Stamp
-                          if (post.isDeleted)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 12,
-                              ),
-                              decoration: BoxDecoration(
-                                color: tokens.bgSubtle,
-                                borderRadius: BorderRadius.circular(
-                                  DejavuThemeTokens.rSm,
-                                ),
-                                border: Border.all(
+              body: highlightBody(
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: showBottomBorder
+                            ? Border(
+                                bottom: BorderSide(
                                   color: tokens.borderHairline,
                                 ),
-                              ),
-                              child: Text(
-                                '该楼层已由作者删除或被版主隐藏。',
-                                style: type.quoteBody.copyWith(
-                                  color: tokens.inkTertiary,
-                                  fontStyle: FontStyle.italic,
+                              )
+                            : null,
+                      ),
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          20,
+                          isOpHero ? 8 : 4,
+                          20,
+                          type.floorBottomPadding,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            // Floor Content or Deleted Archival Stamp
+                            if (post.isDeleted)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
                                 ),
-                              ),
-                            )
-                          else ...<Widget>[
-                            contentView,
-                            if (post.editNote != null &&
-                                post.editNote!.isNotEmpty) ...<Widget>[
-                              const SizedBox(height: 10),
-                              Text(
-                                post.editNote!,
-                                style: type.metaMono.copyWith(
-                                  fontSize: 10.5,
-                                  color: tokens.inkTertiary,
-                                  fontStyle: FontStyle.italic,
+                                decoration: BoxDecoration(
+                                  color: tokens.bgSubtle,
+                                  borderRadius: BorderRadius.circular(
+                                    DejavuThemeTokens.rSm,
+                                  ),
+                                  border: Border.all(
+                                    color: tokens.borderHairline,
+                                  ),
                                 ),
-                              ),
-                            ],
-                            if (post.content.hasFallback) ...<Widget>[
-                              const SizedBox(height: 10),
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: InkWell(
-                                  onTap: onOpenPostInBrowser,
-                                  child: Text(
-                                    '部分排版已简化 · 在浏览器中打开原楼 ↗',
-                                    style: type.metaMono.copyWith(
-                                      fontSize: 11,
-                                      color: tokens.accentEditorial,
+                                child: Text(
+                                  '该楼层已由作者删除或被版主隐藏。',
+                                  style: type.quoteBody.copyWith(
+                                    color: tokens.inkTertiary,
+                                    fontStyle: FontStyle.italic,
+                                  ),
+                                ),
+                              )
+                            else ...<Widget>[
+                              contentView,
+                              if (post.editNote != null &&
+                                  post.editNote!.isNotEmpty) ...<Widget>[
+                                const SizedBox(height: 10),
+                                Text(
+                                  post.editNote!,
+                                  style: type.metaMono.copyWith(
+                                    fontSize: 10.5,
+                                    color: tokens.inkTertiary,
+                                    fontStyle: FontStyle.italic,
+                                  ),
+                                ),
+                              ],
+                              if (post.content.hasFallback) ...<Widget>[
+                                const SizedBox(height: 10),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: InkWell(
+                                    onTap: onOpenPostInBrowser,
+                                    child: Text(
+                                      '部分排版已简化 · 在浏览器中打开原楼 ↗',
+                                      style: type.metaMono.copyWith(
+                                        fontSize: 11,
+                                        color: tokens.accentEditorial,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
+                              ],
                             ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
-                  ),
-                  if (trailing != null)
-                    ColoredBox(color: tokens.bgCanvas, child: trailing),
-                ],
+                    if (trailing != null)
+                      ColoredBox(color: tokens.bgCanvas, child: trailing),
+                  ],
+                ),
               ),
             ),
           ),

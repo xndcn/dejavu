@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
+import 'package:dejavu/core/keyboard_shortcuts.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/feed/feed_page.dart';
@@ -10,6 +11,7 @@ import 'package:dejavu/features/feed/feed_row.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -18,10 +20,11 @@ import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _FeedStubAdapter implements ForumAdapter {
-  _FeedStubAdapter(this.handler);
+class _FeedStubAdapter implements UserProfileAdapter {
+  _FeedStubAdapter(this.handler, {this.memberItems = const []});
 
   TransferProgressCallback? progress;
+  final List<UserThreadItem> memberItems;
 
   final Future<ThreadListPage> Function(
     String boardId,
@@ -71,8 +74,38 @@ class _FeedStubAdapter implements ForumAdapter {
   @override
   Uri? avatarUri(String userId) => null;
   @override
+  Future<UserProfile> fetchUserProfile(String userId) =>
+      throw UnimplementedError();
+  @override
+  Future<UserThreadsPage> fetchUserThreads(
+    String userId, {
+    String? pagePath,
+  }) async => UserThreadsPage(
+    userId: userId,
+    page: 1,
+    totalPages: 1,
+    totalCount: memberItems.length,
+    items: memberItems,
+  );
+  @override
+  Uri userProfileWebUri(String userId) =>
+      Uri.parse('https://www.4d4y.com/forum/space.php?uid=$userId');
+  @override
   Future<void> close() async {}
 }
+
+ThreadSummary _datedThread(String id, DateTime lastPostAt) => ThreadSummary(
+  id: id,
+  boardId: '2',
+  title: '主题 $id',
+  authorName: '作者',
+  authorId: '42',
+  createdDate: DateTime.utc(2025),
+  replyCount: 2,
+  viewCount: 10,
+  lastPostAt: lastPostAt.toUtc(),
+  lastPosterName: '末回人',
+);
 
 EditorialFeedRow _feedRow({
   String title = '短帖',
@@ -145,6 +178,317 @@ Future<void> _pumpFeedRows(
 }
 
 void main() {
+  test(
+    'feed dates use local calendar days and a strictly descending cursor',
+    () {
+      final now = DateTime(2026, 11, 29, 12);
+      final threads = [
+        for (final (index, date) in [
+          DateTime(2026, 11, 29, 0, 1),
+          DateTime(2026, 11, 28, 23, 59),
+          DateTime(2026, 11, 28),
+          DateTime(2026, 11, 27, 15),
+          DateTime(2026, 11, 28, 8),
+          DateTime(2026, 11, 27, 9),
+          DateTime(2026, 11, 23),
+          DateTime(2025, 12, 31),
+          DateTime(2025, 12, 30),
+        ].indexed)
+          _datedThread('$index', date),
+      ];
+      expect(bucketFeedDates(threads, now: now.toUtc()), {
+        1: (
+          day: DateTime(2026, 11, 28),
+          label: '昨天',
+          dateLabel: '11-28',
+          eyebrow: 'YESTERDAY',
+        ),
+        3: (
+          day: DateTime(2026, 11, 27),
+          label: '11月27日 · 周五',
+          dateLabel: null,
+          eyebrow: 'FRI',
+        ),
+        6: (
+          day: DateTime(2026, 11, 23),
+          label: '11月23日 · 周一',
+          dateLabel: null,
+          eyebrow: 'MON',
+        ),
+        7: (
+          day: DateTime(2025, 12, 31),
+          label: '2025年12月31日 · 周三',
+          dateLabel: null,
+          eyebrow: '2025',
+        ),
+        8: (
+          day: DateTime(2025, 12, 30),
+          label: '2025年12月30日 · 周二',
+          dateLabel: null,
+          eyebrow: '2025',
+        ),
+      });
+      for (final (now, previousDay) in [
+        (DateTime(2026, 1, 1), DateTime(2025, 12, 31, 23, 59)),
+        (DateTime(2026, 11, 2), DateTime(2026, 11, 1)),
+      ]) {
+        expect(
+          bucketFeedDates([
+            _datedThread('yesterday', previousDay),
+          ], now: now)[0]?.label,
+          '昨天',
+        );
+      }
+    },
+  );
+
+  for (final tokens in [DejavuThemeTokens.paper, DejavuThemeTokens.obsidian]) {
+    testWidgets(
+      'latest feed dates preserve seams and keyboard targets in ${tokens.brightness}',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 740);
+        addTearDown(tester.view.reset);
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final db = DejavuDatabase(NativeDatabase.memory());
+        final scheduler = RequestScheduler(
+          minSpacing: Duration.zero,
+          maxSpacing: Duration.zero,
+        );
+        final today = DateTime.now();
+        final yesterday = DateTime(today.year, today.month, today.day - 1, 12);
+        final archive = DateTime(today.year - 1, 12, 31, 12);
+        final threads = [
+          _datedThread('today', today),
+          _datedThread('yesterday', yesterday),
+          _datedThread('archive', archive),
+        ];
+        final adapter = _FeedStubAdapter(
+          (board, page, mode) async => ThreadListPage(
+            boardId: board,
+            page: page,
+            totalPages: 1,
+            mode: mode,
+            threads: threads,
+          ),
+          memberItems: [
+            UserThreadItem(
+              threadId: 'member-archive',
+              title: '作者旧主题',
+              boardId: '2',
+              boardName: 'Discovery',
+              authorId: '42',
+              authorName: '作者',
+              createdDate: archive.toUtc(),
+              replyCount: 2,
+              viewCount: 10,
+              lastPostAt: archive.toUtc(),
+              lastPosterName: '末回人',
+            ),
+          ],
+        );
+        final repo = ForumRepository(
+          adapter: adapter,
+          db: db,
+          scheduler: scheduler,
+        );
+        final deps = AppDependencies(
+          adapter: adapter,
+          database: db,
+          scheduler: scheduler,
+          repository: repo,
+          prefetcher: Prefetcher(repo),
+          summaryStore: DriftSummaryStore(db),
+          hotRadarStore: DriftHotRadarStore(db),
+          dailyDigestStore: DriftDailyDigestStore(db),
+          usageLedger: DriftUsageLedger(db),
+          cacheEvictor: CacheEvictor(db),
+          historyPruner: HistoryPruner(db),
+          avatarCache: AvatarDiskCache(Directory.systemTemp),
+          prefs: prefs,
+          secretStore: MemorySecretStore(),
+        );
+        final container = ProviderContainer(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: deps.secretStore,
+              ),
+            ),
+          ],
+        );
+        addTearDown(() {
+          container.dispose();
+          scheduler.close();
+        });
+        await repo.markThreadRead(threads.first);
+        final opened = <String>[];
+        Future<void> pumpPane({bool wide = false, MemberTopics? member}) async {
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                theme: DejavuThemeFactory.materialTheme(tokens),
+                home: MediaQuery(
+                  data: const MediaQueryData(
+                    textScaler: TextScaler.linear(1.5),
+                    disableAnimations: true,
+                  ),
+                  child: Scaffold(
+                    body: DejavuKeyboardShortcutsLayer(
+                      onOpenCommandPalette: () {},
+                      child: EditorialFeedPane(
+                        key: ValueKey(member?.userId),
+                        isWide: wide,
+                        memberTopics: member,
+                        onOpenThread: (selection) =>
+                            opened.add(selection.threadId),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        Finder divider(DateTime date) => find.byKey(
+          ValueKey('feed_date_divider_${date.year}-${date.month}-${date.day}'),
+        );
+        Finder row(String id) => find.byKey(ValueKey('feed_$id'));
+        EditorialFeedRow postRow(String id) =>
+            tester.widget<EditorialFeedRow>(row(id));
+        BoxDecoration decoration(Finder widget) =>
+            tester
+                    .widget<DecoratedBox>(
+                      find
+                          .descendant(
+                            of: widget,
+                            matching: find.byType(DecoratedBox),
+                          )
+                          .first,
+                    )
+                    .decoration
+                as BoxDecoration;
+        final dateHeaders = find.byWidgetPredicate(
+          (widget) =>
+              widget.key is ValueKey<String> &&
+              (widget.key! as ValueKey<String>).value.startsWith(
+                'feed_date_divider_',
+              ),
+        );
+        final yesterdayHeader = divider(yesterday);
+
+        await pumpPane();
+        expect(dateHeaders, findsNWidgets(2));
+        expect(divider(today), findsNothing);
+        expect(divider(archive), findsOneWidget);
+        expect(
+          tester.getRect(yesterdayHeader).bottom,
+          tester.getRect(row('yesterday')).top,
+        );
+        expect(
+          tester.getRect(row('today')).bottom,
+          tester.getRect(yesterdayHeader).top,
+        );
+        expect(postRow('today').showBottomBorder, isFalse);
+        expect(decoration(row('today')).border, isNull);
+        final yesterdayBox = decoration(yesterdayHeader);
+        expect(
+          (yesterdayBox.border! as Border).top.color,
+          tokens.isDark ? tokens.borderStrong : tokens.borderHairline,
+        );
+        final semantics = tester.widget<Semantics>(
+          find.descendant(
+            of: yesterdayHeader,
+            matching: find.byType(Semantics),
+          ),
+        );
+        expect(semantics.properties.header, isTrue);
+        expect(semantics.properties.label, startsWith('昨天，'));
+        final surface = Color.alphaBlend(yesterdayBox.color!, tokens.bgSurface);
+        if (tokens.isDark) {
+          expect(
+            surface.computeLuminance(),
+            greaterThan(tokens.bgSubtle.computeLuminance()),
+          );
+          final primaryLabel = tester.widget<Text>(
+            find.descendant(of: yesterdayHeader, matching: find.text('昨天')),
+          );
+          expect(primaryLabel.style!.color, tokens.inkPrimary);
+        }
+        for (final label in tester.widgetList<Text>(
+          find.descendant(of: yesterdayHeader, matching: find.byType(Text)),
+        )) {
+          expect(
+            contrastRatio(label.style!.color!, surface),
+            greaterThanOrEqualTo(4.5),
+          );
+          expect(
+            tester
+                .getRect(
+                  find.descendant(
+                    of: yesterdayHeader,
+                    matching: find.text(label.data!),
+                  ),
+                )
+                .right,
+            lessThanOrEqualTo(320),
+          );
+        }
+        expect(tester.takeException(), isNull);
+
+        container.read(unreadOnlyProvider.notifier).set(true);
+        await tester.pumpAndSettle();
+        expect(row('today'), findsNothing);
+        expect(
+          (decoration(yesterdayHeader).border! as Border).top,
+          BorderSide.none,
+        );
+        container.read(unreadOnlyProvider.notifier).set(false);
+        tester.view.physicalSize = const Size(800, 740);
+        await pumpPane(wide: true);
+
+        for (final key in [LogicalKeyboardKey.keyJ, LogicalKeyboardKey.keyJ]) {
+          await tester.sendKeyEvent(key);
+          await tester.pumpAndSettle();
+        }
+        expect(postRow('yesterday').highlighted, isTrue);
+        expect(opened, ['today', 'yesterday']);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.pumpAndSettle();
+        expect(postRow('today').highlighted, isTrue);
+        expect(opened, ['today', 'yesterday', 'yesterday', 'today']);
+
+        for (final label in ['热门', '精华']) {
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+          expect(row('yesterday'), findsOneWidget);
+          expect(dateHeaders, findsNothing);
+          expect(postRow('today').showBottomBorder, isTrue);
+        }
+        await tester.tap(find.text('最新'));
+        await tester.pumpAndSettle();
+        expect(yesterdayHeader, findsOneWidget);
+        await pumpPane(
+          wide: true,
+          member: (userId: '42', username: '作者', searchPath: null),
+        );
+        expect(row('member-archive'), findsOneWidget);
+        expect(dateHeaders, findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(db.close);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+  }
+
   test(
     'formatCreatedDate never shows 00:00 and formatLastPostTime formats local dates',
     () {

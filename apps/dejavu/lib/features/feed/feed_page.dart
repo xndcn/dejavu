@@ -756,6 +756,10 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     final adapter = ref.watch(forumAdapterProvider);
 
     final visible = _visibleThreads(unreadOnly);
+    final dateBuckets =
+        widget.memberTopics == null && feedMode == ThreadListMode.latest
+        ? bucketFeedDates(visible)
+        : const <int, FeedDateBucket>{};
     final hasMorePages = _hasNextPage;
 
     return ColoredBox(
@@ -1042,6 +1046,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                               highlighted:
                                   widget.isWide && index == _highlightedIndex,
                               hasAiSummary: _summarizedIds.contains(thread.id),
+                              showBottomBorder: !dateBuckets.containsKey(
+                                index + 1,
+                              ),
                               avatarCache: avatarCache,
                               avatarUri: adapter.avatarUri(thread.authorId),
                               enableSwipeActions: !widget.isWide,
@@ -1095,13 +1102,32 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                               },
                             ),
                           );
+                          final bucket = dateBuckets[index];
+                          final item = bucket == null
+                              ? row
+                              : Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    _FeedDateDivider(
+                                      key: ValueKey(
+                                        'feed_date_divider_${bucket.day.year}-'
+                                        '${bucket.day.month}-${bucket.day.day}',
+                                      ),
+                                      bucket: bucket,
+                                      showTopBorder: index > 0,
+                                    ),
+                                    row,
+                                  ],
+                                );
                           if (index < 6 && _pages.length == 1) {
                             return _CappedStaggerEntrance(
                               index: index,
-                              child: row,
+                              child: item,
                             );
                           }
-                          return row;
+                          return item;
                         },
                       ),
                     ),
@@ -1565,6 +1591,120 @@ class _MastheadIconToggle extends StatelessWidget {
             size: 14,
             color: active ? accentColor : tokens.inkSecondary,
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FeedDateDivider extends StatelessWidget {
+  const _FeedDateDivider({
+    super.key,
+    required this.bucket,
+    required this.showTopBorder,
+  });
+
+  final FeedDateBucket bucket;
+  final bool showTopBorder;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final tint = tokens.isDark
+        ? Color.lerp(tokens.bgSubtle, tokens.bgActive, 0.85)!
+        : tokens.bgSubtle.withValues(alpha: 0.58);
+    final surface = Color.alphaBlend(tint, tokens.bgSurface);
+    final tickColor = tokens.isDark ? tokens.inkSecondary : tokens.borderStrong;
+    final labelInk = tokens.isDark ? tokens.inkPrimary : tokens.inkSecondary;
+    final dateInk = adaptForumColor(
+      tokens.isDark ? tokens.inkSecondary : tokens.inkTertiary,
+      surface,
+      minContrast: 4.5,
+    );
+    final eyebrowBase = tokens.isDark
+        ? tokens.inkSecondary
+        : tokens.inkTertiary;
+    final eyebrowInk = adaptForumColor(
+      Color.alphaBlend(eyebrowBase.withValues(alpha: 0.85), surface),
+      surface,
+      minContrast: 4.5,
+    );
+    final date = bucket.dateLabel;
+    final topHairline = BorderSide(
+      color: tokens.isDark ? tokens.borderStrong : tokens.borderHairline,
+    );
+    final bottomHairline = BorderSide(
+      color: tokens.isDark
+          ? Color.lerp(tokens.borderHairline, tokens.borderStrong, 0.7)!
+          : tokens.borderHairline,
+    );
+    return Semantics(
+      header: true,
+      label: date == null ? bucket.label : '${bucket.label}，$date',
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 6, 13, 6),
+        decoration: BoxDecoration(
+          color: tint,
+          border: Border(
+            top: showTopBorder ? topHairline : BorderSide.none,
+            bottom: bottomHairline,
+          ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: tickColor,
+                      borderRadius: BorderRadius.circular(1),
+                    ),
+                    child: const SizedBox(width: 2, height: 11),
+                  ),
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Wrap(
+                      spacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          bucket.label,
+                          style: type.uiLabel.copyWith(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: labelInk,
+                            height: 1.25,
+                          ),
+                        ),
+                        if (date != null)
+                          Text(
+                            date,
+                            style: type.metaMono.copyWith(
+                              fontSize: 10.5,
+                              color: dateInk,
+                              height: 1.25,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              bucket.eyebrow,
+              softWrap: false,
+              style: type.microCaps.copyWith(
+                fontSize: 9.5,
+                letterSpacing: 0.9,
+                color: eyebrowInk,
+              ),
+            ),
+          ],
         ),
       ),
     );

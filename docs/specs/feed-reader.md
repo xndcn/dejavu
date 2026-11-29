@@ -10,15 +10,18 @@
 |---|---|---|
 | S2 三轨列表行与共享网格 `FeedRowGrid`、标题旁注读点与头像下发帖日期、内联标题标签与双人底栏、右轨回复数胶囊与附图 / AI 图标、键盘焦点高亮、桌面右键/移动长按「生成/查看 AI 总结」、移动横滑手势与 150ms 意图预取 | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart) | `apps/dejavu/test/feed_test.dart` |
 | 复用 `FeedRowGrid` 的双行标题加载骨架、双层折叠报头、原位展开置顶抽屉、分段排序、`j/k` 自动平滑滚入视口、顶部零遮挡内联条 / 下滑悬浮胶囊双态 SWR 更新提示、自适应子版块弹窗 | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) | `apps/dejavu/test/feed_test.dart` |
+| 最新主题按本地日期插入微沉眉带，日期分桶 `bucketFeedDates`、`_FeedDateDivider` 与行边线 `showBottomBorder` | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart)、[`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) | `apps/dejavu/test/feed_test.dart` |
 | 8 类 Block + 5 类 Inline IR 渲染、生命周期安全的 `_ManagedInlineRichText` 链接识别器释放、颜色对比度适配、智能视频卡片、正文图片与 2-up 网格排版 | [`content_view.dart`](../../apps/dejavu/lib/features/reader/content_view.dart) | `apps/dejavu/test/reader_test.dart` |
 | 楼层正文前置报刊引线、内联楼层定位、已缓存原楼预览与画廊 | [`reply_ribbon.dart`](../../apps/dejavu/lib/features/reader/reply_ribbon.dart)、[`content_view.dart`](../../apps/dejavu/lib/features/reader/content_view.dart)、[`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) | `apps/dejavu/test/reader_test.dart` |
 | 680px 阅读画布、响应式窄栏顶栏、按已存楼层续读、楼层吸顶元信息栏（作者/时间/楼层号随楼层吸顶并随底边顶出）、首楼下内联 AI 脉络速览卡、单楼「问 AI 解读本楼」、滚动联动标题栏、一键「只看楼主」、书页脚分割线、`← 返回 #X 楼` 上下文胶囊与前插页锚点补偿 | [`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) | `apps/dejavu/test/reader_test.dart`、`scroll_perf_and_anchor_test.dart`、[双端续读集成测试](../../apps/dejavu/integration_test/browse_flow_test.dart) |
+| 进入快照 `_entrySnapshot`、新回复计数与 `_NewRepliesDivider`，共用 `_StickyFloorItem` 的页眉槽位 | [`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) | `apps/dejavu/test/reader_test.dart` |
 | 自适应 `Aa` 排印工作室（桌面居中浮层卡 / 移动底部抽屉、含中文衬线/无衬线真实字体标本卡）与精密刻度触觉跳页器 | [`reader_sheets.dart`](../../apps/dejavu/lib/features/reader/reader_sheets.dart) | `apps/dejavu/test/reader_test.dart`、`shell_test.dart` |
 | 共享缩略图和原图状态、「加载原图」与字节发丝线、长图展开与收起、双分区图片菜单 | [`post_image.dart`](../../apps/dejavu/lib/features/reader/post_image.dart)、[`post_image_menu.dart`](../../apps/dejavu/lib/features/reader/post_image_menu.dart) | `apps/dejavu/test/reader_test.dart` |
 | 全屏暗房、Hero、捏合缩放、跟手平移、桌面滚轮与快捷键、进度环和胶片索引 | [`image_gallery_page.dart`](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart)、[`gallery_slide.dart`](../../apps/dejavu/lib/features/gallery/gallery_slide.dart)、[`gallery_chrome.dart`](../../apps/dejavu/lib/features/gallery/gallery_chrome.dart)、[`photo_hero_flight.dart`](../../apps/dejavu/lib/features/gallery/photo_hero_flight.dart) | `apps/dejavu/test/reader_test.dart` |
 
 ## 关键交互契约
 - 置顶帖在最新/热门/精华三种模式下均从主列表去重过滤，顶部「置顶 N」点击后在列表顶**原位平滑展开**归档抽屉（告别生硬弹层）；`最新/热门/精华` 采用无裁剪分段控件并在移动端向下滚动时柔和折叠。
+- 版块「最新」主列表按可见主题的末回时间划分本地日历日。游标从今天起，仅在日期严格早于游标时插入眉带并推进游标，短暂时间倒挂也只出现一次同日眉带。昨天显示「昨天」、`MM-dd` 与 `YESTERDAY`，当年更早日期显示「M月d日 · 周X」与英文星期缩写，跨年显示「yyyy年M月d日 · 周X」与年份。Obsidian 暗色下眉带使用抬高一档的石板阶梯底、`borderStrong` 顶线、`inkSecondary` 刻痕与 `inkPrimary` 主标签，确保暗屏辨识度。眉带随主题挂在同一列表项内，键盘高亮、滚入视口和打开操作沿用主题索引，移动横滑作用于主题行。眉带顶边接替上一行底边，首项眉带紧接报头时省略顶边。
 - S2 三轨间距为 10px。标题左侧的栏间容纳阅读旁注点，圆心对齐标题首行中心。未读为 6px 实心点，有新回复为 7px 空心环，已追平留空。三态下首行（含内联前缀）与续行均从同一标题区左边界排起。网格按缩放后的双行标题和署名计算最小内容高度，使单、双行帖的高度差维持在约 10–14px，同时保留至少 52px 的整轨点击高度。左轨 38px，34px 头像下显示五字符发帖日期（当年 `MM-dd`、跨年 `yy/MM`），提示保留原发帖日期精度。中间弹性区上排最多两行，依次内联「精」「已出」和分类，包邮同排，价格徽标靠右。已出帖的删除线仅绘于标题文字与价格，内联微标保持清晰。窄屏下前缀最多占一行，交易标签齐全时仍为标题正文保留空间。下排左侧为发帖人，右侧为「↩ 末回人」、自回时为「↩ 楼主」，零回复时为「暂无回复」。320px + 1.5 倍字号下，两个长名字各自在分配到的宽度内省略。
 - 右轨宽 50–64px，整轨点击直达末页。回复数按优先级区分零回复（细描边）、已追平（淡底）、有新回复（朱红）、未读且 ≥100 回复（警示色）、普通未读（中性底）。中槽仅放附图与靛蓝 AI 图标，增减标记保持行高稳定。桌面悬停可查看图标说明，Android 长按图标打开帖子操作菜单，面板按内容高度展开，短屏或大字号下可滚动至最后一项。末回时间按本地时间显示当天 `HH:mm` 或其他日期 `MM-dd`，与双人底栏、头像下的发帖日底对齐。
 - 移动端列表行内建弹簧阻尼横滑手势：向右滑直达 `LastPage()` 最新回复，向左滑一键标为已读（已追平帖切为 AI 速览）；成功读取正文或明确标记已读并写入断点后才改变阅读标记。
@@ -34,6 +37,7 @@
 
 - [帖子列表](../../apps/dejavu/lib/features/feed/feed_page.dart)的标题、键盘打开与意图预取共享落点。默认回到上次停留的楼层，关闭自动续读后从首页打开。近期足迹、全部足迹与成员档案中的已读帖标题也按此偏好打开。桌面「继续上次阅读」、最新回复轨与指定楼层引用各自使用明确的目标。
 - [阅读器](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)在本次打开前读取一次已存楼层 ID。该楼作者行上方显示 8×12 朱砂燕尾书签、「上次读到这里」和 1px 中性发丝线，页首断点合并显示「第 N 页」。标记跟随楼层离开视口，本次滚动、页内跳转、筛选和后台更新进度均保留原位置。首次打开或当前楼层集合中没有对应 ID 时不显示。关闭自动续读仍显示标记并保存新进度。[Android / Linux 场景回归](../../apps/dejavu/integration_test/browse_flow_test.dart)
+- 同一进入快照还保存上次打开时间与当时的回复数，直到切帖才重新读取。已访问主题在当前可见楼层中，以发帖时间严格晚于快照且楼层号不为 1 的第一楼为新回复起点。已加载末页时显示当前可见流中的精确条数。未到末页时，全部楼层视图在列表回复数与快照差值足以覆盖可见新楼时显示该差值，其余情况显示「N+ 条」。筛选按可见作者重算起点和条数。夹页线挂在楼层吸顶布局的页眉槽内，页首由夹页线合并页码。同楼先显示书签。前一可见楼的底边由夹页线或书签接替。跳转高亮从该楼作者栏开始，夹页线保留画布底色。
 
 - [阅读器](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)在切帖或退出时先捕获当前帖号、可见楼层和回复数，再异步写入活动与阅读断点。Android 和 Linux 重开帖子时将已存楼层的起点对齐阅读区顶部，以滚动后的首个可见楼层更新断点。恢复跳转完成布局前保留原断点。续读到页首时，后续滚动才触发自动前插上一页。前插控件在加载期间保持高度，阅读器在本帧布局完成后采样可见楼层进行位置补偿。在同一楼内小幅滚动后反复进出应仍回到该楼，主动回滚到较早楼层后则从较早楼层续读。档案首页和足迹列表可在写入完成后立即反映新的阅读位置。
 
