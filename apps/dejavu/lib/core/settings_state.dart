@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'network_policy_monitor.dart';
 
 enum SecretFallbackMode { secure, memoryOnly, file0600 }
 
@@ -132,6 +133,7 @@ class AppSettings {
     this.bodyFontSize = 15.5,
     this.readingRhythm = DejavuReadingRhythm.standard,
     this.dimImagesInDarkMode = true,
+    this.autoFullImageMode = AutoFullImageMode.wifiOrEthernet,
     this.useSerifHeadings = true,
     this.resumeReadingPosition = true,
     this.masterPaneWidth = 384,
@@ -159,6 +161,7 @@ class AppSettings {
   final double bodyFontSize;
   final DejavuReadingRhythm readingRhythm;
   final bool dimImagesInDarkMode;
+  final AutoFullImageMode autoFullImageMode;
   final bool useSerifHeadings;
   final bool resumeReadingPosition;
   final double masterPaneWidth;
@@ -199,6 +202,7 @@ class AppSettings {
     double? bodyFontSize,
     DejavuReadingRhythm? readingRhythm,
     bool? dimImagesInDarkMode,
+    AutoFullImageMode? autoFullImageMode,
     bool? useSerifHeadings,
     bool? resumeReadingPosition,
     double? masterPaneWidth,
@@ -228,6 +232,7 @@ class AppSettings {
       bodyFontSize: bodyFontSize ?? this.bodyFontSize,
       readingRhythm: readingRhythm ?? this.readingRhythm,
       dimImagesInDarkMode: dimImagesInDarkMode ?? this.dimImagesInDarkMode,
+      autoFullImageMode: autoFullImageMode ?? this.autoFullImageMode,
       useSerifHeadings: useSerifHeadings ?? this.useSerifHeadings,
       resumeReadingPosition:
           resumeReadingPosition ?? this.resumeReadingPosition,
@@ -303,6 +308,10 @@ class AppSettingsController extends Notifier<AppSettings> {
         orElse: () => DejavuReadingRhythm.standard,
       ),
       dimImagesInDarkMode: prefs.get('dimImagesInDarkMode') != false,
+      autoFullImageMode: AutoFullImageMode.values.firstWhere(
+        (mode) => mode.name == prefs.get('autoFullImageMode'),
+        orElse: () => AutoFullImageMode.wifiOrEthernet,
+      ),
       useSerifHeadings: prefs.getBool('useSerifHeadings') ?? true,
       resumeReadingPosition: prefs.getBool('resumeReadingPosition') ?? true,
       masterPaneWidth: (prefs.getDouble('masterPaneWidth') ?? 384).clamp(
@@ -411,6 +420,7 @@ class AppSettingsController extends Notifier<AppSettings> {
     double? bodyFontSize,
     DejavuReadingRhythm? readingRhythm,
     bool? dimImagesInDarkMode,
+    AutoFullImageMode? autoFullImageMode,
     bool? useSerifHeadings,
   }) async {
     final next = state.copyWith(
@@ -418,6 +428,7 @@ class AppSettingsController extends Notifier<AppSettings> {
       bodyFontSize: bodyFontSize?.clamp(14.0, 19.0),
       readingRhythm: readingRhythm,
       dimImagesInDarkMode: dimImagesInDarkMode,
+      autoFullImageMode: autoFullImageMode,
       useSerifHeadings: useSerifHeadings,
     );
     state = next;
@@ -432,6 +443,8 @@ class AppSettingsController extends Notifier<AppSettings> {
         prefs.setString('readingRhythm', readingRhythm.name),
       if (dimImagesInDarkMode != null)
         prefs.setBool('dimImagesInDarkMode', dimImagesInDarkMode),
+      if (autoFullImageMode != null)
+        prefs.setString('autoFullImageMode', autoFullImageMode.name),
     ]);
   }
 

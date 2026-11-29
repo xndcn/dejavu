@@ -1,0 +1,243 @@
+import 'dart:async';
+
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/forum_image_store.dart';
+import '../gallery/image_actions.dart';
+import '../gallery/image_progress.dart';
+
+typedef ImageFloorActions = ({
+  int? floor,
+  VoidCallback? askAi,
+  VoidCallback copyText,
+  VoidCallback copyLink,
+  VoidCallback openBrowser,
+});
+
+typedef _MenuAction = ({
+  String label,
+  String? hint,
+  IconData icon,
+  Color? color,
+  VoidCallback run,
+});
+
+Future<void> showPostImageMenu(
+  BuildContext context, {
+  required ImageFloorActions floor,
+  required ForumImageSource image,
+  required ImageTransfer? transfer,
+  required ForumImageInfo? info,
+  required Offset? position,
+  required VoidCallback onSave,
+  required VoidCallback onLoad,
+  required VoidCallback onGallery,
+}) async {
+  final tokens = DejavuThemeTokens.of(context);
+  final type = DejavuTypography.of(context);
+  final dimensions = info?.dimensions;
+  final size = dimensions == null
+      ? ''
+      : ' · ${dimensions.width}×${dimensions.height}';
+  final ready = transfer?.phase == ImageTransferPhase.ready;
+  final loading = transfer?.pending ?? false;
+  final percent = imagePercent(transfer?.fraction);
+  final status = ready
+      ? '原图已就绪$size'
+      : loading
+      ? '原图升级中${percent == null ? '' : ' · $percent'}'
+      : image.thumbUrl != null
+      ? '仅缩略图'
+      : '原图未加载';
+  final heading = Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+    child: Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          floor.floor == null ? '本楼配图' : '#${floor.floor} 楼配图',
+          style: type.metaMono,
+        ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: tokens.bgSubtle,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            child: Text(
+              status,
+              style: type.metaMono.copyWith(
+                color: ready
+                    ? tokens.semanticTrade
+                    : loading
+                    ? tokens.accentEditorial
+                    : tokens.inkSecondary,
+                fontSize: 10,
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  _MenuAction action(
+    String label,
+    IconData icon,
+    VoidCallback run, {
+    String? hint,
+    Color? color,
+  }) => (label: label, hint: hint, icon: icon, run: run, color: color);
+
+  final images = [
+    action(
+      '下载原图',
+      FLucideIcons.download,
+      onSave,
+      hint: ready ? null : '等待加载后保存',
+      color: tokens.accentEditorial,
+    ),
+    if (!ready && !loading) action('立即加载原图', FLucideIcons.image, onLoad),
+    action('在画廊中查看', FLucideIcons.maximize2, onGallery),
+    action(
+      '复制原图链接',
+      FLucideIcons.link,
+      () => unawaited(Clipboard.setData(ClipboardData(text: image.fullUrl))),
+    ),
+    action(
+      '在浏览器中打开原图',
+      FLucideIcons.externalLink,
+      () => openImageInBrowser(image.fullUrl),
+    ),
+  ];
+  final floors = [
+    if (floor.askAi case final ask?)
+      action('✦ 问 AI 解读本楼', FLucideIcons.sparkles, ask, color: tokens.accentAi),
+    action('复制本楼纯文本', FLucideIcons.copy, floor.copyText),
+    action('复制原楼链接', FLucideIcons.link, floor.copyLink),
+    action('在浏览器中打开本楼', FLucideIcons.externalLink, floor.openBrowser),
+  ];
+
+  Widget row(_MenuAction action, {required bool compact}) => Padding(
+    padding: EdgeInsets.symmetric(vertical: compact ? 4 : 8),
+    child: Row(
+      children: [
+        Icon(action.icon, size: 16, color: action.color ?? tokens.inkSecondary),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                action.label,
+                style: type.uiLabel.copyWith(color: action.color),
+              ),
+              if (action.hint case final hint?)
+                Text(
+                  hint,
+                  style: type.metaMono.copyWith(
+                    color: tokens.inkSecondary,
+                    fontSize: 10,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  final _MenuAction? choice;
+  if (position != null) {
+    final overlay =
+        Overlay.of(context, rootOverlay: true).context.findRenderObject()!
+            as RenderBox;
+    final local = overlay.globalToLocal(position);
+    PopupMenuItem<_MenuAction> item(_MenuAction action) => PopupMenuItem(
+      value: action,
+      height: 32,
+      child: row(action, compact: true),
+    );
+    choice = await showMenu<_MenuAction>(
+      context: context,
+      useRootNavigator: true,
+      popUpAnimationStyle: AnimationStyle.noAnimation,
+      color: tokens.bgSurface,
+      surfaceTintColor: tokens.bgSurface,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        side: BorderSide(color: tokens.borderHairline),
+      ),
+      constraints: const BoxConstraints(minWidth: 220, maxWidth: 320),
+      position: RelativeRect.fromSize(local & const Size(1, 1), overlay.size),
+      items: [
+        PopupMenuItem<_MenuAction>(
+          enabled: false,
+          height: 0,
+          padding: EdgeInsets.zero,
+          child: heading,
+        ),
+        for (final entry in images) item(entry),
+        const PopupMenuDivider(height: 9),
+        for (final entry in floors) item(entry),
+      ],
+    );
+  } else {
+    choice = await showModalBottomSheet<_MenuAction>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: tokens.bgCanvas.withValues(alpha: 0),
+      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (sheet) => FractionallySizedBox(
+        widthFactor: 1,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheet).height * .87,
+          ),
+          child: EditorialSheetContainer(
+            padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
+            child: Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    heading,
+                    for (final entry in images)
+                      InkWell(
+                        onTap: () => Navigator.pop(sheet, entry),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: row(entry, compact: false),
+                        ),
+                      ),
+                    Divider(height: 9, color: tokens.borderHairline),
+                    for (final entry in floors)
+                      InkWell(
+                        onTap: () => Navigator.pop(sheet, entry),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: row(entry, compact: false),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+  if (context.mounted) choice?.run();
+}

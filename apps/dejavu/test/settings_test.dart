@@ -6,6 +6,8 @@ import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
+import 'package:dejavu/core/forum_image_store.dart';
+import 'package:dejavu/core/network_policy_monitor.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/profile/profile_widgets.dart';
@@ -22,6 +24,8 @@ import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/image_fixtures.dart';
 
 class _FailingSecretStore implements SecretStore {
   @override
@@ -329,6 +333,76 @@ void main() {
     expect(formatShortDate(DateTime.utc(2012, 7, 23)), '2012-07-23');
   });
   for (final saved in [true, false]) {
+    testWidgets('photo data modes persist at narrow reading settings width', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 560);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      SharedPreferences.setMockInitialValues({'autoFullImageMode': 'unknown'});
+      final prefs = await SharedPreferences.getInstance();
+      final controller = AppSettingsController(
+        prefs: prefs,
+        initialSecretStore: _FailingSecretStore(),
+      );
+      final container = ProviderContainer(
+        overrides: [appSettingsProvider.overrideWith(() => controller)],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: const Scaffold(
+              body: SingleChildScrollView(
+                padding: EdgeInsets.all(20),
+                child: AppearanceSettingsPanel(),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(
+        container.read(appSettingsProvider).autoFullImageMode,
+        AutoFullImageMode.wifiOrEthernet,
+      );
+      final control = find.byKey(const Key('auto_full_image_mode'));
+      await tester.ensureVisible(control);
+      await tester.pumpAndSettle();
+      for (final (label, mode, explanation) in [
+        ('关闭', AutoFullImageMode.off, '点击「加载原图」'),
+        ('始终开启', AutoFullImageMode.always, '包括移动数据网络'),
+        ('仅 Wi-Fi 或有线', AutoFullImageMode.wifiOrEthernet, '连接 Wi-Fi 或有线网络'),
+      ]) {
+        await tester.tap(
+          find.descendant(of: control, matching: find.text(label)),
+        );
+        await tester.pumpAndSettle();
+        expect(container.read(appSettingsProvider).autoFullImageMode, mode);
+        expect(prefs.getString('autoFullImageMode'), mode.name);
+        expect(find.textContaining(explanation), findsOneWidget);
+      }
+      final reopened = ProviderContainer(
+        overrides: [
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: _FailingSecretStore(),
+            ),
+          ),
+        ],
+      );
+      addTearDown(reopened.dispose);
+      expect(
+        reopened.read(appSettingsProvider).autoFullImageMode,
+        AutoFullImageMode.wifiOrEthernet,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets(
       'photo preview follows system brightness and preserves saved dimming ($saved)',
       (tester) async {
@@ -470,6 +544,129 @@ void main() {
     expect(find.text('Discovery 88%'), findsOneWidget);
     expect(find.text('Buy & Sell 12%'), findsOneWidget);
   });
+
+  testWidgets(
+    'image cache management keeps reading progress and usage records',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final adapter = _SettingsStubAdapter();
+      final scheduler = RequestScheduler();
+      addTearDown(scheduler.close);
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final ledger = DriftUsageLedger(db);
+      await repo.saveReadProgress(
+        threadId: 't_keep',
+        lastReadPostId: 'p_keep',
+        lastReadSortKey: 1,
+      );
+      await ledger.record(
+        UsageRecord(
+          timestamp: DateTime.now().toUtc(),
+          siteId: '4d4y',
+          provider: 'fixture',
+          model: 'fixture',
+          feature: AiFeature.threadSummary,
+          estimatedPromptTokens: 400,
+          promptTokens: 420,
+          completionTokens: 180,
+        ),
+      );
+      const photo = ForumImageSource('https://forum.test/forum/settings.png');
+      final images = (await tester.runAsync(ImageStoreFixture.create))!;
+      addTearDown(() {
+        images.store.dispose();
+        images.dio.close(force: true);
+        images.directory.deleteSync(recursive: true);
+      });
+      await tester.runAsync(() async {
+        images.http.reply(photo.fullUrl, await photoBytes(60, 40));
+        expect(await images.store.ensureFullImage(photo), isNotNull);
+      });
+
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: ledger,
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(null),
+        imageStore: images.store,
+        prefs: prefs,
+        secretStore: _FailingSecretStore(),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: StorageAccountSettingsPanel(onLoggedOut: () {}),
+              ),
+            ),
+          ),
+        ),
+      );
+      await settleImageFrames(tester);
+      final clearImages = find.byKey(const Key('clear_image_cache'));
+      await tester.ensureVisible(clearImages);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('· 1 张'), findsOneWidget);
+      await tester.tap(clearImages);
+      await tester.pumpAndSettle();
+      expect(await tester.runAsync(images.store.inspectStats), (
+        fileCount: 1,
+        totalBytes: images.store.cached(photo.fullUrl)!.bytes,
+      ));
+      await tester.runAsync(() => tester.tap(find.text('确认执行')));
+      await settleImageFrames(tester);
+      expect(find.textContaining('· 0 张'), findsOneWidget);
+      expect(find.text('已清空图片缓存'), findsOneWidget);
+      expect(
+        (await tester.runAsync(
+          () => repo.loadReadProgress('t_keep'),
+        ))?.lastReadPostId,
+        'p_keep',
+      );
+      expect(
+        (await tester.runAsync(
+          () => ledger.sumRange(
+            DateTime.now().toUtc().subtract(const Duration(days: 1)),
+            DateTime.now().toUtc().add(const Duration(days: 1)),
+          ),
+        ))?.totalTokens,
+        600,
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(db.close);
+    },
+  );
 
   testWidgets(
     'SettingsPage handles libsecret fallback dialog, tests connection, exports RFC 4180 CSV, and clears cache without losing read progress',

@@ -6,8 +6,14 @@ import 'package:dejavu/core/app.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/providers.dart';
+import 'package:dejavu/core/forum_image_store.dart';
+import 'package:dejavu/core/image_save_service.dart';
+import 'package:dejavu/core/network_policy_monitor.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/gallery/image_gallery_page.dart';
+import 'package:dejavu/features/gallery/image_progress.dart';
+import 'package:dejavu/features/gallery/photo_hero_flight.dart';
+import 'package:dejavu/features/reader/post_image.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu/features/reader/reader_sheets.dart';
 import 'package:dejavu/features/reader/content_view.dart';
@@ -16,6 +22,8 @@ import 'package:extended_image/extended_image.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/gestures.dart'
+    show PointerScrollEvent, kSecondaryMouseButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +31,25 @@ import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/image_fixtures.dart';
+
+ReaderImageEnvironment testImageEnvironment(
+  ImageStoreFixture fixture,
+  NetworkPolicyMonitor network,
+) => (
+  store: fixture.store,
+  saver: ImageSaveService(fixture.store),
+  network: network,
+  mode: AutoFullImageMode.off,
+  referer: null,
+);
+
+Future<ImageStoreFixture> createImageFixture(WidgetTester tester) async {
+  final fixture = (await tester.runAsync(ImageStoreFixture.create))!;
+  addTearDown(fixture.close);
+  return fixture;
+}
 
 class _ReaderStubAdapter implements ForumAdapter {
   _ReaderStubAdapter(this.pages);
@@ -300,7 +327,7 @@ void main() {
     final cached = await _replyTestPost(
       '22',
       2,
-      '<p>远距缓存原楼第一行<br>第二行</p><img src="pic.jpg" width="48" height="24">',
+      '<p>远距缓存原楼第一行<br>第二行</p><img src="pic.jpg" width="48" height="180">',
     );
     final uncached = await _replyTestPost('44', 50, '未缓存原楼正文');
     final previous = await _replyTestPost(
@@ -553,26 +580,25 @@ void main() {
         GalleryImageItem(url: 'https://example.invalid/one', heroTag: 'one'),
         GalleryImageItem(url: 'https://example.invalid/two', heroTag: 'two'),
       ];
-      for (final item in photos) {
-        final bitmap = await tester.runAsync(
-          () => createTestImage(width: 600, height: 400),
-        );
-        final provider = ExtendedImage.network(item.url, cache: true).image;
-        final key = await provider.obtainKey(ImageConfiguration.empty);
-        PaintingBinding.instance.imageCache.putIfAbsent(
-          key,
-          () => OneFrameImageStreamCompleter(
-            Future.value(ImageInfo(image: bitmap!)),
-          ),
-        );
-        addTearDown(() => PaintingBinding.instance.imageCache.evict(key));
-      }
+      final fixture = await createImageFixture(tester);
+      await tester.runAsync(() async {
+        final bytes = await photoBytes(600, 400);
+        for (final item in photos) {
+          fixture.http.reply(item.url, bytes);
+          final image = (await fixture.store.ensureFullImage(item.source))!;
+          await warmPhoto(fixture.store.provider(image));
+        }
+      });
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
             body: Builder(
               builder: (context) => TextButton(
-                onPressed: () => ImageGalleryPage.open(context, items: photos),
+                onPressed: () => ImageGalleryPage.open(
+                  context,
+                  items: photos,
+                  store: fixture.store,
+                ),
                 child: Hero(
                   tag: photos.first.heroTag,
                   child: const Text('打开画廊'),
@@ -583,11 +609,27 @@ void main() {
         ),
       );
       await tester.tap(find.text('打开画廊'));
+      await settleImageFrames(tester);
       await tester.pumpAndSettle();
       expect(
         find.byWidgetPredicate((w) => w is ExtendedImageGesture),
         findsWidgets,
       );
+      Set<Object> activeGalleryHeroes() => tester
+          .widgetList<HeroMode>(
+            find.descendant(
+              of: find.byType(ImageGalleryPage),
+              matching: find.byWidgetPredicate(
+                (widget) => widget is HeroMode && widget.child is Hero,
+                skipOffstage: false,
+              ),
+            ),
+          )
+          .where((mode) => mode.enabled)
+          .map((mode) => (mode.child as Hero).tag)
+          .toSet();
+
+      expect(activeGalleryHeroes(), {photos.first.heroTag});
       final swipe = await tester.startGesture(
         const Offset(640, 300),
         kind: PointerDeviceKind.mouse,
@@ -601,6 +643,14 @@ void main() {
       }
       await swipe.up();
       await swipe.removePointer();
+      await tester.pumpAndSettle();
+      expect(find.text('图 2 / 2'), findsOneWidget);
+      expect(activeGalleryHeroes(), {photos.last.heroTag});
+      expect(find.byKey(const Key('gallery_filmstrip')), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('图 1').last);
+      await tester.pumpAndSettle();
+      expect(find.text('图 1 / 2'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
       expect(find.text('图 2 / 2'), findsOneWidget);
       Future<void> doubleTapImage() async {
@@ -627,6 +677,37 @@ void main() {
       expect(find.text('图 2 / 2'), findsOneWidget);
       await doubleTapImage();
       expect(currentScale(), closeTo(1, 0.01));
+      final a = await tester.startGesture(const Offset(350, 280), pointer: 41);
+      final b = await tester.startGesture(const Offset(450, 320), pointer: 42);
+      await a.moveBy(const Offset(-85, -25));
+      await b.moveBy(const Offset(85, 25));
+      await tester.pump();
+      expect(currentScale(), greaterThan(1.25));
+      await a.up();
+      await b.up();
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
+      await tester.pumpAndSettle();
+      expect(currentScale(), closeTo(1, .01));
+      Future<void> wheel() async {
+        tester.binding.handlePointerEventForSource(
+          const PointerScrollEvent(
+            position: Offset(410, 310),
+            kind: PointerDeviceKind.mouse,
+            scrollDelta: Offset(0, -120),
+          ),
+          source: TestBindingEventSource.test,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await wheel();
+      expect(currentScale(), closeTo(1.12, .01));
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
+      await tester.pumpAndSettle();
+      await wheel();
+      expect(currentScale(), closeTo(1.12, .01));
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
+      await tester.pumpAndSettle();
       final drag = await tester.startGesture(const Offset(400, 220));
       for (var i = 1; i <= 12; i++) {
         await drag.moveBy(
@@ -640,6 +721,592 @@ void main() {
       expect(find.byType(ImageGalleryPage), findsNothing);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets('preview and original progress, photo flight and path feedback', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 720);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    const source = ForumImageSource(
+      'https://forum.test/full.jpg',
+      thumbUrl: 'https://forum.test/thumb.jpg',
+    );
+    final fixture = await createImageFixture(tester);
+    final network = NetworkPolicyMonitor(changes: const Stream.empty());
+    addTearDown(network.dispose);
+    late ImageResponseFixture reply, thumbReply;
+    late Uint8List fullBytes;
+    await tester.runAsync(() async {
+      fullBytes = await photoBytes(640, 400);
+      reply = fixture.http.reply(
+        source.fullUrl,
+        fullBytes,
+        pauseAfter: fullBytes.length ~/ 2,
+      );
+      final preview = await photoBytes(112, 70);
+      thumbReply = fixture.http.reply(
+        source.thumbUrl!,
+        preview,
+        pauseAfter: preview.length ~/ 2,
+      );
+      unawaited(fixture.store.ensureThumbnail(source));
+      await waitImageState(
+        fixture.store,
+        source.thumbUrl!,
+        (state) => state.receivedBytes > 0,
+      );
+    });
+    final saves = <List<int>>[];
+    final saver = ImageSaveService(
+      fixture.store,
+      target: ImageSaveTarget.android,
+      writeAlbum: (path, album) async {
+        saves.add(await File(path).readAsBytes());
+        final suffix = saves.length == 1 ? '' : ' (1)';
+        return ImageSaved('Pictures/$album/dejavu_8_11$suffix.png');
+      },
+    );
+    final environment = (
+      store: fixture.store,
+      saver: saver,
+      network: network,
+      mode: AutoFullImageMode.off,
+      referer: null,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+        home: Scaffold(
+          body: SelectionArea(
+            child: Center(
+              child: SizedBox(
+                width: 280,
+                child: Builder(
+                  builder: (context) => PostContentView(
+                    content: Content([
+                      const ImageBlock(
+                        url: 'https://forum.test/full.jpg',
+                        thumbUrl: 'https://forum.test/thumb.jpg',
+                        attachmentId: '11',
+                      ),
+                    ]),
+                    postId: '8',
+                    imageEnvironment: environment,
+                    imageFloor: (
+                      floor: 99,
+                      askAi: null,
+                      copyText: () {},
+                      copyLink: () {},
+                      openBrowser: () {},
+                    ),
+                    onLocatePost: (_) {},
+                    onOpenImage: (tag, block) => unawaited(
+                      ImageGalleryPage.open(
+                        context,
+                        items: [
+                          GalleryImageItem(
+                            url: block.url,
+                            thumbUrl: block.thumbUrl,
+                            heroTag: tag,
+                            postId: '8',
+                            floor: 99,
+                            authorName: '很长的用户署名不会把工具按钮挤出去',
+                          ),
+                        ],
+                        store: fixture.store,
+                        saver: saver,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final progress = find.byKey(const Key('reader_image_progress'));
+    final thumbPercent = imagePercent(
+      fixture.store.watch(source.thumbUrl!).value.fraction,
+    );
+    expect(find.text('缩略图 $thumbPercent'), findsOneWidget);
+    expect(tester.widget<ImageProgress>(progress).fraction, closeTo(.5, .01));
+    expect(find.text('加载原图'), findsNothing);
+    await tester.runAsync(() async {
+      thumbReply.release();
+      final thumb = (await waitImageState(
+        fixture.store,
+        source.thumbUrl!,
+        (state) => state.image != null,
+      )).image!;
+      await warmPhoto(fixture.store.provider(thumb, width: 320));
+    });
+    await settleImageFrames(tester);
+    await tester.pumpAndSettle();
+    expect(progress, findsNothing);
+    final body = find
+        .descendant(
+          of: find.byType(PostImage),
+          matching: find.byType(ClipRRect),
+        )
+        .first;
+    await tester.longPressAt(tester.getCenter(body));
+    await tester.pumpAndSettle();
+    expect(find.text('#99 楼配图'), findsOneWidget);
+    Navigator.of(tester.element(find.text('#99 楼配图'))).pop();
+    await tester.pumpAndSettle();
+    final loadOriginal = find.text('加载原图');
+    expect(loadOriginal, findsOneWidget);
+    final badgeRight = tester.getTopRight(loadOriginal).dx;
+    final transfer = (await tester.runAsync(() async {
+      await tester.tap(loadOriginal);
+      return waitImageState(
+        fixture.store,
+        source.fullUrl,
+        (state) => state.receivedBytes > 0,
+      );
+    }))!;
+    await tester.pump();
+    final percent = imagePercent(transfer.fraction)!;
+    expect(loadOriginal, findsNothing);
+    expect(progress, findsOneWidget);
+    expect(tester.getTopRight(find.text(percent)).dx, badgeRight);
+    expect(find.byType(ImageGalleryPage), findsNothing);
+
+    await tester.tapAt(
+      tester.getCenter(
+        find
+            .descendant(
+              of: find.byType(PostImage),
+              matching: find.byType(ClipRRect),
+            )
+            .first,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    final flight = tester.widget<PhotoHeroFlight>(find.byType(PhotoHeroFlight));
+    expect(flight.dimmed, isTrue);
+    expect(flight.animation.value, allOf(greaterThan(0), lessThan(1)));
+    await tester.pumpAndSettle();
+    expect(find.byType(PhotoHeroFlight), findsNothing);
+    expect(find.byKey(const Key('gallery_filmstrip')), findsNothing);
+    expect(find.byKey(const Key('gallery_progress_ring')), findsOneWidget);
+    expect(find.textContaining('原图 $percent'), findsOneWidget);
+    final gallery = find.byType(ImageGalleryPage);
+    expect(
+      find.descendant(of: gallery, matching: find.byType(ColorFiltered)),
+      findsNothing,
+    );
+    final gesture = find
+        .byWidgetPredicate((widget) => widget is ExtendedImageGesture)
+        .hitTestable()
+        .first;
+    double scale() => tester
+        .state<ExtendedImageGestureState>(gesture)
+        .gestureDetails!
+        .totalScale!;
+
+    await tester.tapAt(const Offset(160, 350));
+    await tester.pump(const Duration(milliseconds: 75));
+    await tester.tapAt(const Offset(160, 350));
+    await tester.pumpAndSettle();
+    expect(scale(), closeTo(2.2, .01));
+    await tester.runAsync(
+      () => tester.tap(find.byKey(const Key('gallery_save_original'))),
+    );
+    await tester.pump();
+    expect(find.text('等待 $percent'), findsOneWidget);
+    expect(saves, isEmpty);
+    await tester.tapAt(const Offset(150, 400));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 200));
+    final immersive = find.byKey(const Key('gallery_immersive_progress'));
+    expect(
+      tester
+          .widget<AnimatedOpacity>(
+            find
+                .ancestor(of: immersive, matching: find.byType(AnimatedOpacity))
+                .first,
+          )
+          .opacity,
+      1,
+    );
+
+    await tester.runAsync(() async {
+      reply.release();
+      final full = (await waitImageState(
+        fixture.store,
+        source.fullUrl,
+        (s) => s.image != null,
+      )).image!;
+      await warmPhoto(fixture.store.provider(full));
+      await warmPhoto(fixture.store.provider(full, width: 320));
+      await Future<void>.delayed(const Duration(milliseconds: 45));
+    });
+    await settleImageFrames(tester);
+    expect(scale(), closeTo(2.2, .01));
+    expect(saves.single, fullBytes);
+    final pathToast = find.text('Pictures/Dejavu');
+    expect(pathToast, findsWidgets);
+    expect(find.text('dejavu_8_11.png'), findsOneWidget);
+    expect(
+      fixture.http.requests.where(
+        (request) => request.uri.toString() == source.fullUrl,
+      ),
+      hasLength(1),
+    );
+    await tester.tapAt(const Offset(150, 400));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('原图就绪 · 640×400 · PNG'), findsOneWidget);
+    expect(find.textContaining('\u00a0KB'), findsOneWidget);
+    expect(find.text('已保存 ✓'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    expect(pathToast, findsNothing);
+    expect(find.text('已保存 ✓'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.pump();
+    expect(saves, hasLength(1));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(progress, findsNothing);
+    expect(loadOriginal, findsNothing);
+
+    await tester.longPressAt(tester.getCenter(body));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => tester.tap(find.text('下载原图')));
+    for (var i = 0; i < 8 && pathToast.evaluate().isEmpty; i++) {
+      await settleImageFrames(tester);
+    }
+    expect(pathToast, findsWidgets);
+    expect(find.text('dejavu_8_11 (1).png'), findsOneWidget);
+    expect(saves, hasLength(2));
+    final messenger = tester.binding.defaultBinaryMessenger;
+    String? copiedPath;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        final data = call.arguments as Map<Object?, Object?>;
+        copiedPath = data['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await tester.tap(find.text('复制路径'));
+    await tester.pump();
+    expect(copiedPath, 'Pictures/Dejavu/dejavu_8_11 (1).png');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'a ready original clears the reader retry from a missing preview',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final fixture = await createImageFixture(tester);
+      final network = NetworkPolicyMonitor(changes: const Stream.empty());
+      addTearDown(network.dispose);
+      const source = ForumImageSource(
+        'https://forum.test/ready.png',
+        thumbUrl: 'https://forum.test/evicted.png',
+      );
+      await tester.runAsync(() async {
+        fixture.http.reply(source.thumbUrl!, await photoBytes(80, 50));
+        fixture.http.reply(source.fullUrl, await photoBytes(640, 400));
+        final thumbnail = (await fixture.store.ensureThumbnail(source))!;
+        await thumbnail.file.delete();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 320,
+                child: PostContentView(
+                  content: Content([
+                    ImageBlock(url: source.fullUrl, thumbUrl: source.thumbUrl),
+                  ]),
+                  postId: 'missing-preview',
+                  imageEnvironment: testImageEnvironment(fixture, network),
+                  onLocatePost: (_) {},
+                  onOpenImage: (_, _) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await settleImageFrames(tester);
+      expect(find.text('重试'), findsOneWidget);
+      await tester.runAsync(() async {
+        unawaited(fixture.store.ensureFullImage(source));
+      });
+      // Preview invalidation was scheduled by a widget frame. Pump the fake
+      // clock while the real transfer waits for that disk operation.
+      final pixels = find.byType(ColorFiltered);
+      for (var attempt = 0; attempt < 12; attempt++) {
+        await settleImageFrames(tester);
+        if (pixels.evaluate().isNotEmpty &&
+            find.text('重试').evaluate().isEmpty) {
+          break;
+        }
+      }
+      expect(
+        fixture.store.watch(source.fullUrl).value.phase,
+        ImageTransferPhase.ready,
+      );
+      expect(pixels, findsOneWidget);
+      expect(find.text('重试'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'decoded height folds at 480 and collapse preserves the tail position',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 620);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final fixture = await createImageFixture(tester);
+      final network = NetworkPolicyMonitor(changes: const Stream.empty());
+      addTearDown(network.dispose);
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      final environment = testImageEnvironment(fixture, network);
+      const source = ForumImageSource(
+        'https://cdn.test/tall.jpg',
+        thumbUrl: 'https://cdn.test/tall.preview',
+      );
+      late ImageResponseFixture preview;
+      await tester.runAsync(() async {
+        preview = fixture.http.reply(
+          source.thumbUrl!,
+          await photoBytes(140, 560),
+          pauseAfter: 32,
+        );
+      });
+      var opens = 0;
+      await tester.runAsync(
+        () => tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                controller: scroll,
+                child: Column(
+                  children: [
+                    const SizedBox(height: 90),
+                    SizedBox(
+                      width: 280,
+                      child: PostContentView(
+                        content: Content([
+                          const ImageBlock(
+                            url: 'https://cdn.test/tall.jpg',
+                            thumbUrl: 'https://cdn.test/tall.preview',
+                          ),
+                        ]),
+                        postId: 'tall',
+                        imageEnvironment: environment,
+                        onLocatePost: (_) {},
+                        onOpenImage: (_, _) => opens++,
+                      ),
+                    ),
+                    const SizedBox(key: Key('after_tall'), height: 850),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final slot = find
+          .descendant(
+            of: find.byType(PostImage),
+            matching: find.byType(ClipRRect),
+          )
+          .first;
+      expect(tester.getSize(slot), const Size(280, 175));
+      await tester.runAsync(() async {
+        preview.release();
+        final cached = (await waitImageState(
+          fixture.store,
+          source.thumbUrl!,
+          (s) => s.image != null,
+        )).image!;
+        await warmPhoto(fixture.store.provider(cached, width: 320));
+      });
+      await settleImageFrames(tester);
+      expect(tester.getSize(slot).height, 480);
+      final expand = find.textContaining('展开长图 ·');
+      final loadOriginal = find.text('加载原图');
+      expect(
+        tester.getRect(expand).overlaps(tester.getRect(loadOriginal)),
+        isFalse,
+      );
+      await tester.tapAt(tester.getTopLeft(slot) + const Offset(60, 100));
+      expect(opens, 1);
+      await tester.tap(expand);
+      await tester.pumpAndSettle();
+      expect(opens, 1);
+      expect(tester.getSize(slot).height, 1120);
+      scroll.jumpTo(1000);
+      await tester.pumpAndSettle();
+      final after = find.byKey(const Key('after_tall'));
+      final before = tester.getTopLeft(after).dy;
+      await tester.tap(find.text('收起长图'));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(after).dy, closeTo(before, .5));
+      expect(tester.getSize(slot).height, 480);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('a photo decoded above the viewport preserves the next block', (
+    tester,
+  ) async {
+    const source = ForumImageSource('https://cdn.test/short.jpg');
+    final fixture = await createImageFixture(tester);
+    final network = NetworkPolicyMonitor(changes: const Stream.empty());
+    addTearDown(network.dispose);
+    final environment = testImageEnvironment(fixture, network);
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    late ImageResponseFixture reply;
+    await tester.runAsync(() async {
+      reply = fixture.http.reply(
+        source.fullUrl,
+        await photoBytes(320, 120),
+        pauseAfter: 30,
+      );
+    });
+    await tester.runAsync(
+      () => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              controller: controller,
+              child: Column(
+                children: [
+                  const SizedBox(height: 220),
+                  SizedBox(
+                    width: 320,
+                    child: PostContentView(
+                      content: Content([ImageBlock(url: source.fullUrl)]),
+                      postId: 'anchor',
+                      imageEnvironment: environment,
+                      onLocatePost: (_) {},
+                      onOpenImage: (_, _) {},
+                    ),
+                  ),
+                  const SizedBox(key: Key('photo_anchor'), height: 1100),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    controller.jumpTo(485);
+    await tester.pump();
+    final anchor = find.byKey(const Key('photo_anchor'));
+    final before = tester.getTopLeft(anchor).dy;
+    await tester.runAsync(() async {
+      reply.release();
+      await waitImageState(
+        fixture.store,
+        source.fullUrl,
+        (s) => s.image != null,
+      );
+    });
+    await settleImageFrames(tester);
+    expect(controller.offset, closeTo(405, .5));
+    expect(tester.getTopLeft(anchor).dy, closeTo(before, .5));
+  });
+
+  testWidgets(
+    'image context actions show both sections at 320dp',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 490);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      var copied = false;
+      var floorMenu = 0;
+      final desktop = DejavuMotion.isDesktopPlatform();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: GestureDetector(
+                onSecondaryTapUp: (_) => floorMenu++,
+                onLongPress: () => floorMenu++,
+                child: SizedBox(
+                  width: 260,
+                  child: PostContentView(
+                    content: Content([
+                      const ImageBlock(
+                        url: 'https://cdn.test/full.jpg',
+                        thumbUrl: 'https://cdn.test/thumb.jpg',
+                      ),
+                    ]),
+                    postId: '9',
+                    imageFloor: (
+                      floor: 22,
+                      askAi: () {},
+                      copyText: () => copied = true,
+                      copyLink: () {},
+                      openBrowser: () {},
+                    ),
+                    imageWidgetBuilder: (_, _, _, _) =>
+                        const SizedBox.expand(key: Key('menu_photo')),
+                    onLocatePost: (_) {},
+                    onOpenImage: (_, _) {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final photo = find.byKey(const Key('menu_photo'));
+      if (desktop) {
+        await tester.tapAt(
+          tester.getCenter(photo),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+      } else {
+        await tester.longPressAt(tester.getCenter(photo));
+      }
+      await tester.pumpAndSettle();
+      expect(floorMenu, 0);
+      expect(find.text('#22 楼配图'), findsOneWidget);
+      expect(find.text('仅缩略图'), findsOneWidget);
+      expect(find.text('下载原图'), findsOneWidget);
+      expect(find.text('立即加载原图'), findsOneWidget);
+      final copy = find.text('复制本楼纯文本');
+      await tester.ensureVisible(copy);
+      await tester.pumpAndSettle();
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+      expect(copied, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.linux,
+    }),
   );
 
   testWidgets('Aa controls scroll on a short 320dp screen at 1.5x', (
@@ -914,6 +1581,31 @@ void main() {
         const ImageBlock(url: 'https://example.invalid/right'),
         const ImageBlock(url: 'https://example.invalid/pending'),
       ]);
+      final fixture = await createImageFixture(tester);
+      final network = NetworkPolicyMonitor(changes: const Stream.empty());
+      addTearDown(network.dispose);
+      final environment = testImageEnvironment(fixture, network);
+      await tester.runAsync(() async {
+        for (final (i, block) in content.collectImages().indexed) {
+          if (i == 3) continue;
+          fixture.http.reply(
+            block.url,
+            await photoBytes(i == 0 ? 128 : 400, i == 0 ? 800 : 300),
+          );
+          final image = (await fixture.store.ensureFullImage(
+            ForumImageSource(block.url),
+          ))!;
+          await warmPhoto(
+            fixture.store.provider(image, width: i == 0 ? 160 : 256),
+          );
+        }
+        expect(
+          await fixture.store.ensureFullImage(
+            ForumImageSource(content.collectImages().last.url),
+          ),
+          isNull,
+        );
+      });
       Future<void> show(DejavuThemeTokens tokens, bool dim) =>
           tester.pumpWidget(
             MaterialApp(
@@ -926,6 +1618,7 @@ void main() {
                     child: PostContentView(
                       content: content,
                       postId: 'photos',
+                      imageEnvironment: environment,
                       onLocatePost: (_) {},
                       dimImagesInDarkMode: dim,
                       onOpenImage: (_, _) {},
@@ -935,46 +1628,14 @@ void main() {
               ),
             ),
           );
-      // Control decoded, pending and failed states of the real image providers.
-      final pending = Completer<ImageInfo>();
-      for (final (index, block) in content.collectImages().indexed) {
-        final bitmap = await tester.runAsync(
-          () => createTestImage(width: 16, height: 16),
-        );
-        final provider = ExtendedImage.network(
-          block.url,
-          cache: true,
-          cacheWidth: index == 0 ? 160 : 256,
-        ).image;
-        final key = await provider.obtainKey(ImageConfiguration.empty);
-        PaintingBinding.instance.imageCache.putIfAbsent(
-          key,
-          () => OneFrameImageStreamCompleter(
-            index == 3
-                ? pending.future
-                : Future.value(ImageInfo(image: bitmap!)),
-          ),
-        );
-        addTearDown(() => PaintingBinding.instance.imageCache.evict(key));
-      }
       for (final (tokens, dim, count) in [
         (DejavuThemeTokens.obsidian, true, 3),
         (DejavuThemeTokens.obsidian, false, 0),
         (DejavuThemeTokens.paper, true, 0),
       ]) {
         await show(tokens, dim);
-        await tester.pump();
-        if (!pending.isCompleted) {
-          final skeleton = find.byType(EditorialPulseSkeleton);
-          expect(skeleton, findsOneWidget);
-          expect(
-            find.ancestor(of: skeleton, matching: find.byType(ColorFiltered)),
-            findsNothing,
-          );
-          pending.completeError(StateError('failed image fixture'));
-          await tester.pump();
-        }
-        final failure = find.text('图片加载失败 · 点击在画廊重试');
+        await settleImageFrames(tester);
+        final failure = find.text('重试');
         expect(failure, findsOneWidget);
         expect(
           find.ancestor(of: failure, matching: find.byType(ColorFiltered)),
@@ -986,7 +1647,7 @@ void main() {
         );
         expect(filters, findsNWidgets(count));
         expect(
-          find.ancestor(of: find.text('长图 · 点击展开'), matching: filters),
+          find.ancestor(of: find.textContaining('展开长图 ·'), matching: filters),
           findsNothing,
         );
       }
@@ -998,6 +1659,18 @@ void main() {
   ) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = await createImageFixture(tester);
+    final network = NetworkPolicyMonitor(changes: const Stream.empty());
+    addTearDown(network.dispose);
+    final environment = testImageEnvironment(fixture, network);
+    const url = 'https://example.invalid/preview.jpg';
+    await tester.runAsync(() async {
+      fixture.http.reply(url, await photoBytes(1200, 800));
+      expect(
+        await fixture.store.ensureFullImage(const ForumImageSource(url)),
+        isNotNull,
+      );
+    });
     final widths = <int>{};
     for (var width = 481; width <= 500; width++) {
       await tester.pumpWidget(
@@ -1014,6 +1687,7 @@ void main() {
                   ),
                 ]),
                 postId: 'probe',
+                imageEnvironment: environment,
                 onLocatePost: (_) {},
                 onOpenImage: (_, _) {},
               ),
@@ -1021,8 +1695,8 @@ void main() {
           ),
         ),
       );
-      final image = tester.widget<ExtendedImage>(find.byType(ExtendedImage));
-      final decodeWidth = (image.image as ExtendedResizeImage).width!;
+      final image = tester.widget<Image>(find.byType(Image));
+      final decodeWidth = (image.image as ResizeImage).width!;
       expect(
         tester.getSize(find.byType(ClipRRect).first).width,
         width.toDouble(),
@@ -1260,7 +1934,7 @@ void main() {
 
       // Verify OP hero + tall image clamp + video card + code + file + notice + fallback
       expect(find.text('实测 ThinkPad 与双模键盘深度评测'), findsOneWidget);
-      expect(find.text('长图 · 点击展开'), findsOneWidget);
+      expect(find.textContaining('展开长图 ·'), findsOneWidget);
       expect(find.text('BILIBILI'), findsOneWidget);
       expect(find.text('BV1xx411c7mD'), findsOneWidget);
       expect(find.text('benchmark.csv'), findsOneWidget);

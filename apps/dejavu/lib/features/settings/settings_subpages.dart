@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/forum_image_store.dart';
+import '../../core/network_policy_monitor.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
 import 'prompt_workshop.dart';
@@ -249,6 +251,45 @@ class AppearanceSettingsPanel extends ConsumerWidget {
               ),
               const SizedBox(height: 14),
               _ReadingSpecimen(dimImages: dimImages),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        Text('图片与流量', style: type.microCaps),
+        const SizedBox(height: 8),
+        DejavuSurface(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('正文自动加载原图', style: type.uiLabel),
+              const SizedBox(height: 8),
+              EditorialSegmentedControl<AutoFullImageMode>(
+                key: const Key('auto_full_image_mode'),
+                maxLabelLines: 2,
+                segments: const [
+                  EditorialSegment(value: AutoFullImageMode.off, label: '关闭'),
+                  EditorialSegment(
+                    value: AutoFullImageMode.wifiOrEthernet,
+                    label: '仅 Wi-Fi 或有线',
+                  ),
+                  EditorialSegment(
+                    value: AutoFullImageMode.always,
+                    label: '始终开启',
+                  ),
+                ],
+                selected: settings.autoFullImageMode,
+                onChanged: (mode) => ref
+                    .read(appSettingsProvider.notifier)
+                    .updateAppearance(autoFullImageMode: mode),
+              ),
+              const SizedBox(height: 8),
+              Text(switch (settings.autoFullImageMode) {
+                AutoFullImageMode.off => '有缩略图时优先显示缩略图。点击「加载原图」、打开画廊或保存时加载原图。',
+                AutoFullImageMode.wifiOrEthernet =>
+                  '连接 Wi-Fi 或有线网络时，自动升级视口内图片。使用移动流量时可点击「加载原图」。',
+                AutoFullImageMode.always => '在所有网络下自动升级视口内图片，包括移动数据网络。',
+              }, style: type.uiLabel.copyWith(color: tokens.inkSecondary)),
             ],
           ),
         ),
@@ -1077,6 +1118,10 @@ class StorageAccountSettingsPanel extends ConsumerStatefulWidget {
 class _StorageAccountSettingsPanelState
     extends ConsumerState<StorageAccountSettingsPanel> {
   int? _logicalCacheBytes;
+  ImageCacheStats? _imageStats;
+  bool _clearingImages = false;
+  var _statsGeneration = 0;
+  late final ForumImageStore _images;
   int _taps = 0;
   DateTime _lastTap = DateTime.fromMillisecondsSinceEpoch(0);
   bool _clearingCache = false;
@@ -1085,7 +1130,45 @@ class _StorageAccountSettingsPanelState
   @override
   void initState() {
     super.initState();
+    _images = ref.read(appDependenciesProvider).imageStore;
+    _images.revision.addListener(_refreshImages);
+    _refreshImages();
     unawaited(_refreshCacheSize());
+  }
+
+  @override
+  void dispose() {
+    _images.revision.removeListener(_refreshImages);
+    super.dispose();
+  }
+
+  void _refreshImages() => unawaited(_readImageStats());
+
+  Future<void> _readImageStats() async {
+    final generation = ++_statsGeneration;
+    final stats = await _images.inspectStats();
+    if (mounted && generation == _statsGeneration) {
+      setState(() => _imageStats = stats);
+    }
+  }
+
+  Future<void> _clearImageCache() async {
+    if (!await confirmDebug(context, '清空图片缓存') || !mounted) return;
+    setState(() => _clearingImages = true);
+    var notice = '已清空图片缓存';
+    try {
+      await _images.clearAll();
+      await _readImageStats();
+    } on FileSystemException {
+      notice = '图片缓存清理失败';
+    } finally {
+      if (mounted) {
+        setState(() {
+          _clearingImages = false;
+          _notice = notice;
+        });
+      }
+    }
   }
 
   Future<void> _refreshCacheSize() async {
@@ -1173,6 +1256,53 @@ class _StorageAccountSettingsPanelState
                   style: type.metaMono.copyWith(color: tokens.semanticTrade),
                 ),
               ],
+              const SizedBox(height: 14),
+              Divider(height: 1, color: tokens.borderHairline),
+              const SizedBox(height: 14),
+              _StorageActionRow(
+                description: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('图片缓存占用', style: type.uiLabel),
+                    Text(
+                      '300 MiB 自动淘汰上限',
+                      style: type.metaMono.copyWith(color: tokens.inkSecondary),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      _imageStats == null
+                          ? '正在统计…'
+                          : '${formatStorageBytes(_imageStats!.totalBytes)} · ${_imageStats!.fileCount} 张',
+                      style: type.metaMono,
+                    ),
+                    const SizedBox(height: 7),
+                    ColoredBox(
+                      color: tokens.borderHairline,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor:
+                              ((_imageStats?.totalBytes ?? 0) /
+                                      ForumImageStore.defaultMaxBytes)
+                                  .clamp(0.0, 1.0),
+                          child: SizedBox(
+                            height: 2,
+                            child: ColoredBox(color: tokens.accentEditorial),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                action: EditorialButton(
+                  key: const Key('clear_image_cache'),
+                  label: _clearingImages ? '清理中…' : '清空图片缓存',
+                  icon: FLucideIcons.trash2,
+                  compact: true,
+                  variant: EditorialButtonVariant.subtle,
+                  onPressed: _clearingImages ? null : _clearImageCache,
+                ),
+              ),
               const SizedBox(height: 14),
               Divider(height: 1, color: tokens.borderHairline),
               const SizedBox(height: 14),

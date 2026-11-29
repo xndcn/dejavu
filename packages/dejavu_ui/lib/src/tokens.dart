@@ -59,12 +59,19 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
 
   Color get accentAiFilled => isDark ? const Color(0xFF525BE8) : accentAi;
 
+  Color get photoOverlayInk => obsidian.inkPrimary;
+  Color get photoOverlayBackground => obsidian.bgCanvas.withValues(alpha: .72);
+  Color get photoProgressTrack => const Color(0x47000000);
+  Color get editorialFilledInk => paper.bgSurface;
+
   /// Softens decoded reader photos on the Obsidian canvas, preserving alpha.
+  static const darkPhotoBrightness = .82;
+
   // dart format off
   static const darkPhotoFilter = ColorFilter.matrix([
-    .82, 0, 0, 0, 0,
-    0, .82, 0, 0, 0,
-    0, 0, .82, 0, 0,
+    darkPhotoBrightness, 0, 0, 0, 0,
+    0, darkPhotoBrightness, 0, 0, 0,
+    0, 0, darkPhotoBrightness, 0, 0,
     0, 0, 0, 1, 0,
   ]);
   // dart format on

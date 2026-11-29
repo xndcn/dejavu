@@ -1,7 +1,7 @@
 # 本地存储与响应式同步（`forum_store`）
 
 > 状态：Schema v5 已接入个人情报局
-> 核对日期：2026-11-26  
+> 核对日期：2026-11-29\
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
 ## 实现锚点
@@ -49,3 +49,9 @@
 在途预取键于开始及结束时广播变化。调度器在排队时保留请求上下文，后台 SWR 刷新和预取在跨队列执行时仍保持各自的标识。[调度上下文](../../packages/forum_core/lib/src/request_context.dart) · [SWR 发起点](../../packages/forum_store/lib/src/forum_repository.dart)
 
 - [主题作者的缓存来源](../../packages/forum_store/lib/src/forum_repository.dart)：后页可以先写入正文，但只有首楼或论坛列表能确认楼主。读取旧缓存时跳过仅由后页推断的作者，后续取得首楼时校正主题元数据。[存储回归](../../packages/forum_store/test/forum_store_test.dart)
+
+## 应用侧配图缓存
+
+[ForumImageStore](../../apps/dejavu/lib/core/forum_image_store.dart) 在应用缓存目录的 `post_images/` 保存附件图像。下载写入临时文件，核对已知响应长度、PNG/WebP 文件结构与首帧可解码性，原子重命名后才发布就绪状态。复用就绪状态时核对文件存在性和字节数，失效文件参与同一 URL 的重新下载。已落盘原图优先于缩略图，晋升时清理仅作缩略图的文件和 Flutter 解码缓存。一个 URL 同时用作另一附件的原图时，保留其文件与已持久化的原图角色。尺寸索引独立于字节淘汰，持久保存有限条目的纵横比与格式信息供首帧布局。后台 isolate 按访问时更新的文件时间扫描，独立执行默认 300 MiB 的容量限制。
+
+正文可见任务、画廊查看和手动保存以规范化 URL 共享在途请求及字节状态。缩略图独立并发，原图队列最多两路，手动与画廊优先于可见正文，可见正文优先于后台。离开视口的未开始自动升级可以取消。设置页订阅缓存变更并提供字节数、张数、容量条及二次确认清理。清理范围限定在应用图片目录和对应解码缓存。[存储回归](../../apps/dejavu/test/forum_image_store_test.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart)

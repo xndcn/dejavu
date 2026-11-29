@@ -11,6 +11,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'collapsible_quote_body.dart';
 import 'reply_ribbon.dart';
+import 'post_image.dart';
+import 'post_image_menu.dart';
 
 typedef ContentImageWidgetBuilder =
     Widget Function(
@@ -48,6 +50,9 @@ class PostContentView extends StatelessWidget {
     this.onOpenReplyImage,
     this.onOpenReplyInBrowser,
     this.imageTagPrefix,
+    this.imageEnvironment,
+    this.imageFloor,
+    this.replyImageFloor,
   });
 
   final Content content;
@@ -68,7 +73,11 @@ class PostContentView extends StatelessWidget {
   final ValueChanged<String>? onOpenReplyInBrowser;
   final String? imageTagPrefix;
 
-  static const double maxInlineImageHeight = 480;
+  final ReaderImageEnvironment? imageEnvironment;
+  final ImageFloorActions? imageFloor;
+  final ImageFloorActions Function(Post target)? replyImageFloor;
+
+  static const double maxInlineImageHeight = PostImage.maxInlineHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -220,6 +229,8 @@ class PostContentView extends StatelessWidget {
             dimImagesInDarkMode: dimImagesInDarkMode,
             isInsideQuote: true,
             imageTagPrefix: prefix,
+            imageEnvironment: imageEnvironment,
+            imageFloor: replyImageFloor?.call(target),
           ),
         );
       },
@@ -337,6 +348,8 @@ class PostContentView extends StatelessWidget {
       onLocatePost: onLocatePost,
       onOpenThreadPost: onOpenThreadPost,
       imageTagPrefix: imageTagPrefix,
+      imageEnvironment: imageEnvironment,
+      imageFloor: imageFloor,
       onOpenImage: onOpenImage,
       onOpenUrl: onOpenUrl,
       onOpenPostInBrowser: onOpenPostInBrowser,
@@ -413,54 +426,22 @@ class PostContentView extends StatelessWidget {
   Widget _buildSingleImage(
     BuildContext context,
     ImageBlock block,
-    String heroTag,
-  ) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final maxW = constraints.maxWidth.isFinite
-            ? constraints.maxWidth
-            : DejavuThemeTokens.maxReadingWidth;
+    String tag,
+  ) => _postImage(block, tag);
 
-        double slotWidth = maxW;
-        double slotHeight;
-        bool isClampedTall = false;
-
-        if (block.width != null &&
-            block.height != null &&
-            block.width! > 0 &&
-            block.height! > 0) {
-          final naturalW = block.width!.toDouble();
-          final naturalH = block.height!.toDouble();
-          slotWidth = naturalW < maxW ? naturalW : maxW;
-          final rawH = slotWidth * (naturalH / naturalW);
-          if (rawH > maxInlineImageHeight) {
-            slotHeight = maxInlineImageHeight;
-            isClampedTall = true;
-          } else {
-            slotHeight = rawH.clamp(120.0, maxInlineImageHeight);
-          }
-        } else {
-          // Unknown dimensions: lock deterministic 16:10 slot to prevent vertical layout shift.
-          slotHeight = (maxW * 0.62).clamp(180.0, 360.0);
-        }
-
-        return Align(
-          alignment: Alignment.centerLeft,
-          child: _FixedSlotImageCard(
-            block: block,
-            heroTag: heroTag,
-            slotWidth: slotWidth,
-            slotHeight: slotHeight,
-            isClampedTall: isClampedTall,
-            dimImagesInDarkMode: dimImagesInDarkMode,
-            containFit: block.width == null || block.height == null,
-            onTap: () => onOpenImage(heroTag, block),
-            imageWidgetBuilder: imageWidgetBuilder,
-          ),
-        );
-      },
-    );
-  }
+  Widget _postImage(ImageBlock block, String tag, {double? gridHeight}) =>
+      PostImage(
+        key: ValueKey(tag),
+        block: block,
+        heroTag: tag,
+        postId: postId,
+        onTap: () => onOpenImage(tag, block),
+        dimImagesInDarkMode: dimImagesInDarkMode,
+        environment: imageEnvironment,
+        builder: imageWidgetBuilder,
+        floor: imageFloor,
+        gridHeight: gridHeight,
+      );
 
   Widget _buildImageGrid(
     BuildContext context,
@@ -468,241 +449,33 @@ class PostContentView extends StatelessWidget {
   ) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final maxW = constraints.maxWidth.isFinite
+        final width = constraints.maxWidth.isFinite
             ? constraints.maxWidth
             : DejavuThemeTokens.maxReadingWidth;
-        final columns = maxW >= 460 ? 2 : 1;
-        if (columns == 1) {
+        if (width < 460) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              for (var i = 0; i < items.length; i++) ...<Widget>[
-                if (i > 0) const SizedBox(height: 10),
-                _buildSingleImage(context, items[i].block, items[i].heroTag),
-              ],
+            spacing: 10,
+            children: [
+              for (final item in items) _postImage(item.block, item.heroTag),
             ],
           );
         }
-
         const gap = 8.0;
-        final tileW = (maxW - gap) / 2;
-        final tileH = (tileW * 0.72).clamp(160.0, 260.0);
-
+        final tileWidth = (width - gap) / 2;
+        final height = (tileWidth * .72).clamp(160.0, 260.0);
         return Wrap(
           spacing: gap,
           runSpacing: gap,
-          children: <Widget>[
-            for (final entry in items)
-              _FixedSlotImageCard(
-                block: entry.block,
-                heroTag: entry.heroTag,
-                slotWidth: tileW,
-                slotHeight: tileH,
-                isClampedTall: false,
-                dimImagesInDarkMode: dimImagesInDarkMode,
-                onTap: () => onOpenImage(entry.heroTag, entry.block),
-                imageWidgetBuilder: imageWidgetBuilder,
+          children: [
+            for (final item in items)
+              SizedBox(
+                width: tileWidth,
+                child: _postImage(item.block, item.heroTag, gridHeight: height),
               ),
           ],
         );
       },
-    );
-  }
-}
-
-class _FixedSlotImageCard extends StatelessWidget {
-  const _FixedSlotImageCard({
-    required this.block,
-    required this.heroTag,
-    required this.slotWidth,
-    required this.slotHeight,
-    required this.isClampedTall,
-    required this.onTap,
-    required this.dimImagesInDarkMode,
-    this.containFit = false,
-    this.imageWidgetBuilder,
-  });
-
-  final ImageBlock block;
-  final String heroTag;
-  final double slotWidth;
-  final double slotHeight;
-  final bool isClampedTall;
-  final bool dimImagesInDarkMode;
-  final bool containFit;
-  final VoidCallback onTap;
-  final ContentImageWidgetBuilder? imageWidgetBuilder;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    // Nearby window widths share a decoded image. Layout still tracks every pixel.
-    final decodeWidth = ((slotWidth * dpr / 64).ceil() * 64).clamp(160, 2048);
-
-    final dim = dimImagesInDarkMode && tokens.isDark;
-
-    Widget imagePixels(Widget child) => dim
-        ? ColorFiltered(
-            colorFilter: DejavuThemeTokens.darkPhotoFilter,
-            child: child,
-          )
-        : child;
-    final imageContent = imageWidgetBuilder != null
-        ? imagePixels(
-            imageWidgetBuilder!(context, block, slotWidth, slotHeight),
-          )
-        : ExtendedImage.network(
-            block.thumbUrl ?? block.url,
-            width: slotWidth,
-            height: slotHeight,
-            fit: containFit ? BoxFit.contain : BoxFit.cover,
-            alignment: isClampedTall ? Alignment.topCenter : Alignment.center,
-            cache: true,
-            cacheWidth: decodeWidth,
-            loadStateChanged: (state) {
-              switch (state.extendedImageLoadState) {
-                case LoadState.loading:
-                  return EditorialPulseSkeleton(
-                    width: slotWidth,
-                    height: slotHeight,
-                    borderRadius: 0,
-                  );
-                case LoadState.failed:
-                  return Container(
-                    width: slotWidth,
-                    height: slotHeight,
-                    color: tokens.bgSubtle,
-                    alignment: Alignment.center,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Icon(
-                          FLucideIcons.imageOff,
-                          size: 20,
-                          color: tokens.inkTertiary,
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '图片加载失败 · 点击在画廊重试',
-                          style: type.metaMono.copyWith(
-                            color: tokens.inkTertiary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                case LoadState.completed:
-                  return dim ? imagePixels(state.completedWidget) : null;
-              }
-            },
-          );
-
-    return GestureDetector(
-      onTap: onTap,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-          child: Container(
-            width: slotWidth,
-            height: slotHeight,
-            decoration: BoxDecoration(
-              color: tokens.bgSubtle,
-              border: Border.all(color: tokens.borderHairline),
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-            ),
-            child: Stack(
-              fit: StackFit.expand,
-              children: <Widget>[
-                Hero(
-                  tag: heroTag,
-                  // Blend the cropped thumbnail into the full-color, fitted
-                  // gallery image. The route animation runs in reverse on pop.
-                  flightShuttleBuilder: dim
-                      ? (_, animation, direction, from, to) {
-                          final push = direction == HeroFlightDirection.push;
-                          final reader = (push ? from : to).widget as Hero;
-                          final gallery = (push ? to : from).widget as Hero;
-                          return Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              reader.child,
-                              FadeTransition(
-                                opacity: animation,
-                                child: ColoredBox(
-                                  color: tokens.scrimGallery.withValues(
-                                    alpha: 1,
-                                  ),
-                                  child: gallery.child,
-                                ),
-                              ),
-                            ],
-                          );
-                        }
-                      : null,
-                  child: imageContent,
-                ),
-                if (isClampedTall) ...<Widget>[
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    height: 64,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: <Color>[
-                            Colors.transparent,
-                            Colors.black.withValues(alpha: 0.68),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    right: 10,
-                    bottom: 10,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.72),
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rPill,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          const Icon(
-                            FLucideIcons.maximize2,
-                            size: 11,
-                            color: Colors.white,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '长图 · 点击展开',
-                            style: type.metaMono.copyWith(
-                              fontSize: 10.5,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

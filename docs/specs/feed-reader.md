@@ -1,7 +1,7 @@
 # 列表、阅读画布与媒体画廊（`feed-reader`）
 
 > 状态：M3.4–M3.5 & v4.0 双端走查精修已完整实现  
-> 核对日期：2026-11-28\
+> 核对日期：2026-11-29\
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.2–6.3、[`docs/interaction-spec.md`](../interaction-spec.md) §1、§3–4
 
 ## 实现锚点
@@ -10,11 +10,12 @@
 |---|---|---|
 | S2 三轨列表行与共享网格 `FeedRowGrid`、标题旁注读点与头像下发帖日期、内联标题标签与双人底栏、右轨回复数胶囊与附图 / AI 图标、键盘焦点高亮、桌面右键/移动长按「生成/查看 AI 总结」、移动横滑手势与 150ms 意图预取 | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart) | `apps/dejavu/test/feed_test.dart` |
 | 复用 `FeedRowGrid` 的双行标题加载骨架、双层折叠报头、原位展开置顶抽屉、分段排序、`j/k` 自动平滑滚入视口、顶部零遮挡内联条 / 下滑悬浮胶囊双态 SWR 更新提示、自适应子版块弹窗 | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) | `apps/dejavu/test/feed_test.dart` |
-| 8 类 Block + 5 类 Inline IR 渲染、生命周期安全的 `_ManagedInlineRichText` 链接识别器释放、颜色对比度适配、智能视频卡片、480px 长图夹紧与 2-up 网格 | [`content_view.dart`](../../apps/dejavu/lib/features/reader/content_view.dart) | `apps/dejavu/test/reader_test.dart` |
+| 8 类 Block + 5 类 Inline IR 渲染、生命周期安全的 `_ManagedInlineRichText` 链接识别器释放、颜色对比度适配、智能视频卡片、正文图片与 2-up 网格排版 | [`content_view.dart`](../../apps/dejavu/lib/features/reader/content_view.dart) | `apps/dejavu/test/reader_test.dart` |
 | 楼层正文前置报刊引线、内联楼层定位、已缓存原楼预览与画廊 | [`reply_ribbon.dart`](../../apps/dejavu/lib/features/reader/reply_ribbon.dart)、[`content_view.dart`](../../apps/dejavu/lib/features/reader/content_view.dart)、[`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) | `apps/dejavu/test/reader_test.dart` |
 | 680px 阅读画布、响应式窄栏顶栏、按已存楼层续读、楼层吸顶元信息栏（作者/时间/楼层号随楼层吸顶并随底边顶出）、首楼下内联 AI 脉络速览卡、单楼「问 AI 解读本楼」、滚动联动标题栏、一键「只看楼主」、书页脚分割线、`← 返回 #X 楼` 上下文胶囊与前插页锚点补偿 | [`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) | `apps/dejavu/test/reader_test.dart`、`scroll_perf_and_anchor_test.dart`、[双端续读集成测试](../../apps/dejavu/integration_test/browse_flow_test.dart) |
 | 自适应 `Aa` 排印工作室（桌面居中浮层卡 / 移动底部抽屉、含中文衬线/无衬线真实字体标本卡）与精密刻度触觉跳页器 | [`reader_sheets.dart`](../../apps/dejavu/lib/features/reader/reader_sheets.dart) | `apps/dejavu/test/reader_test.dart`、`shell_test.dart` |
-| 全屏暗房图片画廊、Hero 共享转场、刘海屏安全隐藏偏移、桌面鼠标左右翻页箭头与下拉阻尼关闭 | [`image_gallery_page.dart`](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart) | `apps/dejavu/test/reader_test.dart` |
+| 共享缩略图和原图状态、「加载原图」与字节发丝线、长图展开与收起、双分区图片菜单 | [`post_image.dart`](../../apps/dejavu/lib/features/reader/post_image.dart)、[`post_image_menu.dart`](../../apps/dejavu/lib/features/reader/post_image_menu.dart) | `apps/dejavu/test/reader_test.dart` |
+| 全屏暗房、Hero、捏合缩放、跟手平移、桌面滚轮与快捷键、进度环和胶片索引 | [`image_gallery_page.dart`](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart)、[`gallery_slide.dart`](../../apps/dejavu/lib/features/gallery/gallery_slide.dart)、[`gallery_chrome.dart`](../../apps/dejavu/lib/features/gallery/gallery_chrome.dart)、[`photo_hero_flight.dart`](../../apps/dejavu/lib/features/gallery/photo_hero_flight.dart) | `apps/dejavu/test/reader_test.dart` |
 
 ## 关键交互契约
 - 置顶帖在最新/热门/精华三种模式下均从主列表去重过滤，顶部「置顶 N」点击后在列表顶**原位平滑展开**归档抽屉（告别生硬弹层）；`最新/热门/精华` 采用无裁剪分段控件并在移动端向下滚动时柔和折叠。
@@ -26,7 +27,6 @@
 - 前插上一页时通过顶部可见楼层 `GlobalKey` 采样 + 最多 20 帧残差修正（阈值 `≤ 0.5px`）消除视口跳变；点击引用或 AI `[n]` 芯片跳转后播放 `650ms` 柔光脉冲并浮现 10 秒 `← 返回 #X 楼`（移动端 AI 跳转另附 `回到 AI 摘要`）胶囊。
 - 桌面帖子行与阅读楼层的右键菜单在指针处直接显示全部菜单项，省去展开和逐项淡入。帖子行右键也不启动主键水波纹。实现见 [feed_row.dart](../../apps/dejavu/lib/features/feed/feed_row.dart) 与 [thread_reader_pane.dart](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)。
 - 下载分块只驱动列表底部的进度条，缓存帖行在 SWR 数据合入前保持稳定。阅读时从布局后的实际可见范围更新楼层号、阅读进度与恢复位置，单次滚动条跳转也能落到目标楼层。楼层号与进度发丝线局部更新；合并楼层、页界和楼主筛选结果随加载页变化重算，同一份数据在滚动期间复用。回归覆盖 [feed_test.dart](../../apps/dejavu/test/feed_test.dart) 和 [scroll_perf_and_anchor_test.dart](../../apps/dejavu/test/scroll_perf_and_anchor_test.dart)。
-- [正文配图](../../apps/dejavu/lib/features/reader/content_view.dart)按实际槽宽与设备像素比选择向上取整的 64 物理像素解码档位，范围 160–2048，窗口缩放时实际布局连续变化。[画廊](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart)下拉时复用已构建的图片分页，仅更新位移、缩放、背景及控件显隐；实际图片的平移与缩放手势接入同一垂直滑动容器，短距慢拖松手回位，原始比例下超过退出阈值关闭，放大后优先平移图片。回归见 [reader_test.dart](../../apps/dejavu/test/reader_test.dart)。
 - Android [帖子行](../../apps/dejavu/lib/features/feed/feed_row.dart)在按住 150ms 后预取落地页，移动超过设备触摸容差、提前松手或取消手势会撤销待执行的预取。纵向浏览及横滑操作由各自手势处理。[移动报头](../../apps/dejavu/lib/features/feed/feed_page.dart)随滚动局部折叠排序栏，仅在有待合入更新时因越过顶部阈值切换提示位置。回归见 [feed_test.dart](../../apps/dejavu/test/feed_test.dart)。
 - [手机阅读页](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)在标题出现、手动深滚收起工具栏和反向滚动恢复工具栏时复用楼层列表。底部胶囊按自身含安全区的高度滑动；短按下一楼、长按上一楼会将相邻楼层对齐阅读区顶部，并保留胶囊供连续操作。窄屏大字号下页码和楼层允许分行显示，页眉随内容增高。[滚动回归测试](../../apps/dejavu/test/scroll_perf_and_anchor_test.dart)覆盖连续步进、反向步进、手动显隐和正文列表复用。
 - 滚动浏览帖子正文时，通过 Sliver 管线原生吸顶层（`_SliverStickyFloorOverlay` + `AbstractLayoutBuilder` 同步布局回调）在 `RenderViewport.performLayout` 阶段（含 `SuperSliverList` 高度校正 `scrollOffsetCorrection` 重排后）直接将当前楼层的作者、发帖时间与楼层号元信息栏固定在视口坐标 `y = 0`，避免列表项重绘、双层位移抵消抖动与 1 帧滞后；楼层间（含首楼下内联 AI 脉络卡与跨页书页脚分割线）零间隙衔接，上一楼吸顶栏保持固定直至下一楼元信息栏触及其底边并逐像素平滑顶出接替，吸顶区拦截点击穿透且支持右键/长按楼层菜单；移动端隐藏顶栏时紧贴进度发丝线下方呈现。回归覆盖 [scroll_perf_and_anchor_test.dart](../../apps/dejavu/test/scroll_perf_and_anchor_test.dart)。
@@ -52,4 +52,13 @@
 - [正文渲染](../../apps/dejavu/lib/features/reader/content_view.dart)使用主题的正文和引用段距。[长引用](../../apps/dejavu/lib/features/reader/collapsible_quote_body.dart)按实际宽度布局一次，正文高度超过「缩放后的引用行高 × 4.5 + 22px」时提供原位折叠。来源眉标始终可点，嵌套引用共用最外层展开动作，展开后可选字、打开链接及图片。在超过一屏的引文末尾收起时，视口随正文缩短而回移，使操作行留在原处。
 - 楼层正文开头连续的纯 `PostRefInline` 文本块显示报刊引线。原楼先查已加载楼层索引，再按 ID 批量补读本地缓存。紧邻关系按当前筛选后的可见楼层顺序判断。远距命中显示压缩空白后的单行纯文本摘录（含图片、附件标记），删除楼显示「该楼层已删除」。楼号优先使用原楼实际楼号，再规范化链接标签。
 - 点引线主体切换原位预览，超长内容复用 `CollapsibleQuoteBody`，预览内的楼层引用只提供定位。预览图片以独立 Hero 标识打开该原楼画廊。右端「定位」、未缓存时的整条引线及混排正文里的站内链接沿用 `ContainingPost`、定位高亮和回溯胶囊。回溯恢复离开前的楼层及楼内偏移，跨页返回也以该楼更新阅读断点。跨帖链接直接打开应用内对应主题和楼层。[引线回归](../../apps/dejavu/test/reader_test.dart)
-- Obsidian 正文单图和双图网格对已解码图片应用与[设置预览](../../apps/dejavu/lib/features/settings/settings_subpages.dart)共享的降亮矩阵，RGB 通道缩放至 82%，保留 Alpha。Hero 使用已解码缩略图随转场恢复亮度，[全屏画廊](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart)以原始颜色显示图片。[阅读器与画廊回归](../../apps/dejavu/test/reader_test.dart)
+- Obsidian 正文单图和双图网格对已解码图片应用与[设置预览](../../apps/dejavu/lib/features/settings/settings_subpages.dart)共享的降亮矩阵，RGB 通道缩放至 82%，保留 Alpha。Hero 固定起飞时已解码的一帧，裁切跟随几何展开，亮度连续恢复，[全屏画廊](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart)以原始颜色显示图片。[阅读器与画廊回归](../../apps/dejavu/test/reader_test.dart)
+
+## 正文配图与暗房
+
+- 单图与 2-up 网格优先读取已落盘原图。正文槽按布局宽度与设备像素比选用 64 物理像素解码档位，常规范围 160–2048，极长图将解码最长边限制在 4096 像素以内。缺少尺寸先使用 16:10 占位，读取已记忆的比例或取得实际尺寸后按比例布局。位于视口上方的图片改变高度时回补阅读偏移。
+- 有缩略图时先铺底，按「图片与流量」及实际视口排队升级。缩略图和原图共用底边 2px 发丝线与右下等宽进度；并行下载时优先显示首张缩略图的进度，首帧就绪后接力显示原图进度。没有原图传输时，缩略图首帧就绪后进度淡出，右下角显示「加载原图」。原图首帧解码后在 180ms 内交叉淡入，进度同步淡出并清除由旧预览触发的重试提示。缩略图阶段以 GIF 微标提示已识别动图。失败后可原位重试，也可打开画廊重试。减少动效时即时切换。
+- 单图的逻辑高度超过 480px 且高宽比超过 1.35 时按顶部裁切，底部 72px 渐隐覆层居中放置「展开长图」胶囊。展开在正文内发生，图片主体仍打开画廊。展开后「收起长图」吸附于图片底边，收起时按其上方缩短的高度回补滚动。
+- 正文图片长按打开可滚动的编辑式抽屉，桌面右键在指针处直接显示紧凑菜单。两端先显示楼号与原图可用状态，再平列图片操作和楼层操作。下载原图与等待进度共用当前传输。菜单关闭后，轻点图片主体仍可打开暗房，包括手动升级中的图片。
+- 暗房优先铺已有解码缩略图，当前页提权接力同一原图传输。原图以全分辨率解码，替换前后保留同一个缩放与平移状态。入场时仅当前照片以原始比例从正文槽过渡到适配画布的尺寸，暗房底色先淡入，工具栏稍后出现。没有可用首帧或系统减少动效时使用淡入。1.02× 以内横向切页或竖向下拉退出，退出阈值为 100px 或 600px/s。捏合可暂缩至 0.8× 后回到 1.0×，放大后手势用于平移。缩放上限按原始像素和适配幅宽动态限制在 4–12×。双击在 100% 和 220% 间缓动切换，长图首档用适应宽倍率。桌面滚轮围绕指针缩放，支持方向键、加减、0、S 和 Esc。使用 0 或倍率按钮还原后，下一次滚轮缩放从 100% 接续。
+- 点按画面同步显隐顶栏和底栏。底栏显示 18px 字节进度环、尺寸、格式、字节数、倍率、适应宽、原图保存和浏览器入口。窄屏下元信息可以换行，同一体积的数字与单位保持在一行。两图及以上显示可点击的胶片索引，当前图自动滚入中间，状态点标记原图下载与落盘。隐藏工具栏期间仅保留底部发丝线，传输完成后淡出。缩放、加载完成和保存提示使用规定的朱红或翡翠绿，画廊始终显示原色。当前画廊打开期间，每张图的「已保存 ✓」状态跨翻页与工具栏显隐保留，重复点击或按 S 不会再次导出。正文和画廊的成功提示首行以等宽字显示实际文件名，次行显示目录，「复制路径」包含文件名。

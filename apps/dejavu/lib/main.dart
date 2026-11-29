@@ -39,6 +39,7 @@ Future<void> main() async {
       ],
       child: _BootstrapSecretLoader(
         onMounted: () => unawaited(settingsController.loadSecret()),
+        onDispose: deps.disposeImages,
         child: const DejavuApp(),
       ),
     ),
@@ -46,9 +47,13 @@ Future<void> main() async {
 }
 
 class _BootstrapSecretLoader extends StatefulWidget {
-  const _BootstrapSecretLoader({required this.onMounted, required this.child});
+  const _BootstrapSecretLoader({
+    required this.onMounted,
+    required this.onDispose,
+    required this.child,
+  });
 
-  final VoidCallback onMounted;
+  final VoidCallback onMounted, onDispose;
   final Widget child;
 
   @override
@@ -60,6 +65,12 @@ class _BootstrapSecretLoaderState extends State<_BootstrapSecretLoader> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => widget.onMounted());
+  }
+
+  @override
+  void dispose() {
+    widget.onDispose();
+    super.dispose();
   }
 
   @override

@@ -57,3 +57,5 @@
 
 - 「我的 → AI 引擎与预算账本」在模型名下展示[单次最大输出 Token](../../apps/dejavu/lib/features/settings/output_limit_field.dart)，与日/月预算分列。默认 3200 Token，已有配置回显保存值，输入无效时就地提示范围并禁用保存。[设置页](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart)
 - [单帖工作室](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart)和[情报局](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart)的截断提示显示本次请求额度，空间受限时操作按钮换到下一行。「调整输出上限」在手机和桌面均导航至完整的[AI 引擎与预算账本](../../apps/dejavu/lib/features/settings/settings_subpages.dart)，首次进入即滚动到输出上限字段，上方留出模型名的显示空间。与常规入口共用表单和「保存配置」，返回后可查看原来的摘要片段、追问草稿或刊期，再手动生成。未完成的最终摘要可当场阅读，也可切回已保存摘要。追问恢复原问题供修改发送，「换一批」达到专用额度时可单独重试。[双端交互回归](../../apps/dejavu/test/ai_studio_test.dart)
+
+- 外观与本地存储设置面板同时承载图片流量偏好与缓存清理，流量说明沿用正文按钮「加载原图」的名称。源码见 [settings_subpages.dart](../../apps/dejavu/lib/features/settings/settings_subpages.dart)。图片与流量契约见 [应用外壳](app-shell.md#图片与流量)，磁盘和清理边界见 [应用侧配图缓存](storage.md#应用侧配图缓存)。

@@ -1,0 +1,365 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:dejavu/core/forum_image_store.dart';
+import 'package:dejavu/core/network_policy_monitor.dart';
+import 'package:discuz7_adapter/discuz7_adapter.dart';
+import 'package:flutter/painting.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'dart:async';
+
+import 'support/image_fixtures.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const original = 'https://forum.test/forum/full.jpg';
+  const preview = 'https://forum.test/forum/preview.jpg';
+  const source = ForumImageSource(original, thumbUrl: preview);
+
+  test(
+    'atomic promotion is shared, evicts the decoded thumbnail and reopens offline',
+    () async {
+      final fixture = await ImageStoreFixture.create();
+      addTearDown(fixture.dispose);
+      final store = fixture.store;
+      final fullBytes = await photoBytes(320, 900);
+      fixture.http.reply(preview, await photoBytes(64, 180));
+      final response = fixture.http.reply(
+        original,
+        fullBytes,
+        pauseAfter: fullBytes.length ~/ 2,
+      );
+
+      final thumb = (await store.ensureThumbnail(source))!;
+      final provider = store.provider(thumb, width: 160);
+      final key = await provider.obtainKey(ImageConfiguration.empty);
+      final imageInfo = Completer<ImageInfo>();
+      final stream = provider.resolve(ImageConfiguration.empty);
+      final listener = ImageStreamListener(
+        (info, _) => imageInfo.complete(info),
+      );
+      stream.addListener(listener);
+      (await imageInfo.future).dispose();
+      expect(PaintingBinding.instance.imageCache.containsKey(key), isTrue);
+
+      final reader = store.ensureFullImage(
+        source,
+        priority: ImagePriority.visible,
+      );
+      final state = await waitImageState(
+        store,
+        original,
+        (state) => state.receivedBytes > 0,
+      );
+      expect(state.fraction, closeTo(.5, .01));
+      final gallery = store.ensureFullImage(
+        const ForumImageSource('$original#ignored', thumbUrl: preview),
+      );
+      expect(identical(gallery, reader), isTrue);
+      expect(store.watch(original).value, same(state));
+      expect(store.bestCached(source), same(thumb));
+      expect(
+        await fixture.directory
+            .list()
+            .where((entry) => entry.path.endsWith('.part'))
+            .length,
+        1,
+      );
+      expect(
+        fixture.http.requests.where(
+          (request) => request.uri.toString() == original,
+        ),
+        hasLength(1),
+      );
+      final request = fixture.http.requests.last;
+      expect(
+        request.headers[HttpHeaders.userAgentHeader],
+        kDiscuzDesktopUserAgent,
+      );
+      expect(
+        request.headers[HttpHeaders.refererHeader],
+        'https://forum.test/forum/',
+      );
+      expect(request.headers[HttpHeaders.cookieHeader], 'session=fixture');
+
+      response.release();
+      final full = (await gallery)!;
+      expect(await full.file.readAsBytes(), fullBytes);
+      expect(full.info.mimeExt, 'png');
+      expect(full.info.dimensions, (width: 320, height: 900));
+      expect(store.bestCached(source), same(full));
+      expect(await thumb.file.exists(), isFalse);
+      expect(
+        PaintingBinding.instance.imageCache.statusForKey(key).untracked,
+        isTrue,
+      );
+      stream.removeListener(listener);
+      expect(
+        await fixture.directory
+            .list()
+            .where((entry) => entry.path.endsWith('.part'))
+            .isEmpty,
+        isTrue,
+      );
+
+      final reopened = ForumImageStore(fixture.directory, dio: fixture.dio);
+      addTearDown(reopened.dispose);
+      await reopened.initialize();
+      expect(reopened.imageInfo(source)?.dimensions, (width: 320, height: 900));
+      expect(
+        (await reopened.ensureThumbnail(source))!.file.path,
+        full.file.path,
+      );
+      expect(fixture.http.requests, hasLength(2));
+    },
+  );
+
+  test(
+    'queued requests respect urgent priority, visibility cancellation and retry',
+    () async {
+      final fixture = await ImageStoreFixture.create(concurrency: 1);
+      addTearDown(fixture.dispose);
+      final store = fixture.store;
+      final bytes = await photoBytes(20, 20);
+      final firstResponse = fixture.http.reply(original, bytes, pauseAfter: 16);
+      const urgent = ForumImageSource('https://cdn.test/urgent.png');
+      const visible = ForumImageSource('https://cdn.test/visible.png');
+      const hidden = ForumImageSource('https://cdn.test/hidden.png');
+      final owner = Object();
+      fixture.http.reply(urgent.fullUrl, bytes);
+      fixture.http.reply(visible.fullUrl, bytes);
+      fixture.http.reply(hidden.fullUrl, bytes);
+      final first = store.ensureFullImage(source);
+      await waitImageState(store, original, (s) => s.receivedBytes > 0);
+      store.setVisible(visible, owner, true);
+      store.setVisible(hidden, owner, true);
+      expect(
+        store.watch(hidden.fullUrl).value.phase,
+        ImageTransferPhase.queued,
+      );
+      store.setGalleryCurrent(hidden, owner, true);
+      store.setVisible(hidden, owner, false);
+      expect(
+        store.watch(hidden.fullUrl).value.phase,
+        ImageTransferPhase.queued,
+      );
+      store.setGalleryCurrent(hidden, owner, false);
+      expect(store.watch(hidden.fullUrl).value.phase, ImageTransferPhase.idle);
+      final urgentResult = store.ensureFullImage(urgent);
+      firstResponse.release();
+      expect(await first, isNotNull);
+      expect(await urgentResult, isNotNull);
+      await waitImageState(store, visible.fullUrl, (s) => s.image != null);
+      expect(fixture.http.requests.map((r) => r.uri.toString()), [
+        original,
+        urgent.fullUrl,
+        visible.fullUrl,
+      ]);
+      expect(
+        fixture.http.requests[1].headers,
+        isNot(contains(HttpHeaders.cookieHeader)),
+      );
+
+      final interrupted = fixture.http.reply(
+        hidden.fullUrl,
+        bytes,
+        pauseAfter: 16,
+      );
+      final cancelled = store.ensureFullImage(hidden);
+      await waitImageState(store, hidden.fullUrl, (s) => s.receivedBytes > 0);
+      store.cancel(hidden.fullUrl);
+      expect(await cancelled, isNull);
+      expect(store.cached(hidden.fullUrl), isNull);
+      interrupted.release();
+      expect(await store.ensureFullImage(hidden), isNotNull);
+    },
+  );
+
+  test(
+    'default 300 MiB policy evicts the least recent file at an injected cap',
+    () async {
+      final bytes = await photoBytes(20, 30);
+      final fixture = await ImageStoreFixture.create(maxBytes: bytes.length);
+      addTearDown(fixture.dispose);
+      expect(ForumImageStore.defaultMaxBytes, 300 * 1024 * 1024);
+      fixture.http.reply(preview, bytes);
+      final oldest = (await fixture.store.ensureFullImage(
+        const ForumImageSource(preview),
+      ))!;
+      await oldest.file.setLastModified(DateTime(2000));
+      fixture.http.reply(original, bytes);
+      final newest = (await fixture.store.ensureFullImage(
+        const ForumImageSource(original),
+      ))!;
+      await fixture.store.enforceCap();
+      expect(await oldest.file.exists(), isFalse);
+      expect(await newest.file.exists(), isTrue);
+      expect(await fixture.store.inspectStats(), (
+        totalBytes: bytes.length,
+        fileCount: 1,
+      ));
+      await fixture.store.clearAll();
+      expect(await fixture.store.inspectStats(), (totalBytes: 0, fileCount: 0));
+    },
+  );
+
+  test(
+    'a thumbnail alias preserves another original across cache reopen',
+    () async {
+      final fixture = await ImageStoreFixture.create();
+      addTearDown(fixture.dispose);
+      final bytes = await photoBytes(240, 140);
+      fixture.http.reply(preview, bytes);
+      final asThumbnail = await fixture.store.ensureThumbnail(source);
+      final previewAsOriginal = (await fixture.store.ensureFullImage(
+        const ForumImageSource(preview),
+      ))!;
+      expect(previewAsOriginal, same(asThumbnail));
+      await fixture.store.enforceCap();
+      final reopened = ForumImageStore(fixture.directory, dio: fixture.dio);
+      addTearDown(reopened.dispose);
+      await reopened.initialize();
+      fixture.http.reply(original, bytes);
+      expect(await reopened.ensureFullImage(source), isNotNull);
+      expect(await previewAsOriginal.file.exists(), isTrue);
+      expect(reopened.cached(preview)?.file.path, previewAsOriginal.file.path);
+      expect(fixture.http.requests, hasLength(2));
+    },
+  );
+
+  test(
+    'a queued original can join its alias without thumbnail promotion cancelling it',
+    () async {
+      final fixture = await ImageStoreFixture.create();
+      addTearDown(fixture.dispose);
+      final bytes = await photoBytes(240, 140);
+      final heldPreview = fixture.http.reply(preview, bytes, pauseAfter: 30);
+      fixture.http.reply(original, bytes);
+      final asThumbnail = fixture.store.ensureThumbnail(source);
+      await waitImageState(
+        fixture.store,
+        preview,
+        (s) => s.receivedBytes >= 30,
+      );
+      final asOriginal = fixture.store.ensureFullImage(
+        const ForumImageSource(preview),
+      );
+      expect(identical(asOriginal, asThumbnail), isTrue);
+      expect(await fixture.store.ensureFullImage(source), isNotNull);
+      heldPreview.release();
+      expect(await asOriginal, isNotNull);
+      expect(fixture.store.cached(preview), isNotNull);
+      expect(fixture.http.requests, hasLength(2));
+    },
+  );
+
+  test(
+    'legacy index revalidates known file bytes and preserves valid offline originals',
+    () async {
+      final fixture = await ImageStoreFixture.create();
+      addTearDown(fixture.dispose);
+      final bytes = await photoBytes(80, 50);
+      final goodKey = ForumImageStore.fileKey(original);
+      final brokenKey = ForumImageStore.fileKey(preview);
+      await File(
+        '${fixture.directory.path}/$goodKey.image',
+      ).writeAsBytes(bytes);
+      final broken = File('${fixture.directory.path}/$brokenKey.image');
+      await broken.writeAsBytes(bytes.sublist(0, bytes.length - 12));
+      final index = File('${fixture.directory.path}/size-index.json');
+      await index.writeAsString(
+        jsonEncode({
+          'sizes': {
+            goodKey: [80, 50, 'png', false],
+          },
+          'files': {
+            goodKey: [80, 50, 'png', false],
+            brokenKey: [80, 50, 'png', false],
+          },
+        }),
+      );
+      await fixture.store.initialize();
+      expect(
+        fixture.store.watch(original).value.phase,
+        ImageTransferPhase.ready,
+      );
+      expect(fixture.store.cached(original)?.info.dimensions, (
+        width: 80,
+        height: 50,
+      ));
+      expect(fixture.store.cached(preview), isNull);
+      expect(await broken.exists(), isFalse);
+      expect(fixture.http.requests, isEmpty);
+    },
+  );
+
+  test('incomplete response never becomes a cache file', () async {
+    final fixture = await ImageStoreFixture.create();
+    addTearDown(fixture.dispose);
+    final bytes = await photoBytes(40, 60);
+    fixture.http.reply(original, bytes.sublist(0, 12));
+    expect(await fixture.store.ensureFullImage(source), isNull);
+    expect(
+      fixture.store.watch(original).value.phase,
+      ImageTransferPhase.failed,
+    );
+    expect(await fixture.store.inspectStats(), (totalBytes: 0, fileCount: 0));
+    expect(await fixture.directory.list().isEmpty, isTrue);
+  });
+
+  test('magic bytes override a misleading URL extension', () {
+    expect(ForumImageStore.imageExtension([255, 216, 255], 'x.gif'), 'jpg');
+    expect(
+      ForumImageStore.imageExtension([
+        137,
+        80,
+        78,
+        71,
+        13,
+        10,
+        26,
+        10,
+      ], 'x.jpg'),
+      'png',
+    );
+    expect(ForumImageStore.imageExtension('GIF89a'.codeUnits, 'x.jpg'), 'gif');
+    expect(
+      ForumImageStore.imageExtension('RIFF0000WEBP'.codeUnits, 'x.jpg'),
+      'webp',
+    );
+    expect(ForumImageStore.imageExtension([], 'x.webp?aid=1'), 'webp');
+  });
+
+  test(
+    'Wi-Fi and wired transports are unmetered and stream wins over stale checks',
+    () async {
+      final changes = StreamController<List<ConnectivityResult>>();
+      final pending = Completer<List<ConnectivityResult>>();
+      final network = NetworkPolicyMonitor(
+        check: () => pending.future,
+        changes: changes.stream,
+      )..start();
+      addTearDown(() async {
+        network.dispose();
+        await changes.close();
+      });
+      changes.add([ConnectivityResult.ethernet]);
+      await Future<void>.delayed(Duration.zero);
+      expect(network.allows(AutoFullImageMode.wifiOrEthernet), isTrue);
+      pending.complete([ConnectivityResult.mobile]);
+      await Future<void>.delayed(Duration.zero);
+      expect(network.allows(AutoFullImageMode.wifiOrEthernet), isTrue);
+      changes.add([ConnectivityResult.mobile]);
+      await Future<void>.delayed(Duration.zero);
+      expect(network.allows(AutoFullImageMode.wifiOrEthernet), isFalse);
+      changes.add([ConnectivityResult.wifi]);
+      await Future<void>.delayed(Duration.zero);
+      expect(network.allows(AutoFullImageMode.wifiOrEthernet), isTrue);
+      expect(network.allows(AutoFullImageMode.off), isFalse);
+      expect(network.allows(AutoFullImageMode.always), isTrue);
+    },
+  );
+}

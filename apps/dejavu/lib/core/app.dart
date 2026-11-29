@@ -252,7 +252,9 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
       ],
     );
 
+    final network = ref.read(appDependenciesProvider).networkPolicy;
     _lifecycleListener = AppLifecycleListener(
+      onResume: () => unawaited(network.refresh()),
       onInactive: () => unawaited(_readFlusher.flushNow()),
       onPause: () => unawaited(_readFlusher.flushNow()),
       onHide: () => unawaited(_readFlusher.flushNow()),

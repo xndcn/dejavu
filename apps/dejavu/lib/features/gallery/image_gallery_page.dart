@@ -1,13 +1,22 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:extended_image/extended_image.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-/// Descriptor for an image shown inside [ImageGalleryPage].
+import '../../core/forum_image_store.dart';
+import '../../core/image_save_service.dart';
+import 'image_actions.dart';
+import 'image_progress.dart';
+
+part 'gallery_chrome.dart';
+part 'gallery_slide.dart';
+
 final class GalleryImageItem {
   const GalleryImageItem({
     required this.url,
@@ -16,60 +25,62 @@ final class GalleryImageItem {
     this.postId,
     this.floor,
     this.authorName,
+    this.attachmentId,
+    this.referer,
   });
 
-  final String url;
-  final String? thumbUrl;
-  final String heroTag;
-  final String? postId;
+  final String url, heroTag;
+  final String? thumbUrl, postId, authorName, attachmentId;
   final int? floor;
-  final String? authorName;
+  final Uri? referer;
+
+  ForumImageSource get source =>
+      ForumImageSource(url, thumbUrl: thumbUrl, referer: referer);
 }
 
 typedef GalleryImageWidgetBuilder =
     Widget Function(BuildContext context, GalleryImageItem item);
 
-/// Full-screen edge-to-edge darkroom image gallery with Hero transitions,
-/// adjacent-page prebuilding (`allowImplicitScrolling`), zoom/pan, and
-/// vertical drag-to-dismiss physics.
 class ImageGalleryPage extends StatefulWidget {
   const ImageGalleryPage({
     required this.items,
     super.key,
     this.initialIndex = 0,
     this.imageBuilder,
+    this.store,
+    this.saver,
   });
 
   final List<GalleryImageItem> items;
   final int initialIndex;
   final GalleryImageWidgetBuilder? imageBuilder;
+  final ForumImageStore? store;
+  final ImageSaveService? saver;
 
   static Future<void> open(
     BuildContext context, {
     required List<GalleryImageItem> items,
     int initialIndex = 0,
     GalleryImageWidgetBuilder? imageBuilder,
+    ForumImageStore? store,
+    ImageSaveService? saver,
   }) {
-    if (items.isEmpty) return Future<void>.value();
-    return Navigator.of(context).push<void>(
+    if (items.isEmpty) return Future.value();
+    return Navigator.of(context, rootNavigator: true).push<void>(
       PageRouteBuilder<void>(
         opaque: false,
-        barrierColor: Colors.transparent,
         transitionDuration: DejavuMotion.expressive(context),
         reverseTransitionDuration: DejavuMotion.standard(context),
-        pageBuilder: (context, animation, secondaryAnimation) {
-          return FadeTransition(
-            opacity: CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOutCubic,
-            ),
-            child: ImageGalleryPage(
-              items: items,
-              initialIndex: initialIndex.clamp(0, items.length - 1),
-              imageBuilder: imageBuilder,
-            ),
-          );
-        },
+        pageBuilder: (_, animation, _) => FadeTransition(
+          opacity: animation.drive(CurveTween(curve: Curves.easeOutCubic)),
+          child: ImageGalleryPage(
+            items: items,
+            initialIndex: initialIndex,
+            imageBuilder: imageBuilder,
+            store: store,
+            saver: saver,
+          ),
+        ),
       ),
     );
   }
@@ -79,450 +90,384 @@ class ImageGalleryPage extends StatefulWidget {
 }
 
 class _ImageGalleryPageState extends State<ImageGalleryPage> {
-  late final ExtendedPageController _pageController;
-  final FocusNode _focusNode = FocusNode();
-  late int _currentIndex;
-  bool _chromeVisible = true;
-  final _slideKey = GlobalKey<ExtendedImageSlidePageState>();
-  final _dragging = ValueNotifier<bool>(false);
-  bool _cancelledDrag = false;
-  double _currentScale = 1.0;
+  late final ExtendedPageController _pager;
+  late int _index;
+  final _dragging = ValueNotifier(false);
+  final _zoom = ValueNotifier(1.0);
+  final _galleryMessenger = GlobalKey<ScaffoldMessengerState>();
+  final _slideKeys = <int, GlobalKey<_GallerySlideState>>{};
+  final _saving = <int>{};
+  final _saved = <int>{};
+  bool _chrome = true;
+
+  GalleryImageItem get _item => widget.items[_index];
+  _GallerySlideState? get _slide => _slideKeys[_index]?.currentState;
 
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialIndex.clamp(0, widget.items.length - 1);
-    _pageController = ExtendedPageController(initialPage: _currentIndex);
+    _index = widget.initialIndex.clamp(0, widget.items.length - 1);
+    _pager = ExtendedPageController(initialPage: _index);
+    _activateCurrent();
+  }
+
+  void _activateCurrent() {
+    final store = widget.store;
+    if (store == null || widget.imageBuilder != null) return;
+    unawaited(
+      store.ensureThumbnail(_item.source, priority: ImagePriority.urgent),
+    );
+    store.setGalleryCurrent(_item.source, this, true);
+  }
+
+  void _retryCurrent() {
+    final store = widget.store;
+    if (store == null) return;
+    unawaited(store.ensureFullImage(_item.source));
   }
 
   @override
   void dispose() {
-    _pageController.dispose();
-    _focusNode.dispose();
+    final source = _item.source;
+    final store = widget.store;
+    scheduleMicrotask(() => store?.setGalleryCurrent(source, this, false));
+    _pager.dispose();
     _dragging.dispose();
+    _zoom.dispose();
     super.dispose();
   }
 
-  void _handleKey(KeyEvent event) {
-    if (event is! KeyDownEvent) return;
-    if (event.logicalKey == LogicalKeyboardKey.escape) {
-      Navigator.of(context).maybePop();
-    } else if (event.logicalKey == LogicalKeyboardKey.arrowRight &&
-        _currentIndex < widget.items.length - 1) {
+  void _changePage(int index, {bool immediate = false}) {
+    if (index < 0 || index >= widget.items.length || !_pager.hasClients) return;
+    final duration = imageTransitionDuration(context);
+    if (immediate || duration == Duration.zero) {
+      _pager.jumpToPage(index);
+    } else {
       unawaited(
-        _pageController.nextPage(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-        ),
-      );
-    } else if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
-        _currentIndex > 0) {
-      unawaited(
-        _pageController.previousPage(
-          duration: const Duration(milliseconds: 220),
+        _pager.animateToPage(
+          index,
+          duration: duration,
           curve: Curves.easeOutCubic,
         ),
       );
     }
   }
 
-  // Loading indicators, custom slides and the area outside the image use
-  // the same page motion as the loaded image's pan/zoom recognizer.
-  void _onVerticalDragUpdate(DragUpdateDetails details) {
-    if (_currentScale <= 1.02) {
-      _slideKey.currentState?.slide(Offset(0, details.delta.dy));
+  void _close() => unawaited(Navigator.of(context).maybePop());
+
+  KeyEventResult _key(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
     }
+    switch (event.logicalKey) {
+      case LogicalKeyboardKey.escape:
+        _close();
+      case LogicalKeyboardKey.arrowLeft:
+        _changePage(_index - 1);
+      case LogicalKeyboardKey.arrowRight:
+        _changePage(_index + 1);
+      case LogicalKeyboardKey.equal:
+      case LogicalKeyboardKey.add:
+      case LogicalKeyboardKey.numpadAdd:
+        _slide?.stepZoom(1.25);
+      case LogicalKeyboardKey.minus:
+      case LogicalKeyboardKey.numpadSubtract:
+        _slide?.stepZoom(.8);
+      case LogicalKeyboardKey.digit0:
+      case LogicalKeyboardKey.numpad0:
+        _slide?.resetZoom();
+      case LogicalKeyboardKey.keyS:
+        if (!HardwareKeyboard.instance.isControlPressed &&
+            !HardwareKeyboard.instance.isMetaPressed) {
+          unawaited(_save());
+        }
+      default:
+        return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
   }
 
-  void _endDrag([DragEndDetails? details]) {
-    _cancelledDrag = details == null;
-    _slideKey.currentState?.endSlide(
-      ScaleEndDetails(velocity: details?.velocity ?? Velocity.zero),
+  Future<void> _save() async {
+    final saver = widget.saver;
+    final index = _index;
+    if (saver == null || _saving.contains(index) || _saved.contains(index)) {
+      return;
+    }
+    final item = _item;
+    final readerMessenger = ScaffoldMessenger.maybeOf(context);
+    final readerTokens = DejavuThemeTokens.of(context);
+    setState(() => _saving.add(index));
+    final result = await saver.save(
+      item.source,
+      postId: item.postId,
+      attachmentId: item.attachmentId,
     );
-    _cancelledDrag = false;
+    if (mounted) {
+      setState(() {
+        _saving.remove(index);
+        if (result is ImageSaved) _saved.add(index);
+      });
+    }
+    final galleryMessenger =
+        mounted && ModalRoute.of(context)?.isCurrent != false
+        ? _galleryMessenger.currentState
+        : null;
+    showImageSaveFeedback(
+      galleryMessenger ?? readerMessenger,
+      result,
+      galleryMessenger == null ? readerTokens : DejavuThemeTokens.obsidian,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    final current = widget.items[_currentIndex];
-
-    final topHideOffset = -(MediaQuery.paddingOf(context).top + 96);
-    final showDesktopArrows =
-        DejavuMotion.isDesktopPlatform() &&
-        widget.items.length > 1 &&
-        _chromeVisible;
-
-    final topBar = Container(
-      padding: EdgeInsets.only(
-        top: MediaQuery.paddingOf(context).top + 8,
-        left: 14,
-        right: 14,
-        bottom: 12,
+    final dark = DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian);
+    return Theme(
+      data: Theme.of(context).copyWith(
+        colorScheme: dark.colorScheme,
+        brightness: Brightness.dark,
+        extensions: dark.extensions.values,
       ),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: <Color>[
-            Colors.black.withValues(alpha: 0.72),
-            Colors.transparent,
-          ],
-        ),
-      ),
-      child: Row(
-        children: <Widget>[
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-            ),
-            child: Text(
-              '图 ${_currentIndex + 1} / ${widget.items.length}',
-              style: type.metaMono.copyWith(
-                color: Colors.white,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              <String>[
-                if (current.floor != null) '#${current.floor}',
-                if (current.authorName != null) current.authorName!,
-              ].join(' · '),
-              style: type.metaMono.copyWith(
-                color: Colors.white.withValues(alpha: 0.78),
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          IconButton(
-            tooltip: '在浏览器中打开原图',
-            onPressed: () {
-              final uri = Uri.tryParse(current.url);
-              if (uri != null) {
-                unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
-              }
-            },
-            icon: const Icon(
-              FLucideIcons.externalLink,
-              size: 18,
-              color: Colors.white,
-            ),
-          ),
-          IconButton(
-            tooltip: '关闭 (Esc)',
-            onPressed: () => Navigator.of(context).maybePop(),
-            icon: const Icon(FLucideIcons.x, size: 20, color: Colors.white),
-          ),
-        ],
+      child: ScaffoldMessenger(
+        key: _galleryMessenger,
+        child: Builder(builder: _darkroom),
       ),
     );
-    return KeyboardListener(
-      focusNode: _focusNode,
+  }
+
+  Widget _darkroom(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final store = widget.store;
+    final desktop = DejavuMotion.isDesktopPlatform();
+    final duration = imageTransitionDuration(context);
+    final chromeAnimation = ModalRoute.of(context)?.animation?.drive(
+      CurveTween(
+        curve: MediaQuery.disableAnimationsOf(context)
+            ? Curves.linear
+            : const Interval(.32, 1, curve: DejavuMotion.standardCurve),
+      ),
+    );
+
+    return Focus(
       autofocus: true,
-      onKeyEvent: _handleKey,
+      onKeyEvent: _key,
       child: Scaffold(
-        backgroundColor: Colors.transparent,
+        backgroundColor: tokens.bgCanvas.withValues(alpha: 0),
         body: Stack(
           fit: StackFit.expand,
           children: [
             ExtendedImageSlidePage(
-              key: _slideKey,
               slideType: SlideType.wholePage,
               slideAxis: SlideAxis.vertical,
-              resetPageDuration: DejavuMotion.standard(context),
+              resetPageDuration: duration,
               slidePageBackgroundHandler: (offset, _) =>
                   tokens.scrimGallery.withValues(
                     alpha:
-                        0.96 - (offset.dy.abs() / 240).clamp(0.0, 1.0) * 0.76,
+                        tokens.scrimGallery.a *
+                        (1 - (offset.dy.abs() / 240).clamp(0.0, 1.0) * .8),
                   ),
               slideScaleHandler:
                   (offset, {ExtendedImageSlidePageState? state}) =>
-                      1 - (offset.dy.abs() / 240).clamp(0.0, 1.0) * 0.14,
+                      1 - (offset.dy.abs() / 240).clamp(0.0, 1.0) * .14,
               slideEndHandler:
                   (
                     offset, {
                     ExtendedImageSlidePageState? state,
                     ScaleEndDetails? details,
                   }) =>
-                      !_cancelledDrag &&
-                      (offset.dy.abs() > 100 ||
+                      offset.dy.abs() > 100 ||
+                      (offset.dy.abs() > 4 &&
                           (details?.velocity.pixelsPerSecond.dy.abs() ?? 0) >
                               600),
               onSlidingPage: (slide) => _dragging.value = slide.offset.dy != 0,
               child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onTap: () => setState(() => _chromeVisible = !_chromeVisible),
-                onVerticalDragUpdate: _onVerticalDragUpdate,
-                onVerticalDragEnd: _endDrag,
-                onVerticalDragCancel: _endDrag,
+                onTap: () => setState(() => _chrome = !_chrome),
+                behavior: HitTestBehavior.opaque,
                 child: ExtendedImageGesturePageView.builder(
-                  controller: _pageController,
+                  controller: _pager,
                   itemCount: widget.items.length,
-                  scrollDirection: Axis.horizontal,
                   allowImplicitScrolling: true,
                   physics: const BouncingScrollPhysics(),
+                  canScrollPage: (_) => _zoom.value <= 1.02,
+                  shouldAccpetHorizontalOrVerticalDrag: (_) =>
+                      _zoom.value <= 1.02,
                   onPageChanged: (index) {
-                    setState(() {
-                      _currentIndex = index;
-                      _currentScale = 1.0;
-                    });
+                    if (index == _index) return;
+                    store?.setGalleryCurrent(_item.source, this, false);
+                    setState(() => _index = index);
+                    _zoom.value = _slide?.scale ?? 1;
+                    _activateCurrent();
                     unawaited(HapticFeedback.selectionClick());
                   },
-                  itemBuilder: (context, index) {
-                    final item = widget.items[index];
-                    return _GallerySlide(
-                      item: item,
-                      imageBuilder: widget.imageBuilder,
-                      onScaleChanged: (scale) {
-                        if (index == _currentIndex) {
-                          _currentScale = scale;
-                        }
-                      },
-                    );
-                  },
+                  itemBuilder: (context, index) => _GallerySlide(
+                    key: _slideKeys.putIfAbsent(
+                      index,
+                      GlobalKey<_GallerySlideState>.new,
+                    ),
+                    item: widget.items[index],
+                    store: store,
+                    imageBuilder: widget.imageBuilder,
+                    isCurrent: index == _index,
+                    onScale: (scale) {
+                      if (index == _index) _zoom.value = scale;
+                    },
+                    reload: _retryCurrent,
+                  ),
                 ),
               ),
             ),
             ValueListenableBuilder<bool>(
               valueListenable: _dragging,
-              child: topBar,
-              builder: (context, dragging, bar) => Stack(
-                children: [
-                  if (!dragging && showDesktopArrows && _currentIndex > 0)
-                    Positioned(
-                      left: 20,
-                      top: 0,
-                      bottom: 0,
-                      child: Center(
-                        child: _GalleryNavArrow(
-                          icon: FLucideIcons.chevronLeft,
-                          tooltip: '上一张 (←)',
-                          onTap: () => unawaited(
-                            _pageController.previousPage(
-                              duration: const Duration(milliseconds: 220),
-                              curve: Curves.easeOutCubic,
+              builder: (context, dragging, _) {
+                final show = _chrome && !dragging;
+                final overlays = Stack(
+                  children: [
+                    if (desktop && show && _index > 0)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: _GalleryIcon(
+                          FLucideIcons.chevronLeft,
+                          '上一张 (←)',
+                          () => _changePage(_index - 1),
+                        ),
+                      ),
+                    if (desktop && show && _index + 1 < widget.items.length)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: _GalleryIcon(
+                          FLucideIcons.chevronRight,
+                          '下一张 (→)',
+                          () => _changePage(_index + 1),
+                        ),
+                      ),
+                    Align(
+                      alignment: Alignment.topCenter,
+                      child: _GalleryFade(
+                        show: show,
+                        child: _topBar(context, desktop),
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.bottomCenter,
+                      child: _GalleryFade(
+                        show: show,
+                        child: _bottomBar(desktop),
+                      ),
+                    ),
+                    if (store != null && widget.imageBuilder == null)
+                      Align(
+                        alignment: Alignment.bottomCenter,
+                        child: ValueListenableBuilder<ImageTransfer>(
+                          valueListenable: store.watch(_item.url),
+                          builder: (context, transfer, _) => _GalleryFade(
+                            show: !_chrome && !dragging && transfer.pending,
+                            child: ImageProgress(
+                              key: const Key('gallery_immersive_progress'),
+                              fraction: transfer.fraction,
+                              animating:
+                                  !_chrome && !dragging && transfer.pending,
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  if (!dragging &&
-                      showDesktopArrows &&
-                      _currentIndex < widget.items.length - 1)
-                    Positioned(
-                      right: 20,
-                      top: 0,
-                      bottom: 0,
-                      child: Center(
-                        child: _GalleryNavArrow(
-                          icon: FLucideIcons.chevronRight,
-                          tooltip: '下一张 (→)',
-                          onTap: () => unawaited(
-                            _pageController.nextPage(
-                              duration: const Duration(milliseconds: 220),
-                              curve: Curves.easeOutCubic,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  // Minimal darkroom top overlay bar
-                  AnimatedPositioned(
-                    duration: DejavuMotion.micro(context),
-                    curve: DejavuMotion.microCurve,
-                    top: _chromeVisible && !dragging ? 0 : topHideOffset,
-                    left: 0,
-                    right: 0,
-                    child: bar!,
-                  ),
-                ],
-              ),
+                  ],
+                );
+                return chromeAnimation == null
+                    ? overlays
+                    : FadeTransition(opacity: chromeAnimation, child: overlays);
+              },
             ),
           ],
         ),
       ),
     );
   }
-}
 
-/// The image's scale recognizer can win a one-finger pan before the pager.
-/// Hand horizontal motion directly to the pager at the original zoom level.
-class _GalleryImageGesture extends ExtendedImageGesture {
-  const _GalleryImageGesture(super.extendedImageState);
-
-  @override
-  ExtendedImageGestureState createState() => _GalleryImageGestureState();
-}
-
-class _GalleryImageGestureState extends ExtendedImageGestureState {
-  ExtendedImageGesturePageViewState? _pager;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _pager = context
-        .findAncestorStateOfType<ExtendedImageGesturePageViewState>();
-  }
-
-  @override
-  void handleScaleUpdate(ScaleUpdateDetails details) {
-    final delta = details.focalPointDelta;
-    // A Hero in flight is temporarily outside the pager.
-    final pager = _pager;
-    if (pager != null &&
-        details.pointerCount == 1 &&
-        details.scale == 1 &&
-        (gestureDetails?.totalScale ?? 1) <= 1 &&
-        extendedImageSlidePageState?.isSliding != true) {
-      if (pager.isDraging || delta.dx.abs() > delta.dy.abs()) {
-        if (!pager.isDraging) {
-          pager.onDragDown(DragDownDetails(globalPosition: details.focalPoint));
-          pager.onDragStart(
-            DragStartDetails(globalPosition: details.focalPoint),
-          );
-        }
-        pager.onDragUpdate(
-          DragUpdateDetails(
-            globalPosition: details.focalPoint,
-            delta: Offset(delta.dx, 0),
-            primaryDelta: delta.dx,
+  Widget _topBar(BuildContext context, bool desktop) {
+    final type = DejavuTypography.of(context);
+    final tokens = DejavuThemeTokens.of(context);
+    return _GalleryGradient(
+      top: true,
+      child: Row(
+        children: [
+          PhotoBadge('图 ${_index + 1} / ${widget.items.length}'),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              [
+                if (_item.floor != null) '#${_item.floor} 楼',
+                ?_item.authorName,
+              ].join(' · '),
+              style: type.metaMono.copyWith(color: tokens.inkPrimary),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
-        );
-        return;
-      }
-    }
-    super.handleScaleUpdate(details);
-  }
-}
-
-class _GallerySlide extends StatelessWidget {
-  const _GallerySlide({
-    required this.item,
-    required this.onScaleChanged,
-    this.imageBuilder,
-  });
-
-  final GalleryImageItem item;
-  final ValueChanged<double> onScaleChanged;
-  final GalleryImageWidgetBuilder? imageBuilder;
-
-  @override
-  Widget build(BuildContext context) {
-    final child = imageBuilder != null
-        ? imageBuilder!(context, item)
-        : ExtendedImage.network(
-            item.url,
-            fit: BoxFit.contain,
-            cache: true,
-            mode: ExtendedImageMode.gesture,
-            enableSlideOutPage: true,
-            initGestureConfigHandler: (state) {
-              return GestureConfig(
-                minScale: 0.8,
-                maxScale: 4.0,
-                speed: 1.0,
-                inertialSpeed: 100.0,
-                initialScale: 1.0,
-                inPageView: true,
-                gestureDetailsIsChanged: (details) {
-                  if (details?.totalScale != null) {
-                    onScaleChanged(details!.totalScale!);
-                  }
-                },
-              );
-            },
-            onDoubleTap: (state) {
-              final next = (state.gestureDetails?.totalScale ?? 1.0) > 1.5
-                  ? 1.0
-                  : 2.2;
-              state.handleDoubleTap(
-                scale: next,
-                doubleTapPosition: state.pointerDownPosition,
-              );
-            },
-            loadStateChanged: (state) {
-              switch (state.extendedImageLoadState) {
-                case LoadState.loading:
-                  return const Center(
-                    child: EditorialPulseSkeleton(
-                      width: 240,
-                      height: 180,
-                      borderRadius: DejavuThemeTokens.rMd,
-                    ),
-                  );
-                case LoadState.failed:
-                  return Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        const Icon(
-                          FLucideIcons.imageOff,
-                          size: 28,
-                          color: Colors.white70,
-                        ),
-                        const SizedBox(height: 10),
-                        const Text(
-                          '原图加载失败',
-                          style: TextStyle(color: Colors.white70, fontSize: 13),
-                        ),
-                        const SizedBox(height: 10),
-                        EditorialButton(
-                          label: '重试',
-                          compact: true,
-                          variant: EditorialButtonVariant.subtle,
-                          onPressed: state.reLoadImage,
-                        ),
-                      ],
-                    ),
-                  );
-                case LoadState.completed:
-                  return _GalleryImageGesture(state);
-              }
-            },
-          );
-
-    return Center(
-      child: Hero(tag: item.heroTag, child: child),
+          if (desktop) ...[
+            _GalleryIcon(
+              FLucideIcons.minus,
+              '缩小 (-)',
+              () => _slide?.stepZoom(.8),
+            ),
+            _GalleryIcon(
+              FLucideIcons.plus,
+              '放大 (+)',
+              () => _slide?.stepZoom(1.25),
+            ),
+          ],
+          _GalleryIcon(FLucideIcons.x, '关闭 (Esc)', _close),
+        ],
+      ),
     );
   }
-}
 
-class _GalleryNavArrow extends StatelessWidget {
-  const _GalleryNavArrow({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: Colors.black.withValues(alpha: 0.45),
-        shape: CircleBorder(
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
-        ),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: SizedBox(
-            width: 42,
-            height: 42,
-            child: Icon(icon, size: 22, color: Colors.white),
-          ),
-        ),
+  Widget _bottomBar(bool desktop) {
+    final store = widget.store;
+    final source = _item.source;
+    final info = store?.imageInfo(source);
+    return _GalleryGradient(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (store != null && widget.imageBuilder == null)
+            ValueListenableBuilder<ImageTransfer>(
+              valueListenable: store.watch(_item.url),
+              builder: (context, transfer, _) {
+                final dimensions =
+                    transfer.image?.info.dimensions ??
+                    store.imageInfo(source)?.dimensions;
+                return ValueListenableBuilder<double>(
+                  valueListenable: _zoom,
+                  builder: (context, scale, _) => _GalleryControls(
+                    transfer: transfer,
+                    dimensions: dimensions,
+                    scale: scale,
+                    desktop: desktop,
+                    saving: _saving.contains(_index),
+                    saved: _saved.contains(_index),
+                    onSave: () => unawaited(_save()),
+                    resetZoom: () => _slide?.resetZoom(),
+                    fitWidth: () => _slide?.fitWidth(),
+                    openBrowser: () => openImageInBrowser(_item.url),
+                  ),
+                );
+              },
+            )
+          else if (info != null)
+            Text(
+              '${info.dimensions.width}×${info.dimensions.height}',
+              style: DejavuTypography.of(context).metaMono,
+            ),
+          if (widget.items.length >= 2) ...[
+            const SizedBox(height: 6),
+            _Filmstrip(
+              items: widget.items,
+              selected: _index,
+              store: widget.imageBuilder == null ? store : null,
+              onSelected: (index) => _changePage(index, immediate: true),
+            ),
+          ],
+        ],
       ),
     );
   }

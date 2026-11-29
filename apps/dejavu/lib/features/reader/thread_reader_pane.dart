@@ -16,10 +16,13 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/avatar_cache.dart';
 import '../../core/providers.dart';
+import '../../core/network_policy_monitor.dart';
 import '../ai_studio/thread_summary_panel.dart';
 import '../gallery/image_gallery_page.dart';
 import '../profile/member_dossier_sheet.dart';
 import 'content_view.dart';
+import 'post_image.dart';
+import 'post_image_menu.dart';
 import 'reader_sheets.dart';
 import 'reply_ribbon.dart';
 
@@ -1208,6 +1211,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     String? tagPrefix,
   }) {
     final gallery = <GalleryImageItem>[];
+    final referer = ref
+        .read(forumAdapterProvider)
+        .threadWebUri(widget.selection.threadId);
     for (final post in posts) {
       final imgs = post.content.collectImages();
       for (var i = 0; i < imgs.length; i++) {
@@ -1215,6 +1221,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           GalleryImageItem(
             url: imgs[i].url,
             thumbUrl: imgs[i].thumbUrl,
+            attachmentId: imgs[i].attachmentId,
+            referer: referer,
             heroTag: '${tagPrefix ?? 'img_${post.id}_'}$i',
             postId: post.id,
             floor: post.floor,
@@ -1230,12 +1238,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final items = _buildThreadGallery(posts, tagPrefix: tagPrefix);
     final idx = items.indexWhere((e) => e.heroTag == heroTag);
     if (idx == -1) return;
+    final deps = ref.read(appDependenciesProvider);
     unawaited(
       ImageGalleryPage.open(
         context,
         items: items,
         initialIndex: idx,
         imageBuilder: widget.galleryImageBuilder,
+        store: deps.imageStore,
+        saver: deps.imageSaveService,
       ),
     );
   }
@@ -1245,6 +1256,26 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     widget.onOpenThread?.call(
       ThreadSelection(threadId: threadId, locator: ContainingPost(postId)),
     );
+  }
+
+  ImageFloorActions _imageFloorActions(Post post, bool aiEnabled) => (
+    floor: post.floor,
+    askAi: aiEnabled && widget.onAskFloor != null && !post.isDeleted
+        ? () => widget.onAskFloor!(post)
+        : null,
+    copyText: () => _copyFloorText(post.content.plainText()),
+    copyLink: () => _copyFloorText(
+      ref
+          .read(forumAdapterProvider)
+          .threadWebUri(widget.selection.threadId, postId: post.id)
+          .toString(),
+    ),
+    openBrowser: () => _openPostInBrowser(post.id),
+  );
+
+  void _copyFloorText(String text) {
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
+    unawaited(HapticFeedback.lightImpact());
   }
 
   void _openPostInBrowser(String postId) {
@@ -1267,6 +1298,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         type,
         aiEnabled: settings.aiEnabled,
         dimImagesInDarkMode: settings.dimImagesInDarkMode,
+        autoFullImageMode: settings.autoFullImageMode,
         isLlmConfigured: settings.isLlmConfigured,
       ),
       builder: (context, chrome, canvas) => _buildReaderFrame(
@@ -1288,6 +1320,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     required bool aiEnabled,
     required bool isLlmConfigured,
     required bool dimImagesInDarkMode,
+    required AutoFullImageMode autoFullImageMode,
   }) {
     final allPosts = _allPosts;
     final posts = _visiblePosts;
@@ -1302,6 +1335,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
     final avatarCache = ref.watch(avatarCacheProvider);
     final adapter = ref.watch(forumAdapterProvider);
+    final deps = ref.watch(appDependenciesProvider);
+    final ReaderImageEnvironment imageEnvironment = (
+      store: deps.imageStore,
+      saver: deps.imageSaveService,
+      network: deps.networkPolicy,
+      mode: autoFullImageMode,
+      referer: adapter.threadWebUri(threadId),
+    );
     return _initialLoading && allPosts.isEmpty
         ? _buildSkeletonCanvas(tokens, type)
         : _errorMessage != null && allPosts.isEmpty
@@ -1553,6 +1594,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                               startingFloor: posts[index + 1].floor,
                             ),
                         ];
+                        final floorActions = _imageFloorActions(
+                          post,
+                          aiEnabled,
+                        );
                         final card = _FloorCard(
                           postIndex: index,
                           readingMarker: marked
@@ -1581,6 +1626,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                             postId: post.id,
                             threadId: threadId,
                             dimImagesInDarkMode: dimImagesInDarkMode,
+                            imageEnvironment: imageEnvironment,
+                            imageFloor: floorActions,
+                            replyImageFloor: (target) =>
+                                _imageFloorActions(target, aiEnabled),
                             replyTargets: (
                               loaded: indexById,
                               cached: cachedReplyTargets,
@@ -1603,36 +1652,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                             onOpenReplyInBrowser: _openPostInBrowser,
                             imageWidgetBuilder: widget.imageWidgetBuilder,
                           ),
-                          onOpenPostInBrowser: () =>
-                              _openPostInBrowser(post.id),
-                          onCopyPlainText: () {
-                            unawaited(
-                              Clipboard.setData(
-                                ClipboardData(text: post.content.plainText()),
-                              ),
-                            );
-                            unawaited(HapticFeedback.lightImpact());
-                          },
-                          onCopyPostLink: () {
-                            final uri = ref
-                                .read(forumAdapterProvider)
-                                .threadWebUri(
-                                  widget.selection.threadId,
-                                  postId: post.id,
-                                );
-                            unawaited(
-                              Clipboard.setData(
-                                ClipboardData(text: uri.toString()),
-                              ),
-                            );
-                            unawaited(HapticFeedback.lightImpact());
-                          },
-                          onAskFloor:
-                              (aiEnabled &&
-                                  widget.onAskFloor != null &&
-                                  !post.isDeleted)
-                              ? () => widget.onAskFloor!(post)
-                              : null,
+                          onOpenPostInBrowser: floorActions.openBrowser,
+                          onCopyPlainText: floorActions.copyText,
+                          onCopyPostLink: floorActions.copyLink,
+                          onAskFloor: floorActions.askAi,
                           onTapAuthor: () => _openAuthorDossier(post),
                           trailing: trailingWidgets.isEmpty
                               ? null
@@ -2761,7 +2784,7 @@ class _FloorCard extends StatelessWidget {
             maxWidth: DejavuThemeTokens.maxReadingWidth,
           ),
           child: GestureDetector(
-            onSecondaryTapDown: isDesktop
+            onSecondaryTapUp: isDesktop
                 ? (details) => unawaited(
                     _showFloorContextMenu(
                       context,
@@ -3228,7 +3251,8 @@ class _SliverStickyFloorOverlay
 class _RenderSliverStickyFloorOverlay extends RenderSliver
     with
         SlottedContainerRenderObjectMixin<_StickyOverlaySlot, RenderObject>,
-        RenderSliverHelpers {
+        RenderSliverHelpers
+    implements ImageReflowAnchorHost {
   _RenderSliverStickyFloorOverlay(
     this._pinnedDividerColor,
     this._readingMetrics,
@@ -3243,6 +3267,22 @@ class _RenderSliverStickyFloorOverlay extends RenderSliver
 
   (double, double) _readingMetrics;
   ({RenderBox floor, double top})? _visibleFloor, _reflowAnchor;
+
+  ({RenderBox marker, double top, double scrollOffset})? _imageAnchor;
+
+  @override
+  void preserveImageAnchor(RenderBox marker) {
+    final top = marker.localToGlobal(Offset.zero, ancestor: this).dy;
+    // The lowest changed block covers any other reflows above it this frame.
+    if (_imageAnchor == null || top > _imageAnchor!.top) {
+      _imageAnchor = (
+        marker: marker,
+        top: top,
+        scrollOffset: constraints.scrollOffset,
+      );
+    }
+    markNeedsLayout();
+  }
 
   set readingMetrics((double, double) metrics) {
     if (metrics == _readingMetrics) return;
@@ -3318,6 +3358,24 @@ class _RenderSliverStickyFloorOverlay extends RenderSliver
     if (sliverGeometry.scrollOffsetCorrection != null) {
       geometry = sliverGeometry;
       return;
+    }
+
+    final imageAnchor = _imageAnchor;
+    _imageAnchor = null;
+    if (imageAnchor != null && imageAnchor.marker.attached) {
+      final top = imageAnchor.marker
+          .localToGlobal(Offset.zero, ancestor: this)
+          .dy;
+      final correction =
+          top -
+          imageAnchor.top +
+          constraints.scrollOffset -
+          imageAnchor.scrollOffset;
+      if (correction.isFinite && correction.abs() > precisionErrorTolerance) {
+        _reflowAnchor = null;
+        geometry = SliverGeometry(scrollOffsetCorrection: correction);
+        return;
+      }
     }
 
     int? activeIndex;

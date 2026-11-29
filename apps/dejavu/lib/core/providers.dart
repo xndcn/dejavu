@@ -15,6 +15,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'avatar_cache.dart';
 import 'debug/debug_hub.dart';
 import 'discuz_reparser.dart';
+import 'forum_image_store.dart';
+import 'image_save_service.dart';
+import 'network_policy_monitor.dart';
 import 'settings_state.dart';
 
 /// Forum search context used by the shared feed when browsing an author's topics.
@@ -89,9 +92,15 @@ final class AppDependencies {
     required this.prefs,
     required this.secretStore,
     DebugHub? debugHub,
+    ForumImageStore? imageStore,
+    NetworkPolicyMonitor? networkPolicy,
+    ImageSaveService? imageSaveService,
     ProfileStatsStore? profileStatsStore,
     this.supportDirPath,
   }) : debugHub = debugHub ?? DebugHub(),
+       imageStore = imageStore ?? ForumImageStore(null),
+       networkPolicy = networkPolicy ?? NetworkPolicyMonitor(),
+       _imageSaveService = imageSaveService,
        storageInspector = StorageInspector(database),
        profileStatsStore = profileStatsStore ?? ProfileStatsStore(database);
 
@@ -109,6 +118,11 @@ final class AppDependencies {
   final CacheEvictor cacheEvictor;
   final HistoryPruner historyPruner;
   final AvatarDiskCache avatarCache;
+  final ForumImageStore imageStore;
+  final NetworkPolicyMonitor networkPolicy;
+  final ImageSaveService? _imageSaveService;
+  late final ImageSaveService imageSaveService =
+      _imageSaveService ?? ImageSaveService(imageStore);
   final SharedPreferences prefs;
   final SecretStore secretStore;
   final ProfileStatsStore profileStatsStore;
@@ -118,9 +132,19 @@ final class AppDependencies {
     final supportDir = await getApplicationSupportDirectory();
     final cookieDir = p.join(supportDir.path, 'cookies');
     final hub = DebugHub();
+    late final Future<String?> Function(Uri) imageCookieHeader;
     final adapter = Discuz7Adapter(
       cookieDirectory: cookieDir,
       networkObserver: hub,
+      httpClientFactory: (jar, base) {
+        imageCookieHeader = (uri) async {
+          final cookies = await jar.loadForRequest(uri);
+          return cookies
+              .map((cookie) => '${cookie.name}=${cookie.value}')
+              .join('; ');
+        };
+        return createDefaultDiscuzDio(jar, base);
+      },
     );
     final db = DejavuDatabase(driftDatabase(name: 'dejavu'));
     final scheduler = RequestScheduler();
@@ -134,15 +158,23 @@ final class AppDependencies {
     final prefetcher = Prefetcher(repository);
 
     Directory? avatarDir;
+    var imageDir = Directory(p.join(supportDir.path, 'post_images'));
     try {
       final cacheDir = await getApplicationCacheDirectory();
       avatarDir = Directory(p.join(cacheDir.path, 'avatars'));
+      imageDir = Directory(p.join(cacheDir.path, 'post_images'));
     } catch (error, stackTrace) {
       FlutterError.reportError(
         FlutterErrorDetails(exception: error, stack: stackTrace),
       );
     }
 
+    final images = ForumImageStore(
+      imageDir,
+      forumBase: adapter.baseUri,
+      cookieHeader: imageCookieHeader,
+    );
+    await images.initialize();
     final prefs = await SharedPreferences.getInstance();
     final deps = AppDependencies(
       debugHub: hub,
@@ -158,6 +190,8 @@ final class AppDependencies {
       cacheEvictor: CacheEvictor(db),
       historyPruner: HistoryPruner(db),
       avatarCache: AvatarDiskCache(avatarDir),
+      imageStore: images,
+      networkPolicy: NetworkPolicyMonitor()..start(),
       prefs: prefs,
       secretStore: PlatformSecretStore(),
       supportDirPath: supportDir.path,
@@ -170,11 +204,17 @@ final class AppDependencies {
           await deps.cacheEvictor.evictIfNeeded();
           await deps.historyPruner.prune(DateTime.now().toUtc());
           await deps.avatarCache.enforceCap();
+          await deps.imageStore.enforceCap();
         } catch (_) {}
       }),
     );
 
     return deps;
+  }
+
+  void disposeImages() {
+    networkPolicy.dispose();
+    imageStore.dispose();
   }
 
   /// Creates a fresh [LlmProvider] from current settings (caller owns `close()`).

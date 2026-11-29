@@ -380,12 +380,14 @@ class EditorialSegmentedControl<T> extends StatelessWidget {
     required this.onChanged,
     super.key,
     this.compact = false,
+    this.maxLabelLines = 1,
   });
 
   final List<EditorialSegment<T>> segments;
   final T selected;
   final ValueChanged<T> onChanged;
   final bool compact;
+  final int maxLabelLines;
 
   @override
   Widget build(BuildContext context) {
@@ -394,7 +396,13 @@ class EditorialSegmentedControl<T> extends StatelessWidget {
     final selectedIndex = segments
         .indexWhere((s) => s.value == selected)
         .clamp(0, segments.length - 1);
-    final height = compact ? 32.0 : 36.0;
+    final lineSize = compact ? 12.0 : 12.5;
+    final height = maxLabelLines == 1
+        ? (compact ? 32.0 : 36.0)
+        : 12 +
+              MediaQuery.textScalerOf(context).scale(lineSize) *
+                  1.3 *
+                  maxLabelLines;
 
     return Container(
       height: height,
@@ -464,7 +472,8 @@ class EditorialSegmentedControl<T> extends StatelessWidget {
                               Flexible(
                                 child: Text(
                                   seg.label,
-                                  maxLines: 1,
+                                  maxLines: maxLabelLines,
+                                  textAlign: TextAlign.center,
                                   overflow: TextOverflow.ellipsis,
                                   style: type.uiLabel.copyWith(
                                     fontSize: compact ? 12 : 12.5,
