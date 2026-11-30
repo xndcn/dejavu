@@ -113,6 +113,9 @@ EditorialFeedRow _feedRow({
   String lastPoster = '末回人',
   int count = 5,
   ThreadReadVisualState state = ThreadReadVisualState.neverRead,
+  DateTime? createdDate,
+  DateTime? now,
+  bool selected = false,
   bool image = false,
   bool attachment = false,
   bool ai = false,
@@ -130,7 +133,7 @@ EditorialFeedRow _feedRow({
       title: title,
       authorName: author,
       authorId: '1',
-      createdDate: DateTime.utc(2024, 3, 5),
+      createdDate: createdDate ?? DateTime.utc(2024, 3, 5),
       replyCount: count,
       viewCount: 10,
       lastPostAt: DateTime(2024, 4, 11, 9).toUtc(),
@@ -142,7 +145,8 @@ EditorialFeedRow _feedRow({
       tradeSignal: trade,
     ),
     readState: state,
-    selected: false,
+    now: now ?? DateTime(2026, 11, 26, 12),
+    selected: selected,
     hasAiSummary: ai,
     avatarCache: AvatarDiskCache(Directory.systemTemp),
     avatarUri: null,
@@ -168,6 +172,7 @@ Future<void> _pumpFeedRows(
       home: MediaQuery(
         data: MediaQueryData(textScaler: TextScaler.linear(scale)),
         child: Material(
+          color: tokens.bgSurface,
           child: Align(
             alignment: Alignment.topLeft,
             child: SizedBox(width: 320, child: Column(children: rows)),
@@ -179,7 +184,19 @@ Future<void> _pumpFeedRows(
   await tester.pumpAndSettle();
 }
 
+Finder _tooltipWithMessage(String message) => find.byWidgetPredicate(
+  (widget) => widget is Tooltip && widget.message == message,
+);
+
 void main() {
+  setUpAll(() async {
+    final mono = FontLoader('DejavuMono');
+    for (final weight in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+      mono.addFont(rootBundle.load('assets/fonts/JetBrainsMono-$weight.ttf'));
+    }
+    await mono.load();
+  });
+
   testWidgets(
     'all three activity icons fit in the fixed S2 slot at 320px and 1.5x',
     (tester) async {
@@ -206,6 +223,18 @@ void main() {
         expect(find.byTooltip('包含附件'), findsOneWidget);
         expect(find.byTooltip('包含附图'), findsOneWidget);
         expect(find.byTooltip('AI 已解析'), findsOneWidget);
+        final row = find.byType(EditorialFeedRow).last;
+        final avatar = find.descendant(
+          of: row,
+          matching: find.byType(MonogramAvatar),
+        );
+        final avatarBottom = tester.getBottomLeft(avatar).dy;
+        for (final tooltip in ['包含附件', '包含附图', 'AI 已解析']) {
+          expect(
+            tester.getBottomLeft(find.byTooltip(tooltip)).dy,
+            avatarBottom,
+          );
+        }
         expect(tester.takeException(), isNull);
       }
     },
@@ -558,8 +587,35 @@ void main() {
     },
   );
 
+  test('isCreatedToday compares the UTC forum day with the local day', () {
+    for (final localNow in [
+      DateTime(2026, 12, 31, 23, 59),
+      DateTime(2027, 1, 1, 0, 1),
+    ]) {
+      final year = localNow.year;
+      final month = localNow.month;
+      final day = localNow.day;
+      final now = localNow.toUtc();
+      expect(isCreatedToday(DateTime.utc(year, month, day), now: now), isTrue);
+      expect(
+        isCreatedToday(
+          DateTime.utc(year, month, day, 23, 59).toLocal(),
+          now: now,
+        ),
+        isTrue,
+      );
+      for (final otherDay in [
+        DateTime.utc(year, month, day - 1, 23, 59),
+        DateTime.utc(year, month, day + 1),
+        DateTime.utc(year - 1, month, day),
+      ]) {
+        expect(isCreatedToday(otherDay, now: now), isFalse);
+      }
+    }
+  });
+
   testWidgets(
-    'read marks share the title gutter and scale with the first line',
+    'all read states keep the same headline origin and title hierarchy',
     (tester) async {
       const longTitle = '一段很长的标题用来比较两行文字的起笔位置';
       for (final scale in [1.0, 1.5]) {
@@ -591,49 +647,57 @@ void main() {
         );
         final secondLine = boxes.firstWhere((box) => box.top > boxes.first.top);
         expect(secondLine.left, closeTo(boxes.first.left, 0.01));
-        final firstLineHeight = tester.getSize(caughtUp).height;
-        for (final (label, headline, size) in [
-          ('未读帖子 $longTitle', title, 6.0),
-          ('有新回复 带分类的标题', tagged, 7.0),
+        final tokens = DejavuThemeTokens.paper;
+        for (final (headline, weight, color) in [
+          (title, FontWeight.w600, tokens.inkPrimary),
+          (tagged, FontWeight.w500, tokens.inkPrimary),
+          (caughtUp, FontWeight.w400, tokens.inkSecondary),
         ]) {
-          final mark = find.byWidgetPredicate(
-            (w) => w is Semantics && w.properties.label == label,
-          );
-          final rect = tester.getRect(mark);
-          final start = tester.getTopLeft(headline);
-          expect(rect.size, Size.square(size));
-          expect(rect.center.dx, start.dx - 5);
-          expect(rect.center.dy, closeTo(start.dy + firstLineHeight / 2, 0.6));
-          final decoration =
-              tester
-                      .widget<Container>(
-                        find.descendant(
-                          of: mark,
-                          matching: find.byType(Container),
-                        ),
-                      )
-                      .decoration!
-                  as BoxDecoration;
-          expect(decoration.shape, BoxShape.circle);
-          if (size == 6) {
-            expect(decoration.color, DejavuThemeTokens.paper.accentEditorial);
-          } else {
-            expect(decoration.color, isNull);
-            expect(
-              (decoration.border! as Border).top.color,
-              DejavuThemeTokens.paper.accentEditorial,
-            );
-          }
+          final style = tester.widget<Text>(headline).style!;
+          expect(style.fontWeight, weight);
+          expect(style.color, color);
         }
-        final grids = tester.widgetList<FeedRowGrid>(find.byType(FeedRowGrid));
-        expect(grids.last.titleMark, isNull);
         expect(tester.takeException(), isNull);
       }
     },
   );
 
   testWidgets(
-    'one- and two-line posts share track edges regardless of activity icons',
+    'read-state labels are announced once with separate tap actions',
+    (tester) async {
+      var threadOpens = 0;
+      var lastPageOpens = 0;
+      await _pumpFeedRows(tester, [
+        _feedRow(title: '初见主题', openThread: () => threadOpens++),
+        _feedRow(
+          title: '再次访问',
+          state: ThreadReadVisualState.hasNewReplies,
+          openThread: () => threadOpens++,
+          openLastPage: () => lastPageOpens++,
+        ),
+        _feedRow(title: '追平主题', state: ThreadReadVisualState.caughtUp),
+      ]);
+
+      final unread = find.semantics.byLabel(RegExp('未读帖子'));
+      final newReplies = find.semantics.byLabel(RegExp('有新回复'));
+      expect(unread, findsOne);
+      expect(newReplies, findsOne);
+      final unreadLabel = unread.evaluate().single.label;
+      final newRepliesLabel = newReplies.evaluate().single.label;
+      expect('初见主题'.allMatches(unreadLabel), hasLength(1));
+      expect('发帖日期：2024-03-05'.allMatches(unreadLabel), hasLength(1));
+      expect('直达最新回复页'.allMatches(newRepliesLabel), hasLength(1));
+      expect('末回时间：04-11'.allMatches(newRepliesLabel), hasLength(1));
+      expect(find.semantics.byLabel(RegExp('再次访问')), findsOne);
+      tester.semantics.tap(unread);
+      tester.semantics.tap(newReplies);
+      expect(threadOpens, 1);
+      expect(lastPageOpens, 1);
+    },
+  );
+
+  testWidgets(
+    'avatar, headline, activity indicators and metadata share track edges',
     (tester) async {
       const longTitle = '这是一条需要换行的标题，用于验证两行标题的尺寸和对齐';
       const author = 'VeryLongOriginalAuthorWhoCannotFitInOneLine';
@@ -660,26 +724,117 @@ void main() {
         final longRow = rows.at(2);
         Finder inside(Finder finder) =>
             find.descendant(of: longRow, matching: finder);
+        final titleText = inside(find.text(longTitle));
         final avatar = tester.getRect(inside(find.byType(MonogramAvatar)));
-        final title = tester.getRect(inside(find.text(longTitle)));
-        final rail = tester.getRect(inside(find.byTooltip('直达最新回复页')));
-        expect(
-          title.height,
-          closeTo(2 * tester.getSize(find.text('短帖').first).height, 1),
-        );
+        final title = tester.getRect(titleText);
+        final headline = find
+            .ancestor(of: titleText, matching: find.byType(Transform))
+            .first;
+        final badge = find
+            .ancestor(
+              of: inside(find.text('1234')),
+              matching: find.byType(DecoratedBox),
+            )
+            .first;
+        final rail = tester.getRect(inside(_tooltipWithMessage('直达最新回复页')));
+        final glyphs = tester
+            .renderObject<RenderParagraph>(titleText)
+            .getBoxesForSelection(
+              const TextSelection(
+                baseOffset: 0,
+                extentOffset: longTitle.length,
+              ),
+            );
+        expect(glyphs.map((box) => box.top).toSet(), hasLength(2));
         expect(avatar.size, const Size.square(34));
-        expect(avatar.top, title.top);
-        expect(rail.top, title.top);
-        final date = tester.getRect(inside(find.byTooltip('发帖日期：2024-03-05')));
+        expect(avatar.top, tester.getTopLeft(headline).dy);
+        expect(avatar.top, tester.getTopLeft(badge).dy);
+        final titleSize = tester.widget<Text>(titleText).style!.fontSize!;
+        expect(avatar.top - title.top, closeTo(scale * titleSize / 4, 0.01));
+        expect(glyphs.first.top, closeTo(0, 1));
+        expect(
+          tester.getBottomLeft(inside(find.byIcon(FLucideIcons.image))).dy,
+          avatar.bottom,
+        );
         final last = tester.getRect(inside(find.text(poster)));
         final first = tester.getRect(inside(find.text(author)));
         expect(last.width, greaterThan(55));
         expect(first.right + 8, lessThan(last.left));
         expect(last.right + 10, closeTo(rail.left, 0.01));
-        expect(last.bottom, closeTo(date.bottom, 0.01));
-        expect(last.bottom, closeTo(rail.bottom, 0.01));
+        StrutStyle? strut;
+        for (final text in ['24/03', author, poster, '04-11']) {
+          final finder = inside(find.text(text));
+          final rect = tester.getRect(finder);
+          final label = tester.widget<Text>(finder);
+          expect(label.style!.fontSize, scale == 1.0 ? 10.5 : 11);
+          expect(rect.bottom, closeTo(rail.bottom, 0.01));
+          expect(label.strutStyle?.forceStrutHeight, isTrue);
+          strut ??= label.strutStyle;
+          expect(label.strutStyle, strut);
+        }
       }
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'Android headlines lift visible text with or without inline prefixes',
+    (tester) async {
+      const taggedTitle = '转让镜头和配件，支持自提';
+      for (final scale in [1.0, 1.5]) {
+        await _pumpFeedRows(tester, [
+          _feedRow(title: '短帖', count: 100),
+          _feedRow(
+            title: taggedTitle,
+            count: 25,
+            digest: true,
+            category: '摄影器材',
+            trade: const TradeSignal(
+              kind: TradeKind.sold,
+              priceText: '¥4800',
+              isFreeShipping: true,
+            ),
+          ),
+        ], scale: scale);
+        final rows = find.byType(EditorialFeedRow);
+        for (final (index, title, count) in [
+          (0, '短帖', '100'),
+          (1, taggedTitle, '25'),
+        ]) {
+          Finder inside(Finder finder) =>
+              find.descendant(of: rows.at(index), matching: finder);
+          final avatarTop = tester
+              .getTopLeft(inside(find.byType(MonogramAvatar)))
+              .dy;
+          final badge = find
+              .ancestor(
+                of: inside(find.text(count)),
+                matching: find.byType(DecoratedBox),
+              )
+              .first;
+          expect(tester.getTopLeft(badge).dy, avatarTop);
+          final headline = inside(find.textContaining(title));
+          final titleSize = tester.widget<Text>(headline).style!.fontSize!;
+          expect(
+            tester.getTopLeft(headline).dy,
+            closeTo(avatarTop - titleSize * scale * 0.3125, 0.01),
+          );
+          if (index == 1) {
+            expect(inside(find.text('精')), findsOneWidget);
+            final paragraph = tester.renderObject<RenderParagraph>(headline);
+            final start = paragraph.text.toPlainText().indexOf(title);
+            expect(
+              paragraph.getBoxesForSelection(
+                TextSelection(baseOffset: start, extentOffset: start + 1),
+              ),
+              isNotEmpty,
+            );
+          }
+        }
+        expect(tester.takeException(), isNull);
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
   testWidgets(
@@ -690,6 +845,7 @@ void main() {
       await _pumpFeedRows(tester, [
         _feedRow(
           title: '交易帖',
+          state: ThreadReadVisualState.hasNewReplies,
           lastPoster: '发帖人',
           image: true,
           ai: true,
@@ -736,7 +892,7 @@ void main() {
       expect(find.text('楼主'), findsOneWidget);
       expect(find.text('暂无回复'), findsOneWidget);
       expect(find.byIcon(FLucideIcons.cornerDownLeft), findsOneWidget);
-      final rail = find.byTooltip('直达最新回复页').first;
+      final rail = _tooltipWithMessage('直达最新回复页').first;
       expect(tester.getSize(rail).height, greaterThanOrEqualTo(52));
       expect(
         find.descendant(of: rail, matching: find.byType(Icon)),
@@ -791,9 +947,146 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   for (final tokens in [DejavuThemeTokens.paper, DejavuThemeTokens.obsidian]) {
+    final themeName = tokens.isDark ? 'Obsidian' : 'Paper';
+    testWidgets('read-state ticks on the S2 rails in $themeName', (
+      tester,
+    ) async {
+      final olderDateColor = Color.lerp(
+        tokens.accentEditorial,
+        tokens.inkSecondary,
+        0.48,
+      );
+      for (final scale in [1.0, 1.5]) {
+        await _pumpFeedRows(
+          tester,
+          [
+            _feedRow(createdDate: DateTime.utc(2026, 11, 26)),
+            _feedRow(selected: true),
+            _feedRow(state: ThreadReadVisualState.hasNewReplies),
+            _feedRow(state: ThreadReadVisualState.caughtUp),
+          ],
+          scale: scale,
+          tokens: tokens,
+        );
+        final rows = find.byType(EditorialFeedRow);
+        final rectOfTick = find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).borderRadius ==
+                  BorderRadius.zero,
+        );
+        Rect checkTick(Finder finder, Color color) {
+          final rect = tester.getRect(finder);
+          final decoration =
+              tester.widget<DecoratedBox>(finder).decoration as BoxDecoration;
+          expect(rect.size, const Size(2.5, 10.5));
+          expect(decoration.color, color);
+          expect(decoration.border, isNull);
+          expect(decoration.boxShadow, isNull);
+          return rect;
+        }
+
+        for (var i = 0; i < 4; i++) {
+          final row = rows.at(i);
+          Finder inside(Finder finder) =>
+              find.descendant(of: row, matching: finder);
+          final grid = tester.widget<FeedRowGrid>(
+            inside(find.byType(FeedRowGrid)),
+          );
+          final left = tester.getRect(find.byWidget(grid.leading));
+          final middle = tester.getRect(find.byWidget(grid.body));
+          final right = tester.getRect(find.byWidget(grid.trailing));
+          final date = inside(find.text(i == 0 ? '11-26' : '24/03'));
+          final time = inside(find.text('04-11'));
+          final dateStyle = tester.widget<Text>(date).style!;
+          final timeStyle = tester.widget<Text>(time).style!;
+          final dateRect = tester.getRect(date);
+          final timeRect = tester.getRect(time);
+          final tick = inside(rectOfTick);
+          expect(tester.getSize(row).width, 320);
+          expect(left.width, 38);
+          expect(right.width, scale == 1.0 ? 50 : 64);
+          expect(middle.left - left.right, 10);
+          expect(right.left - middle.right, 10);
+          expect(dateStyle.fontFamily, 'DejavuMono');
+          expect(dateStyle.fontSize, scale == 1.0 ? 10.5 : 11);
+          expect(dateStyle.letterSpacing, -0.2);
+          expect(timeStyle.fontFamily, 'DejavuMono');
+          expect(timeStyle.fontSize, dateStyle.fontSize);
+          expect(dateRect.left, greaterThanOrEqualTo(left.left - 0.01));
+          expect(dateRect.right, lessThanOrEqualTo(left.right + 0.01));
+          expect(timeRect.left, greaterThanOrEqualTo(right.left - 0.01));
+          final (dateColor, dateWeight) = switch (i) {
+            0 => (tokens.accentEditorial, FontWeight.w700),
+            1 => (olderDateColor!, FontWeight.w500),
+            _ => (tokens.inkTertiary, FontWeight.w400),
+          };
+          expect(dateStyle.color, dateColor);
+          expect(dateStyle.fontWeight, dateWeight);
+          final newReplies = i == 2;
+          expect(
+            timeStyle.color,
+            newReplies ? tokens.accentEditorial : tokens.inkTertiary,
+          );
+          expect(
+            timeStyle.fontWeight,
+            newReplies ? FontWeight.w700 : FontWeight.w400,
+          );
+          if (i < 2) {
+            final rect = checkTick(
+              tick,
+              i == 0
+                  ? tokens.accentEditorial
+                  : tokens.accentEditorial.withValues(
+                      alpha: tokens.isDark ? 0.52 : 0.50,
+                    ),
+            );
+            expect(dateRect.left - rect.right, closeTo(3.5, 0.01));
+            expect(rect.center.dy, closeTo(dateRect.center.dy, 0.01));
+            final avatar = tester.getRect(inside(find.byType(MonogramAvatar)));
+            expect(
+              (rect.left + dateRect.right) / 2,
+              closeTo(avatar.center.dx, 0.01),
+            );
+            expect(rect.left, greaterThanOrEqualTo(left.left));
+            if (i == 1) {
+              expect(dateStyle.color!.a, 1);
+              expect(
+                contrastRatio(dateStyle.color!, tokens.bgSurface),
+                greaterThanOrEqualTo(4.5),
+              );
+              expect(
+                contrastRatio(dateStyle.color!, tokens.bgActive),
+                greaterThan(5.1),
+              );
+            }
+          } else if (newReplies) {
+            final rect = checkTick(tick, tokens.accentEditorial);
+            final badge = find
+                .ancestor(
+                  of: inside(find.text('5')),
+                  matching: find.byType(DecoratedBox),
+                )
+                .first;
+            expect(rect.right, right.right);
+            expect(rect.right, tester.getRect(badge).right);
+            expect(rect.left - timeRect.right, closeTo(3.5, 0.01));
+            expect(rect.center.dy, closeTo(timeRect.center.dy, 0.01));
+          } else {
+            expect(tick, findsNothing);
+          }
+        }
+        expect(tester.takeException(), isNull);
+      }
+    });
+
     testWidgets(
-      'reply badge state precedence in ${tokens.isDark ? "Obsidian" : "Paper"}',
+      'reply badges preserve heat and mark new replies in $themeName',
       (tester) async {
+        final editorialBorder = tokens.accentEditorial.withValues(
+          alpha: tokens.isDark ? 0.54 : 0.52,
+        );
         final cases = [
           (
             0,
@@ -812,15 +1105,23 @@ void main() {
             FontWeight.w600,
           ),
           (
-            101,
+            25,
             ThreadReadVisualState.hasNewReplies,
-            tokens.accentEditorialSoft,
-            tokens.accentEditorial,
-            tokens.accentEditorial.withValues(alpha: 0.28),
-            FontWeight.w700,
+            tokens.bgSubtle,
+            tokens.inkPrimary,
+            editorialBorder,
+            FontWeight.w600,
           ),
           (
             100,
+            ThreadReadVisualState.hasNewReplies,
+            tokens.semanticWarn.withValues(alpha: 0.12),
+            tokens.semanticWarn,
+            editorialBorder,
+            FontWeight.w700,
+          ),
+          (
+            101,
             ThreadReadVisualState.neverRead,
             tokens.semanticWarn.withValues(alpha: 0.12),
             tokens.semanticWarn,
@@ -851,7 +1152,10 @@ void main() {
           final decoration =
               tester.widget<DecoratedBox>(badge).decoration as BoxDecoration;
           expect(decoration.color, bg);
-          expect((decoration.border as Border?)?.top.color, border);
+          expect(
+            decoration.border,
+            border == null ? null : Border.all(color: border),
+          );
           expect(tester.getSize(badge).height, 20);
         }
       },
@@ -924,8 +1228,10 @@ void main() {
       final db = DejavuDatabase(NativeDatabase.memory());
       final tmp = Directory.systemTemp.createTempSync('dejavu_feed_test_');
       final now = DateTime.utc(2026, 11, 26, 12, 0);
+      final finishInitialLoad = Completer<void>();
 
       final adapter = _FeedStubAdapter((boardId, page, mode) async {
+        await finishInitialLoad.future;
         if (boardId == '6') {
           return ThreadListPage(
             boardId: '6',
@@ -1068,6 +1374,20 @@ void main() {
           ),
         ),
       );
+      List<double> trackEdges(Finder gridFinder) {
+        final grid = tester.widget<FeedRowGrid>(gridFinder);
+        Finder trackFinder(Widget track) =>
+            find.descendant(of: gridFinder, matching: find.byWidget(track));
+        return [
+          for (final track in [grid.leading, grid.body, grid.trailing]) ...[
+            tester.getTopLeft(trackFinder(track)).dx,
+            tester.getTopRight(trackFinder(track)).dx,
+          ],
+        ];
+      }
+
+      final skeletonEdges = trackEdges(find.byType(FeedRowGrid).first);
+      finishInitialLoad.complete();
       await tester.pump();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 80)),
@@ -1081,6 +1401,12 @@ void main() {
       expect(find.textContaining('一条极佳的 Discovery 深度技术讨论帖'), findsOneWidget);
 
       final firstRow = find.byKey(const ValueKey('feed_201'));
+      expect(
+        trackEdges(
+          find.descendant(of: firstRow, matching: find.byType(FeedRowGrid)),
+        ),
+        skeletonEdges,
+      );
       final original = tester.widget<EditorialFeedRow>(firstRow);
       final scroll = tester.widget<ListView>(find.byType(ListView)).controller!;
       scroll.jumpTo(75);

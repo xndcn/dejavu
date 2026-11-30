@@ -12,6 +12,15 @@ import '../../core/avatar_cache.dart';
 
 enum ThreadReadVisualState { neverRead, hasNewReplies, caughtUp }
 
+const _authorRailWidth = 38.0;
+const _avatarSize = 34.0;
+const _replyBadgeHeight = 20.0;
+const _readTickWidth = 2.5;
+const _readTickGap = 3.5;
+const _metadataSize = 10.5;
+const _metadataHeight = 1.4;
+const _dateLetterSpacing = -0.2;
+
 ThreadReadVisualState deriveReadVisualState(
   ThreadSummary thread,
   ReadProgress? progress,
@@ -23,7 +32,7 @@ ThreadReadVisualState deriveReadVisualState(
   return ThreadReadVisualState.caughtUp;
 }
 
-/// Editorial feed row with 3-state read dot, squircle UCenter avatar,
+/// Editorial feed row with read-state ticks on the date and activity rails,
 /// Buy & Sell price badges, fluid mobile swipe actions, and 150ms intent prefetch.
 class EditorialFeedRow extends StatefulWidget {
   const EditorialFeedRow({
@@ -37,6 +46,7 @@ class EditorialFeedRow extends StatefulWidget {
     required this.onOpenLastPage,
     required this.onPrefetchIntent,
     super.key,
+    this.now,
     this.highlighted = false,
     this.enableSwipeActions = false,
     this.showBottomBorder = true,
@@ -48,6 +58,7 @@ class EditorialFeedRow extends StatefulWidget {
 
   final ThreadSummary thread;
   final ThreadReadVisualState readState;
+  final DateTime? now;
   final bool selected;
   final bool highlighted;
   final bool hasAiSummary;
@@ -95,6 +106,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final isDesktop = DejavuMotion.isDesktopPlatform();
+    final now = widget.now ?? DateTime.now();
 
     final bgColor = widget.selected
         ? tokens.bgActive
@@ -124,6 +136,8 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
         child: FeedRowGrid(
           leading: _AuthorRail(
             thread: widget.thread,
+            readState: widget.readState,
+            now: now,
             imageProvider: widget.avatarUri == null
                 ? null
                 : AvatarImageProvider(
@@ -132,12 +146,6 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                     uri: widget.avatarUri!,
                   ),
           ),
-          titleMark: widget.readState == ThreadReadVisualState.caughtUp
-              ? null
-              : _TitleReadMark(
-                  state: widget.readState,
-                  title: widget.thread.title,
-                ),
           body: Column(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -150,17 +158,26 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
               _Byline(thread: widget.thread, readState: widget.readState),
             ],
           ),
-          trailing: Tooltip(
-            triggerMode: TooltipTriggerMode.manual,
-            message: '直达最新回复页',
-            waitDuration: const Duration(milliseconds: 500),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: widget.onOpenLastPage,
-              child: _ActivityRail(
-                thread: widget.thread,
-                readState: widget.readState,
-                hasAiSummary: widget.hasAiSummary,
+          trailing: Semantics(
+            container: true,
+            button: true,
+            label: '直达最新回复页',
+            onTap: widget.onOpenLastPage,
+            child: Tooltip(
+              excludeFromSemantics: true,
+              triggerMode: TooltipTriggerMode.manual,
+              message: '直达最新回复页',
+              waitDuration: const Duration(milliseconds: 500),
+              child: GestureDetector(
+                excludeFromSemantics: true,
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onOpenLastPage,
+                child: _ActivityRail(
+                  thread: widget.thread,
+                  readState: widget.readState,
+                  hasAiSummary: widget.hasAiSummary,
+                  now: now,
+                ),
               ),
             ),
           ),
@@ -392,12 +409,10 @@ class FeedRowGrid extends StatelessWidget {
     required this.leading,
     required this.body,
     required this.trailing,
-    this.titleMark,
     super.key,
   });
 
   final Widget leading;
-  final Widget? titleMark;
   final Widget body;
   final Widget trailing;
 
@@ -408,7 +423,7 @@ class FeedRowGrid extends StatelessWidget {
   }
 
   static double bylineHeight(BuildContext context) =>
-      MediaQuery.textScalerOf(context).scale(11.5) * 1.35;
+      _metadataFontSize(context) * _metadataHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -421,25 +436,14 @@ class FeedRowGrid extends StatelessWidget {
       // avatar to determine row height, a full scaled line below a long post.
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          minHeight: (twoLineHeight - 12).clamp(52, double.infinity),
+          minHeight: (twoLineHeight - 16).clamp(52, double.infinity),
         ),
         child: IntrinsicHeight(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(width: 38, child: leading),
-              SizedBox(
-                width: 10,
-                child: titleMark == null
-                    ? null
-                    : Align(
-                        alignment: Alignment.topCenter,
-                        child: SizedBox(
-                          height: titleLineHeight(context),
-                          child: Center(child: titleMark),
-                        ),
-                      ),
-              ),
+              SizedBox(width: _authorRailWidth, child: leading),
+              const SizedBox(width: 10),
               Expanded(child: body),
               const SizedBox(width: 10),
               SizedBox(
@@ -454,40 +458,106 @@ class FeedRowGrid extends StatelessWidget {
   }
 }
 
+double _metadataFontSize(BuildContext context) {
+  // The date is five JetBrains Mono glyphs (0.6em each) plus the fixed tick
+  // and gap. Fit the whole footer to this width so all four labels scale alike.
+  const maxFontSize =
+      (_authorRailWidth -
+          _readTickWidth -
+          _readTickGap -
+          5 * _dateLetterSpacing) /
+      (5 * 0.6);
+  return MediaQuery.textScalerOf(
+    context,
+  ).scale(_metadataSize).clamp(0, maxFontSize);
+}
+
+class _FeedMetadataText extends StatelessWidget {
+  const _FeedMetadataText(
+    this.text, {
+    required this.style,
+    this.semanticsLabel,
+  });
+
+  final String text;
+  final TextStyle style;
+  final String? semanticsLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final fontSize = _metadataFontSize(context);
+    final line = DejavuTypography.of(
+      context,
+    ).metaMono.copyWith(fontSize: fontSize, height: _metadataHeight);
+    return Text(
+      text,
+      textScaler: TextScaler.noScaling,
+      strutStyle: StrutStyle.fromTextStyle(line, forceStrutHeight: true),
+      style: style.copyWith(fontSize: fontSize, height: _metadataHeight),
+      semanticsLabel: semanticsLabel,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+}
+
 class _AuthorRail extends StatelessWidget {
-  const _AuthorRail({required this.thread, required this.imageProvider});
+  const _AuthorRail({
+    required this.thread,
+    required this.readState,
+    required this.now,
+    required this.imageProvider,
+  });
 
   final ThreadSummary thread;
+  final ThreadReadVisualState readState;
+  final DateTime now;
   final ImageProvider? imageProvider;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
+    final unread = readState == ThreadReadVisualState.neverRead;
+    final (tickColor, dateColor, dateWeight) = switch ((
+      unread,
+      isCreatedToday(thread.createdDate, now: now),
+    )) {
+      (true, true) => (
+        tokens.accentEditorial,
+        tokens.accentEditorial,
+        FontWeight.w700,
+      ),
+      (true, false) => (
+        tokens.accentEditorial.withValues(alpha: tokens.isDark ? 0.52 : 0.50),
+        _olderUnreadDateColor(tokens),
+        FontWeight.w500,
+      ),
+      _ => (null, tokens.inkTertiary, FontWeight.w400),
+    };
+    final dateLabel = '发帖日期：${formatCreatedDate(thread.createdDate, now: now)}';
     return Column(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         MonogramAvatar(
           name: thread.authorName,
           seed: thread.authorId,
-          size: 34,
+          size: _avatarSize,
           imageProvider: imageProvider,
         ),
         const SizedBox(height: 4),
         Tooltip(
+          excludeFromSemantics: true,
           triggerMode: TooltipTriggerMode.manual,
-          message: '发帖日期：${formatCreatedDate(thread.createdDate)}',
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              formatCompactCreatedDate(thread.createdDate),
-              style: DejavuTypography.of(context).metaMono.copyWith(
-                fontSize: 10,
-                height: 1.4,
-                color: tokens.inkTertiary,
-                letterSpacing: -0.2,
-              ),
-              maxLines: 1,
-              softWrap: false,
+          message: dateLabel,
+          child: _RailTimestamp(
+            formatCompactCreatedDate(thread.createdDate, now: now),
+            semanticsLabel: unread ? '未读帖子，$dateLabel' : dateLabel,
+            leadingTick: tickColor,
+            style: DejavuTypography.of(context).metaMono.copyWith(
+              color: dateColor,
+              fontWeight: dateWeight,
+              letterSpacing: _dateLetterSpacing,
             ),
           ),
         ),
@@ -496,30 +566,8 @@ class _AuthorRail extends StatelessWidget {
   }
 }
 
-class _TitleReadMark extends StatelessWidget {
-  const _TitleReadMark({required this.state, required this.title});
-
-  final ThreadReadVisualState state;
-  final String title;
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = DejavuThemeTokens.of(context).accentEditorial;
-    final unread = state == ThreadReadVisualState.neverRead;
-    return Semantics(
-      label: unread ? '未读帖子 $title' : '有新回复 $title',
-      child: Container(
-        width: unread ? 6 : 7,
-        height: unread ? 6 : 7,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: unread ? accent : null,
-          border: unread ? null : Border.all(color: accent, width: 1.5),
-        ),
-      ),
-    );
-  }
-}
+Color _olderUnreadDateColor(DejavuThemeTokens tokens) =>
+    Color.lerp(tokens.accentEditorial, tokens.inkSecondary, 0.48)!;
 
 class _ThreadHeadline extends StatelessWidget {
   const _ThreadHeadline({required this.thread, required this.readState});
@@ -531,6 +579,13 @@ class _ThreadHeadline extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    final isAndroid = defaultTargetPlatform == TargetPlatform.android;
+    final titleSize = type.feedTitle.fontSize!;
+    // Android's fallback glyphs need a little more lift for their visible
+    // strokes to start level with the avatar and reply badge.
+    final insetFraction = isAndroid ? 0.3125 : 0.25;
+    final titleInset =
+        MediaQuery.textScalerOf(context).scale(titleSize) * insetFraction;
     final trade = thread.tradeSignal;
     final sold = trade?.kind == TradeKind.sold;
     final muted = sold || readState == ThreadReadVisualState.caughtUp;
@@ -564,48 +619,56 @@ class _ThreadHeadline extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
-          child: Text.rich(
-            TextSpan(
-              children: [
-                if (tags.isNotEmpty)
-                  WidgetSpan(
-                    alignment: PlaceholderAlignment.middle,
-                    // WidgetSpan scales the whole prefix. Fit it on one line so
-                    // a fully tagged trade post still has room for its title.
-                    child: MediaQuery.withNoTextScaling(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (final tag in tags)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 3),
-                                child: tag,
-                              ),
-                          ],
+          child: Transform.translate(
+            offset: Offset(0, -titleInset),
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  if (tags.isNotEmpty)
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      // WidgetSpan scales the whole prefix. Fit it on one line so
+                      // a fully tagged trade post still has room for its title.
+                      child: MediaQuery.withNoTextScaling(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final tag in tags)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 3),
+                                  child: tag,
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
+                  TextSpan(
+                    text: thread.title,
+                    style: sold
+                        ? const TextStyle(
+                            decoration: TextDecoration.lineThrough,
+                          )
+                        : null,
                   ),
-                TextSpan(
-                  text: thread.title,
-                  style: sold
-                      ? const TextStyle(decoration: TextDecoration.lineThrough)
-                      : null,
-                ),
-              ],
+                ],
+              ),
+              style: type.feedTitle.copyWith(
+                fontWeight: muted
+                    ? FontWeight.w400
+                    : readState == ThreadReadVisualState.hasNewReplies
+                    ? FontWeight.w500
+                    : FontWeight.w600,
+                color: muted ? tokens.inkSecondary : tokens.inkPrimary,
+              ),
+              textHeightBehavior: const TextHeightBehavior(
+                applyHeightToFirstAscent: false,
+              ),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
             ),
-            style: type.feedTitle.copyWith(
-              fontWeight: muted
-                  ? FontWeight.w400
-                  : readState == ThreadReadVisualState.hasNewReplies
-                  ? FontWeight.w500
-                  : FontWeight.w600,
-              color: muted ? tokens.inkSecondary : tokens.inkPrimary,
-            ),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
           ),
         ),
         if (trade?.priceText case final price?) ...[
@@ -654,23 +717,23 @@ class _Byline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    final style = DejavuTypography.of(context).uiLabel.copyWith(
-      fontSize: 11.5,
-      fontWeight: FontWeight.w500,
-      height: 1.35,
-      color: tokens.inkSecondary,
+    final style = DejavuTypography.of(
+      context,
+    ).uiLabel.copyWith(fontWeight: FontWeight.w500, color: tokens.inkSecondary);
+    final selfReply = thread.lastPosterName == thread.authorName;
+    final lastPoster = _FeedMetadataText(
+      selfReply ? '楼主' : thread.lastPosterName,
+      style: !selfReply && readState == ThreadReadVisualState.caughtUp
+          ? style.copyWith(color: tokens.inkTertiary)
+          : style,
     );
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         Flexible(
           flex: 46,
-          child: Text(
-            thread.authorName,
-            style: style,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+          child: _FeedMetadataText(thread.authorName, style: style),
         ),
         const SizedBox(width: 8),
         Expanded(
@@ -680,12 +743,9 @@ class _Byline extends StatelessWidget {
             children: [
               if (thread.replyCount <= 0)
                 Flexible(
-                  child: Text(
+                  child: _FeedMetadataText(
                     '暂无回复',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                     style: style.copyWith(
-                      fontSize: 10.5,
                       color: tokens.inkTertiary.withValues(alpha: 0.72),
                     ),
                   ),
@@ -698,22 +758,20 @@ class _Byline extends StatelessWidget {
                 ),
                 const SizedBox(width: 3),
                 Flexible(
-                  child: thread.lastPosterName == thread.authorName
-                      ? _MicroTag(
-                          '楼主',
-                          bg: tokens.bgSubtle,
-                          fg: tokens.inkSecondary,
-                        )
-                      : Text(
-                          thread.lastPosterName,
-                          style: style.copyWith(
-                            color: readState == ThreadReadVisualState.caughtUp
-                                ? tokens.inkTertiary
-                                : tokens.inkSecondary,
+                  child: selfReply
+                      ? DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: tokens.bgSubtle,
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rXs,
+                            ),
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: lastPoster,
+                          ),
+                        )
+                      : lastPoster,
                 ),
               ],
             ],
@@ -729,98 +787,167 @@ class _ActivityRail extends StatelessWidget {
     required this.thread,
     required this.readState,
     required this.hasAiSummary,
+    required this.now,
   });
 
   final ThreadSummary thread;
   final ThreadReadVisualState readState;
   final bool hasAiSummary;
+  final DateTime now;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
+    final hasNewReplies = readState == ThreadReadVisualState.hasNewReplies;
+    final time = formatLastPostTime(thread.lastPostAt, now: now);
+    final timeLabel = '末回时间：$time';
     return Column(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        _ReplyBadge(count: thread.replyCount, readState: readState),
-        // Reserve the same slot for every row, including posts without icons.
+        // The badge and indicators share the top and bottom edges of the avatar.
         SizedBox(
-          height: 22,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerRight,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (thread.hasImage)
-                  Tooltip(
-                    triggerMode: TooltipTriggerMode.manual,
-                    message: '包含附图',
-                    child: Icon(
-                      FLucideIcons.image,
-                      size: 12,
-                      color: tokens.inkTertiary,
+          height: _avatarSize,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              _ReplyBadge(count: thread.replyCount, readState: readState),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (thread.hasImage)
+                    Tooltip(
+                      triggerMode: TooltipTriggerMode.manual,
+                      message: '包含附图',
+                      child: Icon(
+                        FLucideIcons.image,
+                        size: 12,
+                        color: tokens.inkTertiary,
+                      ),
                     ),
-                  ),
-                if (thread.hasAttachment) ...[
-                  if (thread.hasImage) const SizedBox(width: 3),
-                  Tooltip(
-                    message: '包含附件',
-                    triggerMode: TooltipTriggerMode.manual,
-                    child: Icon(
-                      FLucideIcons.paperclip,
-                      size: 12,
-                      color: tokens.inkTertiary,
+                  if (thread.hasAttachment) ...[
+                    if (thread.hasImage) const SizedBox(width: 3),
+                    Tooltip(
+                      message: '包含附件',
+                      triggerMode: TooltipTriggerMode.manual,
+                      child: Icon(
+                        FLucideIcons.paperclip,
+                        size: 12,
+                        color: tokens.inkTertiary,
+                      ),
                     ),
-                  ),
-                ],
-                if ((thread.hasImage || thread.hasAttachment) && hasAiSummary)
-                  const SizedBox(width: 3),
-                if (hasAiSummary)
-                  Tooltip(
-                    triggerMode: TooltipTriggerMode.manual,
-                    message: 'AI 已解析',
-                    child: Container(
-                      width: 16,
-                      height: 16,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: tokens.accentAiSoft,
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rXs,
+                  ],
+                  if ((thread.hasImage || thread.hasAttachment) && hasAiSummary)
+                    const SizedBox(width: 3),
+                  if (hasAiSummary)
+                    Tooltip(
+                      triggerMode: TooltipTriggerMode.manual,
+                      message: 'AI 已解析',
+                      child: Container(
+                        width: 16,
+                        height: 12,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: tokens.accentAiSoft,
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rXs,
+                          ),
+                        ),
+                        child: Icon(
+                          FLucideIcons.sparkles,
+                          size: 10.5,
+                          color: tokens.accentAi,
                         ),
                       ),
-                      child: Icon(
-                        FLucideIcons.sparkles,
-                        size: 10.5,
-                        color: tokens.accentAi,
-                      ),
                     ),
-                  ),
-              ],
-            ),
+                ],
+              ),
+            ],
           ),
         ),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerRight,
-          child: Text(
-            formatLastPostTime(thread.lastPostAt),
-            maxLines: 1,
-            softWrap: false,
-            style: DejavuTypography.of(context).metaMono.copyWith(
-              fontSize: 10.5,
-              height: 1.4,
-              color: readState == ThreadReadVisualState.hasNewReplies
-                  ? tokens.inkSecondary
-                  : tokens.inkTertiary,
-            ),
+        const SizedBox(height: 4),
+        _RailTimestamp(
+          time,
+          semanticsLabel: hasNewReplies ? '有新回复，$timeLabel' : timeLabel,
+          trailingTick: hasNewReplies ? tokens.accentEditorial : null,
+          style: DejavuTypography.of(context).metaMono.copyWith(
+            color: hasNewReplies ? tokens.accentEditorial : tokens.inkTertiary,
+            fontWeight: hasNewReplies ? FontWeight.w700 : FontWeight.w400,
           ),
         ),
       ],
     );
   }
 }
+
+class _RailTimestamp extends StatelessWidget {
+  const _RailTimestamp(
+    this.text, {
+    required this.style,
+    required this.semanticsLabel,
+    this.leadingTick,
+    this.trailingTick,
+  });
+
+  final String text;
+  final TextStyle style;
+  final String semanticsLabel;
+  final Color? leadingTick;
+  final Color? trailingTick;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (leadingTick case final color?) ...[
+          _ReadTick(color: color),
+          const SizedBox(width: _readTickGap),
+        ],
+        // Keep the tick and its gap fixed even when the label has to scale down.
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: _FeedMetadataText(
+              text,
+              style: style,
+              semanticsLabel: semanticsLabel,
+            ),
+          ),
+        ),
+        if (trailingTick case final color?) ...[
+          const SizedBox(width: _readTickGap),
+          _ReadTick(color: color),
+        ],
+      ],
+    );
+  }
+}
+
+class _ReadTick extends StatelessWidget {
+  const _ReadTick({required this.color});
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: _readTickWidth,
+      height: 10.5,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.zero,
+        ),
+      ),
+    );
+  }
+}
+
+Color _newRepliesBorderColor(DejavuThemeTokens tokens) =>
+    tokens.accentEditorial.withValues(alpha: tokens.isDark ? 0.54 : 0.52);
 
 class _ReplyBadge extends StatelessWidget {
   const _ReplyBadge({required this.count, required this.readState});
@@ -831,6 +958,10 @@ class _ReplyBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
+    final hasNewReplies = readState == ThreadReadVisualState.hasNewReplies;
+    final newRepliesBorder = hasNewReplies
+        ? _newRepliesBorderColor(tokens)
+        : null;
     final (background, foreground, border, weight) = switch ((
       count,
       readState,
@@ -847,23 +978,22 @@ class _ReplyBadge extends StatelessWidget {
         null,
         FontWeight.w500,
       ),
-      (_, ThreadReadVisualState.hasNewReplies) => (
-        tokens.accentEditorialSoft,
-        tokens.accentEditorial,
-        tokens.accentEditorial.withValues(alpha: 0.28),
-        FontWeight.w700,
-      ),
       (>= 100, _) => (
         tokens.semanticWarn.withValues(alpha: 0.12),
         tokens.semanticWarn,
-        tokens.semanticWarn.withValues(alpha: 0.28),
+        newRepliesBorder ?? tokens.semanticWarn.withValues(alpha: 0.28),
         FontWeight.w700,
       ),
-      _ => (tokens.bgSubtle, tokens.inkSecondary, null, FontWeight.w600),
+      _ => (
+        tokens.bgSubtle,
+        hasNewReplies ? tokens.inkPrimary : tokens.inkSecondary,
+        newRepliesBorder,
+        FontWeight.w600,
+      ),
     };
     return Container(
       constraints: const BoxConstraints(minWidth: 34),
-      height: 20,
+      height: _replyBadgeHeight,
       padding: const EdgeInsets.symmetric(horizontal: 7),
       decoration: BoxDecoration(
         color: background,
@@ -948,6 +1078,15 @@ String formatCompactCreatedDate(DateTime createdUtc, {DateTime? now}) {
   }
   final year = (date.year % 100).toString().padLeft(2, '0');
   return '$year/$month';
+}
+
+/// Compares the forum's UTC calendar date with the current local calendar date.
+bool isCreatedToday(DateTime createdUtc, {DateTime? now}) {
+  final date = createdUtc.toUtc();
+  final reference = (now ?? DateTime.now()).toLocal();
+  return date.year == reference.year &&
+      date.month == reference.month &&
+      date.day == reference.day;
 }
 
 /// Formats the local last-post instant as HH:mm today and MM-dd otherwise.

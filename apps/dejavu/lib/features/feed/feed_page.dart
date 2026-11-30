@@ -1762,13 +1762,14 @@ class _FeedSkeletonRow extends StatelessWidget {
             ],
           ),
           body: Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               for (final width in [240.0, 128.0])
                 SizedBox(
                   height: FeedRowGrid.titleLineHeight(context),
                   child: Align(
-                    alignment: Alignment.centerLeft,
+                    alignment: Alignment.topLeft,
                     child: EditorialPulseSkeleton(width: width, height: 13),
                   ),
                 ),
@@ -1777,6 +1778,7 @@ class _FeedSkeletonRow extends StatelessWidget {
                 height: FeedRowGrid.bylineHeight(context),
                 child: const Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Flexible(
                       child: EditorialPulseSkeleton(width: 44, height: 10),

@@ -15,7 +15,7 @@
 
 | 动效层级 | Linux 桌面端 | Android 移动端 | 缓动曲线 / 物理模型 | 典型场景 |
 |---|---|---|---|---|
-| **Micro（微反馈）** | `110ms` | `140ms` | `Curves.easeOutCubic` | Hover 表面色变化、按钮按压缩放（`0.985`）、未读点消失、引用芯片按压 |
+| **Micro（微反馈）** | `110ms` | `140ms` | `Curves.easeOutCubic` | Hover 表面色变化、按钮按压缩放（`0.985`）、引用芯片按压 |
 | **Standard（状态过渡）** | `180ms` | `260ms` | `Curves.easeOutQuart` | 主题色板切换、Tab 指示线滑动、第三栏 AI 侧边栏展开/收起、桌面双栏切帖淡入 |
 | **Expressive（空间转场）** | `240ms` | `340ms` | 临界阻尼弹簧 `SpringDescription(mass: 1, stiffness: 320, damping: 28)` | 移动端详情路由入栈、三段式 AI Sheet 拖拽吸附、全屏图片画廊 Hero 缩放与下拉关闭 |
 | **Spotlight（定位脉冲）** | `650ms` | `650ms` | `0→150ms` 淡入，`150→650ms` 缓出 | 点击引用或 AI `[n]` 跳楼后，目标楼层柔和 `accentEditorialSoft`/`accentAiSoft` 扫光高亮 |
