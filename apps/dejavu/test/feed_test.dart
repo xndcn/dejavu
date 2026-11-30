@@ -116,6 +116,7 @@ EditorialFeedRow _feedRow({
   DateTime? createdDate,
   DateTime? now,
   bool selected = false,
+  bool highlighted = false,
   bool image = false,
   bool attachment = false,
   bool ai = false,
@@ -147,6 +148,7 @@ EditorialFeedRow _feedRow({
     readState: state,
     now: now ?? DateTime(2026, 11, 26, 12),
     selected: selected,
+    highlighted: highlighted,
     hasAiSummary: ai,
     avatarCache: AvatarDiskCache(Directory.systemTemp),
     avatarUri: null,
@@ -198,7 +200,7 @@ void main() {
   });
 
   testWidgets(
-    'all three activity icons fit in the fixed S2 slot at 320px and 1.5x',
+    'all three activity icons fit in the fixed activity slot at 320px and 1.5x',
     (tester) async {
       for (final tokens in [
         DejavuThemeTokens.paper,
@@ -587,33 +589,6 @@ void main() {
     },
   );
 
-  test('isCreatedToday compares the UTC forum day with the local day', () {
-    for (final localNow in [
-      DateTime(2026, 12, 31, 23, 59),
-      DateTime(2027, 1, 1, 0, 1),
-    ]) {
-      final year = localNow.year;
-      final month = localNow.month;
-      final day = localNow.day;
-      final now = localNow.toUtc();
-      expect(isCreatedToday(DateTime.utc(year, month, day), now: now), isTrue);
-      expect(
-        isCreatedToday(
-          DateTime.utc(year, month, day, 23, 59).toLocal(),
-          now: now,
-        ),
-        isTrue,
-      );
-      for (final otherDay in [
-        DateTime.utc(year, month, day - 1, 23, 59),
-        DateTime.utc(year, month, day + 1),
-        DateTime.utc(year - 1, month, day),
-      ]) {
-        expect(isCreatedToday(otherDay, now: now), isFalse);
-      }
-    }
-  });
-
   testWidgets(
     'all read states keep the same headline origin and title hierarchy',
     (tester) async {
@@ -651,7 +626,11 @@ void main() {
         for (final (headline, weight, color) in [
           (title, FontWeight.w600, tokens.inkPrimary),
           (tagged, FontWeight.w500, tokens.inkPrimary),
-          (caughtUp, FontWeight.w400, tokens.inkSecondary),
+          (
+            caughtUp,
+            FontWeight.w400,
+            Color.lerp(tokens.inkSecondary, tokens.inkTertiary, 0.30)!,
+          ),
         ]) {
           final style = tester.widget<Text>(headline).style!;
           expect(style.fontWeight, weight);
@@ -673,6 +652,7 @@ void main() {
           title: '再次访问',
           state: ThreadReadVisualState.hasNewReplies,
           openThread: () => threadOpens++,
+          count: 25,
           openLastPage: () => lastPageOpens++,
         ),
         _feedRow(title: '追平主题', state: ThreadReadVisualState.caughtUp),
@@ -686,12 +666,26 @@ void main() {
       final newRepliesLabel = newReplies.evaluate().single.label;
       expect('初见主题'.allMatches(unreadLabel), hasLength(1));
       expect('发帖日期：2024-03-05'.allMatches(unreadLabel), hasLength(1));
-      expect('直达最新回复页'.allMatches(newRepliesLabel), hasLength(1));
-      expect('末回时间：04-11'.allMatches(newRepliesLabel), hasLength(1));
-      expect(find.semantics.byLabel(RegExp('再次访问')), findsOne);
+      expect('再次访问'.allMatches(newRepliesLabel), hasLength(1));
+      final latestReply = find.semantics.byLabel(
+        RegExp(r'直达最新回复页[\s\S]*\b25\b[\s\S]*末回时间：04-11'),
+      );
+      expect(latestReply, findsOne);
+      expect(
+        latestReply
+            .evaluate()
+            .single
+            .getSemanticsData()
+            .flagsCollection
+            .isButton,
+        isTrue,
+      );
       tester.semantics.tap(unread);
       tester.semantics.tap(newReplies);
-      expect(threadOpens, 1);
+      expect(threadOpens, 2);
+      expect(lastPageOpens, 0);
+      tester.semantics.tap(latestReply);
+      expect(threadOpens, 2);
       expect(lastPageOpens, 1);
     },
   );
@@ -766,7 +760,7 @@ void main() {
           final finder = inside(find.text(text));
           final rect = tester.getRect(finder);
           final label = tester.widget<Text>(finder);
-          expect(label.style!.fontSize, scale == 1.0 ? 10.5 : 11);
+          expect(label.style!.fontSize, scale == 1.0 ? 10.5 : 13.0);
           expect(rect.bottom, closeTo(rail.bottom, 0.01));
           expect(label.strutStyle?.forceStrutHeight, isTrue);
           strut ??= label.strutStyle;
@@ -865,6 +859,12 @@ void main() {
       final headline = find.textContaining('交易帖');
       final paragraph = tester.renderObject<RenderParagraph>(headline);
       final headlineText = tester.widget<Text>(headline);
+      final tokens = DejavuThemeTokens.paper;
+      expect(headlineText.style?.fontWeight, FontWeight.w400);
+      expect(
+        headlineText.style?.color,
+        Color.lerp(tokens.inkSecondary, tokens.inkTertiary, 0.30),
+      );
       final spans = (headlineText.textSpan! as TextSpan).children!;
       expect(headlineText.style?.decoration, isNot(TextDecoration.lineThrough));
       expect(
@@ -948,200 +948,329 @@ void main() {
 
   for (final tokens in [DejavuThemeTokens.paper, DejavuThemeTokens.obsidian]) {
     final themeName = tokens.isDark ? 'Obsidian' : 'Paper';
-    testWidgets('read-state ticks on the S2 rails in $themeName', (
-      tester,
-    ) async {
-      final olderDateColor = Color.lerp(
-        tokens.accentEditorial,
-        tokens.inkSecondary,
-        0.48,
-      );
-      for (final scale in [1.0, 1.5]) {
-        await _pumpFeedRows(
-          tester,
-          [
-            _feedRow(createdDate: DateTime.utc(2026, 11, 26)),
-            _feedRow(selected: true),
-            _feedRow(state: ThreadReadVisualState.hasNewReplies),
-            _feedRow(state: ThreadReadVisualState.caughtUp),
-          ],
-          scale: scale,
-          tokens: tokens,
-        );
-        final rows = find.byType(EditorialFeedRow);
-        final rectOfTick = find.byWidgetPredicate(
-          (widget) =>
-              widget is DecoratedBox &&
-              widget.decoration is BoxDecoration &&
-              (widget.decoration as BoxDecoration).borderRadius ==
-                  BorderRadius.zero,
-        );
-        Rect checkTick(Finder finder, Color color) {
-          final rect = tester.getRect(finder);
-          final decoration =
-              tester.widget<DecoratedBox>(finder).decoration as BoxDecoration;
-          expect(rect.size, const Size(2.5, 10.5));
-          expect(decoration.color, color);
-          expect(decoration.border, isNull);
-          expect(decoration.boxShadow, isNull);
-          return rect;
-        }
+    final caughtUpMetadata = Color.lerp(
+      tokens.inkSecondary,
+      tokens.inkTertiary,
+      tokens.isDark ? 0.40 : 0.32,
+    )!;
+    testWidgets(
+      'S3-C aligns platform spines and right-edge focus in $themeName',
+      (tester) async {
+        final isDesktop = DejavuMotion.isDesktopPlatform();
+        final newRepliesSpine = Color.lerp(
+          tokens.inkPrimary,
+          tokens.inkSecondary,
+          tokens.isDark ? 0.72 : 0.78,
+        )!;
 
-        for (var i = 0; i < 4; i++) {
-          final row = rows.at(i);
-          Finder inside(Finder finder) =>
-              find.descendant(of: row, matching: finder);
-          final grid = tester.widget<FeedRowGrid>(
-            inside(find.byType(FeedRowGrid)),
+        for (final scale in [1.0, 1.5]) {
+          await _pumpFeedRows(
+            tester,
+            [
+              _feedRow(createdDate: DateTime.utc(2026, 11, 26)),
+              _feedRow(selected: true),
+              _feedRow(
+                highlighted: true,
+                state: ThreadReadVisualState.hasNewReplies,
+              ),
+              _feedRow(state: ThreadReadVisualState.caughtUp),
+            ],
+            scale: scale,
+            tokens: tokens,
           );
-          final left = tester.getRect(find.byWidget(grid.leading));
-          final middle = tester.getRect(find.byWidget(grid.body));
-          final right = tester.getRect(find.byWidget(grid.trailing));
-          final date = inside(find.text(i == 0 ? '11-26' : '24/03'));
-          final time = inside(find.text('04-11'));
-          final dateStyle = tester.widget<Text>(date).style!;
-          final timeStyle = tester.widget<Text>(time).style!;
-          final dateRect = tester.getRect(date);
-          final timeRect = tester.getRect(time);
-          final tick = inside(rectOfTick);
-          expect(tester.getSize(row).width, 320);
-          expect(left.width, 38);
-          expect(right.width, scale == 1.0 ? 50 : 64);
-          expect(middle.left - left.right, 10);
-          expect(right.left - middle.right, 10);
-          expect(dateStyle.fontFamily, 'DejavuMono');
-          expect(dateStyle.fontSize, scale == 1.0 ? 10.5 : 11);
-          expect(dateStyle.letterSpacing, -0.2);
-          expect(timeStyle.fontFamily, 'DejavuMono');
-          expect(timeStyle.fontSize, dateStyle.fontSize);
-          expect(dateRect.left, greaterThanOrEqualTo(left.left - 0.01));
-          expect(dateRect.right, lessThanOrEqualTo(left.right + 0.01));
-          expect(timeRect.left, greaterThanOrEqualTo(right.left - 0.01));
-          final (dateColor, dateWeight) = switch (i) {
-            0 => (tokens.accentEditorial, FontWeight.w700),
-            1 => (olderDateColor!, FontWeight.w500),
-            _ => (tokens.inkTertiary, FontWeight.w400),
-          };
-          expect(dateStyle.color, dateColor);
-          expect(dateStyle.fontWeight, dateWeight);
-          final newReplies = i == 2;
-          expect(
-            timeStyle.color,
-            newReplies ? tokens.accentEditorial : tokens.inkTertiary,
-          );
-          expect(
-            timeStyle.fontWeight,
-            newReplies ? FontWeight.w700 : FontWeight.w400,
-          );
-          if (i < 2) {
-            final rect = checkTick(
-              tick,
-              i == 0
-                  ? tokens.accentEditorial
-                  : tokens.accentEditorial.withValues(
-                      alpha: tokens.isDark ? 0.52 : 0.50,
-                    ),
-            );
-            expect(dateRect.left - rect.right, closeTo(3.5, 0.01));
-            expect(rect.center.dy, closeTo(dateRect.center.dy, 0.01));
-            final avatar = tester.getRect(inside(find.byType(MonogramAvatar)));
+
+          final rows = find.byType(EditorialFeedRow);
+          for (final (index, spineColor, rowColor, edgeColor) in [
+            (0, tokens.accentEditorial, Colors.transparent, Colors.transparent),
+            (
+              1,
+              tokens.accentEditorial,
+              tokens.bgActive,
+              tokens.accentEditorial,
+            ),
+            (
+              2,
+              newRepliesSpine,
+              tokens.bgSubtle.withValues(alpha: 0.72),
+              tokens.borderStrong,
+            ),
+            (3, null, Colors.transparent, Colors.transparent),
+          ]) {
+            final row = rows.at(index);
+            Finder inside(Finder finder) =>
+                find.descendant(of: row, matching: finder);
+            final frame = tester.getRect(row);
+            final decoration =
+                tester
+                        .widget<AnimatedContainer>(
+                          inside(find.byType(AnimatedContainer)),
+                        )
+                        .decoration
+                    as BoxDecoration;
+            expect(decoration.color, rowColor);
             expect(
-              (rect.left + dateRect.right) / 2,
-              closeTo(avatar.center.dx, 0.01),
+              decoration.border,
+              Border(right: BorderSide(color: edgeColor, width: 2.5)),
             );
-            expect(rect.left, greaterThanOrEqualTo(left.left));
-            if (i == 1) {
-              expect(dateStyle.color!.a, 1);
-              expect(
-                contrastRatio(dateStyle.color!, tokens.bgSurface),
-                greaterThanOrEqualTo(4.5),
+
+            final grid = tester.widget<FeedRowGrid>(
+              inside(find.byType(FeedRowGrid)),
+            );
+            final left = tester.getRect(inside(find.byWidget(grid.leading)));
+            final body = tester.getRect(inside(find.byWidget(grid.body)));
+            final right = tester.getRect(inside(find.byWidget(grid.trailing)));
+            expect(left.left - frame.left, isDesktop ? 14 : 16);
+            expect(left.width, 38);
+            expect(body.left - left.right, 10);
+            expect(right.left - body.right, 10);
+            expect(right.width, scale == 1.0 ? 50 : 64);
+            expect(frame.right - right.right, 13 + 2.5);
+
+            final spine = inside(
+              find.byWidgetPredicate(
+                (widget) =>
+                    widget is DecoratedBox &&
+                    widget.decoration is BoxDecoration &&
+                    (widget.decoration as BoxDecoration).borderRadius ==
+                        BorderRadius.zero,
+              ),
+            );
+            if (spineColor == null) {
+              expect(spine, findsNothing);
+            } else {
+              expect(spine, findsOneWidget);
+              final rect = tester.getRect(spine);
+              final avatar = tester.getRect(
+                inside(find.byType(MonogramAvatar)),
               );
-              expect(
-                contrastRatio(dateStyle.color!, tokens.bgActive),
-                greaterThan(5.1),
-              );
+              expect(tester.getSize(spine), const Size(3, 24));
+              expect(rect.left - frame.left, isDesktop ? 4 : 8);
+              expect(rect.top - frame.top, closeTo(16, 0.01));
+              expect(rect.center.dy, closeTo(avatar.center.dy, 0.01));
+              expect(avatar.left - rect.right, isDesktop ? 9 : 7);
+              final fill =
+                  tester.widget<DecoratedBox>(spine).decoration
+                      as BoxDecoration;
+              expect(fill.color, spineColor);
+              expect(fill.border, isNull);
+              expect(fill.boxShadow, isNull);
+              if (index == 2) {
+                expect(
+                  contrastRatio(
+                    Color(fill.color!.toARGB32()),
+                    tokens.bgSurface,
+                  ),
+                  greaterThan(9),
+                );
+              }
             }
-          } else if (newReplies) {
-            final rect = checkTick(tick, tokens.accentEditorial);
-            final badge = find
-                .ancestor(
-                  of: inside(find.text('5')),
-                  matching: find.byType(DecoratedBox),
-                )
-                .first;
-            expect(rect.right, right.right);
-            expect(rect.right, tester.getRect(badge).right);
-            expect(rect.left - timeRect.right, closeTo(3.5, 0.01));
-            expect(rect.center.dy, closeTo(timeRect.center.dy, 0.01));
-          } else {
-            expect(tick, findsNothing);
+
+            final date = inside(find.text(index == 0 ? '11-26' : '24/03'));
+            final time = inside(find.text('04-11'));
+            final dateRect = tester.getRect(date);
+            final dateStyle = tester.widget<Text>(date).style!;
+            final timeStyle = tester.widget<Text>(time).style!;
+            expect(dateStyle.fontFamily, 'DejavuMono');
+            expect(dateStyle.fontSize, scale == 1.0 ? 10.5 : 13.0);
+            expect(dateStyle.letterSpacing, -0.2);
+            expect(dateStyle.color, tokens.inkTertiary);
+            expect(dateStyle.fontWeight, FontWeight.w400);
+            expect(dateRect.center.dx, left.center.dx);
+            expect(dateRect.width, lessThanOrEqualTo(left.width));
+            expect(dateRect.bottom, closeTo(left.bottom, 0.01));
+            expect(
+              tester
+                  .renderObject<RenderParagraph>(
+                    find.descendant(of: date, matching: find.byType(RichText)),
+                  )
+                  .didExceedMaxLines,
+              isFalse,
+            );
+            expect(
+              inside(
+                _tooltipWithMessage(
+                  index == 0 ? '发帖日期：11-26' : '发帖日期：2024-03-05',
+                ),
+              ),
+              findsOneWidget,
+            );
+            expect(timeStyle.fontFamily, 'DejavuMono');
+            expect(timeStyle.fontSize, dateStyle.fontSize);
+            expect(
+              timeStyle.color,
+              index == 2 ? tokens.inkSecondary : tokens.inkTertiary,
+            );
+            expect(
+              timeStyle.fontWeight,
+              index == 2 ? FontWeight.w500 : FontWeight.w400,
+            );
+            expect(tester.getRect(time).right, right.right);
+            expect(tester.getRect(time).bottom, closeTo(right.bottom, 0.01));
           }
+          expect(tester.takeException(), isNull);
         }
-        expect(tester.takeException(), isNull);
-      }
-    });
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.linux,
+      }),
+    );
 
     testWidgets(
-      'reply badges preserve heat and mark new replies in $themeName',
+      'caught-up metadata stays AA behind the headline in $themeName',
       (tester) async {
-        final editorialBorder = tokens.accentEditorial.withValues(
-          alpha: tokens.isDark ? 0.54 : 0.52,
+        await _pumpFeedRows(tester, [
+          _feedRow(title: '未读标题'),
+          _feedRow(title: '有新回标题', state: ThreadReadVisualState.hasNewReplies),
+          _feedRow(title: '追平标题', state: ThreadReadVisualState.caughtUp),
+          _feedRow(
+            title: '选中追平标题',
+            state: ThreadReadVisualState.caughtUp,
+            selected: true,
+            lastPoster: '发帖人',
+          ),
+        ], tokens: tokens);
+        final rows = find.byType(EditorialFeedRow);
+        for (final (index, title, poster, weight, surface) in [
+          (0, '未读标题', '末回人', FontWeight.w600, tokens.bgSurface),
+          (1, '有新回标题', '末回人', FontWeight.w500, tokens.bgSurface),
+          (2, '追平标题', '末回人', FontWeight.w400, tokens.bgSurface),
+          (3, '选中追平标题', '楼主', FontWeight.w400, tokens.bgActive),
+        ]) {
+          Finder inside(Finder finder) =>
+              find.descendant(of: rows.at(index), matching: finder);
+          final caughtUp = index >= 2;
+          final style = tester.widget<Text>(inside(find.text(title))).style!;
+          expect(style.fontWeight, weight);
+          expect(
+            style.color,
+            caughtUp
+                ? Color.lerp(
+                    tokens.inkSecondary,
+                    tokens.inkTertiary,
+                    tokens.isDark ? 0.35 : 0.30,
+                  )
+                : tokens.inkPrimary,
+          );
+          final titleContrast = contrastRatio(
+            Color(style.color!.toARGB32()),
+            surface,
+          );
+          expect(titleContrast, greaterThanOrEqualTo(4.5));
+
+          final avatar = inside(find.byType(MonogramAvatar));
+          final opacity = inside(
+            find.ancestor(of: avatar, matching: find.byType(Opacity)),
+          );
+          final filter = inside(
+            find.ancestor(of: avatar, matching: find.byType(ColorFiltered)),
+          );
+          if (caughtUp) {
+            expect(tester.widget<Opacity>(opacity).opacity, 0.62);
+            expect(
+              tester.widget<ColorFiltered>(filter).colorFilter,
+              const ColorFilter.matrix([
+                0.72441, 0.25032, 0.02527, 0, 0, //
+                0.07441, 0.90032, 0.02527, 0, 0, //
+                0.07441, 0.25032, 0.67527, 0, 0, //
+                0, 0, 0, 1, 0,
+              ]),
+            );
+          } else {
+            expect(opacity, findsNothing);
+            expect(filter, findsNothing);
+          }
+
+          for (final label in ['发帖人', poster, if (caughtUp) '5']) {
+            final color = tester
+                .widget<Text>(inside(find.text(label)))
+                .style!
+                .color!;
+            expect(color, caughtUp ? caughtUpMetadata : tokens.inkSecondary);
+            if (caughtUp) {
+              final renderedColor = Color(color.toARGB32());
+              final rowContrast = contrastRatio(renderedColor, surface);
+              expect(rowContrast, greaterThanOrEqualTo(4.5));
+              expect(rowContrast, lessThan(titleContrast));
+              if (label == '楼主') {
+                expect(
+                  contrastRatio(renderedColor, tokens.bgSubtle),
+                  greaterThanOrEqualTo(4.5),
+                );
+              }
+            }
+          }
+        }
+      },
+    );
+
+    testWidgets(
+      'reply badges preserve heat and shed the caught-up shell in $themeName',
+      (tester) async {
+        final regular = tokens.isDark
+            ? Color.lerp(tokens.bgActive, tokens.borderStrong, 0.12)!
+            : Color.lerp(tokens.bgSubtle, tokens.borderStrong, 0.22)!;
+        final hot = tokens.semanticWarn.withValues(
+          alpha: tokens.isDark ? 0.14 : 0.12,
+        );
+        final hotBorder = tokens.semanticWarn.withValues(
+          alpha: tokens.isDark ? 0.34 : 0.28,
         );
         final cases = [
           (
             0,
-            ThreadReadVisualState.hasNewReplies,
+            ThreadReadVisualState.neverRead,
             Colors.transparent,
             tokens.inkTertiary,
             tokens.borderHairline,
             FontWeight.w400,
           ),
           (
-            99,
-            ThreadReadVisualState.neverRead,
-            tokens.bgSubtle,
-            tokens.inkSecondary,
+            25,
+            ThreadReadVisualState.hasNewReplies,
+            regular,
+            tokens.inkPrimary,
             null,
             FontWeight.w600,
           ),
           (
-            25,
-            ThreadReadVisualState.hasNewReplies,
-            tokens.bgSubtle,
+            99,
+            ThreadReadVisualState.neverRead,
+            regular,
             tokens.inkPrimary,
-            editorialBorder,
+            null,
             FontWeight.w600,
           ),
           (
             100,
             ThreadReadVisualState.hasNewReplies,
-            tokens.semanticWarn.withValues(alpha: 0.12),
+            hot,
             tokens.semanticWarn,
-            editorialBorder,
+            hotBorder,
             FontWeight.w700,
           ),
           (
             101,
             ThreadReadVisualState.neverRead,
-            tokens.semanticWarn.withValues(alpha: 0.12),
+            hot,
             tokens.semanticWarn,
-            tokens.semanticWarn.withValues(alpha: 0.28),
+            hotBorder,
             FontWeight.w700,
           ),
-          (
-            102,
-            ThreadReadVisualState.caughtUp,
-            tokens.bgSubtle.withValues(alpha: 0.65),
-            tokens.inkTertiary,
-            null,
-            FontWeight.w500,
-          ),
+          for (final count in [0, 5, 102])
+            (
+              count,
+              ThreadReadVisualState.caughtUp,
+              Colors.transparent,
+              caughtUpMetadata,
+              null,
+              FontWeight.w400,
+            ),
         ];
-        await _pumpFeedRows(tester, [
-          for (final (count, state, _, _, _, _) in cases)
+        for (final (count, state, bg, fg, border, weight) in cases) {
+          await _pumpFeedRows(tester, [
             _feedRow(count: count, state: state),
-        ], tokens: tokens);
-        for (final (count, _, bg, fg, border, weight) in cases) {
+          ], tokens: tokens);
           final number = find.text('$count');
           final style = tester.widget<Text>(number).style!;
           expect(style.color, fg);
@@ -1157,7 +1286,19 @@ void main() {
             border == null ? null : Border.all(color: border),
           );
           expect(tester.getSize(badge).height, 20);
+          final right = tester.getRect(_tooltipWithMessage('直达最新回复页')).right;
+          expect(tester.getRect(badge).right, right);
+          if (state == ThreadReadVisualState.caughtUp) {
+            expect(tester.getRect(number).right, right);
+            expect(tester.getSize(badge).width, lessThan(34));
+          } else {
+            expect(tester.getSize(badge).width, greaterThanOrEqualTo(34));
+          }
         }
+        expect(
+          contrastRatio(tokens.inkPrimary, regular),
+          greaterThanOrEqualTo(4.5),
+        );
       },
     );
   }

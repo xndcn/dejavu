@@ -1,6 +1,6 @@
 # 列表、阅读画布与媒体画廊（`feed-reader`）
 
-> 状态：M3.4–M3.5 & v4.0 双端走查精修已完整实现  
+> 状态：M3.4–M3.5、v4.0 双端走查精修及 S3-C 列表读态已实现\
 > 核对日期：2026-11-30\
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.2–6.3、[`docs/interaction-spec.md`](../interaction-spec.md) §1、§3–4
 
@@ -8,8 +8,8 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| S2 三轨列表行与共享网格 `FeedRowGrid`、标题首行与三轨顶边对齐、内联标题标签与共用底栏排印 `_FeedMetadataText`、键盘焦点高亮、桌面右键/移动长按「生成/查看 AI 总结」、移动横滑手势与 150ms 意图预取 | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart) | `apps/dejavu/test/feed_test.dart` |
-| 左轨发帖日刻度 `_AuthorRail` / `isCreatedToday`、左右共用硬边刻度 `_RailTimestamp` / `_ReadTick`、右轨末回时间刻度与末页热区 `EditorialFeedRow` / `_ActivityRail`、热度及新回复描边 `_ReplyBadge` | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart) | `apps/dejavu/test/feed_test.dart` |
+| S3-C 三轨列表行与分平台左内边距 `FeedRowGrid`、标题首行与三轨顶边对齐、内联标题标签与共用底栏排印 `_FeedMetadataText`、键盘焦点高亮、桌面右键/移动长按「生成/查看 AI 总结」、移动横滑手势与 150ms 意图预取 | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart) | `apps/dejavu/test/feed_test.dart` |
+| 最左缘读态书脊与 Android 曲屏留边 `_ReadStateSpine`、右缘选中和高亮 `EditorialFeedRow`、已追平退墨 `_AuthorRail` / `_ThreadHeadline` / `_Byline`、局部小字对比度 `_caughtUpMetadataColor`、末页热区与纯热度回复数 `_ActivityRail` / `_ReplyBadge` | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart) | `apps/dejavu/test/feed_test.dart` |
 | 复用 `FeedRowGrid` 的双行标题加载骨架、双层折叠报头、原位展开置顶抽屉、分段排序、`j/k` 自动平滑滚入视口、顶部零遮挡内联条 / 下滑悬浮胶囊双态 SWR 更新提示、自适应子版块弹窗 | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) | `apps/dejavu/test/feed_test.dart` |
 | 最新主题按本地日期插入微沉眉带，日期分桶 `bucketFeedDates`、`_FeedDateDivider` 与行边线 `showBottomBorder` | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart)、[`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) | `apps/dejavu/test/feed_test.dart` |
 | 8 类 Block + 5 类 Inline IR 渲染、生命周期安全的 `_ManagedInlineRichText` 链接识别器释放、颜色对比度适配、智能视频卡片、正文图片与 2-up 网格排版 | [`content_view.dart`](../../apps/dejavu/lib/features/reader/content_view.dart) | `apps/dejavu/test/reader_test.dart` |
@@ -24,11 +24,12 @@
 ## 关键交互契约
 - 置顶帖在最新/热门/精华三种模式下均从主列表去重过滤，顶部「置顶 N」点击后在列表顶**原位平滑展开**归档抽屉（告别生硬弹层）；`最新/热门/精华` 采用无裁剪分段控件并在移动端向下滚动时柔和折叠。
 - 版块「最新」主列表按可见主题的末回时间划分本地日历日。游标从今天起，仅在日期严格早于游标时插入眉带并推进游标，短暂时间倒挂也只出现一次同日眉带。昨天显示「昨天」、`MM-dd` 与 `YESTERDAY`，当年更早日期显示「M月d日 · 周X」与英文星期缩写，跨年显示「yyyy年M月d日 · 周X」与年份。Obsidian 暗色下眉带使用抬高一档的石板阶梯底、`borderStrong` 顶线、`inkSecondary` 刻痕与 `inkPrimary` 主标签，确保暗屏辨识度。眉带随主题挂在同一列表项内，键盘高亮、滚入视口和打开操作沿用主题索引，移动横滑作用于主题行。眉带顶边接替上一行底边，首项眉带紧接报头时省略顶边。
-- S2 三轨网格由实帖与骨架共用，内边距为左 12px、右 13px、上下各 11px。38px 左轨、弹性中栏、50–64px 右轨之间各留纯净的 10px。网格按缩放后的双行标题和署名计算最小内容高度，使单、双行帖的高度差维持在约 10–14px，同时保留至少 52px 的整轨点击高度。标题首行去除行高附加的顶部留量，上提量随实际字号缩放。Linux 上提 25%，Android 按字形视觉起笔线校准至 31.25%，使首行主要笔画与头像和回复数徽标的顶边齐平。选中帖使用 `bgActive` 和 2.5px 朱砂左线。
-- 左轨在 34×34px 头像下居中显示五字符发帖日（当年 `MM-dd`、跨年 `yy/MM`），提示保留原发帖日期精度。`isCreatedToday` 将 Discuz 的 UTC 年月日与参考时刻的本地年月日比较，`EditorialFeedRow.now` 可注入同一参考时刻。今日从未访问的主题使用实心 `accentEditorial` 刻度和同色 w700 日期。往日从未访问的主题使用 50%（Paper）或 52%（Obsidian）朱砂刻度，日期使用不透明的 `Color.lerp(accentEditorial, inkSecondary, 0.48)` 和 w500，在 `bgSurface` 与 `bgActive` 上均满足 WCAG AA。已访问的日期单独显示，使用 `inkTertiary` w400。日期使用 `metaMono`，字距 −0.2。两端刻度均为 `2.5 × 10.5px`、`BorderRadius.zero`，距文字 3.5px 并垂直居中。
-- 中栏标题在三态下保持同一起笔线，未读为 `inkPrimary` w600，有新回复为 `inkPrimary` w500，已追平和已出为 `inkSecondary` w400。上排最多两行，依次内联「精」「已出」和分类，包邮同排，价格徽标靠右。已出帖的删除线仅绘于标题文字与价格，窄屏下前缀最多占一行。下排左侧为发帖人，右侧为「↩ 末回人」、自回时为「↩ 楼主」，零回复时为「暂无回复」。发帖日、发帖人、末回人和末回时间共用 10.5px 基准字号与同一行盒和基线。系统文字放大时，四项共用由 38px 左轨、五字符日期及固定刻度间距决定的字号上限。320px + 1.5 倍字号下，两个长名字各自在分配到的宽度内省略。
-- 右轨随文字缩放至 50–64px，整轨点击直达末页。末回时间用底栏统一字号的 `metaMono`，本地当天显示 `HH:mm`，其他日期显示 `MM-dd`。有新回复时用 `accentEditorial` w700 和右侧实心朱砂刻度，刻度右缘与轨道及回复数徽标右缘对齐。其余状态使用 `inkTertiary` w400。屏幕阅读器随发帖日播报「未读帖子」，随独立的直达末页操作播报「有新回复」，两个点击热区保留各自操作。回复数与图标共用头像的 34px 高度。附图、文件附件和靛蓝 AI 图标同排，底边对齐头像底边，增减标记保持行高稳定。桌面悬停可查看图标说明，Android 长按图标打开帖子操作菜单，短屏或大字号下可滚动至最后一项。
-- 回复数徽标先处理零回复（透明底、1px `borderHairline`、`inkTertiary` w400）和已追平的非零回复（65% `bgSubtle`、无框、`inkTertiary` w500）。其余按热度着色，低于 100 为 `bgSubtle` 底和 `inkSecondary` w600，至少 100 为 12% `semanticWarn` 底、1px 的 28% `semanticWarn` 框和 `semanticWarn` w700。有新回复时为两档统一使用 1px 朱砂框（Paper 52%、Obsidian 54%），低于 100 的数字用 `inkPrimary` w600，两档保留各自底色。
+- S3-C 三轨网格由版块、作者主题行与骨架共用，左内边距为 Android 16px、桌面 14px，右 13px、上下各 11px。38px 左轨、弹性中栏、50–64px 右轨之间各留 10px。网格按缩放后的双行标题和署名计算最小内容高度，使单、双行帖高度差维持在约 10–14px，整条右轨热区至少 52px 高。标题首行上提量随字号缩放，Linux 取 25%，Android 取 31.25%，使主要笔画与头像和回复数徽标顶边齐平。
+- `_ReadStateSpine` 距行顶 16px，与 34px 头像槽垂直居中。Android 距行左缘 8px、距头像 7px，为微曲屏边缘留出余量。桌面距行左缘 4px、距头像 9px。书脊为 3×24px、`BorderRadius.zero` 的实心矩形。未读一律用 `accentEditorial`，有新回用 `Color.lerp(inkPrimary, inkSecondary, t)`（Paper 0.78，Obsidian 0.72），在各自的 `bgSurface` 上均超过 9:1。已追平不画书脊。桌面选中态用 `bgActive` 与 2.5px 朱砂右线，键盘高亮用 72% `bgSubtle` 与 2.5px `borderStrong` 右线，悬停使用同样淡底。静息态与骨架保留等宽右缘占位。
+- 未读标题用 `inkPrimary` w600，有新回用 `inkPrimary` w500。已追平及已出用 w400 和 `Color.lerp(inkSecondary, inkTertiary, t)`（Paper 0.30，Obsidian 0.35），在两套主题的 `bgSurface` 和 `bgActive` 上达到 WCAG AA。已追平头像以 62% 不透明度及 65% 饱和度显示，发帖人、末回人（含自回「楼主」）与裸回复数共用列表局部派生色 `Color.lerp(inkSecondary, inkTertiary, t)`（Paper 0.32，Obsidian 0.40）。三者在 `bgSurface` 和 `bgActive` 上均达到 4.5:1，对比度低于同底色的已追平标题。其余状态的两位署名使用 `inkSecondary`。标题最多两行，依次内联「精」「已出」和分类，包邮同排，价格靠右。已出帖删除线仅绘于标题文字和价格，窄屏下前缀最多占一行。零回复时署名右端显示「暂无回复」。
+- 头像下方居中显示五字符发帖日（当年 `MM-dd`、跨年 `yy/MM`），用 `metaMono`、`inkTertiary` w400 和 −0.2px 字距，Tooltip 保留原日期精度。末回时间使用右对齐 `metaMono`，本地当天显示 `HH:mm`，其他日期显示 `MM-dd`。有新回时用 `inkSecondary` w500，其余用 `inkTertiary` w400。日期、时间及两位署名共用 10.5px 基准字号、同一行盒和基线，放大上限由 38px 左轨与五个等宽字符决定。320px + 1.5 倍字号下，长署名在各自分配的宽度内省略。`EditorialFeedRow.now` 可注入格式化参考时刻。
+- 整条右轨点击直达末页，独立暴露「直达最新回复页」按钮语义，并包含回复数与末回时间。主行打开操作播报主题和「未读帖子」或「有新回复」。回复数与附图、附件、靛蓝 AI 图标共用头像的 34px 高槽位，图标同排并对齐头像底边。桌面悬停可查看图标说明，Android 长按图标打开帖子操作菜单，短屏或大字号下可滚动至最后一项。
+- `_ReplyBadge` 对所有已追平帖显示右对齐的裸数字，包括零回复，使用透明底、无边框和已追平署名同色的 w400 数字。其余状态按热度使用三档样式。零回复用透明底、1px `borderHairline` 和 `inkTertiary` w400。1–99 回复用实体底和 `inkPrimary` w600，Paper 底色由 `bgSubtle` 向 `borderStrong` 混合 22%，Obsidian 由 `bgActive` 向 `borderStrong` 混合 12%。百楼热帖用 `semanticWarn` w700，Paper 底和 1px 框分别为 12% 和 28% 琥珀，Obsidian 为 14% 和 34%，有新回时沿用同一热度样式。
 - 移动端列表行内建弹簧阻尼横滑手势：向右滑直达 `LastPage()` 最新回复，向左滑一键标为已读（已追平帖切为 AI 速览）；成功读取正文或明确标记已读并写入断点后才改变阅读标记。
 - 启动缓存已呈现后，若后台 SWR 拉回更新内容，**绝不强行顶换视口**，改为缓冲并在顶部滑出非侵入式「`有 N 条新动态 · 点击更新`」胶囊（彻底取代 PoC「回溯」补丁），点击后平滑滚回顶部并优雅合入。
 - 阅读画布正文严格限制在 `680px` 黄金测度内，使用 `SelectionArea` 支持自由划词复制；滚动越过首楼后顶栏自动淡入帖子标题与实时楼层；移动端深滚自动隐藏顶/底栏保留 `2px` 进度条，提供一键「只看楼主」筛选、书页脚分割线、统一拇指胶囊（短按下一楼/长按上一楼 + AI 摘要）及定制 `Aa` 纸面色卡与刻度触觉跳页器。
@@ -46,7 +47,7 @@
 
 - [阅读器](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)在切帖或退出时先捕获当前帖号、可见楼层和回复数，再异步写入活动与阅读断点。Android 和 Linux 重开帖子时将已存楼层的起点对齐阅读区顶部，以滚动后的首个可见楼层更新断点。恢复跳转完成布局前保留原断点。续读到页首时，后续滚动才触发自动前插上一页。前插控件在加载期间保持高度，阅读器在本帧布局完成后采样可见楼层进行位置补偿。在同一楼内小幅滚动后反复进出应仍回到该楼，主动回滚到较早楼层后则从较早楼层续读。档案首页和足迹列表可在写入完成后立即反映新的阅读位置。
 
-- [EditorialFeedPane](../../apps/dejavu/lib/features/feed/feed_page.dart) 同时承载版块与作者主题。作者视图显示作者名、搜索结果总数和独立的未读筛选，使用论坛返回的下一页链接续查；搜索结果复用主列表的去重、读态刻度、续读、交易标记和帖子操作。翻页失败保留已加载结果并提供「重试下一页」。[双端导航与断网重试测试](../../apps/dejavu/test/settings_test.dart)
+- [EditorialFeedPane](../../apps/dejavu/lib/features/feed/feed_page.dart) 同时承载版块与作者主题。作者视图显示作者名、搜索结果总数和独立的未读筛选，使用论坛返回的下一页链接续查；搜索结果复用主列表的去重、读态书脊、续读、交易标记和帖子操作。翻页失败保留已加载结果并提供「重试下一页」。[双端导航与断网重试测试](../../apps/dejavu/test/settings_test.dart)
 
 - 作者列表启动优先显示已缓存的完整分页结果；过期时后台复核，顺序或成员变化由更新提示合入。加载正文失败保留未读状态。子版块选择面板在根导航器打开，以便遮盖工作台与 HUD。桌面右键菜单使用根层菜单的本地坐标定位，换帖后的刷新与楼层跳转由新阅读器处理。[帖子列表](../../apps/dejavu/lib/features/feed/feed_page.dart)、[列表行](../../apps/dejavu/lib/features/feed/feed_row.dart)、[回归测试](../../apps/dejavu/test/settings_test.dart)
 
@@ -77,4 +78,4 @@
 
 - 单个文件在原位显示精装档案条，只有相邻的两个及以上文件共享外框、计数和已知体积合计。格式印章与编辑色用于文件辨识，文件名从中间缩写并保留扩展名。状态文字使用固定排印行盒，五种状态与同一说明文字共享卡片高度。下载用同一条 2px 发丝进度，未知长度显示接收量，减少动态效果时停用脉动。窄栏动作收为图标并保留无障碍名称。WebP／AVIF 图片附件走正文配图、画廊和原图保存。AVIF 在正文和画廊显示首帧，导出保留原始文件。
 - Linux 下载先选择保存位置，取消静默退出。确认后流式写入目标同目录、每次独占的 `.dejavu-attachment-*.part`，校验后原子替换。异常退出遗留的旧暂存文件不占用下一次传输的路径。Android 直接下载并提交至公共 `Download/Dejavu/`，旧系统在缺少必需权限时显示系统授权。完成提示显示真实文件名、目录和「打开」「复制路径」。重新下载失败或受限时保留原已保存文件和打开入口，同时显示本次结果。打开、查看目录或分享前复核目标，文件缺失时回退到未下载。
-- 桌面右键或更多按钮显示指针处菜单，移动端长按或更多按钮显示可滚动抽屉，两端都保留附件与楼层操作，菜单信息头完整显示已知的下载次数和上传时间。窄屏附件在未下载、失败和受限状态也提供更多按钮。积分或权限受限时可读服务端提示并打开原帖。失效签名提示刷新当前页。S2 右轨同排呈现附图、文件附件和 AI 标记，底边对齐头像底边。
+- 桌面右键或更多按钮显示指针处菜单，移动端长按或更多按钮显示可滚动抽屉，两端都保留附件与楼层操作，菜单信息头完整显示已知的下载次数和上传时间。窄屏附件在未下载、失败和受限状态也提供更多按钮。积分或权限受限时可读服务端提示并打开原帖。失效签名提示刷新当前页。列表右轨同排呈现附图、文件附件和 AI 标记，底边对齐头像底边。

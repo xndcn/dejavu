@@ -1750,9 +1750,9 @@ class _FeedSkeletonRow extends StatelessWidget {
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: tokens.borderHairline)),
       ),
-      // Match the real row's left state border and bottom divider.
+      // Reserve the same space as the row's right state border and divider.
       child: Padding(
-        padding: const EdgeInsets.only(left: 2.5, bottom: 1),
+        padding: const EdgeInsets.only(right: 2.5, bottom: 1),
         child: FeedRowGrid(
           leading: const Column(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,

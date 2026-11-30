@@ -14,9 +14,8 @@ enum ThreadReadVisualState { neverRead, hasNewReplies, caughtUp }
 
 const _authorRailWidth = 38.0;
 const _avatarSize = 34.0;
+const _rowTopInset = 11.0;
 const _replyBadgeHeight = 20.0;
-const _readTickWidth = 2.5;
-const _readTickGap = 3.5;
 const _metadataSize = 10.5;
 const _metadataHeight = 1.4;
 const _dateLetterSpacing = -0.2;
@@ -32,7 +31,7 @@ ThreadReadVisualState deriveReadVisualState(
   return ThreadReadVisualState.caughtUp;
 }
 
-/// Editorial feed row with read-state ticks on the date and activity rails,
+/// Editorial feed row with a left-edge read-state spine,
 /// Buy & Sell price badges, fluid mobile swipe actions, and 150ms intent prefetch.
 class EditorialFeedRow extends StatefulWidget {
   const EditorialFeedRow({
@@ -107,6 +106,11 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
     final tokens = DejavuThemeTokens.of(context);
     final isDesktop = DejavuMotion.isDesktopPlatform();
     final now = widget.now ?? DateTime.now();
+    final readStateLabel = switch (widget.readState) {
+      ThreadReadVisualState.neverRead => '未读帖子',
+      ThreadReadVisualState.hasNewReplies => '有新回复',
+      ThreadReadVisualState.caughtUp => null,
+    };
 
     final bgColor = widget.selected
         ? tokens.bgActive
@@ -120,7 +124,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
       decoration: BoxDecoration(
         color: bgColor,
         border: Border(
-          left: BorderSide(
+          right: BorderSide(
             color: widget.selected
                 ? tokens.accentEditorial
                 : widget.highlighted
@@ -133,54 +137,67 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
       child: InkWell(
         onTap: widget.onOpenThread,
         onLongPress: !isDesktop ? () => _showMobileActionSheet(context) : null,
-        child: FeedRowGrid(
-          leading: _AuthorRail(
-            thread: widget.thread,
-            readState: widget.readState,
-            now: now,
-            imageProvider: widget.avatarUri == null
-                ? null
-                : AvatarImageProvider(
-                    cache: widget.avatarCache,
-                    userId: widget.thread.authorId,
-                    uri: widget.avatarUri!,
-                  ),
-          ),
-          body: Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _ThreadHeadline(
+        child: Stack(
+          children: [
+            FeedRowGrid(
+              leading: _AuthorRail(
                 thread: widget.thread,
                 readState: widget.readState,
+                now: now,
+                imageProvider: widget.avatarUri == null
+                    ? null
+                    : AvatarImageProvider(
+                        cache: widget.avatarCache,
+                        userId: widget.thread.authorId,
+                        uri: widget.avatarUri!,
+                      ),
               ),
-              const SizedBox(height: 6),
-              _Byline(thread: widget.thread, readState: widget.readState),
-            ],
-          ),
-          trailing: Semantics(
-            container: true,
-            button: true,
-            label: '直达最新回复页',
-            onTap: widget.onOpenLastPage,
-            child: Tooltip(
-              excludeFromSemantics: true,
-              triggerMode: TooltipTriggerMode.manual,
-              message: '直达最新回复页',
-              waitDuration: const Duration(milliseconds: 500),
-              child: GestureDetector(
-                excludeFromSemantics: true,
-                behavior: HitTestBehavior.opaque,
+              body: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Semantics(
+                    label: readStateLabel,
+                    child: _ThreadHeadline(
+                      thread: widget.thread,
+                      readState: widget.readState,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  _Byline(thread: widget.thread, readState: widget.readState),
+                ],
+              ),
+              trailing: Semantics(
+                container: true,
+                button: true,
+                label: '直达最新回复页',
                 onTap: widget.onOpenLastPage,
-                child: _ActivityRail(
-                  thread: widget.thread,
-                  readState: widget.readState,
-                  hasAiSummary: widget.hasAiSummary,
-                  now: now,
+                child: Tooltip(
+                  excludeFromSemantics: true,
+                  triggerMode: TooltipTriggerMode.manual,
+                  message: '直达最新回复页',
+                  waitDuration: const Duration(milliseconds: 500),
+                  child: GestureDetector(
+                    excludeFromSemantics: true,
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onOpenLastPage,
+                    child: _ActivityRail(
+                      thread: widget.thread,
+                      readState: widget.readState,
+                      hasAiSummary: widget.hasAiSummary,
+                      now: now,
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
+            if (widget.readState != ThreadReadVisualState.caughtUp)
+              _ReadStateSpine(
+                color: widget.readState == ThreadReadVisualState.neverRead
+                    ? tokens.accentEditorial
+                    : _newRepliesSpineColor(tokens),
+              ),
+          ],
         ),
       ),
     );
@@ -428,10 +445,13 @@ class FeedRowGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scaler = MediaQuery.textScalerOf(context);
+    final leftInset = defaultTargetPlatform == TargetPlatform.android
+        ? 16.0
+        : 14.0;
     final twoLineHeight =
         2 * titleLineHeight(context) + 6 + bylineHeight(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 11, 13, 11),
+      padding: EdgeInsets.fromLTRB(leftInset, _rowTopInset, 13, 11),
       // At large text sizes a short headline would otherwise leave the fixed
       // avatar to determine row height, a full scaled line below a long post.
       child: ConstrainedBox(
@@ -458,15 +478,39 @@ class FeedRowGrid extends StatelessWidget {
   }
 }
 
+class _ReadStateSpine extends StatelessWidget {
+  const _ReadStateSpine({required this.color});
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    const height = 24.0;
+    return Positioned(
+      // An extra inset keeps the marker clear of curved Android screen edges.
+      left: defaultTargetPlatform == TargetPlatform.android ? 8 : 4,
+      top: _rowTopInset + (_avatarSize - height) / 2,
+      width: 3,
+      height: height,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.zero,
+        ),
+      ),
+    );
+  }
+}
+
+Color _newRepliesSpineColor(DejavuThemeTokens tokens) => Color.lerp(
+  tokens.inkPrimary,
+  tokens.inkSecondary,
+  tokens.isDark ? 0.72 : 0.78,
+)!;
+
 double _metadataFontSize(BuildContext context) {
-  // The date is five JetBrains Mono glyphs (0.6em each) plus the fixed tick
-  // and gap. Fit the whole footer to this width so all four labels scale alike.
-  const maxFontSize =
-      (_authorRailWidth -
-          _readTickWidth -
-          _readTickGap -
-          5 * _dateLetterSpacing) /
-      (5 * 0.6);
+  // Five JetBrains Mono glyphs (0.6em each) set the shared footer size cap.
+  const maxFontSize = (_authorRailWidth - 5 * _dateLetterSpacing) / (5 * 0.6);
   return MediaQuery.textScalerOf(
     context,
   ).scale(_metadataSize).clamp(0, maxFontSize);
@@ -515,48 +559,45 @@ class _AuthorRail extends StatelessWidget {
   final DateTime now;
   final ImageProvider? imageProvider;
 
+  // Preserve luminance while reducing saturation to 65%.
+  static const _caughtUpFilter = ColorFilter.matrix([
+    0.72441, 0.25032, 0.02527, 0, 0, //
+    0.07441, 0.90032, 0.02527, 0, 0, //
+    0.07441, 0.25032, 0.67527, 0, 0, //
+    0, 0, 0, 1, 0,
+  ]);
+
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    final unread = readState == ThreadReadVisualState.neverRead;
-    final (tickColor, dateColor, dateWeight) = switch ((
-      unread,
-      isCreatedToday(thread.createdDate, now: now),
-    )) {
-      (true, true) => (
-        tokens.accentEditorial,
-        tokens.accentEditorial,
-        FontWeight.w700,
-      ),
-      (true, false) => (
-        tokens.accentEditorial.withValues(alpha: tokens.isDark ? 0.52 : 0.50),
-        _olderUnreadDateColor(tokens),
-        FontWeight.w500,
-      ),
-      _ => (null, tokens.inkTertiary, FontWeight.w400),
-    };
+    final avatar = MonogramAvatar(
+      name: thread.authorName,
+      seed: thread.authorId,
+      size: _avatarSize,
+      imageProvider: imageProvider,
+    );
     final dateLabel = '发帖日期：${formatCreatedDate(thread.createdDate, now: now)}';
     return Column(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        MonogramAvatar(
-          name: thread.authorName,
-          seed: thread.authorId,
-          size: _avatarSize,
-          imageProvider: imageProvider,
-        ),
+        if (readState == ThreadReadVisualState.caughtUp)
+          Opacity(
+            opacity: 0.62,
+            child: ColorFiltered(colorFilter: _caughtUpFilter, child: avatar),
+          )
+        else
+          avatar,
         const SizedBox(height: 4),
         Tooltip(
           excludeFromSemantics: true,
           triggerMode: TooltipTriggerMode.manual,
           message: dateLabel,
-          child: _RailTimestamp(
+          child: _FeedMetadataText(
             formatCompactCreatedDate(thread.createdDate, now: now),
-            semanticsLabel: unread ? '未读帖子，$dateLabel' : dateLabel,
-            leadingTick: tickColor,
+            semanticsLabel: dateLabel,
             style: DejavuTypography.of(context).metaMono.copyWith(
-              color: dateColor,
-              fontWeight: dateWeight,
+              color: tokens.inkTertiary,
+              fontWeight: FontWeight.w400,
               letterSpacing: _dateLetterSpacing,
             ),
           ),
@@ -566,8 +607,18 @@ class _AuthorRail extends StatelessWidget {
   }
 }
 
-Color _olderUnreadDateColor(DejavuThemeTokens tokens) =>
-    Color.lerp(tokens.accentEditorial, tokens.inkSecondary, 0.48)!;
+Color _mutedTitleColor(DejavuThemeTokens tokens) => Color.lerp(
+  tokens.inkSecondary,
+  tokens.inkTertiary,
+  tokens.isDark ? 0.35 : 0.30,
+)!;
+
+// Recede behind the caught-up title while retaining AA on the selected row.
+Color _caughtUpMetadataColor(DejavuThemeTokens tokens) => Color.lerp(
+  tokens.inkSecondary,
+  tokens.inkTertiary,
+  tokens.isDark ? 0.40 : 0.32,
+)!;
 
 class _ThreadHeadline extends StatelessWidget {
   const _ThreadHeadline({required this.thread, required this.readState});
@@ -661,7 +712,7 @@ class _ThreadHeadline extends StatelessWidget {
                     : readState == ThreadReadVisualState.hasNewReplies
                     ? FontWeight.w500
                     : FontWeight.w600,
-                color: muted ? tokens.inkSecondary : tokens.inkPrimary,
+                color: muted ? _mutedTitleColor(tokens) : tokens.inkPrimary,
               ),
               textHeightBehavior: const TextHeightBehavior(
                 applyHeightToFirstAscent: false,
@@ -717,15 +768,16 @@ class _Byline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    final style = DejavuTypography.of(
-      context,
-    ).uiLabel.copyWith(fontWeight: FontWeight.w500, color: tokens.inkSecondary);
+    final style = DejavuTypography.of(context).uiLabel.copyWith(
+      fontWeight: FontWeight.w500,
+      color: readState == ThreadReadVisualState.caughtUp
+          ? _caughtUpMetadataColor(tokens)
+          : tokens.inkSecondary,
+    );
     final selfReply = thread.lastPosterName == thread.authorName;
     final lastPoster = _FeedMetadataText(
       selfReply ? '楼主' : thread.lastPosterName,
-      style: !selfReply && readState == ThreadReadVisualState.caughtUp
-          ? style.copyWith(color: tokens.inkTertiary)
-          : style,
+      style: style,
     );
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -868,13 +920,12 @@ class _ActivityRail extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 4),
-        _RailTimestamp(
+        _FeedMetadataText(
           time,
-          semanticsLabel: hasNewReplies ? '有新回复，$timeLabel' : timeLabel,
-          trailingTick: hasNewReplies ? tokens.accentEditorial : null,
+          semanticsLabel: timeLabel,
           style: DejavuTypography.of(context).metaMono.copyWith(
-            color: hasNewReplies ? tokens.accentEditorial : tokens.inkTertiary,
-            fontWeight: hasNewReplies ? FontWeight.w700 : FontWeight.w400,
+            color: hasNewReplies ? tokens.inkSecondary : tokens.inkTertiary,
+            fontWeight: hasNewReplies ? FontWeight.w500 : FontWeight.w400,
           ),
         ),
       ],
@@ -882,72 +933,9 @@ class _ActivityRail extends StatelessWidget {
   }
 }
 
-class _RailTimestamp extends StatelessWidget {
-  const _RailTimestamp(
-    this.text, {
-    required this.style,
-    required this.semanticsLabel,
-    this.leadingTick,
-    this.trailingTick,
-  });
-
-  final String text;
-  final TextStyle style;
-  final String semanticsLabel;
-  final Color? leadingTick;
-  final Color? trailingTick;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (leadingTick case final color?) ...[
-          _ReadTick(color: color),
-          const SizedBox(width: _readTickGap),
-        ],
-        // Keep the tick and its gap fixed even when the label has to scale down.
-        Flexible(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: _FeedMetadataText(
-              text,
-              style: style,
-              semanticsLabel: semanticsLabel,
-            ),
-          ),
-        ),
-        if (trailingTick case final color?) ...[
-          const SizedBox(width: _readTickGap),
-          _ReadTick(color: color),
-        ],
-      ],
-    );
-  }
-}
-
-class _ReadTick extends StatelessWidget {
-  const _ReadTick({required this.color});
-
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: _readTickWidth,
-      height: 10.5,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.zero,
-        ),
-      ),
-    );
-  }
-}
-
-Color _newRepliesBorderColor(DejavuThemeTokens tokens) =>
-    tokens.accentEditorial.withValues(alpha: tokens.isDark ? 0.54 : 0.52);
+Color _regularReplyBackground(DejavuThemeTokens tokens) => tokens.isDark
+    ? Color.lerp(tokens.bgActive, tokens.borderStrong, 0.12)!
+    : Color.lerp(tokens.bgSubtle, tokens.borderStrong, 0.22)!;
 
 class _ReplyBadge extends StatelessWidget {
   const _ReplyBadge({required this.count, required this.readState});
@@ -958,47 +946,41 @@ class _ReplyBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    final hasNewReplies = readState == ThreadReadVisualState.hasNewReplies;
-    final newRepliesBorder = hasNewReplies
-        ? _newRepliesBorderColor(tokens)
-        : null;
-    final (background, foreground, border, weight) = switch ((
-      count,
-      readState,
-    )) {
-      (0, _) => (
+    final caughtUp = readState == ThreadReadVisualState.caughtUp;
+    final (background, foreground, border, weight) = switch (count) {
+      _ when caughtUp => (
+        Colors.transparent,
+        _caughtUpMetadataColor(tokens),
+        null,
+        FontWeight.w400,
+      ),
+      0 => (
         Colors.transparent,
         tokens.inkTertiary,
         tokens.borderHairline,
         FontWeight.w400,
       ),
-      (_, ThreadReadVisualState.caughtUp) => (
-        tokens.bgSubtle.withValues(alpha: 0.65),
-        tokens.inkTertiary,
-        null,
-        FontWeight.w500,
-      ),
-      (>= 100, _) => (
-        tokens.semanticWarn.withValues(alpha: 0.12),
+      >= 100 => (
+        tokens.semanticWarn.withValues(alpha: tokens.isDark ? 0.14 : 0.12),
         tokens.semanticWarn,
-        newRepliesBorder ?? tokens.semanticWarn.withValues(alpha: 0.28),
+        tokens.semanticWarn.withValues(alpha: tokens.isDark ? 0.34 : 0.28),
         FontWeight.w700,
       ),
       _ => (
-        tokens.bgSubtle,
-        hasNewReplies ? tokens.inkPrimary : tokens.inkSecondary,
-        newRepliesBorder,
+        _regularReplyBackground(tokens),
+        tokens.inkPrimary,
+        null,
         FontWeight.w600,
       ),
     };
     return Container(
-      constraints: const BoxConstraints(minWidth: 34),
+      constraints: caughtUp ? null : const BoxConstraints(minWidth: 34),
       height: _replyBadgeHeight,
-      padding: const EdgeInsets.symmetric(horizontal: 7),
+      padding: caughtUp ? null : const EdgeInsets.symmetric(horizontal: 7),
       decoration: BoxDecoration(
         color: background,
         border: border == null ? null : Border.all(color: border),
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: caughtUp ? null : BorderRadius.circular(5),
       ),
       child: FittedBox(
         fit: BoxFit.scaleDown,
@@ -1078,15 +1060,6 @@ String formatCompactCreatedDate(DateTime createdUtc, {DateTime? now}) {
   }
   final year = (date.year % 100).toString().padLeft(2, '0');
   return '$year/$month';
-}
-
-/// Compares the forum's UTC calendar date with the current local calendar date.
-bool isCreatedToday(DateTime createdUtc, {DateTime? now}) {
-  final date = createdUtc.toUtc();
-  final reference = (now ?? DateTime.now()).toLocal();
-  return date.year == reference.year &&
-      date.month == reference.month &&
-      date.day == reference.day;
 }
 
 /// Formats the local last-post instant as HH:mm today and MM-dd otherwise.
