@@ -735,10 +735,6 @@ void main() {
             find.descendant(of: longRow, matching: finder);
         final titleText = inside(find.text(longTitle));
         final avatar = tester.getRect(inside(find.byType(MonogramAvatar)));
-        final title = tester.getRect(titleText);
-        final headline = find
-            .ancestor(of: titleText, matching: find.byType(Transform))
-            .first;
         final badge = find
             .ancestor(
               of: inside(find.text('1234')),
@@ -756,11 +752,7 @@ void main() {
             );
         expect(glyphs.map((box) => box.top).toSet(), hasLength(2));
         expect(avatar.size, const Size.square(34));
-        expect(avatar.top, tester.getTopLeft(headline).dy);
         expect(avatar.top, tester.getTopLeft(badge).dy);
-        final titleSize = tester.widget<Text>(titleText).style!.fontSize!;
-        expect(avatar.top - title.top, closeTo(scale * titleSize / 4, 0.01));
-        expect(glyphs.first.top, closeTo(0, 1));
         expect(
           tester.getBottomLeft(inside(find.byIcon(FLucideIcons.image))).dy,
           avatar.bottom,
@@ -787,7 +779,7 @@ void main() {
   );
 
   testWidgets(
-    'Android headlines lift visible text with or without inline prefixes',
+    'Android headlines keep the first text glyph visible with inline prefixes',
     (tester) async {
       const taggedTitle = '转让镜头和配件，支持自提';
       for (final scale in [1.0, 1.5]) {
@@ -823,21 +815,16 @@ void main() {
               .first;
           expect(tester.getTopLeft(badge).dy, avatarTop);
           final headline = inside(find.textContaining(title));
-          final titleSize = tester.widget<Text>(headline).style!.fontSize!;
+          final paragraph = tester.renderObject<RenderParagraph>(headline);
+          final start = paragraph.text.toPlainText().indexOf(title);
           expect(
-            tester.getTopLeft(headline).dy,
-            closeTo(avatarTop - titleSize * scale * 0.3125, 0.01),
+            paragraph.getBoxesForSelection(
+              TextSelection(baseOffset: start, extentOffset: start + 1),
+            ),
+            isNotEmpty,
           );
           if (index == 1) {
             expect(inside(find.text('精')), findsOneWidget);
-            final paragraph = tester.renderObject<RenderParagraph>(headline);
-            final start = paragraph.text.toPlainText().indexOf(title);
-            expect(
-              paragraph.getBoxesForSelection(
-                TextSelection(baseOffset: start, extentOffset: start + 1),
-              ),
-              isNotEmpty,
-            );
           }
         }
         expect(tester.takeException(), isNull);

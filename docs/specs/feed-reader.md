@@ -8,7 +8,7 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| S3-C 三轨列表行与分平台左内边距 `FeedRowGrid`、标题首行与三轨顶边对齐、内联标题标签与共用底栏排印 `_FeedMetadataText`、键盘焦点高亮、桌面右键/移动长按「生成/查看 AI 总结」、移动横滑手势与 150ms 意图预取 | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart) | `apps/dejavu/test/feed_test.dart` |
+| S3-C 三轨列表行与分平台左内边距 `FeedRowGrid`、标题首行视觉对齐 `_RenderAlignedHeadline`、内联标题标签与共用底栏排印 `_FeedMetadataText`、键盘焦点高亮、桌面右键/移动长按「生成/查看 AI 总结」、移动横滑手势与 150ms 意图预取 | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart) | [列表测试](../../apps/dejavu/test/feed_test.dart)、[双端首行像素回归](../../apps/dejavu/integration_test/feed_headline_alignment_test.dart) |
 | 最左缘读态书脊与 Android 曲屏留边 `_ReadStateSpine`、右缘选中和高亮 `EditorialFeedRow`、已追平退墨 `_AuthorRail` / `_ThreadHeadline` / `_Byline`、局部小字对比度 `_caughtUpMetadataColor`、回复跳转热区与纯热度回复数 `_ActivityRail` / `_ReplyBadge` | [`feed_row.dart`](../../apps/dejavu/lib/features/feed/feed_row.dart) | `apps/dejavu/test/feed_test.dart` |
 | 列表 `onOpenReplies` 到阅读器 `_loadSelection`，精确回复落点与短楼层对齐 `_positionReplyLanding` | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart)、[`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) | [阅读器测试](../../apps/dejavu/test/reader_test.dart)、[浏览集成测试](../../apps/dejavu/integration_test/browse_flow_test.dart) |
 | 复用 `FeedRowGrid` 的双行标题加载骨架、双层折叠报头、原位展开置顶抽屉、分段排序、`j/k` 自动平滑滚入视口、顶部零遮挡内联条 / 下滑悬浮胶囊双态 SWR 更新提示、自适应子版块弹窗 | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) | `apps/dejavu/test/feed_test.dart` |
@@ -26,7 +26,7 @@
 ## 关键交互契约
 - 置顶帖在最新/热门/精华三种模式下均从主列表去重过滤，顶部「置顶 N」点击后在列表顶**原位平滑展开**归档抽屉（告别生硬弹层）；`最新/热门/精华` 采用无裁剪分段控件并在移动端向下滚动时柔和折叠。
 - 版块「最新」主列表按可见主题的末回时间划分本地日历日。游标从今天起，仅在日期严格早于游标时插入眉带并推进游标，短暂时间倒挂也只出现一次同日眉带。昨天显示「昨天」、`MM-dd` 与 `YESTERDAY`，当年更早日期显示「M月d日 · 周X」与英文星期缩写，跨年显示「yyyy年M月d日 · 周X」与年份。Obsidian 暗色下眉带使用抬高一档的石板阶梯底、`borderStrong` 顶线、`inkSecondary` 刻痕与 `inkPrimary` 主标签，确保暗屏辨识度。眉带随主题挂在同一列表项内，键盘高亮、滚入视口和打开操作沿用主题索引，移动横滑作用于主题行。眉带顶边接替上一行底边，首项眉带紧接报头时省略顶边。
-- S3-C 三轨网格由版块、作者主题行与骨架共用，左内边距为 Android 16px、桌面 14px，右 13px、上下各 11px。38px 左轨、弹性中栏、50–64px 右轨之间各留 10px。网格按缩放后的双行标题和署名计算最小内容高度，使单、双行帖高度差维持在约 10–14px，整条右轨热区至少 52px 高。标题首行上提量随字号缩放，Linux 取 25%，Android 取 31.25%，使主要笔画与头像和回复数徽标顶边齐平。
+- S3-C 三轨网格由版块、作者主题行与骨架共用，左内边距为 Android 16px、桌面 14px，右 13px、上下各 11px。38px 左轨、弹性中栏、50–64px 右轨之间各留 10px。网格按缩放后的双行标题和署名计算最小内容高度，使单、双行帖高度差维持在约 10–14px，整条右轨热区至少 52px 高。标题以实际排版后的首行基线计算绘制位移，使首行主要笔画与头像、回复数徽标共用顶线。首行含中日韩字形时取缩放字号的 85% 作为参考笔画高度，其余取 Inter 的 74%。只有排在首行的字形参与这一选择，标题行盒仍按原排版参与行高计算。
 - 列表行全宽底线与楼层正文容器底线均为 1px，使用 `contentDivider`。Obsidian 使用 `borderStrong`（`#34343F`），Paper 沿用 `borderHairline`。楼层底线占满正文容器宽度，正文左右内边距各 20px，标准节奏楼底留白 24px，下一楼作者页眉顶部留白 12px。`showBottomBorder` 为 `false` 时省去底线，由接续的日期眉带、书签或新回复夹页线承接。
 - `_ReadStateSpine` 距行顶 16px，与 34px 头像槽垂直居中。Android 距行左缘 8px、距头像 7px，为微曲屏边缘留出余量。桌面距行左缘 4px、距头像 9px。书脊为 3×24px、`BorderRadius.zero` 的实心矩形。未读一律用 `accentEditorial`，有新回用 `Color.lerp(inkPrimary, inkSecondary, t)`（Paper 0.78，Obsidian 0.72），在各自的 `bgSurface` 上均超过 9:1。已追平不画书脊。桌面选中态用 `bgActive` 与 2.5px 朱砂右线，键盘高亮用 72% `bgSubtle` 与 2.5px `borderStrong` 右线，悬停使用同样淡底。静息态与骨架保留等宽右缘占位。
 - 未读标题用 `inkPrimary` w600，有新回用 `inkPrimary` w500。已追平及已出用 w400 和 `Color.lerp(inkSecondary, inkTertiary, t)`（Paper 0.30，Obsidian 0.35），在两套主题的 `bgSurface` 和 `bgActive` 上达到 WCAG AA。已追平头像以 62% 不透明度及 65% 饱和度显示，发帖人、末回人（含自回「楼主」）与裸回复数共用列表局部派生色 `Color.lerp(inkSecondary, inkTertiary, t)`（Paper 0.32，Obsidian 0.40）。三者在 `bgSurface` 和 `bgActive` 上均达到 4.5:1，对比度低于同底色的已追平标题。其余状态的两位署名使用 `inkSecondary`。标题最多两行，依次内联「精」「已出」和分类，包邮同排，价格靠右。已出帖删除线仅绘于标题文字和价格，窄屏下前缀最多占一行。零回复时署名右端显示「暂无回复」。

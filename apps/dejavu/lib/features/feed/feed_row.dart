@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph, RenderTransform;
 import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
@@ -637,17 +638,15 @@ class _ThreadHeadline extends StatelessWidget {
   final ThreadSummary thread;
   final ThreadReadVisualState readState;
 
+  static final _cjkGlyph = RegExp(
+    r'[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]',
+    unicode: true,
+  );
+
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final isAndroid = defaultTargetPlatform == TargetPlatform.android;
-    final titleSize = type.feedTitle.fontSize!;
-    // Android's fallback glyphs need a little more lift for their visible
-    // strokes to start level with the avatar and reply badge.
-    final insetFraction = isAndroid ? 0.3125 : 0.25;
-    final titleInset =
-        MediaQuery.textScalerOf(context).scale(titleSize) * insetFraction;
     final trade = thread.tradeSignal;
     final sold = trade?.kind == TradeKind.sold;
     final muted = sold || readState == ThreadReadVisualState.caughtUp;
@@ -677,12 +676,23 @@ class _ThreadHeadline extends StatelessWidget {
           fg: tokens.semanticTrade,
         ),
     ];
+    final cjk = _cjkGlyph.firstMatch(thread.title);
+    // Text selections include the single placeholder for the tag group.
+    final prefixLength = tags.isEmpty ? 0 : 1;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
-          child: Transform.translate(
-            offset: Offset(0, -titleInset),
+          child: _AlignedHeadline(
+            fontSize: MediaQuery.textScalerOf(
+              context,
+            ).scale(type.feedTitle.fontSize!),
+            cjkGlyph: cjk == null
+                ? null
+                : TextSelection(
+                    baseOffset: prefixLength + cjk.start,
+                    extentOffset: prefixLength + cjk.end,
+                  ),
             child: Text.rich(
               TextSpan(
                 children: [
@@ -767,6 +777,58 @@ class _ThreadHeadline extends StatelessWidget {
         ],
       ],
     );
+  }
+}
+
+class _AlignedHeadline extends SingleChildRenderObjectWidget {
+  const _AlignedHeadline({
+    required this.fontSize,
+    required this.cjkGlyph,
+    required super.child,
+  });
+
+  final double fontSize;
+  final TextSelection? cjkGlyph;
+
+  @override
+  _RenderAlignedHeadline createRenderObject(BuildContext context) =>
+      _RenderAlignedHeadline((fontSize, cjkGlyph));
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderAlignedHeadline renderObject,
+  ) => renderObject.headline = (fontSize, cjkGlyph);
+}
+
+class _RenderAlignedHeadline extends RenderTransform {
+  _RenderAlignedHeadline(this._headline) : super(transform: Matrix4.identity());
+
+  (double, TextSelection?) _headline;
+
+  set headline((double, TextSelection?) value) {
+    if (_headline == value) return;
+    _headline = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final paragraph = child;
+    if (paragraph is! RenderParagraph) return;
+    final baseline = paragraph.getDistanceToBaseline(TextBaseline.alphabetic)!;
+    final (fontSize, cjkGlyph) = _headline;
+    final firstLineHasCjk =
+        cjkGlyph != null &&
+        paragraph
+            .getBoxesForSelection(cjkGlyph)
+            .any((box) => box.top < baseline && box.bottom > baseline);
+    // Inter capitals and common CJK glyphs have different visible heights.
+    // Subtract the shaped first-line baseline so fallback font ascents cannot
+    // move the visible headline away from the avatar and reply badge.
+    final inkHeight = fontSize * (firstLineHasCjk ? 0.85 : 0.74);
+    transform = Matrix4.translationValues(0, inkHeight - baseline, 0);
   }
 }
 
