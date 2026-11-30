@@ -27,7 +27,8 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
     required this.scrimGallery,
     required this.floatingTopHighlight,
     required this.floatingShadowColor,
-  });
+    Color? interpolatedContentDivider,
+  }) : _interpolatedContentDivider = interpolatedContentDivider;
 
   final Brightness brightness;
   final Color bgCanvas;
@@ -49,8 +50,13 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
   final Color scrimGallery;
   final Color floatingTopHighlight;
   final Color floatingShadowColor;
+  final Color? _interpolatedContentDivider;
 
   bool get isDark => brightness == Brightness.dark;
+
+  /// Bottom rule for feed rows and reader floors.
+  Color get contentDivider =>
+      _interpolatedContentDivider ?? (isDark ? borderStrong : borderHairline);
 
   /// High-contrast filled surface tones guaranteeing >= 4.5:1 WCAG AA legibility
   /// with off-white `#FCFBF8` labels in both Paper and Obsidian themes.
@@ -186,6 +192,10 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
       scrimGallery: scrimGallery ?? this.scrimGallery,
       floatingTopHighlight: floatingTopHighlight ?? this.floatingTopHighlight,
       floatingShadowColor: floatingShadowColor ?? this.floatingShadowColor,
+      interpolatedContentDivider:
+          brightness == null && borderHairline == null && borderStrong == null
+          ? _interpolatedContentDivider
+          : null,
     );
   }
 
@@ -225,6 +235,11 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
         other.floatingShadowColor,
         t,
       )!,
+      interpolatedContentDivider: Color.lerp(
+        contentDivider,
+        other.contentDivider,
+        t,
+      ),
     );
   }
 }

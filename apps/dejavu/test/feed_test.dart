@@ -954,9 +954,12 @@ void main() {
       tokens.isDark ? 0.40 : 0.32,
     )!;
     testWidgets(
-      'S3-C aligns platform spines and right-edge focus in $themeName',
+      'S3-C aligns the content divider, platform spines and right-edge focus in $themeName',
       (tester) async {
         final isDesktop = DejavuMotion.isDesktopPlatform();
+        final dividerColor = tokens.isDark
+            ? const Color(0xFF34343F)
+            : tokens.borderHairline;
         final newRepliesSpine = Color.lerp(
           tokens.inkPrimary,
           tokens.inkSecondary,
@@ -1000,12 +1003,17 @@ void main() {
             Finder inside(Finder finder) =>
                 find.descendant(of: row, matching: finder);
             final frame = tester.getRect(row);
+            final surface = inside(find.byType(AnimatedContainer));
+            final divider = tester
+                .element(surface)
+                .findAncestorWidgetOfExactType<DecoratedBox>()!;
+            expect(
+              (divider.decoration as BoxDecoration).border,
+              Border(bottom: BorderSide(color: dividerColor, width: 1)),
+            );
+            expect(tester.getRect(find.byWidget(divider)), frame);
             final decoration =
-                tester
-                        .widget<AnimatedContainer>(
-                          inside(find.byType(AnimatedContainer)),
-                        )
-                        .decoration
+                tester.widget<AnimatedContainer>(surface).decoration
                     as BoxDecoration;
             expect(decoration.color, rowColor);
             expect(
@@ -1020,6 +1028,8 @@ void main() {
             final body = tester.getRect(inside(find.byWidget(grid.body)));
             final right = tester.getRect(inside(find.byWidget(grid.trailing)));
             expect(left.left - frame.left, isDesktop ? 14 : 16);
+            expect(left.top - frame.top, 11);
+            expect(frame.bottom - left.bottom, 11 + 1);
             expect(left.width, 38);
             expect(body.left - left.right, 10);
             expect(right.left - body.right, 10);

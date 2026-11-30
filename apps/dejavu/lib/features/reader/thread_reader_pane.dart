@@ -3036,7 +3036,7 @@ class _FloorCard extends StatelessWidget {
                         border: showBottomBorder
                             ? Border(
                                 bottom: BorderSide(
-                                  color: tokens.borderHairline,
+                                  color: tokens.contentDivider,
                                 ),
                               )
                             : null,

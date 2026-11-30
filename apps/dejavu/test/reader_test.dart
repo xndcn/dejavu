@@ -573,7 +573,7 @@ void main() {
 
   for (final tokens in [DejavuThemeTokens.paper, DejavuThemeTokens.obsidian]) {
     testWidgets(
-      'new replies merge the folio and bookmark at 320px/1.5x in ${tokens.brightness}',
+      'floor dividers, new replies and bookmarks meet at 320px/1.5x in ${tokens.brightness}',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(320, 900);
@@ -631,18 +631,42 @@ void main() {
           tester.getBottomLeft(divider).dy,
           tester.getTopLeft(floorHeader).dy,
         );
+        Finder floorBody(int floor) => find.byWidgetPredicate(
+          (w) => w is PostContentView && w.postId == 'dated_$floor',
+        );
+        DecoratedBox floorDecoration(int floor) => tester
+            .element(floorBody(floor))
+            .findAncestorWidgetOfExactType<DecoratedBox>()!;
         for (final previous in {2, bookmarkFloor - 1}) {
-          final body = find.byWidgetPredicate(
-            (w) => w is PostContentView && w.postId == 'dated_$previous',
+          expect(
+            (floorDecoration(previous).decoration as BoxDecoration).border,
+            isNull,
           );
-          final decoration =
-              tester
-                      .element(body)
-                      .findAncestorWidgetOfExactType<DecoratedBox>()!
-                      .decoration
-                  as BoxDecoration;
-          expect(decoration.border, isNull);
         }
+        final floorThree = floorDecoration(3);
+        final dividerColor = tokens.isDark
+            ? const Color(0xFF34343F)
+            : tokens.borderHairline;
+        expect(
+          (floorThree.decoration as BoxDecoration).border,
+          Border(bottom: BorderSide(color: dividerColor, width: 1)),
+        );
+        final bodyRect = tester.getRect(floorBody(3));
+        final dividerRect = tester.getRect(find.byWidget(floorThree));
+        final nextHeader = find.byKey(const Key('floor_header_dated_4'));
+        final nextHeaderRect = tester.getRect(nextHeader);
+        expect(dividerRect.bottomLeft, nextHeaderRect.topLeft);
+        expect(dividerRect.bottomRight, nextHeaderRect.topRight);
+        expect(bodyRect.left - dividerRect.left, 20);
+        expect(dividerRect.right - bodyRect.right, 20);
+        expect(dividerRect.bottom - bodyRect.bottom, 24);
+        final nextByline = tester.widget<AnimatedContainer>(
+          find.descendant(
+            of: nextHeader,
+            matching: find.byType(AnimatedContainer),
+          ),
+        );
+        expect(nextByline.padding, const EdgeInsets.fromLTRB(20, 12, 20, 10));
         final semantics = tester.widget<Semantics>(
           find.descendant(of: divider, matching: find.byType(Semantics)),
         );
@@ -663,14 +687,14 @@ void main() {
               find.ancestor(of: target, matching: find.byType(DecoratedBox)),
             )
             .map((box) => (box.decoration as BoxDecoration).color);
-        final body = find.byWidgetPredicate(
-          (w) => w is PostContentView && w.postId == 'dated_3',
-        );
         expect(
           ancestorBackgrounds(divider),
           isNot(contains(tokens.accentAiSoft)),
         );
-        expect(ancestorBackgrounds(body), contains(tokens.accentAiSoft));
+        expect(
+          ancestorBackgrounds(floorBody(3)),
+          contains(tokens.accentAiSoft),
+        );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         await reader.open(

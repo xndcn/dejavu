@@ -41,8 +41,9 @@
 | `bgSurface` | `#FCFBF8`（明润宣白） | `#111115`（微抬墨面） | 列表区、侧边栏、悬浮面板、弹窗底色 |
 | `bgSubtle` | `#EDEAE2`（温润浅石） | `#18181E`（下沉凹槽） | 引用块背景、代码块、输入框底、Hover 轻态 |
 | `bgActive` | `#E5E0D5`（精选纸压） | `#22222B`（选中态表面） | 桌面端当前选中帖、导航激活态背景 |
-| `borderHairline` | `#E3DED3` | `#222229` | 列表分隔线、栏间竖向分割线、结构线 |
+| `borderHairline` | `#E3DED3` | `#222229` | 通用发丝边框、栏间竖向分割线 |
 | `borderStrong` | `#CEC7B8` | `#34343F` | 输入框聚焦外框、徽标描边、按钮边框 |
+| `contentDivider` | `borderHairline` | `borderStrong`（`#34343F`） | 主题列表行与楼层正文底线 |
 | `inkPrimary` | `#171614`（浓松烟墨） | `#F1EFEA`（柔骨白，防 OLED 眩光） | 标题、正文、核心数值 |
 | `inkSecondary` | `#57534C`（温润铅灰） | `#A29E96`（柔锌灰） | 作者名、引用正文、副标题、已读弱化基准 |
 | `inkTertiary` | `#8A847A`（淡石灰） | `#6E6B65`（暗烟灰） | 时间戳、楼层号、辅助说明、占位符 |
@@ -152,7 +153,8 @@ Discuz 帖子正文常携带白底时代手选的 `[color=blue]` / `[color=yello
 ### 6.2 帖子列表（Editorial Feed）
 - **S3-C 三轨**由实帖与加载骨架共用。网格左内边距在 Android 为 16px，桌面为 14px。右侧 13px，上下各 11px。左轨 38px，中栏弹性伸缩，右轨随字号在 50–64px 内调整，两段栏间各留 10px。头像、标题首行与回复徽标顶边对齐，附图、附件和 AI 图标的外框底边对齐头像底边。四项底栏元信息共用字号、基线和行盒下边沿。
 - **左缘单轴书脊**距行顶 16px，与 34px 头像槽垂直居中。Android 将书脊内收至距行左缘 8px，为微曲屏边缘留出余量，书脊距头像 7px。桌面书脊距行左缘 4px、距头像 9px。书脊统一为 3×24px、零圆角的实心矩形。未读使用 `accentEditorial`，有新回使用 `Color.lerp(inkPrimary, inkSecondary, t)` 调出的温铅灰（Paper，`t = 0.78`）或暖骨白（Obsidian，`t = 0.72`），在两套主题的 `bgSurface` 上对比度均超过 9:1。已追平时左缘留白。屏幕阅读器随主题打开操作播报「未读帖子」或「有新回复」。
-- **桌面右缘选中桥接边**为 2.5px。选中用 `bgActive` 底与 `accentEditorial` 右线，键盘高亮用 72% `bgSubtle` 底与 `borderStrong` 右线，悬停使用相同淡底。静息态用透明底与等宽透明右边占位。行底使用 1px 发丝线。
+- **桌面右缘选中桥接边**为 2.5px。选中用 `bgActive` 底与 `accentEditorial` 右线，键盘高亮用 72% `bgSubtle` 底与 `borderStrong` 右线，悬停使用相同淡底。静息态用透明底与等宽透明右边占位。
+- **内容流分隔线**沿整行底部绘制，保留 1px 线宽与上下各 11px 行内边距。Obsidian 的 `contentDivider` 使用 `borderStrong`（`#34343F`），Paper 沿用 `borderHairline`。线条的视觉权重低于标题、未读朱砂书脊与选中右缘。
 - **标题、头像与署名**使用统一的标题起笔线。未读标题为 `inkPrimary` w600，有新回为 `inkPrimary` w500。已追平与已出标题为 w400，墨色由 `inkSecondary` 向 `inkTertiary` 混合，Paper 取 30%，Obsidian 取 35%，在 `bgSurface` 与 `bgActive` 上均达到 4.5:1。已追平头像使用 62% 不透明度与 65% 饱和度，发帖人、末回人和裸回复数使用列表局部派生墨色，由 `inkSecondary` 向 `inkTertiary` 混合，Paper 取 32%，Obsidian 取 40%。署名与裸回复数比已追平标题更淡，在 `bgSurface` 与 `bgActive` 上均达到 4.5:1。其余状态的署名用 `inkSecondary`。标题最多两行，依次内联「精」「已出」和分类，交易帖可同排显示包邮与靠右的等宽价格。已出帖标题和价格保留删除线。下排显示发帖人和「↩ 末回人」「↩ 楼主」或「暂无回复」。
 - **底栏元信息**以 10.5px 为基准随系统放大，由左轨可容纳的五个等宽字符限定上限。发帖日居中使用 `metaMono`、`inkTertiary` w400，保留完整日期提示。末回时间贴右，使用 `metaMono`，有新回时为 `inkSecondary` w500，其余为 `inkTertiary` w400。署名使用界面无衬线字体。
 - **右轨回复数**按讨论规模分档。零回复用透明底、发丝框和 `inkTertiary` w400。1–99 回复用实体底和 `inkPrimary` w600，Paper 底色由 `bgSubtle` 向 `borderStrong` 混合 22%，Obsidian 由 `bgActive` 向 `borderStrong` 混合 12%。百楼热帖保留琥珀 w700，Paper 的 `semanticWarn` 底和框分别为 12% 和 28%，Obsidian 为 14% 和 34%。已追平一律为右对齐的已追平署名同色 w400 裸数字，透明底、无框。整条右轨可点击直达末页，有独立的「直达最新回复页」按钮语义。
@@ -165,6 +167,7 @@ Discuz 帖子正文常携带白底时代手选的 `[color=blue]` / `[color=yello
 - **首楼（OP）杂志式报头**：区别于普通回复，首楼以 `threadHeroTitle` 醒目排版，上方眉标展示 `DISCOVERY · 分类标签`，下方单行作者行（头像 + 作者名 + 发帖时间 + `约 X 分钟阅读 · N 楼 · M 图` 等宽元信息），与下方回复流以一道优雅的双细线/章节分割拉开视觉节奏。
 - **回复楼层（Reply Floor）**：
   - 顶部极简元信息行：左侧小头像（`24×24`）+ 作者名（楼主带精致 `OP` 微标）+ 相对/本地时间（桌面悬停显示完整精确时间戳）；右侧等宽 `#14` 楼层号与克制的「已编辑」微标；
+  - **内容流分隔线**沿楼层正文容器底部绘制，保留 1px 线宽及原有跨度。Obsidian 的 `contentDivider` 使用 `borderStrong`（`#34343F`），Paper 沿用 `borderHairline`。正文左右各留 20px，标准节奏楼底留白 24px，下一楼作者页眉顶部留白 12px。
   - **新回复夹页线**在首个晚于进入快照的回复上方居中排印。阅读边距 20px，上下留白 12px / 4px，5px 朱红圆点与 11.5px 朱红「新回复」两侧配 1px 渐隐线（Paper 28%，Obsidian 34%）。条数及合并页码用 11px 等宽次要文字，由 `inkTertiary` 按画布底色校至 4.5:1。左对齐的燕尾书签先于同楼夹页线出现，上一楼底线让位给这两种页眉标记。跳楼高亮始于该楼作者栏，夹页线保留画布底色。
   - **报刊引线（Editorial Reply Ribbon）**置于正文起笔处。静息时使用透明底与 `2px borderStrong` 左线。悬停或原位展开时，底色过渡到 `bgSubtle`，左线过渡到 `accentEditorial`。首行使用 13px Lucide 转角箭头、朱砂 `metaMono` 楼号和 `inkSecondary` w500 单行署名。右端等宽「定位」或「跳转」搭配上右箭头，移动端热区至少 `44 × 44px`。远距原楼的摘录用约 12.5px 的 `inkTertiary` 衍生色，单行省略，并对画布与悬停底色保持至少 4.5:1 对比度。紧邻上一条可见楼层时只显示首行，原楼已删除时显示斜体提示。
   - 点引线主体在正文内展开或收起已缓存原楼，超长正文沿用引用的逐层展开控件，保留文字选择和图片画廊。展开与底色共用 `DejavuMotion.standard` 和 `standardCurve`，减少动态效果时立即切换。右端定位独立响应；未缓存时主体与「跳转」都定位原楼，正文中的行内楼层链接可直接定位。

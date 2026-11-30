@@ -205,7 +205,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
     rowContent = Container(
       decoration: BoxDecoration(
         border: widget.showBottomBorder
-            ? Border(bottom: BorderSide(color: tokens.borderHairline))
+            ? Border(bottom: BorderSide(color: tokens.contentDivider))
             : null,
       ),
       child: rowContent,

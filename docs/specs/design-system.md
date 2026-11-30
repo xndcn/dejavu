@@ -10,6 +10,7 @@
 |---|---|---|
 | 打包字体家族与 CJK 回退链（12 份 OFL 资产，含内嵌中文衬线体 `DejavuSerifCJK` 子集） | [`typography_fonts.dart`](../../packages/dejavu_ui/lib/src/typography_fonts.dart)、[`apps/dejavu/pubspec.yaml`](../../apps/dejavu/pubspec.yaml)、[`NotoSerifSC-SemiBold.otf`](../../apps/dejavu/assets/fonts/NotoSerifSC-SemiBold.otf) | `apps/dejavu/test/font_assets_test.dart`、`packages/dejavu_ui/test/smoke_test.dart` |
 | Editorial Paper & Obsidian Ink Token（含 `accentAiFilled` / `accentEditorialFilled` 暗色实心按钮 WCAG AA 色阶）与动效节奏 | [`tokens.dart`](../../packages/dejavu_ui/lib/src/tokens.dart) | `packages/dejavu_ui/test/dejavu_ui_test.dart` |
+| `contentDivider` 用于主题列表行与楼层正文底线。Paper 使用 `borderHairline`，Obsidian 使用 `borderStrong`（`#34343F`）。切换主题时在两端分隔色之间连续插值 | [`tokens.dart`](../../packages/dejavu_ui/lib/src/tokens.dart) | [双主题分隔色与过渡逐帧断言](../../packages/dejavu_ui/test/dejavu_ui_test.dart) |
 | 9 档出版级排印阶梯（支持实时字号与 `masthead` / `threadHeroTitle` / `sectionHeading` 衬线切换） | [`typography.dart`](../../packages/dejavu_ui/lib/src/typography.dart) | `packages/dejavu_ui/test/smoke_test.dart`、`dejavu_ui_test.dart` |
 | 论坛 HTML 原色 WCAG AA 对比度自适应 | [`color_contrast.dart`](../../packages/dejavu_ui/lib/src/color_contrast.dart) | `dejavu_ui_test.dart` |
 | Material + Forui 双主题桥接工厂 | [`theme_bridge.dart`](../../packages/dejavu_ui/lib/src/theme_bridge.dart) | `dejavu_ui_test.dart` |

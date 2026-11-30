@@ -4,6 +4,30 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  test('content divider resolves to the structural line in each theme', () {
+    const paper = DejavuThemeTokens.paper;
+    const obsidian = DejavuThemeTokens.obsidian;
+    expect(paper.contentDivider, paper.borderHairline);
+    expect(obsidian.contentDivider, obsidian.borderStrong);
+    expect(obsidian.contentDivider, const Color(0xFF34343F));
+  });
+
+  test('content divider interpolates across a theme transition', () {
+    const paper = DejavuThemeTokens.paper;
+    const ink = DejavuThemeTokens.obsidian;
+    for (final (from, to) in [(paper, ink), (ink, paper)]) {
+      for (final t in [0.0, 0.25, 0.49, 0.50, 0.51, 0.75, 1.0]) {
+        final frame = from.lerp(to, t);
+        final expected = Color.lerp(from.contentDivider, to.contentDivider, t);
+        expect(frame.contentDivider, expected, reason: 'at $t');
+        expect(
+          frame.copyWith(bgSurface: Colors.white).contentDivider,
+          expected,
+        );
+      }
+    }
+  });
+
   test('reading rhythm preserves contrast and interpolates every spacing', () {
     List<double?> metrics(DejavuTypography t) => [
       t.readingBody.height,
