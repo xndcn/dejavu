@@ -120,7 +120,7 @@ class ShortcutsCheatsheetDialog extends StatelessWidget {
                             _ShortcutGroup(
                               title: '鼠标与画廊',
                               items: <(String, String)>[
-                                ('右键列表行', '直达末页 / 快速 AI 总结'),
+                                ('右键列表行', '跳到回复 / 快速 AI 总结'),
                                 ('右键楼层', '问 AI 解读本楼 / 复制文本'),
                                 ('悬停 [n]', '预览 AI 溯源原楼摘录'),
                                 ('← / →', '暗房画廊切换上下图'),

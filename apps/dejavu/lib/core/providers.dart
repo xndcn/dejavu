@@ -42,6 +42,7 @@ final class ThreadSelection {
     this.boardId,
     this.authorName,
     this.replyCount,
+    this.openReplies = false,
     this.openAiOnEnter = false,
   });
 
@@ -51,6 +52,7 @@ final class ThreadSelection {
   final String? boardId;
   final String? authorName;
   final int? replyCount;
+  final bool openReplies;
   final bool openAiOnEnter;
 }
 

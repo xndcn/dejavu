@@ -126,7 +126,9 @@ class _FlowStubAdapter implements ForumAdapter {
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('Thread list resumes the last visible floor', (tester) async {
+  testWidgets('Thread list opens the bookmark, newest or first new reply', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final prefs = await SharedPreferences.getInstance();
     final db = DejavuDatabase(NativeDatabase.memory());
@@ -136,11 +138,14 @@ void main() {
       minSpacing: Duration.zero,
       maxSpacing: Duration.zero,
     );
+    final caughtUpAt = DateTime.utc(2026, 11, 27, 12);
+    var now = caughtUpAt;
     final repo = ForumRepository(
       adapter: adapter,
       db: db,
       scheduler: scheduler,
       reparser: const DiscuzIsolateReparser(useIsolate: false),
+      clock: () => now,
     );
     final deps = AppDependencies(
       adapter: adapter,
@@ -386,17 +391,26 @@ void main() {
     await scrollToFloor(18, 380);
     expect(find.byKey(const ValueKey('last_read_19')), findsOneWidget);
     await leaveReader();
-    if (!wide) {
-      await tester.tap(find.text('版块'));
-      await tester.pumpAndSettle();
-    }
-
-    await tester.tap(find.byTooltip('直达最新回复页'));
+    await tester.tap(wide ? find.byTooltip('版块浏览 (1 / 2)') : find.text('版块'));
+    await tester.pumpAndSettle();
+    expect(scope.read(activeNavTabProvider), 0);
+    final replyAction = find.byKey(
+      const ValueKey('feed_open_replies_flow_101'),
+    );
+    expect(replyAction.hitTestable(), findsOneWidget);
+    await tester.tap(replyAction);
     await tester.pumpAndSettle();
     expect(
-      tester.widget<ThreadReaderPane>(reader).selection.locator,
-      isA<LastPage>(),
+      tester.widget<ThreadReaderPane>(reader).selection.openReplies,
+      isTrue,
     );
+    expect(find.text('楼层 40 的正文 · 0').hitTestable(), findsOneWidget);
+    expect(await savedFloor(), '40');
+
+    await tester.tap(scrubber);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('末页'));
+    await tester.pumpAndSettle();
     expect(find.text('楼层 21 的正文 · 0').hitTestable(), findsOneWidget);
 
     final header21 = find.byKey(const ValueKey('floor_header_21'));
@@ -416,6 +430,25 @@ void main() {
     // Toggle theme via global 'T' shortcut
     await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
     await tester.pump(const Duration(milliseconds: 200));
+
+    await leaveReader();
+    now = DateTime.utc(2026, 11, 27, 8, 18);
+    await repo.saveReadProgress(
+      threadId: 'flow_101',
+      lastReadPostId: '16',
+      lastReadSortKey: 16,
+      lastReadReplyCount: 17,
+    );
+    now = caughtUpAt;
+    await tester.pumpAndSettle();
+    expect(tester.widget<Semantics>(replyAction).properties.label, '跳到第一条新回复');
+    await tester.tap(replyAction);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('new_replies_19')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(await savedFloor(), '19');
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 50));

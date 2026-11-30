@@ -27,6 +27,9 @@ final class ReadProgress {
   final int? lastReadSortKey;
   final DateTime lastOpenedAt;
   final int? lastReadReplyCount;
+
+  bool isNewReply(Post post) =>
+      !post.isDeleted && post.floor != 1 && post.postedAt.isAfter(lastOpenedAt);
 }
 
 final class RecentReadEntry {
@@ -396,6 +399,105 @@ class ForumRepository {
       cancellation: cancellation,
     );
     return _saveThreadPage(fresh);
+  }
+
+  /// Resolves a feed reply action before the reader presents a viewport.
+  /// A refresh failure can carry a landing from local pages and its error.
+  Future<({ThreadPage page, String postId, ForumException? refreshError})>
+  resolveReplyLanding(
+    String threadId, {
+    required ReadProgress? entry,
+    bool force = false,
+    String? scope,
+    ForumCancellation? cancellation,
+  }) async {
+    ForumException? refreshError;
+
+    Future<ThreadPage?> read(PageLocator locator) async {
+      ThreadPage? result;
+      if (refreshError != null) {
+        result = (await _readCachedThreadPage(threadId, locator))?.page;
+      } else {
+        try {
+          await for (final page in watchThreadPage(
+            threadId,
+            locator,
+            force: force,
+            scope: scope,
+            cancellation: cancellation,
+          )) {
+            result = page;
+          }
+        } on ForumException catch (error) {
+          refreshError = error;
+        }
+      }
+      if (cancellation?.isCancelled == true) {
+        throw RequestCancelledException(scope);
+      }
+      return result;
+    }
+
+    var page = await read(const LastPage());
+    if (page == null && refreshError != null) {
+      final cachedPages =
+          await (db.select(db.threadPageTable)
+                ..where(
+                  (row) =>
+                      row.siteId.equals(siteId) & row.threadId.equals(threadId),
+                )
+                ..orderBy([(row) => OrderingTerm.desc(row.page)]))
+              .get();
+      for (final cached in cachedPages) {
+        page = await read(PageNumber(cached.page));
+        if (page != null) break;
+      }
+    }
+
+    ({ThreadPage page, String postId})? latest;
+    ({ThreadPage page, String postId})? firstNew;
+    while (page != null) {
+      final livePosts = page.posts.where((post) => !post.isDeleted);
+      final lastPost = livePosts.lastOrNull;
+      if (latest == null && lastPost != null) {
+        latest = (page: page, postId: lastPost.id);
+      }
+
+      var foundOlderReply = false;
+      if (entry != null) {
+        for (final post in livePosts) {
+          final isOp =
+              post.floor == 1 ||
+              (page.page == 1 &&
+                  post.floor == null &&
+                  post == page.posts.first);
+          if (isOp) continue;
+          if (entry.isNewReply(post)) {
+            firstNew = (page: page, postId: post.id);
+            break;
+          }
+          // Missing forum timestamps use the epoch and cannot prove a boundary.
+          foundOlderReply |= post.postedAt.millisecondsSinceEpoch > 0;
+        }
+      }
+      if (page.page <= 1 ||
+          (latest != null && (entry == null || foundOlderReply))) {
+        break;
+      }
+      final before = await read(PageNumber(page.page - 1));
+      if (before == null || before.page >= page.page) break;
+      page = before;
+    }
+
+    final landing = firstNew ?? latest;
+    if (landing == null) {
+      throw refreshError ?? const ParseException('未找到可阅读的楼层');
+    }
+    return (
+      page: landing.page,
+      postId: landing.postId,
+      refreshError: refreshError,
+    );
   }
 
   /// Loads cached posts for a thread ordered by `sortKey` ascending (excluding deleted if requested).

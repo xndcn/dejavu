@@ -148,6 +148,12 @@ class _ReaderPageIndex {
   }
 }
 
+typedef _AnchorPage = ({
+  ThreadPage page,
+  String? replyPostId,
+  ForumException? refreshError,
+});
+
 class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   final ScrollController _scrollController = ScrollController();
   final ListController _listController = ListController();
@@ -181,6 +187,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
   bool _positionUpdateScheduled = false;
   bool _awaitingAnchorLayout = false;
+  bool _positioningReply = false;
+  ForumException? _replyLandingError;
+  double? _replyLandingOffset;
+  String? _replyLandingPostId;
   Timer? _readFlushDebounce;
 
   // Scroll-linked header title + contextual mobile chrome hiding
@@ -214,7 +224,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   bool _dismissedInlineNudge = false;
   StreamSubscription<StoredSummary?>? _summarySub;
 
-  StreamSubscription<ThreadPage>? _anchorSub;
+  StreamSubscription<_AnchorPage>? _anchorSub;
   LlmCancelToken? _anchorCancel;
 
   String get _scopeKey => 'thread:${widget.selection.threadId}';
@@ -239,11 +249,12 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   ({String firstPostId, String countLabel})? _newReplies(List<Post> posts) {
     final entry = _entrySnapshot;
     if (entry == null) return null;
-    final openedAt = entry.lastOpenedAt.toUtc();
     String? firstPostId;
     var loadedNewCount = 0;
+    final firstPost = _minLoadedPage == 1 ? _allPosts.firstOrNull : null;
     for (final post in posts) {
-      if (post.floor == 1 || !post.postedAt.toUtc().isAfter(openedAt)) {
+      if ((post.floor == null && post.id == firstPost?.id) ||
+          !entry.isNewReply(post)) {
         continue;
       }
       firstPostId ??= post.id;
@@ -324,7 +335,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _scrollController.addListener(_onScroll);
     _listController.addListener(_scheduleReadingPositionUpdate);
     _watchThreadSummary();
-    unawaited(_loadAnchor(widget.selection.locator, force: false));
+    unawaited(_loadSelection());
     if (widget.selection.openAiOnEnter && widget.onOpenAiSummary != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) widget.onOpenAiSummary?.call();
@@ -346,21 +357,29 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   @override
   void didUpdateWidget(covariant ThreadReaderPane oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.selection.threadId != widget.selection.threadId ||
-        oldWidget.selection.locator != widget.selection.locator) {
-      _readFlushDebounce?.cancel();
-      unawaited(_flushReadProgress(oldWidget.selection));
-      _prefetcher.cancelScope('thread:${oldWidget.selection.threadId}');
-      _title = widget.selection.initialTitle ?? '加载中…';
-      _boardId = widget.selection.boardId ?? '2';
-      _typeLabel = null;
-      if (oldWidget.selection.threadId != widget.selection.threadId) {
-        _opAuthorId = null;
-        unawaited(_readCachedOriginalPoster());
+    final changedThread =
+        oldWidget.selection.threadId != widget.selection.threadId;
+    if (changedThread ||
+        oldWidget.selection.locator != widget.selection.locator ||
+        oldWidget.selection.openReplies != widget.selection.openReplies ||
+        (widget.selection.openReplies &&
+            oldWidget.selection != widget.selection)) {
+      if (changedThread || widget.selection.openReplies) {
         _entrySnapshot = null;
         _entryProgress = _readingRepository.loadReadProgress(
           widget.selection.threadId,
         );
+      }
+      _readFlushDebounce?.cancel();
+      unawaited(_flushReadProgress(oldWidget.selection));
+      _replyLandingError = null;
+      _prefetcher.cancelScope('thread:${oldWidget.selection.threadId}');
+      _title = widget.selection.initialTitle ?? '加载中…';
+      _boardId = widget.selection.boardId ?? '2';
+      _typeLabel = null;
+      if (changedThread) {
+        _opAuthorId = null;
+        unawaited(_readCachedOriginalPoster());
       }
       _postKeys.clear();
       _lastVisiblePostId = null;
@@ -379,7 +398,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _activeReadSegmentStart = null;
       _lastReadingInteraction = null;
       _pendingActiveSeconds = 0;
-      unawaited(_loadAnchor(widget.selection.locator, force: false));
+      unawaited(_loadSelection());
       if (widget.selection.openAiOnEnter && widget.onOpenAiSummary != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) widget.onOpenAiSummary?.call();
@@ -619,7 +638,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   Future<void> _flushReadProgress([ThreadSelection? selection]) async {
-    if (_awaitingAnchorLayout) return;
+    if (_awaitingAnchorLayout || _replyLandingError != null) return;
     final target = selection ?? widget.selection;
     final postId = _filterOrigin?.postId ?? _lastVisiblePostId;
     final posts = _allPosts;
@@ -652,10 +671,17 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     unawaited(_loadAnchor(locator, force: locator is LastPage, navigate: true));
   }
 
+  Future<void> _loadSelection({bool force = false}) => _loadAnchor(
+    widget.selection.locator,
+    force: force,
+    openReplies: widget.selection.openReplies,
+  );
+
   Future<void> _loadAnchor(
     PageLocator locator, {
     required bool force,
     bool navigate = false,
+    bool openReplies = false,
     String? highlightPostId,
     bool highlightIsAi = false,
     double? restoreInset,
@@ -669,11 +695,17 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final hadContent = _loadedPages.isNotEmpty;
     setState(() {
       _loadingPages.clear();
+      _positioningReply = false;
+      if (navigate || !force) {
+        _replyLandingOffset = null;
+        _replyLandingPostId = null;
+      }
       if (!force && !navigate) {
         _loadedPages.clear();
         _cachedIndex = null;
         _initialLoading = true;
       }
+      if (openReplies && !hadContent) _initialLoading = true;
       _errorMessage = null;
       _isOffline = false;
     });
@@ -688,26 +720,50 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _entrySnapshot ??= entry;
     final repo = ref.read(forumRepositoryProvider);
     _anchorCancel = LlmCancelToken();
-    final stream = repo.watchThreadPage(
-      widget.selection.threadId,
-      locator,
-      force: force,
-      scope: _scopeKey,
-      cancellation: _anchorCancel,
-    );
+    final Stream<_AnchorPage> stream = openReplies
+        ? repo
+              .resolveReplyLanding(
+                widget.selection.threadId,
+                entry: _entrySnapshot,
+                force: force,
+                scope: '$_scopeKey:replies',
+                cancellation: _anchorCancel,
+              )
+              .then(
+                (landing) => (
+                  page: landing.page,
+                  replyPostId: landing.postId,
+                  refreshError: landing.refreshError,
+                ),
+              )
+              .asStream()
+        : repo
+              .watchThreadPage(
+                widget.selection.threadId,
+                locator,
+                force: force,
+                scope: _scopeKey,
+                cancellation: _anchorCancel,
+              )
+              .map(
+                (page) => (page: page, replyPostId: null, refreshError: null),
+              );
 
     var firstEmission = true;
     int? landingPage;
     _anchorSub = stream.listen(
-      (page) {
+      (anchor) {
         if (!mounted || gen != _generation) return;
+        final page = anchor.page;
+        final replyPostId = anchor.replyPostId;
         final land =
-            navigate &&
-            (firstEmission ||
-                (locator is LastPage &&
-                    landingPage != page.page &&
-                    _lastVisiblePostId ==
-                        _loadedPages[landingPage]?.firstOrNull?.id));
+            openReplies ||
+            (navigate &&
+                (firstEmission ||
+                    (locator is LastPage &&
+                        landingPage != page.page &&
+                        _lastVisiblePostId ==
+                            _loadedPages[landingPage]?.firstOrNull?.id)));
         if (land) landingPage = page.page;
         setState(() {
           if (land) {
@@ -725,12 +781,18 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           if (page.typeLabel != null) _typeLabel = page.typeLabel;
           _totalPages = page.totalPages < 1 ? 1 : page.totalPages;
           _storePage(page);
-          _errorMessage = null;
-          _isOffline = false;
+          _errorMessage = anchor.refreshError?.message;
+          _isOffline = anchor.refreshError is NetworkException;
+          if (openReplies) {
+            _replyLandingError = anchor.refreshError;
+            _replyLandingOffset = null;
+            _replyLandingPostId = replyPostId;
+            _positioningReply = true;
+          }
         });
 
         // Pre-warm adjacent pages silently.
-        if (page.page < _totalPages) {
+        if (page.page < _totalPages && anchor.refreshError == null) {
           unawaited(
             _prefetcher.prefetchThreadPage(
               widget.selection.threadId,
@@ -746,6 +808,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         if (firstEmission || land) {
           firstEmission = false;
           final targetId =
+              replyPostId ??
               highlightPostId ??
               (locator is ContainingPost
                   ? locator.postId
@@ -754,27 +817,42 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                   : null);
           if (targetId != null) {
             _awaitingAnchorLayout = true;
-            WidgetsBinding.instance.addPostFrameCallback((_) {
+            void positionAnchor(Duration _, [int attempts = 0]) {
               if (!mounted || gen != _generation) return;
-              // A bookmark records the first visible floor. Leaving space above
-              // it would make the previous floor the next bookmark.
-              _jumpToLoadedPost(
-                targetId,
-                alignment: highlightPostId == null || restoreInset != null
-                    ? 0
-                    : 0.08,
-                inset: restoreInset,
-              );
+              if (replyPostId != null && attempts < 4) {
+                if (_positionReplyLanding(replyPostId)) {
+                  WidgetsBinding.instance.addPostFrameCallback(
+                    (time) => positionAnchor(time, attempts + 1),
+                  );
+                  WidgetsBinding.instance.scheduleFrame();
+                  return;
+                }
+              } else {
+                // A bookmark records the first visible floor. Leaving space
+                // above it would make the previous floor the next bookmark.
+                _jumpToLoadedPost(
+                  targetId,
+                  alignment: highlightPostId == null || restoreInset != null
+                      ? 0
+                      : 0.08,
+                  inset: restoreInset,
+                );
+              }
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (!mounted || gen != _generation) return;
                 _awaitingAnchorLayout = false;
+                if (replyPostId != null) {
+                  setState(() => _positioningReply = false);
+                }
                 if (_listController.isAttached) _updateReadingPosition();
               });
               WidgetsBinding.instance.scheduleFrame();
-              if (highlightPostId != null) {
+              if (replyPostId != null || highlightPostId != null) {
                 _triggerSpotlight(targetId, isAi: highlightIsAi);
               }
-            });
+            }
+
+            WidgetsBinding.instance.addPostFrameCallback(positionAnchor);
           } else if (page.posts.isNotEmpty && (!force || !hadContent)) {
             _lastVisiblePostId = page.posts.first.id;
             _lastVisibleSortKey = page.posts.first.sortKey;
@@ -795,6 +873,32 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         });
       },
     );
+  }
+
+  /// Returns true when the landing needs one more layout pass.
+  bool _positionReplyLanding(String postId) {
+    final box = _postKeys[postId]?.currentContext?.findRenderObject();
+    if (!_scrollController.hasClients || box is! RenderBox || !box.hasSize) {
+      _jumpToLoadedPost(postId, alignment: 0);
+      return true;
+    }
+    final position = _scrollController.position;
+    final offset = RenderAbstractViewport.of(
+      box,
+    ).getOffsetToReveal(box, 0).offset;
+    if (!offset.isFinite) return false;
+    if (offset > position.maxScrollExtent + 0.5 &&
+        offset != _replyLandingOffset) {
+      // A short last reply still needs to reach the top of the reading canvas.
+      setState(() => _replyLandingOffset = offset);
+      return true;
+    }
+    final target = offset.clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if ((position.pixels - target).abs() > 0.5) position.jumpTo(target);
+    return false;
   }
 
   /// Appends `maxLoadedPage + 1` smoothly to the bottom of the list.
@@ -1159,7 +1263,18 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final visibleRange = _listController.visibleRange;
     final posts = _visiblePosts;
     if (visibleRange != null && posts.isNotEmpty) {
-      final firstIdx = visibleRange.$1.clamp(0, posts.length - 1);
+      var firstIdx = visibleRange.$1.clamp(0, posts.length - 1);
+      final followingIdx = firstIdx + 1;
+      final landingId = _replyLandingPostId;
+      // A subpixel strip of the preceding floor can still enter the visible
+      // range when the reply is already aligned within the layout tolerance.
+      if (landingId != null &&
+          followingIdx < posts.length &&
+          followingIdx <= visibleRange.$2 &&
+          posts[followingIdx].id == landingId &&
+          _floorInset(landingId).abs() <= 0.5) {
+        firstIdx = followingIdx;
+      }
       final post = posts[firstIdx];
       final previous = _readingPosition.value;
       final postChanged =
@@ -1397,8 +1512,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
             title: _isOffline ? '离线，无法读取该页' : '加载失败',
             subtitle: _errorMessage,
             actionLabel: '重试',
-            onAction: () =>
-                unawaited(_loadAnchor(widget.selection.locator, force: true)),
+            onAction: () => unawaited(_loadSelection(force: true)),
           )
         : (_filterAuthorId != null && posts.isEmpty)
         ? EditorialEmptyState(
@@ -1754,6 +1868,19 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                     ),
                   ),
                   SliverToBoxAdapter(child: _buildFooter(tokens, type)),
+                  if (_replyLandingOffset case final offset?)
+                    SliverLayoutBuilder(
+                      builder: (_, constraints) => SliverToBoxAdapter(
+                        child: SizedBox(
+                          height: math.max(
+                            0,
+                            offset +
+                                constraints.viewportMainAxisExtent -
+                                constraints.precedingScrollExtent,
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -2087,19 +2214,34 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
             builder: (_, position, _) =>
                 ReadingProgressHairline(progress: position.progress),
           ),
-          if (_errorMessage != null && _allPosts.isNotEmpty)
+          if ((_errorMessage != null || _replyLandingError != null) &&
+              _allPosts.isNotEmpty)
             EditorialStatusBanner(
-              message: _isOffline ? '离线模式 · 正在阅读本地缓存' : _errorMessage!,
+              message: _isOffline || _replyLandingError is NetworkException
+                  ? '离线模式 · 正在阅读本地缓存'
+                  : _replyLandingError?.message ?? _errorMessage!,
               actionLabel: '重试',
               onAction: () => unawaited(
-                _loadAnchor(PageNumber(_minLoadedPage), force: true),
+                _replyLandingError != null
+                    ? _loadSelection(force: true)
+                    : _loadAnchor(PageNumber(_minLoadedPage), force: true),
               ),
             ),
           // Reading Canvas + Jump-Back Context Pill + Mobile Unified Thumb Capsule
           Expanded(
             child: Stack(
               children: <Widget>[
-                Positioned.fill(child: canvas),
+                Positioned.fill(
+                  child: IgnorePointer(
+                    ignoring: _positioningReply,
+                    child: Opacity(
+                      opacity: _positioningReply ? 0 : 1,
+                      child: canvas,
+                    ),
+                  ),
+                ),
+                if (_positioningReply)
+                  Positioned.fill(child: _buildSkeletonCanvas(tokens, type)),
 
                 // Jump-Back Context Pill (`← 返回 #X 楼`) + Mobile Return-to-AI Pill
                 if (_jumpBackOrigin != null)

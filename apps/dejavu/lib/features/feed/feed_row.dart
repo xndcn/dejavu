@@ -42,7 +42,7 @@ class EditorialFeedRow extends StatefulWidget {
     required this.avatarCache,
     required this.avatarUri,
     required this.onOpenThread,
-    required this.onOpenLastPage,
+    required this.onOpenReplies,
     required this.onPrefetchIntent,
     super.key,
     this.now,
@@ -64,7 +64,7 @@ class EditorialFeedRow extends StatefulWidget {
   final AvatarDiskCache avatarCache;
   final Uri? avatarUri;
   final VoidCallback onOpenThread;
-  final VoidCallback onOpenLastPage;
+  final VoidCallback onOpenReplies;
   final VoidCallback onPrefetchIntent;
   final bool enableSwipeActions;
   final bool showBottomBorder;
@@ -78,6 +78,12 @@ class EditorialFeedRow extends StatefulWidget {
 }
 
 class _EditorialFeedRowState extends State<EditorialFeedRow> {
+  String get _replyActionLabel => widget.thread.replyCount == 0
+      ? '查看首楼'
+      : widget.readState == ThreadReadVisualState.hasNewReplies
+      ? '跳到第一条新回复'
+      : '跳到最后一条回复';
+
   bool _hovered = false;
   Timer? _intentTimer;
   ({int pointer, Offset origin, double slop})? _press;
@@ -168,19 +174,20 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                 ],
               ),
               trailing: Semantics(
+                key: ValueKey('feed_open_replies_${widget.thread.id}'),
                 container: true,
                 button: true,
-                label: '直达最新回复页',
-                onTap: widget.onOpenLastPage,
+                label: _replyActionLabel,
+                onTap: widget.onOpenReplies,
                 child: Tooltip(
                   excludeFromSemantics: true,
                   triggerMode: TooltipTriggerMode.manual,
-                  message: '直达最新回复页',
+                  message: _replyActionLabel,
                   waitDuration: const Duration(milliseconds: 500),
                   child: GestureDetector(
                     excludeFromSemantics: true,
                     behavior: HitTestBehavior.opaque,
-                    onTap: widget.onOpenLastPage,
+                    onTap: widget.onOpenReplies,
                     child: _ActivityRail(
                       thread: widget.thread,
                       readState: widget.readState,
@@ -277,9 +284,13 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
       rowContent = SwipeActionTile(
         startAction: SwipeActionConfig(
           icon: FLucideIcons.arrowDownToLine,
-          label: '最新回复',
+          label: widget.thread.replyCount == 0
+              ? '首楼'
+              : widget.readState == ThreadReadVisualState.hasNewReplies
+              ? '新回复'
+              : '末楼',
           accentColor: tokens.accentEditorial,
-          onTriggered: widget.onOpenLastPage,
+          onTriggered: widget.onOpenReplies,
         ),
         endAction: endAction,
         child: rowContent,
@@ -307,7 +318,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
       ),
       items: <PopupMenuEntry<String>>[
         const PopupMenuItem<String>(value: 'open', child: Text('打开帖子')),
-        const PopupMenuItem<String>(value: 'last', child: Text('直达最新回复页')),
+        PopupMenuItem<String>(value: 'replies', child: Text(_replyActionLabel)),
         if (widget.onQuickAiSummary != null)
           const PopupMenuItem<String>(
             value: 'ai',
@@ -323,8 +334,8 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
     switch (choice) {
       case 'open':
         widget.onOpenThread();
-      case 'last':
-        widget.onOpenLastPage();
+      case 'replies':
+        widget.onOpenReplies();
       case 'ai':
         widget.onQuickAiSummary?.call();
       case 'mark_read':
@@ -364,10 +375,10 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                 ),
                 ListTile(
                   leading: const Icon(FLucideIcons.arrowDownToLine, size: 18),
-                  title: const Text('直达最新回复页'),
+                  title: Text(_replyActionLabel),
                   onTap: () {
                     Navigator.pop(ctx);
-                    widget.onOpenLastPage();
+                    widget.onOpenReplies();
                   },
                 ),
                 if (widget.onQuickAiSummary != null)

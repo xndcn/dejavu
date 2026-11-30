@@ -641,19 +641,20 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
 
   void _openThread(
     ThreadSummary thread, {
-    required bool toLastPage,
+    bool openReplies = false,
     bool openAiOnEnter = false,
   }) {
     widget.onOpenThread(
       ThreadSelection(
         threadId: thread.id,
-        locator: toLastPage
+        locator: openReplies
             ? const LastPage()
             : threadTitleLocator(ref, _readStates[thread.id]?.lastReadPostId),
         initialTitle: thread.title,
         boardId: thread.boardId,
         authorName: thread.authorName,
         replyCount: thread.replyCount,
+        openReplies: openReplies,
         openAiOnEnter: openAiOnEnter,
       ),
     );
@@ -672,7 +673,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     });
     _scrollHighlightedIntoView(items[nextIndex].id, nextIndex);
     if (widget.isWide) {
-      _openThread(items[nextIndex], toLastPage: false);
+      _openThread(items[nextIndex]);
     }
   }
 
@@ -715,7 +716,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
           : _memberUnreadOnly,
     );
     if (_highlightedIndex >= 0 && _highlightedIndex < items.length) {
-      _openThread(items[_highlightedIndex], toLastPage: false);
+      _openThread(items[_highlightedIndex]);
     }
   }
 
@@ -950,8 +951,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
             child: _pinnedExpanded && _stickyThreads.isNotEmpty
                 ? _InlinePinnedDrawer(
                     stickyThreads: _stickyThreads,
-                    onOpenSticky: (sticky) =>
-                        _openThread(sticky, toLastPage: false),
+                    onOpenSticky: (sticky) => _openThread(sticky),
                   )
                 : const SizedBox.shrink(),
           ),
@@ -1055,20 +1055,16 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                               enableSwipeActions: !widget.isWide,
                               onOpenThread: () {
                                 _highlightedIndex = index;
-                                _openThread(thread, toLastPage: false);
+                                _openThread(thread);
                               },
-                              onOpenLastPage: () {
+                              onOpenReplies: () {
                                 _highlightedIndex = index;
-                                _openThread(thread, toLastPage: true);
+                                _openThread(thread, openReplies: true);
                               },
                               onMarkRead: () => _markThreadRead(thread),
                               onQuickAiSummary: () {
                                 _highlightedIndex = index;
-                                _openThread(
-                                  thread,
-                                  toLastPage: false,
-                                  openAiOnEnter: true,
-                                );
+                                _openThread(thread, openAiOnEnter: true);
                               },
                               onPrefetchIntent: () {
                                 unawaited(

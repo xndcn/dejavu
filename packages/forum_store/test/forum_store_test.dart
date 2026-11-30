@@ -383,6 +383,177 @@ void main() {
         await db.close();
       });
 
+      test('reply landing crosses pages using the frozen open time', () async {
+        final entry = ReadProgress(
+          siteId: repo.siteId,
+          threadId: 'thread',
+          lastOpenedAt: now,
+          lastReadPostId: '8',
+          lastReadSortKey: 8,
+          lastReadReplyCount: 99,
+        );
+        final later = now.add(const Duration(minutes: 1));
+        final requested = <PageLocator>[];
+        adapter.onPage = (id, locator) async {
+          requested.add(locator);
+          return switch (locator) {
+            LastPage() => ThreadPage(
+              threadId: id,
+              title: id,
+              page: 3,
+              totalPages: 3,
+              posts: [_makePost(8, 'latest', postedAt: later)],
+            ),
+            PageNumber(page: 2) => ThreadPage(
+              threadId: id,
+              title: id,
+              page: 2,
+              totalPages: 3,
+              posts: [
+                _makePost(4, 'same instant', postedAt: now),
+                _makePost(6, 'first new', postedAt: later),
+                _makePost(7, 'later new', postedAt: later),
+              ],
+            ),
+            _ => throw StateError('Unexpected locator $locator'),
+          };
+        };
+
+        final landing = await repo.resolveReplyLanding('thread', entry: entry);
+        expect(landing.page.page, 2);
+        expect(landing.postId, '6');
+        expect(landing.refreshError, isNull);
+        expect(requested, [const LastPage(), const PageNumber(2)]);
+
+        for (final snapshot in [
+          null,
+          ReadProgress(
+            siteId: repo.siteId,
+            threadId: 'thread',
+            lastOpenedAt: later,
+          ),
+        ]) {
+          final latest = await repo.resolveReplyLanding(
+            'thread',
+            entry: snapshot,
+          );
+          expect(latest.page.page, 3);
+          expect(latest.postId, '8');
+        }
+        expect(requested, [const LastPage(), const PageNumber(2)]);
+      });
+
+      test('reply landing falls back to a cached page while offline', () async {
+        final later = now.add(const Duration(minutes: 1));
+        var beforeDeletion = true;
+        adapter.onPage = (id, locator) async => ThreadPage(
+          threadId: id,
+          title: id,
+          page: 1,
+          totalPages: 2,
+          posts: [
+            _makePost(1, 'op', postedAt: now),
+            if (beforeDeletion) _makePost(2, 'deleted', postedAt: later),
+            _makePost(3, 'new', postedAt: later),
+          ],
+        );
+        await repo.refreshThreadPage('thread', const PageNumber(1));
+        beforeDeletion = false;
+        await repo.refreshThreadPage('thread', const PageNumber(1));
+        final entry = ReadProgress(
+          siteId: repo.siteId,
+          threadId: 'thread',
+          lastOpenedAt: now,
+        );
+        adapter.onPage = (_, _) async =>
+            throw const NetworkException('offline');
+        final cached = await repo.resolveReplyLanding('thread', entry: entry);
+        expect(cached.page.page, 1);
+        expect(cached.postId, '3');
+        expect(cached.refreshError?.message, 'offline');
+        await expectLater(
+          repo.resolveReplyLanding('uncached', entry: null),
+          throwsA(isA<NetworkException>()),
+        );
+      });
+
+      test(
+        'reply landing keeps its cached target after revalidation fails',
+        () async {
+          adapter.onPage = (id, _) async => ThreadPage(
+            threadId: id,
+            title: id,
+            page: 1,
+            totalPages: 1,
+            posts: [_makePost(1, 'op'), _makePost(2, 'last reply')],
+          );
+          await repo.refreshThreadPage('thread', const LastPage());
+          adapter.onPage = (_, _) async => throw const ParseException('页面解析失败');
+
+          final landing = await repo.resolveReplyLanding(
+            'thread',
+            entry: null,
+            force: true,
+          );
+          expect(landing.postId, '2');
+          expect(landing.refreshError, isA<ParseException>());
+        },
+      );
+
+      test(
+        'reply landing opens the original post when there are no replies',
+        () async {
+          adapter.onPage = (id, locator) async => ThreadPage(
+            threadId: id,
+            title: id,
+            page: 1,
+            totalPages: 1,
+            posts: [_makePost(1, 'op', postedAt: now)],
+          );
+          final landing = await repo.resolveReplyLanding('thread', entry: null);
+          expect(landing.page.page, 1);
+          expect(landing.postId, '1');
+        },
+      );
+
+      test('reply landing cancels an in-flight earlier-page search', () async {
+        final earlierStarted = Completer<void>();
+        final earlier = Completer<ThreadPage>();
+        final later = now.add(const Duration(minutes: 1));
+        adapter.onPage = (id, locator) async {
+          if (locator == const PageNumber(1)) {
+            earlierStarted.complete();
+            return earlier.future;
+          }
+          return ThreadPage(
+            threadId: id,
+            title: id,
+            page: 2,
+            totalPages: 2,
+            posts: [_makePost(2, 'new', postedAt: later)],
+          );
+        };
+        final cancel = LlmCancelToken();
+        final result = repo.resolveReplyLanding(
+          'thread',
+          entry: ReadProgress(
+            siteId: repo.siteId,
+            threadId: 'thread',
+            lastOpenedAt: now,
+          ),
+          cancellation: cancel,
+        );
+        final expectation = expectLater(
+          result,
+          throwsA(isA<RequestCancelledException>()),
+        );
+        await earlierStarted.future;
+        cancel.cancel();
+        earlier.completeError(const NetworkException('closed'));
+        await expectation;
+        expect(adapter.pageCalls, 2);
+      });
+
       test(
         'a sparse page cannot establish the original poster; page one repairs provisional metadata',
         () async {

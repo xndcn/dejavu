@@ -121,10 +121,11 @@ EditorialFeedRow _feedRow({
   bool attachment = false,
   bool ai = false,
   bool digest = false,
+  bool enableSwipeActions = false,
   String? category,
   TradeSignal? trade,
   VoidCallback? openThread,
-  VoidCallback? openLastPage,
+  VoidCallback? openReplies,
   VoidCallback? openInBrowser,
 }) {
   return EditorialFeedRow(
@@ -152,8 +153,9 @@ EditorialFeedRow _feedRow({
     hasAiSummary: ai,
     avatarCache: AvatarDiskCache(Directory.systemTemp),
     avatarUri: null,
+    enableSwipeActions: enableSwipeActions,
     onOpenThread: openThread ?? () {},
-    onOpenLastPage: openLastPage ?? () {},
+    onOpenReplies: openReplies ?? () {},
     onPrefetchIntent: () {},
     onOpenInBrowser: openInBrowser,
     onQuickAiSummary: () {},
@@ -188,6 +190,12 @@ Future<void> _pumpFeedRows(
 
 Finder _tooltipWithMessage(String message) => find.byWidgetPredicate(
   (widget) => widget is Tooltip && widget.message == message,
+);
+
+Finder _replyRail() => find.byWidgetPredicate(
+  (widget) =>
+      widget is Tooltip &&
+      const {'跳到第一条新回复', '跳到最后一条回复', '查看首楼'}.contains(widget.message),
 );
 
 void main() {
@@ -645,7 +653,7 @@ void main() {
     'read-state labels are announced once with separate tap actions',
     (tester) async {
       var threadOpens = 0;
-      var lastPageOpens = 0;
+      var replyOpens = 0;
       await _pumpFeedRows(tester, [
         _feedRow(title: '初见主题', openThread: () => threadOpens++),
         _feedRow(
@@ -653,9 +661,14 @@ void main() {
           state: ThreadReadVisualState.hasNewReplies,
           openThread: () => threadOpens++,
           count: 25,
-          openLastPage: () => lastPageOpens++,
+          openReplies: () => replyOpens++,
         ),
         _feedRow(title: '追平主题', state: ThreadReadVisualState.caughtUp),
+        _feedRow(
+          title: '无回复主题',
+          count: 0,
+          state: ThreadReadVisualState.caughtUp,
+        ),
       ]);
 
       final unread = find.semantics.byLabel(RegExp('未读帖子'));
@@ -668,9 +681,11 @@ void main() {
       expect('发帖日期：2024-03-05'.allMatches(unreadLabel), hasLength(1));
       expect('再次访问'.allMatches(newRepliesLabel), hasLength(1));
       final latestReply = find.semantics.byLabel(
-        RegExp(r'直达最新回复页[\s\S]*\b25\b[\s\S]*末回时间：04-11'),
+        RegExp(r'跳到第一条新回复[\s\S]*\b25\b[\s\S]*末回时间：04-11'),
       );
       expect(latestReply, findsOne);
+      expect(find.semantics.byLabel(RegExp('跳到最后一条回复')), findsExactly(2));
+      expect(find.semantics.byLabel(RegExp('查看首楼')), findsOne);
       expect(
         latestReply
             .evaluate()
@@ -683,10 +698,10 @@ void main() {
       tester.semantics.tap(unread);
       tester.semantics.tap(newReplies);
       expect(threadOpens, 2);
-      expect(lastPageOpens, 0);
+      expect(replyOpens, 0);
       tester.semantics.tap(latestReply);
       expect(threadOpens, 2);
-      expect(lastPageOpens, 1);
+      expect(replyOpens, 1);
     },
   );
 
@@ -730,7 +745,7 @@ void main() {
               matching: find.byType(DecoratedBox),
             )
             .first;
-        final rail = tester.getRect(inside(_tooltipWithMessage('直达最新回复页')));
+        final rail = tester.getRect(inside(_replyRail()));
         final glyphs = tester
             .renderObject<RenderParagraph>(titleText)
             .getBoxesForSelection(
@@ -835,7 +850,7 @@ void main() {
     'trade labels stay in the headline and the full activity rail opens the last page',
     (tester) async {
       var opens = 0;
-      var lastPages = 0;
+      var replyJumps = 0;
       await _pumpFeedRows(tester, [
         _feedRow(
           title: '交易帖',
@@ -851,7 +866,7 @@ void main() {
             isFreeShipping: true,
           ),
           openThread: () => opens++,
-          openLastPage: () => lastPages++,
+          openReplies: () => replyJumps++,
         ),
         _feedRow(count: 0),
       ], scale: 1.5);
@@ -892,7 +907,7 @@ void main() {
       expect(find.text('楼主'), findsOneWidget);
       expect(find.text('暂无回复'), findsOneWidget);
       expect(find.byIcon(FLucideIcons.cornerDownLeft), findsOneWidget);
-      final rail = _tooltipWithMessage('直达最新回复页').first;
+      final rail = _replyRail().first;
       expect(tester.getSize(rail).height, greaterThanOrEqualTo(52));
       expect(
         find.descendant(of: rail, matching: find.byType(Icon)),
@@ -911,7 +926,7 @@ void main() {
         await tester.tap(target);
       }
       await tester.tapAt(tester.getTopLeft(rail) + const Offset(1, 1));
-      expect(lastPages, 5);
+      expect(replyJumps, 5);
       expect(opens, 0);
       await tester.tap(headline);
       expect(opens, 1);
@@ -927,10 +942,14 @@ void main() {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     var openedBrowser = false;
+    var replyJumps = 0;
     await _pumpFeedRows(tester, [
       _feedRow(
         ai: true,
         title: '这是一条含有多个交易标记、标题需要换行显示的长帖子',
+        state: ThreadReadVisualState.hasNewReplies,
+        enableSwipeActions: true,
+        openReplies: () => replyJumps++,
         openInBrowser: () => openedBrowser = true,
       ),
     ], scale: 1.5);
@@ -938,6 +957,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(EditorialSheetContainer), findsOneWidget);
     expect(find.text('打开帖子'), findsOneWidget);
+    await tester.tap(find.text('跳到第一条新回复'));
+    await tester.pumpAndSettle();
+    expect(replyJumps, 1);
+    await tester.drag(find.byType(EditorialFeedRow), const Offset(120, 0));
+    await tester.pumpAndSettle();
+    expect(replyJumps, 2);
+
+    await tester.longPress(find.byTooltip('AI 已解析'));
+    await tester.pumpAndSettle();
     final lastAction = find.text('在浏览器中打开');
     await tester.ensureVisible(lastAction);
     await tester.tap(lastAction);
@@ -1296,7 +1324,7 @@ void main() {
             border == null ? null : Border.all(color: border),
           );
           expect(tester.getSize(badge).height, 20);
-          final right = tester.getRect(_tooltipWithMessage('直达最新回复页')).right;
+          final right = tester.getRect(_replyRail()).right;
           expect(tester.getRect(badge).right, right);
           if (state == ThreadReadVisualState.caughtUp) {
             expect(tester.getRect(number).right, right);
@@ -1341,7 +1369,7 @@ void main() {
               avatarCache: AvatarDiskCache(Directory.systemTemp),
               avatarUri: null,
               onOpenThread: () {},
-              onOpenLastPage: () {},
+              onOpenReplies: () {},
               onPrefetchIntent: () => intents++,
               enableSwipeActions: true,
             ),

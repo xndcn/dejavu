@@ -19,6 +19,7 @@
 | 独立 UCenter 头像磁盘缓存（30d / 500MiB） | [`avatar_cache.dart`](../../apps/dejavu/lib/core/avatar_cache.dart) | `shell_test.dart` |
 | Linux 无边框标题栏（含 `?` 速查入口）、登录页无边框控制栏（`DejavuDesktopLoginBar`）与 `SharedPreferences` 窗口尺寸/位置/最大化持久化 | [`window_chrome.dart`](../../apps/dejavu/lib/core/window_chrome.dart) | `shell_test.dart` |
 | 三档自适应壳层（移动柔渐隐底幕 / 双栏 `AnimatedSwitcher` 淡切 / 可拖拽三栏与 ≥380px 正文保护夹紧 / 中屏 AI 浮层点击外部遮罩） | [`adaptive_shell.dart`](../../apps/dejavu/lib/core/adaptive_shell.dart) | `shell_test.dart` |
+| `ThreadSelection.openReplies` 经桌面阅读窗或移动路由传递列表回复跳转意图，桌面同帖可再次触发 | [`providers.dart`](../../apps/dejavu/lib/core/providers.dart)、[`adaptive_shell.dart`](../../apps/dejavu/lib/core/adaptive_shell.dart) | [浏览集成测试](../../apps/dejavu/integration_test/browse_flow_test.dart) |
 | 桌面端待机杂志扉页封面（`EditorialDatelineRule`、羽量级 AI 导览与可点 `? 全部快捷键`） | [`idle_editorial_cover.dart`](../../apps/dejavu/lib/core/idle_editorial_cover.dart) | `shell_test.dart` |
 | 建筑感登录页（桌面无边框控制栏 + 缓存抢跑恢复） | [`login_page.dart`](../../apps/dejavu/lib/features/auth/login_page.dart) | `apps/dejavu/test/login_page_test.dart` |
 
