@@ -720,6 +720,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _entrySnapshot ??= entry;
     final repo = ref.read(forumRepositoryProvider);
     _anchorCancel = LlmCancelToken();
+    final recoveringFromReplyError = !openReplies && _replyLandingError != null;
     final Stream<_AnchorPage> stream = openReplies
         ? repo
               .resolveReplyLanding(
@@ -741,7 +742,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
               .watchThreadPage(
                 widget.selection.threadId,
                 locator,
-                force: force,
+                force: force || recoveringFromReplyError,
                 scope: _scopeKey,
                 cancellation: _anchorCancel,
               )
@@ -872,6 +873,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           _errorMessage = error is ForumException ? error.message : '加载帖子内容失败';
         });
       },
+      onDone: () {
+        if (!mounted || gen != _generation || !recoveringFromReplyError) return;
+        // SWR may show a cached page before the network request fails. Only a
+        // completed refresh releases the bookmark from the offline landing.
+        if (firstEmission) return;
+        setState(() => _replyLandingError = null);
+        _scheduleReadFlush();
+      },
+      cancelOnError: true,
     );
   }
 
@@ -1297,12 +1307,16 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       }
 
       if (!postChanged) return;
-      _readFlushDebounce?.cancel();
-      _readFlushDebounce = Timer(
-        const Duration(milliseconds: 1200),
-        () => unawaited(_flushReadProgress()),
-      );
+      _scheduleReadFlush();
     }
+  }
+
+  void _scheduleReadFlush() {
+    _readFlushDebounce?.cancel();
+    _readFlushDebounce = Timer(
+      const Duration(milliseconds: 1200),
+      () => unawaited(_flushReadProgress()),
+    );
   }
 
   void _scrollByViewportFraction(double fraction) {

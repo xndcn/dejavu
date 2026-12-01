@@ -695,6 +695,63 @@ void main() {
     await reader.close();
   });
 
+  testWidgets('manual page navigation recovers an offline reply landing', (
+    tester,
+  ) async {
+    final opened = DateTime.utc(2026, 11, 29);
+    final later = opened.add(const Duration(hours: 1));
+    var now = opened;
+    final reader = await _newRepliesTestReader(tester, {
+      1: _datedPage(1, [_datedFloor(1, opened), _datedFloor(2, opened)]),
+      2: _datedPage(2, [_datedFloor(3, later), _datedFloor(4, later)]),
+    }, clock: () => now);
+    await tester.runAsync(() async {
+      await reader.repository.refreshThreadPage('dated', const PageNumber(1));
+      await reader.repository.saveReadProgress(
+        threadId: 'dated',
+        lastReadPostId: 'dated_2',
+      );
+    });
+
+    now = later;
+    reader.adapter.offline = true;
+    await reader.open(
+      const ThreadSelection(
+        threadId: 'dated',
+        locator: LastPage(),
+        openReplies: true,
+      ),
+    );
+    final banner = find.text('离线模式 · 正在阅读本地缓存');
+    expect(banner, findsOneWidget);
+
+    // Page 1 is cached and still fresh, but connectivity has not recovered.
+    reader.keyboard.jumpFirstFloor!();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 1500));
+    final offline = await tester.runAsync(
+      () => reader.repository.loadReadProgress('dated'),
+    );
+    expect(banner, findsOneWidget);
+    expect(offline?.lastReadPostId, 'dated_2');
+    expect(offline?.lastOpenedAt, opened);
+
+    reader.adapter.offline = false;
+    reader.keyboard.jumpLastPage!();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('floor_header_dated_3')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1500));
+    final recovered = await tester.runAsync(
+      () => reader.repository.loadReadProgress('dated'),
+    );
+    expect(
+      (banner.evaluate().length, recovered?.lastReadPostId),
+      (0, 'dated_3'),
+    );
+    expect(recovered?.lastOpenedAt, later);
+    await reader.close();
+  });
+
   testWidgets(
     'first-time reply entry puts even a short last reply at the top',
     (tester) async {
