@@ -1457,6 +1457,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         type,
         aiEnabled: settings.aiEnabled,
         dimImagesInDarkMode: settings.dimImagesInDarkMode,
+        mergeConsecutiveImages: settings.mergeConsecutiveImages,
         autoFullImageMode: settings.autoFullImageMode,
         isLlmConfigured: settings.isLlmConfigured,
       ),
@@ -1479,6 +1480,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     required bool aiEnabled,
     required bool isLlmConfigured,
     required bool dimImagesInDarkMode,
+    required bool mergeConsecutiveImages,
     required AutoFullImageMode autoFullImageMode,
   }) {
     final allPosts = _allPosts;
@@ -1820,6 +1822,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                             postId: post.id,
                             threadId: threadId,
                             dimImagesInDarkMode: dimImagesInDarkMode,
+                            mergeConsecutiveImages: mergeConsecutiveImages,
                             imageEnvironment: imageEnvironment,
                             attachmentEnvironment: attachmentEnvironment,
                             imageFloor: floorActions,

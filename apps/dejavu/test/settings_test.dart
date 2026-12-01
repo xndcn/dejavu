@@ -1868,4 +1868,66 @@ void main() {
       ),
     );
   }
+
+  testWidgets(
+    'merge consecutive images switch defaults on and persists across reloads',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final secretStore = MemorySecretStore();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: secretStore,
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: const Scaffold(
+              body: SingleChildScrollView(
+                padding: EdgeInsets.all(16),
+                child: AppearanceSettingsPanel(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('连续多图默认合并排布'), findsOneWidget);
+      final toggle = find.byKey(
+        const ValueKey('merge_consecutive_images_switch'),
+      );
+      expect(toggle, findsOneWidget);
+      expect(tester.widget<EditorialSwitch>(toggle).value, isTrue);
+
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditorialSwitch>(toggle).value, isFalse);
+      expect(prefs.getBool('mergeConsecutiveImages'), isFalse);
+
+      // Re-mount a fresh controller backed by the same SharedPreferences.
+      final reloaded = ProviderContainer(
+        overrides: [
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(reloaded.dispose);
+      expect(
+        reloaded.read(appSettingsProvider).mergeConsecutiveImages,
+        isFalse,
+      );
+    },
+  );
 }

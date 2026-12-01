@@ -42,6 +42,12 @@ class PostImage extends StatefulWidget {
     this.builder,
     this.floor,
     this.gridHeight,
+    this.borderRadius,
+    this.fillAvailableWidth = false,
+    this.topLeftBadge,
+    this.topRightBadge,
+    this.semanticsLabel,
+    this.manageReflowAnchor = true,
   });
 
   static const maxInlineHeight = 480.0;
@@ -54,6 +60,12 @@ class PostImage extends StatefulWidget {
   final ContentImageWidgetBuilder? builder;
   final ImageFloorActions? floor;
   final double? gridHeight;
+  final BorderRadius? borderRadius;
+  final bool fillAvailableWidth;
+  final String? topLeftBadge;
+  final String? topRightBadge;
+  final String? semanticsLabel;
+  final bool manageReflowAnchor;
 
   @override
   State<PostImage> createState() => _PostImageState();
@@ -256,7 +268,7 @@ class _PostImageState extends State<PostImage> {
   }
 
   void _preserveAboveViewport() {
-    if (widget.gridHeight != null) return;
+    if (!widget.manageReflowAnchor || widget.gridHeight != null) return;
     final position = _position;
     final box = _slot.currentContext?.findRenderObject();
     final end = _end.currentContext?.findRenderObject();
@@ -415,9 +427,9 @@ class _PostImageState extends State<PostImage> {
       final intrinsicWidth = htmlW != null && htmlW > 0
           ? htmlW.toDouble()
           : _fullImage?.info.dimensions.width.toDouble() ?? maxWidth;
-      _width = widget.gridHeight == null
-          ? math.min(intrinsicWidth, maxWidth)
-          : maxWidth;
+      _width = widget.gridHeight != null || widget.fillAvailableWidth
+          ? maxWidth
+          : math.min(intrinsicWidth, maxWidth);
       final ratio = dimensions != null
           ? dimensions.height / dimensions.width
           : naturalW != null && naturalH != null
@@ -483,10 +495,24 @@ class _PostImageState extends State<PostImage> {
       final fit = dimensions == null && !knownHtml && widget.gridHeight == null
           ? BoxFit.contain
           : BoxFit.cover;
-      final radius = BorderRadius.vertical(
-        top: const Radius.circular(DejavuThemeTokens.rSm),
-        bottom: Radius.circular(long && _expanded ? 0 : DejavuThemeTokens.rSm),
-      );
+      final radius =
+          widget.borderRadius ??
+          BorderRadius.vertical(
+            top: const Radius.circular(DejavuThemeTokens.rSm),
+            bottom: Radius.circular(
+              long && _expanded ? 0 : DejavuThemeTokens.rSm,
+            ),
+          );
+      final showGifBadge =
+          !ready &&
+          (_info?.animated == true ||
+              state?.animated == true ||
+              Uri.tryParse(
+                    _source.fullUrl,
+                  )?.path.toLowerCase().endsWith('.gif') ==
+                  true);
+      final topLeftBadge = widget.topLeftBadge;
+      final topRightBadge = widget.topRightBadge;
 
       return Align(
         alignment: Alignment.centerLeft,
@@ -517,17 +543,22 @@ class _PostImageState extends State<PostImage> {
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: widget.onTap,
-                              child: MouseRegion(
-                                cursor: SystemMouseCursors.click,
-                                child: _hero(
-                                  context,
-                                  height,
-                                  fit,
-                                  long,
-                                  radius,
+                            Semantics(
+                              button: true,
+                              image: true,
+                              label: widget.semanticsLabel,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: widget.onTap,
+                                child: MouseRegion(
+                                  cursor: SystemMouseCursors.click,
+                                  child: _hero(
+                                    context,
+                                    height,
+                                    fit,
+                                    long,
+                                    radius,
+                                  ),
                                 ),
                               ),
                             ),
@@ -581,17 +612,30 @@ class _PostImageState extends State<PostImage> {
                                   onTap: _retry,
                                 ),
                               ),
-                            if (!ready &&
-                                (_info?.animated == true ||
-                                    state?.animated == true ||
-                                    Uri.tryParse(_source.fullUrl)?.path
-                                            .toLowerCase()
-                                            .endsWith('.gif') ==
-                                        true))
-                              const Positioned(
+                            if (topLeftBadge != null || showGifBadge)
+                              Positioned(
                                 left: 8,
                                 top: 8,
-                                child: PhotoBadge('GIF'),
+                                child: IgnorePointer(
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (topLeftBadge != null)
+                                        PhotoBadge(topLeftBadge),
+                                      if (topLeftBadge != null && showGifBadge)
+                                        const SizedBox(width: 4),
+                                      if (showGifBadge) const PhotoBadge('GIF'),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            if (topRightBadge != null)
+                              Positioned(
+                                right: 8,
+                                top: 8,
+                                child: IgnorePointer(
+                                  child: PhotoBadge(topRightBadge),
+                                ),
                               ),
                             if (showOriginal)
                               Positioned(

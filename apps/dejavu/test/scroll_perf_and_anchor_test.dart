@@ -3,9 +3,14 @@ import 'dart:io';
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
+import 'package:dejavu/core/forum_image_store.dart';
+import 'package:dejavu/core/image_save_service.dart';
+import 'package:dejavu/core/network_policy_monitor.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/gallery/image_gallery_page.dart';
+import 'package:dejavu/features/reader/content_view.dart';
+import 'package:dejavu/features/reader/post_image.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
@@ -16,6 +21,8 @@ import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:super_sliver_list/super_sliver_list.dart';
+
+import 'support/image_fixtures.dart';
 
 class _MultiPageAdapter implements ForumAdapter {
   _MultiPageAdapter(this.pages);
@@ -707,6 +714,99 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       await tester.runAsync(() => db.close());
       await tester.binding.setSurfaceSize(null);
+    },
+  );
+
+  testWidgets(
+    'Multi-image group decoded above viewport re-segments and preserves below-viewport scroll anchor',
+    (tester) async {
+      final fixture = (await tester.runAsync(ImageStoreFixture.create))!;
+      addTearDown(fixture.close);
+      final network = NetworkPolicyMonitor(changes: const Stream.empty());
+      addTearDown(network.dispose);
+      final ReaderImageEnvironment environment = (
+        store: fixture.store,
+        saver: ImageSaveService(fixture.store),
+        network: network,
+        mode: AutoFullImageMode.off,
+        referer: null,
+      );
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+
+      const url1 = 'https://cdn.test/group_anchor_1.png';
+      const url2 = 'https://cdn.test/group_anchor_2.png';
+      const url3 = 'https://cdn.test/group_anchor_3.png';
+
+      late ImageResponseFixture reply2;
+      await tester.runAsync(() async {
+        fixture.http.reply(url1, await photoBytes(400, 300));
+        // Middle image decodes as ultra-tall (150x600, h/w = 4.0 > 2.1),
+        // triggering re-segmentation from a 3-up plate into 3 standalone blocks.
+        reply2 = fixture.http.reply(
+          url2,
+          await photoBytes(150, 600),
+          pauseAfter: 30,
+        );
+        fixture.http.reply(url3, await photoBytes(400, 300));
+        await fixture.store.ensureFullImage(const ForumImageSource(url1));
+        await fixture.store.ensureFullImage(const ForumImageSource(url3));
+      });
+
+      await tester.runAsync(
+        () => tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                controller: controller,
+                child: Column(
+                  children: [
+                    const SizedBox(height: 160),
+                    SizedBox(
+                      width: 360,
+                      child: PostContentView(
+                        content: Content(const <Block>[
+                          ImageBlock(url: url1),
+                          ImageBlock(url: url2),
+                          ImageBlock(url: url3),
+                        ]),
+                        postId: 'group_anchor',
+                        imageEnvironment: environment,
+                        onLocatePost: (_) {},
+                        onOpenImage: (_, _) {},
+                      ),
+                    ),
+                    const SizedBox(
+                      key: Key('after_group_anchor'),
+                      height: 1400,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Scroll down so the entire multi-image group sits above viewport top.
+      controller.jumpTo(720);
+      await tester.pump();
+      final anchor = find.byKey(const Key('after_group_anchor'));
+      final beforeDy = tester.getTopLeft(anchor).dy;
+
+      // Finish downloading middle ultra-tall image while group is above viewport.
+      await tester.runAsync(() async {
+        reply2.release();
+        await waitImageState(fixture.store, url2, (s) => s.image != null);
+      });
+      await settleImageFrames(tester);
+
+      // The re-segmented run grew significantly taller, so scroll offset must
+      // compensate and keep the below-viewport content pinned in place.
+      expect(controller.offset, greaterThan(720));
+      expect(tester.getTopLeft(anchor).dy, closeTo(beforeDy, 1.0));
     },
   );
 }

@@ -13,6 +13,7 @@ import 'collapsible_quote_body.dart';
 import 'reply_ribbon.dart';
 import 'post_attachment.dart';
 import 'post_image.dart';
+import 'post_image_group.dart';
 import 'post_image_menu.dart';
 
 typedef ContentImageWidgetBuilder =
@@ -43,6 +44,7 @@ class PostContentView extends StatelessWidget {
     this.onOpenPostInBrowser,
     this.imageWidgetBuilder,
     this.dimImagesInDarkMode = true,
+    this.mergeConsecutiveImages = true,
     this.isInsideQuote = false,
     this.imageBaseIndex = 0,
     this.threadId,
@@ -65,6 +67,7 @@ class PostContentView extends StatelessWidget {
   final VoidCallback? onOpenPostInBrowser;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
   final bool dimImagesInDarkMode;
+  final bool mergeConsecutiveImages;
   final bool isInsideQuote;
   final int imageBaseIndex;
   final String? threadId;
@@ -99,9 +102,9 @@ class PostContentView extends StatelessWidget {
     while (i < blocks.length) {
       final block = blocks[i];
 
-      // Group consecutive ImageBlocks into a smart 2-up gallery grid when width allows.
+      // Group consecutive ImageBlocks into an adaptive contact-sheet run.
       if (block is ImageBlock && !isInsideQuote) {
-        final run = <({ImageBlock block, String heroTag})>[];
+        final run = <PostImageRunItem>[];
         while (i < blocks.length && blocks[i] is ImageBlock) {
           final img = blocks[i] as ImageBlock;
           final tag = '$tagPrefix$imageCounter';
@@ -117,7 +120,19 @@ class PostContentView extends StatelessWidget {
             _buildSingleImage(context, run.first.block, run.first.heroTag),
           );
         } else {
-          children.add(_buildImageGrid(context, run));
+          children.add(
+            PostImageRun(
+              key: ValueKey('img_run_${postId}_${run.first.heroTag}'),
+              items: run,
+              postId: postId,
+              onOpenImage: onOpenImage,
+              dimImagesInDarkMode: dimImagesInDarkMode,
+              mergeConsecutiveImages: mergeConsecutiveImages,
+              imageEnvironment: imageEnvironment,
+              imageWidgetBuilder: imageWidgetBuilder,
+              imageFloor: imageFloor,
+            ),
+          );
         }
         continue;
       }
@@ -441,57 +456,17 @@ class PostContentView extends StatelessWidget {
     BuildContext context,
     ImageBlock block,
     String tag,
-  ) => _postImage(block, tag);
-
-  Widget _postImage(ImageBlock block, String tag, {double? gridHeight}) =>
-      PostImage(
-        key: ValueKey(tag),
-        block: block,
-        heroTag: tag,
-        postId: postId,
-        onTap: () => onOpenImage(tag, block),
-        dimImagesInDarkMode: dimImagesInDarkMode,
-        environment: imageEnvironment,
-        builder: imageWidgetBuilder,
-        floor: imageFloor,
-        gridHeight: gridHeight,
-      );
-
-  Widget _buildImageGrid(
-    BuildContext context,
-    List<({ImageBlock block, String heroTag})> items,
-  ) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth.isFinite
-            ? constraints.maxWidth
-            : DejavuThemeTokens.maxReadingWidth;
-        if (width < 460) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 10,
-            children: [
-              for (final item in items) _postImage(item.block, item.heroTag),
-            ],
-          );
-        }
-        const gap = 8.0;
-        final tileWidth = (width - gap) / 2;
-        final height = (tileWidth * .72).clamp(160.0, 260.0);
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: [
-            for (final item in items)
-              SizedBox(
-                width: tileWidth,
-                child: _postImage(item.block, item.heroTag, gridHeight: height),
-              ),
-          ],
-        );
-      },
-    );
-  }
+  ) => PostImage(
+    key: ValueKey(tag),
+    block: block,
+    heroTag: tag,
+    postId: postId,
+    onTap: () => onOpenImage(tag, block),
+    dimImagesInDarkMode: dimImagesInDarkMode,
+    environment: imageEnvironment,
+    builder: imageWidgetBuilder,
+    floor: imageFloor,
+  );
 }
 
 class _SmartVideoEmbedCard extends StatelessWidget {

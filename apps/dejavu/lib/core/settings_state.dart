@@ -136,6 +136,7 @@ class AppSettings {
     this.bodyFontSize = 15.5,
     this.readingRhythm = DejavuReadingRhythm.standard,
     this.dimImagesInDarkMode = true,
+    this.mergeConsecutiveImages = true,
     this.autoFullImageMode = AutoFullImageMode.wifiOrEthernet,
     this.useSerifHeadings = true,
     this.tradeExtensionEnabled = true,
@@ -165,6 +166,7 @@ class AppSettings {
   final double bodyFontSize;
   final DejavuReadingRhythm readingRhythm;
   final bool dimImagesInDarkMode;
+  final bool mergeConsecutiveImages;
   final AutoFullImageMode autoFullImageMode;
   final bool useSerifHeadings;
   final bool tradeExtensionEnabled;
@@ -207,6 +209,7 @@ class AppSettings {
     double? bodyFontSize,
     DejavuReadingRhythm? readingRhythm,
     bool? dimImagesInDarkMode,
+    bool? mergeConsecutiveImages,
     AutoFullImageMode? autoFullImageMode,
     bool? useSerifHeadings,
     bool? tradeExtensionEnabled,
@@ -238,6 +241,8 @@ class AppSettings {
       bodyFontSize: bodyFontSize ?? this.bodyFontSize,
       readingRhythm: readingRhythm ?? this.readingRhythm,
       dimImagesInDarkMode: dimImagesInDarkMode ?? this.dimImagesInDarkMode,
+      mergeConsecutiveImages:
+          mergeConsecutiveImages ?? this.mergeConsecutiveImages,
       autoFullImageMode: autoFullImageMode ?? this.autoFullImageMode,
       useSerifHeadings: useSerifHeadings ?? this.useSerifHeadings,
       tradeExtensionEnabled:
@@ -316,6 +321,7 @@ class AppSettingsController extends Notifier<AppSettings> {
         orElse: () => DejavuReadingRhythm.standard,
       ),
       dimImagesInDarkMode: prefs.get('dimImagesInDarkMode') != false,
+      mergeConsecutiveImages: prefs.get('mergeConsecutiveImages') != false,
       autoFullImageMode: AutoFullImageMode.values.firstWhere(
         (mode) => mode.name == prefs.get('autoFullImageMode'),
         orElse: () => AutoFullImageMode.wifiOrEthernet,
@@ -429,6 +435,7 @@ class AppSettingsController extends Notifier<AppSettings> {
     double? bodyFontSize,
     DejavuReadingRhythm? readingRhythm,
     bool? dimImagesInDarkMode,
+    bool? mergeConsecutiveImages,
     AutoFullImageMode? autoFullImageMode,
     bool? useSerifHeadings,
   }) async {
@@ -437,6 +444,7 @@ class AppSettingsController extends Notifier<AppSettings> {
       bodyFontSize: bodyFontSize?.clamp(14.0, 19.0),
       readingRhythm: readingRhythm,
       dimImagesInDarkMode: dimImagesInDarkMode,
+      mergeConsecutiveImages: mergeConsecutiveImages,
       autoFullImageMode: autoFullImageMode,
       useSerifHeadings: useSerifHeadings,
     );
@@ -452,6 +460,8 @@ class AppSettingsController extends Notifier<AppSettings> {
         prefs.setString('readingRhythm', readingRhythm.name),
       if (dimImagesInDarkMode != null)
         prefs.setBool('dimImagesInDarkMode', dimImagesInDarkMode),
+      if (mergeConsecutiveImages != null)
+        prefs.setBool('mergeConsecutiveImages', mergeConsecutiveImages),
       if (autoFullImageMode != null)
         prefs.setString('autoFullImageMode', autoFullImageMode.name),
     ]);

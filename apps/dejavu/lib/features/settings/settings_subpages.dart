@@ -273,6 +273,37 @@ class AppearanceSettingsPanel extends ConsumerWidget {
                   ],
                 ),
               ),
+              const SizedBox(height: 12),
+              MergeSemantics(
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('连续多图默认合并排布', style: type.uiLabel),
+                          const SizedBox(height: 4),
+                          Text(
+                            '连续附图自动按比例拼版合并，超长与超宽图独立保留，随时可在图组顶部展开',
+                            style: type.metaMono.copyWith(
+                              color: tokens.inkSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    EditorialSwitch(
+                      key: const ValueKey('merge_consecutive_images_switch'),
+                      value: settings.mergeConsecutiveImages,
+                      activeColor: tokens.accentEditorial,
+                      onChanged: (value) => ref
+                          .read(appSettingsProvider.notifier)
+                          .updateAppearance(mergeConsecutiveImages: value),
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 14),
               _ReadingSpecimen(dimImages: dimImages),
             ],
