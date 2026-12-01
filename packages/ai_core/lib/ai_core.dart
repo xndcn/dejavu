@@ -1,6 +1,9 @@
 /// Client-side AI core: LLM providers, thread summaries, hot radar, and daily digests.
 library;
 
+export 'src/trade_intelligence.dart';
+export 'src/board_intelligence.dart';
+
 export 'src/llm_trace.dart' show LlmTraceEvent, LlmTraceObserver;
 export 'src/daily_recap_service.dart';
 export 'src/intelligence_source.dart';

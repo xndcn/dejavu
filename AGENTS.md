@@ -14,7 +14,7 @@ Dejavu 是面向 4D4Y（Discuz! 7.2，GBK，全站需登录）的**纯客户端�
 apps/dejavu (组合根 · Riverpod 3 + go_router + Android/Linux)
  ├── packages/dejavu_ui          (Flutter + forui + flutter_animate · 无业务逻辑/网络)
  ├── packages/linux_secret_store (纯 Dart secret-tool 联邦实现 · 免 libsecret-1-dev)
- ├── packages/forum_store        (纯 Dart · Drift v6 · 19 表 / SWR / 删改校正 / 预取 / 淘汰)
+ ├── packages/forum_store        (纯 Dart · Drift v7 · 19 表 / SWR / 删改校正 / 预取 / 淘汰)
  │    ├── packages/ai_core       (纯 Dart · LLM / P1 工坊 / Q1 会话 / 昨日回顾 / 关注雷达 / 社区专题)
  │    └── packages/forum_core    (纯 Dart · 零外部依赖 · 领域模型 / Canonical Content IR)
  └── packages/discuz7_adapter    (纯 Dart · Dio / Isolate Gzip+GBK+HTML / 视频识别)
@@ -65,7 +65,7 @@ apps/dejavu (组合根 · Riverpod 3 + go_router + Android/Linux)
 |---|---|---|---|
 | `architecture.md` | `pubspec.yaml`, `analysis_options.yaml`, `tool/`, `packages/linux_secret_store/` | 工作区边界、门禁、脱敏、Secret 联邦 | `./tool/check.sh` |
 | `forum.md` | `packages/{forum_core,discuz7_adapter}/` | 领域模型、Content IR、Discuz7/GBK/视频 | 同包 `test/` |
-| `storage.md` | `packages/forum_store/`（除 `ai_stores.dart`） | Drift v6 · 19 表、SWR、删改校正、预取、淘汰 | `forum_store/test/forum_store_test.dart` |
+| `storage.md` | `packages/forum_store/`（除 `ai_stores.dart`） | Drift v7 · 19 表、SWR、删改校正、预取、淘汰 | `forum_store/test/forum_store_test.dart` |
 | `ai.md` | `packages/ai_core/`, `forum_store/lib/src/ai_stores.dart` | PromptRegistry、4 视角、持久追问、三核情报、账本 | `ai_core/test/`, `forum_store/test/ai_stores_test.dart` |
 | `design-system.md` | `packages/dejavu_ui/`, `apps/dejavu/assets/fonts/` | 双主题 Token、12 字体、排印、Forui 桥接、原语 | `dejavu_ui/test/`, `apps/dejavu/test/font_assets_test.dart` |
 | `app-shell.md` | `apps/dejavu/lib/{main.dart,core/,features/{auth,command_palette}/}` | 入口/路由/DI、三档壳层、窗口、快捷键、登录 | `apps/dejavu/test/{shell,keyboard_shortcuts,login_page}_test.dart` |

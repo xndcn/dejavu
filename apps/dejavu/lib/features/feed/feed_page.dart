@@ -747,8 +747,32 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    final trade = ref.watch(tradeExtensionProvider);
     final parentBoard = ref.watch(activeParentBoardProvider);
     final subforumName = ref.watch(activeSubforumNameProvider);
+    final roots = ref.watch(boardCatalogProvider).roots;
+    final boardTabs = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        for (final (index, board) in roots.indexed) ...[
+          if (index > 0) const SizedBox(width: 16),
+          _BoardTab(
+            label: parentBoard == board.id && subforumName != null
+                ? subforumName
+                : board.name,
+            active: parentBoard == board.id,
+            showCaret: parentBoard == board.id && _subforums.isNotEmpty,
+            onTap: () {
+              if (parentBoard == board.id && _subforums.isNotEmpty) {
+                unawaited(_openSubforumSheet(context));
+              } else {
+                _switchParentBoard(board.id);
+              }
+            },
+          ),
+        ],
+      ],
+    );
     final feedMode = ref.watch(activeFeedModeProvider);
     final unreadOnly = widget.memberTopics == null
         ? ref.watch(unreadOnlyProvider)
@@ -821,52 +845,16 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                     Row(
                       children: <Widget>[
                         Expanded(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                _BoardTab(
-                                  label:
-                                      parentBoard == '2' && subforumName != null
-                                      ? subforumName
-                                      : 'Discovery',
-                                  active: parentBoard == '2',
-                                  showCaret:
-                                      parentBoard == '2' &&
-                                      _subforums.isNotEmpty,
-                                  onTap: () {
-                                    if (parentBoard == '2' &&
-                                        _subforums.isNotEmpty) {
-                                      unawaited(_openSubforumSheet(context));
-                                    } else {
-                                      _switchParentBoard('2');
-                                    }
-                                  },
+                          child: roots.length <= 2
+                              ? FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: boardTabs,
+                                )
+                              : SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: boardTabs,
                                 ),
-                                const SizedBox(width: 16),
-                                _BoardTab(
-                                  label:
-                                      parentBoard == '6' && subforumName != null
-                                      ? subforumName
-                                      : 'Buy & Sell',
-                                  active: parentBoard == '6',
-                                  showCaret:
-                                      parentBoard == '6' &&
-                                      _subforums.isNotEmpty,
-                                  onTap: () {
-                                    if (parentBoard == '6' &&
-                                        _subforums.isNotEmpty) {
-                                      unawaited(_openSubforumSheet(context));
-                                    } else {
-                                      _switchParentBoard('6');
-                                    }
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
                         ),
                         const SizedBox(width: 6),
                         if (_stickyThreads.isNotEmpty) ...<Widget>[
@@ -1040,6 +1028,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                             key: rowKey,
                             child: EditorialFeedRow(
                               key: ValueKey<String>('feed_${thread.id}'),
+                              tradeExtension: trade,
                               thread: thread,
                               readState: _visualStateFor(thread),
                               selected:
@@ -1218,9 +1207,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   Future<void> _openSubforumSheet(BuildContext context) async {
     final tokens = DejavuThemeTokens.of(context);
     final activeSub = ref.read(activeSubforumIdProvider);
-    final parentName = ref.read(activeParentBoardProvider) == '6'
-        ? 'Buy & Sell'
-        : 'Discovery';
+    final parentName = ref
+        .read(boardCatalogProvider)
+        .label(ref.read(activeParentBoardProvider));
     await showEditorialAdaptiveSheet<void>(
       context: Navigator.of(context, rootNavigator: true).context,
       desktopMaxWidth: 380,

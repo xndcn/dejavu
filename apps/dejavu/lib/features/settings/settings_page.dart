@@ -112,7 +112,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         setState(
           () => _profileError = error is ForumException
               ? error.message
-              : '无法刷新 4D4Y 空间资料',
+              : '无法刷新空间资料',
         );
       }
     } finally {
@@ -229,11 +229,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   void _openSelfSpaceInBrowser(Session? session) {
     if (session == null) return;
     final adapter = ref.read(forumAdapterProvider);
-    final uri = adapter is UserProfileAdapter
-        ? adapter.userProfileWebUri(session.userId)
-        : Uri.parse(
-            'https://www.4d4y.com/forum/space.php?uid=${session.userId}',
-          );
+    if (adapter is! UserProfileAdapter) return;
+    final uri = adapter.userProfileWebUri(session.userId);
     unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
   }
 
@@ -336,7 +333,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                       if (session != null)
                         IconButton(
-                          tooltip: '刷新 4D4Y 空间资料',
+                          tooltip: '刷新 ${adapter.displayName} 空间资料',
                           icon: Icon(
                             FLucideIcons.refreshCw,
                             size: 16,
@@ -352,14 +349,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             size: 16,
                             color: tokens.inkSecondary,
                           ),
-                          onPressed: () => _openSelfSpaceInBrowser(session),
+                          onPressed: adapter is UserProfileAdapter
+                              ? () => _openSelfSpaceInBrowser(session)
+                              : null,
                         ),
                     ],
                   ),
                   const SizedBox(height: 12),
                   UserProfileIdentityCard(
                     userId: session?.userId ?? '0',
-                    username: session?.username ?? '4D4Y 成员',
+                    username: session?.username ?? '${adapter.displayName} 成员',
                     avatarCache: avatarCache,
                     avatarUri: session != null
                         ? adapter.avatarUri(session.userId)
@@ -493,7 +492,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   if (session != null)
                     IconButton(
                       tooltip: '在浏览器打开 space.php',
-                      onPressed: () => _openSelfSpaceInBrowser(session),
+                      onPressed: adapter is UserProfileAdapter
+                          ? () => _openSelfSpaceInBrowser(session)
+                          : null,
                       icon: Icon(
                         FLucideIcons.externalLink,
                         size: 17,
@@ -503,14 +504,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ],
               ),
               const SizedBox(height: 10),
-              const EditorialDatelineRule(
-                leading: '4D4Y · SPACE & LOCAL TELEMETRY',
+              EditorialDatelineRule(
+                leading: '${adapter.displayName} · SPACE & LOCAL TELEMETRY',
                 trailing: 'DÉJÀ VU',
               ),
               const SizedBox(height: 16),
               UserProfileIdentityCard(
                 userId: session?.userId ?? '0',
-                username: session?.username ?? '4D4Y 成员',
+                username: session?.username ?? '${adapter.displayName} 成员',
                 avatarCache: avatarCache,
                 avatarUri: session != null
                     ? adapter.avatarUri(session.userId)
@@ -729,12 +730,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         Divider(height: 1, color: tokens.borderHairline),
                       FootprintThreadRow(
                         title: _recentFootprint[i].title,
-                        boardLabel: boardDisplayLabel(
-                          _recentFootprint[i].boardId,
-                        ),
-                        isBuySell:
-                            _recentFootprint[i].boardId == '6' ||
-                            _recentFootprint[i].boardId == '63',
+                        boardLabel: ref
+                            .read(boardCatalogProvider)
+                            .label(_recentFootprint[i].boardId),
+                        isBuySell: ref
+                            .watch(tradeExtensionProvider)
+                            .applies(_recentFootprint[i].boardId),
                         tradeSignal: _recentFootprint[i].tradeSignal,
                         subtitle:
                             '${_recentFootprint[i].authorName} · ${formatRelativeMoment(_recentFootprint[i].lastOpenedAt)}',

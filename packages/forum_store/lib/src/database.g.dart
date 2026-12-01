@@ -8453,6 +8453,15 @@ class $AiWatchlistTopicTableTable extends AiWatchlistTopicTable
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
   $AiWatchlistTopicTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
   static const VerificationMeta _idMeta = const VerificationMeta('id');
   @override
   late final GeneratedColumn<String> id = GeneratedColumn<String>(
@@ -8532,6 +8541,7 @@ class $AiWatchlistTopicTableTable extends AiWatchlistTopicTable
   );
   @override
   List<GeneratedColumn> get $columns => [
+    siteId,
     id,
     title,
     keywordsJson,
@@ -8552,6 +8562,14 @@ class $AiWatchlistTopicTableTable extends AiWatchlistTopicTable
   }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
     if (data.containsKey('id')) {
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     } else if (isInserting) {
@@ -8613,11 +8631,15 @@ class $AiWatchlistTopicTableTable extends AiWatchlistTopicTable
   }
 
   @override
-  Set<GeneratedColumn> get $primaryKey => {id};
+  Set<GeneratedColumn> get $primaryKey => {siteId, id};
   @override
   AiWatchlistTopicRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return AiWatchlistTopicRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
       id: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}id'],
@@ -8657,6 +8679,7 @@ class $AiWatchlistTopicTableTable extends AiWatchlistTopicTable
 
 class AiWatchlistTopicRow extends DataClass
     implements Insertable<AiWatchlistTopicRow> {
+  final String siteId;
   final String id;
   final String title;
   final String keywordsJson;
@@ -8665,6 +8688,7 @@ class AiWatchlistTopicRow extends DataClass
   final int sortOrder;
   final int createdAtMs;
   const AiWatchlistTopicRow({
+    required this.siteId,
     required this.id,
     required this.title,
     required this.keywordsJson,
@@ -8676,6 +8700,7 @@ class AiWatchlistTopicRow extends DataClass
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
     map['id'] = Variable<String>(id);
     map['title'] = Variable<String>(title);
     map['keywords_json'] = Variable<String>(keywordsJson);
@@ -8688,6 +8713,7 @@ class AiWatchlistTopicRow extends DataClass
 
   AiWatchlistTopicTableCompanion toCompanion(bool nullToAbsent) {
     return AiWatchlistTopicTableCompanion(
+      siteId: Value(siteId),
       id: Value(id),
       title: Value(title),
       keywordsJson: Value(keywordsJson),
@@ -8704,6 +8730,7 @@ class AiWatchlistTopicRow extends DataClass
   }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return AiWatchlistTopicRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
       id: serializer.fromJson<String>(json['id']),
       title: serializer.fromJson<String>(json['title']),
       keywordsJson: serializer.fromJson<String>(json['keywordsJson']),
@@ -8717,6 +8744,7 @@ class AiWatchlistTopicRow extends DataClass
   Map<String, dynamic> toJson({ValueSerializer? serializer}) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
       'id': serializer.toJson<String>(id),
       'title': serializer.toJson<String>(title),
       'keywordsJson': serializer.toJson<String>(keywordsJson),
@@ -8728,6 +8756,7 @@ class AiWatchlistTopicRow extends DataClass
   }
 
   AiWatchlistTopicRow copyWith({
+    String? siteId,
     String? id,
     String? title,
     String? keywordsJson,
@@ -8736,6 +8765,7 @@ class AiWatchlistTopicRow extends DataClass
     int? sortOrder,
     int? createdAtMs,
   }) => AiWatchlistTopicRow(
+    siteId: siteId ?? this.siteId,
     id: id ?? this.id,
     title: title ?? this.title,
     keywordsJson: keywordsJson ?? this.keywordsJson,
@@ -8746,6 +8776,7 @@ class AiWatchlistTopicRow extends DataClass
   );
   AiWatchlistTopicRow copyWithCompanion(AiWatchlistTopicTableCompanion data) {
     return AiWatchlistTopicRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
       id: data.id.present ? data.id.value : this.id,
       title: data.title.present ? data.title.value : this.title,
       keywordsJson: data.keywordsJson.present
@@ -8765,6 +8796,7 @@ class AiWatchlistTopicRow extends DataClass
   @override
   String toString() {
     return (StringBuffer('AiWatchlistTopicRow(')
+          ..write('siteId: $siteId, ')
           ..write('id: $id, ')
           ..write('title: $title, ')
           ..write('keywordsJson: $keywordsJson, ')
@@ -8778,6 +8810,7 @@ class AiWatchlistTopicRow extends DataClass
 
   @override
   int get hashCode => Object.hash(
+    siteId,
     id,
     title,
     keywordsJson,
@@ -8790,6 +8823,7 @@ class AiWatchlistTopicRow extends DataClass
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is AiWatchlistTopicRow &&
+          other.siteId == this.siteId &&
           other.id == this.id &&
           other.title == this.title &&
           other.keywordsJson == this.keywordsJson &&
@@ -8801,6 +8835,7 @@ class AiWatchlistTopicRow extends DataClass
 
 class AiWatchlistTopicTableCompanion
     extends UpdateCompanion<AiWatchlistTopicRow> {
+  final Value<String> siteId;
   final Value<String> id;
   final Value<String> title;
   final Value<String> keywordsJson;
@@ -8810,6 +8845,7 @@ class AiWatchlistTopicTableCompanion
   final Value<int> createdAtMs;
   final Value<int> rowid;
   const AiWatchlistTopicTableCompanion({
+    this.siteId = const Value.absent(),
     this.id = const Value.absent(),
     this.title = const Value.absent(),
     this.keywordsJson = const Value.absent(),
@@ -8820,6 +8856,7 @@ class AiWatchlistTopicTableCompanion
     this.rowid = const Value.absent(),
   });
   AiWatchlistTopicTableCompanion.insert({
+    required String siteId,
     required String id,
     required String title,
     required String keywordsJson,
@@ -8828,13 +8865,15 @@ class AiWatchlistTopicTableCompanion
     required int sortOrder,
     required int createdAtMs,
     this.rowid = const Value.absent(),
-  }) : id = Value(id),
+  }) : siteId = Value(siteId),
+       id = Value(id),
        title = Value(title),
        keywordsJson = Value(keywordsJson),
        boardScope = Value(boardScope),
        sortOrder = Value(sortOrder),
        createdAtMs = Value(createdAtMs);
   static Insertable<AiWatchlistTopicRow> custom({
+    Expression<String>? siteId,
     Expression<String>? id,
     Expression<String>? title,
     Expression<String>? keywordsJson,
@@ -8845,6 +8884,7 @@ class AiWatchlistTopicTableCompanion
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
       if (id != null) 'id': id,
       if (title != null) 'title': title,
       if (keywordsJson != null) 'keywords_json': keywordsJson,
@@ -8857,6 +8897,7 @@ class AiWatchlistTopicTableCompanion
   }
 
   AiWatchlistTopicTableCompanion copyWith({
+    Value<String>? siteId,
     Value<String>? id,
     Value<String>? title,
     Value<String>? keywordsJson,
@@ -8867,6 +8908,7 @@ class AiWatchlistTopicTableCompanion
     Value<int>? rowid,
   }) {
     return AiWatchlistTopicTableCompanion(
+      siteId: siteId ?? this.siteId,
       id: id ?? this.id,
       title: title ?? this.title,
       keywordsJson: keywordsJson ?? this.keywordsJson,
@@ -8881,6 +8923,9 @@ class AiWatchlistTopicTableCompanion
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
     if (id.present) {
       map['id'] = Variable<String>(id.value);
     }
@@ -8911,6 +8956,7 @@ class AiWatchlistTopicTableCompanion
   @override
   String toString() {
     return (StringBuffer('AiWatchlistTopicTableCompanion(')
+          ..write('siteId: $siteId, ')
           ..write('id: $id, ')
           ..write('title: $title, ')
           ..write('keywordsJson: $keywordsJson, ')
@@ -15088,6 +15134,7 @@ typedef $$AiPromptOverrideTableTableProcessedTableManager =
     >;
 typedef $$AiWatchlistTopicTableTableCreateCompanionBuilder =
     AiWatchlistTopicTableCompanion Function({
+      required String siteId,
       required String id,
       required String title,
       required String keywordsJson,
@@ -15099,6 +15146,7 @@ typedef $$AiWatchlistTopicTableTableCreateCompanionBuilder =
     });
 typedef $$AiWatchlistTopicTableTableUpdateCompanionBuilder =
     AiWatchlistTopicTableCompanion Function({
+      Value<String> siteId,
       Value<String> id,
       Value<String> title,
       Value<String> keywordsJson,
@@ -15118,6 +15166,11 @@ class $$AiWatchlistTopicTableTableFilterComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<String> get id => $composableBuilder(
     column: $table.id,
     builder: (column) => ColumnFilters(column),
@@ -15163,6 +15216,11 @@ class $$AiWatchlistTopicTableTableOrderingComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get id => $composableBuilder(
     column: $table.id,
     builder: (column) => ColumnOrderings(column),
@@ -15208,6 +15266,9 @@ class $$AiWatchlistTopicTableTableAnnotationComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
   GeneratedColumn<String> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
 
@@ -15282,6 +15343,7 @@ class $$AiWatchlistTopicTableTableTableManager
               ),
           updateCompanionCallback:
               ({
+                Value<String> siteId = const Value.absent(),
                 Value<String> id = const Value.absent(),
                 Value<String> title = const Value.absent(),
                 Value<String> keywordsJson = const Value.absent(),
@@ -15291,6 +15353,7 @@ class $$AiWatchlistTopicTableTableTableManager
                 Value<int> createdAtMs = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => AiWatchlistTopicTableCompanion(
+                siteId: siteId,
                 id: id,
                 title: title,
                 keywordsJson: keywordsJson,
@@ -15302,6 +15365,7 @@ class $$AiWatchlistTopicTableTableTableManager
               ),
           createCompanionCallback:
               ({
+                required String siteId,
                 required String id,
                 required String title,
                 required String keywordsJson,
@@ -15311,6 +15375,7 @@ class $$AiWatchlistTopicTableTableTableManager
                 required int createdAtMs,
                 Value<int> rowid = const Value.absent(),
               }) => AiWatchlistTopicTableCompanion.insert(
+                siteId: siteId,
                 id: id,
                 title: title,
                 keywordsJson: keywordsJson,

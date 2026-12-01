@@ -87,24 +87,16 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     final readerHandle = ref.read(readerKeyboardHandleProvider);
 
     return <PaletteCommand>[
-      PaletteCommand(
-        id: 'nav_discovery',
-        group: '导航',
-        title: '前往 Discovery 版块',
-        keywords: 'discovery fid2 发现 讨论',
-        icon: FLucideIcons.newspaper,
-        shortcutHint: '1',
-        onRun: () => openWorkspaceBoard(ref, '2'),
-      ),
-      PaletteCommand(
-        id: 'nav_buy_sell',
-        group: '导航',
-        title: '前往 Buy & Sell 买卖区',
-        keywords: 'buy sell fid6 买卖 交易 二手',
-        icon: FLucideIcons.shoppingBag,
-        shortcutHint: '2',
-        onRun: () => openWorkspaceBoard(ref, '6'),
-      ),
+      for (final (index, board) in ref.read(boardCatalogProvider).roots.indexed)
+        PaletteCommand(
+          id: 'nav_board_${board.id}',
+          group: '导航',
+          title: '前往 ${board.name} 版块',
+          keywords: '${board.name} fid${board.id} ${board.subtitle ?? ''}',
+          icon: FLucideIcons.newspaper,
+          shortcutHint: index < 2 ? '${index + 1}' : null,
+          onRun: () => openWorkspaceBoard(ref, board.id),
+        ),
       PaletteCommand(
         id: 'nav_digest',
         group: 'AI 情报',

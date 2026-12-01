@@ -72,10 +72,35 @@ class ForumRepository {
     required this.adapter,
     required this.db,
     required this.scheduler,
+    BoardCatalog? catalog,
+    this.tradeEnabled,
     this.reparser,
     this.policy = const RevalidationPolicy(),
     DateTime Function()? clock,
-  }) : _clock = clock ?? _defaultClock;
+  }) : catalog =
+           catalog ??
+           (adapter is BoardCatalogSource
+               ? (adapter as BoardCatalogSource).catalog
+               : siteBoardCatalog(adapter.siteId)),
+       _clock = clock ?? _defaultClock;
+  final BoardCatalog catalog;
+  final bool Function()? tradeEnabled;
+  Future<void> Function()? persistCatalog;
+  Future<void> _registerBoards(ThreadListPage page) async {
+    // The adapter may already have registered this response.
+    if (page.subforums.isEmpty) return;
+    catalog.register(page.subforums);
+    await persistCatalog?.call();
+  }
+
+  Future<String?> cachedEntryBoard(String preferred) async {
+    if (await hasCachedThreadList(preferred)) return preferred;
+    final query = db.select(db.threadMetaTable)
+      ..where((t) => t.siteId.equals(siteId) & t.listPage.equals(1))
+      ..orderBy([(t) => OrderingTerm.desc(t.listFetchedAtMs)])
+      ..limit(1);
+    return (await query.getSingleOrNull())?.boardId;
+  }
 
   static DateTime _defaultClock() => DateTime.now().toUtc();
 
@@ -284,6 +309,7 @@ class ForumRepository {
       scope: scope,
     );
 
+    await _registerBoards(fresh);
     if (mode == ThreadListMode.latest &&
         _listWriteGeneration[genKey] == generation) {
       await _saveThreadListPage(fresh);
@@ -314,6 +340,7 @@ class ForumRepository {
       scope: scope,
       cancellation: cancellation,
     );
+    await _registerBoards(result);
     await _saveThreadListPage(result, filtered: true);
     return result;
   }
@@ -696,6 +723,7 @@ class ForumRepository {
   Future<List<RecentReadEntry>> loadRecentReadEntries({int limit = 5}) async {
     final items = await ProfileStatsStore(
       db,
+      catalog: catalog,
     ).loadFootprint(siteId, limit: limit);
     return [
       for (final item in items)
@@ -720,7 +748,7 @@ class ForumRepository {
     final query = db.select(db.threadMetaTable)
       ..where((t) {
         Expression<bool> expr = t.siteId.equals(siteId);
-        if (boardIds != null && boardIds.isNotEmpty) {
+        if (boardIds != null) {
           expr = expr & t.boardId.isIn(boardIds);
         }
         if (since != null) {
@@ -817,6 +845,7 @@ class ForumRepository {
         boardId: boardId,
         page: page,
         totalPages: totalPages,
+        subforums: catalog.children(boardId).toList(),
         threads: rows.map(_metaRowToSummary).toList(),
       ),
       fetchedAt: latestFetchedMs == null
@@ -1339,7 +1368,6 @@ class ForumRepository {
   }
 
   ThreadSummary _metaRowToSummary(ThreadMetaRow row) {
-    final isBuySell = row.boardId == '6' || row.boardId == '63';
     return ThreadSummary(
       id: row.threadId,
       boardId: row.boardId,
@@ -1362,7 +1390,10 @@ class ForumRepository {
       hasImage: row.hasImage,
       hasAttachment: row.hasAttachment,
       isDigest: row.isDigest,
-      tradeSignal: isBuySell ? TradeSignalExtractor.extract(row.title) : null,
+      tradeSignal: TradeExtension(
+        catalog,
+        enabled: tradeEnabled?.call() ?? true,
+      ).signal(row.boardId, row.title),
     );
   }
 }

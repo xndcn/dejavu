@@ -203,6 +203,30 @@ class AppearanceSettingsPanel extends ConsumerWidget {
               MergeSemantics(
                 child: Row(
                   children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('交易扩展', style: type.uiLabel),
+                          Text('在交易版显示价格标记、验机估价和行情简报', style: type.metaMono),
+                        ],
+                      ),
+                    ),
+                    EditorialSwitch(
+                      key: const ValueKey('trade_extension_switch'),
+                      value: settings.tradeExtensionEnabled,
+                      activeColor: tokens.semanticTrade,
+                      onChanged: ref
+                          .read(appSettingsProvider.notifier)
+                          .setTradeExtensionEnabled,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              MergeSemantics(
+                child: Row(
+                  children: [
                     Expanded(child: Text('打开帖子时回到上次阅读位置', style: type.uiLabel)),
                     const SizedBox(width: 12),
                     EditorialSwitch(
@@ -429,10 +453,11 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
   bool _obscureApiKey = true;
 
   bool _showWorkshop = false;
-  int _customCount = 0;
+  Set<AiPromptKey> _customKeys = {};
   Future<void> _refreshCount() async {
     final list = await ref.read(promptOverrideStoreProvider).list();
-    if (mounted) setState(() => _customCount = list.length);
+    if (!mounted) return;
+    setState(() => _customKeys = list.map((item) => item.key).toSet());
   }
 
   bool _testingConnection = false;
@@ -668,7 +693,12 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     final type = DejavuTypography.of(context);
     final settings = ref.watch(appSettingsProvider);
 
+    final definitions = ref.watch(boardIntelligenceProvider).availablePrompts;
+    final customCount = definitions
+        .where((def) => _customKeys.contains(def.key))
+        .length;
     Widget workshop() => PromptWorkshop(
+      definitions: definitions,
       store: ref.read(promptOverrideStoreProvider),
       interests: _interests.text.trim(),
       onSaved: _refreshCount,
@@ -1065,7 +1095,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                     ],
                   ),
                   EditorialButton(
-                    label: '提示词工坊 · 已自定义 $_customCount/8 项',
+                    label: '提示词工坊 · 已自定义 $customCount/${definitions.length} 项',
                     icon: FLucideIcons.slidersHorizontal,
                     variant: EditorialButtonVariant.subtle,
                     onPressed: () {

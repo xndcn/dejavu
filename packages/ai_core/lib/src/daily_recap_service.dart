@@ -40,13 +40,13 @@ class DailyRecapService {
     return alerts;
   }
 
-  static Map<String, int> readingStats(List<EditionSource> read, int seconds) =>
-      {
-        'seconds': seconds,
-        'count': read.length,
-        'discovery': read.where((s) => s.boardId == '2').length,
-        'trade': read.where((s) => s.boardId == '6').length,
-      };
+  static Map<String, int> readingStats(List<EditionSource> read, int seconds) {
+    final stats = {'seconds': seconds, 'count': read.length};
+    for (final s in read) {
+      stats.update('board:${s.boardId}', (n) => n + 1, ifAbsent: () => 1);
+    }
+    return stats;
+  }
 
   Future<IntelligenceEdition> generate({
     required String dateKey,
@@ -91,7 +91,7 @@ class DailyRecapService {
         2,
         .15 + .25 * (i - 1) / n,
         '拉取活跃帖子',
-        '${boardLabel(b)} $i/$n',
+        '${source.intelligence.catalog.label(b)} $i/$n',
       ),
     );
     final alerts = await followupAlerts(source, footprint);
@@ -141,7 +141,7 @@ class DailyRecapService {
             3,
             .40 + .25 * done / max(1, count),
             '预窥遗珠第 1 页',
-            '${boardLabel(t.boardId)} · 已处理 $done/$count 篇${failed > 0 ? ' · $failed 篇仅用标题' : ''}',
+            '${source.intelligence.catalog.label(t.boardId)} · 已处理 $done/$count 篇${failed > 0 ? ' · $failed 篇仅用标题' : ''}',
           );
         }
       }
@@ -177,7 +177,7 @@ class DailyRecapService {
       [
         LlmMessage.system(prompt.text),
         LlmMessage.user(
-          '$title\n昨日已读材料\n${numberedSources(read)}\n追更：${alerts.map((s) => "${s.title} +${s.deltaReplies}").join("、")}\n候选遗珠\n${numberedSources(sources, start: read.length + 1)}',
+          '$title\n昨日已读材料\n${numberedSources(source.intelligence.catalog, read)}\n追更：${alerts.map((s) => "${s.title} +${s.deltaReplies}").join("、")}\n候选遗珠\n${numberedSources(source.intelligence.catalog, sources, start: read.length + 1)}',
         ),
       ],
       cancelToken: cancelToken,

@@ -2,6 +2,26 @@ import 'package:forum_core/forum_core.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'board scope preserves exact IDs, empty selections and the all sentinel',
+    () {
+      expect(BoardScope.decode('6').includes('63'), isFalse);
+      expect(BoardScope.decode('all').isAll, isTrue);
+      expect(BoardScope.decode('[section').ids, {'[section'});
+      final both = BoardScope.only(['63', '6', '63']);
+      expect(BoardScope.decode(both.encode()).ids, {'6', '63'});
+      for (final id in ['all', '[section', '摄影,镜头']) {
+        final restored = BoardScope.decode(BoardScope.only([id]).encode());
+        expect(restored.isAll, isFalse);
+        expect(restored.ids, {id});
+      }
+      expect(
+        BoardScope.decode(BoardScope.only([]).encode()).includes('6'),
+        isFalse,
+      );
+    },
+  );
+
   group('Content IR & helpers', () {
     test('collects referencedPostIds, images, and fallback presence', () {
       final content = Content(<Block>[

@@ -1,15 +1,23 @@
 import 'dart:async';
 
 import 'package:ai_core/ai_core.dart';
+import 'package:forum_core/forum_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../core/board_scope_picker.dart';
 
 class WatchlistEditor extends StatefulWidget {
-  const WatchlistEditor(this.store, {this.isDialog = false, super.key});
+  const WatchlistEditor(
+    this.store, {
+    required this.extension,
+    this.isDialog = false,
+    super.key,
+  });
 
   final WatchlistStore store;
+  final TradeExtension extension;
   final bool isDialog;
 
   @override
@@ -21,7 +29,7 @@ class _WatchlistEditorState extends State<WatchlistEditor> {
   final TextEditingController _words = TextEditingController();
   late final Stream<List<WatchlistTopic>> _changes = widget.store.watch();
   WatchlistTopic? _editing;
-  String _board = 'all';
+  BoardScope _scope = const BoardScope.all();
 
   void _select(WatchlistTopic? topic) {
     unawaited(HapticFeedback.selectionClick());
@@ -29,7 +37,7 @@ class _WatchlistEditorState extends State<WatchlistEditor> {
       _editing = topic;
       _title.text = topic?.title ?? '';
       _words.text = topic?.keywords.join('，') ?? '';
-      _board = topic?.boardScope ?? 'all';
+      _scope = topic?.scope ?? const BoardScope.all();
     });
   }
 
@@ -50,7 +58,7 @@ class _WatchlistEditorState extends State<WatchlistEditor> {
         id: old?.id ?? now.microsecondsSinceEpoch.toString(),
         title: _title.text.trim(),
         keywords: keywords,
-        boardScope: _board,
+        scope: _scope,
         createdAt: old?.createdAt ?? now,
         enabled: old?.enabled ?? true,
         sortOrder: old?.sortOrder ?? 0,
@@ -61,10 +69,25 @@ class _WatchlistEditorState extends State<WatchlistEditor> {
   }
 
   Future<void> _presets(List<WatchlistTopic> existing) async {
-    for (final (id, name, scope, keys) in const [
-      ('hardware', '数码硬件', 'all', <String>['数码', '硬件', 'NAS', 'Linux']),
-      ('apple', '苹果 / 电脑好价', '6', <String>['苹果', 'Mac', '电脑', 'iPhone']),
-      ('tech', '深度长文与技术', '2', <String>['技术', '长文', '开源']),
+    for (final (id, name, scope, keys) in [
+      (
+        'hardware',
+        '数码硬件',
+        const BoardScope.all(),
+        <String>['数码', '硬件', 'NAS', 'Linux'],
+      ),
+      for (final root
+          in (widget.extension.catalog.bindings[TradeExtension.id] ??
+                  const <String>{})
+              .where(widget.extension.applies)
+              .take(1))
+        (
+          'apple',
+          '苹果 / 电脑好价',
+          BoardScope.only([root]),
+          <String>['苹果', 'Mac', '电脑', 'iPhone'],
+        ),
+      ('tech', '深度长文与技术', const BoardScope.all(), <String>['技术', '长文', '开源']),
     ]) {
       if (!existing.any((t) => t.id == id)) {
         await widget.store.save(
@@ -72,7 +95,7 @@ class _WatchlistEditorState extends State<WatchlistEditor> {
             id: id,
             title: name,
             keywords: keys,
-            boardScope: scope,
+            scope: scope,
             createdAt: DateTime.now(),
           ),
         );
@@ -179,6 +202,7 @@ class _WatchlistEditorState extends State<WatchlistEditor> {
                             const SizedBox(height: 8),
                             for (final t in topics) ...<Widget>[
                               _TopicItemTile(
+                                catalog: widget.extension.catalog,
                                 topic: t,
                                 isEditing: _editing?.id == t.id,
                                 onSelect: () => _select(t),
@@ -187,7 +211,7 @@ class _WatchlistEditorState extends State<WatchlistEditor> {
                                     id: t.id,
                                     title: t.title,
                                     keywords: t.keywords,
-                                    boardScope: t.boardScope,
+                                    scope: t.scope,
                                     enabled: v,
                                     createdAt: t.createdAt,
                                     sortOrder: t.sortOrder,
@@ -258,31 +282,13 @@ class _WatchlistEditorState extends State<WatchlistEditor> {
                                 const SizedBox(height: 8),
                                 Text('匹配版块范围', style: type.microCaps),
                                 const SizedBox(height: 6),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: <Widget>[
-                                    for (final id in const <String>[
-                                      'all',
-                                      '2',
-                                      '6',
-                                    ])
-                                      EditorialButton(
-                                        label: id == 'all'
-                                            ? '全部'
-                                            : boardLabel(id),
-                                        compact: true,
-                                        variant: _board == id
-                                            ? EditorialButtonVariant.ai
-                                            : EditorialButtonVariant.subtle,
-                                        onPressed: () {
-                                          unawaited(
-                                            HapticFeedback.selectionClick(),
-                                          );
-                                          setState(() => _board = id);
-                                        },
-                                      ),
-                                  ],
+                                BoardScopePicker(
+                                  key: ValueKey(_editing?.id),
+                                  catalog: widget.extension.catalog,
+                                  scope: _scope,
+                                  allLabel: '全部',
+                                  onChanged: (next) =>
+                                      setState(() => _scope = next),
                                 ),
                               ],
                             ),
@@ -343,12 +349,14 @@ class _WatchlistEditorState extends State<WatchlistEditor> {
 class _TopicItemTile extends StatelessWidget {
   const _TopicItemTile({
     required this.topic,
+    required this.catalog,
     required this.isEditing,
     required this.onSelect,
     required this.onToggle,
     required this.onDelete,
   });
 
+  final BoardCatalog catalog;
   final WatchlistTopic topic;
   final bool isEditing;
   final VoidCallback onSelect;
@@ -359,9 +367,7 @@ class _TopicItemTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final scopeLabel = topic.boardScope == 'all'
-        ? '全部版块'
-        : boardLabel(topic.boardScope);
+    final scopeLabel = topic.scope.ids?.map(catalog.label).join('、') ?? '全部版块';
 
     return DejavuSurface(
       color: isEditing

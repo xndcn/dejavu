@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:ai_core/ai_core.dart';
 import 'package:drift/drift.dart';
+import 'package:forum_core/forum_core.dart' show BoardScope;
 
 import 'database.dart';
 
@@ -71,11 +72,6 @@ class DriftSummaryStore implements SummaryStore {
       // Malformed sequence map degrades gracefully to empty map while keeping markdown readable.
     }
 
-    final mode = SummaryMode.values.firstWhere(
-      (m) => m.name == row.mode,
-      orElse: () => SummaryMode.standard,
-    );
-
     return StoredSummary(
       siteId: row.siteId,
       threadId: row.threadId,
@@ -83,7 +79,7 @@ class DriftSummaryStore implements SummaryStore {
       coveredPostCount: row.coveredPostCount,
       summaryMd: row.summaryMd,
       postIdsBySequence: seqMap,
-      mode: mode,
+      mode: SummaryMode(row.mode),
       model: row.model,
       promptHash: row.promptHash,
       promptVersion: row.promptVersion,
@@ -166,7 +162,7 @@ class DriftHotRadarStore implements HotRadarStore {
           items.add(
             HotRadarItem(
               threadId: raw['tid']?.toString() ?? '',
-              boardId: raw['bid']?.toString() ?? '2',
+              boardId: raw['bid']?.toString() ?? '',
               title: raw['title']?.toString() ?? '',
               authorName: raw['author']?.toString() ?? '',
               replyCount: (raw['replies'] as num?)?.toInt() ?? 0,
@@ -291,7 +287,7 @@ class DriftDailyDigestStore implements DailyDigestStore {
             DigestHighlight(
               index: (raw['idx'] as num?)?.toInt() ?? 0,
               threadId: raw['tid']?.toString() ?? '',
-              boardId: raw['bid']?.toString() ?? '2',
+              boardId: raw['bid']?.toString() ?? '',
               title: raw['title']?.toString() ?? '',
               headline: raw['headline']?.toString() ?? '',
               takeaway: raw['takeaway']?.toString() ?? '',
@@ -533,7 +529,7 @@ class DriftPromptOverrideStore implements PromptOverrideStore {
   DriftPromptOverrideStore(this.db);
   final DejavuDatabase db;
   PromptOverride _decode(AiPromptOverrideRow row) => PromptOverride(
-    AiPromptKey.values.byName(row.promptKey),
+    AiPromptKey(row.promptKey),
     row.customInstruction,
     fullOverride: row.fullOverride,
     fullSystemPrompt: row.fullSystemPrompt,
@@ -648,14 +644,17 @@ List<EditionSource> _sources(String json) =>
     _objects(json).map(EditionSource.fromJson).toList();
 
 class DriftWatchlistStore implements WatchlistStore {
-  DriftWatchlistStore(this.db);
+  DriftWatchlistStore(this.db, {this.siteId = '4d4y'});
+  final String siteId;
   final DejavuDatabase db;
   @override
   Stream<List<WatchlistTopic>> watch() =>
-      (db.select(db.aiWatchlistTopicTable)..orderBy([
-            (t) => OrderingTerm.asc(t.sortOrder),
-            (t) => OrderingTerm.asc(t.createdAtMs),
-          ]))
+      (db.select(db.aiWatchlistTopicTable)
+            ..where((t) => t.siteId.equals(siteId))
+            ..orderBy([
+              (t) => OrderingTerm.asc(t.sortOrder),
+              (t) => OrderingTerm.asc(t.createdAtMs),
+            ]))
           .watch()
           .map(
             (rows) => [
@@ -664,7 +663,7 @@ class DriftWatchlistStore implements WatchlistStore {
                   id: r.id,
                   title: r.title,
                   keywords: (jsonDecode(r.keywordsJson) as List).cast<String>(),
-                  boardScope: r.boardScope,
+                  scope: BoardScope.decode(r.boardScope),
                   enabled: r.enabled,
                   sortOrder: r.sortOrder,
                   createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAtMs),
@@ -677,10 +676,11 @@ class DriftWatchlistStore implements WatchlistStore {
         .into(db.aiWatchlistTopicTable)
         .insertOnConflictUpdate(
           AiWatchlistTopicTableCompanion.insert(
+            siteId: siteId,
             id: t.id,
             title: t.title,
             keywordsJson: jsonEncode(t.keywords),
-            boardScope: t.boardScope,
+            boardScope: t.scope.encode(),
             enabled: Value(t.enabled),
             sortOrder: t.sortOrder,
             createdAtMs: t.createdAt.millisecondsSinceEpoch,
@@ -692,7 +692,7 @@ class DriftWatchlistStore implements WatchlistStore {
   Future<void> remove(String id) async {
     await (db.delete(
       db.aiWatchlistTopicTable,
-    )..where((t) => t.id.equals(id))).go();
+    )..where((t) => t.siteId.equals(siteId) & t.id.equals(id))).go();
   }
 }
 

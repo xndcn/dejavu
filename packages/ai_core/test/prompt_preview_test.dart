@@ -20,7 +20,9 @@ void main() {
           contentHash: 'h',
         ),
       ];
-      for (final mode in SummaryMode.values) {
+      for (final def in const PromptRegistry().definitions) {
+        final mode = def.summaryMode;
+        if (mode == null) continue;
         final v = await ThreadSummaryService.previewSummaryPrompt(
           threadTitle: '标题',
           posts: posts,
@@ -30,7 +32,7 @@ void main() {
           calibrationFactor: 10,
         );
         final system = await const PromptRegistry().resolve(
-          AiPromptKey.values[mode.index],
+          def.key,
           variables: {'board_name': 'Discovery'},
         );
         expect(v.messages.first.content, system.text);

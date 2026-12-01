@@ -9,6 +9,7 @@ import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/forum_image_store.dart';
 import 'package:dejavu/core/network_policy_monitor.dart';
 import 'package:dejavu/core/providers.dart';
+import 'package:dejavu/core/board_scope_picker.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/profile/profile_widgets.dart';
 import 'package:dejavu/core/app.dart';
@@ -520,13 +521,13 @@ void main() {
       dailyHeatmap: [],
       boardShares: const [
         BoardReadingShare(
-          boardGroupId: '2',
+          boardId: '2',
           label: 'Discovery',
           readCount: 7,
           fraction: .875,
         ),
         BoardReadingShare(
-          boardGroupId: '6',
+          boardId: '6',
           label: 'Buy & Sell',
           readCount: 1,
           fraction: .125,
@@ -1057,6 +1058,18 @@ void main() {
         MeWorkspaceSection.appearance,
       );
 
+      final tradeSwitch = find.byKey(const ValueKey('trade_extension_switch'));
+      expect(container.read(tradeExtensionProvider).applies('63'), isTrue);
+      await tester.ensureVisible(tradeSwitch);
+      await tester.tap(tradeSwitch);
+      await tester.pumpAndSettle();
+      container.invalidate(appSettingsProvider);
+      expect(container.read(tradeExtensionProvider).applies('63'), isFalse);
+      expect(container.read(boardCatalogProvider).rootOf('63'), '6');
+      await tester.tap(tradeSwitch);
+      await tester.pumpAndSettle();
+      expect(container.read(tradeExtensionProvider).applies('63'), isTrue);
+
       expect(container.read(appSettingsProvider).resumeReadingPosition, isTrue);
       await tester.tap(find.byKey(const ValueKey('resume_reading_switch')));
       await tester.pumpAndSettle();
@@ -1306,6 +1319,22 @@ void main() {
       await checkFootprintEntry(true);
       await checkFootprintEntry(false);
 
+      for (final board in ['6', '63']) {
+        await repo.markThreadRead(
+          ThreadSummary(
+            id: 'market-$board',
+            boardId: board,
+            title: '足迹样本 $board',
+            authorName: 'A',
+            authorId: 'a',
+            createdDate: now,
+            replyCount: 2,
+            viewCount: 5,
+            lastPostAt: now,
+            lastPosterName: 'A',
+          ),
+        );
+      }
       // Drill down into FootprintPage and open thread
       await tester.ensureVisible(
         find.byKey(const Key('me_open_all_footprint')),
@@ -1317,6 +1346,32 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('全部阅读足迹'), findsOneWidget);
+      Future<void> selectBoard(String label) async {
+        final option = find.descendant(
+          of: find.byType(BoardScopePicker),
+          matching: find.text(label),
+        );
+        await tester.ensureVisible(option);
+        await tester.tap(option);
+        await tester.pumpAndSettle();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await selectBoard('Buy & Sell');
+      expect(find.text('足迹样本 6'), findsOneWidget);
+      expect(find.text('足迹样本 63'), findsNothing);
+      await selectBoard('已完成交易');
+      expect(find.text('足迹样本 6'), findsNothing);
+      expect(find.text('足迹样本 63'), findsOneWidget);
+      await selectBoard('多选');
+      await selectBoard('Buy & Sell');
+      expect(find.text('足迹样本 6'), findsOneWidget);
+      expect(find.text('足迹样本 63'), findsOneWidget);
+      expect(title, findsNothing);
+      await selectBoard('全部版块');
       await checkFootprintEntry(false);
       await checkFootprintEntry(true);
       expect(find.text('全部阅读足迹'), findsOneWidget);

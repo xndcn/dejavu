@@ -22,7 +22,7 @@
 - 全程使用统一桌面 UA（`kDiscuzDesktopUserAgent`），避免 WAP 版丢失未插入正文的附件图；关闭原生自动解压并在 Isolate 中执行单次 Gzip 解压 + GBK 解码 + DOM 解析。
 - 登录支持可选 `questionid` / `answer`，明文密码仅在内存求 UTF-8 MD5 提交，绝不落盘；Linux cookie 目录收紧至 `0700`、文件 `0600`。
 - `VideoLinkRecognizer` 在 Isolate 内执行零额外网络请求的确定性识别，覆盖 Bilibili（BV/b23.tv）、YouTube（watch/youtu.be/shorts，自动派生 `hqdefault.jpg`）、抖音与直链视频。
-- Buy & Sell 版块（`fid=6` 及其子版块）自动运行 `TradeSignalExtractor` 提取零 Token 价格/已出/包邮徽标。
+- Buy & Sell 版块（`fid=6` 及其子版块）在交易扩展开启时运行 `TradeSignalExtractor` 提取零 Token 价格/已出/包邮徽标。
 - 23 份脱敏真实 GBK 样本（含 `d-space-self.html`、`d-space-141634.html`、`d-user-threads-141634.html`）的全部楼层与空间档案均通过 `Content.validate()`、`ContentCodec` 往返及解析回归验证。
 - Discuz 回复头将 `<strong>` 内外的可选斜体作者和楼层链接解析为独立 `TextBlock`，并消费跟随的换行与空白。普通段落中的同站 `redirect.php?goto=findpost` 解析为行内 `PostRefInline`，引用正文内的链接也保留。`pid` 用于定位，链接存在 `ptid` 时保存可选主题 ID。`ContentCodec` 沿用 schema v1 并兼容旧记录，纯文本和 AI 压缩沿用已有引用表达。解析器版本为 `3`，缓存读取时以原始 HTML 更新。
 - `DiscuzThreadPageParser` 在零额外网络请求下同步从 `td.postauthor` 提取 `AuthorPreview` 快照；`Discuz7Adapter` 实现 `UserProfileAdapter`，解析 `space.php?uid=...`（含在线总计/本月/升级剩余小时、威望/金钱、买/卖家信用评价）及 `search.php?srchuid=...`（含 `searchid` 分页）。
@@ -44,3 +44,7 @@
 ## 网络调试观测
 
 [DiscuzNetworkObserver 与 Cookie 元数据](../../packages/discuz7_adapter/lib/src/network_observer.dart) 接收每次请求的独立计时、线长、解压后字节、DOM 登录判定与限长预览。登录报文正文完全屏蔽，Cookie 头仅保留名称。生产解析和调试探针共用 GBK/DOM Isolate。[debugProbe 与 inspectCookies](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 支持同源 GET、列表/楼层/成员解析和只读 Cookie 体检。探针禁止自动跟随重定向，忽略响应 Cookie，避免写入会话或业务库。[协议与脱敏测试](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart)
+
+[BoardCatalog](../../packages/forum_core/lib/src/board_catalog.dart)以站点内的版块 ID 和父 ID 表达归属。子版继承已绑定扩展与默认视角，未知版使用原 ID 作为标签。Discuz7 在列表响应中登记发现的子版，作者主题搜索使用同一目录。
+
+[BoardScope](../../packages/forum_core/lib/src/board_scope.dart)表示本站全部版块或显式选择的 ID 集合，选择一个根版或子版时仅匹配其自身。目录层级负责导航和已声明的扩展配置继承。

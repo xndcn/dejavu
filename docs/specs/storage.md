@@ -1,6 +1,6 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v6 已保存主题附件标记
+> 状态：Schema v7 按站点隔离关注主题
 > 核对日期：2026-11-29\
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
@@ -8,7 +8,7 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 19 表定义与数据库（Schema v6，支持 v1–v5 升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart` |
+| Drift 19 表定义与数据库（Schema v7，支持 v1–v6 升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | `ForumRepository.resolveReplyLanding` 按已存打开时间跨页找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
 | 按楼层 ID 批量读取缓存及按版本重解析 | [`ForumRepository.loadCachedPostsByIds`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart`、`apps/dejavu/test/reader_test.dart` |
@@ -24,10 +24,10 @@
 - `watchReadStates` 与 `watchSummarizedThreadIds` 基于 Drift 持续响应式流，支持桌面 Master-Detail 跨栏实时联动。
 - `resolveReplyLanding` 复用正文页 SWR 和同一取消信号。按时间顺序从末页向前核对，遇到新回复边界或到第一页时返回目标页与楼层 ID。回复时间必须严格晚于打开快照，排除首楼和删除标记。刷新遇到论坛错误时继续核对已有连续缓存页，缺少末页缓存时从最近的本地页开始。缓存结果携带原错误，没有可用缓存时上报该错误。解析落点只读阅读进度，正文确认后由阅读器保存断点。
 - `CacheEvictor` 默认阈值 200 MiB，按 UTF-8 逻辑字节估算并按最久未读整帖淘汰，**永不淘汰 `read_state`、`reading_activity`、`ai_summary`、`ai_daily_digest`、`llm_usage_log`**。
-- `reading_activity` 按本地 `dateKey + hourBucket (0..23)` 聚合打开帖数与有效阅读秒数（90 秒闲置暂停防挂机），支撑 8 周热力图、24h 阅读节律与 Discovery/Buy&Sell 版块占比。
+- `reading_activity` 按本地 `dateKey + hourBucket (0..23)` 聚合打开帖数与有效阅读秒数（90 秒闲置暂停防挂机），支撑 8 周热力图与 24h 阅读节律。版块占比使用阅读断点关联主题元数据，按帖子实际版块 ID 分组，缺失版块信息单列为未知。
 
 - Schema v3 升级时按站点、本地日期和小时把已有阅读断点回填为打开次数。同一桶取实测次数和历史断点数的较大值，保留有效秒数。数据库版本保证回填只执行一次。热力图和七日窗口按本地日历日取值，跨夏令时仍有连续的 56 个日期。[迁移与时区测试](../../packages/forum_store/test/profile_stats_store_test.dart)
-- 楼层作者预览随正文写入可空的 `post_cache.author_preview_json`。旧缓存可直接读取，收到新预览后补全。足迹在尚无版块列表元数据时使用阅读断点记录的已知回复数。成员档案的已读总数和交易主题总数按完整集合统计，预览仍限量读取。[缓存读写](../../packages/forum_store/lib/src/forum_repository.dart)、[足迹查询](../../packages/forum_store/lib/src/profile_stats_store.dart)
+- 楼层作者预览随正文写入可空的 `post_cache.author_preview_json`。旧缓存可直接读取，收到新预览后补全。足迹在尚无版块列表元数据时使用阅读断点记录的已知回复数。成员档案的已读总数按完整集合统计，交易主题按原版 ID 分别计数，预览仍限量读取。[缓存读写](../../packages/forum_store/lib/src/forum_repository.dart)、[足迹查询](../../packages/forum_store/lib/src/profile_stats_store.dart)
 
 - Schema v4 增加 `member_topic_page`。作者搜索按站点、作者和页号保存服务端实际返回的有序结果、总数和分页游标。重启可恢复连续的缓存页；新搜索失败保留旧结果，首页成员和顺序未变的后台刷新保留后续页，显式刷新成功或结果集变化后重新分页。[Repository](../../packages/forum_store/lib/src/forum_repository.dart)、[迁移及离线回归](../../packages/forum_store/test/profile_stats_store_test.dart)
 - 显式标记已读在单事务内补齐缺失的主题元数据并保存断点；版块列表归属和现有断点保留。旧版已有断点但缺少元数据时，足迹按帖子 ID 提供续读入口。
@@ -62,3 +62,7 @@
 [ForumImageStore](../../apps/dejavu/lib/core/forum_image_store.dart) 在应用缓存目录的 `post_images/` 保存附件图像。下载写入临时文件，核对已知响应长度、PNG/WebP 文件结构与首帧可解码性，原子重命名后才发布就绪状态。复用就绪状态时核对文件存在性和字节数，失效文件参与同一 URL 的重新下载。已落盘原图优先于缩略图，晋升时清理仅作缩略图的文件和 Flutter 解码缓存。一个 URL 同时用作另一附件的原图时，保留其文件与已持久化的原图角色。尺寸索引独立于字节淘汰，持久保存有限条目的纵横比与格式信息供首帧布局。后台 isolate 按访问时更新的文件时间扫描，独立执行默认 300 MiB 的容量限制。AVIF 以容器标记识别，后台完成首帧校验并向正文与画廊提供解码后的首帧，缓存和导出继续共用原始容器。
 
 正文可见任务、画廊查看和手动保存以规范化 URL 共享在途请求及字节状态。缩略图独立并发，原图队列最多两路，手动与画廊优先于可见正文，可见正文优先于后台。离开视口的未开始自动升级可以取消。设置页订阅缓存变更并提供字节数、张数、容量条及二次确认清理。清理范围限定在应用图片目录和对应解码缓存。[存储回归](../../apps/dejavu/test/forum_image_store_test.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart)
+
+[档案统计](../../packages/forum_store/lib/src/profile_stats_store.dart)按原始版块 ID 汇总已读数。足迹在 SQL 中先按显式选择的 ID 集合过滤，再按时间和主题 ID 分页。Schema v7 将关注主题主键改为 site_id + id，v5/v6 旧关注项归属 4D4Y，保留关键词、范围、次序与启用状态。既有摘要、提示词覆盖、断点和追问会话沿用原记录。[迁移](../../packages/forum_store/lib/src/database.dart) · [跨站与升级回归](../../packages/forum_store/test/intelligence_stores_test.dart)
+
+[摘要存储](../../packages/forum_store/lib/src/ai_stores.dart)按原始字符串往返视角 ID。打开或订阅归档时保留自定义 ID；当前安装列表缺少定义时，归档仍展示正文和保存的 ID。[读写回归](../../packages/forum_store/test/extension_summary_test.dart)

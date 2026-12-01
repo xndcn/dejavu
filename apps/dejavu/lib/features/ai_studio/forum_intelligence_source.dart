@@ -3,7 +3,15 @@ import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 
 class ForumIntelligenceSource implements IntelligenceSource {
-  const ForumIntelligenceSource(this.repo, this.summaries, this.radar);
+  const ForumIntelligenceSource(
+    this.repo,
+    this.summaries,
+    this.radar,
+    this.extension,
+  );
+  final BoardIntelligence Function() extension;
+  @override
+  BoardIntelligence get intelligence => extension();
   final ForumRepository repo;
   final SummaryStore summaries;
   final HotRadarStore radar;
@@ -12,9 +20,9 @@ class ForumIntelligenceSource implements IntelligenceSource {
   @override
   Future<int> activeSeconds(String date) => repo.dailyActiveSeconds(date);
   @override
-  Future<List<ThreadSummary>> cachedCandidates() =>
+  Future<List<ThreadSummary>> cachedCandidates({List<String>? boardIds}) =>
       repo.loadRecentCachedThreads(
-        boardIds: ['2', '6'],
+        boardIds: boardIds ?? repo.catalog.intelligenceBoardIds,
         since: const Duration(days: 16),
         limit: 4000,
       );

@@ -61,6 +61,7 @@ class _MemLedger implements UsageLedger {
 }
 
 class _FakeStreamProvider implements LlmProvider {
+  String lastInput = '';
   int calls = 0;
 
   @override
@@ -79,6 +80,7 @@ class _FakeStreamProvider implements LlmProvider {
     LlmOptions? opts,
     LlmCancelToken? cancelToken,
   }) async* {
+    lastInput = messages.last.content;
     calls++;
     yield const LlmChunk(
       text:
@@ -182,6 +184,39 @@ void main() {
       );
       expect(cached.digestMd, digest.digestMd);
       expect(provider.calls, 1);
+      final mixed = [
+        ...threads,
+        ThreadSummary(
+          id: 'closed',
+          boardId: '63',
+          title: '已归档相机',
+          authorName: 'A',
+          authorId: 'a',
+          createdDate: now,
+          replyCount: 1,
+          viewCount: 4,
+          lastPostAt: now,
+          lastPosterName: 'A',
+        ),
+      ];
+      await service.generate(
+        siteId: '4d4y',
+        threads: mixed,
+        boardScope: '6',
+        force: true,
+      );
+      expect(provider.lastInput, contains('=== Buy & Sell ==='));
+      expect(provider.lastInput, isNot(contains('已归档相机')));
+      await service.generate(
+        siteId: '4d4y',
+        threads: mixed,
+        boardScope: BoardScope.only(['6', '63']).encode(),
+        force: true,
+      );
+      expect(provider.lastInput, contains('=== Buy & Sell ==='));
+      expect(provider.lastInput, contains('=== 已完成交易 ==='));
+      expect(provider.lastInput, isNot(contains('=== Discovery ===')));
+
       expect(await service.loadForDate('4d4y', '2026-11-26'), isNotNull);
       expect(DailyDigestService.formatDateKey(now), isNotEmpty);
     },

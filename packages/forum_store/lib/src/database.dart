@@ -31,7 +31,7 @@ class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -39,6 +39,16 @@ class DejavuDatabase extends _$DejavuDatabase {
       await m.createAll();
     },
     onUpgrade: (m, from, to) async {
+      if (from >= 5 && from < 7) {
+        await customStatement(
+          'ALTER TABLE ai_watchlist_topic RENAME TO old_watchlist',
+        );
+        await m.createTable(aiWatchlistTopicTable);
+        await customStatement(
+          "INSERT INTO ai_watchlist_topic (site_id,id,title,keywords_json,board_scope,enabled,sort_order,created_at_ms) SELECT '4d4y',id,title,keywords_json,board_scope,enabled,sort_order,created_at_ms FROM old_watchlist",
+        );
+        await customStatement('DROP TABLE old_watchlist');
+      }
       if (from < 6) {
         await m.addColumn(threadMetaTable, threadMetaTable.hasAttachment);
       }

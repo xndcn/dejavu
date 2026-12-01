@@ -15,7 +15,7 @@
 |---|---|---|---|
 | [系统架构与工作区边界](architecture.md) | Pub Workspace、依赖方向、门禁与安全卫生 | `pubspec.yaml`, `tool/`, `packages/`, `apps/dejavu/` | 生效（M0–M5.4） |
 | [论坛契约与 Discuz7 适配器](forum.md) | 领域模型、Content IR、4D4Y 协议、视频识别与 Fixtures | `packages/forum_core/`, `packages/discuz7_adapter/` | 生效（M1.1–M1.2） |
-| [本地存储与响应式同步](storage.md) | Drift v5 · 19 表、删改校正、预取调度、缓存淘汰与生命周期持久化 | `packages/forum_store/` | 生效（M1.3 & M2.5） |
+| [本地存储与响应式同步](storage.md) | Drift v7 · 19 表、删改校正、预取调度、缓存淘汰与生命周期持久化 | `packages/forum_store/` | 生效（M1.3 & M2.5） |
 | [AI 核心引擎](ai.md) | LLM Provider、4 视角单帖总结、`ThreadQaService` 追问本帖、三核情报与 Token 账本 | `packages/ai_core/`, `packages/forum_store/` | 生效（v3.0 AI-Native） |
 | [出版级设计系统](design-system.md) | Paper/Obsidian 双主题（含暗色实心按钮 WCAG AA 5.05:1 专属色阶）、12 份 OFL 字体资产（含内嵌 `DejavuSerifCJK` 中文衬线体）、双端实时衬线主标题切换、Forui 桥接与全套定制触感/自适应弹层原语 | `packages/dejavu_ui/`, `apps/dejavu/assets/fonts/` | 生效（v4.0 双端精修） |
 | [应用外壳与桌面工作台](app-shell.md) | 三档自适应壳层（含 800px 窄窗防挤压与中屏 AI 遮罩）、窗口几何持久化、桌面无边框登录顶栏、严格分层 `Esc` 快捷键、`Ctrl+K` 与对称 `?` 速查 | `apps/dejavu/lib/core/`, `features/auth/`, `features/command_palette/` | 生效（v4.0 双端精修） |

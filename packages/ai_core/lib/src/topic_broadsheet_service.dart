@@ -11,14 +11,18 @@ class TopicBroadsheetService {
   final IntelligenceSource source;
   final EditorialRequest request;
   final TopicBroadsheetStore store;
-  static List<TopicClusterCard> parse(String text, int count) {
+  static List<TopicClusterCard> parse(
+    String text,
+    int count, {
+    Set<String> sectionTitles = const {},
+  }) {
     final headings = RegExp(
       r'^##\s+(.+?)\s*$',
       multiLine: true,
     ).allMatches(text).toList();
     return [
       for (final (i, h) in headings.indexed)
-        if (!h[1]!.contains('市场切面'))
+        if (!sectionTitles.contains(h[1]!.trim()))
           _card(
             h[1]!,
             text
@@ -65,7 +69,12 @@ class TopicBroadsheetService {
       historical: historical,
       includeNew: false,
       report: (b, i, n) => onProgress?.call(
-        twoStage(1, '同步过去 24h 活跃帖', '${boardLabel(b)} $i/$n', .5 * (i - 1) / n),
+        twoStage(
+          1,
+          '同步过去 24h 活跃帖',
+          '${source.intelligence.catalog.label(b)} $i/$n',
+          .5 * (i - 1) / n,
+        ),
       ),
     );
     pool.removeWhere(
@@ -87,7 +96,13 @@ class TopicBroadsheetService {
     if (sources.isEmpty) throw StateError('该刊期暂无活跃帖子');
     final prompt = await request.prompts.resolve(
       AiPromptKey.topicBroadsheet,
-      variables: editionVariables(dateKey, topics),
+      variables: editionVariables(
+        dateKey,
+        topics,
+        extension: source.intelligence,
+        key: AiPromptKey.topicBroadsheet,
+        sources: sources,
+      ),
     );
     onProgress?.call(
       twoStage(2, 'AI 话题聚类与专题撰写', '已整理 ${sources.length} 篇', .5),
@@ -97,7 +112,7 @@ class TopicBroadsheetService {
       AiFeature.topicBroadsheet,
       [
         LlmMessage.system(prompt.text),
-        LlmMessage.user(numberedSources(sources)),
+        LlmMessage.user(numberedSources(source.intelligence.catalog, sources)),
       ],
       cancelToken: cancelToken,
       onDelta: EditionStreamProgress(
@@ -116,7 +131,11 @@ class TopicBroadsheetService {
       promptHash: prompt.promptHash,
       createdAt: now,
       sources: sources,
-      cards: parse(result.text, sources.length),
+      cards: parse(
+        result.text,
+        sources.length,
+        sectionTitles: source.intelligence.sectionTitles,
+      ),
     );
     await store.save(edition);
     onProgress?.call(twoStage(2, '专题已归档', '已完成 1/1 份', 1));

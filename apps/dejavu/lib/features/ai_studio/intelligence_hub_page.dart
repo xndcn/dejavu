@@ -9,6 +9,7 @@ import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
+import '../../core/board_scope_picker.dart';
 import 'forum_intelligence_source.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 import 'markdown_editorial_view.dart';
@@ -250,6 +251,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
     ref.read(forumRepositoryProvider),
     ref.read(summaryStoreProvider),
     ref.read(hotRadarStoreProvider),
+    () => ref.read(boardIntelligenceProvider),
   );
   late final WatchlistRadarService _radar = WatchlistRadarService(_source);
 
@@ -274,7 +276,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
   List<EditionSource> _alerts = <EditionSource>[];
   Map<String, int> _stats = <String, int>{};
   Set<String> _cachedFirstPages = <String>{};
-  String _board = 'all';
+  BoardScope _scope = const BoardScope.all();
   bool _onlyUnread = false;
   bool _stale = false;
   Object?
@@ -334,10 +336,12 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
     ),
   };
 
-  PromptRegistry get _prompts => PromptRegistry(
-    store: ref.read(promptOverrideStoreProvider),
-    userInterests: ref.read(appSettingsProvider).aiUserInterests,
-  );
+  PromptRegistry get _prompts => ref
+      .read(boardIntelligenceProvider)
+      .prompts(
+        store: ref.read(promptOverrideStoreProvider),
+        userInterests: ref.read(appSettingsProvider).aiUserInterests,
+      );
 
   Future<void> _load() async {
     final rev = ++_revision;
@@ -345,13 +349,28 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
     final legacyStore = ref.read(dailyDigestStoreProvider);
     try {
       final loaded = await _store.load(_source.siteId, _date);
+      final key = switch (widget.tab) {
+        IntelligenceHubTab.dailyRecap => AiPromptKey.dailyRecap,
+        IntelligenceHubTab.watchlistRadar => AiPromptKey.watchlistRadar,
+        IntelligenceHubTab.topicBroadsheet => AiPromptKey.topicBroadsheet,
+      };
       final prompt = await registry.resolve(
-        AiPromptKey.values[5 + widget.tab.index],
-        variables: editionVariables(loaded?.dateKey ?? _date, _topics),
+        key,
+        variables: editionVariables(
+          loaded?.dateKey ?? _date,
+          _topics,
+          extension: _source.intelligence,
+          key: key,
+          sources: loaded?.sources ?? [],
+        ),
       );
       final pool = _recap
           ? <ThreadSummary>[]
-          : await _source.cachedCandidates();
+          : await _source.cachedCandidates(
+              boardIds: _watch
+                  ? _radar.candidateBoardIds(_topics, _scope)
+                  : null,
+            );
       final cutoff = DateTime.now().subtract(const Duration(hours: 24));
       pool.removeWhere((t) => t.lastPostAt.isBefore(cutoff));
       final matches = _watch
@@ -446,6 +465,8 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
       if (syncOnly) {
         await _radar.sync(
           token,
+          topics: _topics,
+          filter: _scope,
           onProgress: (p) => report(
             AiStageProgress(
               stepIndex: 1,
@@ -483,6 +504,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
               request,
               ref.read(watchlistBriefingStoreProvider),
               _topics,
+              filter: _scope,
               cancelToken: token,
               onProgress: report,
               onTextDelta: delta,
@@ -548,7 +570,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
     final groups = <String, List<WatchlistHit>>{};
     for (final hit in _hits) {
       if ((_onlyUnread && !hit.isUnread) ||
-          (_board != 'all' && hit.thread.boardId != _board)) {
+          !_scope.includes(hit.thread.boardId)) {
         continue;
       }
       for (final topic in hit.topics) {
@@ -561,7 +583,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
   String get _primaryCtaLabel => _recap
       ? '生成昨日回顾'
       : _watch
-      ? '生成定向动态/行情简报'
+      ? '生成定向简报'
       : '生成专题简报';
 
   void _openWatchlistSheet() {
@@ -572,6 +594,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
         builder: (ctx, isDialog) {
           final editor = WatchlistEditor(
             ref.read(watchlistStoreProvider),
+            extension: ref.read(tradeExtensionProvider),
             isDialog: isDialog,
           );
           if (isDialog) return editor;
@@ -598,8 +621,10 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
   }) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final bLabel = s.boardId.isNotEmpty ? boardLabel(s.boardId) : '';
-    final isTrade = s.boardId == '6' || s.boardId == '63';
+    final bLabel = s.boardId.isNotEmpty
+        ? _source.repo.catalog.label(s.boardId)
+        : '';
+    final isTrade = ref.read(tradeExtensionProvider).applies(s.boardId);
 
     return _HoverThreadSurface(
       insetCanvas: insetCanvas,
@@ -795,12 +820,13 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
   ) {
     final count = _stats['count'] ?? 0;
     final minutes = (_stats['seconds'] ?? 0) ~/ 60;
-    final discoveryCnt = _stats['discovery'] ?? 0;
-    final tradeCnt = _stats['trade'] ?? 0;
-    String share(String key) =>
-        count == 0 ? '0%' : '${(100 * (_stats[key] ?? 0) / count).round()}%';
-    final discoveryRatio = count == 0 ? 0.0 : discoveryCnt / count;
-    final tradeRatio = count == 0 ? 0.0 : tradeCnt / count;
+    final shares = _stats.entries
+        .where((e) => e.key.startsWith('board:'))
+        .toList();
+    final breakdown = [
+      for (final e in shares)
+        '${_source.repo.catalog.label(e.key.substring(6))} ${(100 * e.value / count).round()}%',
+    ].join(' / ');
 
     return DejavuSurface(
       padding: const EdgeInsets.fromLTRB(16, 13, 16, 14),
@@ -826,7 +852,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                 ],
               ),
               Text(
-                '$count 篇 · $minutes 分钟 · Discovery ${share('discovery')} / Buy & Sell ${share('trade')}',
+                '$count 篇 · $minutes 分钟${breakdown.isEmpty ? '' : ' · $breakdown'}',
                 style: type.metaMono.copyWith(color: tokens.inkSecondary),
               ),
             ],
@@ -839,15 +865,16 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                 height: 4,
                 child: Row(
                   children: <Widget>[
-                    if (discoveryRatio > 0)
+                    for (final (i, e) in shares.indexed)
                       Expanded(
-                        flex: (discoveryRatio * 100).round().clamp(1, 100),
-                        child: ColoredBox(color: tokens.accentEditorial),
-                      ),
-                    if (tradeRatio > 0)
-                      Expanded(
-                        flex: (tradeRatio * 100).round().clamp(1, 100),
-                        child: ColoredBox(color: tokens.semanticTrade),
+                        flex: e.value,
+                        child: ColoredBox(
+                          color: [
+                            tokens.accentEditorial,
+                            tokens.inkSecondary,
+                            tokens.inkTertiary,
+                          ][i % 3],
+                        ),
                       ),
                   ],
                 ),
@@ -976,6 +1003,10 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(tradeExtensionProvider, (_, _) {
+      _running?.cancel();
+      unawaited(_load());
+    });
     ref.listen(
       appSettingsProvider.select((s) => s.aiUserInterests),
       (_, _) => unawaited(_load()),
@@ -994,7 +1025,15 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
       _ when errorMessage.contains('端点') => ('配置模型', widget.hub.onOpenSettings),
       _ => ('重试', () => _run()),
     };
-    final result = _edition;
+    final edition = _edition;
+    final result =
+        !_watch ||
+            _scope.isAll ||
+            (edition != null &&
+                edition.sources.isNotEmpty &&
+                edition.sources.every((s) => _scope.includes(s.boardId)))
+        ? edition
+        : null;
     final p = _progress;
     final enabledTopics = _topics.where((t) => t.enabled).toList();
     final grouped = _groupedHits;
@@ -1020,10 +1059,10 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                     children: <Widget>[
                       Text(
                         _recap
-                            ? "YESTERDAY'S RECAP · 4D4Y"
+                            ? "YESTERDAY'S RECAP · ${_source.repo.adapter.displayName}"
                             : _watch
-                            ? 'WATCHLIST RADAR · 4D4Y'
-                            : 'COMMUNITY EDITION · 4D4Y',
+                            ? 'WATCHLIST RADAR · ${_source.repo.adapter.displayName}'
+                            : 'COMMUNITY EDITION · ${_source.repo.adapter.displayName}',
                         style: type.microCaps.copyWith(color: tokens.accentAi),
                       ),
                       const SizedBox(height: 5),
@@ -1054,7 +1093,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                     : _watch
                     ? 'WATCHLIST · LIVE SIGNALS'
                     : '24H EDITION · COMMUNITY TOPICS',
-                trailing: '4D4Y',
+                trailing: _source.repo.adapter.displayName,
               ),
               const SizedBox(height: 12),
 
@@ -1312,23 +1351,15 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: <Widget>[
-                          for (final id in const <String>['all', '2', '6'])
-                            EditorialButton(
-                              label: id == 'all' ? '全部版块' : boardLabel(id),
-                              compact: true,
-                              variant: _board == id
-                                  ? EditorialButtonVariant.ai
-                                  : EditorialButtonVariant.subtle,
-                              onPressed: () {
-                                unawaited(HapticFeedback.selectionClick());
-                                setState(() => _board = id);
+                      BoardScopePicker(
+                        catalog: _source.repo.catalog,
+                        scope: _scope,
+                        onChanged: _running != null
+                            ? null
+                            : (next) {
+                                setState(() => _scope = next);
+                                unawaited(_load());
                               },
-                            ),
-                        ],
                       ),
                       const SizedBox(height: 8),
                       Divider(height: 1, color: tokens.borderHairline),
@@ -1447,7 +1478,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                           h.thread.title,
                         ),
                         detail:
-                            '${boardLabel(h.thread.boardId)} · ${h.velocity.toStringAsFixed(1)} 回复/小时',
+                            '${_source.repo.catalog.label(h.thread.boardId)} · ${h.velocity.toStringAsFixed(1)} 回复/小时',
                         showUnreadDot: h.isUnread,
                       ),
                       const SizedBox(height: 8),

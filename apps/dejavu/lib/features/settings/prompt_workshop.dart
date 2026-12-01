@@ -10,12 +10,14 @@ class PromptWorkshop extends StatefulWidget {
   const PromptWorkshop({
     required this.store,
     required this.interests,
+    required this.definitions,
     required this.onSaved,
     super.key,
   });
 
   final PromptOverrideStore store;
   final String interests;
+  final List<AiPromptDefinition> definitions;
   final VoidCallback onSaved;
 
   @override
@@ -25,7 +27,7 @@ class PromptWorkshop extends StatefulWidget {
 class _PromptWorkshopState extends State<PromptWorkshop> {
   final TextEditingController _instruction = TextEditingController();
   final TextEditingController _raw = TextEditingController();
-  AiPromptDefinition _definition = PromptRegistry.definitions.first;
+  late AiPromptDefinition _definition = widget.definitions.first;
   final Map<AiPromptKey, PromptOverride> _custom =
       <AiPromptKey, PromptOverride>{};
   final Map<AiPromptKey, PromptOverride> _drafts = {};
@@ -38,6 +40,14 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
   void initState() {
     super.initState();
     unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(PromptWorkshop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.definitions.contains(_definition)) {
+      _select(widget.definitions.first);
+    }
   }
 
   Future<void> _load() async {
@@ -168,15 +178,19 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
   void _openPreviewSheet(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final preview = PromptRegistry(userInterests: widget.interests).assemble(
-      _definition.key,
-      _draft,
-      variables: <String, String>{
-        'board_name': 'Discovery',
-        'date': localDateKey(DateTime.now()),
-        'watchlist_topics': '数码硬件',
-      },
-    );
+    final preview =
+        PromptRegistry(
+          definitions: widget.definitions,
+          userInterests: widget.interests,
+        ).assemble(
+          _definition.key,
+          _draft,
+          variables: <String, String>{
+            'board_name': '示例版块',
+            'date': localDateKey(DateTime.now()),
+            'watchlist_topics': '数码硬件',
+          },
+        );
 
     unawaited(
       showEditorialAdaptiveSheet<void>(
@@ -298,7 +312,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
                   ),
                 ),
                 child: Text(
-                  '已自定义 ${_custom.length}/${PromptRegistry.definitions.length} 项',
+                  '已自定义 ${widget.definitions.where((d) => _custom.containsKey(d.key)).length}/${widget.definitions.length} 项',
                   style: type.metaMono.copyWith(
                     color: tokens.accentAi,
                     fontWeight: FontWeight.w600,
@@ -310,7 +324,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
           const SizedBox(height: 12),
           const EditorialDatelineRule(
             leading: 'CUSTOM INSTRUCTIONS · CITATIONS PROTECTED',
-            trailing: '4D4Y',
+            trailing: 'AI STUDIO',
           ),
           const SizedBox(height: 14),
 
@@ -335,7 +349,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
                     spacing: 6,
                     runSpacing: 6,
                     children: <Widget>[
-                      for (final d in PromptRegistry.definitions.where(
+                      for (final d in widget.definitions.where(
                         (d) => d.group == group.$1,
                       ))
                         EditorialButton(

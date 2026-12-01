@@ -1,3 +1,5 @@
+import 'board_catalog.dart';
+
 /// Lightweight Buy & Sell trade signal extracted deterministically (0 tokens).
 enum TradeKind { sell, buy, sold, trade }
 
@@ -60,4 +62,15 @@ abstract final class TradeSignalExtractor {
     );
     return signal.isEmpty ? null : signal;
   }
+}
+
+/// Compiled trade extension, activated by both user preference and site binding.
+class TradeExtension {
+  static const id = 'trade';
+  const TradeExtension(this.catalog, {this.enabled = true});
+  final BoardCatalog catalog;
+  final bool enabled;
+  bool applies(String? boardId) => enabled && catalog.supports(id, boardId);
+  TradeSignal? signal(String boardId, String title, {TradeSignal? parsed}) =>
+      applies(boardId) ? parsed ?? TradeSignalExtractor.extract(title) : null;
 }

@@ -27,3 +27,9 @@
 
 
 AVIF 解码仅由应用的 [ForumAvifFileImage](../../apps/dejavu/lib/core/forum_avif.dart) 调用。[工作区配置](../../pubspec.yaml)选择 libavif/dav1d 的仅解码原生资产。纯 Dart 领域包继续仅处理图片 IR。
+
+[站点配置](../../packages/forum_core/lib/src/site_boards.dart)提供离线目录、扩展绑定、默认摘要视角与 AI 选材范围。[应用组合根](../../apps/dejavu/lib/core/providers.dart)把已安装的编译期扩展注册到 [BoardIntelligence](../../packages/ai_core/lib/src/board_intelligence.dart)。站点归属和用户的开关共同决定扩展是否生效。
+
+[AI 视角注册](../../packages/ai_core/lib/src/board_intelligence.dart)由组合根传入所有已安装的扩展。扩展开关控制可执行贡献，提示词定义同时服务于有效视角和既存归档标签。
+
+同一站点的浏览、统计和 AI 过滤共用[精确版块范围](../../packages/forum_core/lib/src/board_scope.dart)。站点可显式列出多个 AI 取材 ID。

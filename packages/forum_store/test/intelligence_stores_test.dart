@@ -1,10 +1,50 @@
 import 'dart:io';
 import 'package:ai_core/ai_core.dart';
+import 'package:forum_core/forum_core.dart';
 import 'package:drift/native.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'v6 topics migrate to 4D4Y and identical IDs on another site stay independent',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('dejavu_watch_sites');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/archive.sqlite');
+      final old = DejavuDatabase(NativeDatabase(file));
+      await old.customStatement('DROP TABLE ai_watchlist_topic');
+      await old.customStatement(
+        'CREATE TABLE ai_watchlist_topic (id TEXT PRIMARY KEY,title TEXT,keywords_json TEXT,board_scope TEXT,enabled INTEGER,sort_order INTEGER,created_at_ms INTEGER)',
+      );
+      await old.customStatement(
+        "INSERT INTO ai_watchlist_topic VALUES ('topic','旧关注','[]','6',1,0,0)",
+      );
+      await old.customStatement('PRAGMA user_version=6');
+      await old.close();
+      final db = DejavuDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+      final original = DriftWatchlistStore(db, siteId: '4d4y');
+      final other = DriftWatchlistStore(db, siteId: 'another');
+      expect((await original.watch().first).single.scope.ids, {'6'});
+      expect(await other.watch().first, isEmpty);
+      await other.save(
+        WatchlistTopic(
+          id: 'topic',
+          title: '园艺',
+          keywords: ['花'],
+          scope: BoardScope.only(['6', '63']),
+          createdAt: DateTime.utc(2026),
+        ),
+      );
+      expect((await original.watch().first).single.title, '旧关注');
+      final saved = (await other.watch().first).single;
+      expect(saved.title, '园艺');
+      expect(saved.scope.ids, {'6', '63'});
+      await other.remove('topic');
+      expect((await original.watch().first).single.title, '旧关注');
+    },
+  );
   test(
     'user assets survive database reopen and whole-thread cache eviction',
     () async {

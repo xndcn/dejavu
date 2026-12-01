@@ -14,7 +14,7 @@ abstract final class DiscuzUserThreadsParser {
   static UserThreadsPage parse(
     dom.Document document, {
     required String userId,
-    Set<String> buySellBoardIds = const <String>{'6', '63'},
+    Set<String> buySellBoardIds = const <String>{},
   }) {
     final searchList = document.querySelector('div.searchlist');
     if (searchList == null) {

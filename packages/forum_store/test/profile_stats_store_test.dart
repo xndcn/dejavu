@@ -307,7 +307,7 @@ void main() {
         await old.customStatement('PRAGMA user_version = $version');
         await old.close();
         final upgraded = DejavuDatabase(NativeDatabase(file));
-        expect(upgraded.schemaVersion, 6);
+        expect(upgraded.schemaVersion, 7);
         expect(
           (await upgraded.select(upgraded.dailyReadLogTable).get()).length,
           8,
@@ -348,7 +348,17 @@ void main() {
     setUp(() {
       now = DateTime(2026, 11, 27, 22, 30);
       db = DejavuDatabase(NativeDatabase.memory());
-      store = ProfileStatsStore(db, clock: () => now);
+      store = ProfileStatsStore(
+        db,
+        clock: () => now,
+        catalog: BoardCatalog(
+          'site',
+          const [Board(id: '6', name: '交易')],
+          bindings: const {
+            TradeExtension.id: {'6'},
+          },
+        ),
+      );
     });
 
     tearDown(() async {
@@ -413,7 +423,7 @@ void main() {
         });
         final local = await store.loadLocalUserIntersection('site', 'member');
         expect(local.readThreadCount, 206);
-        expect(local.tradeThreadCount, 206);
+        expect(local.tradeThreadsByBoard, {'6': 206});
         expect(local.readThreads.length, 30);
         final lastPage = await store.loadFootprint('site', offset: 200);
         expect(lastPage.map((t) => t.threadId), ['6', '5', '4', '3', '2', '1']);
@@ -537,7 +547,7 @@ void main() {
         expect(allFootprint.length, 2);
         final tradeFootprint = await store.loadFootprint(
           '4d4y',
-          boardGroupFilter: '6',
+          scope: BoardScope.only(['6']),
         );
         expect(tradeFootprint.length, 1);
         expect(tradeFootprint.single.tradeSignal?.priceText, '¥3800');
@@ -554,7 +564,7 @@ void main() {
         );
         expect(intersection.readThreads.length, 2);
         expect(intersection.cachedThreads.length, 2);
-        expect(intersection.tradeThreadCount, 1);
+        expect(intersection.tradeThreadsByBoard, {'6': 1});
         expect(intersection.cachedPostCount, 1);
 
         // CacheEvictor.clearPostCache must NEVER evict reading_activity or read_state

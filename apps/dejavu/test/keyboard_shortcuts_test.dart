@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:forum_core/forum_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -20,6 +21,13 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final container = ProviderContainer(
         overrides: [
+          boardCatalogProvider.overrideWithValue(
+            BoardCatalog('demo', const [
+              Board(id: 'news', name: '新闻'),
+              Board(id: 'garden', name: '园艺'),
+              Board(id: 'photo', name: '摄影'),
+            ]),
+          ),
           appSettingsProvider.overrideWith(
             () => AppSettingsController(
               prefs: prefs,
@@ -63,7 +71,7 @@ void main() {
       // Single-key shortcuts work when no EditableText is focused:
       await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
       await tester.pump();
-      expect(container.read(activeParentBoardProvider), '6');
+      expect(container.read(activeParentBoardProvider), 'garden');
 
       await tester.sendKeyEvent(LogicalKeyboardKey.keyU);
       await tester.pump();
@@ -92,7 +100,7 @@ void main() {
         DejavuThemePreference.obsidian,
       );
       expect(container.read(unreadOnlyProvider), isTrue);
-      expect(container.read(activeParentBoardProvider), '6');
+      expect(container.read(activeParentBoardProvider), 'garden');
 
       // Ctrl+K opens Command Palette even from EditableText!
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -103,6 +111,12 @@ void main() {
 
       expect(find.byKey(const Key('command_palette_input')), findsOneWidget);
 
+      await tester.enterText(
+        find.byKey(const Key('command_palette_input')),
+        '摄影',
+      );
+      await tester.pump();
+      expect(find.text('前往 摄影 版块'), findsOneWidget);
       for (final query in ['debug', '调试', 'HUD']) {
         await tester.enterText(
           find.byKey(const Key('command_palette_input')),
@@ -151,6 +165,13 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final container = ProviderContainer(
         overrides: [
+          boardCatalogProvider.overrideWithValue(
+            BoardCatalog('demo', const [
+              Board(id: 'news', name: '新闻'),
+              Board(id: 'garden', name: '园艺'),
+              Board(id: 'photo', name: '摄影'),
+            ]),
+          ),
           appSettingsProvider.overrideWith(
             () => AppSettingsController(
               prefs: prefs,
@@ -212,7 +233,7 @@ void main() {
         container.read(appSettingsProvider).themePreference,
         DejavuThemePreference.paper,
       );
-      expect(container.read(activeParentBoardProvider), '2');
+      expect(container.read(activeParentBoardProvider), 'news');
 
       // Pressing Esc while cheatsheet is open closes cheatsheet FIRST without closing AI pane!
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);

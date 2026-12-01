@@ -103,6 +103,56 @@ Future<AppDependencies> _deps(_MockAuthAdapter adapter, Directory tmp) async {
 
 void main() {
   testWidgets(
+    'offline startup opens the only cached subforum under its real parent',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('dejavu_offline_board_');
+      final adapter = _MockAuthAdapter(
+        onRestore: () async => throw const NetworkException('offline'),
+      );
+      final deps = await _deps(adapter, tmp);
+      addTearDown(() async {
+        deps.scheduler.close();
+        await deps.database.close();
+        await adapter.close();
+        tmp.deleteSync(recursive: true);
+      });
+      await tester.runAsync(
+        () => deps.database.customStatement(
+          "INSERT INTO thread_meta (site_id,thread_id,board_id,title,author_id,author_name,created_date_ms,last_post_at_ms,last_poster_name,fetched_at_ms,list_page) VALUES ('4d4y','topic','63','已完成','a','A',1,1,'A',1,1)",
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: deps.prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      var entrances = 0;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: LoginPage(onAuthenticated: () => entrances++),
+          ),
+        ),
+      );
+      await tester.runAsync(() => deps.database.customSelect('SELECT 1').get());
+      await tester.pumpAndSettle();
+      expect(entrances, 1);
+      expect(container.read(activeParentBoardProvider), '6');
+      expect(container.read(activeSubforumIdProvider), '63');
+      expect(container.read(activeSubforumNameProvider), '已完成交易');
+    },
+  );
+
+  testWidgets(
     'expired login skips auto-restore, shows banner, handles error & success',
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('dejavu_login_test_');

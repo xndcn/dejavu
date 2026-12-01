@@ -19,15 +19,18 @@ import 'user_profile_parser.dart';
 import 'user_threads_parser.dart';
 
 /// Discuz! 7.2 adapter for 4D4Y (Discovery `fid=2` & Buy & Sell `fid=6`).
-class Discuz7Adapter implements UserProfileAdapter {
+class Discuz7Adapter implements UserProfileAdapter, BoardCatalogSource {
   Discuz7Adapter({
+    BoardCatalog? catalog,
+    this.tradeEnabled,
     Uri? baseUri,
     CookieJar? cookieJar,
     String? cookieDirectory,
     HttpClientFactory? httpClientFactory,
     this.networkObserver,
     bool useIsolate = true,
-  }) : baseUri = baseUri ?? Uri.parse('https://www.4d4y.com/forum/'),
+  }) : catalog = catalog ?? siteBoardCatalog('4d4y'),
+       baseUri = baseUri ?? Uri.parse('https://www.4d4y.com/forum/'),
        _cookieJar =
            cookieJar ??
            (cookieDirectory != null
@@ -40,9 +43,6 @@ class Discuz7Adapter implements UserProfileAdapter {
     _dio = factory(_cookieJar, this.baseUri);
   }
 
-  static const String discoveryBoardId = '2';
-  static const String buySellBoardId = '6';
-
   final DiscuzNetworkObserver? networkObserver;
   final Uri baseUri;
   final CookieJar _cookieJar;
@@ -53,21 +53,16 @@ class Discuz7Adapter implements UserProfileAdapter {
       StreamController<SessionState>.broadcast();
   bool _expiredNotified = false;
 
-  /// Dynamically expanded set of verified parent & subforum IDs.
-  final Set<String> _supportedBoards = <String>{
-    discoveryBoardId,
-    buySellBoardId,
-    '63',
-    '64',
-    '70',
-  };
-  final Set<String> _buySellBoards = <String>{buySellBoardId, '63'};
+  @override
+  final BoardCatalog catalog;
+  final bool Function()? tradeEnabled;
+  TradeExtension get _trade =>
+      TradeExtension(catalog, enabled: tradeEnabled?.call() ?? true);
+  @override
+  String get siteId => catalog.siteId;
 
   @override
-  String get siteId => '4d4y';
-
-  @override
-  String get displayName => '4D4Y';
+  String get displayName => catalog.displayName;
 
   @override
   Set<ForumCapability> get capabilities => const <ForumCapability>{
@@ -83,10 +78,7 @@ class Discuz7Adapter implements UserProfileAdapter {
   Stream<SessionState> get sessionChanges => _sessionController.stream;
 
   @override
-  Future<List<Board>> fetchBoards() async => const <Board>[
-    Board(id: discoveryBoardId, name: 'Discovery', subtitle: '发现与讨论'),
-    Board(id: buySellBoardId, name: 'Buy & Sell', subtitle: '二手与交易'),
-  ];
+  Future<List<Board>> fetchBoards() async => catalog.roots;
 
   @override
   Future<Session> login(LoginRequest request) async {
@@ -145,7 +137,7 @@ class Discuz7Adapter implements UserProfileAdapter {
   Future<Session?> restoreSession() async {
     try {
       final response = await _sendRequest(
-        'forumdisplay.php?fid=$discoveryBoardId&page=1',
+        'forumdisplay.php?fid=${catalog.roots.first.id}&page=1',
       );
       final identity = await _parse(
         response,
@@ -183,7 +175,7 @@ class Discuz7Adapter implements UserProfileAdapter {
     if (page < 1) {
       throw ArgumentError.value(page, 'page', 'must be >= 1');
     }
-    if (!_supportedBoards.contains(boardId)) {
+    if (!catalog.boards.any((b) => b.id == boardId)) {
       throw ForbiddenException('暂不支持的版块 fid=$boardId');
     }
 
@@ -212,7 +204,7 @@ class Discuz7Adapter implements UserProfileAdapter {
       onProgress: onProgress,
     );
 
-    final isBuySell = _buySellBoards.contains(boardId);
+    final isBuySell = _trade.applies(boardId);
 
     final result = await _parse(response, (document, guard, _) {
       return DiscuzThreadListParser.parse(
@@ -225,10 +217,7 @@ class Discuz7Adapter implements UserProfileAdapter {
     });
 
     // Register dynamically discovered subforums.
-    for (final sub in result.subforums) {
-      _supportedBoards.add(sub.id);
-      if (isBuySell) _buySellBoards.add(sub.id);
-    }
+    catalog.register(result.subforums);
     _expiredNotified = false;
     return result;
   }
@@ -339,7 +328,10 @@ class Discuz7Adapter implements UserProfileAdapter {
         ? pagePath
         : 'search.php?srchuid=$userId&srchfid=all&srchfrom=0&searchsubmit=yes';
     final response = await _sendRequest(path);
-    final buySellIds = Set<String>.of(_buySellBoards);
+    final buySellIds = {
+      for (final b in catalog.boards)
+        if (_trade.applies(b.id)) b.id,
+    };
 
     final page = await _parse(response, (document, guard, _) {
       return DiscuzUserThreadsParser.parse(
@@ -485,6 +477,7 @@ class Discuz7Adapter implements UserProfileAdapter {
       probe: true,
     );
     final status = response.statusCode, wireBytes = response.bytes.length;
+    final isTrade = _trade.applies(uri.queryParameters['fid']);
     return _parse(response, (doc, guard, decodedBytes) {
       int? threadCount, postCount, validationErrors;
       String? memberId;
@@ -509,7 +502,7 @@ class Discuz7Adapter implements UserProfileAdapter {
           boardId: q['fid'] ?? '',
           requestedPage: int.tryParse(q['page'] ?? '') ?? 1,
           mode: ThreadListMode.latest,
-          isBuySellSection: q['fid'] == '6',
+          isBuySellSection: isTrade,
         );
         threadCount = page.threads.length;
         summary = '$threadCount 帖 · ${page.subforums.length} 子版';

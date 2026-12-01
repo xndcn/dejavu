@@ -121,6 +121,9 @@ class File0600SecretStore implements SecretStore {
 
 typedef LlmProviderBuilder = LlmProvider? Function(AppSettings settings);
 
+bool tradeExtensionPreference(SharedPreferences prefs) =>
+    prefs.getBool('tradeExtensionEnabled') ?? true;
+
 class AppSettings {
   static const minimumOutputTokens = 200;
   static int maximumOutputTokens(int contextWindow) =>
@@ -135,6 +138,7 @@ class AppSettings {
     this.dimImagesInDarkMode = true,
     this.autoFullImageMode = AutoFullImageMode.wifiOrEthernet,
     this.useSerifHeadings = true,
+    this.tradeExtensionEnabled = true,
     this.resumeReadingPosition = true,
     this.masterPaneWidth = 384,
     this.aiPaneWidth = 392,
@@ -163,6 +167,7 @@ class AppSettings {
   final bool dimImagesInDarkMode;
   final AutoFullImageMode autoFullImageMode;
   final bool useSerifHeadings;
+  final bool tradeExtensionEnabled;
   final bool resumeReadingPosition;
   final double masterPaneWidth;
   final double aiPaneWidth;
@@ -204,6 +209,7 @@ class AppSettings {
     bool? dimImagesInDarkMode,
     AutoFullImageMode? autoFullImageMode,
     bool? useSerifHeadings,
+    bool? tradeExtensionEnabled,
     bool? resumeReadingPosition,
     double? masterPaneWidth,
     double? aiPaneWidth,
@@ -234,6 +240,8 @@ class AppSettings {
       dimImagesInDarkMode: dimImagesInDarkMode ?? this.dimImagesInDarkMode,
       autoFullImageMode: autoFullImageMode ?? this.autoFullImageMode,
       useSerifHeadings: useSerifHeadings ?? this.useSerifHeadings,
+      tradeExtensionEnabled:
+          tradeExtensionEnabled ?? this.tradeExtensionEnabled,
       resumeReadingPosition:
           resumeReadingPosition ?? this.resumeReadingPosition,
       masterPaneWidth: masterPaneWidth ?? this.masterPaneWidth,
@@ -313,6 +321,7 @@ class AppSettingsController extends Notifier<AppSettings> {
         orElse: () => AutoFullImageMode.wifiOrEthernet,
       ),
       useSerifHeadings: prefs.getBool('useSerifHeadings') ?? true,
+      tradeExtensionEnabled: tradeExtensionPreference(prefs),
       resumeReadingPosition: prefs.getBool('resumeReadingPosition') ?? true,
       masterPaneWidth: (prefs.getDouble('masterPaneWidth') ?? 384).clamp(
         320.0,
@@ -446,6 +455,11 @@ class AppSettingsController extends Notifier<AppSettings> {
       if (autoFullImageMode != null)
         prefs.setString('autoFullImageMode', autoFullImageMode.name),
     ]);
+  }
+
+  Future<void> setTradeExtensionEnabled(bool enabled) async {
+    state = state.copyWith(tradeExtensionEnabled: enabled);
+    await prefs.setBool('tradeExtensionEnabled', enabled);
   }
 
   Future<void> setResumeReadingPosition(bool enabled) async {

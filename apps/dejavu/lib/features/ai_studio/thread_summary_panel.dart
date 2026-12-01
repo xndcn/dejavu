@@ -17,13 +17,6 @@ import 'streaming_markdown.dart';
 
 enum AiStudioTab { summary, qa }
 
-String summaryModeLabel(SummaryMode mode) => switch (mode) {
-  SummaryMode.standard => '综合脉络',
-  SummaryMode.debate => '争议与正反方',
-  SummaryMode.takeaways => '干货清单',
-  SummaryMode.trade => '买卖验机估价',
-};
-
 /// Dockable 3rd-pane (desktop) & architectural 3-detent sheet (mobile) AI Studio:
 /// - Mode 1: **脉络总结** with 4 editorial lenses (综合脉络 / 争议与正反方 / 干货清单 / 买卖验机估价),
 ///   40ms frame-coalesced streaming, mid-stream cancel preserving prior cache, and `+X 新楼更新`.
@@ -65,6 +58,29 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   // Summary state
   StoredSummary? _cached;
   SummaryMode _mode = SummaryMode.standard;
+  String? _resolvedBoard;
+  String? get _boardId {
+    final selected = widget.selection.boardId;
+    return selected == null || selected.isEmpty ? _resolvedBoard : selected;
+  }
+
+  Future<void> _resolveBoard() async {
+    if (_boardId?.isNotEmpty == true) return;
+    final id = widget.selection.threadId;
+    final meta = await ref.read(forumRepositoryProvider).cachedThread(id);
+    if (!mounted ||
+        id != widget.selection.threadId ||
+        _boardId?.isNotEmpty == true ||
+        meta == null ||
+        meta.boardId.isEmpty) {
+      return;
+    }
+    setState(() {
+      _resolvedBoard = meta.boardId;
+      _mode = _defaultModeForBoard(_boardId);
+    });
+  }
+
   bool _loadingCache = true;
   bool _generating = false;
   AiStageProgress _progress = const AiStageProgress(
@@ -106,8 +122,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   Future<void> _inspectPrompt() async {
     final cached = _cached;
     if (cached == null) return;
-    final prompt = await _prompts.resolve(
-      AiPromptKey.values[cached.mode.index],
+    final registry = _prompts;
+    if (registry.forMode(cached.mode) == null) return;
+    final prompt = await registry.resolveMode(
+      cached.mode,
       variables: {'board_name': _boardName},
     );
     if (mounted && identical(cached, _cached)) {
@@ -117,11 +135,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
   int? _editing;
   String? _currentHash;
-  PromptRegistry get _prompts => PromptRegistry(
-    store: ref.read(promptOverrideStoreProvider),
-    userInterests: ref.read(appSettingsProvider).aiUserInterests,
-  );
-  String get _boardName => boardLabel(widget.selection.boardId ?? '2');
+  PromptRegistry get _prompts => ref
+      .read(boardIntelligenceProvider)
+      .prompts(
+        store: ref.read(promptOverrideStoreProvider),
+        userInterests: ref.read(appSettingsProvider).aiUserInterests,
+      );
+  String get _boardName => ref.read(boardCatalogProvider).label(_boardId);
   void _applySession(StoredThreadQaSession? session) {
     _session = session;
     _newQaFloors = 0;
@@ -192,6 +212,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       events,
     ) {
       if (!mounted) return;
+      if (events.any((e) => e.table == 'thread_meta')) {
+        unawaited(_resolveBoard());
+      }
       if (events.any((e) => e.table == 'thread_page')) {
         unawaited(_inspectNewFloors());
       }
@@ -205,7 +228,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     if (widget.initialQuestion != null && widget.initialQuestion!.isNotEmpty) {
       _qaController.text = widget.initialQuestion!;
     }
-    _mode = _defaultModeForBoard(widget.selection.boardId);
+    _mode = _defaultModeForBoard(_boardId);
     unawaited(_loadCachedAndInspectPosts());
   }
 
@@ -219,7 +242,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       _qaCancelToken = null;
       _generating = false;
       _qaGenerating = false;
-      _mode = _defaultModeForBoard(widget.selection.boardId);
+      _resolvedBoard = null;
+      _mode = _defaultModeForBoard(_boardId);
       _activeTab = widget.initialTab;
       _cached = null;
       _errorMessage = null;
@@ -231,6 +255,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       _focusedPostId = widget.initialFocusedPostId;
       _focusedFloor = widget.initialFocusedFloor;
       _qaController.text = widget.initialQuestion ?? '';
+      unawaited(_loadCachedAndInspectPosts());
+    } else if (oldWidget.selection.boardId != widget.selection.boardId) {
+      _resolvedBoard = null;
+      _mode = _defaultModeForBoard(_boardId);
       unawaited(_loadCachedAndInspectPosts());
     }
   }
@@ -248,9 +276,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   }
 
   SummaryMode _defaultModeForBoard(String? boardId) {
-    return (boardId == '6' || boardId == '63')
-        ? SummaryMode.trade
-        : SummaryMode.standard;
+    return ref.read(boardIntelligenceProvider).defaultLens(boardId);
   }
 
   Future<void> _loadCachedAndInspectPosts() async {
@@ -260,13 +286,15 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     final summaryStore = ref.read(summaryStoreProvider);
     final threadId = widget.selection.threadId;
     final qaStore = ref.read(threadQaStoreProvider);
+    await _resolveBoard();
+    if (!mounted || version != _loadVersion) return;
     final registry = _prompts, board = _boardName;
     final cached = await summaryStore.load(repo.siteId, threadId);
     final session = await qaStore.load(repo.siteId, threadId);
-    final prompt = await registry.resolve(
-      AiPromptKey.values[(cached?.mode ?? _mode).index],
-      variables: {'board_name': board},
-    );
+    final mode = cached?.mode ?? _mode;
+    final prompt = registry.forMode(mode) == null
+        ? null
+        : await registry.resolveMode(mode, variables: {'board_name': board});
     final cachedPosts = await repo.loadCachedThreadPosts(threadId);
     if (!mounted ||
         version != _loadVersion ||
@@ -275,10 +303,16 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     }
     setState(() {
       _applySession(session);
-      _currentHash = prompt.promptHash;
+      _currentHash = prompt?.promptHash;
       _loadingCache = false;
       _cached = cached;
-      if (cached != null) _mode = cached.mode;
+      if (cached != null &&
+          ref
+              .read(boardIntelligenceProvider)
+              .lenses(_boardId)
+              .contains(cached.mode)) {
+        _mode = cached.mode;
+      }
       _loadedPostsCount = cachedPosts.length;
       _highestKnownSortKey = cachedPosts.isEmpty ? 0 : cachedPosts.last.sortKey;
       _postIndexById = <String, Post>{for (final p in cachedPosts) p.id: p};
@@ -752,6 +786,12 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       appSettingsProvider.select((s) => s.aiUserInterests),
       (_, _) => unawaited(_inspectPrompt()),
     );
+    ref.listen(boardIntelligenceProvider, (previous, next) {
+      if (!next.lenses(_boardId).contains(_mode)) {
+        _cancelGeneration();
+        setState(() => _mode = next.defaultLens(_boardId));
+      }
+    });
     final launchIntent = ref.watch(aiStudioLaunchIntentProvider);
     _consumeLaunchIntentIfMatching(launchIntent);
 
@@ -778,56 +818,73 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  runSpacing: 4,
                   children: <Widget>[
-                    Icon(
-                      FLucideIcons.sparkles,
-                      size: 15,
-                      color: tokens.accentAi,
-                    ),
-                    const SizedBox(width: 7),
-                    Text(
-                      'AI STUDIO',
-                      style: type.microCaps.copyWith(color: tokens.accentAi),
-                    ),
-                    const Spacer(),
-                    if (_activeTab == AiStudioTab.summary &&
-                        _summaryLimit == null &&
-                        !_generating &&
-                        _cached != null)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: EditorialButton(
-                          key: const Key('ai_summary_refresh'),
-                          label: lensDiffersFromCache
-                              ? '按此视角重析'
-                              : newFloorDelta > 0
-                              ? '+$newFloorDelta 新楼更新'
-                              : '重新生成',
-                          icon: FLucideIcons.refreshCw,
-                          compact: true,
-                          variant: (lensDiffersFromCache || newFloorDelta > 0)
-                              ? EditorialButtonVariant.ai
-                              : EditorialButtonVariant.subtle,
-                          onPressed: () => unawaited(
-                            _generate(
-                              forceRegenerate:
-                                  lensDiffersFromCache || newFloorDelta == 0,
-                            ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          FLucideIcons.sparkles,
+                          size: 15,
+                          color: tokens.accentAi,
+                        ),
+                        const SizedBox(width: 7),
+                        Text(
+                          'AI STUDIO',
+                          style: type.microCaps.copyWith(
+                            color: tokens.accentAi,
                           ),
                         ),
-                      ),
-                    if (widget.onClose != null)
-                      IconButton(
-                        tooltip: '收起 AI 侧栏 (S / Esc)',
-                        onPressed: widget.onClose,
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(
-                          FLucideIcons.x,
-                          size: 16,
-                          color: tokens.inkSecondary,
-                        ),
-                      ),
+                      ],
+                    ),
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (_activeTab == AiStudioTab.summary &&
+                            _summaryLimit == null &&
+                            !_generating &&
+                            _cached != null)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: EditorialButton(
+                              key: const Key('ai_summary_refresh'),
+                              label: lensDiffersFromCache
+                                  ? '按此视角重析'
+                                  : newFloorDelta > 0
+                                  ? '+$newFloorDelta 新楼更新'
+                                  : '重新生成',
+                              icon: FLucideIcons.refreshCw,
+                              compact: true,
+                              variant:
+                                  (lensDiffersFromCache || newFloorDelta > 0)
+                                  ? EditorialButtonVariant.ai
+                                  : EditorialButtonVariant.subtle,
+                              onPressed: () => unawaited(
+                                _generate(
+                                  forceRegenerate:
+                                      lensDiffersFromCache ||
+                                      newFloorDelta == 0,
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (widget.onClose != null)
+                          IconButton(
+                            tooltip: '收起 AI 侧栏 (S / Esc)',
+                            onPressed: widget.onClose,
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              FLucideIcons.x,
+                              size: 16,
+                              color: tokens.inkSecondary,
+                            ),
+                          ),
+                      ],
+                    ),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -855,9 +912,12 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: <Widget>[
-                        for (final mode in SummaryMode.values) ...<Widget>[
+                        for (final mode
+                            in ref
+                                .watch(boardIntelligenceProvider)
+                                .lenses(_boardId)) ...<Widget>[
                           _ModeChip(
-                            label: summaryModeLabel(mode),
+                            label: _prompts.labelFor(mode),
                             selected: _mode == mode,
                             onTap: _generating
                                 ? null
@@ -1113,7 +1173,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
               ),
               const SizedBox(height: 8),
               Text(
-                '按「${summaryModeLabel(_mode)}」视角分析全楼层，生成带 [n] 精准溯源的出版级笔记。',
+                '按「${_prompts.labelFor(_mode)}」视角分析全楼层，生成带 [n] 精准溯源的出版级笔记。',
                 style: type.quoteBody.copyWith(color: tokens.inkTertiary),
                 textAlign: TextAlign.center,
               ),
@@ -1149,7 +1209,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     }
 
     final suggestions = ThreadQaService.suggestedQuestions(
-      boardId: widget.selection.boardId ?? '2',
+      contributed: ref
+          .watch(boardIntelligenceProvider)
+          .starterQuestions(_boardId),
     );
 
     return ListView(

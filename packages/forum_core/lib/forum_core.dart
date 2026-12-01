@@ -1,6 +1,10 @@
 /// Forum-independent domain models, canonical Content IR, and adapter contracts.
 library;
 
+export 'src/board_catalog.dart';
+export 'src/board_scope.dart';
+export 'src/site_boards.dart';
+
 export 'src/diagnostic_text.dart';
 export 'src/request_context.dart';
 export 'src/content.dart';

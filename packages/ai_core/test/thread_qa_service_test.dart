@@ -106,6 +106,79 @@ Post _makePost(int floor, String id, String author, String text) {
 }
 
 void main() {
+  test(
+    'same board number across sites activates only bound AI contributions',
+    () async {
+      final market = siteBoardCatalog('4d4y');
+      final garden = BoardCatalog('garden', const [Board(id: '6', name: '园艺')]);
+      final on = BoardIntelligence(market, [
+        TradeIntelligence(TradeExtension(market)),
+      ]);
+      final off = BoardIntelligence(market, const []);
+      final ordinary = BoardIntelligence(garden, [
+        TradeIntelligence(TradeExtension(garden)),
+      ]);
+      expect(on.defaultLens('63'), SummaryMode.trade);
+      expect(
+        on.availablePrompts.map((d) => d.key),
+        contains(AiPromptKey.summaryTrade),
+      );
+      for (final ai in [off, ordinary]) {
+        expect(ai.lenses('6'), SummaryMode.general);
+        expect(
+          ai.availablePrompts.map((d) => d.key),
+          isNot(contains(AiPromptKey.summaryTrade)),
+        );
+        expect(ai.starterQuestions('6'), isEmpty);
+      }
+      const posts = [
+        EditionSource('a', '6', '镜头 A'),
+        EditionSource('b', '63', '镜头 B'),
+      ];
+      Future<String> prompt(
+        BoardIntelligence ai,
+        AiPromptKey key,
+        List<EditionSource> items,
+      ) async => (await const PromptRegistry().resolve(
+        key,
+        variables: editionVariables(
+          '2026-12-01',
+          [],
+          extension: ai,
+          key: key,
+          sources: items,
+        ),
+      )).text;
+      for (final ai in [off, ordinary]) {
+        expect(
+          await prompt(ai, AiPromptKey.watchlistRadar, posts),
+          isNot(contains('对比标价')),
+        );
+        expect(
+          await prompt(ai, AiPromptKey.topicBroadsheet, posts),
+          isNot(contains('市场切面')),
+        );
+      }
+      expect(
+        await prompt(on, AiPromptKey.watchlistRadar, posts),
+        contains('对比标价'),
+      );
+      expect(
+        await prompt(on, AiPromptKey.watchlistRadar, [posts.first]),
+        isNot(contains('对比标价')),
+      );
+      expect(
+        await prompt(on, AiPromptKey.topicBroadsheet, posts),
+        contains('市场切面'),
+      );
+      expect(
+        await prompt(on, AiPromptKey.topicBroadsheet, const [
+          EditionSource('a', '2', '技术'),
+        ]),
+        isNot(contains('市场切面')),
+      );
+    },
+  );
   _editorialTests();
   test(
     'ThreadQaService streams grounded citations, includes multi-turn history, and logs AiFeature.threadQa',
@@ -218,13 +291,14 @@ void main() {
     'suggestedQuestions adapts to Discovery vs Buy & Sell and extractLeadBrief strips markdown',
     () {
       expect(
-        ThreadQaService.suggestedQuestions(boardId: '6').first,
+        ThreadQaService.suggestedQuestions(
+          contributed: TradeIntelligence(
+            TradeExtension(siteBoardCatalog('4d4y')),
+          ).starterQuestions('6'),
+        ).first,
         contains('谈价'),
       );
-      expect(
-        ThreadQaService.suggestedQuestions(boardId: '2').first,
-        contains('反对意见'),
-      );
+      expect(ThreadQaService.suggestedQuestions().first, contains('反对意见'));
 
       final lead = ThreadSummaryService.extractLeadBrief(
         '## 概要\n**核心结论**：这是一台非常安静的 `ARM` 迷你主机 [1]。\n## 要点\n- 功耗仅 15W [2]',
@@ -274,6 +348,21 @@ class _Forum implements IntelligenceSource {
   bool noReads = false;
   @override
   String get siteId => 'forum';
+  @override
+  BoardIntelligence get intelligence => BoardIntelligence(
+    tradeExtension.catalog,
+    [TradeIntelligence(tradeExtension)],
+  );
+  final tradeExtension = TradeExtension(
+    BoardCatalog(
+      'forum',
+      const [Board(id: '2', name: '讨论'), Board(id: '6', name: '交易')],
+      intelligenceBoardIds: const ['2', '6'],
+      bindings: const {
+        TradeExtension.id: {'6'},
+      },
+    ),
+  );
   ThreadSummary thread(int i) => ThreadSummary(
     id: '$i',
     boardId: i.isEven ? '2' : '6',
@@ -290,8 +379,12 @@ class _Forum implements IntelligenceSource {
         : null,
   );
   @override
-  Future<List<ThreadSummary>> cachedCandidates() async =>
-      List.generate(8, thread);
+  Future<List<ThreadSummary>> cachedCandidates({
+    List<String>? boardIds,
+  }) async => List.generate(
+    8,
+    thread,
+  ).where((t) => boardIds == null || boardIds.contains(t.boardId)).toList();
   @override
   Future<int> activeSeconds(String date) async => 120;
   @override
@@ -382,7 +475,7 @@ void _editorialTests() {
     'eight P1 definitions render isolated overrides, variables and stable hashes',
     () async {
       const registry = PromptRegistry(userInterests: 'NAS');
-      for (final definition in PromptRegistry.definitions) {
+      for (final definition in registry.definitions) {
         expect(definition.description, isNotEmpty);
         expect(definition.group, isNotEmpty);
         expect(
@@ -658,7 +751,7 @@ void _editorialTests() {
           id: '1',
           title: '存储',
           keywords: ['SSD，nas'],
-          boardScope: '6',
+          scope: BoardScope.only(['6']),
           createdAt: source.now,
         ),
       ];

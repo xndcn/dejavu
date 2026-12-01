@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'dart:io';
 
 import 'package:ai_core/ai_core.dart';
@@ -13,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'avatar_cache.dart';
+import 'board_directory.dart';
 import 'debug/debug_hub.dart';
 import 'discuz_reparser.dart';
 import 'forum_attachment_service.dart';
@@ -106,7 +108,13 @@ final class AppDependencies {
        networkPolicy = networkPolicy ?? NetworkPolicyMonitor(),
        _imageSaveService = imageSaveService,
        storageInspector = StorageInspector(database),
-       profileStatsStore = profileStatsStore ?? ProfileStatsStore(database);
+       profileStatsStore =
+           profileStatsStore ??
+           ProfileStatsStore(
+             database,
+             catalog: repository.catalog,
+             tradeEnabled: () => tradeExtensionPreference(prefs),
+           );
 
   final DebugHub debugHub;
   final StorageInspector storageInspector;
@@ -137,8 +145,11 @@ final class AppDependencies {
     final supportDir = await getApplicationSupportDirectory();
     final cookieDir = p.join(supportDir.path, 'cookies');
     final hub = DebugHub();
+    final prefs = await SharedPreferences.getInstance();
+    bool tradeEnabled() => tradeExtensionPreference(prefs);
     late final Future<String?> Function(Uri) forumCookieHeader;
     final adapter = Discuz7Adapter(
+      tradeEnabled: tradeEnabled,
       cookieDirectory: cookieDir,
       networkObserver: hub,
       httpClientFactory: (jar, base) {
@@ -155,6 +166,7 @@ final class AppDependencies {
     final scheduler = RequestScheduler();
     const reparser = DiscuzIsolateReparser();
     final repository = ForumRepository(
+      tradeEnabled: tradeEnabled,
       adapter: adapter,
       db: db,
       scheduler: scheduler,
@@ -180,7 +192,7 @@ final class AppDependencies {
       cookieHeader: forumCookieHeader,
     );
     await images.initialize();
-    final prefs = await SharedPreferences.getInstance();
+    await initializeBoardDirectory(repository, prefs);
     final deps = AppDependencies(
       debugHub: hub,
       adapter: adapter,
@@ -258,6 +270,23 @@ final forumAdapterProvider = Provider<ForumAdapter>(
 final forumRepositoryProvider = Provider<ForumRepository>(
   (ref) => ref.watch(appDependenciesProvider).repository,
 );
+
+final boardCatalogProvider = Provider<BoardCatalog>(
+  (ref) => ref.watch(forumRepositoryProvider).catalog,
+);
+final tradeExtensionProvider = Provider<TradeExtension>(
+  (ref) => TradeExtension(
+    ref.watch(boardCatalogProvider),
+    enabled: ref.watch(
+      appSettingsProvider.select((s) => s.tradeExtensionEnabled),
+    ),
+  ),
+);
+
+final boardIntelligenceProvider = Provider<BoardIntelligence>((ref) {
+  final trade = ref.watch(tradeExtensionProvider);
+  return BoardIntelligence(trade.catalog, [TradeIntelligence(trade)]);
+});
 
 final prefetcherProvider = Provider<Prefetcher>(
   (ref) => ref.watch(appDependenciesProvider).prefetcher,
@@ -353,10 +382,8 @@ class _IntStateNotifier extends Notifier<int> {
 }
 
 class _StringStateNotifier extends Notifier<String> {
-  _StringStateNotifier(this._initial);
-  final String _initial;
   @override
-  String build() => _initial;
+  String build() => ref.watch(boardCatalogProvider).roots.firstOrNull?.id ?? '';
   void set(String value) => state = value;
 }
 
@@ -394,7 +421,7 @@ final activeNavTabProvider = NotifierProvider<_IntStateNotifier, int>(
 
 final activeParentBoardProvider =
     NotifierProvider<_StringStateNotifier, String>(
-      () => _StringStateNotifier('2'),
+      _StringStateNotifier.new,
       name: 'activeParentBoardProvider',
     );
 
@@ -480,7 +507,10 @@ final promptOverrideStoreProvider = Provider<PromptOverrideStore>(
 );
 
 final watchlistStoreProvider = Provider<WatchlistStore>(
-  (ref) => DriftWatchlistStore(ref.watch(forumRepositoryProvider).db),
+  (ref) => DriftWatchlistStore(
+    ref.watch(forumRepositoryProvider).db,
+    siteId: ref.watch(forumRepositoryProvider).siteId,
+  ),
 );
 
 final dailyRecapStoreProvider = Provider<DailyRecapStore>(

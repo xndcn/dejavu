@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
+import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/board_scope_picker.dart';
 import '../../core/providers.dart';
 import 'profile_widgets.dart';
 
@@ -21,7 +23,7 @@ class FootprintPage extends ConsumerStatefulWidget {
 
 class _FootprintPageState extends ConsumerState<FootprintPage> {
   final TextEditingController _searchCtrl = TextEditingController();
-  String? _boardFilter;
+  BoardScope _scope = const BoardScope.all();
   List<FootprintItem> _items = const <FootprintItem>[];
   bool _loading = true;
   static const _pageSize = 100;
@@ -65,7 +67,7 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
           siteId,
           limit: limit + 1,
           offset: offset,
-          boardGroupFilter: _boardFilter,
+          scope: _scope,
           searchQuery: _searchCtrl.text,
         );
     if (mounted && generation == _generation) {
@@ -155,23 +157,14 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      children: <Widget>[
-                        for (final entry in const <(String?, String)>[
-                          (null, '全部版块'),
-                          ('2', 'Discovery'),
-                          ('6', 'Buy & Sell'),
-                        ])
-                          _FilterPill(
-                            label: entry.$2,
-                            selected: _boardFilter == entry.$1,
-                            onTap: () {
-                              setState(() => _boardFilter = entry.$1);
-                              unawaited(_load(reset: true));
-                            },
-                          ),
-                      ],
+                    BoardScopePicker(
+                      catalog: ref.watch(boardCatalogProvider),
+                      scope: _scope,
+                      activeVariant: EditorialButtonVariant.primary,
+                      onChanged: (next) {
+                        setState(() => _scope = next);
+                        unawaited(_load(reset: true));
+                      },
                     ),
                   ],
                 ),
@@ -205,11 +198,14 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                             );
                           }
                           final item = _items[idx];
-                          final isBuySell =
-                              item.boardId == '6' || item.boardId == '63';
+                          final isBuySell = ref
+                              .watch(tradeExtensionProvider)
+                              .applies(item.boardId);
                           return FootprintThreadRow(
                             title: item.title,
-                            boardLabel: boardDisplayLabel(item.boardId),
+                            boardLabel: ref
+                                .read(boardCatalogProvider)
+                                .label(item.boardId),
                             isBuySell: isBuySell,
                             tradeSignal: item.tradeSignal,
                             subtitle:
@@ -244,48 +240,6 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                       ),
               ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _FilterPill extends StatelessWidget {
-  const _FilterPill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-        decoration: BoxDecoration(
-          color: selected ? tokens.accentEditorialSoft : tokens.bgSurface,
-          borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-          border: Border.all(
-            color: selected
-                ? tokens.accentEditorial.withValues(alpha: 0.4)
-                : tokens.borderHairline,
-          ),
-        ),
-        child: Text(
-          label,
-          style: type.uiLabel.copyWith(
-            fontSize: 12,
-            color: selected ? tokens.accentEditorial : tokens.inkSecondary,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
           ),
         ),
       ),

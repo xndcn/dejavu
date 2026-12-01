@@ -49,6 +49,7 @@ class HotRadarService {
     Map<String, List<VelocitySnapshot>> snapshots =
         const <String, List<VelocitySnapshot>>{},
     Set<String> nativeHotThreadIds = const <String>{},
+    TradeExtension? extension,
     int limit = 30,
   }) {
     final now = _clock();
@@ -98,7 +99,9 @@ class HotRadarService {
           viewCount: thread.viewCount,
           score: double.parse(score.toStringAsFixed(2)),
           repliesPerHour: double.parse(repliesPerHour.toStringAsFixed(1)),
-          tradePriceText: thread.tradeSignal?.priceText,
+          tradePriceText: extension?.applies(thread.boardId) == false
+              ? null
+              : thread.tradeSignal?.priceText,
         ),
       );
     }
@@ -111,6 +114,7 @@ class HotRadarService {
   Future<StoredHotRadar> generate({
     required String siteId,
     required String boardScope,
+    TradeExtension? extension,
     required List<ThreadSummary> candidates,
     Map<String, List<VelocitySnapshot>> snapshots =
         const <String, List<VelocitySnapshot>>{},
@@ -129,8 +133,11 @@ class HotRadarService {
       }
     }
 
+    final trade = extension ?? TradeExtension(siteBoardCatalog(siteId));
+    final scope = BoardScope.decode(boardScope);
     final localTop = rankLocally(
-      candidates: candidates,
+      extension: trade,
+      candidates: candidates.where((t) => scope.includes(t.boardId)).toList(),
       snapshots: snapshots,
       nativeHotThreadIds: nativeHotThreadIds,
       limit: 30,
@@ -152,9 +159,7 @@ class HotRadarService {
     final promptBody = StringBuffer();
     for (var i = 0; i < localTop.length; i++) {
       final item = localTop[i];
-      final boardLabel = item.boardId == '6' || item.boardId == '63'
-          ? 'Buy&Sell'
-          : 'Discovery';
+      final boardLabel = trade.catalog.label(item.boardId);
       final price = item.tradePriceText != null
           ? ' ${item.tradePriceText}'
           : '';
@@ -166,8 +171,8 @@ class HotRadarService {
 
     final messages = <LlmMessage>[
       const LlmMessage.system(
-        '你是 4D4Y 社区编辑部主编。请从候选热帖中精选最值得阅读的 10–15 条，'
-        '按话题归类（如：数码硬件、生活消费、职场理财、时事热点、买卖好物），为每条写一句精炼有判断力的中文推荐语（15–32字）。\n'
+        '你是社区编辑部主编。请从候选热帖中精选最值得阅读的 10–15 条，'
+        '按话题归类（如：数码硬件、生活消费、职场理财、时事热点），为每条写一句精炼有判断力的中文推荐语（15–32字）。\n'
         '严格返回 JSON 数组，不要包裹额外解释：\n'
         '[{"id":"T1","cluster":"数码硬件","pitch":"一句话推荐语"}]',
       ),

@@ -51,15 +51,10 @@ class ThreadQaService {
   final AiBudgetConfig budget;
   final DateTime Function() _clock;
 
-  /// Context-aware starter questions tailored to Discovery vs Buy & Sell.
-  static List<String> suggestedQuestions({required String boardId}) {
-    if (boardId == '6' || boardId == '63') {
-      return const <String>[
-        '回复里有没有谈价、降价或补充瑕疵说明？',
-        '这个标价和成色在同类商品里值不值得入手？',
-        '目前物品是在售、已预订还是已出？',
-      ];
-    }
+  static List<String> suggestedQuestions({
+    List<String> contributed = const [],
+  }) {
+    if (contributed.isNotEmpty) return contributed;
     return const <String>[
       '谁提出了最有价值的反对意见或反例？',
       '楼里具体推荐了哪些型号、方案或工具？',

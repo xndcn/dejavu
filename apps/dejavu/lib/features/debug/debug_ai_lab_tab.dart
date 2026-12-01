@@ -21,10 +21,10 @@ class DebugAiLabTab extends ConsumerStatefulWidget {
 }
 
 class _Lab extends ConsumerState<DebugAiLabTab> {
-  late Future<List<({String id, String title})>> threads;
+  late Future<List<({String id, String title, String boardId})>> threads;
   AppDependencies get d => ref.read(appDependenciesProvider);
 
-  ({String id, String title})? target;
+  ({String id, String title, String boardId})? target;
   SummaryMode mode = SummaryMode.standard;
   String query = '';
   String output = '';
@@ -53,8 +53,6 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
   AiStageProgress? progress;
   List<LlmMessage>? loadedMessages;
   String? sourceId;
-
-  static const List<String> _modeLabels = ['综合脉络', '争议与正反方', '干货清单', '买卖验机估价'];
 
   @override
   void initState() {
@@ -122,10 +120,12 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
     final ticket = ++revision;
     final s = ref.read(appSettingsProvider);
     final deps = d;
-    final prompts = PromptRegistry(
-      store: ref.read(promptOverrideStoreProvider),
-      userInterests: s.aiUserInterests,
-    );
+    final prompts = ref
+        .read(boardIntelligenceProvider)
+        .prompts(
+          store: ref.read(promptOverrideStoreProvider),
+          userInterests: s.aiUserInterests,
+        );
     try {
       final rows = await deps.storageInspector.threadPosts(
         deps.adapter.siteId,
@@ -141,7 +141,13 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
           for (final r in rows)
             if (!r.isDeleted) r.storedPost,
         ],
-        mode: mode,
+        mode:
+            ref
+                .read(boardIntelligenceProvider)
+                .lenses(meta?.boardId)
+                .contains(mode)
+            ? mode
+            : SummaryMode.standard,
         contextWindow: s.contextWindow,
         maxOutputTokens: s.maxOutputTokens,
         calibrationFactor: await deps.usageLedger.calibrationFactor(
@@ -149,7 +155,7 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
           s.llmModel,
         ),
         prompts: prompts,
-        boardName: boardLabel(meta?.boardId ?? '2'),
+        boardName: deps.repository.catalog.label(meta?.boardId),
       );
       if (mounted && ticket == revision) {
         setState(() {
@@ -282,6 +288,14 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
   @override
   Widget build(BuildContext c) {
     final deps = d;
+    ref.listen(boardIntelligenceProvider, (_, next) {
+      if (!next.lenses(target?.boardId).contains(mode)) {
+        setState(() {
+          mode = next.defaultLens(target?.boardId);
+          reset();
+        });
+      }
+    });
     final tokens = DejavuThemeTokens.of(c);
     final type = DejavuTypography.of(c);
 
@@ -353,6 +367,9 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
                               setState(() {
                                 reset();
                                 target = r;
+                                mode = ref
+                                    .read(boardIntelligenceProvider)
+                                    .defaultLens(r.boardId);
                               });
                             },
                             child: Padding(
@@ -427,9 +444,15 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
               spacing: 6,
               runSpacing: 6,
               children: <Widget>[
-                for (final m in SummaryMode.values)
+                for (final m
+                    in ref
+                        .watch(boardIntelligenceProvider)
+                        .lenses(target?.boardId))
                   DebugFilterPill(
-                    label: _modeLabels[m.index],
+                    label: ref
+                        .read(boardIntelligenceProvider)
+                        .prompts()
+                        .labelFor(m),
                     selected: mode == m,
                     tone: DebugTone.ai,
                     onTap: () => setState(() {

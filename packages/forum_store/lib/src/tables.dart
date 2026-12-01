@@ -296,6 +296,7 @@ class AiPromptOverrideTable extends Table {
 class AiWatchlistTopicTable extends Table {
   @override
   String get tableName => 'ai_watchlist_topic';
+  TextColumn get siteId => text()();
   TextColumn get id => text()();
   TextColumn get title => text()();
   TextColumn get keywordsJson => text()();
@@ -304,7 +305,7 @@ class AiWatchlistTopicTable extends Table {
   IntColumn get sortOrder => integer()();
   IntColumn get createdAtMs => integer()();
   @override
-  Set<Column<Object>> get primaryKey => {id};
+  Set<Column<Object>> get primaryKey => {siteId, id};
 }
 
 @DataClassName('AiDailyRecapRow')

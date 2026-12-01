@@ -259,7 +259,7 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
               _loadingProfile = false;
               _profileError = error is ForumException
                   ? error.message
-                  : '无法加载 4D4Y 空间资料';
+                  : '无法加载空间资料';
             });
           },
           onDone: () {
@@ -282,11 +282,8 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
 
   void _openSpaceInBrowser() {
     final adapter = ref.read(forumAdapterProvider);
-    final uri = adapter is UserProfileAdapter
-        ? adapter.userProfileWebUri(widget.userId)
-        : Uri.parse(
-            'https://www.4d4y.com/forum/space.php?uid=${widget.userId}',
-          );
+    if (adapter is! UserProfileAdapter) return;
+    final uri = adapter.userProfileWebUri(widget.userId);
     unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
   }
 
@@ -306,7 +303,7 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
           children: <Widget>[
             Expanded(
               child: Text(
-                'MEMBER DOSSIER · 4D4Y',
+                'MEMBER DOSSIER · ${adapter.displayName}',
                 style: type.microCaps.copyWith(color: tokens.accentEditorial),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -330,7 +327,9 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                 size: 16,
                 color: tokens.inkSecondary,
               ),
-              onPressed: _openSpaceInBrowser,
+              onPressed: adapter is UserProfileAdapter
+                  ? _openSpaceInBrowser
+                  : null,
             ),
             if (widget.onClose != null)
               IconButton(
@@ -434,26 +433,31 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    if (intersection.tradeThreadCount > 0) ...<Widget>[
-                      Row(
-                        children: <Widget>[
-                          Icon(
-                            FLucideIcons.tag,
-                            size: 13,
-                            color: tokens.semanticTrade,
-                          ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              '本地共命中 ${intersection.tradeThreadCount} 条 Buy & Sell 交易主题',
-                              style: type.metaMono.copyWith(
-                                color: tokens.semanticTrade,
-                                fontWeight: FontWeight.w600,
+                    if (ref.watch(tradeExtensionProvider).enabled &&
+                        intersection
+                            .tradeThreadsByBoard
+                            .isNotEmpty) ...<Widget>[
+                      for (final entry
+                          in intersection.tradeThreadsByBoard.entries)
+                        Row(
+                          children: <Widget>[
+                            Icon(
+                              FLucideIcons.tag,
+                              size: 13,
+                              color: tokens.semanticTrade,
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                '${ref.read(boardCatalogProvider).label(entry.key)} · ${entry.value} 条交易主题',
+                                style: type.metaMono.copyWith(
+                                  color: tokens.semanticTrade,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
+                          ],
+                        ),
                       const SizedBox(height: 8),
                       Divider(height: 1, color: tokens.borderHairline),
                     ],
@@ -477,12 +481,12 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                           Divider(height: 1, color: tokens.borderHairline),
                         FootprintThreadRow(
                           title: intersection.readThreads[i].title,
-                          boardLabel: boardDisplayLabel(
-                            intersection.readThreads[i].boardId,
-                          ),
-                          isBuySell:
-                              intersection.readThreads[i].boardId == '6' ||
-                              intersection.readThreads[i].boardId == '63',
+                          boardLabel: ref
+                              .read(boardCatalogProvider)
+                              .label(intersection.readThreads[i].boardId),
+                          isBuySell: ref
+                              .watch(tradeExtensionProvider)
+                              .applies(intersection.readThreads[i].boardId),
                           tradeSignal: intersection.readThreads[i].tradeSignal,
                           subtitle:
                               '${formatRelativeMoment(intersection.readThreads[i].lastOpenedAt)} 读过 · ${intersection.readThreads[i].replyCount} 回复',
@@ -524,12 +528,12 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                           Divider(height: 1, color: tokens.borderHairline),
                         FootprintThreadRow(
                           title: intersection.cachedThreads[i].title,
-                          boardLabel: boardDisplayLabel(
-                            intersection.cachedThreads[i].boardId,
-                          ),
-                          isBuySell:
-                              intersection.cachedThreads[i].boardId == '6' ||
-                              intersection.cachedThreads[i].boardId == '63',
+                          boardLabel: ref
+                              .read(boardCatalogProvider)
+                              .label(intersection.cachedThreads[i].boardId),
+                          isBuySell: ref
+                              .watch(tradeExtensionProvider)
+                              .applies(intersection.cachedThreads[i].boardId),
                           tradeSignal:
                               intersection.cachedThreads[i].tradeSignal,
                           subtitle:

@@ -146,7 +146,10 @@ class _DejavuKeyboardShortcutsLayerState
     final activeTab = ref.read(activeNavTabProvider);
 
     if (key == LogicalKeyboardKey.digit1 || key == LogicalKeyboardKey.digit2) {
-      openWorkspaceBoard(ref, key == LogicalKeyboardKey.digit1 ? '2' : '6');
+      final roots = ref.read(boardCatalogProvider).roots;
+      final index = key == LogicalKeyboardKey.digit1 ? 0 : 1;
+      if (index >= roots.length) return false;
+      openWorkspaceBoard(ref, roots[index].id);
       return true;
     }
     if (key == LogicalKeyboardKey.digit3) {

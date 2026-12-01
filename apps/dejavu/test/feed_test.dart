@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dejavu/core/avatar_cache.dart';
+import 'package:dejavu/core/board_directory.dart';
+import 'package:dejavu/features/ai_studio/forum_intelligence_source.dart';
+import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/keyboard_shortcuts.dart';
 import 'package:dejavu/core/providers.dart';
@@ -199,6 +202,213 @@ Finder _replyRail() => find.byWidgetPredicate(
 );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'discovered trade boards survive a restart and a third root participates in AI and footprints',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      addTearDown(scheduler.close);
+      BoardCatalog directory() => BoardCatalog(
+        '4d4y',
+        const [
+          Board(id: '2', name: '讨论'),
+          Board(id: '6', name: '买卖'),
+          Board(id: 'photo', name: '摄影'),
+        ],
+        intelligenceBoardIds: const ['2', '6', 'photo'],
+        bindings: const {
+          TradeExtension.id: {'6'},
+        },
+      );
+      final adapter = _FeedStubAdapter(
+        (board, page, mode) async => ThreadListPage(
+          boardId: board,
+          page: page,
+          totalPages: 1,
+          subforums: [
+            if (board == '6')
+              const Board(
+                id: 'child',
+                name: '镜头交易',
+                parentId: '6',
+                isSubforum: true,
+              ),
+          ],
+          threads: [
+            ThreadSummary(
+              id: 'thread-$board',
+              boardId: board,
+              title: '[出] 镜头 ¥4800 包邮',
+              authorName: '作者',
+              authorId: 'a',
+              createdDate: DateTime.now(),
+              replyCount: 3,
+              viewCount: 9,
+              lastPostAt: DateTime.now(),
+              lastPosterName: 'a',
+            ),
+          ],
+        ),
+      );
+      ForumRepository open() => ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        catalog: directory(),
+      );
+      final repo = open();
+      await initializeBoardDirectory(repo, prefs);
+      for (final id in ['6', 'child', 'photo']) {
+        final page = await repo.refreshThreadList(id);
+        await repo.markThreadRead(page.threads.single);
+      }
+      final reopened = open();
+      await initializeBoardDirectory(reopened, prefs);
+      final catalog = reopened.catalog;
+      expect(catalog.label('child'), '镜头交易');
+      expect(catalog.rootOf('child'), '6');
+      final cached = await reopened.watchThreadList('child').first;
+      expect(cached.threads.single.tradeSignal?.priceText, '¥4800');
+      expect(
+        (await reopened.watchThreadList('photo').first)
+            .threads
+            .single
+            .tradeSignal,
+        isNull,
+      );
+      final store = ProfileStatsStore(db, catalog: catalog);
+      final member = await store.loadLocalUserIntersection('4d4y', 'a');
+      expect(member.tradeThreadsByBoard, {'6': 1, 'child': 1});
+      final insights = await store.loadReadingInsights('4d4y');
+      expect(
+        {
+          for (final share in insights.boardShares)
+            share.boardId: share.readCount,
+        },
+        {'6': 1, 'child': 1, 'photo': 1},
+      );
+      expect(
+        (await store.loadFootprint(
+          '4d4y',
+          scope: BoardScope.only(['child']),
+        )).single.threadId,
+        'thread-child',
+      );
+      expect(
+        (await store.loadFootprint(
+          '4d4y',
+          scope: BoardScope.only(['6', 'child']),
+        )).map((item) => item.threadId),
+        unorderedEquals(['thread-6', 'thread-child']),
+      );
+      expect((await store.loadFootprint('4d4y')).length, 3);
+      expect(
+        (await store.loadFootprint(
+          '4d4y',
+          scope: BoardScope.only(['photo']),
+        )).single.threadId,
+        'thread-photo',
+      );
+      expect(
+        (await store.loadFootprint(
+          '4d4y',
+          scope: BoardScope.only(['6']),
+        )).map((t) => t.boardId),
+        ['6'],
+      );
+      expect(
+        await store.loadFootprint('4d4y', scope: BoardScope.only(['absent'])),
+        isEmpty,
+      );
+      final source = ForumIntelligenceSource(
+        reopened,
+        DriftSummaryStore(db),
+        DriftHotRadarStore(db),
+        () => BoardIntelligence(catalog, []),
+      );
+      expect(
+        (await source.cachedCandidates()).map((t) => t.boardId),
+        contains('photo'),
+      );
+      final steps = <String>[];
+      final pool = await syncCandidates(
+        source,
+        LlmCancelToken(),
+        seconds: 86400,
+        historical: false,
+        includeNew: false,
+        report: (board, i, n) => steps.add('$board:$i/$n'),
+      );
+      expect(pool.map((t) => t.id), contains('thread-photo'));
+      expect(steps, ['2:1/3', '6:2/3', 'photo:3/3']);
+      expect(pool.map((t) => t.boardId), isNot(contains('child')));
+      expect(
+        (await source.cachedCandidates()).map((t) => t.boardId),
+        isNot(contains('child')),
+      );
+      final radar = WatchlistRadarService(source);
+      final allTopics = [
+        WatchlistTopic(
+          id: 'lens',
+          title: '镜头',
+          keywords: ['镜头'],
+          createdAt: DateTime.now(),
+        ),
+      ];
+      for (final ids in [
+        ['6'],
+        ['child'],
+        ['6', 'child'],
+      ]) {
+        final scope = BoardScope.only(ids);
+        final scopedTopics = [
+          WatchlistTopic(
+            id: 'lens',
+            title: '镜头',
+            keywords: ['镜头'],
+            scope: scope,
+            createdAt: DateTime.now(),
+          ),
+        ];
+        final progress = <AiStageProgress>[];
+        final synced = await radar.sync(
+          LlmCancelToken(),
+          topics: scopedTopics,
+          onProgress: progress.add,
+        );
+        expect(synced.map((t) => t.boardId), unorderedEquals(ids));
+        expect(progress.length, ids.length);
+        expect(radar.candidateBoardIds(allTopics, scope), unorderedEquals(ids));
+        final hits = await radar.match(
+          scopedTopics,
+          await source.cachedCandidates(boardIds: ['6', 'child', 'photo']),
+        );
+        expect(hits.map((h) => h.thread.boardId), unorderedEquals(ids));
+      }
+      expect(
+        radar.candidateBoardIds(allTopics, const BoardScope.all()),
+        unorderedEquals(['2', '6', 'child', 'photo']),
+      );
+      final recap = DailyRecapService.readingStats([
+        const EditionSource('a', 'child', 'A'),
+        const EditionSource('b', 'photo', 'B'),
+      ], 12);
+      expect(recap, {
+        'seconds': 12,
+        'count': 2,
+        'board:child': 1,
+        'board:photo': 1,
+      });
+    },
+  );
+
   setUpAll(() async {
     final mono = FontLoader('DejavuMono');
     for (final weight in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
@@ -1604,6 +1814,19 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       expect(find.text('¥4800'), findsOneWidget);
       expect(find.text('包邮'), findsOneWidget);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(EditorialFeedPane)),
+        listen: false,
+      );
+      final settings = container.read(appSettingsProvider.notifier);
+      await settings.setTradeExtensionEnabled(false);
+      await tester.pump();
+      expect(find.text('¥4800'), findsNothing);
+      expect(find.text('包邮'), findsNothing);
+      expect(find.text('Buy & Sell'), findsOneWidget);
+      await settings.setTradeExtensionEnabled(true);
+      await tester.pump();
+      expect(find.text('¥4800'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));

@@ -17,7 +17,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/avatar_cache.dart';
 import '../../core/providers.dart';
 import '../../core/network_policy_monitor.dart';
-import '../ai_studio/thread_summary_panel.dart';
 import '../gallery/image_gallery_page.dart';
 import '../profile/member_dossier_sheet.dart';
 import 'content_view.dart';
@@ -167,7 +166,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   late final Prefetcher _prefetcher;
 
   String _title = '';
-  String _boardId = '2';
+  String _boardId = '';
   String? _typeLabel;
   int _totalPages = 1;
   bool _initialLoading = true;
@@ -321,7 +320,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   void initState() {
     super.initState();
     _title = widget.selection.initialTitle ?? '加载中…';
-    _boardId = widget.selection.boardId ?? '2';
+    _boardId = widget.selection.boardId ?? '';
     _readFlusher = ref.read(activeReadFlusherProvider);
     _keyboardHandle = ref.read(readerKeyboardHandleProvider);
     _prefetcher = ref.read(prefetcherProvider);
@@ -375,7 +374,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _replyLandingError = null;
       _prefetcher.cancelScope('thread:${oldWidget.selection.threadId}');
       _title = widget.selection.initialTitle ?? '加载中…';
-      _boardId = widget.selection.boardId ?? '2';
+      _boardId = widget.selection.boardId ?? '';
       _typeLabel = null;
       if (changedThread) {
         _opAuthorId = null;
@@ -1802,7 +1801,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           showBottomBorder: !nextHasMarker,
                           post: post,
                           threadTitle: _title,
-                          boardId: _boardId,
+                          boardLabel: ref
+                              .read(boardCatalogProvider)
+                              .label(_boardId),
                           typeLabel: _typeLabel,
                           replyCount:
                               widget.selection.replyCount ??
@@ -2387,7 +2388,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
           children: <Widget>[
             Text(
-              _boardId == '6' ? 'BUY & SELL' : 'DISCOVERY',
+              ref.watch(boardCatalogProvider).label(_boardId).toUpperCase(),
               style: type.microCaps.copyWith(color: tokens.accentEditorial),
             ),
             const SizedBox(height: 10),
@@ -3022,7 +3023,7 @@ class _FloorCard extends StatelessWidget {
     required this.showBottomBorder,
     required this.post,
     required this.threadTitle,
-    required this.boardId,
+    required this.boardLabel,
     required this.typeLabel,
     required this.replyCount,
     required this.isOpHero,
@@ -3046,7 +3047,7 @@ class _FloorCard extends StatelessWidget {
   final bool showBottomBorder;
   final Post post;
   final String threadTitle;
-  final String boardId;
+  final String boardLabel;
   final String? typeLabel;
   final int replyCount;
   final bool isOpHero;
@@ -3151,7 +3152,7 @@ class _FloorCard extends StatelessWidget {
                                 crossAxisAlignment: WrapCrossAlignment.center,
                                 children: <Widget>[
                                   Text(
-                                    boardId == '6' ? 'BUY & SELL' : 'DISCOVERY',
+                                    boardLabel.toUpperCase(),
                                     style: type.microCaps.copyWith(
                                       color: tokens.accentEditorial,
                                     ),
@@ -3887,7 +3888,7 @@ class _RenderSliverStickyFloorOverlay extends RenderSliver
 /// Progressive-disclosure inline AI brief card embedded right below the OP Hero.
 /// - When cached summary exists: displays a 2-sentence lead excerpt + quick jump to full notes or Q&A.
 /// - When no summary yet on a long thread: renders a whisper-quiet dismissible 1-line strip.
-class _InlineAiBriefCard extends StatelessWidget {
+class _InlineAiBriefCard extends ConsumerWidget {
   const _InlineAiBriefCard({
     required this.cachedSummary,
     required this.replyCount,
@@ -3903,7 +3904,7 @@ class _InlineAiBriefCard extends StatelessWidget {
   final VoidCallback onDismissNudge;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
 
@@ -3935,7 +3936,7 @@ class _InlineAiBriefCard extends StatelessWidget {
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              'AI 脉络速览 · ${summaryModeLabel(cachedSummary!.mode)} · 覆盖 ${cachedSummary!.coveredPostCount} 楼',
+                              'AI 脉络速览 · ${ref.watch(boardIntelligenceProvider).prompts().labelFor(cachedSummary!.mode)} · 覆盖 ${cachedSummary!.coveredPostCount} 楼',
                               style: type.microCaps.copyWith(
                                 fontSize: 10,
                                 color: tokens.accentAi,

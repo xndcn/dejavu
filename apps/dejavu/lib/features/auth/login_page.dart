@@ -92,11 +92,24 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final adapter = ref.read(forumAdapterProvider);
     final repo = ref.read(forumRepositoryProvider);
 
-    // Cache-racing: if Discovery page 1 is cached and not expired, enter immediately.
+    void enterCachedBoard(String id) {
+      final catalog = repo.catalog;
+      final root = catalog.rootOf(id);
+      ref.read(activeParentBoardProvider.notifier).set(root);
+      ref.read(activeSubforumIdProvider.notifier).set(root == id ? null : id);
+      ref
+          .read(activeSubforumNameProvider.notifier)
+          .set(root == id ? null : catalog.label(id));
+      _enterHomeOnce();
+    }
+
+    final cachedBoard = repo.cachedEntryBoard(
+      ref.read(activeParentBoardProvider),
+    );
     unawaited(
-      repo.hasCachedThreadList('2').then((hasCache) {
-        if (hasCache && !_observedExpired && !_navigated && mounted) {
-          _enterHomeOnce();
+      cachedBoard.then((id) {
+        if (id != null && mounted && !_observedExpired && !_navigated) {
+          enterCachedBoard(id);
         }
       }),
     );
@@ -114,10 +127,10 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       setState(() => _restoring = false);
     } on NetworkException {
       if (!mounted) return;
-      final hasCache = await repo.hasCachedThreadList('2');
-      if (!mounted) return;
-      if (hasCache) {
-        _enterHomeOnce();
+      final cached = await cachedBoard;
+      if (!mounted || _observedExpired || _navigated) return;
+      if (cached != null) {
+        enterCachedBoard(cached);
       } else {
         setState(() {
           _restoring = false;
@@ -187,6 +200,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 
   @override
   Widget build(BuildContext context) {
+    final site = ref.watch(forumAdapterProvider).displayName;
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
 
@@ -250,8 +264,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
-                            const EditorialDatelineRule(
-                              leading: 'A QUIET READER FOR 4D4Y',
+                            EditorialDatelineRule(
+                              leading: 'A QUIET READER FOR $site',
                               trailing: 'EDITION',
                             ),
                             const SizedBox(height: 16),
@@ -300,7 +314,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                     ),
                                     decoration: _inputDecoration(
                                       tokens,
-                                      hint: '4D4Y 论坛账号',
+                                      hint: '$site 论坛账号',
                                     ),
                                   ),
                                   const SizedBox(height: 16),
@@ -453,7 +467,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                     height: 42,
                                     child: EditorialButton(
                                       key: const Key('login_submit'),
-                                      label: _submitting ? '正在登录…' : '登录 4D4Y',
+                                      label: _submitting ? '正在登录…' : '登录 $site',
                                       icon: _submitting
                                           ? FLucideIcons.loader
                                           : FLucideIcons.arrowRight,

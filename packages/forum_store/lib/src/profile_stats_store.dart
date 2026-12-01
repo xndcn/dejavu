@@ -22,13 +22,13 @@ final class DailyReadingBucket {
 
 final class BoardReadingShare {
   const BoardReadingShare({
-    required this.boardGroupId,
+    required this.boardId,
     required this.label,
     required this.readCount,
     required this.fraction,
   });
 
-  final String boardGroupId;
+  final String boardId;
   final String label;
   final int readCount;
   final double fraction;
@@ -116,7 +116,7 @@ final class LocalUserIntersection {
     required this.readThreadCount,
     required this.cachedThreads,
     required this.cachedPostCount,
-    required this.tradeThreadCount,
+    required this.tradeThreadsByBoard,
   });
 
   final String userId;
@@ -124,16 +124,24 @@ final class LocalUserIntersection {
   final int readThreadCount;
   final List<ThreadSummary> cachedThreads;
   final int cachedPostCount;
-  final int tradeThreadCount;
+  final Map<String, int> tradeThreadsByBoard;
 }
 
 /// Manages local reading telemetry (`reading_activity`), footprint history,
 /// local member cross-references, and SWR `UserProfile` caching.
 class ProfileStatsStore {
-  ProfileStatsStore(this._db, {DateTime Function()? clock})
-    : _clock = clock ?? DateTime.now;
+  ProfileStatsStore(
+    this._db, {
+    this.catalog,
+    this.tradeEnabled,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   final DejavuDatabase _db;
+  final bool Function()? tradeEnabled;
+  final BoardCatalog? catalog;
+  BoardCatalog _catalog(String siteId) =>
+      catalog?.siteId == siteId ? catalog! : siteBoardCatalog(siteId);
   final DateTime Function() _clock;
 
   Stream<void> get readingChanges => _db
@@ -273,65 +281,28 @@ class ProfileStatsStore {
     final boardRows = await _db
         .customSelect(
           '''
-          SELECT m.board_id, COUNT(*) AS cnt
+          SELECT COALESCE(m.board_id, '') AS board_id, COUNT(*) AS cnt
           FROM read_state r
-          INNER JOIN thread_meta m
+          LEFT JOIN thread_meta m
             ON m.site_id = r.site_id AND m.thread_id = r.thread_id
           WHERE r.site_id = ?
-          GROUP BY m.board_id
+          GROUP BY COALESCE(m.board_id, '')
           ''',
           variables: <Variable<Object>>[Variable.withString(siteId)],
         )
         .get();
 
-    var discoveryCnt = 0;
-    var buySellCnt = 0;
-    var otherCnt = 0;
-    for (final row in boardRows) {
-      final bid = row.read<String>('board_id');
-      final cnt = row.read<int>('cnt');
-      if (bid == '2' || bid == '64' || bid == '70') {
-        discoveryCnt += cnt;
-      } else if (bid == '6' || bid == '63') {
-        buySellCnt += cnt;
-      } else {
-        otherCnt += cnt;
-      }
-    }
-    final boardTotal = discoveryCnt + buySellCnt + otherCnt;
-    final boardShares = <BoardReadingShare>[];
-    if (boardTotal > 0) {
-      if (discoveryCnt > 0) {
-        boardShares.add(
-          BoardReadingShare(
-            boardGroupId: '2',
-            label: 'Discovery',
-            readCount: discoveryCnt,
-            fraction: discoveryCnt / boardTotal,
-          ),
-        );
-      }
-      if (buySellCnt > 0) {
-        boardShares.add(
-          BoardReadingShare(
-            boardGroupId: '6',
-            label: 'Buy & Sell',
-            readCount: buySellCnt,
-            fraction: buySellCnt / boardTotal,
-          ),
-        );
-      }
-      if (otherCnt > 0) {
-        boardShares.add(
-          BoardReadingShare(
-            boardGroupId: 'other',
-            label: '其他版块',
-            readCount: otherCnt,
-            fraction: otherCnt / boardTotal,
-          ),
-        );
-      }
-    }
+    final directory = _catalog(siteId);
+    final total = boardRows.fold(0, (sum, row) => sum + row.read<int>('cnt'));
+    final boardShares = [
+      for (final row in boardRows)
+        BoardReadingShare(
+          boardId: row.read<String>('board_id'),
+          label: directory.label(row.read<String>('board_id')),
+          readCount: row.read<int>('cnt'),
+          fraction: row.read<int>('cnt') / total,
+        ),
+    ];
 
     final aiSummaryCount =
         (await _db
@@ -369,16 +340,23 @@ class ProfileStatsStore {
     String siteId, {
     int limit = 100,
     int offset = 0,
-    String? boardGroupFilter,
+    BoardScope scope = const BoardScope.all(),
     String? searchQuery,
   }) async {
+    final trade = TradeExtension(
+      _catalog(siteId),
+      enabled: tradeEnabled?.call() ?? true,
+    );
     final whereParts = <String>['r.site_id = ?'];
     final vars = <Variable<Object>>[Variable.withString(siteId)];
 
-    if (boardGroupFilter == '2') {
-      whereParts.add("m.board_id IN ('2', '64', '70')");
-    } else if (boardGroupFilter == '6') {
-      whereParts.add("m.board_id IN ('6', '63')");
+    final ids = scope.ids;
+    if (ids != null) {
+      if (ids.isEmpty) return [];
+      whereParts.add(
+        "COALESCE(m.board_id, '') IN (${List.filled(ids.length, '?').join(',')})",
+      );
+      vars.addAll(ids.map(Variable.withString));
     }
 
     final q = searchQuery?.trim() ?? '';
@@ -411,7 +389,6 @@ class ProfileStatsStore {
     return rows.map((row) {
       final boardId = row.read<String>('board_id');
       final title = row.read<String>('title');
-      final isBuySell = boardId == '6' || boardId == '63';
       return FootprintItem(
         threadId: row.read<String>('thread_id'),
         boardId: boardId,
@@ -424,7 +401,7 @@ class ProfileStatsStore {
           isUtc: true,
         ),
         replyCount: row.read<int>('reply_count'),
-        tradeSignal: isBuySell ? TradeSignalExtractor.extract(title) : null,
+        tradeSignal: trade.signal(boardId, title),
       );
     }).toList();
   }
@@ -440,6 +417,10 @@ class ProfileStatsStore {
     String siteId,
     String userId,
   ) async {
+    final trade = TradeExtension(
+      _catalog(siteId),
+      enabled: tradeEnabled?.call() ?? true,
+    );
     final readRows = await _db
         .customSelect(
           '''
@@ -448,7 +429,7 @@ class ProfileStatsStore {
                  CASE WHEN m.list_fetched_at_ms IS NULL THEN COALESCE(r.last_read_reply_count, m.reply_count)
                       ELSE m.reply_count END AS reply_count
           FROM read_state r
-          INNER JOIN thread_meta m
+          LEFT JOIN thread_meta m
             ON m.site_id = r.site_id AND m.thread_id = r.thread_id
           WHERE r.site_id = ? AND m.author_id = ?
           ORDER BY r.last_opened_at_ms DESC, r.thread_id
@@ -464,7 +445,6 @@ class ProfileStatsStore {
     final readThreads = readRows.map((row) {
       final boardId = row.read<String>('board_id');
       final title = row.read<String>('title');
-      final isBuySell = boardId == '6' || boardId == '63';
       return FootprintItem(
         threadId: row.read<String>('thread_id'),
         boardId: boardId,
@@ -477,7 +457,7 @@ class ProfileStatsStore {
           isUtc: true,
         ),
         replyCount: row.read<int>('reply_count'),
-        tradeSignal: isBuySell ? TradeSignalExtractor.extract(title) : null,
+        tradeSignal: trade.signal(boardId, title),
       );
     }).toList();
 
@@ -491,8 +471,6 @@ class ProfileStatsStore {
             .get();
 
     final cachedThreads = metaRows.map((row) {
-      final isBuySell = row.boardId == '6' || row.boardId == '63';
-
       return ThreadSummary(
         id: row.threadId,
         boardId: row.boardId,
@@ -515,32 +493,43 @@ class ProfileStatsStore {
         hasImage: row.hasImage,
         hasAttachment: row.hasAttachment,
         isDigest: row.isDigest,
-        tradeSignal: isBuySell ? TradeSignalExtractor.extract(row.title) : null,
+        tradeSignal: trade.signal(row.boardId, row.title),
       );
     }).toList();
 
-    final totals = await _db
+    final variables = [
+      Variable.withString(siteId),
+      Variable.withString(userId),
+    ];
+    final posts = await _db
         .customSelect(
-          """
-      SELECT
-        (SELECT COUNT(*) FROM post_cache WHERE site_id = ?1 AND author_id = ?2) AS posts,
-        COUNT(r.thread_id) AS reads,
-        COUNT(CASE WHEN m.board_id IN ('6','63') THEN 1 END) AS trades
-      FROM thread_meta m LEFT JOIN read_state r
-        ON r.site_id = m.site_id AND r.thread_id = m.thread_id
-      WHERE m.site_id = ?1 AND m.author_id = ?2
-    """,
-          variables: [Variable.withString(siteId), Variable.withString(userId)],
+          'SELECT COUNT(*) AS count FROM post_cache WHERE site_id = ? AND author_id = ?',
+          variables: variables,
         )
         .getSingle();
+    final byBoard = await _db.customSelect(
+      '''SELECT m.board_id, COUNT(*) AS topics, COUNT(r.thread_id) AS reads
+         FROM thread_meta m LEFT JOIN read_state r
+           ON r.site_id = m.site_id AND r.thread_id = m.thread_id
+         WHERE m.site_id = ? AND m.author_id = ? GROUP BY m.board_id''',
+      variables: variables,
+    ).get();
+    final boardTrades = TradeExtension(_catalog(siteId));
 
     return LocalUserIntersection(
       userId: userId,
       readThreads: readThreads,
       cachedThreads: cachedThreads,
-      cachedPostCount: totals.read<int>('posts'),
-      readThreadCount: totals.read<int>('reads'),
-      tradeThreadCount: totals.read<int>('trades'),
+      cachedPostCount: posts.read<int>('count'),
+      readThreadCount: byBoard.fold(
+        0,
+        (sum, row) => sum + row.read<int>('reads'),
+      ),
+      tradeThreadsByBoard: {
+        for (final row in byBoard)
+          if (boardTrades.applies(row.read<String>('board_id')))
+            row.read<String>('board_id'): row.read<int>('topics'),
+      },
     );
   }
 

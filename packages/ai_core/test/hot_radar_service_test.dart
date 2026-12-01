@@ -3,19 +3,19 @@ import 'package:forum_core/forum_core.dart';
 import 'package:test/test.dart';
 
 class _MemRadarStore implements HotRadarStore {
-  StoredHotRadar? latest;
+  final latest = <(String, String), StoredHotRadar>{};
 
   @override
   Future<StoredHotRadar?> loadLatest(String siteId, String boardScope) async =>
-      latest;
+      latest[(siteId, boardScope)];
 
   @override
   Stream<StoredHotRadar?> watchLatest(String siteId, String boardScope) =>
-      Stream<StoredHotRadar?>.value(latest);
+      Stream<StoredHotRadar?>.value(latest[(siteId, boardScope)]);
 
   @override
   Future<void> save(StoredHotRadar radar) async {
-    latest = radar;
+    latest[(radar.siteId, radar.boardScope)] = radar;
   }
 }
 
@@ -212,6 +212,13 @@ void main() {
       );
       expect(cached.generatedAt, enriched.generatedAt);
       expect(provider.calls, 1);
+      final marketOnly = await service.generate(
+        siteId: '4d4y',
+        boardScope: '6',
+        candidates: threads,
+        useLlm: false,
+      );
+      expect(marketOnly.items.map((item) => item.boardId), ['6']);
     },
   );
 }

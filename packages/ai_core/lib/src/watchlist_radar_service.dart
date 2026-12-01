@@ -37,8 +37,7 @@ class WatchlistRadarService {
       final matches = <String>[];
       var weight = 0;
       for (final topic in topics.where(
-        (s) =>
-            s.enabled && (s.boardScope == 'all' || s.boardScope == t.boardId),
+        (s) => s.enabled && s.scope.includes(t.boardId),
       )) {
         final count = keywords(
           topic.keywords.join(' '),
@@ -64,28 +63,54 @@ class WatchlistRadarService {
     return hits..sort((a, b) => b.score.compareTo(a.score));
   }
 
+  List<String> candidateBoardIds(
+    List<WatchlistTopic> topics,
+    BoardScope filter,
+  ) {
+    final known = source.intelligence.catalog.boards.map((b) => b.id);
+    return {
+      for (final topic in topics.where((t) => t.enabled))
+        for (final id in topic.scope.ids ?? known)
+          if (filter.includes(id)) id,
+    }.toList();
+  }
+
   Future<List<ThreadSummary>> sync(
     LlmCancelToken token, {
+    required List<WatchlistTopic> topics,
+    BoardScope filter = const BoardScope.all(),
     ProgressCallback? onProgress,
   }) => syncCandidates(
     source,
     token,
     seconds: 86400,
+    boardIds: candidateBoardIds(topics, filter),
     historical: false,
     includeNew: false,
     report: (b, i, n) => onProgress?.call(
-      twoStage(1, '同步最新帖子', '${boardLabel(b)} $i/$n', .5 * (i - 1) / n),
+      twoStage(
+        1,
+        '同步最新帖子',
+        '${source.intelligence.catalog.label(b)} $i/$n',
+        .5 * (i - 1) / n,
+      ),
     ),
   );
   Future<IntelligenceEdition> generate(
     EditorialRequest request,
     WatchlistBriefingStore store,
     List<WatchlistTopic> topics, {
+    BoardScope filter = const BoardScope.all(),
     required LlmCancelToken cancelToken,
     ProgressCallback? onProgress,
     void Function(String)? onTextDelta,
   }) async {
-    final pool = await sync(cancelToken, onProgress: onProgress);
+    final pool = await sync(
+      cancelToken,
+      topics: topics,
+      filter: filter,
+      onProgress: onProgress,
+    );
     final cutoff = request.clock().subtract(const Duration(hours: 24));
     pool.removeWhere((t) => t.lastPostAt.isBefore(cutoff));
     final hits = await match(topics, pool, now: request.clock());
@@ -96,13 +121,19 @@ class WatchlistRadarService {
       final s = await excerptSource(hit.thread, source);
       sources.add(s);
       lines.add(
-        '${hit.topics.join("、")} ${numberedSources([s], start: sources.length)}',
+        '${hit.topics.join("、")} ${numberedSources(source.intelligence.catalog, [s], start: sources.length)}',
       );
     }
     final date = localDateKey(request.clock().toLocal());
     final prompt = await request.prompts.resolve(
       AiPromptKey.watchlistRadar,
-      variables: editionVariables(date, topics),
+      variables: editionVariables(
+        date,
+        topics,
+        extension: source.intelligence,
+        key: AiPromptKey.watchlistRadar,
+        sources: sources,
+      ),
     );
     onProgress?.call(twoStage(2, 'AI 提炼关注主题简报', '已匹配 ${sources.length} 篇', .5));
     final result = await request.stream(

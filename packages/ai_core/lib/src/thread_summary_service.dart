@@ -68,8 +68,8 @@ class ThreadSummaryService {
     PromptRegistry prompts = const PromptRegistry(),
     String boardName = '',
   }) async {
-    final prompt = await prompts.resolve(
-      AiPromptKey.values[mode.index],
+    final prompt = await prompts.resolveMode(
+      mode,
       variables: {'board_name': boardName},
     );
     final compressed = PostCompressor.compress(posts).joinUnits();
@@ -115,8 +115,8 @@ class ThreadSummaryService {
       throw ArgumentError.value(posts, 'posts', 'must not be empty');
     }
 
-    final prompt = await prompts.resolve(
-      AiPromptKey.values[mode.index],
+    final prompt = await prompts.resolveMode(
+      mode,
       variables: {'board_name': boardName},
     );
     final existing = await summaryStore.load(siteId, threadId);

@@ -130,7 +130,12 @@ void main() {
             size: Size(320, 720),
             textScaler: TextScaler.linear(1.5),
           ),
-          child: Scaffold(body: WatchlistEditor(store)),
+          child: Scaffold(
+            body: WatchlistEditor(
+              store,
+              extension: TradeExtension(siteBoardCatalog('4d4y')),
+            ),
+          ),
         ),
       ),
     );
@@ -342,8 +347,9 @@ void main() {
                     threadId: id,
                     locator: const PageNumber(1),
                     initialTitle: '双模键盘实测',
-                    boardId: '2',
+                    boardId: id == 'different' ? '63' : '2',
                   ),
+                  onClose: () {},
                   onLocatePost: (pid) => locatedPostId = pid,
                   onOpenSettings: () {},
                   providerBuilder: buildProvider,
@@ -411,11 +417,11 @@ void main() {
       expect(find.text('核心结论'), findsOneWidget);
       expect(find.text('[2]'), findsOneWidget);
 
-      // Verify 4 Editorial Analysis Lenses render cleanly
+      // General boards offer the three general lenses.
       expect(find.text('综合脉络'), findsOneWidget);
       expect(find.text('争议与正反方'), findsOneWidget);
       expect(find.text('干货清单'), findsOneWidget);
-      expect(find.text('买卖验机估价'), findsOneWidget);
+      expect(find.text('买卖验机估价'), findsNothing);
 
       truncate = true;
       holdSecondRun = false;
@@ -530,8 +536,60 @@ void main() {
         1,
       );
       truncate = false;
+      await deps.summaryStore.save(
+        StoredSummary(
+          siteId: repo.siteId,
+          threadId: 'different',
+          coveredUntilSortKey: 1,
+          coveredPostCount: 1,
+          summaryMd: '已归档的估价说明',
+          postIdsBySequence: {},
+          mode: SummaryMode.trade,
+          model: 'old',
+          promptVersion: 1,
+          createdAt: DateTime.utc(2026),
+        ),
+      );
+      await DriftPromptOverrideStore(
+        db,
+      ).save(const PromptOverride(AiPromptKey.summaryTrade, '我的验机清单'));
       selected.value = 'different';
       await finishQa();
+      expect(find.text('买卖验机估价'), findsOneWidget);
+      final scope = ProviderScope.containerOf(
+        tester.element(find.byType(ThreadSummaryPanel)),
+        listen: false,
+      );
+      await tester.binding.setSurfaceSize(const Size(320, 720));
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      await tester.pumpAndSettle();
+      final refresh = find.byKey(const Key('ai_summary_refresh'));
+      final close = find.byTooltip('收起 AI 侧栏 (S / Esc)');
+      expect(refresh.hitTestable(), findsOneWidget);
+      expect(close.hitTestable(), findsOneWidget);
+      await scope
+          .read(appSettingsProvider.notifier)
+          .setTradeExtensionEnabled(false);
+      await finishQa();
+      expect(find.text('买卖验机估价'), findsNothing);
+      expect(find.text('已归档的估价说明'), findsOneWidget);
+      expect(refresh.hitTestable(), findsOneWidget);
+      expect(close.hitTestable(), findsOneWidget);
+      expect(tester.getTopRight(close).dx, lessThanOrEqualTo(320));
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.binding.setSurfaceSize(const Size(850, 1400));
+      await tester.pumpAndSettle();
+      expect(
+        (await DriftPromptOverrideStore(
+          db,
+        ).load(AiPromptKey.summaryTrade))?.customInstruction,
+        '我的验机清单',
+      );
+      await scope
+          .read(appSettingsProvider.notifier)
+          .setTradeExtensionEnabled(true);
+      await finishQa();
+      expect(find.text('买卖验机估价'), findsOneWidget);
       await tester.tap(find.text('追问本帖'));
       await finishQa();
       expect(find.text('基于本帖内容推荐追问'), findsOneWidget);
@@ -820,7 +878,7 @@ void main() {
       expect(find.text('开源 Linux 桌面效率工具年度横评'), findsNothing);
       await tester.tap(find.byType(EditorialSwitch));
       await settleStore();
-      final generate = find.text('生成定向动态/行情简报');
+      final generate = find.text('生成定向简报');
       await tester.ensureVisible(generate);
       await tester.tap(generate);
       await settleStore();

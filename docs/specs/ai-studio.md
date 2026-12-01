@@ -9,7 +9,7 @@
 | 行为 | 源码 | 验证 |
 |---|---|---|
 | Studio Indigo 出版级 Markdown 渲染器（支持 `[n]` 跳楼芯片 + 悬浮原文摘录预览与 `[T#]` 简报芯片） | [`markdown_editorial_view.dart`](../../apps/dejavu/lib/features/ai_studio/markdown_editorial_view.dart) | `apps/dejavu/test/ai_studio_test.dart` |
-| 单帖 AI 工作室（`脉络总结` 4 视角分析 + `追问本帖` 多轮带 `[n]` 溯源问答 + 语境推荐问题 + 单楼聚焦解读 + 40ms 防抖流式与取消保旧） | [`thread_summary_panel.dart`](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) | `apps/dejavu/test/ai_studio_test.dart` |
+| 单帖 AI 工作室（`脉络总结` 通用与扩展视角 + `追问本帖` 多轮带 `[n]` 溯源问答 + 语境推荐问题 + 单楼聚焦解读 + 40ms 防抖流式与取消保旧） | [`thread_summary_panel.dart`](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) | `apps/dejavu/test/ai_studio_test.dart` |
 | 个人情报局（昨日回顾 / 关注雷达 / 社区专题） | [`intelligence_hub_page.dart`](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart) | `apps/dejavu/test/ai_studio_test.dart` |
 | 「我的」精装个人档案室与分级设置（4D4Y `space.php` 档案、8 周阅读热力图、24h 节律、近期/全部足迹；桌面 Master-Detail / 移动二级推页承接外观排印、BYO LLM、`GET /models`、Linux `libsecret` 降级与缓存账号） | [`settings_page.dart`](../../apps/dejavu/lib/features/settings/settings_page.dart)、[`settings_subpages.dart`](../../apps/dejavu/lib/features/settings/settings_subpages.dart)、[`profile_widgets.dart`](../../apps/dejavu/lib/features/profile/profile_widgets.dart)、[`footprint_page.dart`](../../apps/dejavu/lib/features/profile/footprint_page.dart) | `apps/dejavu/test/settings_test.dart` |
 | 他人成员档案弹层/抽屉（点击楼层头像零等待预览→SWR `space.php` 补齐、本帖只看 TA、本地交集含买卖区历史、跳转至作者主题列表） | [`member_dossier_sheet.dart`](../../apps/dejavu/lib/features/profile/member_dossier_sheet.dart) | `apps/dejavu/test/settings_test.dart` |
@@ -18,7 +18,7 @@
 ## 关键交互契约
 - 流式 SSE Delta 通过 `40ms` 合并缓冲（~25Hz）批量提交 UI，防止高频逐字符重排掉帧。
 - 生成期间底部固定提供「停止生成」按钮，中断后完整保留此前缓存的 `StoredSummary` 不被损坏文本覆盖。
-- 单帖工作室提供 4 种结构化分析视角（`综合脉络` / `争议与正反方` / `干货清单` / `买卖验机估价`）以及双模式切换至「追问本帖」交互式多轮问答；支持从阅读画布任意楼层长按/右键「问 AI 解读本楼」直达聚焦问答。
+- 单帖工作室按版块提供通用与扩展视角（`综合脉络` / `争议与正反方` / `干货清单` / `买卖验机估价`）以及双模式切换至「追问本帖」交互式多轮问答；支持从阅读画布任意楼层长按/右键「问 AI 解读本楼」直达聚焦问答。
 - 点击任意 `[n]` 芯片通过持久化 `postIdsBySequence[n]` 定位目标楼层并播放 `650ms` Studio Indigo 柔光脉冲；悬停/长按呈现原楼作者与摘录预览；移动端自动收起 Sheet 并浮现「`返回 #X 楼`」与「`回到 AI 摘要`」双上下文胶囊。
 - 情报局默认打开昨日回顾，最近 14 个自然日按刊期切换。关注雷达与社区增速榜可仅看未读。
 - 单帖摘要、追问与简报通过 [streaming_markdown.dart](../../apps/dejavu/lib/features/ai_studio/streaming_markdown.dart) 合批显示，文字到达只更新当前输出区。流式 Markdown 复用已换行的内容，每批继续解析尾行。替换文本或切换主题时重新排版，完成后由正式结果渲染可点击的引用。回归见 [ai_studio_test.dart](../../apps/dejavu/test/ai_studio_test.dart)。
@@ -59,3 +59,9 @@
 - [单帖工作室](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart)和[情报局](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart)的截断提示显示本次请求额度，空间受限时操作按钮换到下一行。「调整输出上限」在手机和桌面均导航至完整的[AI 引擎与预算账本](../../apps/dejavu/lib/features/settings/settings_subpages.dart)，首次进入即滚动到输出上限字段，上方留出模型名的显示空间。与常规入口共用表单和「保存配置」，返回后可查看原来的摘要片段、追问草稿或刊期，再手动生成。未完成的最终摘要可当场阅读，也可切回已保存摘要。追问恢复原问题供修改发送，「换一批」达到专用额度时可单独重试。[双端交互回归](../../apps/dejavu/test/ai_studio_test.dart)
 
 - 外观与本地存储设置面板同时承载图片流量偏好与缓存清理，流量说明沿用正文按钮「加载原图」的名称。源码见 [settings_subpages.dart](../../apps/dejavu/lib/features/settings/settings_subpages.dart)。图片与流量契约见 [应用外壳](app-shell.md#图片与流量)，磁盘和清理边界见 [应用侧配图缓存](storage.md#应用侧配图缓存)。
+
+“我的 → 外观与阅读排印 → 交易扩展”保存本机偏好，缺省开启。关闭后，交易徽标、交易摘要入口、交易建议问题和工坊交易模板收起，新简报使用通用指令。历史估价摘要和用户模板保留，重新启用后恢复入口。4D4Y 的交易版默认选择估价，其他站点可以单独配置默认视角。[偏好](../../apps/dejavu/lib/core/settings_state.dart) · [设置开关](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [工作室回归](../../apps/dejavu/test/ai_studio_test.dart)
+
+[单帖工作室](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart)的标题和操作按实际可用宽度换行。320dp、1.5 倍字号时，更新摘要与关闭按钮各自保留点击区域。工坊预览和视角标签使用当前注册定义。[窄屏开关与归档回归](../../apps/dejavu/test/ai_studio_test.dart)
+
+足迹、关注编辑器和雷达共用[版块选择器](../../apps/dejavu/lib/core/board_scope_picker.dart)。普通点击切换至单个版块，开启“多选”后可增减版块，“全部版块”清除限制。生成定向简报遵守当前版块范围；历史简报仅在全部引用来源符合当前范围时显示。[足迹界面回归](../../apps/dejavu/test/settings_test.dart)

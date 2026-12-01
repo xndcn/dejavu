@@ -71,7 +71,8 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
               children: <Widget>[
                 EditorialDatelineRule(
                   leading: dateStr.toUpperCase(),
-                  trailing: '4D4Y EDITION',
+                  trailing:
+                      '${ref.watch(forumAdapterProvider).displayName} EDITION',
                 ),
                 const SizedBox(height: 14),
                 Text('DÉJÀ VU', style: type.masthead.copyWith(fontSize: 34)),

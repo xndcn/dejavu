@@ -4,7 +4,7 @@ import 'llm_provider.dart';
 import 'stores.dart';
 import 'token_estimator.dart';
 
-/// Generates an editorial Daily Broadsheet covering Discovery & Buy & Sell.
+/// Generates an editorial Daily Broadsheet from the selected boards.
 class DailyDigestService {
   DailyDigestService({
     required this.provider,
@@ -41,6 +41,7 @@ class DailyDigestService {
   Future<StoredDailyDigest> generate({
     required String siteId,
     required List<ThreadSummary> threads,
+    TradeExtension? extension,
     String? dateKey,
     String boardScope = 'all',
     Map<String, String> opSnippetsByThreadId = const <String, String>{},
@@ -50,6 +51,7 @@ class DailyDigestService {
   }) async {
     final now = _clock();
     final key = dateKey ?? formatDateKey(now);
+    final trade = extension ?? TradeExtension(siteBoardCatalog(siteId));
 
     if (!force) {
       final cached = await store.load(siteId, key, boardScope);
@@ -57,9 +59,10 @@ class DailyDigestService {
     }
 
     final filtered = <ThreadSummary>[];
+    final scope = BoardScope.decode(boardScope);
     final seen = <String>{};
     for (final t in threads) {
-      if (t.isSticky || !seen.add(t.id)) continue;
+      if (!scope.includes(t.boardId) || t.isSticky || !seen.add(t.id)) continue;
       filtered.add(t);
     }
     if (filtered.isEmpty) {
@@ -75,21 +78,20 @@ class DailyDigestService {
     await _checkBudgets();
 
     final tagToThread = <String, ThreadSummary>{};
-    final discoveryBuf = StringBuffer();
-    final tradeBuf = StringBuffer();
+    final sections = <String, StringBuffer>{};
 
     for (var i = 0; i < selected.length; i++) {
       final t = selected[i];
       final tag = 'T${i + 1}';
       tagToThread[tag] = t;
-      final isTrade = t.boardId == '6' || t.boardId == '63';
-      final price = t.tradeSignal?.priceText != null
+
+      final price = trade.applies(t.boardId) && t.tradeSignal?.priceText != null
           ? ' ${t.tradeSignal!.priceText}'
           : '';
       final line =
           '[$tag] ${t.title}$price (回复:${t.replyCount}, 浏览:${t.viewCount})';
       final snippet = opSnippetsByThreadId[t.id];
-      final target = isTrade ? tradeBuf : discoveryBuf;
+      final target = sections.putIfAbsent(t.boardId, StringBuffer.new);
       target.writeln(line);
       if (snippet != null && snippet.trim().isNotEmpty) {
         final trimmed = snippet.trim();
@@ -100,26 +102,17 @@ class DailyDigestService {
       }
     }
 
-    final userPrompt = StringBuffer()
-      ..writeln('日期：$key')
-      ..writeln('=== Discovery 热门讨论 ===')
-      ..writeln(
-        discoveryBuf.isEmpty ? '（今日暂无数据）' : discoveryBuf.toString().trim(),
-      )
-      ..writeln()
-      ..writeln('=== Buy & Sell 买卖区动态 ===')
-      ..writeln(tradeBuf.isEmpty ? '（今日暂无数据）' : tradeBuf.toString().trim());
-
+    final userPrompt = StringBuffer('日期：$key');
+    for (final entry in sections.entries) {
+      userPrompt.writeln('\n=== ${trade.catalog.label(entry.key)} ===');
+      userPrompt.write(entry.value);
+    }
     final messages = <LlmMessage>[
-      const LlmMessage.system(
-        '你是 4D4Y 社区精装电子早报主编（风格克制、敏锐、高信息密度，如《The Economist》晨报）。'
-        '请基于以下当日帖子，用简体中文撰写每日简报，严格按以下 Markdown 结构输出：\n\n'
-        '## 今日头条\n'
-        '- **[T编号] 精炼标题**：2 句编辑点评，交代讨论焦点与社区情绪。（精选 3–5 条）\n\n'
-        '## Discovery 风向\n'
-        '- 按话题归类当日社区讨论氛围与值得关注的冷门好帖，附上 [T编号]。\n\n'
-        '## Buy & Sell 行情雷达\n'
-        '- 提炼值得关注的好价/热门品类与交易动向，附上 [T编号]；无数据则写「暂无」。',
+      LlmMessage.system(
+        '你是社区精装电子早报主编，风格克制、敏锐、高信息密度。用简体中文撰写以下栏目。\n'
+        '## 今日头条\n精选 3–5 条，用两句编辑点评交代讨论焦点与社区情绪，标注 [T编号]。\n'
+        '## 讨论风向\n按话题归类当日讨论，关注值得阅读的冷门帖，附上 [T编号]。\n'
+        '${selected.any((t) => trade.applies(t.boardId)) ? '有交易材料时可附行情观察，并注明来源。' : ''}',
       ),
       LlmMessage.user(userPrompt.toString()),
     ];
@@ -170,7 +163,11 @@ class DailyDigestService {
     }
 
     final markdown = buffer.toString().trim();
-    final highlights = extractHighlights(markdown, tagToThread);
+    final highlights = extractHighlights(
+      markdown,
+      tagToThread,
+      extension: trade,
+    );
     final digest = StoredDailyDigest(
       siteId: siteId,
       dateKey: key,
@@ -188,8 +185,9 @@ class DailyDigestService {
   /// Extracts clickable structured [DigestHighlight] cards from `[T#]` bullet lines.
   static List<DigestHighlight> extractHighlights(
     String markdown,
-    Map<String, ThreadSummary> tagToThread,
-  ) {
+    Map<String, ThreadSummary> tagToThread, {
+    TradeExtension? extension,
+  }) {
     final highlights = <DigestHighlight>[];
     final seenThreads = <String>{};
     final tagPattern = RegExp(r'\[(T\d+)\]');
@@ -231,7 +229,9 @@ class DailyDigestService {
           headline: headline.isEmpty ? thread.title : headline,
           takeaway: takeaway,
           replyCount: thread.replyCount,
-          priceText: thread.tradeSignal?.priceText,
+          priceText: extension?.applies(thread.boardId) == false
+              ? null
+              : thread.tradeSignal?.priceText,
         ),
       );
     }

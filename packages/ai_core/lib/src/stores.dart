@@ -1,7 +1,15 @@
+import 'package:forum_core/forum_core.dart';
 import 'llm_provider.dart';
 import 'prompt_registry.dart';
 
-enum SummaryMode { standard, debate, takeaways, trade }
+/// Stable archive identity. The installed extension supplies its prompt and label.
+extension type const SummaryMode(String name) {
+  static const standard = SummaryMode('standard');
+  static const debate = SummaryMode('debate');
+  static const takeaways = SummaryMode('takeaways');
+  static const trade = SummaryMode('trade');
+  static const general = [standard, debate, takeaways];
+}
 
 enum AiFeature {
   threadSummary,
@@ -272,12 +280,13 @@ class WatchlistTopic {
     required this.id,
     required this.title,
     required this.keywords,
-    this.boardScope = 'all',
+    this.scope = const BoardScope.all(),
     this.enabled = true,
     this.sortOrder = 0,
     required this.createdAt,
   });
-  final String id, title, boardScope;
+  final String id, title;
+  final BoardScope scope;
   final List<String> keywords;
   final bool enabled;
   final int sortOrder;

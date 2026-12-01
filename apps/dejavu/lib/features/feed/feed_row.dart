@@ -47,6 +47,7 @@ class EditorialFeedRow extends StatefulWidget {
     required this.onPrefetchIntent,
     super.key,
     this.now,
+    this.tradeExtension,
     this.highlighted = false,
     this.enableSwipeActions = false,
     this.showBottomBorder = true,
@@ -60,6 +61,7 @@ class EditorialFeedRow extends StatefulWidget {
   final ThreadReadVisualState readState;
   final DateTime? now;
   final bool selected;
+  final TradeExtension? tradeExtension;
   final bool highlighted;
   final bool hasAiSummary;
   final AvatarDiskCache avatarCache;
@@ -166,6 +168,13 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                   Semantics(
                     label: readStateLabel,
                     child: _ThreadHeadline(
+                      trade: widget.tradeExtension == null
+                          ? widget.thread.tradeSignal
+                          : widget.tradeExtension!.signal(
+                              widget.thread.boardId,
+                              widget.thread.title,
+                              parsed: widget.thread.tradeSignal,
+                            ),
                       thread: widget.thread,
                       readState: widget.readState,
                     ),
@@ -633,7 +642,12 @@ Color _caughtUpMetadataColor(DejavuThemeTokens tokens) => Color.lerp(
 )!;
 
 class _ThreadHeadline extends StatelessWidget {
-  const _ThreadHeadline({required this.thread, required this.readState});
+  const _ThreadHeadline({
+    required this.thread,
+    required this.readState,
+    required this.trade,
+  });
+  final TradeSignal? trade;
 
   final ThreadSummary thread;
   final ThreadReadVisualState readState;
@@ -647,7 +661,7 @@ class _ThreadHeadline extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final trade = thread.tradeSignal;
+
     final sold = trade?.kind == TradeKind.sold;
     final muted = sold || readState == ThreadReadVisualState.caughtUp;
     final tags = [

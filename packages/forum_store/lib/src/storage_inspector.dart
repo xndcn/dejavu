@@ -143,7 +143,7 @@ class StorageInspector {
             )
             ..orderBy([(t) => OrderingTerm.asc(t.sortKey)]))
           .get();
-  Future<List<({String id, String title})>> cachedThreads(
+  Future<List<({String id, String title, String boardId})>> cachedThreads(
     String siteId, {
     String search = '',
     int offset = 0,
@@ -151,7 +151,7 @@ class StorageInspector {
     final rows = await db
         .customSelect(
           '''
-      SELECT p.thread_id id,coalesce(m.title,p.thread_id) title FROM post_cache p
+      SELECT p.thread_id id,coalesce(m.title,p.thread_id) title, coalesce(m.board_id,'') board FROM post_cache p
       LEFT JOIN thread_meta m ON p.site_id=m.site_id AND p.thread_id=m.thread_id
       WHERE p.site_id=? AND NOT p.is_deleted AND (instr(p.thread_id,?)>0 OR instr(lower(m.title),lower(?))>0)
       GROUP BY p.thread_id ORDER BY max(p.fetched_at_ms) DESC,p.thread_id LIMIT 30 OFFSET ?
@@ -165,7 +165,13 @@ class StorageInspector {
         )
         .get();
     return rows
-        .map((r) => (id: r.read<String>('id'), title: r.read<String>('title')))
+        .map(
+          (r) => (
+            id: r.read<String>('id'),
+            title: r.read<String>('title'),
+            boardId: r.read<String>('board'),
+          ),
+        )
         .toList();
   }
 

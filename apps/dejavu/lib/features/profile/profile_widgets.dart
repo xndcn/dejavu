@@ -63,18 +63,6 @@ String formatRelativeMoment(DateTime utc, {DateTime? now}) {
   return formatShortDate(local);
 }
 
-String boardDisplayLabel(String boardId) {
-  return switch (boardId) {
-    '' => '未知版块',
-    '2' => 'Discovery',
-    '64' => '只讨论 2.0',
-    '70' => '俄乌战争',
-    '6' => 'Buy & Sell',
-    '63' => '已完成交易',
-    _ => '版块 #$boardId',
-  };
-}
-
 /// Shared editorial identity card displaying 4D4Y `space.php` member info & 4-column KPI strip.
 class UserProfileIdentityCard extends StatefulWidget {
   const UserProfileIdentityCard({
@@ -231,7 +219,7 @@ class _UserProfileIdentityCardState extends State<UserProfileIdentityCard> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      subMeta.isNotEmpty ? subMeta : '4D4Y 成员',
+                      subMeta.isNotEmpty ? subMeta : '论坛成员',
                       style: type.metaMono.copyWith(fontSize: 11.5),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
@@ -301,7 +289,7 @@ class _UserProfileIdentityCardState extends State<UserProfileIdentityCard> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: <Widget>[
                     Text(
-                      _expanded ? '收起空间详情' : '展开 4D4Y 空间详情',
+                      _expanded ? '收起空间详情' : '展开论坛空间详情',
                       style: type.metaMono.copyWith(
                         fontSize: 11,
                         color: tokens.inkTertiary,
@@ -622,7 +610,7 @@ class CircadianRhythmChart extends StatelessWidget {
         final result = (b.readCount * 100 % total).compareTo(
           a.readCount * 100 % total,
         );
-        return result != 0 ? result : a.boardGroupId.compareTo(b.boardGroupId);
+        return result != 0 ? result : a.boardId.compareTo(b.boardId);
       });
     final remaining =
         100 - percents.values.fold<int>(0, (sum, value) => sum + value);
@@ -726,11 +714,11 @@ class CircadianRhythmChart extends StatelessWidget {
                       height: 8,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: share.boardGroupId == '6'
-                            ? tokens.semanticTrade
-                            : share.boardGroupId == '2'
-                            ? tokens.accentEditorial
-                            : tokens.inkTertiary,
+                        color: [
+                          tokens.accentEditorial,
+                          tokens.inkSecondary,
+                          tokens.inkTertiary,
+                        ][insights.boardShares.indexOf(share) % 3],
                       ),
                     ),
                     const SizedBox(width: 5),
@@ -753,11 +741,11 @@ class CircadianRhythmChart extends StatelessWidget {
                     Expanded(
                       flex: math.max(1, (share.fraction * 1000).round()),
                       child: ColoredBox(
-                        color: share.boardGroupId == '6'
-                            ? tokens.semanticTrade
-                            : share.boardGroupId == '2'
-                            ? tokens.accentEditorial
-                            : tokens.inkTertiary,
+                        color: [
+                          tokens.accentEditorial,
+                          tokens.inkSecondary,
+                          tokens.inkTertiary,
+                        ][insights.boardShares.indexOf(share) % 3],
                       ),
                     ),
                 ],
@@ -793,6 +781,9 @@ class FootprintThreadRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final signal = isBuySell
+        ? tradeSignal ?? TradeSignalExtractor.extract(title)
+        : null;
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     return InkWell(
@@ -831,13 +822,13 @@ class FootprintThreadRow extends StatelessWidget {
                             ? tokens.semanticTrade.withValues(alpha: 0.12)
                             : tokens.bgSubtle,
                       ),
-                      if (tradeSignal != null)
+                      if (signal != null)
                         _SmallEditorialBadge(
-                          label: _formatTradeSignal(tradeSignal!),
-                          color: tradeSignal!.kind == TradeKind.sold
+                          label: _formatTradeSignal(signal),
+                          color: signal.kind == TradeKind.sold
                               ? tokens.inkTertiary
                               : tokens.semanticTrade,
-                          background: tradeSignal!.kind == TradeKind.sold
+                          background: signal.kind == TradeKind.sold
                               ? tokens.bgSubtle
                               : tokens.semanticTrade.withValues(alpha: 0.14),
                         ),

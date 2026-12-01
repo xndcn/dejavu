@@ -80,7 +80,7 @@ class ShortcutsCheatsheetDialog extends StatelessWidget {
                               items: <(String, String)>[
                                 ('Ctrl+K', '打开 / 关闭命令面板'),
                                 ('?', '打开 / 关闭快捷键速查'),
-                                ('1 / 2', '切换 Discovery / Buy & Sell'),
+                                ('1 / 2', '切换第一个 / 第二个版块'),
                                 ('3', '进入 AI 情报中心'),
                                 ('T', '切换 Paper / Obsidian 主题'),
                                 ('Esc', '逐层收起画廊 / 浮层 / AI 侧栏'),

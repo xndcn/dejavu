@@ -68,3 +68,5 @@
 
 
 - [附件服务](../../apps/dejavu/lib/core/forum_attachment_service.dart)在组合根共用 Discuz Cookie 读取回调，仅对同源附件端点发送凭据与桌面 UA。GBK 错误页使用 PageGuard，确认登录过期时复用全局会话失效事件。Linux 每次传输独占目标目录中的暂存文件并在退出时清理本次文件。重新下载失败时保留上一份已保存的位置。Android API 29 起用 MediaStore 下载集合与待提交状态原子发布，旧系统使用限于 Dejavu 下载子目录的 FileProvider 提供临时读权限。
+
+[目录恢复](../../apps/dejavu/lib/core/board_directory.dart)按站点保存已发现的父子关系和名称。命令面板枚举根版，数字键 1/2 打开目录中的前两项。[登录恢复](../../apps/dejavu/lib/features/auth/login_page.dart)优先使用默认版的首页缓存，其次进入本站已有首页缓存的版块。子版恢复所属根版和子版选择。
