@@ -35,9 +35,9 @@ String formatDebugClockMs(DateTime dt) {
   final tokens = DejavuThemeTokens.of(context);
   return switch (tone) {
     DebugTone.editorial => (
-      fg: tokens.accentEditorial,
-      bg: tokens.accentEditorialSoft,
-      border: tokens.accentEditorial.withValues(
+      fg: tokens.accentPrimary,
+      bg: tokens.accentPrimarySoft,
+      border: tokens.accentPrimary.withValues(
         alpha: tokens.isDark ? 0.40 : 0.28,
       ),
     ),
@@ -47,16 +47,18 @@ String formatDebugClockMs(DateTime dt) {
       border: tokens.accentAi.withValues(alpha: tokens.isDark ? 0.42 : 0.30),
     ),
     DebugTone.trade => (
-      fg: tokens.semanticTrade,
-      bg: tokens.semanticTrade.withValues(alpha: tokens.isDark ? 0.16 : 0.10),
-      border: tokens.semanticTrade.withValues(
+      fg: tokens.semanticPositive,
+      bg: tokens.semanticPositive.withValues(
+        alpha: tokens.isDark ? 0.16 : 0.10,
+      ),
+      border: tokens.semanticPositive.withValues(
         alpha: tokens.isDark ? 0.38 : 0.24,
       ),
     ),
     DebugTone.warn => (
-      fg: tokens.semanticWarn,
-      bg: tokens.semanticWarn.withValues(alpha: tokens.isDark ? 0.16 : 0.10),
-      border: tokens.semanticWarn.withValues(
+      fg: tokens.semanticWarning,
+      bg: tokens.semanticWarning.withValues(alpha: tokens.isDark ? 0.16 : 0.10),
+      border: tokens.semanticWarning.withValues(
         alpha: tokens.isDark ? 0.40 : 0.28,
       ),
     ),
@@ -70,7 +72,7 @@ String formatDebugClockMs(DateTime dt) {
     DebugTone.neutral => (
       fg: tokens.inkSecondary,
       bg: tokens.bgSubtle,
-      border: tokens.borderHairline,
+      border: tokens.borderSubtle,
     ),
   };
 }
@@ -250,7 +252,7 @@ class DebugSectionCard extends StatelessWidget {
       padding: EdgeInsets.only(top: topSpacing),
       child: DejavuSurface(
         padding: padding,
-        borderColor: tintedBorder ? palette.border : tokens.borderHairline,
+        borderColor: tintedBorder ? palette.border : tokens.borderSubtle,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
@@ -353,7 +355,7 @@ class _DebugFilterPillState extends State<DebugFilterPill> {
         : (_hovered ? tokens.bgActive : tokens.bgSubtle);
     final border = widget.selected
         ? palette.border
-        : (_hovered ? tokens.borderStrong : tokens.borderHairline);
+        : (_hovered ? tokens.borderStrong : tokens.borderSubtle);
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -530,7 +532,7 @@ class _DebugInputFieldState extends State<DebugInputField> {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final accent = widget.ai ? tokens.accentAi : tokens.accentEditorial;
+    final accent = widget.ai ? tokens.accentAi : tokens.accentPrimary;
     final hasText = _ctrl.text.isNotEmpty;
 
     final field = TextField(
@@ -547,7 +549,7 @@ class _DebugInputFieldState extends State<DebugInputField> {
         hintText: widget.hint ?? widget.label,
         hintStyle: type.uiLabel.copyWith(
           fontSize: 12.5,
-          color: tokens.inkTertiary,
+          color: tokens.inkMuted,
           fontWeight: FontWeight.w400,
         ),
         filled: true,
@@ -585,11 +587,11 @@ class _DebugInputFieldState extends State<DebugInputField> {
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-          borderSide: BorderSide(color: tokens.borderHairline),
+          borderSide: BorderSide(color: tokens.borderSubtle),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-          borderSide: BorderSide(color: tokens.borderHairline),
+          borderSide: BorderSide(color: tokens.borderSubtle),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
@@ -669,7 +671,7 @@ class _DebugMetricTileState extends State<DebugMetricTile> {
                 ? (widget.tone == DebugTone.neutral
                       ? tokens.borderStrong
                       : palette.border)
-                : tokens.borderHairline,
+                : tokens.borderSubtle,
           ),
         ),
         child: Column(
@@ -721,7 +723,7 @@ class _DebugMetricTileState extends State<DebugMetricTile> {
                 overflow: TextOverflow.ellipsis,
                 style: type.metaMono.copyWith(
                   fontSize: 10.5,
-                  color: tokens.inkTertiary,
+                  color: tokens.inkMuted,
                 ),
               ),
             ],
@@ -968,7 +970,7 @@ class DebugSlotMeter extends StatelessWidget {
               color: i < active ? palette.fg : tokens.bgSubtle,
               borderRadius: BorderRadius.circular(2),
               border: Border.all(
-                color: i < active ? palette.fg : tokens.borderHairline,
+                color: i < active ? palette.fg : tokens.borderSubtle,
               ),
             ),
           ),
@@ -1040,7 +1042,7 @@ class DebugLatencyWaterfallChart extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.bgCanvas,
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-        border: Border.all(color: tokens.borderHairline),
+        border: Border.all(color: tokens.borderSubtle),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1086,7 +1088,7 @@ class DebugLatencyWaterfallChart extends StatelessWidget {
                 primaryColor: primaryColor,
                 secondaryColor: secondaryColor,
                 errorColor: tokens.semanticDanger,
-                gridColor: tokens.borderHairline,
+                gridColor: tokens.borderSubtle,
                 emptyBarColor: tokens.bgSubtle,
               ),
             ),
@@ -1327,7 +1329,7 @@ TextSpan _buildHighlightedSpan(
         spans.add(
           TextSpan(
             text: rest,
-            style: TextStyle(color: tokens.inkTertiary),
+            style: TextStyle(color: tokens.inkMuted),
           ),
         );
       } else if (m.group(2) != null) {
@@ -1342,7 +1344,7 @@ TextSpan _buildHighlightedSpan(
           TextSpan(
             text: m.group(3),
             style: TextStyle(
-              color: tokens.semanticWarn,
+              color: tokens.semanticWarning,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -1351,14 +1353,14 @@ TextSpan _buildHighlightedSpan(
         spans.add(
           TextSpan(
             text: m.group(4),
-            style: TextStyle(color: tokens.semanticTrade),
+            style: TextStyle(color: tokens.semanticPositive),
           ),
         );
       } else if (m.group(5) != null) {
         spans.add(
           TextSpan(
             text: m.group(5),
-            style: TextStyle(color: tokens.inkTertiary),
+            style: TextStyle(color: tokens.inkMuted),
           ),
         );
       }
@@ -1384,10 +1386,7 @@ TextSpan _buildHighlightedSpan(
       spans.add(
         TextSpan(
           text: m.group(1),
-          style: TextStyle(
-            color: tokens.inkTertiary,
-            fontStyle: FontStyle.italic,
-          ),
+          style: TextStyle(color: tokens.inkMuted, fontStyle: FontStyle.italic),
         ),
       );
     } else if (m.group(2) != null) {
@@ -1395,7 +1394,7 @@ TextSpan _buildHighlightedSpan(
         TextSpan(
           text: m.group(2),
           style: TextStyle(
-            color: tokens.accentEditorial,
+            color: tokens.accentPrimary,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -1411,7 +1410,7 @@ TextSpan _buildHighlightedSpan(
         spans.add(
           TextSpan(
             text: m.group(4),
-            style: TextStyle(color: tokens.semanticTrade),
+            style: TextStyle(color: tokens.semanticPositive),
           ),
         );
       }
@@ -1420,7 +1419,7 @@ TextSpan _buildHighlightedSpan(
         TextSpan(
           text: m.group(5),
           style: TextStyle(
-            color: tokens.accentEditorial,
+            color: tokens.accentPrimary,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -1489,7 +1488,7 @@ class DebugCodeWell extends StatelessWidget {
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
         border: Border.all(
           color: tone == DebugTone.neutral
-              ? tokens.borderHairline
+              ? tokens.borderSubtle
               : palette.border,
         ),
       ),
@@ -1507,9 +1506,7 @@ class DebugCodeWell extends StatelessWidget {
                 borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(DejavuThemeTokens.rSm - 1),
                 ),
-                border: Border(
-                  bottom: BorderSide(color: tokens.borderHairline),
-                ),
+                border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
               ),
               child: Wrap(
                 spacing: 8,
@@ -1601,7 +1598,7 @@ class DebugKvLedger extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         for (var i = 0; i < entries.length; i++) ...<Widget>[
-          if (i > 0) Divider(height: 1, color: tokens.borderHairline),
+          if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 7.5),
             child: entries[i].tone == null && entries[i].value.length > 34
@@ -1688,7 +1685,7 @@ class DebugDiffEntryCard extends StatelessWidget {
         border: Border.all(
           color: changed
               ? debugTonePalette(context, DebugTone.warn).border
-              : tokens.borderHairline,
+              : tokens.borderSubtle,
         ),
       ),
       child: Column(
@@ -1724,7 +1721,7 @@ class DebugDiffEntryCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(
                     DejavuThemeTokens.rXs + 2,
                   ),
-                  border: Border.all(color: tokens.borderHairline),
+                  border: Border.all(color: tokens.borderSubtle),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1733,7 +1730,7 @@ class DebugDiffEntryCard extends StatelessWidget {
                       changes[i].field,
                       style: type.microCaps.copyWith(
                         fontSize: 9.5,
-                        color: tokens.accentEditorial,
+                        color: tokens.accentPrimary,
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -2066,11 +2063,11 @@ class DebugResult<T> extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Icon(FLucideIcons.loader, size: 13, color: tokens.inkTertiary),
+              Icon(FLucideIcons.loader, size: 13, color: tokens.inkMuted),
               const SizedBox(width: 7),
               Text(
                 '读取中…',
-                style: type.metaMono.copyWith(color: tokens.inkTertiary),
+                style: type.metaMono.copyWith(color: tokens.inkMuted),
               ),
             ],
           ),
@@ -2116,7 +2113,7 @@ class _Disclosure extends State<DebugDisclosure> {
         ? (widget.accentTone == DebugTone.neutral
               ? tokens.borderStrong
               : palette.border)
-        : (hovered ? tokens.borderStrong : tokens.borderHairline);
+        : (hovered ? tokens.borderStrong : tokens.borderSubtle);
 
     return Padding(
       padding: const EdgeInsets.only(top: 7),
@@ -2211,7 +2208,7 @@ class _Disclosure extends State<DebugDisclosure> {
                     ),
                   ),
                   if (expanded) ...<Widget>[
-                    Divider(height: 1, color: tokens.borderHairline),
+                    Divider(height: 1, color: tokens.borderSubtle),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(11, 10, 11, 11),
                       child: Column(

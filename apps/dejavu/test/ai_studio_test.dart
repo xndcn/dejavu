@@ -124,7 +124,7 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
-        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
         home: MediaQuery(
           data: const MediaQueryData(
             size: Size(320, 720),
@@ -161,8 +161,10 @@ void main() {
   testWidgets(
     'Appending Markdown reuses completed lines and updates the active line',
     (tester) async {
-      final paper = DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper);
-      final ink = DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian);
+      final paper = DejavuThemeFactory.materialTheme(
+        DejavuThemeTokens.xuanPaper,
+      );
+      final ink = DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi);
       Future<void> show(String text, {bool dark = false}) => tester.pumpWidget(
         MaterialApp(
           themeAnimationDuration: Duration.zero,
@@ -338,7 +340,9 @@ void main() {
             readerKeyboardHandleProvider.overrideWithValue(readerHandle),
           ],
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: Scaffold(
               body: ValueListenableBuilder(
                 valueListenable: selected,
@@ -784,7 +788,9 @@ void main() {
             ),
           ],
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: Scaffold(
               body: IntelligenceHubPage(
                 onOpenThread: (sel) => opened = sel,
@@ -951,7 +957,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: DejavuThemeFactory.materialTheme(
-            DejavuThemeTokens.paper,
+            DejavuThemeTokens.xuanPaper,
           ).copyWith(platform: TargetPlatform.android),
           home: Scaffold(
             body: SingleChildScrollView(
@@ -978,7 +984,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: DejavuThemeFactory.materialTheme(
-            DejavuThemeTokens.obsidian,
+            DejavuThemeTokens.xuanQi,
           ).copyWith(platform: TargetPlatform.linux),
           home: Scaffold(
             body: Padding(

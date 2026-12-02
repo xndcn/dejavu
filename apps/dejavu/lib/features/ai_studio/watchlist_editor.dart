@@ -120,7 +120,7 @@ class _WatchlistEditorState extends State<WatchlistEditor> {
       helperMaxLines: 2,
       helperStyle: type.metaMono.copyWith(
         fontSize: 10.5,
-        color: tokens.inkTertiary,
+        color: tokens.inkMuted,
       ),
       filled: true,
       fillColor: tokens.bgSubtle,
@@ -128,11 +128,11 @@ class _WatchlistEditorState extends State<WatchlistEditor> {
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-        borderSide: BorderSide(color: tokens.borderHairline),
+        borderSide: BorderSide(color: tokens.borderSubtle),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-        borderSide: BorderSide(color: tokens.borderHairline),
+        borderSide: BorderSide(color: tokens.borderSubtle),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
@@ -298,7 +298,7 @@ class _WatchlistEditorState extends State<WatchlistEditor> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  Divider(height: 1, color: tokens.borderHairline),
+                  Divider(height: 1, color: tokens.borderSubtle),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 6,
@@ -375,7 +375,7 @@ class _TopicItemTile extends StatelessWidget {
           : tokens.bgCanvas,
       borderColor: isEditing
           ? tokens.accentAi.withValues(alpha: 0.45)
-          : tokens.borderHairline,
+          : tokens.borderSubtle,
       borderRadius: DejavuThemeTokens.rSm,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       child: Row(
@@ -407,7 +407,7 @@ class _TopicItemTile extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                             color: topic.enabled
                                 ? tokens.inkPrimary
-                                : tokens.inkTertiary,
+                                : tokens.inkMuted,
                           ),
                         ),
                         Container(
@@ -437,7 +437,7 @@ class _TopicItemTile extends StatelessWidget {
                         topic.keywords.join(' · '),
                         style: type.metaMono.copyWith(
                           fontSize: 11,
-                          color: tokens.inkTertiary,
+                          color: tokens.inkMuted,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,

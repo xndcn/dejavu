@@ -38,7 +38,7 @@ class ShortcutsCheatsheetDialog extends StatelessWidget {
                     Icon(
                       FLucideIcons.keyboard,
                       size: 16,
-                      color: tokens.accentEditorial,
+                      color: tokens.accentPrimary,
                     ),
                     const SizedBox(width: 8),
                     Text(
@@ -61,7 +61,7 @@ class ShortcutsCheatsheetDialog extends StatelessWidget {
                   ],
                 ),
               ),
-              Divider(height: 1, color: tokens.borderHairline),
+              Divider(height: 1, color: tokens.borderSubtle),
               const Flexible(
                 child: SingleChildScrollView(
                   padding: EdgeInsets.all(20),
@@ -82,7 +82,7 @@ class ShortcutsCheatsheetDialog extends StatelessWidget {
                                 ('?', '打开 / 关闭快捷键速查'),
                                 ('1 / 2', '切换第一个 / 第二个版块'),
                                 ('3', '进入 AI 情报中心'),
-                                ('T', '切换 Paper / Obsidian 主题'),
+                                ('T', '轮切主题（素宣 / 松烟 / 玄漆）'),
                                 ('Esc', '逐层收起画廊 / 浮层 / AI 侧栏'),
                               ],
                             ),

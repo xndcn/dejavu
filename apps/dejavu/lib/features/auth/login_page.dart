@@ -281,7 +281,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                               '精装阅读 · 零后端 · AI 原生社区客户端',
                               style: type.quoteBody.copyWith(
                                 fontSize: 13,
-                                color: tokens.inkTertiary,
+                                color: tokens.inkMuted,
                               ),
                             ),
                             const SizedBox(height: 22),
@@ -343,7 +343,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                               ? FLucideIcons.eye
                                               : FLucideIcons.eyeOff,
                                           size: 16,
-                                          color: tokens.inkTertiary,
+                                          color: tokens.inkMuted,
                                         ),
                                       ),
                                     ),
@@ -354,7 +354,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                       Icon(
                                         FLucideIcons.shieldCheck,
                                         size: 13,
-                                        color: tokens.inkTertiary,
+                                        color: tokens.inkMuted,
                                       ),
                                       const SizedBox(width: 6),
                                       Expanded(
@@ -484,7 +484,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                 style: type.metaMono.copyWith(
                                   fontSize: 10,
                                   letterSpacing: 0.9,
-                                  color: tokens.inkTertiary,
+                                  color: tokens.inkMuted,
                                 ),
                               ),
                             ),
@@ -520,7 +520,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   }) {
     return InputDecoration(
       hintText: hint,
-      hintStyle: TextStyle(color: tokens.inkTertiary, fontSize: 13.5),
+      hintStyle: TextStyle(color: tokens.inkMuted, fontSize: 13.5),
       filled: true,
       fillColor: tokens.bgSubtle,
       isDense: true,
@@ -528,15 +528,15 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       suffixIcon: suffix,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-        borderSide: BorderSide(color: tokens.borderHairline),
+        borderSide: BorderSide(color: tokens.borderSubtle),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-        borderSide: BorderSide(color: tokens.borderHairline),
+        borderSide: BorderSide(color: tokens.borderSubtle),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-        borderSide: BorderSide(color: tokens.accentEditorial, width: 1.4),
+        borderSide: BorderSide(color: tokens.accentPrimary, width: 1.4),
       ),
     );
   }

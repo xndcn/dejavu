@@ -24,21 +24,19 @@ abstract final class DejavuThemeFactory {
 
     final colorScheme = ColorScheme(
       brightness: tokens.brightness,
-      primary: tokens.accentEditorial,
-      onPrimary: tokens.isDark
-          ? const Color(0xFF0A0A0C)
-          : const Color(0xFFFCFBF8),
+      primary: tokens.accentPrimary,
+      onPrimary: tokens.inkOnAccent,
       secondary: tokens.accentAi,
-      onSecondary: const Color(0xFFFCFBF8),
+      onSecondary: tokens.inkOnAccent,
       error: tokens.semanticDanger,
-      onError: const Color(0xFFFCFBF8),
+      onError: tokens.inkOnAccent,
       surface: tokens.bgSurface,
       onSurface: tokens.inkPrimary,
       surfaceContainerLowest: tokens.bgCanvas,
       surfaceContainerLow: tokens.bgSurface,
       surfaceContainer: tokens.bgSubtle,
       surfaceContainerHigh: tokens.bgActive,
-      outline: tokens.borderHairline,
+      outline: tokens.borderSubtle,
       outlineVariant: tokens.borderStrong,
     );
 
@@ -50,9 +48,9 @@ abstract final class DejavuThemeFactory {
       scaffoldBackgroundColor: tokens.bgCanvas,
       fontFamily: DejavuFonts.sans,
       fontFamilyFallback: DejavuFonts.sansFallback,
-      dividerColor: tokens.borderHairline,
+      dividerColor: tokens.borderSubtle,
       dividerTheme: DividerThemeData(
-        color: tokens.borderHairline,
+        color: tokens.borderSubtle,
         thickness: 1,
         space: 1,
       ),
@@ -89,7 +87,7 @@ abstract final class DejavuThemeFactory {
   }
 
   /// Syncs Forui controls (`FDialog`, `FTextFormField`, `FSwitch`, `FSelect`, `FContextMenu`)
-  /// seamlessly with Editorial Paper or Obsidian Ink.
+  /// seamlessly with Xuan Paper, Song Yan, or Xuan Qi.
   static FThemeData foruiTheme(
     DejavuThemeTokens tokens, {
     required bool isTouch,
@@ -101,17 +99,15 @@ abstract final class DejavuThemeFactory {
     final customColors = base.colors.copyWith(
       background: tokens.bgSurface,
       foreground: tokens.inkPrimary,
-      primary: tokens.accentEditorial,
-      primaryForeground: tokens.isDark
-          ? const Color(0xFF0A0A0C)
-          : const Color(0xFFFCFBF8),
+      primary: tokens.accentPrimary,
+      primaryForeground: tokens.inkOnAccent,
       secondary: tokens.bgSubtle,
       secondaryForeground: tokens.inkPrimary,
       muted: tokens.bgSubtle,
       mutedForeground: tokens.inkSecondary,
-      border: tokens.borderHairline,
+      border: tokens.borderSubtle,
       destructive: tokens.semanticDanger,
-      destructiveForeground: const Color(0xFFFCFBF8),
+      destructiveForeground: tokens.inkOnAccent,
     );
 
     return FThemeData(touch: isTouch, colors: customColors);

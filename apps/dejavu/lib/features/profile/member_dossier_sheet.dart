@@ -47,7 +47,7 @@ Future<void> showMemberDossier(
               top: BorderSide(
                 color: tokens.isDark
                     ? tokens.borderStrong
-                    : tokens.borderHairline,
+                    : tokens.borderSubtle,
               ),
             ),
           ),
@@ -304,7 +304,7 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
             Expanded(
               child: Text(
                 'MEMBER DOSSIER · ${adapter.displayName}',
-                style: type.microCaps.copyWith(color: tokens.accentEditorial),
+                style: type.microCaps.copyWith(color: tokens.accentPrimary),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -358,7 +358,7 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
           const SizedBox(height: 8),
           Text(
             _profileError!,
-            style: type.metaMono.copyWith(color: tokens.semanticWarn),
+            style: type.metaMono.copyWith(color: tokens.semanticWarning),
           ),
         ],
         const SizedBox(height: 12),
@@ -407,7 +407,7 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
           children: <Widget>[
             Text(
               '本地缓存交集 · DEJAVU',
-              style: type.microCaps.copyWith(color: tokens.inkTertiary),
+              style: type.microCaps.copyWith(color: tokens.inkMuted),
             ),
 
             if (intersection != null)
@@ -428,7 +428,7 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                     intersection.cachedThreads.isEmpty)
               ? Text(
                   '本地尚未记录你读过或缓存过该作者的主题。',
-                  style: type.quoteBody.copyWith(color: tokens.inkTertiary),
+                  style: type.quoteBody.copyWith(color: tokens.inkMuted),
                 )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -444,14 +444,14 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                             Icon(
                               FLucideIcons.tag,
                               size: 13,
-                              color: tokens.semanticTrade,
+                              color: tokens.semanticPositive,
                             ),
                             const SizedBox(width: 6),
                             Flexible(
                               child: Text(
                                 '${ref.read(boardCatalogProvider).label(entry.key)} · ${entry.value} 条交易主题',
                                 style: type.metaMono.copyWith(
-                                  color: tokens.semanticTrade,
+                                  color: tokens.semanticPositive,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
@@ -459,7 +459,7 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                           ],
                         ),
                       const SizedBox(height: 8),
-                      Divider(height: 1, color: tokens.borderHairline),
+                      Divider(height: 1, color: tokens.borderSubtle),
                     ],
                     if (intersection.readThreads.isNotEmpty) ...<Widget>[
                       Padding(
@@ -468,7 +468,7 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                           '你读过 TA 的帖子',
                           style: type.metaMono.copyWith(
                             fontSize: 11,
-                            color: tokens.inkTertiary,
+                            color: tokens.inkMuted,
                           ),
                         ),
                       ),
@@ -478,7 +478,7 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                         i++
                       ) ...<Widget>[
                         if (i > 0)
-                          Divider(height: 1, color: tokens.borderHairline),
+                          Divider(height: 1, color: tokens.borderSubtle),
                         FootprintThreadRow(
                           title: intersection.readThreads[i].title,
                           boardLabel: ref
@@ -515,7 +515,7 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                           '本地列表缓存中的主题',
                           style: type.metaMono.copyWith(
                             fontSize: 11,
-                            color: tokens.inkTertiary,
+                            color: tokens.inkMuted,
                           ),
                         ),
                       ),
@@ -525,7 +525,7 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                         i++
                       ) ...<Widget>[
                         if (i > 0)
-                          Divider(height: 1, color: tokens.borderHairline),
+                          Divider(height: 1, color: tokens.borderSubtle),
                         FootprintThreadRow(
                           title: intersection.cachedThreads[i].title,
                           boardLabel: ref

@@ -178,7 +178,7 @@ class _UserProfileIdentityCardState extends State<UserProfileIdentityCard> {
                         width: 12,
                         height: 12,
                         decoration: BoxDecoration(
-                          color: tokens.semanticTrade,
+                          color: tokens.semanticPositive,
                           shape: BoxShape.circle,
                           border: Border.all(color: tokens.bgSurface, width: 2),
                         ),
@@ -205,8 +205,8 @@ class _UserProfileIdentityCardState extends State<UserProfileIdentityCard> {
                         if (profile?.displayTitle != null)
                           _SmallEditorialBadge(
                             label: profile!.displayTitle!,
-                            color: tokens.accentEditorial,
-                            background: tokens.accentEditorialSoft,
+                            color: tokens.accentPrimary,
+                            background: tokens.accentPrimarySoft,
                           ),
                         if (profile?.userGroup != null &&
                             profile!.userGroup != profile.displayTitle)
@@ -234,7 +234,7 @@ class _UserProfileIdentityCardState extends State<UserProfileIdentityCard> {
             ],
           ),
           const SizedBox(height: 14),
-          Divider(height: 1, color: tokens.borderHairline),
+          Divider(height: 1, color: tokens.borderSubtle),
           const SizedBox(height: 12),
           if (widget.loading && profile == null)
             const Row(
@@ -292,7 +292,7 @@ class _UserProfileIdentityCardState extends State<UserProfileIdentityCard> {
                       _expanded ? '收起空间详情' : '展开论坛空间详情',
                       style: type.metaMono.copyWith(
                         fontSize: 11,
-                        color: tokens.inkTertiary,
+                        color: tokens.inkMuted,
                       ),
                     ),
                     const SizedBox(width: 4),
@@ -301,7 +301,7 @@ class _UserProfileIdentityCardState extends State<UserProfileIdentityCard> {
                           ? FLucideIcons.chevronUp
                           : FLucideIcons.chevronDown,
                       size: 13,
-                      color: tokens.inkTertiary,
+                      color: tokens.inkMuted,
                     ),
                   ],
                 ),
@@ -309,7 +309,7 @@ class _UserProfileIdentityCardState extends State<UserProfileIdentityCard> {
             ),
             if (_expanded) ...<Widget>[
               const SizedBox(height: 8),
-              Divider(height: 1, color: tokens.borderHairline),
+              Divider(height: 1, color: tokens.borderSubtle),
               const SizedBox(height: 10),
               _ProfileMetadataGrid(profile: profile),
             ],
@@ -346,10 +346,7 @@ class _KpiColumn extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           label,
-          style: type.metaMono.copyWith(
-            fontSize: 10.5,
-            color: tokens.inkTertiary,
-          ),
+          style: type.metaMono.copyWith(fontSize: 10.5, color: tokens.inkMuted),
         ),
       ],
     );
@@ -402,7 +399,7 @@ class _ProfileMetadataGrid extends StatelessWidget {
                   pair.$1,
                   style: type.metaMono.copyWith(
                     fontSize: 11,
-                    color: tokens.inkTertiary,
+                    color: tokens.inkMuted,
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -480,15 +477,15 @@ class ReadingHeatmapView extends StatelessWidget {
       if (score <= 0 || maxScore <= 0) return tokens.bgSubtle;
       final ratio = score / maxScore;
       if (ratio < 0.28) {
-        return Color.lerp(tokens.bgSubtle, tokens.accentEditorial, 0.28)!;
+        return Color.lerp(tokens.bgSubtle, tokens.accentPrimary, 0.28)!;
       }
       if (ratio < 0.58) {
-        return Color.lerp(tokens.bgSubtle, tokens.accentEditorial, 0.55)!;
+        return Color.lerp(tokens.bgSubtle, tokens.accentPrimary, 0.55)!;
       }
       if (ratio < 0.82) {
-        return Color.lerp(tokens.bgSubtle, tokens.accentEditorial, 0.78)!;
+        return Color.lerp(tokens.bgSubtle, tokens.accentPrimary, 0.78)!;
       }
-      return tokens.accentEditorial;
+      return tokens.accentPrimary;
     }
 
     // 4 rows x 14 columns = 56 days (clean, scannable on both mobile & desktop)
@@ -564,7 +561,7 @@ class ReadingHeatmapView extends StatelessWidget {
                           ? tokens.bgSubtle
                           : Color.lerp(
                               tokens.bgSubtle,
-                              tokens.accentEditorial,
+                              tokens.accentPrimary,
                               step,
                             ),
                       borderRadius: BorderRadius.circular(2),
@@ -632,8 +629,8 @@ class CircadianRhythmChart extends StatelessWidget {
               label: peak == null
                   ? insights.rhythmPersona
                   : '${insights.rhythmPersona} · 峰值 ${peak.toString().padLeft(2, '0')}:00',
-              color: tokens.accentEditorial,
-              background: tokens.accentEditorialSoft,
+              color: tokens.accentPrimary,
+              background: tokens.accentPrimarySoft,
             ),
           ],
         ),
@@ -661,8 +658,8 @@ class CircadianRhythmChart extends StatelessWidget {
                         child: DecoratedBox(
                           decoration: BoxDecoration(
                             color: (maxScore > 0 && scores[h] >= maxScore * 0.7)
-                                ? tokens.accentEditorial
-                                : tokens.inkTertiary.withValues(alpha: 0.35),
+                                ? tokens.accentPrimary
+                                : tokens.inkMuted.withValues(alpha: 0.35),
                             borderRadius: const BorderRadius.vertical(
                               top: Radius.circular(2.5),
                             ),
@@ -715,9 +712,9 @@ class CircadianRhythmChart extends StatelessWidget {
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: [
-                          tokens.accentEditorial,
+                          tokens.accentPrimary,
                           tokens.inkSecondary,
-                          tokens.inkTertiary,
+                          tokens.inkMuted,
                         ][insights.boardShares.indexOf(share) % 3],
                       ),
                     ),
@@ -742,9 +739,9 @@ class CircadianRhythmChart extends StatelessWidget {
                       flex: math.max(1, (share.fraction * 1000).round()),
                       child: ColoredBox(
                         color: [
-                          tokens.accentEditorial,
+                          tokens.accentPrimary,
                           tokens.inkSecondary,
-                          tokens.inkTertiary,
+                          tokens.inkMuted,
                         ][insights.boardShares.indexOf(share) % 3],
                       ),
                     ),
@@ -816,21 +813,21 @@ class FootprintThreadRow extends StatelessWidget {
                       _SmallEditorialBadge(
                         label: boardLabel,
                         color: isBuySell
-                            ? tokens.semanticTrade
+                            ? tokens.semanticPositive
                             : tokens.inkSecondary,
                         background: isBuySell
-                            ? tokens.semanticTrade.withValues(alpha: 0.12)
+                            ? tokens.semanticPositive.withValues(alpha: 0.12)
                             : tokens.bgSubtle,
                       ),
                       if (signal != null)
                         _SmallEditorialBadge(
                           label: _formatTradeSignal(signal),
                           color: signal.kind == TradeKind.sold
-                              ? tokens.inkTertiary
-                              : tokens.semanticTrade,
+                              ? tokens.inkMuted
+                              : tokens.semanticPositive,
                           background: signal.kind == TradeKind.sold
                               ? tokens.bgSubtle
-                              : tokens.semanticTrade.withValues(alpha: 0.14),
+                              : tokens.semanticPositive.withValues(alpha: 0.14),
                         ),
                       Text(
                         subtitle,

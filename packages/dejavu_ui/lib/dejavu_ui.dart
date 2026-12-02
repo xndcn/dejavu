@@ -1,4 +1,5 @@
-/// Dejavu editorial design system: Editorial Paper & Obsidian Ink tokens and primitives.
+/// Dejavu editorial design system: 15-Token semantic architecture and three
+/// traditional Chinese themes (素宣 Xuan Paper, 松烟 Song Yan, 玄漆 Xuan Qi).
 library;
 
 export 'src/ai_progress_primitives.dart';

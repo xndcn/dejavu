@@ -111,7 +111,7 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
                       onSelect: (index) =>
                           ref.read(activeNavTabProvider.notifier).set(index),
                     ),
-                    VerticalDivider(width: 1, color: tokens.borderHairline),
+                    VerticalDivider(width: 1, color: tokens.borderSubtle),
                     Expanded(
                       child: switch (activeTab) {
                         0 => _buildMasterDetailWorkspace(
@@ -345,7 +345,7 @@ class _DesktopIconRail extends StatelessWidget {
             icon: FLucideIcons.newspaper,
             tooltip: '版块浏览 (1 / 2)',
             selected: activeIndex == 0,
-            accentColor: tokens.accentEditorial,
+            accentColor: tokens.accentPrimary,
             onTap: () => onSelect(0),
           ),
           const SizedBox(height: 8),
@@ -361,7 +361,7 @@ class _DesktopIconRail extends StatelessWidget {
             icon: FLucideIcons.user,
             tooltip: '我的档案与偏好设置',
             selected: activeIndex == 2,
-            accentColor: tokens.accentEditorial,
+            accentColor: tokens.accentPrimary,
             onTap: () => onSelect(2),
           ),
         ],
@@ -450,7 +450,7 @@ class _MobileNavItem extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final color = selected
-        ? (accentColor ?? tokens.accentEditorial)
+        ? (accentColor ?? tokens.accentPrimary)
         : tokens.inkSecondary;
 
     return TactilePress(
@@ -561,7 +561,7 @@ class _DesktopPanesState extends State<_DesktopPanes> {
               VerticalDivider(
                 width: 7,
                 thickness: 1,
-                color: DejavuThemeTokens.of(context).borderHairline,
+                color: DejavuThemeTokens.of(context).borderSubtle,
               ),
             Expanded(child: widget.detail),
             if (widget.ai != null) ...[
@@ -620,7 +620,7 @@ class _PaneDragDividerState extends State<_PaneDragDivider> {
             child: AnimatedContainer(
               duration: DejavuMotion.micro(context),
               width: active ? 2 : 1,
-              color: active ? tokens.borderStrong : tokens.borderHairline,
+              color: active ? tokens.borderStrong : tokens.borderSubtle,
             ),
           ),
         ),

@@ -320,7 +320,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             Text(
                               'PERSONAL DOSSIER',
                               style: type.microCaps.copyWith(
-                                color: tokens.accentEditorial,
+                                color: tokens.accentPrimary,
                               ),
                             ),
                             const SizedBox(height: 4),
@@ -369,7 +369,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   if (_profileError != null)
                     Text(
                       _profileError!,
-                      style: type.metaMono.copyWith(color: tokens.semanticWarn),
+                      style: type.metaMono.copyWith(
+                        color: tokens.semanticWarning,
+                      ),
                     ),
                   const SizedBox(height: 18),
                   Text('工作台导航', style: type.microCaps),
@@ -394,7 +396,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ],
               ),
             ),
-            VerticalDivider(width: 1, color: tokens.borderHairline),
+            VerticalDivider(width: 1, color: tokens.borderSubtle),
             // Right Detail Column: Active Dossier / Secondary Settings Panel
             Expanded(
               child: ListView(
@@ -452,7 +454,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720),
         child: RefreshIndicator(
-          color: tokens.accentEditorial,
+          color: tokens.accentPrimary,
           onRefresh: _refreshProfile,
           child: ListView(
             key: const PageStorageKey('mobile-dossier'),
@@ -467,7 +469,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         Text(
                           'PERSONAL DOSSIER',
                           style: type.microCaps.copyWith(
-                            color: tokens.accentEditorial,
+                            color: tokens.accentPrimary,
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -522,7 +524,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               if (_profileError != null)
                 Text(
                   _profileError!,
-                  style: type.metaMono.copyWith(color: tokens.semanticWarn),
+                  style: type.metaMono.copyWith(color: tokens.semanticWarning),
                 ),
               const SizedBox(height: 20),
               _buildInsightsAndFootprint(context, wide: false),
@@ -570,7 +572,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               Text(
                 '本周 ${formatReadingDuration(insights.weekActiveSeconds)} · ${insights.weekThreadsOpened} 帖',
                 style: type.metaMono.copyWith(
-                  color: tokens.accentEditorial,
+                  color: tokens.accentPrimary,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -631,7 +633,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 children: <Widget>[
                   ReadingHeatmapView(buckets: insights.dailyHeatmap),
                   const SizedBox(height: 14),
-                  Divider(height: 1, color: tokens.borderHairline),
+                  Divider(height: 1, color: tokens.borderSubtle),
                   const SizedBox(height: 12),
                   CircadianRhythmChart(insights: insights),
                 ],
@@ -656,7 +658,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   _MiniStatPill(
                     label: '累计时长',
                     value: formatReadingDuration(insights.totalActiveSeconds),
-                    color: tokens.accentEditorial,
+                    color: tokens.accentPrimary,
                   ),
                   _MiniStatPill(
                     label: 'AI 摘要/简报',
@@ -692,7 +694,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ? '全部 ${insights.totalThreadsRead} 帖'
                           : '全部足迹',
                       style: type.metaMono.copyWith(
-                        color: tokens.accentEditorial,
+                        color: tokens.accentPrimary,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -700,7 +702,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     Icon(
                       FLucideIcons.chevronRight,
                       size: 13,
-                      color: tokens.accentEditorial,
+                      color: tokens.accentPrimary,
                     ),
                   ],
                 ),
@@ -716,7 +718,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   child: Text(
                     '读过的帖子会按最近打开的时间排列在这里。',
-                    style: type.quoteBody.copyWith(color: tokens.inkTertiary),
+                    style: type.quoteBody.copyWith(color: tokens.inkMuted),
                   ),
                 )
               : Column(
@@ -726,8 +728,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       i < _recentFootprint.length;
                       i++
                     ) ...<Widget>[
-                      if (i > 0)
-                        Divider(height: 1, color: tokens.borderHairline),
+                      if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
                       FootprintThreadRow(
                         title: _recentFootprint[i].title,
                         boardLabel: ref
@@ -775,8 +776,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     final themeName = switch (settings.themePreference) {
       DejavuThemePreference.system => '跟随系统',
-      DejavuThemePreference.paper => '暖棉纸',
-      DejavuThemePreference.obsidian => '黑曜碳',
+      DejavuThemePreference.xuanPaper => '素宣',
+      DejavuThemePreference.songYan => '松烟',
+      DejavuThemePreference.xuanQi => '玄漆',
     };
     final appearanceSubtitle =
         '$themeName · ${settings.bodyFontSize.toStringAsFixed(1)} px · ${settings.readingRhythm.label} · ${settings.useSerifHeadings ? '衬线标题' : '无衬线'}';
@@ -794,8 +796,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         _MeMenuRow(
           key: const Key('me_menu_overview'),
           icon: FLucideIcons.barChart2,
-          iconColor: tokens.accentEditorial,
-          iconBg: tokens.accentEditorialSoft,
+          iconColor: tokens.accentPrimary,
+          iconBg: tokens.accentPrimarySoft,
           title: '阅读洞察与足迹',
           subtitle: _insights == null
               ? '热力图 · 24h 节律 · 足迹'
@@ -806,8 +808,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _MeMenuRow(
         key: const Key('me_menu_appearance'),
         icon: FLucideIcons.type,
-        iconColor: tokens.accentEditorial,
-        iconBg: tokens.accentEditorialSoft,
+        iconColor: tokens.accentPrimary,
+        iconBg: tokens.accentPrimarySoft,
         title: '外观与阅读排印',
         subtitle: appearanceSubtitle,
         selected: activeSection == MeWorkspaceSection.appearance,
@@ -851,7 +853,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     return Column(
       children: <Widget>[
         for (var i = 0; i < items.length; i++) ...<Widget>[
-          if (i > 0) Divider(height: 1, color: tokens.borderHairline),
+          if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
           items[i],
         ],
       ],
@@ -917,7 +919,7 @@ class _MeMenuRow extends StatelessWidget {
                     subtitle,
                     style: type.metaMono.copyWith(
                       fontSize: 11,
-                      color: tokens.inkTertiary,
+                      color: tokens.inkMuted,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -929,7 +931,7 @@ class _MeMenuRow extends StatelessWidget {
             Icon(
               FLucideIcons.chevronRight,
               size: 16,
-              color: selected ? tokens.inkPrimary : tokens.inkTertiary,
+              color: selected ? tokens.inkPrimary : tokens.inkMuted,
             ),
           ],
         ),
@@ -968,10 +970,7 @@ class _MiniStatPill extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           label,
-          style: type.metaMono.copyWith(
-            fontSize: 10.5,
-            color: tokens.inkTertiary,
-          ),
+          style: type.metaMono.copyWith(fontSize: 10.5, color: tokens.inkMuted),
           textAlign: TextAlign.center,
         ),
       ],

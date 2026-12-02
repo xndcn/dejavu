@@ -101,14 +101,14 @@ void showAttachmentFeedback(
       persist: false,
       duration: Duration(seconds: saved == null ? 3 : 5),
       shape: RoundedRectangleBorder(
-        side: BorderSide(color: tokens.borderHairline),
+        side: BorderSide(color: tokens.borderSubtle),
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
       ),
       content: Builder(
         builder: (context) {
           final type = DejavuTypography.of(context);
           final actionStyle = type.uiLabel.copyWith(
-            color: adaptForumColor(tokens.accentEditorial, tokens.bgSurface),
+            color: adaptForumColor(tokens.accentPrimary, tokens.bgSurface),
           );
           Widget action(String label, VoidCallback? run) => InkWell(
             onTap: run,
@@ -124,8 +124,8 @@ void showAttachmentFeedback(
                 saved == null ? FLucideIcons.info : FLucideIcons.circleCheck,
                 size: 16,
                 color: saved == null
-                    ? tokens.semanticWarn
-                    : tokens.semanticTrade,
+                    ? tokens.semanticWarning
+                    : tokens.semanticPositive,
               ),
               const SizedBox(width: 8),
               Expanded(

@@ -74,9 +74,9 @@ Future<void> showPostImageMenu(
               status,
               style: type.metaMono.copyWith(
                 color: ready
-                    ? tokens.semanticTrade
+                    ? tokens.semanticPositive
                     : loading
-                    ? tokens.accentEditorial
+                    ? tokens.accentPrimary
                     : tokens.inkSecondary,
                 fontSize: 10,
               ),
@@ -101,7 +101,7 @@ Future<void> showPostImageMenu(
       FLucideIcons.download,
       onSave,
       hint: ready ? null : '等待加载后保存',
-      color: tokens.accentEditorial,
+      color: tokens.accentPrimary,
     ),
     if (!ready && !loading) action('立即加载原图', FLucideIcons.image, onLoad),
     action('在画廊中查看', FLucideIcons.maximize2, onGallery),
@@ -219,7 +219,7 @@ Future<void> showReaderMediaMenu(
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-        side: BorderSide(color: tokens.borderHairline),
+        side: BorderSide(color: tokens.borderSubtle),
       ),
       constraints: const BoxConstraints(minWidth: 220, maxWidth: 320),
       position: RelativeRect.fromSize(local & const Size(1, 1), overlay.size),
@@ -267,7 +267,7 @@ Future<void> showReaderMediaMenu(
                         ),
                       ),
                     if (floors.isNotEmpty)
-                      Divider(height: 9, color: tokens.borderHairline),
+                      Divider(height: 9, color: tokens.borderSubtle),
                     for (final entry in floors)
                       InkWell(
                         onTap: () => Navigator.pop(sheet, entry),

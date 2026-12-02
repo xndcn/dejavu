@@ -468,12 +468,17 @@ class AppSettingsController extends Notifier<AppSettings> {
   @override
   AppSettings build() => _loadSync();
 
+  static DejavuThemePreference parseThemePreference(String? raw) {
+    return switch (raw) {
+      'xuanPaper' || 'paper' => DejavuThemePreference.xuanPaper,
+      'songYan' => DejavuThemePreference.songYan,
+      'xuanQi' || 'obsidian' => DejavuThemePreference.xuanQi,
+      'system' || null || _ => DejavuThemePreference.system,
+    };
+  }
+
   AppSettings _loadSync() {
-    final themeRaw = prefs.getString('themePreference') ?? 'system';
-    final themePref = DejavuThemePreference.values.firstWhere(
-      (v) => v.name == themeRaw,
-      orElse: () => DejavuThemePreference.system,
-    );
+    final themePref = parseThemePreference(prefs.getString('themePreference'));
     final mode =
         SecretFallbackMode.values
             .where((m) => m.name == prefs.getString(_modePreference))
@@ -668,12 +673,13 @@ class AppSettingsController extends Notifier<AppSettings> {
 
   Future<void> toggleThemeQuick({bool? currentlyDark}) async {
     final next = switch (state.themePreference) {
-      DejavuThemePreference.obsidian => DejavuThemePreference.paper,
-      DejavuThemePreference.paper => DejavuThemePreference.obsidian,
+      DejavuThemePreference.xuanPaper => DejavuThemePreference.songYan,
+      DejavuThemePreference.songYan => DejavuThemePreference.xuanQi,
+      DejavuThemePreference.xuanQi => DejavuThemePreference.xuanPaper,
       DejavuThemePreference.system =>
         (currentlyDark ?? false)
-            ? DejavuThemePreference.paper
-            : DejavuThemePreference.obsidian,
+            ? DejavuThemePreference.xuanPaper
+            : DejavuThemePreference.xuanQi,
     };
     await updateAppearance(themePreference: next);
   }

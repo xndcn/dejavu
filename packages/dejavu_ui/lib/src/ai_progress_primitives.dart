@@ -311,7 +311,7 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
         : tokens.bgSubtle.withValues(alpha: tokens.isDark ? 0.65 : 0.6);
     final borderColor = running
         ? tokens.accentAi.withValues(alpha: tokens.isDark ? 0.42 : 0.34)
-        : tokens.borderHairline;
+        : tokens.borderSubtle;
 
     return AnimatedContainer(
       duration: reduce ? Duration.zero : const Duration(milliseconds: 220),
@@ -368,9 +368,7 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
                           metaText,
                           style: type.metaMono.copyWith(
                             fontSize: 11,
-                            color: running
-                                ? tokens.accentAi
-                                : tokens.inkTertiary,
+                            color: running ? tokens.accentAi : tokens.inkMuted,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -388,7 +386,7 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
                               ? FLucideIcons.chevronUp
                               : FLucideIcons.chevronDown,
                           size: 14,
-                          color: tokens.inkTertiary,
+                          color: tokens.inkMuted,
                         ),
                       ],
                     ],
@@ -417,7 +415,7 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
                                 fontSize: 11,
                                 color: running
                                     ? tokens.accentAi
-                                    : tokens.inkTertiary,
+                                    : tokens.inkMuted,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -435,7 +433,7 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
             Container(
               key: const Key('editorial_step_ledger_timeline'),
               decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: tokens.borderHairline)),
+                border: Border(top: BorderSide(color: tokens.borderSubtle)),
               ),
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
               child: Column(
@@ -483,7 +481,7 @@ class _StopPillButton extends StatelessWidget {
           decoration: BoxDecoration(
             color: tokens.bgSubtle,
             borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-            border: Border.all(color: tokens.borderHairline),
+            border: Border.all(color: tokens.borderSubtle),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -565,7 +563,7 @@ class _LedgerStatusIndicatorState extends State<_LedgerStatusIndicator>
       return Icon(
         FLucideIcons.circleCheck,
         size: 13.5,
-        color: tokens.semanticTrade,
+        color: tokens.semanticPositive,
       );
     }
     if (widget.phase == EditorialAiProgressPhase.failed) {
@@ -576,7 +574,7 @@ class _LedgerStatusIndicatorState extends State<_LedgerStatusIndicator>
       );
     }
     if (widget.phase == EditorialAiProgressPhase.cancelled) {
-      return Icon(FLucideIcons.minus, size: 13.5, color: tokens.inkTertiary);
+      return Icon(FLucideIcons.minus, size: 13.5, color: tokens.inkMuted);
     }
     if (widget.reduceMotion) {
       return Container(
@@ -622,14 +620,14 @@ class _StepTimelineRow extends StatelessWidget {
     final type = DejavuTypography.of(context);
 
     final (IconData icon, Color color) = switch (step.status) {
-      EditorialStepStatus.done => (FLucideIcons.check, tokens.semanticTrade),
+      EditorialStepStatus.done => (FLucideIcons.check, tokens.semanticPositive),
       EditorialStepStatus.running => (FLucideIcons.sparkles, tokens.accentAi),
-      EditorialStepStatus.skipped => (FLucideIcons.minus, tokens.inkTertiary),
+      EditorialStepStatus.skipped => (FLucideIcons.minus, tokens.inkMuted),
       EditorialStepStatus.failed => (
         FLucideIcons.triangleAlert,
         tokens.semanticDanger,
       ),
-      EditorialStepStatus.pending => (FLucideIcons.circle, tokens.inkTertiary),
+      EditorialStepStatus.pending => (FLucideIcons.circle, tokens.inkMuted),
     };
 
     final dur = step.durationMs;
@@ -662,7 +660,7 @@ class _StepTimelineRow extends StatelessWidget {
                               ? FontWeight.w600
                               : FontWeight.w500,
                           color: step.status == EditorialStepStatus.skipped
-                              ? tokens.inkTertiary
+                              ? tokens.inkMuted
                               : tokens.inkPrimary,
                         ),
                       ),
@@ -673,7 +671,7 @@ class _StepTimelineRow extends StatelessWidget {
                         durationLabel,
                         style: type.metaMono.copyWith(
                           fontSize: 10.5,
-                          color: tokens.inkTertiary,
+                          color: tokens.inkMuted,
                         ),
                       ),
                     ],
@@ -743,7 +741,7 @@ class _StepTimelineRow extends StatelessWidget {
                             borderRadius: BorderRadius.circular(
                               DejavuThemeTokens.rXs,
                             ),
-                            border: Border.all(color: tokens.borderHairline),
+                            border: Border.all(color: tokens.borderSubtle),
                           ),
                           child: Text(
                             art,

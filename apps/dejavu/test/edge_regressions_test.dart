@@ -208,7 +208,7 @@ void main() {
             ),
           ],
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
             home: MediaQuery(
               data: const MediaQueryData(
                 size: Size(320, 720),
@@ -391,7 +391,9 @@ void main() {
             ),
           ],
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: Scaffold(
               body: EditorialFeedPane(isWide: false, onOpenThread: (_) {}),
             ),

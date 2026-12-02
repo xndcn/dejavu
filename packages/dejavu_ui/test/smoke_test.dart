@@ -18,11 +18,11 @@ void main() {
     'useSerifHeadings switches masthead, threadHeroTitle, and sectionHeading',
     () {
       final serifType = DejavuTypography.fromTokens(
-        DejavuThemeTokens.paper,
+        DejavuThemeTokens.xuanPaper,
         useSerifHeadings: true,
       );
       final sansType = DejavuTypography.fromTokens(
-        DejavuThemeTokens.paper,
+        DejavuThemeTokens.xuanPaper,
         useSerifHeadings: false,
       );
 

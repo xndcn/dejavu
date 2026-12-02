@@ -219,7 +219,7 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
                     border: Border.all(
                       color: settings.debugHudEnabled
                           ? debugTonePalette(c, DebugTone.ai).border
-                          : tokens.borderHairline,
+                          : tokens.borderSubtle,
                     ),
                   ),
                   child: Row(
@@ -276,9 +276,7 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
             // Architectural Editorial Hairline-Baseline Tab Strip
             DecoratedBox(
               decoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(color: tokens.borderHairline),
-                ),
+                border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
               ),
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,

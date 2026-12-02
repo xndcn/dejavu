@@ -125,7 +125,7 @@ class _Network extends ConsumerState<DebugNetworkProbeTab> {
                 '走真实 CookieJar + Gzip/GBK Isolate 解码 + PageGuard，不污染业务缓存',
                 style: type.metaMono.copyWith(
                   fontSize: 10.5,
-                  color: tokens.inkTertiary,
+                  color: tokens.inkMuted,
                 ),
               ),
             ]),
@@ -181,7 +181,7 @@ class _Network extends ConsumerState<DebugNetworkProbeTab> {
                                   t.statusCode >= 400 || t.errorMessage != null,
                             ),
                         ],
-                        primaryColor: tokens.accentEditorial,
+                        primaryColor: tokens.accentPrimary,
                         secondaryColor: tokens.accentAi,
                         primaryLabel: '网络传输',
                         secondaryLabel: 'Isolate 解析',
@@ -353,7 +353,7 @@ class _HttpTraceTileState extends State<_HttpTraceTile> {
       ),
       subtitle: Text(
         '网络 ${t.networkDurationMs} ms · 解析 ${t.parseDurationMs} ms · ${formatDebugClock(t.timestamp)}',
-        style: type.metaMono.copyWith(fontSize: 11, color: tokens.inkTertiary),
+        style: type.metaMono.copyWith(fontSize: 11, color: tokens.inkMuted),
       ),
       trailing: Text(
         '${totalMs}ms',
@@ -385,7 +385,7 @@ class _HttpTraceTileState extends State<_HttpTraceTile> {
           segments: <DebugSpectrumSegment>[
             DebugSpectrumSegment(
               value: t.networkDurationMs.toDouble(),
-              color: tokens.accentEditorial,
+              color: tokens.accentPrimary,
             ),
             DebugSpectrumSegment(
               value: t.parseDurationMs.toDouble(),

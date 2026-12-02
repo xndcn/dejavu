@@ -29,7 +29,7 @@ void showImageSaveFeedback(
       backgroundColor: tokens.bgSurface,
       elevation: 0,
       shape: RoundedRectangleBorder(
-        side: BorderSide(color: tokens.borderHairline),
+        side: BorderSide(color: tokens.borderSubtle),
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
       ),
       duration: Duration(seconds: saved == null ? 3 : 5),
@@ -38,7 +38,7 @@ void showImageSaveFeedback(
           ? null
           : SnackBarAction(
               label: '复制路径',
-              textColor: tokens.accentEditorial,
+              textColor: tokens.accentPrimary,
               onPressed: () =>
                   unawaited(Clipboard.setData(ClipboardData(text: saved.path))),
             ),
@@ -52,8 +52,8 @@ void showImageSaveFeedback(
                 saved == null ? FLucideIcons.info : FLucideIcons.circleCheck,
                 size: 16,
                 color: saved == null
-                    ? tokens.semanticWarn
-                    : tokens.semanticTrade,
+                    ? tokens.semanticWarning
+                    : tokens.semanticPositive,
               ),
               const SizedBox(width: 8),
               Expanded(

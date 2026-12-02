@@ -138,7 +138,9 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: LoginPage(onAuthenticated: () => entrances++),
           ),
         ),
@@ -191,7 +193,9 @@ void main() {
             ),
           ],
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: LoginPage(
               sessionExpired: true,
               onAuthenticated: () => authed = true,
@@ -266,7 +270,7 @@ void main() {
           ),
         ],
         child: MaterialApp(
-          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
           home: LoginPage(onAuthenticated: () => authed = true),
         ),
       ),

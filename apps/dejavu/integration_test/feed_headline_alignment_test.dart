@@ -28,8 +28,8 @@ void main() {
     final avatarCache = AvatarDiskCache(null);
 
     for (final tokens in [
-      DejavuThemeTokens.obsidian,
-      DejavuThemeTokens.paper,
+      DejavuThemeTokens.xuanQi,
+      DejavuThemeTokens.xuanPaper,
     ]) {
       for (final (width, scale) in [(380.0, 1.0), (320.0, 1.5)]) {
         for (final (index, title) in titles.indexed) {

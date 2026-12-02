@@ -62,7 +62,7 @@ class EditorialSettingsSubpageScaffold extends StatelessWidget {
               kicker,
               style: type.microCaps.copyWith(
                 fontSize: 9.5,
-                color: tokens.accentEditorial,
+                color: tokens.accentPrimary,
               ),
             ),
             Text(title, style: type.sectionHeading.copyWith(fontSize: 16)),
@@ -118,7 +118,7 @@ class AppearanceSettingsPanel extends ConsumerWidget {
                   Text(
                     '${settings.bodyFontSize.toStringAsFixed(1)} px',
                     style: type.metaMono.copyWith(
-                      color: tokens.accentEditorial,
+                      color: tokens.accentPrimary,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -192,7 +192,7 @@ class AppearanceSettingsPanel extends ConsumerWidget {
                   const SizedBox(width: 12),
                   EditorialSwitch(
                     value: settings.useSerifHeadings,
-                    activeColor: tokens.accentEditorial,
+                    activeColor: tokens.accentPrimary,
                     onChanged: (v) => ref
                         .read(appSettingsProvider.notifier)
                         .updateAppearance(useSerifHeadings: v),
@@ -208,14 +208,21 @@ class AppearanceSettingsPanel extends ConsumerWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text('交易扩展', style: type.uiLabel),
-                          Text('在交易版显示价格标记、验机估价和行情简报', style: type.metaMono),
+                          const SizedBox(height: 4),
+                          Text(
+                            '在交易版显示价格标记、验机估价和行情简报',
+                            style: type.metaMono.copyWith(
+                              color: tokens.inkSecondary,
+                            ),
+                          ),
                         ],
                       ),
                     ),
+                    const SizedBox(width: 12),
                     EditorialSwitch(
                       key: const ValueKey('trade_extension_switch'),
                       value: settings.tradeExtensionEnabled,
-                      activeColor: tokens.semanticTrade,
+                      activeColor: tokens.accentPrimary,
                       onChanged: ref
                           .read(appSettingsProvider.notifier)
                           .setTradeExtensionEnabled,
@@ -232,7 +239,7 @@ class AppearanceSettingsPanel extends ConsumerWidget {
                     EditorialSwitch(
                       key: const ValueKey('resume_reading_switch'),
                       value: settings.resumeReadingPosition,
-                      activeColor: tokens.accentEditorial,
+                      activeColor: tokens.accentPrimary,
                       onChanged: ref
                           .read(appSettingsProvider.notifier)
                           .setResumeReadingPosition,
@@ -263,7 +270,7 @@ class AppearanceSettingsPanel extends ConsumerWidget {
                     EditorialSwitch(
                       key: const ValueKey('dim_images_switch'),
                       value: dimImages,
-                      activeColor: tokens.accentEditorial,
+                      activeColor: tokens.accentPrimary,
                       onChanged: tokens.isDark
                           ? (value) => ref
                                 .read(appSettingsProvider.notifier)
@@ -296,7 +303,7 @@ class AppearanceSettingsPanel extends ConsumerWidget {
                     EditorialSwitch(
                       key: const ValueKey('merge_consecutive_images_switch'),
                       value: settings.mergeConsecutiveImages,
-                      activeColor: tokens.accentEditorial,
+                      activeColor: tokens.accentPrimary,
                       onChanged: (value) => ref
                           .read(appSettingsProvider.notifier)
                           .updateAppearance(mergeConsecutiveImages: value),
@@ -372,7 +379,7 @@ class _ReadingSpecimen extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.bgCanvas,
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-        border: Border.all(color: tokens.borderHairline),
+        border: Border.all(color: tokens.borderSubtle),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -381,7 +388,7 @@ class _ReadingSpecimen extends StatelessWidget {
             'DISCOVERY · 实时排印标本',
             style: type.microCaps.copyWith(
               fontSize: 10,
-              color: tokens.accentEditorial,
+              color: tokens.accentPrimary,
             ),
           ),
           const SizedBox(height: 5),
@@ -865,7 +872,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                           border: Border.all(
                             color: _presetId == preset.id
                                 ? tokens.accentAi.withValues(alpha: 0.4)
-                                : tokens.borderHairline,
+                                : tokens.borderSubtle,
                           ),
                         ),
                         child: Text(
@@ -901,7 +908,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                   icon: Icon(
                     _obscureApiKey ? FLucideIcons.eye : FLucideIcons.eyeOff,
                     size: 16,
-                    color: tokens.inkTertiary,
+                    color: tokens.inkMuted,
                   ),
                 ),
               ),
@@ -1031,7 +1038,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                       _connectionStatus!,
                       style: type.metaMono.copyWith(
                         color: _connectionOk
-                            ? tokens.semanticTrade
+                            ? tokens.semanticPositive
                             : tokens.semanticDanger,
                         fontWeight: FontWeight.w600,
                       ),
@@ -1042,7 +1049,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                 const SizedBox(height: 10),
                 Text(
                   _saveNotice!,
-                  style: type.metaMono.copyWith(color: tokens.semanticTrade),
+                  style: type.metaMono.copyWith(color: tokens.semanticPositive),
                 ),
               ],
             ],
@@ -1065,7 +1072,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                 '自动模式优先尝试新一代 /v1/responses 接口，若网关不支持则自动回落至 /v1/chat/completions 并在本地缓存协商结果（14 天有效）。',
                 style: type.metaMono.copyWith(
                   fontSize: 11,
-                  color: tokens.inkTertiary,
+                  color: tokens.inkMuted,
                   height: 1.45,
                 ),
               ),
@@ -1114,8 +1121,8 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                       style: type.metaMono.copyWith(
                         fontSize: 11,
                         color: cached != null
-                            ? tokens.semanticTrade
-                            : tokens.inkTertiary,
+                            ? tokens.semanticPositive
+                            : tokens.inkMuted,
                         height: 1.4,
                       ),
                     );
@@ -1123,7 +1130,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                 ),
               ],
               const SizedBox(height: 16),
-              Divider(height: 1, color: tokens.borderHairline),
+              Divider(height: 1, color: tokens.borderSubtle),
               const SizedBox(height: 14),
               Text(
                 '推理强度（Reasoning Effort）',
@@ -1134,7 +1141,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                 '选「默认」时不主动发送该参数，兼容所有非推理模型；选「关闭」可提速省 Token，选「低/中/高」控制深度思考力度。',
                 style: type.metaMono.copyWith(
                   fontSize: 11,
-                  color: tokens.inkTertiary,
+                  color: tokens.inkMuted,
                   height: 1.45,
                 ),
               ),
@@ -1241,7 +1248,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                             '默认关闭。开启后仅在本地提取正文过短/疑似纯 JS 渲染时，将该外链 URL 发送至 r.jina.ai 解析。',
                             style: type.metaMono.copyWith(
                               fontSize: 11,
-                              color: tokens.inkTertiary,
+                              color: tokens.inkMuted,
                             ),
                           ),
                         ],
@@ -1311,7 +1318,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                 '用于昨日回顾的未读精选、关注雷达摘要与社区专题排序。',
                 style: type.quoteBody.copyWith(
                   fontSize: 12.5,
-                  color: tokens.inkTertiary,
+                  color: tokens.inkMuted,
                 ),
               ),
               const SizedBox(height: 10),
@@ -1330,7 +1337,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                     ),
                     hintText: '关注数码硬件、NAS、高性价比苹果二手',
                     hintStyle: TextStyle(
-                      color: tokens.inkTertiary,
+                      color: tokens.inkMuted,
                       fontSize: 12.5,
                     ),
                     filled: true,
@@ -1340,13 +1347,13 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                       borderRadius: BorderRadius.circular(
                         DejavuThemeTokens.rSm,
                       ),
-                      borderSide: BorderSide(color: tokens.borderHairline),
+                      borderSide: BorderSide(color: tokens.borderSubtle),
                     ),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(
                         DejavuThemeTokens.rSm,
                       ),
-                      borderSide: BorderSide(color: tokens.borderHairline),
+                      borderSide: BorderSide(color: tokens.borderSubtle),
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(
@@ -1361,7 +1368,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                 ),
               ),
               const SizedBox(height: 16),
-              Divider(height: 1, color: tokens.borderHairline),
+              Divider(height: 1, color: tokens.borderSubtle),
               const SizedBox(height: 14),
               Wrap(
                 spacing: 12,
@@ -1383,7 +1390,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                         '按场景调整分析侧重点与表达风格，系统自动保护引用跳转格式',
                         style: type.metaMono.copyWith(
                           fontSize: 11,
-                          color: tokens.inkTertiary,
+                          color: tokens.inkMuted,
                         ),
                       ),
                     ],
@@ -1559,7 +1566,7 @@ class _StorageAccountSettingsPanelState
                       '永不淘汰：阅读进度、足迹与时长统计、AI 摘要、每日简报、Token 账本',
                       style: type.metaMono.copyWith(
                         fontSize: 10.5,
-                        color: tokens.inkTertiary,
+                        color: tokens.inkMuted,
                       ),
                     ),
                   ],
@@ -1577,11 +1584,11 @@ class _StorageAccountSettingsPanelState
                 const SizedBox(height: 10),
                 Text(
                   _notice!,
-                  style: type.metaMono.copyWith(color: tokens.semanticTrade),
+                  style: type.metaMono.copyWith(color: tokens.semanticPositive),
                 ),
               ],
               const SizedBox(height: 14),
-              Divider(height: 1, color: tokens.borderHairline),
+              Divider(height: 1, color: tokens.borderSubtle),
               const SizedBox(height: 14),
               _StorageActionRow(
                 description: Column(
@@ -1601,7 +1608,7 @@ class _StorageAccountSettingsPanelState
                     ),
                     const SizedBox(height: 7),
                     ColoredBox(
-                      color: tokens.borderHairline,
+                      color: tokens.borderSubtle,
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: FractionallySizedBox(
@@ -1611,7 +1618,7 @@ class _StorageAccountSettingsPanelState
                                   .clamp(0.0, 1.0),
                           child: SizedBox(
                             height: 2,
-                            child: ColoredBox(color: tokens.accentEditorial),
+                            child: ColoredBox(color: tokens.accentPrimary),
                           ),
                         ),
                       ),
@@ -1628,7 +1635,7 @@ class _StorageAccountSettingsPanelState
                 ),
               ),
               const SizedBox(height: 14),
-              Divider(height: 1, color: tokens.borderHairline),
+              Divider(height: 1, color: tokens.borderSubtle),
               const SizedBox(height: 14),
               _StorageActionRow(
                 description: Text(
@@ -1808,7 +1815,7 @@ class _CompactFontStep extends StatelessWidget {
             decoration: BoxDecoration(
               color: tokens.bgSubtle,
               borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              border: Border.all(color: tokens.borderHairline),
+              border: Border.all(color: tokens.borderSubtle),
             ),
             child: Text(
               label,
@@ -1867,7 +1874,7 @@ class _LabeledInput extends StatelessWidget {
           style: type.uiLabel.copyWith(fontSize: 13.5),
           decoration: InputDecoration(
             hintText: hint,
-            hintStyle: TextStyle(color: tokens.inkTertiary, fontSize: 13),
+            hintStyle: TextStyle(color: tokens.inkMuted, fontSize: 13),
             filled: true,
             fillColor: tokens.bgSubtle,
             isDense: true,
@@ -1878,11 +1885,11 @@ class _LabeledInput extends StatelessWidget {
             suffixIcon: suffix,
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              borderSide: BorderSide(color: tokens.borderHairline),
+              borderSide: BorderSide(color: tokens.borderSubtle),
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              borderSide: BorderSide(color: tokens.borderHairline),
+              borderSide: BorderSide(color: tokens.borderSubtle),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),

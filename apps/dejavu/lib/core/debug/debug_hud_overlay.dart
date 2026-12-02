@@ -125,14 +125,14 @@ class _Hud extends ConsumerState<DebugHudOverlay> {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: <Widget>[
-                                _HudDragGrip(color: tokens.inkTertiary),
+                                _HudDragGrip(color: tokens.inkMuted),
                                 const SizedBox(width: 5),
                                 DebugStatusDot(
                                   color: s.activeCount > 0
-                                      ? tokens.accentEditorial
+                                      ? tokens.accentPrimary
                                       : rec
-                                      ? tokens.semanticTrade
-                                      : tokens.inkTertiary,
+                                      ? tokens.semanticPositive
+                                      : tokens.inkMuted,
                                   active: rec || s.activeCount > 0,
                                   size: 6.5,
                                 ),
@@ -155,7 +155,7 @@ class _Hud extends ConsumerState<DebugHudOverlay> {
                                   margin: const EdgeInsets.symmetric(
                                     horizontal: 7,
                                   ),
-                                  color: tokens.borderHairline,
+                                  color: tokens.borderSubtle,
                                 ),
                                 Flexible(
                                   child: Text(
@@ -167,7 +167,7 @@ class _Hud extends ConsumerState<DebugHudOverlay> {
                                       fontWeight: FontWeight.w600,
                                       color: ai != null
                                           ? tokens.accentAi
-                                          : tokens.inkTertiary,
+                                          : tokens.inkMuted,
                                     ),
                                   ),
                                 ),
@@ -178,7 +178,7 @@ class _Hud extends ConsumerState<DebugHudOverlay> {
                                   child: Icon(
                                     FLucideIcons.chevronDown,
                                     size: 13,
-                                    color: tokens.inkTertiary,
+                                    color: tokens.inkMuted,
                                   ),
                                 ),
                               ],
@@ -188,7 +188,7 @@ class _Hud extends ConsumerState<DebugHudOverlay> {
                       ),
                       if (open) ...<Widget>[
                         const SizedBox(height: 8),
-                        Divider(height: 1, color: tokens.borderHairline),
+                        Divider(height: 1, color: tokens.borderSubtle),
                         const SizedBox(height: 8),
                         Wrap(
                           spacing: 6,
@@ -224,8 +224,8 @@ class _Hud extends ConsumerState<DebugHudOverlay> {
                                   rec ? FLucideIcons.square : FLucideIcons.play,
                                   size: 12,
                                   color: rec
-                                      ? tokens.semanticTrade
-                                      : tokens.inkTertiary,
+                                      ? tokens.semanticPositive
+                                      : tokens.inkMuted,
                                 ),
                               ),
                             ),
@@ -246,7 +246,7 @@ class _Hud extends ConsumerState<DebugHudOverlay> {
                                       t.errorMessage != null,
                                 ),
                             ],
-                            primaryColor: tokens.accentEditorial,
+                            primaryColor: tokens.accentPrimary,
                             secondaryColor: tokens.accentAi,
                             primaryLabel: 'NET',
                             secondaryLabel: 'IR',
@@ -258,7 +258,7 @@ class _Hud extends ConsumerState<DebugHudOverlay> {
                             '等待实时事件…',
                             style: type.metaMono.copyWith(
                               fontSize: 11,
-                              color: tokens.inkTertiary,
+                              color: tokens.inkMuted,
                             ),
                           )
                         else

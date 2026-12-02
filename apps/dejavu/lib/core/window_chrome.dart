@@ -178,9 +178,7 @@ class DejavuDesktopLoginBar extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.bgCanvas,
         border: Border(
-          bottom: BorderSide(
-            color: tokens.borderHairline.withValues(alpha: 0.6),
-          ),
+          bottom: BorderSide(color: tokens.borderSubtle.withValues(alpha: 0.6)),
         ),
       ),
       child: Row(
@@ -200,14 +198,14 @@ class DejavuDesktopLoginBar extends StatelessWidget {
             width: 5,
             height: 5,
             decoration: BoxDecoration(
-              color: tokens.accentEditorial,
+              color: tokens.accentPrimary,
               shape: BoxShape.circle,
             ),
           ),
           Expanded(child: _TitleBarDragArea(enabled: isDesktopOs)),
           _TitleIconButton(
             icon: tokens.isDark ? FLucideIcons.sun : FLucideIcons.moon,
-            tooltip: '切换主题 Paper / Obsidian',
+            tooltip: '轮切主题（素宣 / 松烟 / 玄漆）',
             onTap: onToggleTheme,
           ),
           if (isDesktopOs) ...<Widget>[
@@ -215,7 +213,7 @@ class DejavuDesktopLoginBar extends StatelessWidget {
               width: 1,
               height: 16,
               margin: const EdgeInsets.symmetric(horizontal: 6),
-              color: tokens.borderHairline,
+              color: tokens.borderSubtle,
             ),
             _TitleIconButton(
               icon: FLucideIcons.minus,
@@ -276,7 +274,7 @@ class DejavuDesktopTitleBar extends StatelessWidget {
       height: 40,
       decoration: BoxDecoration(
         color: tokens.bgSurface,
-        border: Border(bottom: BorderSide(color: tokens.borderHairline)),
+        border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
       ),
       child: Row(
         children: <Widget>[
@@ -296,7 +294,7 @@ class DejavuDesktopTitleBar extends StatelessWidget {
             width: 5,
             height: 5,
             decoration: BoxDecoration(
-              color: tokens.accentEditorial,
+              color: tokens.accentPrimary,
               shape: BoxShape.circle,
             ),
           ),
@@ -334,16 +332,14 @@ class DejavuDesktopTitleBar extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(
                                   DejavuThemeTokens.rSm,
                                 ),
-                                border: Border.all(
-                                  color: tokens.borderHairline,
-                                ),
+                                border: Border.all(color: tokens.borderSubtle),
                               ),
                               child: Row(
                                 children: <Widget>[
                                   Icon(
                                     FLucideIcons.search,
                                     size: 13,
-                                    color: tokens.inkTertiary,
+                                    color: tokens.inkMuted,
                                   ),
                                   const SizedBox(width: 8),
                                   Expanded(
@@ -351,7 +347,7 @@ class DejavuDesktopTitleBar extends StatelessWidget {
                                       '快速跳转版块、简报与指令…',
                                       style: type.uiLabel.copyWith(
                                         fontSize: 11.5,
-                                        color: tokens.inkTertiary,
+                                        color: tokens.inkMuted,
                                       ),
                                       overflow: TextOverflow.ellipsis,
                                     ),
@@ -387,7 +383,7 @@ class DejavuDesktopTitleBar extends StatelessWidget {
             ),
           _TitleIconButton(
             icon: tokens.isDark ? FLucideIcons.sun : FLucideIcons.moon,
-            tooltip: '切换主题 Paper / Obsidian (T)',
+            tooltip: '轮切主题：素宣 / 松烟 / 玄漆 (T)',
             onTap: onToggleTheme,
           ),
           if (isDesktopOs) ...<Widget>[
@@ -395,7 +391,7 @@ class DejavuDesktopTitleBar extends StatelessWidget {
               width: 1,
               height: 16,
               margin: const EdgeInsets.symmetric(horizontal: 6),
-              color: tokens.borderHairline,
+              color: tokens.borderSubtle,
             ),
             _TitleIconButton(
               icon: FLucideIcons.minus,
@@ -449,7 +445,7 @@ class _TitleIconButtonState extends State<_TitleIconButton> {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final fg = widget.active
-        ? (widget.activeColor ?? tokens.accentEditorial)
+        ? (widget.activeColor ?? tokens.accentPrimary)
         : (_hovered && widget.dangerHover)
         ? tokens.semanticDanger
         : _hovered
@@ -470,7 +466,7 @@ class _TitleIconButtonState extends State<_TitleIconButton> {
             margin: const EdgeInsets.symmetric(horizontal: 1),
             decoration: BoxDecoration(
               color: widget.active
-                  ? (widget.activeColor ?? tokens.accentEditorial).withValues(
+                  ? (widget.activeColor ?? tokens.accentPrimary).withValues(
                       alpha: 0.14,
                     )
                   : _hovered

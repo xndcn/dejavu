@@ -9,9 +9,9 @@ import 'tokens.dart';
 import 'typography.dart';
 
 /// Semantic voice for inline citation pills and evidence previews:
-/// - [floor]: Studio Indigo (`#4338CA` / `#8A94FF`) — in-thread floor `[n]`
-/// - [thread]: Editorial Vermilion (`#B83E28` / `#E46B53`) — related thread `[T#]`
-/// - [web]: Editorial Teal (`#0F766E` / `#2DD4BF`) — web/external link `[W#]`
+/// - [floor]: AI voice (`accentAi`) — in-thread floor `[n]`
+/// - [thread]: Community primary voice (`accentPrimary`) — related thread `[T#]`
+/// - [web]: Positive / external voice (`semanticPositive`) — web/external link `[W#]`
 enum EditorialCitationVoice { floor, thread, web }
 
 /// Pure UI view-model carrying citation evidence for inline pills, desktop
@@ -78,15 +78,12 @@ class EditorialCitationData {
   DejavuThemeTokens tokens,
   EditorialCitationVoice voice,
 ) {
-  final (Color fg, Color soft) = switch (voice) {
-    EditorialCitationVoice.floor => (tokens.accentAi, tokens.accentAiSoft),
-    EditorialCitationVoice.thread => (
-      tokens.accentEditorial,
-      tokens.accentEditorialSoft,
-    ),
-    EditorialCitationVoice.web => (tokens.accentWeb, tokens.accentWebSoft),
+  final Color fg = switch (voice) {
+    EditorialCitationVoice.floor => tokens.accentAi,
+    EditorialCitationVoice.thread => tokens.accentPrimary,
+    EditorialCitationVoice.web => tokens.semanticPositive,
   };
-  return (fg, soft, fg.withValues(alpha: tokens.isDark ? 0.34 : 0.28));
+  return (fg, tokens.softTint(fg), tokens.softBorder(fg));
 }
 
 /// Desktop rich hover preview card (`EditorialCitationPopover`) anchored to a
@@ -269,7 +266,7 @@ class _CitationPopoverCard extends StatelessWidget {
           color: tokens.bgSurface,
           borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
           border: Border.all(
-            color: tokens.isDark ? tokens.borderStrong : tokens.borderHairline,
+            color: tokens.isDark ? tokens.borderStrong : tokens.borderSubtle,
           ),
           boxShadow: tokens.isDark
               ? <BoxShadow>[
@@ -333,7 +330,7 @@ class _CitationPopoverCard extends StatelessWidget {
                           textAlign: TextAlign.end,
                           style: type.metaMono.copyWith(
                             fontSize: 10.5,
-                            color: tokens.inkTertiary,
+                            color: tokens.inkMuted,
                           ),
                         ),
                       ),
@@ -558,7 +555,7 @@ class _EditorialCitationEvidenceSheetState
                 current.meta.trim(),
                 style: type.metaMono.copyWith(
                   fontSize: 11.5,
-                  color: tokens.inkTertiary,
+                  color: tokens.inkMuted,
                 ),
               ),
             ],
@@ -666,14 +663,14 @@ class _PagerIconButton extends StatelessWidget {
           decoration: BoxDecoration(
             color: tokens.bgSubtle,
             borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-            border: Border.all(color: tokens.borderHairline),
+            border: Border.all(color: tokens.borderSubtle),
           ),
           child: Icon(
             icon,
             size: 15,
             color: enabled
                 ? tokens.inkPrimary
-                : tokens.inkTertiary.withValues(alpha: 0.45),
+                : tokens.inkMuted.withValues(alpha: 0.45),
           ),
         ),
       ),

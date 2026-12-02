@@ -1566,7 +1566,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                     ),
                   _SliverStickyFloorOverlay(
                     readingMetrics: (type.bodyFontSize, type.blockSpacing),
-                    pinnedDividerColor: tokens.borderHairline,
+                    pinnedDividerColor: tokens.borderSubtle,
                     header: _PinnedFloorHeaderHost(
                       version: (
                         posts.length,
@@ -1604,7 +1604,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         final spotlightBg = spotlighted
                             ? (_spotlightIsAi
                                   ? tokens.accentAiSoft
-                                  : tokens.accentEditorialSoft)
+                                  : tokens.accentPrimarySoft)
                             : Colors.transparent;
                         final headerBg = spotlighted
                             ? Color.alphaBlend(spotlightBg, tokens.bgCanvas)
@@ -1951,7 +1951,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                 color: tokens.bgSurface,
                                 border: Border(
                                   bottom: BorderSide(
-                                    color: tokens.borderHairline,
+                                    color: tokens.borderSubtle,
                                   ),
                                 ),
                               ),
@@ -2022,18 +2022,21 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                                     Flexible(
                                                       child: Text(
                                                         pageRangeLabel,
-                                                        style: type.metaMono.copyWith(
-                                                          fontSize: showTitle
-                                                              ? 10.5
-                                                              : 12,
-                                                          color: showTitle
-                                                              ? tokens
-                                                                    .inkTertiary
-                                                              : tokens
-                                                                    .inkSecondary,
-                                                          fontWeight:
-                                                              FontWeight.w600,
-                                                        ),
+                                                        style: type.metaMono
+                                                            .copyWith(
+                                                              fontSize:
+                                                                  showTitle
+                                                                  ? 10.5
+                                                                  : 12,
+                                                              color: showTitle
+                                                                  ? tokens
+                                                                        .inkMuted
+                                                                  : tokens
+                                                                        .inkSecondary,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w600,
+                                                            ),
                                                         maxLines: 1,
                                                         overflow: TextOverflow
                                                             .ellipsis,
@@ -2046,8 +2049,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                                         FLucideIcons
                                                             .chevronsUpDown,
                                                         size: 11,
-                                                        color:
-                                                            tokens.inkTertiary,
+                                                        color: tokens.inkMuted,
                                                       ),
                                                     ],
                                                   ],
@@ -2066,7 +2068,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                                                   fontSize:
                                                                       10.5,
                                                                   color: tokens
-                                                                      .accentEditorial,
+                                                                      .accentPrimary,
                                                                   fontWeight:
                                                                       FontWeight
                                                                           .w600,
@@ -2104,16 +2106,16 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                           ),
                                           decoration: BoxDecoration(
                                             color: _filterAuthorId != null
-                                                ? tokens.accentEditorialSoft
+                                                ? tokens.accentPrimarySoft
                                                 : tokens.bgSubtle,
                                             borderRadius: BorderRadius.circular(
                                               DejavuThemeTokens.rPill,
                                             ),
                                             border: Border.all(
                                               color: _filterAuthorId != null
-                                                  ? tokens.accentEditorial
+                                                  ? tokens.accentPrimary
                                                         .withValues(alpha: 0.45)
-                                                  : tokens.borderHairline,
+                                                  : tokens.borderSubtle,
                                             ),
                                           ),
                                           child: Text(
@@ -2131,7 +2133,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                                   ? FontWeight.w600
                                                   : FontWeight.w500,
                                               color: _filterAuthorId != null
-                                                  ? tokens.accentEditorial
+                                                  ? tokens.accentPrimary
                                                   : tokens.inkSecondary,
                                             ),
                                           ),
@@ -2278,7 +2280,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                             label: _jumpBackOrigin!.floor != null
                                 ? '返回 #${_jumpBackOrigin!.floor} 楼'
                                 : '返回刚才楼层',
-                            accentColor: tokens.accentEditorial,
+                            accentColor: tokens.accentPrimary,
                             onTap: () => unawaited(_returnToJumpBackOrigin()),
                             onDismiss: () {
                               _jumpBackTimer?.cancel();
@@ -2370,7 +2372,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         ))
                 : Text(
                     '— 全帖完 · 共 $_totalPages 页 —',
-                    style: type.metaMono.copyWith(color: tokens.inkTertiary),
+                    style: type.metaMono.copyWith(color: tokens.inkMuted),
                   ),
           ),
         ),
@@ -2392,7 +2394,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           children: <Widget>[
             Text(
               ref.watch(boardCatalogProvider).label(_boardId).toUpperCase(),
-              style: type.microCaps.copyWith(color: tokens.accentEditorial),
+              style: type.microCaps.copyWith(color: tokens.accentPrimary),
             ),
             const SizedBox(height: 10),
             if (hasKnownTitle)
@@ -2487,7 +2489,7 @@ class _LastReadMarker extends StatelessWidget {
           ClipPath(
             clipper: const _BookmarkClipper(),
             child: ColoredBox(
-              color: tokens.accentEditorial,
+              color: tokens.accentPrimary,
               child: const SizedBox(width: 8, height: 12),
             ),
           ),
@@ -2501,7 +2503,7 @@ class _LastReadMarker extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: ColoredBox(
-              color: tokens.borderHairline,
+              color: tokens.borderSubtle,
               child: const SizedBox(height: 1),
             ),
           ),
@@ -2536,10 +2538,10 @@ class _NewRepliesDivider extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final accent = tokens.accentEditorial;
+    final accent = tokens.accentPrimary;
     final lineColor = accent.withValues(alpha: tokens.isDark ? 0.34 : 0.28);
     final metaColor = adaptForumColor(
-      tokens.inkTertiary,
+      tokens.inkMuted,
       tokens.bgCanvas,
       minContrast: 4.5,
     );
@@ -2640,23 +2642,19 @@ class _BookFolioDivider extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
           child: Row(
             children: <Widget>[
-              Expanded(
-                child: Container(height: 1, color: tokens.borderHairline),
-              ),
+              Expanded(child: Container(height: 1, color: tokens.borderSubtle)),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Text(
                   label,
                   style: type.metaMono.copyWith(
                     fontSize: 11,
-                    color: tokens.inkTertiary,
+                    color: tokens.inkMuted,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
               ),
-              Expanded(
-                child: Container(height: 1, color: tokens.borderHairline),
-              ),
+              Expanded(child: Container(height: 1, color: tokens.borderSubtle)),
             ],
           ),
         ),
@@ -2723,10 +2721,10 @@ class _MobileReaderCapsule extends StatelessWidget {
             ),
           ),
           if (showAiButton && onOpenAiSummary != null) ...<Widget>[
-            Container(width: 1, height: 18, color: tokens.borderHairline),
+            Container(width: 1, height: 18, color: tokens.borderSubtle),
             TactilePress(
               child: Material(
-                color: tokens.accentAiFilled,
+                color: tokens.accentAi,
                 borderRadius: const BorderRadius.horizontal(
                   right: Radius.circular(DejavuThemeTokens.rPill),
                 ),
@@ -2741,16 +2739,16 @@ class _MobileReaderCapsule extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
-                        const Icon(
+                        Icon(
                           FLucideIcons.sparkles,
                           size: 14,
-                          color: Color(0xFFFCFBF8),
+                          color: tokens.inkOnAccent,
                         ),
                         const SizedBox(width: 6),
                         Text(
                           'AI 摘要',
                           style: type.uiLabel.copyWith(
-                            color: const Color(0xFFFCFBF8),
+                            color: tokens.inkOnAccent,
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
                           ),
@@ -2969,7 +2967,8 @@ class _FloorBylineHeader extends StatelessWidget {
                           vertical: 1,
                         ),
                         decoration: BoxDecoration(
-                          color: tokens.accentEditorialSoft,
+                          color: tokens.accentPrimarySoft,
+                          border: Border.all(color: tokens.accentPrimaryBorder),
                           borderRadius: BorderRadius.circular(
                             DejavuThemeTokens.rXs,
                           ),
@@ -2978,7 +2977,7 @@ class _FloorBylineHeader extends StatelessWidget {
                           '楼主',
                           style: type.metaMono.copyWith(
                             fontSize: 10,
-                            color: tokens.accentEditorial,
+                            color: tokens.accentPrimary,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -3008,7 +3007,7 @@ class _FloorBylineHeader extends StatelessWidget {
           Text(
             post.floor != null ? '#${post.floor}' : '#?',
             style: type.metaMono.copyWith(
-              color: tokens.inkTertiary,
+              color: tokens.inkMuted,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -3082,7 +3081,7 @@ class _FloorCard extends StatelessWidget {
           );
 
     final spotlightBg = spotlighted
-        ? (spotlightIsAi ? tokens.accentAiSoft : tokens.accentEditorialSoft)
+        ? (spotlightIsAi ? tokens.accentAiSoft : tokens.accentPrimarySoft)
         : Colors.transparent;
     final headerBg = spotlighted
         ? Color.alphaBlend(spotlightBg, tokens.bgCanvas)
@@ -3157,7 +3156,7 @@ class _FloorCard extends StatelessWidget {
                                   Text(
                                     boardLabel.toUpperCase(),
                                     style: type.microCaps.copyWith(
-                                      color: tokens.accentEditorial,
+                                      color: tokens.accentPrimary,
                                     ),
                                   ),
                                   if (typeLabel != null)
@@ -3195,9 +3194,7 @@ class _FloorCard extends StatelessWidget {
                       decoration: BoxDecoration(
                         border: showBottomBorder
                             ? Border(
-                                bottom: BorderSide(
-                                  color: tokens.contentDivider,
-                                ),
+                                bottom: BorderSide(color: tokens.borderSubtle),
                               )
                             : null,
                       ),
@@ -3224,13 +3221,13 @@ class _FloorCard extends StatelessWidget {
                                     DejavuThemeTokens.rSm,
                                   ),
                                   border: Border.all(
-                                    color: tokens.borderHairline,
+                                    color: tokens.borderSubtle,
                                   ),
                                 ),
                                 child: Text(
                                   '该楼层已由作者删除或被版主隐藏。',
                                   style: type.quoteBody.copyWith(
-                                    color: tokens.inkTertiary,
+                                    color: tokens.inkMuted,
                                     fontStyle: FontStyle.italic,
                                   ),
                                 ),
@@ -3244,7 +3241,7 @@ class _FloorCard extends StatelessWidget {
                                   post.editNote!,
                                   style: type.metaMono.copyWith(
                                     fontSize: 10.5,
-                                    color: tokens.inkTertiary,
+                                    color: tokens.inkMuted,
                                     fontStyle: FontStyle.italic,
                                   ),
                                 ),
@@ -3259,7 +3256,7 @@ class _FloorCard extends StatelessWidget {
                                       '部分排版已简化 · 在浏览器中打开原楼 ↗',
                                       style: type.metaMono.copyWith(
                                         fontSize: 11,
-                                        color: tokens.accentEditorial,
+                                        color: tokens.accentPrimary,
                                       ),
                                     ),
                                   ),
@@ -4030,7 +4027,7 @@ class _InlineAiBriefCard extends ConsumerWidget {
                               child: Icon(
                                 Icons.close,
                                 size: 13,
-                                color: tokens.inkTertiary,
+                                color: tokens.inkMuted,
                               ),
                             ),
                           ),

@@ -190,9 +190,9 @@ void main() {
               final settings = ref.watch(appSettingsProvider);
               return MaterialApp(
                 theme: DejavuThemeFactory.materialTheme(
-                  settings.themePreference == DejavuThemePreference.obsidian
-                      ? DejavuThemeTokens.obsidian
-                      : DejavuThemeTokens.paper,
+                  settings.themePreference == DejavuThemePreference.xuanQi
+                      ? DejavuThemeTokens.xuanQi
+                      : DejavuThemeTokens.xuanPaper,
                   bodyFontSize: settings.bodyFontSize,
                   readingRhythm: settings.readingRhythm,
                 ),
@@ -322,7 +322,7 @@ void main() {
           expect(tester.getTopLeft(header).dy, closeTo(anchorY, .5));
         }
       }
-      await tester.tap(find.text('暗夜墨'));
+      await tester.tap(find.text('玄漆'));
       await tester.pump();
       for (var i = 0; i < 20; i++) {
         await tester.pump(const Duration(milliseconds: 16));
@@ -335,7 +335,7 @@ void main() {
       );
       expect(
         (surface.decoration! as BoxDecoration).color,
-        DejavuThemeTokens.obsidian.bgCanvas,
+        DejavuThemeTokens.xuanQi.bgCanvas,
       );
       Navigator.of(tester.element(find.text('排印与阅读画布'))).pop();
       await tester.pumpAndSettle();
@@ -551,7 +551,9 @@ void main() {
             ),
           ],
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: Scaffold(
               body: LayoutBuilder(
                 builder: (context, constraints) => ThreadReaderPane(
@@ -756,7 +758,9 @@ void main() {
       await tester.runAsync(
         () => tester.pumpWidget(
           MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: Scaffold(
               body: SingleChildScrollView(
                 controller: controller,

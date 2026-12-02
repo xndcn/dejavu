@@ -45,7 +45,9 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: Builder(
               builder: (context) => DejavuKeyboardShortcutsLayer(
                 onOpenCommandPalette: () => CommandPaletteDialog.open(context),
@@ -81,7 +83,7 @@ void main() {
       await tester.pump();
       expect(
         container.read(appSettingsProvider).themePreference,
-        DejavuThemePreference.obsidian,
+        DejavuThemePreference.songYan,
       );
 
       // Focus EditableText -> single-key shortcuts MUST stay silent!
@@ -97,7 +99,7 @@ void main() {
       // State unchanged while typing in EditableText!
       expect(
         container.read(appSettingsProvider).themePreference,
-        DejavuThemePreference.obsidian,
+        DejavuThemePreference.songYan,
       );
       expect(container.read(unreadOnlyProvider), isTrue);
       expect(container.read(activeParentBoardProvider), 'garden');
@@ -126,10 +128,10 @@ void main() {
         expect(find.text('打开开发者调试工作台'), findsOneWidget);
         expect(find.text('切换实时悬浮 HUD'), findsOneWidget);
       }
-      // Fuzzy filter for "Paper" and execute via Enter -> toggles back to paper
+      // Fuzzy filter for "素宣" and execute via Enter -> switches directly to xuanPaper
       await tester.enterText(
         find.byKey(const Key('command_palette_input')),
-        'paper',
+        '素宣（',
       );
       await tester.pump();
       await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -139,7 +141,7 @@ void main() {
       expect(find.byKey(const Key('command_palette_input')), findsNothing);
       expect(
         container.read(appSettingsProvider).themePreference,
-        DejavuThemePreference.paper,
+        DejavuThemePreference.xuanPaper,
       );
 
       // Unfocus input and press `?` (Shift + /) -> opens Shortcuts Cheatsheet modal!
@@ -191,7 +193,9 @@ void main() {
           container: container,
           child: MaterialApp(
             navigatorKey: navKey,
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: Builder(
               builder: (context) => DejavuKeyboardShortcutsLayer(
                 hasModalOverlay: () =>
@@ -231,7 +235,7 @@ void main() {
       await tester.pump();
       expect(
         container.read(appSettingsProvider).themePreference,
-        DejavuThemePreference.paper,
+        DejavuThemePreference.xuanPaper,
       );
       expect(container.read(activeParentBoardProvider), 'news');
 

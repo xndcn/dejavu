@@ -55,7 +55,7 @@ class _TactilePressState extends State<TactilePress> {
 }
 
 /// Architectural sheet / desktop popover container with precision drag handle
-/// on mobile, elevated card framing on desktop, Obsidian 1px top specular
+/// on mobile, elevated card framing on desktop, dark 1px top specular
 /// highlight, and SafeArea protection.
 class EditorialSheetContainer extends StatelessWidget {
   const EditorialSheetContainer({
@@ -95,13 +95,13 @@ class EditorialSheetContainer extends StatelessWidget {
               ? Border.all(
                   color: tokens.isDark
                       ? tokens.borderStrong
-                      : tokens.borderHairline,
+                      : tokens.borderSubtle,
                 )
               : Border(
                   top: BorderSide(
                     color: tokens.isDark
                         ? tokens.borderStrong
-                        : tokens.borderHairline,
+                        : tokens.borderSubtle,
                   ),
                 ),
           boxShadow: isDialog
@@ -169,7 +169,7 @@ class EditorialSheetContainer extends StatelessWidget {
                                   Text(
                                     subtitle!,
                                     style: type.metaMono.copyWith(
-                                      color: tokens.inkTertiary,
+                                      color: tokens.inkMuted,
                                       fontSize: 11.5,
                                     ),
                                   ),
@@ -318,7 +318,7 @@ class EditorialReadingRhythmControl extends StatelessWidget {
             const SizedBox(width: 8),
             Text(
               '${selected.bodyHeight.toStringAsFixed(2)}×',
-              style: type.metaMono.copyWith(color: tokens.accentEditorial),
+              style: type.metaMono.copyWith(color: tokens.accentPrimary),
             ),
           ],
         ),
@@ -410,7 +410,7 @@ class EditorialSegmentedControl<T> extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.bgSubtle,
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm + 2),
-        border: Border.all(color: tokens.borderHairline),
+        border: Border.all(color: tokens.borderSubtle),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -432,7 +432,7 @@ class EditorialSegmentedControl<T> extends StatelessWidget {
                       borderRadius: BorderRadius.circular(
                         DejavuThemeTokens.rSm,
                       ),
-                      border: Border.all(color: tokens.borderHairline),
+                      border: Border.all(color: tokens.borderSubtle),
                       boxShadow: <BoxShadow>[
                         BoxShadow(
                           color: tokens.floatingShadowColor,
@@ -465,7 +465,7 @@ class EditorialSegmentedControl<T> extends StatelessWidget {
                                   size: compact ? 12 : 13.5,
                                   color: seg.value == selected
                                       ? tokens.inkPrimary
-                                      : tokens.inkTertiary,
+                                      : tokens.inkMuted,
                                 ),
                                 const SizedBox(width: 4),
                               ],
@@ -745,7 +745,7 @@ class EditorialFloatingPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final accent = accentColor ?? tokens.accentEditorial;
+    final accent = accentColor ?? tokens.accentPrimary;
 
     return TactilePress(
       child: DejavuSurface(
@@ -789,7 +789,7 @@ class EditorialFloatingPill extends StatelessWidget {
                         child: Icon(
                           FLucideIcons.x,
                           size: 13,
-                          color: tokens.inkTertiary,
+                          color: tokens.inkMuted,
                         ),
                       ),
                     ),
@@ -820,7 +820,7 @@ class EditorialSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    final active = activeColor ?? tokens.accentEditorial;
+    final active = activeColor ?? tokens.accentPrimary;
     final enabled = onChanged != null;
 
     return Semantics(
@@ -861,9 +861,7 @@ class EditorialSwitch extends StatelessWidget {
                   width: 17,
                   height: 17,
                   decoration: BoxDecoration(
-                    color: value
-                        ? const Color(0xFFFCFBF8)
-                        : tokens.inkSecondary,
+                    color: value ? tokens.inkOnAccent : tokens.inkSecondary,
                     shape: BoxShape.circle,
                     boxShadow: <BoxShadow>[
                       BoxShadow(
@@ -907,7 +905,7 @@ class EditorialRulerSlider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    final accent = accentColor ?? tokens.accentEditorial;
+    final accent = accentColor ?? tokens.accentPrimary;
     final clamped = value.clamp(0.0, 1.0);
 
     return LayoutBuilder(
@@ -941,7 +939,7 @@ class EditorialRulerSlider extends StatelessWidget {
                   height: 3,
                   width: double.infinity,
                   decoration: BoxDecoration(
-                    color: tokens.borderHairline,
+                    color: tokens.borderSubtle,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -1023,8 +1021,11 @@ class _EditorialRulerTicksPainter extends CustomPainter {
   }
 }
 
-/// Miniature architectural Paper / Obsidian / System swatch selector shared
+/// Miniature 4-card Chinese traditional pigment stamp swatch selector shared
 /// across the Reader `Aa` Studio Sheet and Preferences.
+///
+/// Automatically transitions from a 4-column row to a 2×2 grid on narrow widths
+/// or scaled system text so Chinese captions stay crisp with zero overflow.
 class EditorialThemeSwatchRow extends StatelessWidget {
   const EditorialThemeSwatchRow({
     required this.selected,
@@ -1037,58 +1038,96 @@ class EditorialThemeSwatchRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    return Row(
-      children: <Widget>[
-        Expanded(
-          child: _SwatchCard(
-            label: 'Editorial Paper',
-            shortLabel: 'Paper',
-            caption: '暖棉纸',
-            previewBg: DejavuThemeTokens.paper.bgCanvas,
-            previewInk: DejavuThemeTokens.paper.inkPrimary,
-            previewAccent: DejavuThemeTokens.paper.accentEditorial,
-            selected: selected == DejavuThemePreference.paper,
-            onTap: () {
-              HapticFeedback.selectionClick();
-              onSelected(DejavuThemePreference.paper);
-            },
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _SwatchCard(
-            label: 'Obsidian Ink',
-            shortLabel: 'Ink',
-            caption: '暗夜墨',
-            previewBg: DejavuThemeTokens.obsidian.bgCanvas,
-            previewInk: DejavuThemeTokens.obsidian.inkPrimary,
-            previewAccent: DejavuThemeTokens.obsidian.accentEditorial,
-            selected: selected == DejavuThemePreference.obsidian,
-            onTap: () {
-              HapticFeedback.selectionClick();
-              onSelected(DejavuThemePreference.obsidian);
-            },
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _SwatchCard(
-            label: '跟随系统',
-            shortLabel: '系统',
-            caption: '自动',
-            previewBg: DejavuThemeTokens.paper.bgCanvas,
-            previewInk: tokens.inkPrimary,
-            previewAccent: tokens.accentEditorial,
-            isSplitSystem: true,
-            selected: selected == DejavuThemePreference.system,
-            onTap: () {
-              HapticFeedback.selectionClick();
-              onSelected(DejavuThemePreference.system);
-            },
-          ),
-        ),
-      ],
+    final cards = <Widget>[
+      _SwatchCard(
+        key: const ValueKey('theme_swatch_xuanPaper'),
+        label: '素宣',
+        caption: '暖纸朱砂',
+        semanticsLabel: '素宣，暖纸朱砂亮色主题',
+        previewTokens: DejavuThemeTokens.xuanPaper,
+        selected: selected == DejavuThemePreference.xuanPaper,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onSelected(DejavuThemePreference.xuanPaper);
+        },
+      ),
+      _SwatchCard(
+        key: const ValueKey('theme_swatch_songYan'),
+        label: '松烟',
+        caption: '暖墨琥珀',
+        semanticsLabel: '松烟，暖墨琥珀暗色主题',
+        previewTokens: DejavuThemeTokens.songYan,
+        selected: selected == DejavuThemePreference.songYan,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onSelected(DejavuThemePreference.songYan);
+        },
+      ),
+      _SwatchCard(
+        key: const ValueKey('theme_swatch_xuanQi'),
+        label: '玄漆',
+        caption: '汉漆丹砂',
+        semanticsLabel: '玄漆，汉漆丹砂暗色主题',
+        previewTokens: DejavuThemeTokens.xuanQi,
+        selected: selected == DejavuThemePreference.xuanQi,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onSelected(DejavuThemePreference.xuanQi);
+        },
+      ),
+      _SwatchCard(
+        key: const ValueKey('theme_swatch_system'),
+        label: '跟随系统',
+        caption: '素宣 / 玄漆',
+        semanticsLabel: '跟随系统，亮色素宣暗色玄漆',
+        previewTokens: DejavuThemeTokens.xuanPaper,
+        isSplitSystem: true,
+        selected: selected == DejavuThemePreference.system,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onSelected(DejavuThemePreference.system);
+        },
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final textScale = MediaQuery.textScalerOf(context).scale(11.5) / 11.5;
+        final useGrid = constraints.maxWidth < 368 * textScale;
+        if (!useGrid) {
+          return Row(
+            children: <Widget>[
+              Expanded(child: cards[0]),
+              const SizedBox(width: 8),
+              Expanded(child: cards[1]),
+              const SizedBox(width: 8),
+              Expanded(child: cards[2]),
+              const SizedBox(width: 8),
+              Expanded(child: cards[3]),
+            ],
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(child: cards[0]),
+                const SizedBox(width: 8),
+                Expanded(child: cards[1]),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: <Widget>[
+                Expanded(child: cards[2]),
+                const SizedBox(width: 8),
+                Expanded(child: cards[3]),
+              ],
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -1097,21 +1136,18 @@ class _SwatchCard extends StatelessWidget {
   const _SwatchCard({
     required this.label,
     required this.caption,
-    required this.previewBg,
-    required this.previewInk,
-    required this.previewAccent,
+    required this.semanticsLabel,
+    required this.previewTokens,
     required this.selected,
     required this.onTap,
     this.isSplitSystem = false,
-    required this.shortLabel,
+    super.key,
   });
 
   final String label;
-  final String shortLabel;
   final String caption;
-  final Color previewBg;
-  final Color previewInk;
-  final Color previewAccent;
+  final String semanticsLabel;
+  final DejavuThemeTokens previewTokens;
   final bool selected;
   final VoidCallback onTap;
   final bool isSplitSystem;
@@ -1121,120 +1157,170 @@ class _SwatchCard extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
 
-    return TactilePress(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-        child: AnimatedContainer(
-          duration: DejavuMotion.micro(context),
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: selected ? tokens.accentEditorialSoft : tokens.bgCanvas,
-            borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-            border: Border.all(
-              color: selected ? tokens.accentEditorial : tokens.borderHairline,
-              width: selected ? 1.5 : 1,
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: semanticsLabel,
+      child: TactilePress(
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+          child: AnimatedContainer(
+            duration: DejavuMotion.micro(context),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: selected ? tokens.accentPrimarySoft : tokens.bgCanvas,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+              border: Border.all(
+                color: selected ? tokens.accentPrimary : tokens.borderSubtle,
+                width: selected ? 1.5 : 1,
+              ),
             ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                child: Container(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Container(
                   height: 44,
                   decoration: BoxDecoration(
-                    color: previewBg,
-                    border: Border.all(color: tokens.borderHairline),
+                    color: previewTokens.bgCanvas,
+                    border: Border.all(color: tokens.borderSubtle),
                     borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
                   ),
-                  child: isSplitSystem
-                      ? Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: ColoredBox(
-                                color: DejavuThemeTokens.paper.bgCanvas,
-                                child: const SizedBox.expand(),
-                              ),
-                            ),
-                            Expanded(
-                              child: ColoredBox(
-                                color: DejavuThemeTokens.obsidian.bgCanvas,
-                                child: const SizedBox.expand(),
-                              ),
-                            ),
-                          ],
-                        )
-                      : Padding(
-                          padding: const EdgeInsets.all(7),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      DejavuThemeTokens.rSm - 1,
+                    ),
+                    child: isSplitSystem
+                        ? Stack(
+                            fit: StackFit.expand,
                             children: <Widget>[
-                              Container(
-                                width: 22,
-                                height: 3,
-                                decoration: BoxDecoration(
-                                  color: previewAccent,
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
+                              const Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: _SwatchSpecimen(
+                                      palette: DejavuThemeTokens.xuanPaper,
+                                      half: true,
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: _SwatchSpecimen(
+                                      palette: DejavuThemeTokens.xuanQi,
+                                      half: true,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(height: 6),
-                              Container(
-                                height: 3.5,
-                                width: double.infinity,
-                                decoration: BoxDecoration(
-                                  color: previewInk.withValues(alpha: 0.72),
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Container(
-                                height: 3,
-                                width: 42,
-                                decoration: BoxDecoration(
-                                  color: previewInk.withValues(alpha: 0.35),
-                                  borderRadius: BorderRadius.circular(2),
+                              Center(
+                                child: Container(
+                                  width: 1,
+                                  color: tokens.borderSubtle,
                                 ),
                               ),
                             ],
-                          ),
-                        ),
+                          )
+                        : _SwatchSpecimen(palette: previewTokens),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 7),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final style = type.uiLabel.copyWith(
-                    fontSize: 11.5,
+                const SizedBox(height: 7),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.uiLabel.copyWith(
+                    fontSize: 12,
                     fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: selected
-                        ? tokens.accentEditorial
-                        : tokens.inkPrimary,
-                  );
-                  final measure = TextPainter(
-                    text: TextSpan(text: label, style: style),
-                    textDirection: Directionality.of(context),
-                    textScaler: MediaQuery.textScalerOf(context),
-                  )..layout();
-                  final name = measure.width > constraints.maxWidth
-                      ? shortLabel
-                      : label;
-                  measure.dispose();
-                  return Text(name, semanticsLabel: label, style: style);
-                },
-              ),
-              Text(
-                caption,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: type.metaMono.copyWith(
-                  fontSize: 10,
-                  color: tokens.inkTertiary,
+                    color: selected ? tokens.accentPrimary : tokens.inkPrimary,
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 1),
+                Text(
+                  caption,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.metaMono.copyWith(
+                    fontSize: 10,
+                    color: tokens.inkMuted,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _SwatchSpecimen extends StatelessWidget {
+  const _SwatchSpecimen({required this.palette, this.half = false});
+
+  final DejavuThemeTokens palette;
+  final bool half;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: palette.bgCanvas,
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          Padding(
+            padding: EdgeInsets.fromLTRB(half ? 5 : 6, 7, half ? 5 : 7, 7),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Container(
+                  width: 3,
+                  decoration: BoxDecoration(
+                    color: palette.accentPrimary,
+                    borderRadius: BorderRadius.circular(1),
+                  ),
+                ),
+                SizedBox(width: half ? 4 : 6),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      Container(
+                        height: 3.5,
+                        width: double.infinity,
+                        decoration: BoxDecoration(
+                          color: palette.inkPrimary.withValues(alpha: 0.78),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      FractionallySizedBox(
+                        widthFactor: 0.68,
+                        child: Container(
+                          height: 3,
+                          decoration: BoxDecoration(
+                            color: palette.inkSecondary.withValues(alpha: 0.65),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (!half)
+            Positioned(
+              right: 6,
+              bottom: 5,
+              child: Container(
+                width: 5.5,
+                height: 5.5,
+                decoration: BoxDecoration(
+                  color: palette.accentAi,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -1258,7 +1344,7 @@ class EditorialDatelineRule extends StatelessWidget {
       children: <Widget>[
         Container(height: 1.4, color: tokens.borderStrong),
         const SizedBox(height: 2.5),
-        Container(height: 0.7, color: tokens.borderHairline),
+        Container(height: 0.7, color: tokens.borderSubtle),
         if (leading != null || trailing != null) ...<Widget>[
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
@@ -1270,7 +1356,7 @@ class EditorialDatelineRule extends StatelessWidget {
                       leading!,
                       style: type.metaMono.copyWith(
                         fontSize: 10.5,
-                        color: tokens.inkTertiary,
+                        color: tokens.inkMuted,
                         letterSpacing: 0.6,
                       ),
                       maxLines: 1,
@@ -1282,14 +1368,14 @@ class EditorialDatelineRule extends StatelessWidget {
                     trailing!,
                     style: type.metaMono.copyWith(
                       fontSize: 10.5,
-                      color: tokens.inkTertiary,
+                      color: tokens.inkMuted,
                       letterSpacing: 0.5,
                     ),
                   ),
               ],
             ),
           ),
-          Container(height: 0.7, color: tokens.borderHairline),
+          Container(height: 0.7, color: tokens.borderSubtle),
         ],
       ],
     );

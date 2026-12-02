@@ -81,7 +81,7 @@ class PostAttachmentRun extends StatelessWidget {
             ),
           ),
           for (final (index, block) in blocks.indexed) ...[
-            Divider(height: 1, thickness: 1, color: tokens.borderHairline),
+            Divider(height: 1, thickness: 1, color: tokens.borderSubtle),
             row(index, block),
           ],
         ],
@@ -124,7 +124,7 @@ class _AttachmentSurfaceState extends State<_AttachmentSurface> {
         ),
         foregroundDecoration: BoxDecoration(
           border: Border.all(
-            color: _hover ? tokens.borderStrong : tokens.borderHairline,
+            color: _hover ? tokens.borderStrong : tokens.borderSubtle,
           ),
           borderRadius: radius,
         ),
@@ -201,12 +201,12 @@ class _AttachmentRow extends StatelessWidget {
     final status = _status(state, size, details);
     final hasSavedFile = state.saved != null;
     final statusColor = switch (state.phase) {
-      AttachmentTransferPhase.idle => tokens.inkTertiary,
+      AttachmentTransferPhase.idle => tokens.inkMuted,
       AttachmentTransferPhase.downloading =>
-        state.committing ? tokens.inkSecondary : tokens.accentEditorial,
-      AttachmentTransferPhase.saved => tokens.semanticTrade,
+        state.committing ? tokens.inkSecondary : tokens.accentPrimary,
+      AttachmentTransferPhase.saved => tokens.semanticPositive,
       AttachmentTransferPhase.failed => tokens.semanticDanger,
-      AttachmentTransferPhase.restricted => tokens.semanticWarn,
+      AttachmentTransferPhase.restricted => tokens.semanticWarning,
     };
 
     Future<void> open({bool directory = false, bool share = false}) async {
@@ -241,7 +241,7 @@ class _AttachmentRow extends StatelessWidget {
       AttachmentTransferPhase.idle => (
         '下载',
         FLucideIcons.download,
-        tokens.accentEditorial,
+        tokens.accentPrimary,
         env == null ? null : () => unawaited(download()),
       ),
       AttachmentTransferPhase.downloading => (
@@ -255,13 +255,13 @@ class _AttachmentRow extends StatelessWidget {
       AttachmentTransferPhase.restricted when hasSavedFile => (
         '打开',
         FLucideIcons.externalLink,
-        tokens.semanticTrade,
+        tokens.semanticPositive,
         () => unawaited(open()),
       ),
       AttachmentTransferPhase.saved => (
         '打开',
         FLucideIcons.externalLink,
-        tokens.semanticTrade,
+        tokens.semanticPositive,
         null,
       ),
       AttachmentTransferPhase.failed => (
@@ -273,7 +273,7 @@ class _AttachmentRow extends StatelessWidget {
       AttachmentTransferPhase.restricted => (
         '原帖',
         FLucideIcons.externalLink,
-        tokens.semanticWarn,
+        tokens.semanticWarning,
         env?.openThread,
       ),
     };
@@ -345,7 +345,7 @@ class _AttachmentRow extends StatelessWidget {
                                 Icon(
                                   FLucideIcons.check,
                                   size: statusIconSize,
-                                  color: tokens.semanticTrade,
+                                  color: tokens.semanticPositive,
                                 ),
                                 const SizedBox(width: 3),
                               ],
@@ -395,7 +395,7 @@ class _AttachmentRow extends StatelessWidget {
                               height: target,
                               width: mainWidth,
                               iconOnly: compact,
-                              fill: idle ? tokens.accentEditorialSoft : null,
+                              fill: idle ? tokens.accentPrimarySoft : null,
                               outlined: idle,
                             ),
                             if (hasSavedFile || (!desktop && compact))
@@ -536,9 +536,9 @@ class _FormatStamp extends StatelessWidget {
     final (icon, ink, background) = switch (extension) {
       '.zip' || '.rar' || '.7z' || '.tar' || '.gz' => (
         FLucideIcons.fileArchive,
-        tokens.semanticWarn,
+        tokens.semanticWarning,
         Color.alphaBlend(
-          tokens.semanticWarn.withValues(alpha: .10),
+          tokens.semanticWarning.withValues(alpha: .10),
           tokens.bgSurface,
         ),
       ),
@@ -555,13 +555,13 @@ class _FormatStamp extends StatelessWidget {
       '.md' => (FLucideIcons.fileText, tokens.inkSecondary, tokens.bgSubtle),
       '.bin' || '.hex' || '.img' => (
         FLucideIcons.cpu,
-        tokens.accentEditorial,
-        Color.alphaBlend(tokens.accentEditorialSoft, tokens.bgSurface),
+        tokens.accentPrimary,
+        Color.alphaBlend(tokens.accentPrimarySoft, tokens.bgSurface),
       ),
       '.apk' || '.exe' || '.dmg' || '.deb' => (
         FLucideIcons.package,
-        tokens.accentEditorial,
-        Color.alphaBlend(tokens.accentEditorialSoft, tokens.bgSurface),
+        tokens.accentPrimary,
+        Color.alphaBlend(tokens.accentPrimarySoft, tokens.bgSurface),
       ),
       '.pdf' ||
       '.doc' ||

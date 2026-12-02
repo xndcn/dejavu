@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:dejavu_ui/dejavu_ui.dart';
@@ -5,26 +6,102 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
-void main() {
-  test('content divider resolves to the structural line in each theme', () {
-    const paper = DejavuThemeTokens.paper;
-    const obsidian = DejavuThemeTokens.obsidian;
-    expect(paper.contentDivider, paper.borderHairline);
-    expect(obsidian.contentDivider, obsidian.borderStrong);
-    expect(obsidian.contentDivider, const Color(0xFF34343F));
-  });
+double _apcaLc(Color foreground, Color background) {
+  double luminanceY(Color c) {
+    final y =
+        0.2126729 * math.pow(c.r, 2.4) +
+        0.7151522 * math.pow(c.g, 2.4) +
+        0.0721750 * math.pow(c.b, 2.4);
+    if (y < 0.022) {
+      return y + math.pow(0.022 - y, 1.414);
+    }
+    return y;
+  }
 
-  test('content divider interpolates across a theme transition', () {
-    const paper = DejavuThemeTokens.paper;
-    const ink = DejavuThemeTokens.obsidian;
-    for (final (from, to) in [(paper, ink), (ink, paper)]) {
+  final yt = luminanceY(foreground);
+  final yb = luminanceY(background);
+  if ((yb - yt).abs() < 0.0005) return 0;
+  if (yb > yt) {
+    final sapc = (math.pow(yb, 0.56) - math.pow(yt, 0.57)) * 1.14;
+    return sapc < 0.1 ? 0 : (sapc - 0.027) * 100;
+  }
+  final sapc = (math.pow(yb, 0.65) - math.pow(yt, 0.62)) * 1.14;
+  return sapc > -0.1 ? 0 : (sapc + 0.027) * 100;
+}
+
+void main() {
+  test('all three traditional themes lerp smoothly across every pair', () {
+    final pairs = <(String, DejavuThemeTokens, DejavuThemeTokens)>[
+      (
+        'xuanPaper->songYan',
+        DejavuThemeTokens.xuanPaper,
+        DejavuThemeTokens.songYan,
+      ),
+      ('songYan->xuanQi', DejavuThemeTokens.songYan, DejavuThemeTokens.xuanQi),
+      (
+        'xuanQi->xuanPaper',
+        DejavuThemeTokens.xuanQi,
+        DejavuThemeTokens.xuanPaper,
+      ),
+      (
+        'xuanPaper->xuanQi',
+        DejavuThemeTokens.xuanPaper,
+        DejavuThemeTokens.xuanQi,
+      ),
+      ('xuanQi->songYan', DejavuThemeTokens.xuanQi, DejavuThemeTokens.songYan),
+      (
+        'songYan->xuanPaper',
+        DejavuThemeTokens.songYan,
+        DejavuThemeTokens.xuanPaper,
+      ),
+    ];
+    for (final (label, from, to) in pairs) {
       for (final t in [0.0, 0.25, 0.49, 0.50, 0.51, 0.75, 1.0]) {
         final frame = from.lerp(to, t);
-        final expected = Color.lerp(from.contentDivider, to.contentDivider, t);
-        expect(frame.contentDivider, expected, reason: 'at $t');
         expect(
-          frame.copyWith(bgSurface: Colors.white).contentDivider,
-          expected,
+          frame.bgCanvas,
+          Color.lerp(from.bgCanvas, to.bgCanvas, t),
+          reason: '$label@$t',
+        );
+        expect(
+          frame.borderSubtle,
+          Color.lerp(from.borderSubtle, to.borderSubtle, t),
+          reason: '$label@$t',
+        );
+        expect(
+          frame.inkPrimary,
+          Color.lerp(from.inkPrimary, to.inkPrimary, t),
+          reason: '$label@$t',
+        );
+        expect(
+          frame.inkOnAccent,
+          Color.lerp(from.inkOnAccent, to.inkOnAccent, t),
+          reason: '$label@$t',
+        );
+        expect(
+          frame.accentPrimary,
+          Color.lerp(from.accentPrimary, to.accentPrimary, t),
+          reason: '$label@$t',
+        );
+        expect(
+          frame.accentAi,
+          Color.lerp(from.accentAi, to.accentAi, t),
+          reason: '$label@$t',
+        );
+        expect(
+          frame.semanticPositive,
+          Color.lerp(from.semanticPositive, to.semanticPositive, t),
+          reason: '$label@$t',
+        );
+        expect(
+          frame.semanticWarning,
+          Color.lerp(from.semanticWarning, to.semanticWarning, t),
+          reason: '$label@$t',
+        );
+        expect(
+          frame.semanticDanger,
+          Color.lerp(from.semanticDanger, to.semanticDanger, t),
+          reason: '$label@$t',
         );
       }
     }
@@ -38,10 +115,7 @@ void main() {
       t.quoteSpacing,
       t.floorBottomPadding,
     ];
-    for (final tokens in [
-      DejavuThemeTokens.paper,
-      DejavuThemeTokens.obsidian,
-    ]) {
+    for (final tokens in DejavuThemeTokens.builtInThemes) {
       final standard = DejavuTypography.fromTokens(tokens);
       expect(standard.readingRhythm, DejavuReadingRhythm.standard);
       expect(metrics(standard), [1.72, 1.58, 14, 8, 24]);
@@ -70,7 +144,7 @@ void main() {
           greaterThanOrEqualTo(4.5),
         );
         expect(
-          contrastRatio(tokens.accentEditorial, tokens.bgSubtle),
+          contrastRatio(tokens.accentPrimary, tokens.bgCanvas),
           greaterThanOrEqualTo(4.5),
         );
       }
@@ -137,41 +211,86 @@ void main() {
 
   group('DejavuThemeTokens contrast & adaptForumColor', () {
     test(
-      'Paper and Obsidian body text exceed WCAG AAA (11:1) and secondary/accents exceed AA (4.5:1)',
+      'Xuan Paper, Song Yan, and Xuan Qi satisfy WCAG AAA + APCA Lc >= 86 body contrast and AA accents/buttons',
       () {
-        for (final tokens in <DejavuThemeTokens>[
-          DejavuThemeTokens.paper,
-          DejavuThemeTokens.obsidian,
-        ]) {
+        final namedThemes = <(String, DejavuThemeTokens)>[
+          ('xuanPaper', DejavuThemeTokens.xuanPaper),
+          ('songYan', DejavuThemeTokens.songYan),
+          ('xuanQi', DejavuThemeTokens.xuanQi),
+        ];
+        for (final (name, tokens) in namedThemes) {
+          for (final (bgName, bg) in [
+            ('bgCanvas', tokens.bgCanvas),
+            ('bgSurface', tokens.bgSurface),
+          ]) {
+            expect(
+              contrastRatio(tokens.inkPrimary, bg),
+              greaterThanOrEqualTo(11.0),
+              reason: '$name inkPrimary on $bgName WCAG AAA',
+            );
+            expect(
+              _apcaLc(tokens.inkPrimary, bg).abs(),
+              greaterThanOrEqualTo(86.0),
+              reason: '$name inkPrimary on $bgName APCA Lc',
+            );
+            expect(
+              contrastRatio(tokens.inkSecondary, bg),
+              greaterThanOrEqualTo(4.5),
+              reason: '$name inkSecondary on $bgName',
+            );
+            expect(
+              contrastRatio(tokens.inkMuted, bg),
+              greaterThanOrEqualTo(4.5),
+              reason: '$name inkMuted on $bgName',
+            );
+            expect(
+              contrastRatio(tokens.accentPrimary, bg),
+              greaterThanOrEqualTo(4.5),
+              reason: '$name accentPrimary on $bgName',
+            );
+            expect(
+              contrastRatio(tokens.accentAi, bg),
+              greaterThanOrEqualTo(4.5),
+              reason: '$name accentAi on $bgName',
+            );
+            expect(
+              contrastRatio(tokens.semanticPositive, bg),
+              greaterThanOrEqualTo(4.5),
+              reason: '$name semanticPositive on $bgName',
+            );
+            expect(
+              contrastRatio(tokens.semanticWarning, bg),
+              greaterThanOrEqualTo(4.5),
+              reason: '$name semanticWarning on $bgName',
+            );
+            expect(
+              contrastRatio(tokens.semanticDanger, bg),
+              greaterThanOrEqualTo(4.5),
+              reason: '$name semanticDanger on $bgName',
+            );
+          }
+
+          // Filled button foreground contrast (inkOnAccent on solid accents).
           expect(
-            contrastRatio(tokens.inkPrimary, tokens.bgCanvas),
-            greaterThanOrEqualTo(11.0),
+            contrastRatio(tokens.inkOnAccent, tokens.accentPrimary),
+            greaterThanOrEqualTo(4.5),
+            reason: '$name inkOnAccent on accentPrimary',
           );
           expect(
-            contrastRatio(tokens.inkSecondary, tokens.bgCanvas),
+            contrastRatio(tokens.inkOnAccent, tokens.accentAi),
             greaterThanOrEqualTo(4.5),
+            reason: '$name inkOnAccent on accentAi',
           );
           expect(
-            contrastRatio(tokens.accentEditorial, tokens.bgSurface),
+            contrastRatio(tokens.inkOnAccent, tokens.semanticDanger),
             greaterThanOrEqualTo(4.5),
-          );
-          expect(
-            contrastRatio(tokens.accentAi, tokens.bgSurface),
-            greaterThanOrEqualTo(4.5),
-          );
-          expect(
-            contrastRatio(tokens.accentWeb, tokens.bgSurface),
-            greaterThanOrEqualTo(4.5),
-          );
-          expect(
-            contrastRatio(tokens.accentWeb, tokens.bgCanvas),
-            greaterThanOrEqualTo(4.5),
+            reason: '$name inkOnAccent on semanticDanger',
           );
         }
 
         // Lerp & copyWith work cleanly.
-        final mid = DejavuThemeTokens.paper.lerp(
-          DejavuThemeTokens.obsidian,
+        final mid = DejavuThemeTokens.xuanPaper.lerp(
+          DejavuThemeTokens.xuanQi,
           0.5,
         );
         expect(mid.copyWith(bgCanvas: Colors.black).bgCanvas, Colors.black);
@@ -179,26 +298,31 @@ void main() {
     );
 
     test(
-      'adaptForumColor raises low-contrast forum HTML colors to >= 4.5:1',
+      'adaptForumColor raises low-contrast forum HTML colors to >= 4.5:1 across all three themes',
       () {
-        final adaptedDarkBlueOnDark = adaptForumColor(
-          const Color(0xFF0000AA),
-          DejavuThemeTokens.obsidian.bgCanvas,
-        );
-        expect(
-          contrastRatio(
-            adaptedDarkBlueOnDark,
-            DejavuThemeTokens.obsidian.bgCanvas,
-          ),
-          greaterThanOrEqualTo(4.5),
-        );
+        for (final dark in [
+          DejavuThemeTokens.songYan,
+          DejavuThemeTokens.xuanQi,
+        ]) {
+          final adaptedDarkBlueOnDark = adaptForumColor(
+            const Color(0xFF0000AA),
+            dark.bgCanvas,
+          );
+          expect(
+            contrastRatio(adaptedDarkBlueOnDark, dark.bgCanvas),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
 
         final adaptedYellowOnPaper = adaptForumColor(
           const Color(0xFFFFFF00),
-          DejavuThemeTokens.paper.bgCanvas,
+          DejavuThemeTokens.xuanPaper.bgCanvas,
         );
         expect(
-          contrastRatio(adaptedYellowOnPaper, DejavuThemeTokens.paper.bgCanvas),
+          contrastRatio(
+            adaptedYellowOnPaper,
+            DejavuThemeTokens.xuanPaper.bgCanvas,
+          ),
           greaterThanOrEqualTo(4.5),
         );
       },
@@ -206,12 +330,9 @@ void main() {
   });
 
   group('Dejavu UI primitives & Forui theme bridge', () {
-    for (final tokens in <DejavuThemeTokens>[
-      DejavuThemeTokens.paper,
-      DejavuThemeTokens.obsidian,
-    ]) {
+    for (final tokens in DejavuThemeTokens.builtInThemes) {
       testWidgets(
-        'stage progress and controls in ${tokens.brightness.name} at large type',
+        'stage progress and controls in ${tokens.bgCanvas.toARGB32().toRadixString(16)} at large type',
         (tester) async {
           var stopped = false, skipped = false;
           Future<void> show(double fraction) async => tester.pumpWidget(
@@ -261,7 +382,7 @@ void main() {
         },
       );
       testWidgets(
-        'renders all core editorial primitives in ${tokens.brightness.name} theme',
+        'renders all core editorial primitives in ${tokens.bgCanvas.toARGB32().toRadixString(16)} theme',
         (tester) async {
           var tapped = 0;
           final materialTheme = DejavuThemeFactory.materialTheme(tokens);
@@ -348,7 +469,9 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: Scaffold(
               body: StatefulBuilder(
                 builder: (context, setState) {
@@ -382,13 +505,13 @@ void main() {
                               icon: FLucideIcons.arrowDownToLine,
                               label: '最新回复',
                               accentColor:
-                                  DejavuThemeTokens.paper.accentEditorial,
+                                  DejavuThemeTokens.xuanPaper.accentPrimary,
                               onTriggered: () => swipedStart++,
                             ),
                             endAction: SwipeActionConfig(
                               icon: FLucideIcons.sparkles,
                               label: 'AI 速览',
-                              accentColor: DejavuThemeTokens.paper.accentAi,
+                              accentColor: DejavuThemeTokens.xuanPaper.accentAi,
                               onTriggered: () => swipedEnd++,
                             ),
                             child: const SizedBox(
@@ -459,39 +582,49 @@ void main() {
     );
 
     testWidgets(
-      'EditorialSwitch, EditorialRulerSlider, EditorialThemeSwatchRow, and EditorialDatelineRule work cleanly',
+      'EditorialSwitch, EditorialRulerSlider, EditorialThemeSwatchRow (320dp 1.5x zero overflow), and EditorialDatelineRule work cleanly',
       (tester) async {
         var toggled = false;
         var sliderVal = 0.5;
-        var pref = DejavuThemePreference.paper;
+        var pref = DejavuThemePreference.xuanPaper;
 
         await tester.pumpWidget(
           MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
-            home: Scaffold(
-              body: StatefulBuilder(
-                builder: (context, setState) => Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    children: <Widget>[
-                      const EditorialDatelineRule(
-                        leading: '4D4Y EDITION',
-                        trailing: 'VOL. 01',
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: MediaQuery(
+              data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+              child: Scaffold(
+                body: SingleChildScrollView(
+                  child: SizedBox(
+                    width: 320,
+                    child: StatefulBuilder(
+                      builder: (context, setState) => Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          children: <Widget>[
+                            const EditorialDatelineRule(
+                              leading: '4D4Y EDITION',
+                              trailing: 'VOL. 01',
+                            ),
+                            EditorialSwitch(
+                              value: toggled,
+                              onChanged: (v) => setState(() => toggled = v),
+                            ),
+                            EditorialRulerSlider(
+                              value: sliderVal,
+                              steps: 10,
+                              onChanged: (v) => setState(() => sliderVal = v),
+                            ),
+                            EditorialThemeSwatchRow(
+                              selected: pref,
+                              onSelected: (p) => setState(() => pref = p),
+                            ),
+                          ],
+                        ),
                       ),
-                      EditorialSwitch(
-                        value: toggled,
-                        onChanged: (v) => setState(() => toggled = v),
-                      ),
-                      EditorialRulerSlider(
-                        value: sliderVal,
-                        steps: 10,
-                        onChanged: (v) => setState(() => sliderVal = v),
-                      ),
-                      EditorialThemeSwatchRow(
-                        selected: pref,
-                        onSelected: (p) => setState(() => pref = p),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -500,22 +633,33 @@ void main() {
         );
 
         expect(find.text('4D4Y EDITION'), findsOneWidget);
+        expect(find.text('素宣'), findsOneWidget);
+        expect(find.text('松烟'), findsOneWidget);
+        expect(find.text('玄漆'), findsOneWidget);
+        expect(find.text('跟随系统'), findsOneWidget);
+
         await tester.tap(find.byType(EditorialSwitch));
         await tester.pump();
         expect(toggled, isTrue);
 
-        await tester.tap(find.text('暗夜墨'));
+        await tester.tap(find.text('松烟'));
         await tester.pump();
-        expect(pref, DejavuThemePreference.obsidian);
+        expect(pref, DejavuThemePreference.songYan);
+
+        await tester.tap(find.text('玄漆'));
+        await tester.pump();
+        expect(pref, DejavuThemePreference.xuanQi);
+
+        await tester.tap(find.text('跟随系统'));
+        await tester.pump();
+        expect(pref, DejavuThemePreference.system);
+        expect(tester.takeException(), isNull);
       },
     );
 
-    for (final tokens in <DejavuThemeTokens>[
-      DejavuThemeTokens.paper,
-      DejavuThemeTokens.obsidian,
-    ]) {
+    for (final tokens in DejavuThemeTokens.builtInThemes) {
       testWidgets(
-        'EditorialAiHairline & EditorialLiveStepLedger work at 320dp 1.5x scale (${tokens.brightness.name}) and auto-collapse on streaming',
+        'EditorialAiHairline & EditorialLiveStepLedger work at 320dp 1.5x scale (${tokens.bgCanvas.toARGB32().toRadixString(16)}) and auto-collapse on streaming',
         (tester) async {
           var stopped = false;
           String? skippedTool;
@@ -641,7 +785,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
             home: Scaffold(
               body: Builder(
                 builder: (context) => Center(

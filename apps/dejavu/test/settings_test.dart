@@ -357,7 +357,9 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: const Scaffold(
               body: SingleChildScrollView(
                 padding: EdgeInsets.all(20),
@@ -429,9 +431,11 @@ void main() {
               ),
             ],
             child: MaterialApp(
-              theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+              theme: DejavuThemeFactory.materialTheme(
+                DejavuThemeTokens.xuanPaper,
+              ),
               darkTheme: DejavuThemeFactory.materialTheme(
-                DejavuThemeTokens.obsidian,
+                DejavuThemeTokens.xuanQi,
               ),
               home: Scaffold(
                 body: RepaintBoundary(
@@ -539,7 +543,7 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
-        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
         home: Scaffold(body: CircadianRhythmChart(insights: insights)),
       ),
     );
@@ -625,7 +629,9 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: Scaffold(
               body: SingleChildScrollView(
                 child: StorageAccountSettingsPanel(onLoggedOut: () {}),
@@ -748,7 +754,9 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: Scaffold(
               body: SettingsPage(
                 onLoggedOut: () {},
@@ -1010,9 +1018,9 @@ void main() {
               final s = ref.watch(appSettingsProvider);
               return MaterialApp(
                 theme: DejavuThemeFactory.materialTheme(
-                  s.themePreference == DejavuThemePreference.obsidian
-                      ? DejavuThemeTokens.obsidian
-                      : DejavuThemeTokens.paper,
+                  s.themePreference == DejavuThemePreference.xuanQi
+                      ? DejavuThemeTokens.xuanQi
+                      : DejavuThemeTokens.xuanPaper,
                   bodyFontSize: s.bodyFontSize,
                   readingRhythm: s.readingRhythm,
                   useSerifHeadings: s.useSerifHeadings,
@@ -1110,7 +1118,7 @@ void main() {
       expect(tester.widget<Text>(first).style!.height, 1.78);
       expect(tester.widget<Text>(second).style!.height, 1.78);
       expect(find.textContaining('px · 稍松'), findsOneWidget);
-      await tester.tap(find.text('暗夜墨'));
+      await tester.tap(find.text('玄漆'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('dim_images_switch')));
       await tester.pumpAndSettle();
@@ -1263,7 +1271,9 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: Scaffold(
               body: SettingsPage(
                 onLoggedOut: () {},
@@ -1890,7 +1900,9 @@ void main() {
             ),
           ],
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: const Scaffold(
               body: SingleChildScrollView(
                 padding: EdgeInsets.all(16),
@@ -1985,7 +1997,9 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: const Scaffold(
               body: SingleChildScrollView(
                 padding: EdgeInsets.all(16),
@@ -2234,7 +2248,9 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: Scaffold(
               body: SettingsPage(
                 onLoggedOut: () {},
@@ -2292,6 +2308,199 @@ void main() {
             .negotiatedProtocolFor(serverBase, 'legacy-chat-model'),
         LlmResolvedProtocol.chatCompletions,
       );
+    },
+  );
+
+  test(
+    'AppSettingsController migrates legacy paper/obsidian preferences and cycles three traditional Chinese themes',
+    () async {
+      // Legacy 'paper' -> xuanPaper
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'themePreference': 'paper',
+      });
+      var prefs = await SharedPreferences.getInstance();
+      var container = ProviderContainer(
+        overrides: [
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+        ],
+      );
+      expect(
+        container.read(appSettingsProvider).themePreference,
+        DejavuThemePreference.xuanPaper,
+      );
+      // Cycle: xuanPaper -> songYan -> xuanQi -> xuanPaper
+      await container.read(appSettingsProvider.notifier).toggleThemeQuick();
+      expect(
+        container.read(appSettingsProvider).themePreference,
+        DejavuThemePreference.songYan,
+      );
+      await container.read(appSettingsProvider.notifier).toggleThemeQuick();
+      expect(
+        container.read(appSettingsProvider).themePreference,
+        DejavuThemePreference.xuanQi,
+      );
+      await container.read(appSettingsProvider.notifier).toggleThemeQuick();
+      expect(
+        container.read(appSettingsProvider).themePreference,
+        DejavuThemePreference.xuanPaper,
+      );
+      container.dispose();
+
+      // Legacy 'obsidian' -> xuanQi
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'themePreference': 'obsidian',
+      });
+      prefs = await SharedPreferences.getInstance();
+      container = ProviderContainer(
+        overrides: [
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+        ],
+      );
+      expect(
+        container.read(appSettingsProvider).themePreference,
+        DejavuThemePreference.xuanQi,
+      );
+      container.dispose();
+
+      // Unknown value -> system, and system toggles to xuanPaper (when dark) / xuanQi (when light)
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'themePreference': 'unknown_legacy_theme',
+      });
+      prefs = await SharedPreferences.getInstance();
+      container = ProviderContainer(
+        overrides: [
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+        ],
+      );
+      expect(
+        container.read(appSettingsProvider).themePreference,
+        DejavuThemePreference.system,
+      );
+      await container
+          .read(appSettingsProvider.notifier)
+          .toggleThemeQuick(currentlyDark: true);
+      expect(
+        container.read(appSettingsProvider).themePreference,
+        DejavuThemePreference.xuanPaper,
+      );
+      await container
+          .read(appSettingsProvider.notifier)
+          .updateAppearance(themePreference: DejavuThemePreference.system);
+      await container
+          .read(appSettingsProvider.notifier)
+          .toggleThemeQuick(currentlyDark: false);
+      expect(
+        container.read(appSettingsProvider).themePreference,
+        DejavuThemePreference.xuanQi,
+      );
+      container.dispose();
+    },
+  );
+
+  testWidgets(
+    'DejavuApp maps system light/dark to xuanPaper/xuanQi and supports songYan darkTheme',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('dejavu_theme_map_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'themePreference': 'system',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      addTearDown(scheduler.close);
+      final adapter = _SettingsStubAdapter();
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+        supportDirPath: tmp.path,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // System light -> xuanPaper
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const DejavuApp(
+            initialLocation: '/login',
+            enableWindowControls: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      var resolved = DejavuThemeTokens.of(
+        tester.element(find.byType(Scaffold).first),
+      );
+      expect(resolved.bgCanvas, DejavuThemeTokens.xuanPaper.bgCanvas);
+
+      // System dark -> xuanQi
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      await tester.pumpAndSettle();
+      resolved = DejavuThemeTokens.of(
+        tester.element(find.byType(Scaffold).first),
+      );
+      expect(resolved.bgCanvas, DejavuThemeTokens.xuanQi.bgCanvas);
+
+      // Explicit songYan -> songYan dark theme
+      await container
+          .read(appSettingsProvider.notifier)
+          .updateAppearance(themePreference: DejavuThemePreference.songYan);
+      await tester.pumpAndSettle();
+      resolved = DejavuThemeTokens.of(
+        tester.element(find.byType(Scaffold).first),
+      );
+      expect(resolved.bgCanvas, DejavuThemeTokens.songYan.bgCanvas);
+      expect(resolved.accentPrimary, DejavuThemeTokens.songYan.accentPrimary);
     },
   );
 }

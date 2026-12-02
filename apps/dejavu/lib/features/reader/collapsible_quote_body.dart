@@ -102,7 +102,7 @@ class _CollapsibleQuoteBodyState extends State<CollapsibleQuoteBody> {
                             child: Text(
                               _expanded ? '收起引用' : '展开完整引用',
                               style: type.metaMono.copyWith(
-                                color: tokens.accentEditorial,
+                                color: tokens.accentPrimary,
                               ),
                             ),
                           ),
@@ -112,7 +112,7 @@ class _CollapsibleQuoteBodyState extends State<CollapsibleQuoteBody> {
                                 ? FLucideIcons.chevronUp
                                 : FLucideIcons.chevronDown,
                             size: 14,
-                            color: tokens.accentEditorial,
+                            color: tokens.accentPrimary,
                           ),
                         ],
                       ),

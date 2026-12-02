@@ -74,11 +74,11 @@ class EditorialWebSearchTogglePill extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
 
-    final fg = enabled ? tokens.accentAi : tokens.inkTertiary;
+    final fg = enabled ? tokens.accentAi : tokens.inkMuted;
     final bg = enabled ? tokens.accentAiSoft : tokens.bgSubtle;
     final border = enabled
         ? tokens.accentAi.withValues(alpha: tokens.isDark ? 0.42 : 0.34)
-        : tokens.borderHairline;
+        : tokens.borderSubtle;
 
     return Tooltip(
       message: tooltip,

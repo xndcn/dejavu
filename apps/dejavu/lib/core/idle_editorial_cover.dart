@@ -138,7 +138,7 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
                       children: <Widget>[
                         for (var i = 0; i < _recent.length; i++) ...<Widget>[
                           if (i > 0)
-                            Divider(height: 1, color: tokens.borderHairline),
+                            Divider(height: 1, color: tokens.borderSubtle),
                           InkWell(
                             onTap: () {
                               final item = _recent[i];
@@ -186,7 +186,7 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
                                   Icon(
                                     FLucideIcons.arrowRight,
                                     size: 14,
-                                    color: tokens.inkTertiary,
+                                    color: tokens.inkMuted,
                                   ),
                                 ],
                               ),
@@ -252,7 +252,7 @@ class _ShortcutHint extends StatelessWidget {
       children: <Widget>[
         KeyCapBadge(keys),
         const SizedBox(width: 5),
-        Text(label, style: type.metaMono.copyWith(color: tokens.inkTertiary)),
+        Text(label, style: type.metaMono.copyWith(color: tokens.inkMuted)),
       ],
     );
   }

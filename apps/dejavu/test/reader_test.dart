@@ -195,7 +195,7 @@ _newRepliesTestReader(
   WidgetTester tester,
   Map<int, ThreadPage> pages, {
   required DateTime Function() clock,
-  DejavuThemeTokens tokens = DejavuThemeTokens.paper,
+  DejavuThemeTokens tokens = DejavuThemeTokens.xuanPaper,
   Future<void>? pageTwoReady,
 }) async {
   SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -358,8 +358,8 @@ void main() {
               as ValueNotifier<AttachmentTransferState>;
       final slip = find.byKey(const ValueKey('attachment-slip'));
       for (final tokens in [
-        DejavuThemeTokens.paper,
-        DejavuThemeTokens.obsidian,
+        DejavuThemeTokens.xuanPaper,
+        DejavuThemeTokens.xuanQi,
       ]) {
         transfer.value = ForumAttachmentService.idle;
         await tester.pumpWidget(attachmentsPage(service, tokens, [attachment]));
@@ -428,7 +428,7 @@ void main() {
       );
       addTearDown(service.dispose);
       await tester.pumpWidget(
-        attachmentsPage(service, DejavuThemeTokens.paper, [
+        attachmentsPage(service, DejavuThemeTokens.xuanPaper, [
           attachment,
           anotherAttachment,
           TextBlock(const [TextRun('正文')]),
@@ -469,7 +469,7 @@ void main() {
       );
       addTearDown(service.dispose);
       await tester.pumpWidget(
-        attachmentsPage(service, DejavuThemeTokens.paper, [attachment]),
+        attachmentsPage(service, DejavuThemeTokens.xuanPaper, [attachment]),
       );
 
       final more = find.byTooltip('更多附件操作');
@@ -535,7 +535,7 @@ void main() {
         ),
       );
       await tester.pumpWidget(
-        attachmentsPage(service, DejavuThemeTokens.obsidian, [attachment]),
+        attachmentsPage(service, DejavuThemeTokens.xuanQi, [attachment]),
       );
       final slip = find.byKey(const ValueKey('attachment-slip'));
       await tester.longPressAt(tester.getTopLeft(slip) + const Offset(20, 24));
@@ -596,7 +596,7 @@ void main() {
         2: _datedPage(2, [_datedFloor(4, later)]),
       },
       clock: () => now,
-      tokens: DejavuThemeTokens.obsidian,
+      tokens: DejavuThemeTokens.xuanQi,
     );
     await tester.runAsync(
       () => reader.repository.saveReadProgress(
@@ -829,7 +829,10 @@ void main() {
     await reader.close();
   });
 
-  for (final tokens in [DejavuThemeTokens.paper, DejavuThemeTokens.obsidian]) {
+  for (final tokens in [
+    DejavuThemeTokens.xuanPaper,
+    DejavuThemeTokens.xuanQi,
+  ]) {
     testWidgets(
       'floor dividers, new replies and bookmarks meet at 320px/1.5x in ${tokens.brightness}',
       (tester) async {
@@ -902,12 +905,9 @@ void main() {
           );
         }
         final floorThree = floorDecoration(3);
-        final dividerColor = tokens.isDark
-            ? const Color(0xFF34343F)
-            : tokens.borderHairline;
         expect(
           (floorThree.decoration as BoxDecoration).border,
-          Border(bottom: BorderSide(color: dividerColor, width: 1)),
+          Border(bottom: BorderSide(color: tokens.borderSubtle, width: 1)),
         );
         final bodyRect = tester.getRect(floorBody(3));
         final dividerRect = tester.getRect(find.byWidget(floorThree));
@@ -1052,7 +1052,10 @@ void main() {
     },
   );
 
-  for (final tokens in [DejavuThemeTokens.paper, DejavuThemeTokens.obsidian]) {
+  for (final tokens in [
+    DejavuThemeTokens.xuanPaper,
+    DejavuThemeTokens.xuanQi,
+  ]) {
     testWidgets(
       'reply ribbons fit and remain selectable on ${tokens.brightness}',
       (tester) async {
@@ -1177,7 +1180,7 @@ void main() {
         expect(decoration().color, tokens.bgSubtle);
         expect(
           (decoration().border! as Border).left.color,
-          tokens.accentEditorial,
+          tokens.accentPrimary,
         );
         expect(find.byType(ReplyRibbon), findsNWidgets(3));
         expect(find.text('展开完整引用'), findsOneWidget);
@@ -1338,7 +1341,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
-          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
           home: Scaffold(
             body: ThreadReaderPane(
               selection: const ThreadSelection(
@@ -1453,7 +1456,7 @@ void main() {
     int? selected;
     await tester.pumpWidget(
       MaterialApp(
-        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
@@ -1690,7 +1693,7 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
-        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
         home: Scaffold(
           body: SelectionArea(
             child: Center(
@@ -1936,7 +1939,7 @@ void main() {
       });
       await tester.pumpWidget(
         MaterialApp(
-          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
           home: Scaffold(
             body: Center(
               child: SizedBox(
@@ -2306,7 +2309,9 @@ void main() {
       for (final scale in [1.0, 1.5]) {
         await tester.pumpWidget(
           MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
             home: MediaQuery(
               data: MediaQueryData(
                 textScaler: TextScaler.linear(scale),
@@ -2432,7 +2437,7 @@ void main() {
         MaterialApp(
           themeAnimationDuration: Duration.zero,
           theme: DejavuThemeFactory.materialTheme(
-            DejavuThemeTokens.obsidian,
+            DejavuThemeTokens.xuanQi,
             readingRhythm: rhythm,
           ),
           home: Scaffold(
@@ -2542,9 +2547,9 @@ void main() {
             ),
           );
       for (final (tokens, dim, count) in [
-        (DejavuThemeTokens.obsidian, true, 3),
-        (DejavuThemeTokens.obsidian, false, 0),
-        (DejavuThemeTokens.paper, true, 0),
+        (DejavuThemeTokens.xuanQi, true, 3),
+        (DejavuThemeTokens.xuanQi, false, 0),
+        (DejavuThemeTokens.xuanPaper, true, 0),
       ]) {
         await show(tokens, dim);
         await settleImageFrames(tester);
@@ -2800,9 +2805,9 @@ void main() {
               final settings = ref.watch(appSettingsProvider);
               return MaterialApp(
                 theme: DejavuThemeFactory.materialTheme(
-                  settings.themePreference == DejavuThemePreference.obsidian
-                      ? DejavuThemeTokens.obsidian
-                      : DejavuThemeTokens.paper,
+                  settings.themePreference == DejavuThemePreference.xuanQi
+                      ? DejavuThemeTokens.xuanQi
+                      : DejavuThemeTokens.xuanPaper,
                   readingRhythm: settings.readingRhythm,
                   bodyFontSize: settings.bodyFontSize,
                 ),
@@ -2882,17 +2887,17 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.byType(ImageGalleryPage), findsNothing);
 
-      // Open Aa live typography studio sheet and switch to Obsidian Ink + font stepper
+      // Open Aa live typography studio sheet and switch to Xuan Qi + font stepper
       await tester.tap(find.byKey(const Key('reader_typography_button')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('排印与阅读画布'), findsOneWidget);
       expect(find.text('衬线杂志体'), findsOneWidget);
-      await tester.tap(find.text('暗夜墨'));
+      await tester.tap(find.text('玄漆'));
       await tester.pump();
       expect(
         container.read(appSettingsProvider).themePreference,
-        DejavuThemePreference.obsidian,
+        DejavuThemePreference.xuanQi,
       );
       await tester.tap(find.text('A+'));
       await tester.pump();
@@ -3074,7 +3079,7 @@ void main() {
     Widget wrapContent({
       required double width,
       required Content content,
-      DejavuThemeTokens tokens = DejavuThemeTokens.paper,
+      DejavuThemeTokens tokens = DejavuThemeTokens.xuanPaper,
       bool mergeConsecutiveImages = true,
       bool dimImagesInDarkMode = true,
       ReaderImageEnvironment? imageEnvironment,
@@ -3381,7 +3386,7 @@ void main() {
         await tester.pumpWidget(
           wrapContent(
             width: 280,
-            tokens: DejavuThemeTokens.obsidian,
+            tokens: DejavuThemeTokens.xuanQi,
             content: Content(blocks),
           ),
         );
@@ -3419,7 +3424,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
             home: Builder(
               builder: (context) => Scaffold(
                 body: SizedBox(

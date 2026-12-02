@@ -3,7 +3,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 /// Adapts raw legacy forum HTML colors so text always satisfies >= 4.5:1 WCAG AA
-/// contrast against both Editorial Paper and Obsidian Ink canvases.
+/// contrast across Xuan Paper, Song Yan, and Xuan Qi canvases.
 Color adaptForumColor(Color raw, Color background, {double minContrast = 4.6}) {
   if (contrastRatio(raw, background) >= minContrast) return raw;
 

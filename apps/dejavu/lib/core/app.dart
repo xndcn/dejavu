@@ -20,8 +20,9 @@ import 'adaptive_shell.dart';
 import 'keyboard_shortcuts.dart';
 import 'providers.dart';
 
-/// Root Dejavu application with dual Paper/Obsidian themes, `forui` theme bridge,
-/// `GoRouter` navigation, single-shot session-expiry redirect, and `AppLifecycleListener`.
+/// Root Dejavu application with three traditional Chinese themes
+/// (`xuanPaper`, `songYan`, `xuanQi`), `forui` theme bridge, `GoRouter`
+/// navigation, single-shot session-expiry redirect, and `AppLifecycleListener`.
 class DejavuApp extends ConsumerStatefulWidget {
   const DejavuApp({
     super.key,
@@ -519,7 +520,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                   top: BorderSide(
                     color: tokens.isDark
                         ? tokens.borderStrong
-                        : tokens.borderHairline,
+                        : tokens.borderSubtle,
                   ),
                 ),
               ),
@@ -596,20 +597,24 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     final settings = ref.watch(appSettingsProvider);
     final themeMode = switch (settings.themePreference) {
       DejavuThemePreference.system => ThemeMode.system,
-      DejavuThemePreference.paper => ThemeMode.light,
-      DejavuThemePreference.obsidian => ThemeMode.dark,
+      DejavuThemePreference.xuanPaper => ThemeMode.light,
+      DejavuThemePreference.songYan ||
+      DejavuThemePreference.xuanQi => ThemeMode.dark,
     };
+    final darkTokens = settings.themePreference == DejavuThemePreference.songYan
+        ? DejavuThemeTokens.songYan
+        : DejavuThemeTokens.xuanQi;
 
     final isDesktop = DejavuMotion.isDesktopPlatform();
     final lightMaterial = DejavuThemeFactory.materialTheme(
-      DejavuThemeTokens.paper,
+      DejavuThemeTokens.xuanPaper,
       bodyFontSize: settings.bodyFontSize,
       readingRhythm: settings.readingRhythm,
       useSerifHeadings: settings.useSerifHeadings,
       compactDesktop: isDesktop,
     );
     final darkMaterial = DejavuThemeFactory.materialTheme(
-      DejavuThemeTokens.obsidian,
+      darkTokens,
       bodyFontSize: settings.bodyFontSize,
       readingRhythm: settings.readingRhythm,
       useSerifHeadings: settings.useSerifHeadings,

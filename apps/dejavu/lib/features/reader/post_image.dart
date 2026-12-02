@@ -705,7 +705,7 @@ class _PostImageState extends State<PostImage> {
                         child: DecoratedBox(
                           decoration: BoxDecoration(
                             border: Border(
-                              top: BorderSide(color: tokens.borderHairline),
+                              top: BorderSide(color: tokens.borderSubtle),
                             ),
                           ),
                           child: InkWell(
@@ -718,15 +718,13 @@ class _PostImageState extends State<PostImage> {
                                   Text(
                                     '收起长图',
                                     style: DejavuTypography.of(context).metaMono
-                                        .copyWith(
-                                          color: tokens.accentEditorial,
-                                        ),
+                                        .copyWith(color: tokens.accentPrimary),
                                   ),
                                   const SizedBox(width: 4),
                                   Icon(
                                     FLucideIcons.chevronUp,
                                     size: 14,
-                                    color: tokens.accentEditorial,
+                                    color: tokens.accentPrimary,
                                   ),
                                 ],
                               ),

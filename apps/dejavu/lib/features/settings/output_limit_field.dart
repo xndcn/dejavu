@@ -34,7 +34,7 @@ class OutputLimitField extends StatelessWidget {
     final value = parse(controller.text, contextWindow);
     final border = OutlineInputBorder(
       borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-      borderSide: BorderSide(color: tokens.borderHairline),
+      borderSide: BorderSide(color: tokens.borderSubtle),
     );
     return Theme(
       data: DejavuThemeFactory.studioEditorTheme(context),

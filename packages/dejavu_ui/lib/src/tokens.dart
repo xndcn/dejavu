@@ -1,9 +1,20 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
-enum DejavuThemePreference { system, paper, obsidian }
+/// User theme preference supporting system auto-mapping and three traditional
+/// Chinese pigment palettes:
+/// - [xuanPaper]: 素宣 (Light · warm xuan paper & vermilion seal)
+/// - [songYan]: 松烟 (Dark · warm pine-soot ink & amber candlelight)
+/// - [xuanQi]: 玄漆 (Dark · Han black lacquer & coral cinnabar)
+enum DejavuThemePreference { system, xuanPaper, songYan, xuanQi }
 
-/// Single source of truth for Dejavu's Editorial Paper (Light) & Obsidian Ink (Dark) design tokens.
+/// Single source of truth for Dejavu's 15-Token semantic color architecture
+/// across three traditional Chinese palettes (`xuanPaper`, `songYan`, `xuanQi`).
+///
+/// Currently consolidates to 15 semantic [Color] tokens (plus [brightness]) as
+/// a lean baseline (not a hard cap; adding new tokens requires owner review).
+/// Soft fills, fine borders, and darkroom/elevation optical physics are derived
+/// uniformly rather than stored as separate fields.
 @immutable
 class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
   const DejavuThemeTokens({
@@ -12,70 +23,95 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
     required this.bgSurface,
     required this.bgSubtle,
     required this.bgActive,
-    required this.borderHairline,
+    required this.borderSubtle,
     required this.borderStrong,
     required this.inkPrimary,
     required this.inkSecondary,
-    required this.inkTertiary,
-    required this.accentEditorial,
-    required this.accentEditorialSoft,
+    required this.inkMuted,
+    required this.inkOnAccent,
+    required this.accentPrimary,
     required this.accentAi,
-    required this.accentAiSoft,
-    this.accentWeb = const Color(0xFF0F766E),
-    this.accentWebSoft = const Color(0x170F766E),
-    required this.semanticTrade,
-    required this.semanticWarn,
+    required this.semanticPositive,
+    required this.semanticWarning,
     required this.semanticDanger,
-    required this.scrimGallery,
-    required this.floatingTopHighlight,
-    required this.floatingShadowColor,
-    Color? interpolatedContentDivider,
-  }) : _interpolatedContentDivider = interpolatedContentDivider;
+  });
 
   final Brightness brightness;
+
+  // 1–4. Paper & Surface Elevation Ladder
   final Color bgCanvas;
   final Color bgSurface;
   final Color bgSubtle;
   final Color bgActive;
-  final Color borderHairline;
+
+  // 5–6. Architectural Hairlines & Structural Rules
+  final Color borderSubtle;
   final Color borderStrong;
+
+  // 7–10. Ink Hierarchy
   final Color inkPrimary;
   final Color inkSecondary;
-  final Color inkTertiary;
-  final Color accentEditorial;
-  final Color accentEditorialSoft;
+  final Color inkMuted;
+  final Color inkOnAccent;
+
+  // 11–12. Two-Voice Theme Accents
+  final Color accentPrimary;
   final Color accentAi;
-  final Color accentAiSoft;
-  final Color accentWeb;
-  final Color accentWebSoft;
-  final Color semanticTrade;
-  final Color semanticWarn;
+
+  // 13–15. Functional Semantics
+  final Color semanticPositive;
+  final Color semanticWarning;
   final Color semanticDanger;
-  final Color scrimGallery;
-  final Color floatingTopHighlight;
-  final Color floatingShadowColor;
-  final Color? _interpolatedContentDivider;
 
   bool get isDark => brightness == Brightness.dark;
 
-  /// Bottom rule for feed rows and reader floors.
-  Color get contentDivider =>
-      _interpolatedContentDivider ?? (isDark ? borderStrong : borderHairline);
+  // ── Derived Soft Fills & Hairline Borders (optical rules, not stored tokens) ──
 
-  /// High-contrast filled surface tones guaranteeing >= 4.5:1 WCAG AA legibility
-  /// with off-white `#FCFBF8` labels in both Paper and Obsidian themes.
-  Color get accentEditorialFilled =>
-      isDark ? const Color(0xFFC84E38) : accentEditorial;
+  /// Derives a translucent soft surface fill for any semantic accent color
+  /// (`11%` in light themes, `15%` in dark themes).
+  Color softTint(Color color) => color.withValues(alpha: isDark ? 0.15 : 0.11);
 
-  Color get accentAiFilled => isDark ? const Color(0xFF525BE8) : accentAi;
+  /// Derives a fine tinted border color for stamps, badges, and citation chips
+  /// (`28%` in light themes, `34%` in dark themes).
+  Color softBorder(Color color) =>
+      color.withValues(alpha: isDark ? 0.34 : 0.28);
 
-  Color get photoOverlayInk => obsidian.inkPrimary;
-  Color get photoOverlayBackground => obsidian.bgCanvas.withValues(alpha: .72);
+  Color get accentPrimarySoft => softTint(accentPrimary);
+  Color get accentPrimaryBorder => softBorder(accentPrimary);
+
+  Color get accentAiSoft => softTint(accentAi);
+  Color get accentAiBorder => softBorder(accentAi);
+
+  Color get semanticPositiveSoft => softTint(semanticPositive);
+  Color get semanticPositiveBorder => softBorder(semanticPositive);
+
+  Color get semanticWarningSoft => softTint(semanticWarning);
+  Color get semanticWarningBorder => softBorder(semanticWarning);
+
+  Color get semanticDangerSoft => softTint(semanticDanger);
+  Color get semanticDangerBorder => softBorder(semanticDanger);
+
+  // ── Optical Physics & Darkroom Constants (derived, not stored tokens) ──
+
+  /// Fullscreen image gallery darkroom scrim.
+  Color get scrimGallery =>
+      isDark ? const Color(0xFA070709) : const Color(0xF5070709);
+
+  /// 1px top specular micro-highlight for elevated dark surfaces (`#FFFFFF @ 8%`).
+  Color get floatingTopHighlight =>
+      isDark ? const Color(0x14FFFFFF) : const Color(0x00FFFFFF);
+
+  /// Ambient paper drop shadow (light) or deep elevation shadow (dark).
+  Color get floatingShadowColor =>
+      isDark ? const Color(0x40000000) : const Color(0x0D26211C);
+
+  /// Darkroom overlay ink & backdrop standardized on [xuanQi].
+  Color get photoOverlayInk => xuanQi.inkPrimary;
+  Color get photoOverlayBackground => xuanQi.bgCanvas.withValues(alpha: 0.72);
   Color get photoProgressTrack => const Color(0x47000000);
-  Color get editorialFilledInk => paper.bgSurface;
 
-  /// Softens decoded reader photos on the Obsidian canvas, preserving alpha.
-  static const darkPhotoBrightness = .82;
+  /// Softens decoded reader photos on dark canvases, preserving alpha.
+  static const double darkPhotoBrightness = 0.82;
 
   // dart format off
   static const darkPhotoFilter = ColorFilter.matrix([
@@ -100,60 +136,75 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
   static const double rLg = 18;
   static const double rPill = 999;
 
-  /// Warm archival cotton paper light theme.
-  static const DejavuThemeTokens paper = DejavuThemeTokens(
+  /// 素宣 — Light theme inspired by fine xuan paper, vermilion seal paste, and mineral huaqing blue.
+  static const DejavuThemeTokens xuanPaper = DejavuThemeTokens(
     brightness: Brightness.light,
-    bgCanvas: Color(0xFFF6F4EF),
-    bgSurface: Color(0xFFFCFBF8),
-    bgSubtle: Color(0xFFEDEAE2),
-    bgActive: Color(0xFFE5E0D5),
-    borderHairline: Color(0xFFE3DED3),
-    borderStrong: Color(0xFFCEC7B8),
-    inkPrimary: Color(0xFF171614),
-    inkSecondary: Color(0xFF57534C),
-    inkTertiary: Color(0xFF8A847A),
-    accentEditorial: Color(0xFFB83E28),
-    accentEditorialSoft: Color(0x1AB83E28),
-    accentAi: Color(0xFF4338CA),
-    accentAiSoft: Color(0x174338CA),
-    accentWeb: Color(0xFF0F766E),
-    accentWebSoft: Color(0x170F766E),
-    semanticTrade: Color(0xFF166534),
-    semanticWarn: Color(0xFFA16207),
-    semanticDanger: Color(0xFFB91C1C),
-    scrimGallery: Color(0xF5050507),
-    floatingTopHighlight: Color(0x00FFFFFF),
-    floatingShadowColor: Color(0x0D171614),
+    bgCanvas: Color(0xFFF5F0E6),
+    bgSurface: Color(0xFFFAF7F0),
+    bgSubtle: Color(0xFFEAE3D4),
+    bgActive: Color(0xFFDFD6C3),
+    borderSubtle: Color(0xFFDCD2BF),
+    borderStrong: Color(0xFFC2B59D),
+    inkPrimary: Color(0xFF26211C),
+    inkSecondary: Color(0xFF595146),
+    inkMuted: Color(0xFF70675B),
+    inkOnAccent: Color(0xFFFAF7F0),
+    accentPrimary: Color(0xFFB44026),
+    accentAi: Color(0xFF2F4E8C),
+    semanticPositive: Color(0xFF1F6B48),
+    semanticWarning: Color(0xFF96580B),
+    semanticDanger: Color(0xFF9E1F3A),
   );
 
-  /// Deep carbon slate OLED-gentle dark theme.
-  static const DejavuThemeTokens obsidian = DejavuThemeTokens(
+  /// 松烟 — Warm low-blue-light dark theme inspired by pine-soot ink, candlelight amber, and celadon teal.
+  static const DejavuThemeTokens songYan = DejavuThemeTokens(
     brightness: Brightness.dark,
-    bgCanvas: Color(0xFF0A0A0C),
-    bgSurface: Color(0xFF111115),
-    bgSubtle: Color(0xFF18181E),
-    bgActive: Color(0xFF22222B),
-    borderHairline: Color(0xFF222229),
-    borderStrong: Color(0xFF34343F),
-    inkPrimary: Color(0xFFF1EFEA),
-    inkSecondary: Color(0xFFA29E96),
-    inkTertiary: Color(0xFF6E6B65),
-    accentEditorial: Color(0xFFE46B53),
-    accentEditorialSoft: Color(0x24E46B53),
-    accentAi: Color(0xFF8A94FF),
-    accentAiSoft: Color(0x218A94FF),
-    accentWeb: Color(0xFF2DD4BF),
-    accentWebSoft: Color(0x212DD4BF),
-    semanticTrade: Color(0xFF34D399),
-    semanticWarn: Color(0xFFFBBF24),
-    semanticDanger: Color(0xFFF87171),
-    scrimGallery: Color(0xFA050507),
-    floatingTopHighlight: Color(0x10FFFFFF),
-    floatingShadowColor: Color(0x40000000),
+    bgCanvas: Color(0xFF151311),
+    bgSurface: Color(0xFF1C1916),
+    bgSubtle: Color(0xFF26221D),
+    bgActive: Color(0xFF322C25),
+    borderSubtle: Color(0xFF302B25),
+    borderStrong: Color(0xFF4A4238),
+    inkPrimary: Color(0xFFEAE1D3),
+    inkSecondary: Color(0xFFC1B5A5),
+    inkMuted: Color(0xFFA19686),
+    inkOnAccent: Color(0xFF15120F),
+    accentPrimary: Color(0xFFE29546),
+    accentAi: Color(0xFF7CC3D4),
+    semanticPositive: Color(0xFF74C792),
+    semanticWarning: Color(0xFFECD665),
+    semanticDanger: Color(0xFFF57D84),
   );
+
+  /// 玄漆 — OLED dark theme inspired by Han black lacquer, coral cinnabar, and cloisonne star blue.
+  static const DejavuThemeTokens xuanQi = DejavuThemeTokens(
+    brightness: Brightness.dark,
+    bgCanvas: Color(0xFF0E0E12),
+    bgSurface: Color(0xFF15151B),
+    bgSubtle: Color(0xFF1E1E26),
+    bgActive: Color(0xFF282834),
+    borderSubtle: Color(0xFF2A2A37),
+    borderStrong: Color(0xFF424255),
+    inkPrimary: Color(0xFFECE8E1),
+    inkSecondary: Color(0xFFB9B4AC),
+    inkMuted: Color(0xFF9D978F),
+    inkOnAccent: Color(0xFF120E0D),
+    accentPrimary: Color(0xFFF07E66),
+    accentAi: Color(0xFF9DA9FF),
+    semanticPositive: Color(0xFF58D1A1),
+    semanticWarning: Color(0xFFECC25A),
+    semanticDanger: Color(0xFFF6788C),
+  );
+
+  /// All built-in traditional Chinese color themes.
+  static const List<DejavuThemeTokens> builtInThemes = <DejavuThemeTokens>[
+    xuanPaper,
+    songYan,
+    xuanQi,
+  ];
 
   static DejavuThemeTokens of(BuildContext context) {
-    return Theme.of(context).extension<DejavuThemeTokens>() ?? obsidian;
+    return Theme.of(context).extension<DejavuThemeTokens>() ?? xuanQi;
   }
 
   @override
@@ -163,23 +214,17 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
     Color? bgSurface,
     Color? bgSubtle,
     Color? bgActive,
-    Color? borderHairline,
+    Color? borderSubtle,
     Color? borderStrong,
     Color? inkPrimary,
     Color? inkSecondary,
-    Color? inkTertiary,
-    Color? accentEditorial,
-    Color? accentEditorialSoft,
+    Color? inkMuted,
+    Color? inkOnAccent,
+    Color? accentPrimary,
     Color? accentAi,
-    Color? accentAiSoft,
-    Color? accentWeb,
-    Color? accentWebSoft,
-    Color? semanticTrade,
-    Color? semanticWarn,
+    Color? semanticPositive,
+    Color? semanticWarning,
     Color? semanticDanger,
-    Color? scrimGallery,
-    Color? floatingTopHighlight,
-    Color? floatingShadowColor,
   }) {
     return DejavuThemeTokens(
       brightness: brightness ?? this.brightness,
@@ -187,27 +232,17 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
       bgSurface: bgSurface ?? this.bgSurface,
       bgSubtle: bgSubtle ?? this.bgSubtle,
       bgActive: bgActive ?? this.bgActive,
-      borderHairline: borderHairline ?? this.borderHairline,
+      borderSubtle: borderSubtle ?? this.borderSubtle,
       borderStrong: borderStrong ?? this.borderStrong,
       inkPrimary: inkPrimary ?? this.inkPrimary,
       inkSecondary: inkSecondary ?? this.inkSecondary,
-      inkTertiary: inkTertiary ?? this.inkTertiary,
-      accentEditorial: accentEditorial ?? this.accentEditorial,
-      accentEditorialSoft: accentEditorialSoft ?? this.accentEditorialSoft,
+      inkMuted: inkMuted ?? this.inkMuted,
+      inkOnAccent: inkOnAccent ?? this.inkOnAccent,
+      accentPrimary: accentPrimary ?? this.accentPrimary,
       accentAi: accentAi ?? this.accentAi,
-      accentAiSoft: accentAiSoft ?? this.accentAiSoft,
-      accentWeb: accentWeb ?? this.accentWeb,
-      accentWebSoft: accentWebSoft ?? this.accentWebSoft,
-      semanticTrade: semanticTrade ?? this.semanticTrade,
-      semanticWarn: semanticWarn ?? this.semanticWarn,
+      semanticPositive: semanticPositive ?? this.semanticPositive,
+      semanticWarning: semanticWarning ?? this.semanticWarning,
       semanticDanger: semanticDanger ?? this.semanticDanger,
-      scrimGallery: scrimGallery ?? this.scrimGallery,
-      floatingTopHighlight: floatingTopHighlight ?? this.floatingTopHighlight,
-      floatingShadowColor: floatingShadowColor ?? this.floatingShadowColor,
-      interpolatedContentDivider:
-          brightness == null && borderHairline == null && borderStrong == null
-          ? _interpolatedContentDivider
-          : null,
     );
   }
 
@@ -220,40 +255,21 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
       bgSurface: Color.lerp(bgSurface, other.bgSurface, t)!,
       bgSubtle: Color.lerp(bgSubtle, other.bgSubtle, t)!,
       bgActive: Color.lerp(bgActive, other.bgActive, t)!,
-      borderHairline: Color.lerp(borderHairline, other.borderHairline, t)!,
+      borderSubtle: Color.lerp(borderSubtle, other.borderSubtle, t)!,
       borderStrong: Color.lerp(borderStrong, other.borderStrong, t)!,
       inkPrimary: Color.lerp(inkPrimary, other.inkPrimary, t)!,
       inkSecondary: Color.lerp(inkSecondary, other.inkSecondary, t)!,
-      inkTertiary: Color.lerp(inkTertiary, other.inkTertiary, t)!,
-      accentEditorial: Color.lerp(accentEditorial, other.accentEditorial, t)!,
-      accentEditorialSoft: Color.lerp(
-        accentEditorialSoft,
-        other.accentEditorialSoft,
-        t,
-      )!,
+      inkMuted: Color.lerp(inkMuted, other.inkMuted, t)!,
+      inkOnAccent: Color.lerp(inkOnAccent, other.inkOnAccent, t)!,
+      accentPrimary: Color.lerp(accentPrimary, other.accentPrimary, t)!,
       accentAi: Color.lerp(accentAi, other.accentAi, t)!,
-      accentAiSoft: Color.lerp(accentAiSoft, other.accentAiSoft, t)!,
-      accentWeb: Color.lerp(accentWeb, other.accentWeb, t)!,
-      accentWebSoft: Color.lerp(accentWebSoft, other.accentWebSoft, t)!,
-      semanticTrade: Color.lerp(semanticTrade, other.semanticTrade, t)!,
-      semanticWarn: Color.lerp(semanticWarn, other.semanticWarn, t)!,
+      semanticPositive: Color.lerp(
+        semanticPositive,
+        other.semanticPositive,
+        t,
+      )!,
+      semanticWarning: Color.lerp(semanticWarning, other.semanticWarning, t)!,
       semanticDanger: Color.lerp(semanticDanger, other.semanticDanger, t)!,
-      scrimGallery: Color.lerp(scrimGallery, other.scrimGallery, t)!,
-      floatingTopHighlight: Color.lerp(
-        floatingTopHighlight,
-        other.floatingTopHighlight,
-        t,
-      )!,
-      floatingShadowColor: Color.lerp(
-        floatingShadowColor,
-        other.floatingShadowColor,
-        t,
-      )!,
-      interpolatedContentDivider: Color.lerp(
-        contentDivider,
-        other.contentDivider,
-        t,
-      ),
     );
   }
 }

@@ -143,11 +143,11 @@ class _Overview extends ConsumerState<DebugOverviewTab> {
     final type = DejavuTypography.of(c);
     final settings = ref.watch(appSettingsProvider);
     final spectrumColors = <Color>[
-      tokens.accentEditorial,
-      tokens.semanticWarn,
+      tokens.accentPrimary,
+      tokens.semanticWarning,
       tokens.accentAi,
-      tokens.semanticTrade,
-      tokens.inkTertiary,
+      tokens.semanticPositive,
+      tokens.inkMuted,
     ];
 
     final schedulerCard = DebugSectionCard(
@@ -253,10 +253,7 @@ class _Overview extends ConsumerState<DebugOverviewTab> {
       children: <Widget>[
         Text(
           '实时体检与缓存维护（受保护表只读不删）',
-          style: type.quoteBody.copyWith(
-            fontSize: 12,
-            color: tokens.inkTertiary,
-          ),
+          style: type.quoteBody.copyWith(fontSize: 12, color: tokens.inkMuted),
         ),
         const SizedBox(height: 10),
         group([
@@ -277,7 +274,7 @@ class _Overview extends ConsumerState<DebugOverviewTab> {
           action('刷新', () => setState(_refresh), icon: FLucideIcons.refreshCw),
         ]),
         const SizedBox(height: 10),
-        Divider(height: 1, color: tokens.borderHairline),
+        Divider(height: 1, color: tokens.borderSubtle),
         const SizedBox(height: 10),
         group([
           for (final item in <(String, IconData, Future<String> Function())>[
@@ -455,7 +452,7 @@ class _Overview extends ConsumerState<DebugOverviewTab> {
                         style: type.metaMono.copyWith(
                           fontSize: 10.5,
                           color: quotaPct > 80
-                              ? tokens.semanticWarn
+                              ? tokens.semanticWarning
                               : tokens.inkSecondary,
                         ),
                       ),
@@ -465,12 +462,12 @@ class _Overview extends ConsumerState<DebugOverviewTab> {
                   DebugRulerGauge(
                     fraction: quotaPct / 100.0,
                     color: quotaPct > 80
-                        ? tokens.semanticWarn
-                        : tokens.accentEditorial,
+                        ? tokens.semanticWarning
+                        : tokens.accentPrimary,
                   ),
                   const SizedBox(height: 12),
                   for (var i = 0; i < rows.length; i++) ...<Widget>[
-                    if (i > 0) Divider(height: 1, color: tokens.borderHairline),
+                    if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 7),
                       child: Wrap(
@@ -518,7 +515,7 @@ class _Overview extends ConsumerState<DebugOverviewTab> {
                                   textAlign: TextAlign.right,
                                   style: type.metaMono.copyWith(
                                     fontSize: 11,
-                                    color: tokens.inkTertiary,
+                                    color: tokens.inkMuted,
                                   ),
                                 ),
                               ),
@@ -573,7 +570,7 @@ class _Overview extends ConsumerState<DebugOverviewTab> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   for (var i = 0; i < rows.length; i++) ...<Widget>[
-                    if (i > 0) Divider(height: 1, color: tokens.borderHairline),
+                    if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 7),
                       child: Wrap(
@@ -607,7 +604,7 @@ class _Overview extends ConsumerState<DebugOverviewTab> {
                             '${formatDebugClock(rows[i].fetchedAt)} · TTL ${rows[i].remainingSeconds == null ? '∞' : '${rows[i].remainingSeconds}s'}',
                             style: type.metaMono.copyWith(
                               fontSize: 11,
-                              color: tokens.inkTertiary,
+                              color: tokens.inkMuted,
                             ),
                           ),
                         ],

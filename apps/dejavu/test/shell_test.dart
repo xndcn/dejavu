@@ -166,9 +166,9 @@ void main() {
             builder: (context, ref, _) {
               final settings = ref.watch(appSettingsProvider);
               final tokens =
-                  settings.themePreference == DejavuThemePreference.obsidian
-                  ? DejavuThemeTokens.obsidian
-                  : DejavuThemeTokens.paper;
+                  settings.themePreference == DejavuThemePreference.xuanQi
+                  ? DejavuThemeTokens.xuanQi
+                  : DejavuThemeTokens.xuanPaper;
               return MediaQuery(
                 data: MediaQueryData(size: size),
                 child: MaterialApp(
@@ -290,7 +290,7 @@ void main() {
       tester.view.physicalSize = const Size(1200, 800);
       await tester.pumpWidget(
         MaterialApp(
-          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
           home: Scaffold(
             body: Builder(
               builder: (context) => TextButton(
@@ -322,7 +322,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           key: const ValueKey<String>('mobile_adaptive_app'),
-          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
           home: Scaffold(
             body: Builder(
               builder: (context) => TextButton(

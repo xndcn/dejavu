@@ -144,7 +144,7 @@ void main() {
     expect(hub.events.single.message, contains('× 40'));
   });
 
-  for (final theme in [DejavuThemeTokens.paper, DejavuThemeTokens.obsidian]) {
+  for (final theme in [DejavuThemeTokens.xuanPaper, DejavuThemeTokens.xuanQi]) {
     testWidgets(
       'Release unlock, tabs, offline inspection and HUD at 320px in ${theme.isDark ? 'Ink' : 'Paper'}',
       (tester) async {
@@ -443,7 +443,7 @@ void main() {
         UncontrolledProviderScope(
           container: c,
           child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
             home: Scaffold(body: SettingsPage(onLoggedOut: () {})),
           ),
         ),

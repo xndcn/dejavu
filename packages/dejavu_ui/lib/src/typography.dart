@@ -158,7 +158,7 @@ class DejavuTypography extends ThemeExtension<DejavuTypography> {
         fontSize: compactDesktop ? 11.5 : 12,
         fontWeight: FontWeight.w400,
         height: 1.25,
-        color: tokens.inkTertiary,
+        color: tokens.inkMuted,
         fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
       ),
       microCaps: TextStyle(
@@ -168,7 +168,7 @@ class DejavuTypography extends ThemeExtension<DejavuTypography> {
         fontWeight: FontWeight.w600,
         height: 1.20,
         letterSpacing: 0.9,
-        color: tokens.inkTertiary,
+        color: tokens.inkMuted,
       ),
     );
   }

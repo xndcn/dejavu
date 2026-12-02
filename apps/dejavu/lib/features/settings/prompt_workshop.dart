@@ -147,7 +147,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
       labelText: label,
       labelStyle: type.uiLabel.copyWith(
         fontSize: 12.5,
-        color: enabled ? tokens.inkSecondary : tokens.inkTertiary,
+        color: enabled ? tokens.inkSecondary : tokens.inkMuted,
       ),
       filled: true,
       fillColor: enabled
@@ -156,16 +156,16 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
       contentPadding: const EdgeInsets.all(13),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-        borderSide: BorderSide(color: tokens.borderHairline),
+        borderSide: BorderSide(color: tokens.borderSubtle),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-        borderSide: BorderSide(color: tokens.borderHairline),
+        borderSide: BorderSide(color: tokens.borderSubtle),
       ),
       disabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
         borderSide: BorderSide(
-          color: tokens.borderHairline.withValues(alpha: 0.6),
+          color: tokens.borderSubtle.withValues(alpha: 0.6),
         ),
       ),
       focusedBorder: OutlineInputBorder(
@@ -217,7 +217,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
                 icon: Icon(
                   copied ? FLucideIcons.check : FLucideIcons.copy,
                   size: 15,
-                  color: copied ? tokens.semanticTrade : tokens.inkSecondary,
+                  color: copied ? tokens.semanticPositive : tokens.inkSecondary,
                 ),
               ),
               child: Flexible(
@@ -340,7 +340,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
                 ].indexed) ...<Widget>[
                   if (idx > 0) ...<Widget>[
                     const SizedBox(height: 12),
-                    Divider(height: 1, color: tokens.borderHairline),
+                    Divider(height: 1, color: tokens.borderSubtle),
                     const SizedBox(height: 10),
                   ],
                   Text(group.$2, style: type.microCaps),
@@ -423,7 +423,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
                               vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              color: tokens.semanticWarn.withValues(
+                              color: tokens.semanticWarning.withValues(
                                 alpha: 0.12,
                               ),
                               borderRadius: BorderRadius.circular(
@@ -434,7 +434,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
                               '未保存更改',
                               style: type.metaMono.copyWith(
                                 fontSize: 10,
-                                color: tokens.semanticWarn,
+                                color: tokens.semanticWarning,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -443,7 +443,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
                     ),
                     Text(
                       '${activeText.runes.length} 字 · 约 $tokenCount Token',
-                      style: type.metaMono.copyWith(color: tokens.inkTertiary),
+                      style: type.metaMono.copyWith(color: tokens.inkMuted),
                     ),
                   ],
                 ),
@@ -516,7 +516,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
                         .join(' · '),
                     style: type.metaMono.copyWith(
                       fontSize: 10.5,
-                      color: tokens.inkTertiary,
+                      color: tokens.inkMuted,
                       height: 1.45,
                     ),
                   ),
@@ -573,7 +573,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
                               '自动保护',
                               style: type.metaMono.copyWith(
                                 fontSize: 9.5,
-                                color: tokens.inkTertiary,
+                                color: tokens.inkMuted,
                               ),
                             ),
                           ),
@@ -630,7 +630,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
                                   '关闭自动格式保护，由你编写完整提示词并自行维护引用标记',
                                   style: type.metaMono.copyWith(
                                     fontSize: 10.5,
-                                    color: tokens.inkTertiary,
+                                    color: tokens.inkMuted,
                                   ),
                                 ),
                               ],
@@ -779,7 +779,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
                       vertical: 8,
                     ),
                     decoration: BoxDecoration(
-                      color: tokens.semanticTrade.withValues(alpha: 0.10),
+                      color: tokens.semanticPositive.withValues(alpha: 0.10),
                       borderRadius: BorderRadius.circular(
                         DejavuThemeTokens.rSm,
                       ),
@@ -789,14 +789,14 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
                         Icon(
                           FLucideIcons.check,
                           size: 13.5,
-                          color: tokens.semanticTrade,
+                          color: tokens.semanticPositive,
                         ),
                         const SizedBox(width: 7),
                         Expanded(
                           child: Text(
                             _notice!,
                             style: type.metaMono.copyWith(
-                              color: tokens.semanticTrade,
+                              color: tokens.semanticPositive,
                             ),
                           ),
                         ),

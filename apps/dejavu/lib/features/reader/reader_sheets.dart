@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/providers.dart';
 
 /// Bespoke `Aa` Typography & Reading Canvas Studio sheet replacing raw Material
-/// Slider/Switch popovers with miniature Paper/Obsidian/System theme swatch cards,
+/// Slider/Switch popovers with 4-card Chinese pigment theme swatch cards,
 /// tactile `A- / px / A+` font stepper + precision hairline ruler, and Serif/Sans specimens.
 /// Adapts cleanly to an elevated centered dialog on desktop and a bottom sheet on mobile.
 Future<void> showEditorialTypographySheet(BuildContext context) {
@@ -58,7 +58,7 @@ Future<void> showEditorialTypographySheet(BuildContext context) {
                     Text(
                       '${settings.bodyFontSize.toStringAsFixed(1)} px',
                       style: type.metaMono.copyWith(
-                        color: tokens.accentEditorial,
+                        color: tokens.accentPrimary,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -199,7 +199,7 @@ Future<void> showHapticPageScrubberSheet(
                   decoration: BoxDecoration(
                     color: tokens.bgCanvas,
                     borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-                    border: Border.all(color: tokens.borderHairline),
+                    border: Border.all(color: tokens.borderSubtle),
                   ),
                   child: Row(
                     children: <Widget>[
@@ -215,14 +215,14 @@ Future<void> showHapticPageScrubberSheet(
                                 fontFeatures: const <FontFeature>[
                                   FontFeature.tabularFigures(),
                                 ],
-                                color: tokens.accentEditorial,
+                                color: tokens.accentPrimary,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               range ?? '楼层范围待加载',
                               style: type.metaMono.copyWith(
-                                color: tokens.inkTertiary,
+                                color: tokens.inkMuted,
                               ),
                             ),
                           ],
@@ -329,10 +329,10 @@ class _TypeSpecimenCard extends StatelessWidget {
           duration: DejavuMotion.micro(context),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
           decoration: BoxDecoration(
-            color: selected ? tokens.accentEditorialSoft : tokens.bgCanvas,
+            color: selected ? tokens.accentPrimarySoft : tokens.bgCanvas,
             borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
             border: Border.all(
-              color: selected ? tokens.accentEditorial : tokens.borderHairline,
+              color: selected ? tokens.accentPrimary : tokens.borderSubtle,
               width: selected ? 1.5 : 1,
             ),
           ),
@@ -348,7 +348,7 @@ class _TypeSpecimenCard extends StatelessWidget {
                   fontFamilyFallback: fontFallback,
                   fontSize: 22,
                   fontWeight: FontWeight.w700,
-                  color: selected ? tokens.accentEditorial : tokens.inkPrimary,
+                  color: selected ? tokens.accentPrimary : tokens.inkPrimary,
                 ),
               ),
               Text(
@@ -358,9 +358,7 @@ class _TypeSpecimenCard extends StatelessWidget {
                   fontFamilyFallback: fontFallback,
                   fontSize: 12.5,
                   fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: selected
-                      ? tokens.accentEditorial
-                      : tokens.inkSecondary,
+                  color: selected ? tokens.accentPrimary : tokens.inkSecondary,
                 ),
               ),
             ],
@@ -400,7 +398,7 @@ class _FontStepButton extends StatelessWidget {
             decoration: BoxDecoration(
               color: tokens.bgSubtle,
               borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              border: Border.all(color: tokens.borderHairline),
+              border: Border.all(color: tokens.borderSubtle),
             ),
             child: Text(
               label,

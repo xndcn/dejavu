@@ -512,10 +512,7 @@ class _ImageGroupSection extends StatelessWidget {
           decoration: BoxDecoration(
             color: tokens.bgCanvas,
             borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-            border: Border.all(
-              color: tokens.borderHairline,
-              width: borderWidth,
-            ),
+            border: Border.all(color: tokens.borderSubtle, width: borderWidth),
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm - 1),
@@ -699,7 +696,7 @@ class _FoldOverlayMaskState extends State<_FoldOverlayMask> {
             behavior: HitTestBehavior.opaque,
             onTap: widget.onExpandRemaining,
             child: ColoredBox(
-              color: DejavuThemeTokens.obsidian.bgCanvas.withValues(
+              color: DejavuThemeTokens.xuanQi.bgCanvas.withValues(
                 alpha: overlayAlpha,
               ),
               child: Center(
@@ -789,7 +786,7 @@ class _ImageGroupHeaderBar extends StatelessWidget {
               : '图组 · $totalCount 张');
 
     final dotColor = isExpandedColumn
-        ? tokens.accentEditorial
+        ? tokens.accentPrimary
         : tokens.borderStrong;
 
     final statusLead = Row(
@@ -901,10 +898,10 @@ class _ImageGroupHeaderBar extends StatelessWidget {
           borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
           border: Border.all(
             color: isExpandedColumn
-                ? tokens.accentEditorial.withValues(
+                ? tokens.accentPrimary.withValues(
                     alpha: tokens.isDark ? 0.30 : 0.24,
                   )
-                : tokens.borderHairline,
+                : tokens.borderSubtle,
           ),
         ),
         child: content,
@@ -945,20 +942,20 @@ class _HeaderActionChipState extends State<_HeaderActionChip> {
     final baseBg = widget.emphasized
         ? (_hovered
               ? Color.alphaBlend(
-                  tokens.accentEditorial.withValues(
+                  tokens.accentPrimary.withValues(
                     alpha: tokens.isDark ? 0.20 : 0.14,
                   ),
                   tokens.bgSubtle,
                 )
-              : tokens.accentEditorialSoft)
+              : tokens.accentPrimarySoft)
         : (_hovered ? tokens.bgActive : tokens.bgSurface);
     final effectiveBg = Color.alphaBlend(baseBg, tokens.bgSubtle);
     final fg = widget.emphasized
-        ? adaptForumColor(tokens.accentEditorial, effectiveBg, minContrast: 4.6)
+        ? adaptForumColor(tokens.accentPrimary, effectiveBg, minContrast: 4.6)
         : adaptForumColor(tokens.inkPrimary, effectiveBg, minContrast: 4.6);
     final borderColor = widget.emphasized
-        ? tokens.accentEditorial.withValues(alpha: tokens.isDark ? 0.42 : 0.34)
-        : (_hovered ? tokens.borderStrong : tokens.borderHairline);
+        ? tokens.accentPrimary.withValues(alpha: tokens.isDark ? 0.42 : 0.34)
+        : (_hovered ? tokens.borderStrong : tokens.borderSubtle);
 
     return Semantics(
       button: true,

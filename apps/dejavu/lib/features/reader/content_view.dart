@@ -341,7 +341,7 @@ class PostContentView extends StatelessWidget {
               child: Text(
                 block.list!.ordered ? '•' : '·',
                 style: blockStyle.copyWith(
-                  color: tokens.accentEditorial,
+                  color: tokens.accentPrimary,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -394,7 +394,7 @@ class PostContentView extends StatelessWidget {
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
         border: Border(
           left: BorderSide(
-            color: canLocate ? tokens.accentEditorial : tokens.borderStrong,
+            color: canLocate ? tokens.accentPrimary : tokens.borderStrong,
             width: 2.5,
           ),
         ),
@@ -409,7 +409,7 @@ class PostContentView extends StatelessWidget {
               borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
               child: Row(
                 children: <Widget>[
-                  Icon(FLucideIcons.quote, size: 12, color: tokens.inkTertiary),
+                  Icon(FLucideIcons.quote, size: 12, color: tokens.inkMuted),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
@@ -430,14 +430,14 @@ class PostContentView extends StatelessWidget {
                           '定位原楼',
                           style: type.metaMono.copyWith(
                             fontSize: 10.5,
-                            color: tokens.accentEditorial,
+                            color: tokens.accentPrimary,
                           ),
                         ),
                         const SizedBox(width: 2),
                         Icon(
                           FLucideIcons.arrowUpRight,
                           size: 11,
-                          color: tokens.accentEditorial,
+                          color: tokens.accentPrimary,
                         ),
                       ],
                     ),
@@ -487,22 +487,22 @@ class _SmartVideoEmbedCard extends StatelessWidget {
     ) = switch (block.platform) {
       VideoPlatform.bilibili => (
         'BILIBILI',
-        const Color(0xFFD64579),
+        tokens.accentPrimary,
         FLucideIcons.play,
       ),
       VideoPlatform.youtube => (
         'YOUTUBE',
-        const Color(0xFFCC2B2B),
+        tokens.accentPrimary,
         FLucideIcons.play,
       ),
       VideoPlatform.douyin => (
         'DOUYIN',
-        tokens.inkPrimary,
+        tokens.inkSecondary,
         FLucideIcons.clapperboard,
       ),
       VideoPlatform.directVideo => (
         'VIDEO STREAM',
-        tokens.accentEditorial,
+        tokens.accentPrimary,
         FLucideIcons.film,
       ),
       null => (
@@ -630,7 +630,7 @@ class _SmartVideoEmbedCard extends StatelessWidget {
                           block.url,
                           style: type.metaMono.copyWith(
                             fontSize: 10.5,
-                            color: tokens.inkTertiary,
+                            color: tokens.inkMuted,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -689,7 +689,7 @@ class _CodeBlockViewState extends State<_CodeBlockView> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: tokens.borderHairline)),
+              border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
             ),
             child: Row(
               children: <Widget>[
@@ -713,7 +713,7 @@ class _CodeBlockViewState extends State<_CodeBlockView> {
                           _copied ? FLucideIcons.check : FLucideIcons.copy,
                           size: 12,
                           color: _copied
-                              ? tokens.semanticTrade
+                              ? tokens.semanticPositive
                               : tokens.inkSecondary,
                         ),
                         const SizedBox(width: 4),
@@ -722,7 +722,7 @@ class _CodeBlockViewState extends State<_CodeBlockView> {
                           style: type.metaMono.copyWith(
                             fontSize: 11,
                             color: _copied
-                                ? tokens.semanticTrade
+                                ? tokens.semanticPositive
                                 : tokens.inkSecondary,
                           ),
                         ),
@@ -765,7 +765,7 @@ class _NoticeBlockView extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.bgSubtle,
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-        border: Border.all(color: tokens.borderHairline),
+        border: Border.all(color: tokens.borderSubtle),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -775,7 +775,7 @@ class _NoticeBlockView extends StatelessWidget {
                 ? FLucideIcons.shieldAlert
                 : FLucideIcons.info,
             size: 14,
-            color: tokens.inkTertiary,
+            color: tokens.inkMuted,
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -824,7 +824,7 @@ class _FallbackBlockView extends StatelessWidget {
               child: Text(
                 '在浏览器中查看原楼 ↗',
                 style: type.metaMono.copyWith(
-                  color: tokens.accentEditorial,
+                  color: tokens.accentPrimary,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -928,7 +928,7 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
 
         Color? color;
         if (inline.href != null) {
-          color = tokens.accentEditorial;
+          color = tokens.accentPrimary;
         } else if (inline.color != null) {
           color = adaptForumColor(
             Color(inline.color!),
@@ -973,7 +973,7 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
             child: inline.url == null || widget.imageWidgetBuilder != null
                 ? Text(
                     '[${inline.code}]',
-                    style: type.metaMono.copyWith(color: tokens.inkTertiary),
+                    style: type.metaMono.copyWith(color: tokens.inkMuted),
                   )
                 : SizedBox(
                     width: 20,
@@ -991,7 +991,7 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
                             '[${inline.code}]',
                             style: type.metaMono.copyWith(
                               fontSize: 10,
-                              color: tokens.inkTertiary,
+                              color: tokens.inkMuted,
                             ),
                           );
                         }
@@ -1015,7 +1015,7 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
         return TextSpan(
           text: author == null || author.isEmpty ? label : '$label $author',
           style: type.metaMono.copyWith(
-            color: tokens.accentEditorial,
+            color: tokens.accentPrimary,
             fontWeight: FontWeight.w600,
           ),
           recognizer: recognizer,
@@ -1026,7 +1026,7 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
         return TextSpan(
           text: '@${inline.name}',
           style: baseStyle.copyWith(
-            color: tokens.accentEditorial,
+            color: tokens.accentPrimary,
             fontWeight: FontWeight.w500,
           ),
         );

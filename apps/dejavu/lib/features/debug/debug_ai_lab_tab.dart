@@ -341,7 +341,7 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
                       borderRadius: BorderRadius.circular(
                         DejavuThemeTokens.rSm,
                       ),
-                      border: Border.all(color: tokens.borderHairline),
+                      border: Border.all(color: tokens.borderSubtle),
                     ),
                     child: ListView.separated(
                       shrinkWrap: true,
@@ -386,7 +386,7 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
                                     size: 13,
                                     color: selected
                                         ? tokens.accentAi
-                                        : tokens.inkTertiary,
+                                        : tokens.inkMuted,
                                   ),
                                   const SizedBox(width: 7),
                                   Expanded(
@@ -504,7 +504,7 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
               const SizedBox(height: 8),
               DebugRulerGauge(
                 fraction: (v.contextPercent / 100.0).clamp(0.0, 1.0),
-                color: v.willChunk ? tokens.semanticWarn : tokens.accentAi,
+                color: v.willChunk ? tokens.semanticWarning : tokens.accentAi,
               ),
               for (final msg in v.messages) ...<Widget>[
                 const SizedBox(height: 10),
@@ -627,7 +627,7 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
                 decoration: BoxDecoration(
                   color: tokens.bgSubtle,
                   borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                  border: Border.all(color: tokens.borderHairline),
+                  border: Border.all(color: tokens.borderSubtle),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -711,7 +711,7 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
                           ),
                       ],
                       primaryColor: tokens.accentAi,
-                      secondaryColor: tokens.semanticTrade,
+                      secondaryColor: tokens.semanticPositive,
                       primaryLabel: '首字 TTFT',
                       secondaryLabel: '流式生成',
                     ),
@@ -812,14 +812,11 @@ class _AiTraceTileState extends State<_AiTraceTile> {
       ),
       subtitle: Text(
         '${e.operation} · TTFT ${e.ttftMs ?? '—'} ms · ${e.tokensPerSecond.toStringAsFixed(1)} tok/s · ${e.chunkCount} chunks',
-        style: type.metaMono.copyWith(fontSize: 11, color: tokens.inkTertiary),
+        style: type.metaMono.copyWith(fontSize: 11, color: tokens.inkMuted),
       ),
       trailing: Text(
         formatDebugClock(e.timestamp),
-        style: type.metaMono.copyWith(
-          fontSize: 10.5,
-          color: tokens.inkTertiary,
-        ),
+        style: type.metaMono.copyWith(fontSize: 10.5, color: tokens.inkMuted),
       ),
       details: () {
         final payload = pretty({

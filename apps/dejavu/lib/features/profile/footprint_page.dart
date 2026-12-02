@@ -128,12 +128,12 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                       decoration: InputDecoration(
                         hintText: '搜索读过的标题或作者…',
                         hintStyle: type.uiLabel.copyWith(
-                          color: tokens.inkTertiary,
+                          color: tokens.inkMuted,
                         ),
                         prefixIcon: Icon(
                           FLucideIcons.search,
                           size: 16,
-                          color: tokens.inkTertiary,
+                          color: tokens.inkMuted,
                         ),
                         filled: true,
                         fillColor: tokens.bgSurface,
@@ -146,13 +146,13 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                           borderRadius: BorderRadius.circular(
                             DejavuThemeTokens.rSm,
                           ),
-                          borderSide: BorderSide(color: tokens.borderHairline),
+                          borderSide: BorderSide(color: tokens.borderSubtle),
                         ),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(
                             DejavuThemeTokens.rSm,
                           ),
-                          borderSide: BorderSide(color: tokens.borderHairline),
+                          borderSide: BorderSide(color: tokens.borderSubtle),
                         ),
                       ),
                     ),
@@ -169,7 +169,7 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                   ],
                 ),
               ),
-              Divider(height: 1, color: tokens.borderHairline),
+              Divider(height: 1, color: tokens.borderSubtle),
               Expanded(
                 child: _loading
                     ? const Center(
@@ -185,7 +185,7 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                         itemCount: _items.length + (_hasMore ? 1 : 0),
                         separatorBuilder: (_, _) =>
-                            Divider(height: 1, color: tokens.borderHairline),
+                            Divider(height: 1, color: tokens.borderSubtle),
                         itemBuilder: (context, idx) {
                           if (idx == _items.length) {
                             return EditorialButton(
@@ -231,7 +231,7 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                               icon: Icon(
                                 FLucideIcons.x,
                                 size: 15,
-                                color: tokens.inkTertiary,
+                                color: tokens.inkMuted,
                               ),
                               onPressed: () => unawaited(_deleteItem(item)),
                             ),

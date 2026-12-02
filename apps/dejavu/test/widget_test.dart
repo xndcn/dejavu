@@ -8,7 +8,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       MaterialApp(
-        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
         home: const Scaffold(body: Center(child: Text('DÉJÀ VU'))),
       ),
     );

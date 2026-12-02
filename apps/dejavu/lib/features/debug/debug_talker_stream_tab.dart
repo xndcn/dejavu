@@ -117,7 +117,7 @@ class _Timeline extends ConsumerState<DebugTalkerStreamTab> {
                         formatDebugClockMs(e.time),
                         style: type.metaMono.copyWith(
                           fontSize: 10.5,
-                          color: tokens.inkTertiary,
+                          color: tokens.inkMuted,
                         ),
                       ),
                       details: () {

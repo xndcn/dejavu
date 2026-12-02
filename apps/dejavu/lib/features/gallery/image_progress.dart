@@ -134,8 +134,8 @@ class _ImageProgressState extends State<ImageProgress>
           ring: widget.ring,
           complete: widget.complete,
           accent: widget.complete
-              ? tokens.semanticTrade
-              : tokens.accentEditorial,
+              ? tokens.semanticPositive
+              : tokens.accentPrimary,
           track: widget.ring
               ? tokens.inkPrimary.withValues(alpha: .20)
               : tokens.photoProgressTrack,
@@ -149,7 +149,7 @@ class _ImageProgressState extends State<ImageProgress>
                   ? Icon(
                       FLucideIcons.check,
                       size: 10,
-                      color: tokens.semanticTrade,
+                      color: tokens.semanticPositive,
                     )
                   : null,
             )

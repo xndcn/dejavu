@@ -176,8 +176,9 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       PaletteCommand(
         id: 'act_theme',
         group: '视图',
-        title: '切换主题：Editorial Paper ↔ Obsidian Ink',
-        keywords: 'theme dark light paper obsidian 暗色 亮色 主题',
+        title: '轮切中国传统色主题：素宣 → 松烟 → 玄漆',
+        keywords:
+            'theme dark light xuan paper songyan xuanqi 素宣 松烟 玄漆 暗色 亮色 主题',
         icon: FLucideIcons.contrast,
         shortcutHint: 'T',
         onRun: () {
@@ -186,6 +187,46 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
               .read(appSettingsProvider.notifier)
               .toggleThemeQuick(currentlyDark: isDark);
         },
+      ),
+      PaletteCommand(
+        id: 'act_theme_xuan_paper',
+        group: '视图',
+        title: '切换主题：素宣（暖纸朱砂）',
+        keywords: 'theme light xuan paper 素宣 亮色 暖纸 朱砂 主题',
+        icon: FLucideIcons.sun,
+        onRun: () => ref
+            .read(appSettingsProvider.notifier)
+            .updateAppearance(themePreference: DejavuThemePreference.xuanPaper),
+      ),
+      PaletteCommand(
+        id: 'act_theme_song_yan',
+        group: '视图',
+        title: '切换主题：松烟（暖墨琥珀）',
+        keywords: 'theme dark songyan 松烟 暗色 暖墨 琥珀 护眼 主题',
+        icon: FLucideIcons.moon,
+        onRun: () => ref
+            .read(appSettingsProvider.notifier)
+            .updateAppearance(themePreference: DejavuThemePreference.songYan),
+      ),
+      PaletteCommand(
+        id: 'act_theme_xuan_qi',
+        group: '视图',
+        title: '切换主题：玄漆（汉漆丹砂）',
+        keywords: 'theme dark xuanqi oled 玄漆 暗色 汉漆 丹砂 主题',
+        icon: FLucideIcons.moon,
+        onRun: () => ref
+            .read(appSettingsProvider.notifier)
+            .updateAppearance(themePreference: DejavuThemePreference.xuanQi),
+      ),
+      PaletteCommand(
+        id: 'act_theme_system',
+        group: '视图',
+        title: '切换主题：跟随系统（素宣 / 玄漆）',
+        keywords: 'theme system auto 跟随系统 自动 主题',
+        icon: FLucideIcons.monitor,
+        onRun: () => ref
+            .read(appSettingsProvider.notifier)
+            .updateAppearance(themePreference: DejavuThemePreference.system),
       ),
       PaletteCommand(
         id: 'act_cheatsheet',
@@ -318,7 +359,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                       Icon(
                         FLucideIcons.search,
                         size: 16,
-                        color: tokens.inkTertiary,
+                        color: tokens.inkMuted,
                       ),
                       const SizedBox(width: 10),
                       Expanded(
@@ -330,7 +371,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                           style: type.uiLabel.copyWith(fontSize: 14.5),
                           decoration: InputDecoration(
                             hintText: '输入指令、版块或主题名…',
-                            hintStyle: TextStyle(color: tokens.inkTertiary),
+                            hintStyle: TextStyle(color: tokens.inkMuted),
                             border: InputBorder.none,
                             isDense: true,
                             contentPadding: EdgeInsets.zero,
@@ -342,7 +383,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                     ],
                   ),
                 ),
-                Divider(height: 1, color: tokens.borderHairline),
+                Divider(height: 1, color: tokens.borderSubtle),
                 Flexible(
                   child: filtered.isEmpty
                       ? Padding(
@@ -350,7 +391,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                           child: Text(
                             '未找到匹配指令',
                             style: type.uiLabel.copyWith(
-                              color: tokens.inkTertiary,
+                              color: tokens.inkMuted,
                             ),
                           ),
                         )
@@ -391,7 +432,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                                       cmd.icon,
                                       size: 15,
                                       color: active
-                                          ? tokens.accentEditorial
+                                          ? tokens.accentPrimary
                                           : tokens.inkSecondary,
                                     ),
                                     const SizedBox(width: 10),
@@ -409,7 +450,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                                       cmd.group,
                                       style: type.metaMono.copyWith(
                                         fontSize: 10.5,
-                                        color: tokens.inkTertiary,
+                                        color: tokens.inkMuted,
                                       ),
                                     ),
                                     if (cmd.shortcutHint != null) ...<Widget>[
@@ -423,7 +464,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                           },
                         ),
                 ),
-                Divider(height: 1, color: tokens.borderHairline),
+                Divider(height: 1, color: tokens.borderSubtle),
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
@@ -438,7 +479,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                         '选择',
                         style: type.metaMono.copyWith(
                           fontSize: 10.5,
-                          color: tokens.inkTertiary,
+                          color: tokens.inkMuted,
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -448,7 +489,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                         '执行',
                         style: type.metaMono.copyWith(
                           fontSize: 10.5,
-                          color: tokens.inkTertiary,
+                          color: tokens.inkMuted,
                         ),
                       ),
                       const Spacer(),
@@ -456,7 +497,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                         '共 ${filtered.length} 项',
                         style: type.metaMono.copyWith(
                           fontSize: 10.5,
-                          color: tokens.inkTertiary,
+                          color: tokens.inkMuted,
                         ),
                       ),
                     ],

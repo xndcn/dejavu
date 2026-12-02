@@ -835,7 +835,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                 decoration: BoxDecoration(
                   color: tokens.bgSurface,
                   border: Border(
-                    bottom: BorderSide(color: tokens.borderHairline),
+                    bottom: BorderSide(color: tokens.borderSubtle),
                   ),
                 ),
                 child: Column(
@@ -1000,7 +1000,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                   )
                 else
                   RefreshIndicator(
-                    color: tokens.accentEditorial,
+                    color: tokens.accentPrimary,
                     backgroundColor: tokens.bgSurface,
                     onRefresh: () => _reload(force: true, isStartup: false),
                     child: Scrollbar(
@@ -1130,7 +1130,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                         key: const Key('feed_new_posts_pill'),
                         icon: FLucideIcons.arrowUp,
                         label: _updateLabel,
-                        accentColor: tokens.accentEditorial,
+                        accentColor: tokens.accentPrimary,
                         onTap: _applyPendingFreshPage,
                         onDismiss: _dismissPendingFreshPage,
                       ),
@@ -1149,7 +1149,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                     builder: (_, fraction, _) => LinearProgressIndicator(
                       value: fraction,
                       minHeight: 3,
-                      color: tokens.accentEditorial,
+                      color: tokens.accentPrimary,
                       backgroundColor: Colors.transparent,
                     ),
                   )
@@ -1166,7 +1166,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       key: const Key('feed_unread_toggle'),
       icon: unreadOnly ? FLucideIcons.circleDot : FLucideIcons.filter,
       active: unreadOnly,
-      accentColor: tokens.accentEditorial,
+      accentColor: tokens.accentPrimary,
       onTap: () {
         unawaited(HapticFeedback.selectionClick());
         _toggleUnread();
@@ -1228,7 +1228,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                   ? Icon(
                       FLucideIcons.check,
                       size: 16,
-                      color: tokens.accentEditorial,
+                      color: tokens.accentPrimary,
                     )
                   : null,
               onTap: () {
@@ -1246,7 +1246,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                     ? Icon(
                         FLucideIcons.check,
                         size: 16,
-                        color: tokens.accentEditorial,
+                        color: tokens.accentPrimary,
                       )
                     : null,
                 onTap: () {
@@ -1285,12 +1285,12 @@ class _InlineNewPostsStrip extends StatelessWidget {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: tokens.accentEditorial.withValues(
+        color: tokens.accentPrimary.withValues(
           alpha: tokens.isDark ? 0.14 : 0.075,
         ),
         border: Border(
           bottom: BorderSide(
-            color: tokens.accentEditorial.withValues(alpha: 0.28),
+            color: tokens.accentPrimary.withValues(alpha: 0.28),
           ),
         ),
       ),
@@ -1305,7 +1305,7 @@ class _InlineNewPostsStrip extends StatelessWidget {
                 Icon(
                   FLucideIcons.arrowUp,
                   size: 13.5,
-                  color: tokens.accentEditorial,
+                  color: tokens.accentPrimary,
                 ),
                 const SizedBox(width: 7),
                 Expanded(
@@ -1314,7 +1314,7 @@ class _InlineNewPostsStrip extends StatelessWidget {
                     style: type.uiLabel.copyWith(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
-                      color: tokens.accentEditorial,
+                      color: tokens.accentPrimary,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1325,11 +1325,7 @@ class _InlineNewPostsStrip extends StatelessWidget {
                   onTap: onDismiss,
                   child: Padding(
                     padding: const EdgeInsets.all(4),
-                    child: Icon(
-                      Icons.close,
-                      size: 14,
-                      color: tokens.inkTertiary,
-                    ),
+                    child: Icon(Icons.close, size: 14, color: tokens.inkMuted),
                   ),
                 ),
               ],
@@ -1359,7 +1355,7 @@ class _InlinePinnedDrawer extends StatelessWidget {
       width: double.infinity,
       decoration: BoxDecoration(
         color: tokens.bgCanvas,
-        border: Border(bottom: BorderSide(color: tokens.borderHairline)),
+        border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
       ),
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
       child: Column(
@@ -1377,7 +1373,7 @@ class _InlinePinnedDrawer extends StatelessWidget {
                     Icon(
                       FLucideIcons.pin,
                       size: 13,
-                      color: tokens.accentEditorial,
+                      color: tokens.accentPrimary,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -1396,7 +1392,7 @@ class _InlinePinnedDrawer extends StatelessWidget {
                       '${stickyThreads[i].replyCount}',
                       style: type.metaMono.copyWith(
                         fontSize: 11,
-                        color: tokens.inkTertiary,
+                        color: tokens.inkMuted,
                       ),
                     ),
                   ],
@@ -1404,7 +1400,7 @@ class _InlinePinnedDrawer extends StatelessWidget {
               ),
             ),
             if (i < stickyThreads.length - 1)
-              Divider(height: 1, color: tokens.borderHairline),
+              Divider(height: 1, color: tokens.borderSubtle),
           ],
         ],
       ),
@@ -1442,7 +1438,7 @@ class _BoardTab extends StatelessWidget {
                 label,
                 style: type.sectionHeading.copyWith(
                   fontSize: 16.5,
-                  color: active ? tokens.inkPrimary : tokens.inkTertiary,
+                  color: active ? tokens.inkPrimary : tokens.inkMuted,
                 ),
               ),
               if (showCaret) ...<Widget>[
@@ -1450,7 +1446,7 @@ class _BoardTab extends StatelessWidget {
                 Icon(
                   FLucideIcons.chevronDown,
                   size: 14,
-                  color: active ? tokens.accentEditorial : tokens.inkTertiary,
+                  color: active ? tokens.accentPrimary : tokens.inkMuted,
                 ),
               ],
             ],
@@ -1462,7 +1458,7 @@ class _BoardTab extends StatelessWidget {
             height: 2,
             width: active ? 24 : 0,
             decoration: BoxDecoration(
-              color: tokens.accentEditorial,
+              color: tokens.accentPrimary,
               borderRadius: BorderRadius.circular(1),
             ),
           ),
@@ -1492,7 +1488,7 @@ class _MastheadActionPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final fg = active ? tokens.accentEditorial : tokens.inkSecondary;
+    final fg = active ? tokens.accentPrimary : tokens.inkSecondary;
 
     return TactilePress(
       child: InkWell(
@@ -1502,12 +1498,12 @@ class _MastheadActionPill extends StatelessWidget {
           duration: DejavuMotion.micro(context),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
           decoration: BoxDecoration(
-            color: active ? tokens.accentEditorialSoft : tokens.bgSubtle,
+            color: active ? tokens.accentPrimarySoft : tokens.bgSubtle,
             borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
             border: Border.all(
               color: active
-                  ? tokens.accentEditorial.withValues(alpha: 0.35)
-                  : tokens.borderHairline,
+                  ? tokens.accentPrimary.withValues(alpha: 0.35)
+                  : tokens.borderSubtle,
             ),
           ),
           child: Row(
@@ -1569,7 +1565,7 @@ class _MastheadIconToggle extends StatelessWidget {
             border: Border.all(
               color: active
                   ? accentColor.withValues(alpha: 0.4)
-                  : tokens.borderHairline,
+                  : tokens.borderSubtle,
             ),
           ),
           child: Icon(
@@ -1604,13 +1600,11 @@ class _FeedDateDivider extends StatelessWidget {
     final tickColor = tokens.isDark ? tokens.inkSecondary : tokens.borderStrong;
     final labelInk = tokens.isDark ? tokens.inkPrimary : tokens.inkSecondary;
     final dateInk = adaptForumColor(
-      tokens.isDark ? tokens.inkSecondary : tokens.inkTertiary,
+      tokens.isDark ? tokens.inkSecondary : tokens.inkMuted,
       surface,
       minContrast: 4.5,
     );
-    final eyebrowBase = tokens.isDark
-        ? tokens.inkSecondary
-        : tokens.inkTertiary;
+    final eyebrowBase = tokens.isDark ? tokens.inkSecondary : tokens.inkMuted;
     final eyebrowInk = adaptForumColor(
       Color.alphaBlend(eyebrowBase.withValues(alpha: 0.85), surface),
       surface,
@@ -1618,12 +1612,12 @@ class _FeedDateDivider extends StatelessWidget {
     );
     final date = bucket.dateLabel;
     final topHairline = BorderSide(
-      color: tokens.isDark ? tokens.borderStrong : tokens.borderHairline,
+      color: tokens.isDark ? tokens.borderStrong : tokens.borderSubtle,
     );
     final bottomHairline = BorderSide(
       color: tokens.isDark
-          ? Color.lerp(tokens.borderHairline, tokens.borderStrong, 0.7)!
-          : tokens.borderHairline,
+          ? Color.lerp(tokens.borderSubtle, tokens.borderStrong, 0.7)!
+          : tokens.borderSubtle,
     );
     return Semantics(
       header: true,
@@ -1733,7 +1727,7 @@ class _FeedSkeletonRow extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     return DecoratedBox(
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: tokens.borderHairline)),
+        border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
       ),
       // Reserve the same space as the row's right state border and divider.
       child: Padding(

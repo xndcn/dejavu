@@ -8,7 +8,7 @@ import 'typography.dart';
 import 'typography_fonts.dart';
 
 /// Architectural surface with 1px hairline border and subtle optical depth
-/// (Obsidian 1px top specular highlight / Paper soft ambient shadow).
+/// (dark 1px top specular highlight / light soft ambient paper shadow).
 class DejavuSurface extends StatelessWidget {
   const DejavuSurface({
     required this.child,
@@ -37,7 +37,7 @@ class DejavuSurface extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: radius,
-        border: Border.all(color: borderColor ?? tokens.borderHairline),
+        border: Border.all(color: borderColor ?? tokens.borderSubtle),
         boxShadow: elevated
             ? <BoxShadow>[
                 BoxShadow(
@@ -165,7 +165,7 @@ class EditorialEmptyState extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: tokens.bgSubtle,
                   borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-                  border: Border.all(color: tokens.borderHairline),
+                  border: Border.all(color: tokens.borderSubtle),
                 ),
                 child: Icon(icon, size: 20, color: tokens.inkSecondary),
               ),
@@ -179,7 +179,7 @@ class EditorialEmptyState extends StatelessWidget {
                 const SizedBox(height: 8),
                 Text(
                   subtitle!,
-                  style: type.quoteBody.copyWith(color: tokens.inkTertiary),
+                  style: type.quoteBody.copyWith(color: tokens.inkMuted),
                   textAlign: TextAlign.center,
                 ),
               ],
@@ -221,7 +221,7 @@ class EditorialStatusBanner extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final color = switch (tone) {
-      EditorialBannerTone.warn => tokens.semanticWarn,
+      EditorialBannerTone.warn => tokens.semanticWarning,
       EditorialBannerTone.danger => tokens.semanticDanger,
       EditorialBannerTone.ai => tokens.accentAi,
     };
@@ -326,19 +326,19 @@ class EditorialButton extends StatelessWidget {
 
     final (Color bg, Color fg, Color border) = switch (variant) {
       EditorialButtonVariant.primary => (
-        tokens.accentEditorialFilled,
-        const Color(0xFFFCFBF8),
+        tokens.accentPrimary,
+        tokens.inkOnAccent,
         Colors.transparent,
       ),
       EditorialButtonVariant.ai => (
-        tokens.accentAiFilled,
-        const Color(0xFFFCFBF8),
+        tokens.accentAi,
+        tokens.inkOnAccent,
         Colors.transparent,
       ),
       EditorialButtonVariant.subtle => (
         tokens.bgSubtle,
         tokens.inkPrimary,
-        tokens.borderHairline,
+        tokens.borderSubtle,
       ),
       EditorialButtonVariant.ghost => (
         Colors.transparent,
@@ -349,13 +349,13 @@ class EditorialButton extends StatelessWidget {
 
     final Color hoverColor = switch (variant) {
       EditorialButtonVariant.primary ||
-      EditorialButtonVariant.ai => const Color(0x18FFFFFF),
+      EditorialButtonVariant.ai => tokens.inkOnAccent.withValues(alpha: 0.12),
       EditorialButtonVariant.subtle || EditorialButtonVariant.ghost =>
         tokens.inkPrimary.withValues(alpha: tokens.isDark ? 0.08 : 0.05),
     };
     final Color splashColor = switch (variant) {
       EditorialButtonVariant.primary ||
-      EditorialButtonVariant.ai => const Color(0x26FFFFFF),
+      EditorialButtonVariant.ai => tokens.inkOnAccent.withValues(alpha: 0.20),
       EditorialButtonVariant.subtle || EditorialButtonVariant.ghost =>
         tokens.inkPrimary.withValues(alpha: tokens.isDark ? 0.14 : 0.09),
     };
@@ -553,7 +553,8 @@ class KeyCapBadge extends StatelessWidget {
   }
 }
 
-/// Squircle monogram avatar fallback using deterministic low-saturation editorial hues.
+/// Squircle monogram avatar fallback harmonized with the active theme palette
+/// by subtly tinting [DejavuThemeTokens.bgSubtle] with deterministic theme voices.
 class MonogramAvatar extends StatelessWidget {
   const MonogramAvatar({
     required this.name,
@@ -568,33 +569,21 @@ class MonogramAvatar extends StatelessWidget {
   final double size;
   final ImageProvider? imageProvider;
 
-  static const List<Color> _morandiLight = <Color>[
-    Color(0xFFE7DFD5),
-    Color(0xFFDCE3DF),
-    Color(0xFFE4DDD4),
-    Color(0xFFDCDDE6),
-    Color(0xFFE8DDD9),
-    Color(0xFFDAE2E4),
-  ];
-
-  static const List<Color> _morandiDark = <Color>[
-    Color(0xFF28231E),
-    Color(0xFF1F2724),
-    Color(0xFF262320),
-    Color(0xFF21222C),
-    Color(0xFF2B2220),
-    Color(0xFF1D2528),
-  ];
-
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    final palette = tokens.isDark ? _morandiDark : _morandiLight;
+    final tints = <Color>[
+      tokens.accentPrimary,
+      tokens.accentAi,
+      tokens.semanticPositive,
+      tokens.borderStrong,
+    ];
     final hash = seed.codeUnits.fold<int>(
       0,
       (acc, c) => (acc * 31 + c) & 0x7fff,
     );
-    final bg = palette[hash % palette.length];
+    final tint = tints[hash % tints.length];
+    final bg = Color.lerp(tokens.bgSubtle, tint, tokens.isDark ? 0.14 : 0.10)!;
     final initial = name.trim().isEmpty
         ? '?'
         : String.fromCharCode(name.trim().runes.first).toUpperCase();
@@ -607,7 +596,7 @@ class MonogramAvatar extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: radius,
-        border: Border.all(color: tokens.borderHairline),
+        border: Border.all(color: tokens.borderSubtle),
       ),
       child: Text(
         initial,
@@ -629,7 +618,7 @@ class MonogramAvatar extends StatelessWidget {
       height: size,
       foregroundDecoration: BoxDecoration(
         borderRadius: radius,
-        border: Border.all(color: tokens.borderHairline),
+        border: Border.all(color: tokens.borderSubtle),
       ),
       child: ClipRRect(
         borderRadius: radius,
@@ -672,7 +661,7 @@ class ReadingProgressHairline extends StatelessWidget {
           duration: DejavuMotion.micro(context),
           curve: DejavuMotion.microCurve,
           widthFactor: clamped,
-          child: ColoredBox(color: color ?? tokens.accentEditorial),
+          child: ColoredBox(color: color ?? tokens.accentPrimary),
         ),
       ),
     );
@@ -821,7 +810,7 @@ class EditorialStageProgressCard extends StatelessWidget {
                     child: Icon(
                       FLucideIcons.activity,
                       size: 12,
-                      color: t.inkTertiary,
+                      color: t.inkMuted,
                     ),
                   ),
                   const SizedBox(width: 6),

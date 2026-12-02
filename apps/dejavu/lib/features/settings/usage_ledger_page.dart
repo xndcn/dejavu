@@ -179,7 +179,7 @@ class _UsageLedgerCardState extends ConsumerState<UsageLedgerCard> {
                   : '≈ \$${monthCost.toStringAsFixed(4)}',
             ),
             const SizedBox(height: 16),
-            Divider(height: 1, color: tokens.borderHairline),
+            Divider(height: 1, color: tokens.borderSubtle),
             const SizedBox(height: 12),
             Text('本月功能分布', style: type.microCaps),
             const SizedBox(height: 8),
@@ -196,12 +196,12 @@ class _UsageLedgerCardState extends ConsumerState<UsageLedgerCard> {
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: tokens.semanticTrade.withValues(alpha: 0.10),
+                color: tokens.semanticPositive.withValues(alpha: 0.10),
                 borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
               ),
               child: Text(
                 '已导出 RFC 4180 CSV：$_exportedPath',
-                style: type.metaMono.copyWith(color: tokens.semanticTrade),
+                style: type.metaMono.copyWith(color: tokens.semanticPositive),
               ),
             ),
           ],
@@ -239,7 +239,7 @@ class _BudgetMeterRow extends StatelessWidget {
     final barColor = ratio >= 1.0
         ? tokens.semanticDanger
         : ratio >= 0.8
-        ? tokens.semanticWarn
+        ? tokens.semanticWarning
         : tokens.accentAi;
 
     return Column(
@@ -266,7 +266,9 @@ class _BudgetMeterRow extends StatelessWidget {
                 if (trailingExtra != null)
                   Text(
                     trailingExtra!,
-                    style: type.metaMono.copyWith(color: tokens.semanticTrade),
+                    style: type.metaMono.copyWith(
+                      color: tokens.semanticPositive,
+                    ),
                   ),
               ],
             ),

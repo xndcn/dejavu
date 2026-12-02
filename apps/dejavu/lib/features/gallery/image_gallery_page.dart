@@ -215,13 +215,13 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
     showImageSaveFeedback(
       galleryMessenger ?? readerMessenger,
       result,
-      galleryMessenger == null ? readerTokens : DejavuThemeTokens.obsidian,
+      galleryMessenger == null ? readerTokens : DejavuThemeTokens.xuanQi,
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final dark = DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian);
+    final dark = DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi);
     return Theme(
       data: Theme.of(context).copyWith(
         colorScheme: dark.colorScheme,

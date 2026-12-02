@@ -37,9 +37,9 @@ apps/dejavu (组合根 · Riverpod 3 + go_router + Android/Linux)
 
 ### 2.1 核心原则
 1. **排印即界面**：以字号阶梯、字重、行高（正文 `1.72`）、字距与留白建立层级；正文与简报**严格锁定 `680px` 最大阅读测度**；真实打包 12 份 OFL 字体（`DejavuSans` / `DejavuSerif` + 内嵌 `DejavuSerifCJK` / `DejavuMono` 等宽数字）。
-2. **双声道色彩语义**：**社区原声**用 Editorial Vermilion（`accentEditorial`），**AI 情报**严格限定 Studio Indigo（`accentAi`），用户扫一眼即分清原帖与 AI 提炼。
-3. **双主题独立调校与对比度门禁**：Editorial Paper（暖棉纸）与 Obsidian Ink（黑曜碳）非简单反色；正文对比度 `≥ 11:1`（WCAG AAA），次要文本、双声道强调色与 Obsidian 实心按钮 `≥ 4.5:1`（WCAG AA，单测守护）；论坛 HTML 原色经 `color_contrast.dart` 在 HSL 空间自动校正至 `≥ 4.8`。
-4. **表面阶梯与光学精密感**：放弃厚重阴影，使用亮度阶梯 + `1px` 发丝线；Obsidian 浮层顶边 `1px` 微高光，Paper 浮层柔和纸面落影；全站统一 **`forui` 1.5px 线性 Lucide 图标（`FIcons`）**，全站零原生 Material Slider/Switch（统一用 `dejavu_ui` 定制原语与 `showEditorialAdaptiveSheet`）。
+2. **双声道色彩语义**：**社区原声**用 `accentPrimary`（素宣朱砂 / 松烟琥珀 / 玄漆珊瑚银朱），**AI 情报**严格限定 `accentAi`（素宣花青 / 松烟天水碧 / 玄漆景泰星蓝），用户扫一眼即分清原帖与 AI 提炼（详规见 `docs/specs/color-themes.md`）。
+3. **15-Token 语义基线、中国传统色三主题与双标对比度门禁**：素宣 `xuanPaper`（亮）、松烟 `songYan`（暗）、玄漆 `xuanQi`（暗）按东方器物材质独立调校，当前收拢为 15 个存储色彩 Token（精简基线而非硬约束；如设计确需新增 Token 须经 Owner 审核）；正文对比度 `≥ 11:1`（WCAG AAA，实测 `13.5:1–15.8:1`）且 APCA `Lc ≥ 86`，次要文本、淡墨元信息、双声道强调色与实心按钮前景（`inkOnAccent`）均 `≥ 4.5:1`（WCAG AA，单测守护）；论坛 HTML 原色经 `color_contrast.dart` 在 HSL 空间自动校正至 `≥ 4.8`。
+4. **表面阶梯与光学精密感**：放弃厚重阴影，使用 4 级亮度阶梯 + `1px` 发丝线；暗色主题（松烟 / 玄漆）浮层顶边 `1px` 微高光（`#FFFFFF @ 8%`），亮色主题（素宣）浮层柔和纸面落影；全站统一 **`forui` 1.5px 线性 Lucide 图标（`FIcons`）**，全站零原生 Material Slider/Switch（统一用 `dejavu_ui` 定制原语与 `showEditorialAdaptiveSheet`）。
 5. **双端各自原生（三档自适应）**：
    - `Compact (< 760px)`：单栏沉浸 + 折叠报头 + 自动隐匿悬浮底栏 + 柔渐隐底幕 + 拇指胶囊 + 弹簧阻尼横滑手势；
    - `Medium (760–1199px)`：Icon Rail (`64px`) + Master-Detail 双栏 + 可点外部遮罩的右侧 AI 抽屉；
@@ -67,7 +67,8 @@ apps/dejavu (组合根 · Riverpod 3 + go_router + Android/Linux)
 | `forum.md` | `packages/{forum_core,discuz7_adapter}/` | 领域模型、Content IR、Discuz7/GBK/视频 | 同包 `test/` |
 | `storage.md` | `packages/forum_store/`（除 `ai_stores.dart`） | Drift v7 · 19 表、SWR、删改校正、预取、淘汰 | `forum_store/test/forum_store_test.dart` |
 | `ai.md` | `packages/ai_core/`, `forum_store/lib/src/ai_stores.dart` | PromptRegistry、4 视角、持久追问、三核情报、账本 | `ai_core/test/`, `forum_store/test/ai_stores_test.dart` |
-| `design-system.md` | `packages/dejavu_ui/`, `apps/dejavu/assets/fonts/` | 双主题 Token、12 字体、排印、Forui 桥接、原语 | `dejavu_ui/test/`, `apps/dejavu/test/font_assets_test.dart` |
+| `color-themes.md` | `packages/dejavu_ui/lib/src/tokens.dart`, `apps/dejavu/lib/core/{app,settings_state}.dart` | 15-Token 语义体系、素宣/松烟/玄漆三主题、双标门禁、迁移 | `dejavu_ui/test/dejavu_ui_test.dart`, `apps/dejavu/test/{settings,feed}_test.dart` |
+| `design-system.md` | `packages/dejavu_ui/`, `apps/dejavu/assets/fonts/` | 12 字体、排印、Forui 桥接、四卡色卡与原语 | `dejavu_ui/test/`, `apps/dejavu/test/font_assets_test.dart` |
 | `app-shell.md` | `apps/dejavu/lib/{main.dart,core/,features/{auth,command_palette}/}` | 入口/路由/DI、三档壳层、窗口、快捷键、登录 | `apps/dejavu/test/{shell,keyboard_shortcuts,login_page}_test.dart` |
 | `feed-reader.md` | `apps/dejavu/lib/features/{feed,reader,gallery}/` | 列表/手势/SWR、IR 渲染、680px 画布、跳页、画廊 | `apps/dejavu/test/{feed,reader,scroll_perf_and_anchor,edge_regressions}_test.dart` |
 | `ai-studio.md` | `apps/dejavu/lib/features/{ai_studio,settings}/` | Markdown 芯片、单帖 AI 室、三核情报局、提示词工坊、账本 | `apps/dejavu/test/{ai_studio,settings}_test.dart` |

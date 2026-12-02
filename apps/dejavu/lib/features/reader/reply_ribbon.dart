@@ -75,7 +75,7 @@ class _ReplyRibbonState extends State<ReplyRibbon> {
       fontWeight: FontWeight.w500,
     );
     final excerptColor = adaptForumColor(
-      tokens.inkTertiary,
+      tokens.inkMuted,
       tokens.bgSubtle,
       minContrast: 4.5,
     );
@@ -128,7 +128,7 @@ class _ReplyRibbonState extends State<ReplyRibbon> {
               : tokens.bgSubtle.withValues(alpha: 0),
           border: Border(
             left: BorderSide(
-              color: active ? tokens.accentEditorial : tokens.borderStrong,
+              color: active ? tokens.accentPrimary : tokens.borderStrong,
               width: 2,
             ),
           ),
@@ -166,7 +166,7 @@ class _ReplyRibbonState extends State<ReplyRibbon> {
                                       TextSpan(
                                         text: label,
                                         style: meta.copyWith(
-                                          color: tokens.accentEditorial,
+                                          color: tokens.accentPrimary,
                                         ),
                                       ),
                                       if (author != null && author.isNotEmpty)
@@ -203,7 +203,7 @@ class _ReplyRibbonState extends State<ReplyRibbon> {
                               target == null ? '跳转' : '定位',
                               style: meta.copyWith(
                                 color: active
-                                    ? tokens.accentEditorial
+                                    ? tokens.accentPrimary
                                     : tokens.inkSecondary,
                               ),
                             ),
@@ -212,7 +212,7 @@ class _ReplyRibbonState extends State<ReplyRibbon> {
                               FLucideIcons.arrowUpRight,
                               size: 12,
                               color: active
-                                  ? tokens.accentEditorial
+                                  ? tokens.accentPrimary
                                   : tokens.inkSecondary,
                             ),
                           ],
@@ -246,9 +246,9 @@ class _ReplyRibbonState extends State<ReplyRibbon> {
       onTap: onTap,
       splashFactory: NoSplash.splashFactory,
       overlayColor: WidgetStateProperty.resolveWith(
-        (states) => tokens.accentEditorialSoft.withValues(
+        (states) => tokens.accentPrimarySoft.withValues(
           alpha: states.contains(WidgetState.focused)
-              ? tokens.accentEditorialSoft.a
+              ? tokens.accentPrimarySoft.a
               : 0,
         ),
       ),

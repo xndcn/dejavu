@@ -68,9 +68,7 @@ class IntelligenceHubPage extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 11),
               decoration: BoxDecoration(
                 color: tokens.bgSurface,
-                border: Border(
-                  bottom: BorderSide(color: tokens.borderHairline),
-                ),
+                border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
               ),
               child: Center(
                 child: ConstrainedBox(
@@ -164,7 +162,7 @@ class _HubTabSwitch extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.bgSubtle,
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm + 2),
-        border: Border.all(color: tokens.borderHairline),
+        border: Border.all(color: tokens.borderSubtle),
       ),
       child: Wrap(
         spacing: 2,
@@ -212,7 +210,7 @@ class _HubTabSwitch extends StatelessWidget {
                         size: 13,
                         color: active == choice
                             ? tokens.accentAi
-                            : tokens.inkTertiary,
+                            : tokens.inkMuted,
                       ),
                       const SizedBox(width: 5),
                       Text(
@@ -797,7 +795,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                             width: 6,
                             height: 6,
                             decoration: BoxDecoration(
-                              color: tokens.accentEditorial,
+                              color: tokens.accentPrimary,
                               shape: BoxShape.circle,
                             ),
                           ),
@@ -845,7 +843,9 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                             ),
                             decoration: BoxDecoration(
                               color: isTrade
-                                  ? tokens.semanticTrade.withValues(alpha: 0.10)
+                                  ? tokens.semanticPositive.withValues(
+                                      alpha: 0.10,
+                                    )
                                   : tokens.bgSubtle,
                               borderRadius: BorderRadius.circular(
                                 DejavuThemeTokens.rPill,
@@ -856,7 +856,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                               style: type.metaMono.copyWith(
                                 fontSize: 10,
                                 color: isTrade
-                                    ? tokens.semanticTrade
+                                    ? tokens.semanticPositive
                                     : tokens.inkSecondary,
                               ),
                             ),
@@ -901,7 +901,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                 child: Icon(
                   FLucideIcons.arrowUpRight,
                   size: 14,
-                  color: hovered ? tokens.accentAi : tokens.inkTertiary,
+                  color: hovered ? tokens.accentAi : tokens.inkMuted,
                 ),
               ),
             ),
@@ -917,7 +917,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
   ) {
     return Row(
       children: <Widget>[
-        Icon(FLucideIcons.eyeOff, size: 13.5, color: tokens.inkTertiary),
+        Icon(FLucideIcons.eyeOff, size: 13.5, color: tokens.inkMuted),
         const SizedBox(width: 6),
         Expanded(
           child: Text(
@@ -971,7 +971,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                   Icon(
                     FLucideIcons.bookOpen,
                     size: 13,
-                    color: tokens.accentEditorial,
+                    color: tokens.accentPrimary,
                   ),
                   const SizedBox(width: 6),
                   Text('昨日阅读印记', style: type.microCaps),
@@ -996,9 +996,9 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                         flex: e.value,
                         child: ColoredBox(
                           color: [
-                            tokens.accentEditorial,
+                            tokens.accentPrimary,
                             tokens.inkSecondary,
-                            tokens.inkTertiary,
+                            tokens.inkMuted,
                           ][i % 3],
                         ),
                       ),
@@ -1119,7 +1119,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
               trailing,
               style: type.metaMono.copyWith(
                 fontSize: 11,
-                color: tokens.inkTertiary,
+                color: tokens.inkMuted,
               ),
             ),
         ],
@@ -1315,7 +1315,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                                             ? tokens.accentAi.withValues(
                                                 alpha: 0.42,
                                               )
-                                            : tokens.borderHairline,
+                                            : tokens.borderSubtle,
                                       ),
                                     ),
                                     child: Text(
@@ -1428,14 +1428,14 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                         _buildSectionHeader(
                           '看完后的新动态',
                           trailing: '点击直达上次楼层',
-                          accent: tokens.accentEditorial,
+                          accent: tokens.accentPrimary,
                           icon: FLucideIcons.trendingUp,
                         ),
                         for (final s in _alerts) ...<Widget>[
                           _buildThreadCard(
                             s,
                             badgeText: '+${s.deltaReplies} 新回复',
-                            badgeColor: tokens.accentEditorial,
+                            badgeColor: tokens.accentPrimary,
                             badgeIcon: FLucideIcons.messageSquare,
                           ),
                           const SizedBox(height: 8),
@@ -1496,7 +1496,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                                 '尚未启用关注主题，点击「管理关注主题」添加关键词或一键导入预设。',
                                 style: type.quoteBody.copyWith(
                                   fontSize: 12.5,
-                                  color: tokens.inkTertiary,
+                                  color: tokens.inkMuted,
                                 ),
                               )
                             else
@@ -1557,7 +1557,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                                     },
                             ),
                             const SizedBox(height: 8),
-                            Divider(height: 1, color: tokens.borderHairline),
+                            Divider(height: 1, color: tokens.borderSubtle),
                             const SizedBox(height: 8),
                             _buildUnreadSwitchRow(tokens, type),
                           ],
@@ -1628,13 +1628,13 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                                   const SizedBox(height: 14),
                                   Divider(
                                     height: 1,
-                                    color: tokens.borderHairline,
+                                    color: tokens.borderSubtle,
                                   ),
                                   const SizedBox(height: 8),
                                   Text(
                                     '由 ${result.model} 整理 · 基于 ${result.sources.length} 篇相关讨论',
                                     style: type.metaMono.copyWith(
-                                      color: tokens.inkTertiary,
+                                      color: tokens.inkMuted,
                                     ),
                                   ),
                                 ],
@@ -1656,7 +1656,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                               '当前筛选条件下暂无命中帖子，可尝试点击「同步最新帖」或取消「仅看未读」。',
                               style: type.quoteBody.copyWith(
                                 fontSize: 12.5,
-                                color: tokens.inkTertiary,
+                                color: tokens.inkMuted,
                               ),
                               textAlign: TextAlign.center,
                             ),
@@ -1746,7 +1746,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                               badgeText: _cachedFirstPages.contains(s.threadId)
                                   ? '已缓存首页'
                                   : null,
-                              badgeColor: tokens.semanticTrade,
+                              badgeColor: tokens.semanticPositive,
                               badgeIcon: FLucideIcons.zap,
                             ),
                             const SizedBox(height: 8),
@@ -1764,7 +1764,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                         for (final (idx, card)
                             in result.cards.indexed) ...<Widget>[
                           DejavuSurface(
-                            borderColor: tokens.borderHairline,
+                            borderColor: tokens.borderSubtle,
                             child: ExpansionTile(
                               shape: const Border(),
                               collapsedShape: const Border(),
@@ -1838,7 +1838,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                                         '${card.references.length} 篇相关',
                                         style: type.metaMono.copyWith(
                                           fontSize: 10,
-                                          color: tokens.inkTertiary,
+                                          color: tokens.inkMuted,
                                         ),
                                       ),
                                     ),
@@ -1860,10 +1860,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                                 ),
                               ),
                               children: <Widget>[
-                                Divider(
-                                  height: 1,
-                                  color: tokens.borderHairline,
-                                ),
+                                Divider(height: 1, color: tokens.borderSubtle),
                                 const SizedBox(height: 12),
                                 AiEditorialMarkdownView(
                                   markdown: card.body,
@@ -1904,7 +1901,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                               maxWidth: DejavuThemeTokens.maxReadingWidth,
                             ),
                             child: DejavuSurface(
-                              borderColor: tokens.borderHairline,
+                              borderColor: tokens.borderSubtle,
                               padding: const EdgeInsets.all(20),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1942,13 +1939,13 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                                   const SizedBox(height: 14),
                                   Divider(
                                     height: 1,
-                                    color: tokens.borderHairline,
+                                    color: tokens.borderSubtle,
                                   ),
                                   const SizedBox(height: 9),
                                   Text(
                                     '由 ${result.model} 撰写 · 涵盖 ${result.sources.length} 篇讨论',
                                     style: type.metaMono.copyWith(
-                                      color: tokens.inkTertiary,
+                                      color: tokens.inkMuted,
                                     ),
                                   ),
                                 ],
@@ -2033,18 +2030,18 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                           leading: Icon(
                             FLucideIcons.flame,
                             size: 15,
-                            color: tokens.accentEditorial,
+                            color: tokens.accentPrimary,
                           ),
                           title: Text('此刻实时增速榜', style: type.uiLabel),
                           subtitle: Text(
                             '按回复增速实时排序 · ${_ranked.length} 篇活跃',
                             style: type.metaMono.copyWith(
                               fontSize: 11,
-                              color: tokens.inkTertiary,
+                              color: tokens.inkMuted,
                             ),
                           ),
                           children: <Widget>[
-                            Divider(height: 1, color: tokens.borderHairline),
+                            Divider(height: 1, color: tokens.borderSubtle),
                             const SizedBox(height: 10),
                             _buildUnreadSwitchRow(tokens, type),
                             const SizedBox(height: 10),
@@ -2118,7 +2115,7 @@ class _HoverThreadSurfaceState extends State<_HoverThreadSurface> {
               : baseBg,
           borderColor: _hovered
               ? tokens.accentAi.withValues(alpha: 0.36)
-              : tokens.borderHairline,
+              : tokens.borderSubtle,
           borderRadius: DejavuThemeTokens.rMd,
           child: InkWell(
             onTap: widget.onTap,

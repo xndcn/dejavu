@@ -216,7 +216,7 @@ class _Cache extends ConsumerState<DebugCacheIrTab> {
                     children: <Widget>[
                       for (var i = 0; i < cookies.length; i++) ...<Widget>[
                         if (i > 0)
-                          Divider(height: 1, color: tokens.borderHairline),
+                          Divider(height: 1, color: tokens.borderSubtle),
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 8),
                           child: Column(
@@ -256,7 +256,7 @@ class _Cache extends ConsumerState<DebugCacheIrTab> {
                                 '${cookies[i].domain}${cookies[i].path} · expires ${cookies[i].expires?.toLocal().toString() ?? 'Session'}',
                                 style: type.metaMono.copyWith(
                                   fontSize: 11,
-                                  color: tokens.inkTertiary,
+                                  color: tokens.inkMuted,
                                 ),
                               ),
                             ],
@@ -425,12 +425,12 @@ class _Cache extends ConsumerState<DebugCacheIrTab> {
               Icon(
                 FLucideIcons.database,
                 size: 13.5,
-                color: tokens.accentEditorial,
+                color: tokens.accentPrimary,
               ),
               const SizedBox(width: 6),
               Text(
                 'DRIFT 11 表目录',
-                style: type.microCaps.copyWith(color: tokens.accentEditorial),
+                style: type.microCaps.copyWith(color: tokens.accentPrimary),
               ),
             ],
           ),
@@ -452,7 +452,7 @@ class _Cache extends ConsumerState<DebugCacheIrTab> {
                       style: type.microCaps.copyWith(
                         fontSize: 9.5,
                         color: g.$3 == DebugTone.neutral
-                            ? tokens.inkTertiary
+                            ? tokens.inkMuted
                             : debugTonePalette(c, g.$3).fg,
                       ),
                     ),
@@ -716,7 +716,7 @@ class _Cache extends ConsumerState<DebugCacheIrTab> {
       key: isSelected ? _selectedRowAnchor : null,
       padding: const EdgeInsets.only(top: 5),
       child: Material(
-        color: isSelected ? tokens.accentEditorialSoft : tokens.bgCanvas,
+        color: isSelected ? tokens.accentPrimarySoft : tokens.bgCanvas,
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
         child: InkWell(
           borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
@@ -738,7 +738,7 @@ class _Cache extends ConsumerState<DebugCacheIrTab> {
               border: Border.all(
                 color: isSelected
                     ? debugTonePalette(c, DebugTone.editorial).border
-                    : tokens.borderHairline,
+                    : tokens.borderSubtle,
               ),
             ),
             child: Row(
@@ -761,7 +761,7 @@ class _Cache extends ConsumerState<DebugCacheIrTab> {
                         overflow: TextOverflow.ellipsis,
                         style: type.metaMono.copyWith(
                           color: isSelected
-                              ? tokens.accentEditorial
+                              ? tokens.accentPrimary
                               : tokens.inkPrimary,
                           fontWeight: isSelected
                               ? FontWeight.w600
@@ -778,7 +778,7 @@ class _Cache extends ConsumerState<DebugCacheIrTab> {
                               'tid=${row['thread_id']} · v${row['parser_version']}',
                               style: type.metaMono.copyWith(
                                 fontSize: 10.5,
-                                color: tokens.inkTertiary,
+                                color: tokens.inkMuted,
                               ),
                             ),
                             if (isDeleted)
@@ -796,9 +796,7 @@ class _Cache extends ConsumerState<DebugCacheIrTab> {
                 Icon(
                   FLucideIcons.chevronRight,
                   size: 14,
-                  color: isSelected
-                      ? tokens.accentEditorial
-                      : tokens.inkTertiary,
+                  color: isSelected ? tokens.accentPrimary : tokens.inkMuted,
                 ),
               ],
             ),
@@ -1026,7 +1024,7 @@ class _PostDetail extends ConsumerState<_PostInspector> {
           decoration: BoxDecoration(
             color: DejavuThemeTokens.of(c).bgCanvas,
             borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-            border: Border.all(color: DejavuThemeTokens.of(c).borderHairline),
+            border: Border.all(color: DejavuThemeTokens.of(c).borderSubtle),
           ),
           child: Wrap(
             spacing: 6,
@@ -1037,7 +1035,7 @@ class _PostDetail extends ConsumerState<_PostInspector> {
               Icon(
                 FLucideIcons.arrowRight,
                 size: 12,
-                color: DejavuThemeTokens.of(c).inkTertiary,
+                color: DejavuThemeTokens.of(c).inkMuted,
               ),
               DebugBadge(
                 label: '2 · Content IR v${r.parserVersion}',
@@ -1046,7 +1044,7 @@ class _PostDetail extends ConsumerState<_PostInspector> {
               Icon(
                 FLucideIcons.arrowRight,
                 size: 12,
-                color: DejavuThemeTokens.of(c).inkTertiary,
+                color: DejavuThemeTokens.of(c).inkMuted,
               ),
               DebugBadge(
                 label: estTokens == null
@@ -1227,7 +1225,7 @@ class _DriftTableRailItemState extends State<_DriftTableRailItem> {
                 border: Border.all(
                   color: widget.selected
                       ? palette.border
-                      : (_hovered ? tokens.borderHairline : Colors.transparent),
+                      : (_hovered ? tokens.borderSubtle : Colors.transparent),
                 ),
               ),
               child: Column(
@@ -1239,9 +1237,7 @@ class _DriftTableRailItemState extends State<_DriftTableRailItem> {
                         Icon(
                           FLucideIcons.lock,
                           size: 11,
-                          color: widget.selected
-                              ? palette.fg
-                              : tokens.inkTertiary,
+                          color: widget.selected ? palette.fg : tokens.inkMuted,
                         ),
                         const SizedBox(width: 4),
                       ],
@@ -1284,7 +1280,7 @@ class _DriftTableRailItemState extends State<_DriftTableRailItem> {
                           overflow: TextOverflow.ellipsis,
                           style: type.metaMono.copyWith(
                             fontSize: 10,
-                            color: tokens.inkTertiary,
+                            color: tokens.inkMuted,
                           ),
                         ),
                       ),
@@ -1292,7 +1288,7 @@ class _DriftTableRailItemState extends State<_DriftTableRailItem> {
                         formatStorageBytes(widget.stat.estimatedBytes),
                         style: type.metaMono.copyWith(
                           fontSize: 10,
-                          color: tokens.inkTertiary,
+                          color: tokens.inkMuted,
                         ),
                       ),
                     ],

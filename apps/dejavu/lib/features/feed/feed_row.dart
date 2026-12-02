@@ -135,7 +135,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
         border: Border(
           right: BorderSide(
             color: widget.selected
-                ? tokens.accentEditorial
+                ? tokens.accentPrimary
                 : widget.highlighted
                 ? tokens.borderStrong
                 : Colors.transparent,
@@ -211,8 +211,8 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
             if (widget.readState != ThreadReadVisualState.caughtUp)
               _ReadStateSpine(
                 color: widget.readState == ThreadReadVisualState.neverRead
-                    ? tokens.accentEditorial
-                    : _newRepliesSpineColor(tokens),
+                    ? tokens.accentPrimary
+                    : tokens.inkSecondary,
               ),
           ],
         ),
@@ -222,7 +222,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
     rowContent = Container(
       decoration: BoxDecoration(
         border: widget.showBottomBorder
-            ? Border(bottom: BorderSide(color: tokens.contentDivider))
+            ? Border(bottom: BorderSide(color: tokens.borderSubtle))
             : null,
       ),
       child: rowContent,
@@ -279,7 +279,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
           ? SwipeActionConfig(
               icon: FLucideIcons.checkCheck,
               label: '标为已读',
-              accentColor: tokens.semanticTrade,
+              accentColor: tokens.semanticPositive,
               onTriggered: widget.onMarkRead!,
             )
           : widget.onQuickAiSummary != null
@@ -299,7 +299,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
               : widget.readState == ThreadReadVisualState.hasNewReplies
               ? '新回复'
               : '末楼',
-          accentColor: tokens.accentEditorial,
+          accentColor: tokens.accentPrimary,
           onTriggered: widget.onOpenReplies,
         ),
         endAction: endAction,
@@ -523,12 +523,6 @@ class _ReadStateSpine extends StatelessWidget {
   }
 }
 
-Color _newRepliesSpineColor(DejavuThemeTokens tokens) => Color.lerp(
-  tokens.inkPrimary,
-  tokens.inkSecondary,
-  tokens.isDark ? 0.72 : 0.78,
-)!;
-
 double _metadataFontSize(BuildContext context) {
   // Five JetBrains Mono glyphs (0.6em each) set the shared footer size cap.
   const maxFontSize = (_authorRailWidth - 5 * _dateLetterSpacing) / (5 * 0.6);
@@ -617,7 +611,7 @@ class _AuthorRail extends StatelessWidget {
             formatCompactCreatedDate(thread.createdDate, now: now),
             semanticsLabel: dateLabel,
             style: DejavuTypography.of(context).metaMono.copyWith(
-              color: tokens.inkTertiary,
+              color: tokens.inkMuted,
               fontWeight: FontWeight.w400,
               letterSpacing: _dateLetterSpacing,
             ),
@@ -627,19 +621,6 @@ class _AuthorRail extends StatelessWidget {
     );
   }
 }
-
-Color _mutedTitleColor(DejavuThemeTokens tokens) => Color.lerp(
-  tokens.inkSecondary,
-  tokens.inkTertiary,
-  tokens.isDark ? 0.35 : 0.30,
-)!;
-
-// Recede behind the caught-up title while retaining AA on the selected row.
-Color _caughtUpMetadataColor(DejavuThemeTokens tokens) => Color.lerp(
-  tokens.inkSecondary,
-  tokens.inkTertiary,
-  tokens.isDark ? 0.40 : 0.32,
-)!;
 
 class _ThreadHeadline extends StatelessWidget {
   const _ThreadHeadline({
@@ -668,11 +649,12 @@ class _ThreadHeadline extends StatelessWidget {
       if (thread.isDigest)
         _MicroTag(
           '精',
-          bg: tokens.accentEditorialSoft,
-          fg: tokens.accentEditorial,
+          bg: tokens.accentPrimarySoft,
+          fg: tokens.accentPrimary,
+          border: tokens.accentPrimaryBorder,
           weight: FontWeight.w700,
         ),
-      if (sold) _MicroTag('已出', bg: tokens.bgSubtle, fg: tokens.inkTertiary),
+      if (sold) _MicroTag('已出', bg: tokens.bgSubtle, fg: tokens.inkMuted),
       if (thread.typeLabel case final label?)
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 80),
@@ -686,8 +668,8 @@ class _ThreadHeadline extends StatelessWidget {
       if (trade?.isFreeShipping == true)
         _MicroTag(
           '包邮',
-          bg: tokens.semanticTrade.withValues(alpha: 0.09),
-          fg: tokens.semanticTrade,
+          bg: tokens.semanticPositiveSoft,
+          fg: tokens.semanticPositive,
         ),
     ];
     final cjk = _cjkGlyph.firstMatch(thread.title);
@@ -747,7 +729,7 @@ class _ThreadHeadline extends StatelessWidget {
                     : readState == ThreadReadVisualState.hasNewReplies
                     ? FontWeight.w500
                     : FontWeight.w600,
-                color: muted ? _mutedTitleColor(tokens) : tokens.inkPrimary,
+                color: muted ? tokens.inkSecondary : tokens.inkPrimary,
               ),
               textHeightBehavior: const TextHeightBehavior(
                 applyHeightToFirstAscent: false,
@@ -763,14 +745,12 @@ class _ThreadHeadline extends StatelessWidget {
             constraints: const BoxConstraints(maxWidth: 82),
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
             decoration: BoxDecoration(
-              color: sold
-                  ? tokens.bgSubtle
-                  : tokens.semanticTrade.withValues(alpha: 0.13),
+              color: sold ? tokens.bgSubtle : tokens.semanticPositiveSoft,
               borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
               border: Border.all(
                 color: sold
-                    ? tokens.borderHairline
-                    : tokens.semanticTrade.withValues(alpha: 0.28),
+                    ? tokens.borderSubtle
+                    : tokens.semanticPositiveBorder,
               ),
             ),
             child: FittedBox(
@@ -782,7 +762,7 @@ class _ThreadHeadline extends StatelessWidget {
                 style: type.metaMono.copyWith(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w700,
-                  color: sold ? tokens.inkTertiary : tokens.semanticTrade,
+                  color: sold ? tokens.inkMuted : tokens.semanticPositive,
                   decoration: sold ? TextDecoration.lineThrough : null,
                 ),
               ),
@@ -856,9 +836,11 @@ class _Byline extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final style = DejavuTypography.of(context).uiLabel.copyWith(
-      fontWeight: FontWeight.w500,
+      fontWeight: readState == ThreadReadVisualState.caughtUp
+          ? FontWeight.w400
+          : FontWeight.w500,
       color: readState == ThreadReadVisualState.caughtUp
-          ? _caughtUpMetadataColor(tokens)
+          ? tokens.inkMuted
           : tokens.inkSecondary,
     );
     final selfReply = thread.lastPosterName == thread.authorName;
@@ -885,7 +867,7 @@ class _Byline extends StatelessWidget {
                   child: _FeedMetadataText(
                     '暂无回复',
                     style: style.copyWith(
-                      color: tokens.inkTertiary.withValues(alpha: 0.72),
+                      color: tokens.inkMuted.withValues(alpha: 0.72),
                     ),
                   ),
                 )
@@ -893,7 +875,7 @@ class _Byline extends StatelessWidget {
                 Icon(
                   FLucideIcons.cornerDownLeft,
                   size: 10.5,
-                  color: tokens.inkTertiary,
+                  color: tokens.inkMuted,
                 ),
                 const SizedBox(width: 3),
                 Flexible(
@@ -963,7 +945,7 @@ class _ActivityRail extends StatelessWidget {
                       child: Icon(
                         FLucideIcons.image,
                         size: 12,
-                        color: tokens.inkTertiary,
+                        color: tokens.inkMuted,
                       ),
                     ),
                   if (thread.hasAttachment) ...[
@@ -974,7 +956,7 @@ class _ActivityRail extends StatelessWidget {
                       child: Icon(
                         FLucideIcons.paperclip,
                         size: 12,
-                        color: tokens.inkTertiary,
+                        color: tokens.inkMuted,
                       ),
                     ),
                   ],
@@ -1011,7 +993,7 @@ class _ActivityRail extends StatelessWidget {
           time,
           semanticsLabel: timeLabel,
           style: DejavuTypography.of(context).metaMono.copyWith(
-            color: hasNewReplies ? tokens.inkSecondary : tokens.inkTertiary,
+            color: hasNewReplies ? tokens.inkSecondary : tokens.inkMuted,
             fontWeight: hasNewReplies ? FontWeight.w500 : FontWeight.w400,
           ),
         ),
@@ -1019,10 +1001,6 @@ class _ActivityRail extends StatelessWidget {
     );
   }
 }
-
-Color _regularReplyBackground(DejavuThemeTokens tokens) => tokens.isDark
-    ? Color.lerp(tokens.bgActive, tokens.borderStrong, 0.12)!
-    : Color.lerp(tokens.bgSubtle, tokens.borderStrong, 0.22)!;
 
 class _ReplyBadge extends StatelessWidget {
   const _ReplyBadge({required this.count, required this.readState});
@@ -1037,26 +1015,26 @@ class _ReplyBadge extends StatelessWidget {
     final (background, foreground, border, weight) = switch (count) {
       _ when caughtUp => (
         Colors.transparent,
-        _caughtUpMetadataColor(tokens),
+        tokens.inkMuted,
         null,
         FontWeight.w400,
       ),
       0 => (
         Colors.transparent,
-        tokens.inkTertiary,
-        tokens.borderHairline,
+        tokens.inkMuted,
+        tokens.borderSubtle,
         FontWeight.w400,
       ),
       >= 100 => (
-        tokens.semanticWarn.withValues(alpha: tokens.isDark ? 0.14 : 0.12),
-        tokens.semanticWarn,
-        tokens.semanticWarn.withValues(alpha: tokens.isDark ? 0.34 : 0.28),
+        tokens.accentPrimarySoft,
+        tokens.accentPrimary,
+        tokens.accentPrimaryBorder,
         FontWeight.w700,
       ),
       _ => (
-        _regularReplyBackground(tokens),
+        tokens.bgSubtle,
         tokens.inkPrimary,
-        null,
+        tokens.borderSubtle,
         FontWeight.w600,
       ),
     };
@@ -1092,6 +1070,7 @@ class _MicroTag extends StatelessWidget {
     this.text, {
     required this.bg,
     required this.fg,
+    this.border,
     this.fontSize = 10,
     this.weight = FontWeight.w600,
   });
@@ -1099,6 +1078,7 @@ class _MicroTag extends StatelessWidget {
   final String text;
   final Color bg;
   final Color fg;
+  final Color? border;
   final double fontSize;
   final FontWeight weight;
 
@@ -1109,6 +1089,7 @@ class _MicroTag extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
       decoration: BoxDecoration(
         color: bg,
+        border: border == null ? null : Border.all(color: border!),
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
       ),
       child: Text(

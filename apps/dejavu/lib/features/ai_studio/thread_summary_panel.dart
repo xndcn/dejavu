@@ -1076,7 +1076,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
               color: tokens.accentAi.withValues(
                 alpha: tokens.isDark ? 0.12 : 0.055,
               ),
-              border: Border(bottom: BorderSide(color: tokens.borderHairline)),
+              border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1488,7 +1488,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
               const SizedBox(height: 8),
               Text(
                 '按「${_prompts.labelFor(_mode)}」视角分析全楼层，生成带 [n] 精准溯源的出版级笔记。',
-                style: type.quoteBody.copyWith(color: tokens.inkTertiary),
+                style: type.quoteBody.copyWith(color: tokens.inkMuted),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 18),
@@ -1575,7 +1575,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                           Icon(
                             FLucideIcons.arrowUpRight,
                             size: 14,
-                            color: tokens.inkTertiary,
+                            color: tokens.inkMuted,
                           ),
                         ],
                       ),
@@ -1612,7 +1612,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                     vertical: 3,
                   ),
                   decoration: BoxDecoration(
-                    color: tokens.semanticTrade.withValues(alpha: 0.10),
+                    color: tokens.semanticPositive.withValues(alpha: 0.10),
                     borderRadius: BorderRadius.circular(
                       DejavuThemeTokens.rPill,
                     ),
@@ -1623,14 +1623,14 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                       Icon(
                         FLucideIcons.database,
                         size: 11,
-                        color: tokens.semanticTrade,
+                        color: tokens.semanticPositive,
                       ),
                       const SizedBox(width: 5),
                       Text(
                         '已缓存 · ${_qaTurns.length} 轮追问',
                         style: type.metaMono.copyWith(
                           fontSize: 10.5,
-                          color: tokens.semanticTrade,
+                          color: tokens.semanticPositive,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -1697,7 +1697,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                   ),
                   if (!_qaGenerating) ...<Widget>[
                     const SizedBox(height: 10),
-                    Divider(height: 1, color: tokens.borderHairline),
+                    Divider(height: 1, color: tokens.borderSubtle),
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 4,
@@ -1824,7 +1824,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                     '轻点直接追问 · 长按填入输入框微调',
                     style: type.metaMono.copyWith(
                       fontSize: 10.5,
-                      color: tokens.inkTertiary,
+                      color: tokens.inkMuted,
                     ),
                   )
                 else
@@ -1832,7 +1832,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                     '可点击右侧「换一批」获取新的追问角度',
                     style: type.metaMono.copyWith(
                       fontSize: 10.5,
-                      color: tokens.inkTertiary,
+                      color: tokens.inkMuted,
                     ),
                   ),
               ],
@@ -1872,7 +1872,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     return Container(
       decoration: BoxDecoration(
         color: tokens.bgSubtle.withValues(alpha: 0.6),
-        border: Border(top: BorderSide(color: tokens.borderHairline)),
+        border: Border(top: BorderSide(color: tokens.borderSubtle)),
       ),
       child: SafeArea(
         top: false,
@@ -1935,7 +1935,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                               : FLucideIcons.copy,
                           size: 14,
                           color: _copiedSummary
-                              ? tokens.semanticTrade
+                              ? tokens.semanticPositive
                               : tokens.inkSecondary,
                         ),
                       ),
@@ -1959,7 +1959,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     return Container(
       decoration: BoxDecoration(
         color: tokens.bgSubtle.withValues(alpha: 0.6),
-        border: Border(top: BorderSide(color: tokens.borderHairline)),
+        border: Border(top: BorderSide(color: tokens.borderSubtle)),
       ),
       child: SafeArea(
         top: false,
@@ -2104,7 +2104,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                             ? '追问本帖任意细节（附 [n] 溯源）…'
                             : '编辑第 ${_editing! + 1} 轮问题',
                         hintStyle: TextStyle(
-                          color: tokens.inkTertiary,
+                          color: tokens.inkMuted,
                           fontSize: 12.5,
                         ),
                         filled: true,
@@ -2118,13 +2118,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                           borderRadius: BorderRadius.circular(
                             DejavuThemeTokens.rPill,
                           ),
-                          borderSide: BorderSide(color: tokens.borderHairline),
+                          borderSide: BorderSide(color: tokens.borderSubtle),
                         ),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(
                             DejavuThemeTokens.rPill,
                           ),
-                          borderSide: BorderSide(color: tokens.borderHairline),
+                          borderSide: BorderSide(color: tokens.borderSubtle),
                         ),
                         focusedBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(
@@ -2152,7 +2152,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                     TactilePress(
                       enabled: canAsk,
                       child: Material(
-                        color: canAsk ? tokens.accentAiFilled : tokens.bgSubtle,
+                        color: canAsk ? tokens.accentAi : tokens.bgSubtle,
                         borderRadius: BorderRadius.circular(
                           DejavuThemeTokens.rPill,
                         ),
@@ -2171,7 +2171,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                             child: Icon(
                               FLucideIcons.arrowUp,
                               size: 16,
-                              color: tokens.editorialFilledInk,
+                              color: canAsk
+                                  ? tokens.inkOnAccent
+                                  : tokens.inkMuted,
                             ),
                           ),
                         ),
@@ -2278,7 +2280,7 @@ class _ModeChip extends StatelessWidget {
             border: Border.all(
               color: selected
                   ? tokens.accentAi.withValues(alpha: 0.35)
-                  : tokens.borderHairline,
+                  : tokens.borderSubtle,
             ),
           ),
           child: Text(
@@ -2362,7 +2364,7 @@ class _HoverFollowupCardState extends State<_HoverFollowupCard> {
                     child: Icon(
                       FLucideIcons.arrowUpRight,
                       size: 13.5,
-                      color: _hovered ? tokens.accentAi : tokens.inkTertiary,
+                      color: _hovered ? tokens.accentAi : tokens.inkMuted,
                     ),
                   ),
                 ],

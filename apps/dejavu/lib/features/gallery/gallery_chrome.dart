@@ -150,7 +150,7 @@ class _GalleryControls extends StatelessWidget {
         _GalleryPill(
           label: '${(scale * 100).round()}%',
           tooltip: '还原 100% (0)',
-          foreground: zoomed ? tokens.accentEditorial : tokens.inkPrimary,
+          foreground: zoomed ? tokens.accentPrimary : tokens.inkPrimary,
           onTap: resetZoom,
         ),
         if (long || zoomed) _GalleryPill(label: '适应宽', onTap: fitWidth),
@@ -165,8 +165,8 @@ class _GalleryControls extends StatelessWidget {
               : desktop
               ? '下载原图 (S)'
               : '下载原图',
-          foreground: saved ? tokens.semanticTrade : tokens.editorialFilledInk,
-          background: saved ? tokens.bgSubtle : tokens.accentEditorialFilled,
+          foreground: saved ? tokens.semanticPositive : tokens.inkOnAccent,
+          background: saved ? tokens.bgSubtle : tokens.accentPrimary,
           onTap: saving || saved ? null : onSave,
         ),
         _GalleryIcon(FLucideIcons.externalLink, '在浏览器中打开原图', openBrowser),
@@ -401,9 +401,9 @@ class _FilmFrameState extends State<_FilmFrame> {
     final original = transfer?.image;
     final file = original ?? _thumb?.value.image;
     final status = original != null
-        ? tokens.semanticTrade
+        ? tokens.semanticPositive
         : transfer?.pending == true
-        ? tokens.accentEditorial
+        ? tokens.accentPrimary
         : null;
     return Semantics(
       selected: widget.selected,
@@ -438,13 +438,13 @@ class _FilmFrameState extends State<_FilmFrame> {
                       Icon(
                         FLucideIcons.image,
                         size: 14,
-                        color: tokens.inkTertiary,
+                        color: tokens.inkMuted,
                       ),
                     DecoratedBox(
                       decoration: BoxDecoration(
                         border: Border.all(
                           color: widget.selected
-                              ? tokens.accentEditorial
+                              ? tokens.accentPrimary
                               : tokens.borderStrong,
                         ),
                         borderRadius: BorderRadius.circular(
