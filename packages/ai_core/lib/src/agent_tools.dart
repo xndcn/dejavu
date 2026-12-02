@@ -554,6 +554,7 @@ class DejavuAgentToolset {
         final sortRaw = input['sort']?.toString() ?? 'replies';
         final sort = switch (sortRaw) {
           'dateline' => ThreadListSort.dateline,
+          'lastpost' => ThreadListSort.lastPost,
           'replies' => ThreadListSort.replies,
           _ => ThreadListSort.replies,
         };

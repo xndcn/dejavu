@@ -70,4 +70,4 @@
 ## Schema v8 与 Agent 证据持久化
 
 - Schema v8 为 `ai_summary` 增加默认 `'[]'` 的 `citations_json` 与默认 `''` 的 `audit_summary`，为 `ai_daily_recap` 增加默认 `'[]'` 的 `web_citations_json` 与默认 `''` 的 `audit_summary`；`ai_topic_broadsheet.topics_json`、`ai_watchlist_briefing.hits_json` 及 `ai_thread_qa_session.turns_json` 向后兼容地扩展序列化 `citations`/`webCitations` 与 `auditSummary`，确保 v1–v7 旧数据库平滑升级且不丢失既有用户资产。[迁移](../../packages/forum_store/lib/src/database.dart) · [Store 实现](../../packages/forum_store/lib/src/ai_stores.dart) · [v7→v8 迁移回归](../../packages/forum_store/test/intelligence_stores_test.dart)
-- [ForumRepository.searchCachedThreads](../../packages/forum_store/lib/src/forum_repository.dart) 提供纯本地缓存帖标题与作者检索（支持按版块及 `soldOnly` 筛选），支撑 Agent `search_forum_cache` 工具零网络查询历史行情与相关讨论。
+- [ForumRepository.searchCachedThreads](../../packages/forum_store/lib/src/forum_repository.dart) 提供纯本地缓存帖标题与作者检索（先在 SQLite 层下推大小写不敏感字面子串过滤，不受近期 N 条扫描窗口截断；支持按版块及 `soldOnly` 筛选），支撑 Agent `search_forum_cache` 工具零网络查询历史行情与相关讨论。

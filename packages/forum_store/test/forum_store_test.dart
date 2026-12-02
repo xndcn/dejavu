@@ -1049,6 +1049,200 @@ void main() {
           );
         },
       );
+
+      test(
+        'searchCachedThreads filters by multi-term AND, author, boardId, soldOnly, siteId, recency, and limit',
+        () async {
+          final base = DateTime.utc(2026, 11, 26, 12, 0);
+          ThreadSummary buildTrade({
+            required String id,
+            required String boardId,
+            required String title,
+            required String author,
+            required DateTime lastPostAt,
+            TradeSignal? tradeSignal,
+          }) => ThreadSummary(
+            id: id,
+            boardId: boardId,
+            title: title,
+            authorName: author,
+            authorId: 'u_$id',
+            createdDate: DateTime.utc(2026, 11, 25),
+            replyCount: 10,
+            viewCount: 120,
+            lastPostAt: lastPostAt,
+            lastPosterName: author,
+            tradeSignal: tradeSignal,
+          );
+
+          final board6Threads = <ThreadSummary>[
+            buildTrade(
+              id: 't_old_sold',
+              boardId: '6',
+              title: '出 Sony A7C2 黑色单机 已出 ¥11500',
+              author: 'OldSeller',
+              lastPostAt: base.subtract(const Duration(hours: 6)),
+            ),
+            buildTrade(
+              id: 't_new_sold',
+              boardId: '6',
+              title: '【已出】索尼 a7c2 银色 11800元',
+              author: 'AliceCam',
+              lastPostAt: base.subtract(const Duration(hours: 1)),
+            ),
+            buildTrade(
+              id: 't_selling',
+              boardId: '6',
+              title: '出 Sony A7C2 全套带镜头 ¥13500',
+              author: 'BobGear',
+              lastPostAt: base,
+            ),
+            buildTrade(
+              id: 't_other_item',
+              boardId: '6',
+              title: '出富士 X100VI 银色 ¥11900',
+              author: 'AliceCam',
+              lastPostAt: base.subtract(const Duration(hours: 2)),
+            ),
+          ];
+          final board2Threads = <ThreadSummary>[
+            buildTrade(
+              id: 't_disc',
+              boardId: '2',
+              title: 'Sony A7C2 冬季续航实测讨论',
+              author: 'PhotoGeek',
+              lastPostAt: base.subtract(const Duration(minutes: 30)),
+            ),
+          ];
+
+          adapter.onList = (b, p, m) async => ThreadListPage(
+            boardId: b,
+            page: p,
+            totalPages: 1,
+            threads: b == '6' ? board6Threads : board2Threads,
+          );
+          await repo.refreshThreadList('6');
+          await repo.refreshThreadList('2');
+
+          // Seed another site to guarantee siteId isolation.
+          final otherAdapter = _FakeAdapter(siteId: 'other_site')
+            ..onList = (b, p, m) async => ThreadListPage(
+              boardId: b,
+              page: p,
+              totalPages: 1,
+              threads: <ThreadSummary>[
+                buildTrade(
+                  id: 't_other_site',
+                  boardId: '6',
+                  title: 'Sony A7C2 已出 9999',
+                  author: 'CrossSite',
+                  lastPostAt: base.add(const Duration(hours: 1)),
+                  tradeSignal: const TradeSignal(
+                    kind: TradeKind.sold,
+                    priceText: '¥9999',
+                  ),
+                ),
+              ],
+            );
+          final otherRepo = ForumRepository(
+            adapter: otherAdapter,
+            db: db,
+            scheduler: scheduler,
+            clock: () => now,
+          );
+          await otherRepo.refreshThreadList('6');
+
+          // 1. Blank query returns empty immediately.
+          expect(await repo.searchCachedThreads(query: '   '), isEmpty);
+
+          // 2. Case-insensitive + recency ordering + siteId isolation.
+          final allA7c2 = await repo.searchCachedThreads(query: 'a7c2');
+          expect(allA7c2.map((t) => t.id), <String>[
+            't_selling',
+            't_disc',
+            't_new_sold',
+            't_old_sold',
+          ]);
+
+          // 3. Multi-term AND matching across title + authorName.
+          final byTitleAndAuthor = await repo.searchCachedThreads(
+            query: 'a7c2 alicecam',
+          );
+          expect(byTitleAndAuthor.map((t) => t.id), <String>['t_new_sold']);
+
+          // 4. boardId filter excludes Discovery thread.
+          final board6Only = await repo.searchCachedThreads(
+            query: 'a7c2',
+            boardId: '6',
+          );
+          expect(board6Only.map((t) => t.id), <String>[
+            't_selling',
+            't_new_sold',
+            't_old_sold',
+          ]);
+
+          // 5. soldOnly filters strictly to TradeKind.sold, preserving recency order.
+          final soldOnly = await repo.searchCachedThreads(
+            query: 'a7c2',
+            boardId: '6',
+            soldOnly: true,
+          );
+          expect(soldOnly.map((t) => t.id), <String>[
+            't_new_sold',
+            't_old_sold',
+          ]);
+          expect(soldOnly.first.tradeSignal?.priceText, '¥11800');
+
+          // 6. limit truncates results cleanly.
+          final limited = await repo.searchCachedThreads(
+            query: 'a7c2',
+            limit: 2,
+          );
+          expect(limited.map((t) => t.id), <String>['t_selling', 't_disc']);
+
+          // 7. Older matching thread beyond 300 newer unrelated rows is still found via SQL filtering,
+          //    and literal `%` / `_` characters in query do not act as LIKE wildcards.
+          final oldNeedle = buildTrade(
+            id: 't_ancient_sold',
+            boardId: '6',
+            title: '【已出】莱卡 Q3 100%_成色 ¥35000',
+            author: 'VintagePro',
+            lastPostAt: base.subtract(const Duration(days: 40)),
+          );
+          final filler = List<ThreadSummary>.generate(
+            350,
+            (i) => buildTrade(
+              id: 't_filler_$i',
+              boardId: '6',
+              title: '日常闲置杂物 #$i',
+              author: 'filler_$i',
+              lastPostAt: base.subtract(Duration(minutes: i + 1)),
+            ),
+          );
+          adapter.onList = (b, p, m) async => ThreadListPage(
+            boardId: b,
+            page: p,
+            totalPages: 1,
+            threads: <ThreadSummary>[...filler, oldNeedle],
+          );
+          await repo.refreshThreadList('6');
+
+          final ancientSold = await repo.searchCachedThreads(
+            query: '莱卡 q3',
+            boardId: '6',
+            soldOnly: true,
+          );
+          expect(ancientSold.map((t) => t.id), <String>['t_ancient_sold']);
+          expect(ancientSold.single.tradeSignal?.priceText, '¥35000');
+
+          // Literal `%` and `_` must only match titles containing those characters.
+          final literalWildcard = await repo.searchCachedThreads(
+            query: '100%_',
+            boardId: '6',
+          );
+          expect(literalWildcard.map((t) => t.id), <String>['t_ancient_sold']);
+        },
+      );
     },
   );
 }

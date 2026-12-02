@@ -1726,6 +1726,554 @@ void main() {
       },
     );
   });
+
+  group('Real-behavior edge cases for tools, Tier 1 native search & agent loop', () {
+    setUp(OpenAiCompatibleProvider.clearNegotiatedCapabilities);
+
+    test(
+      'Tier 1 native search strips client web_search tool, sends DashScope enable_search, extracts search_info citations, and falls back when vendor rejects enable_search',
+      () async {
+        final seenBodies = <Map<String, dynamic>>[];
+        var rejectSearchOnce = true;
+
+        final mockHttp = MockClient((req) async {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          seenBodies.add(body);
+          if (rejectSearchOnce && body['enable_search'] == true) {
+            rejectSearchOnce = false;
+            return http.Response(
+              jsonEncode({
+                'error': {
+                  'message': 'Unsupported parameter: enable_search is disabled',
+                },
+              }),
+              400,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'id': 'ds_1',
+              'object': 'chat.completion',
+              'model': 'qwen-plus',
+              'choices': [
+                {
+                  'index': 0,
+                  'message': {'role': 'assistant', 'content': '原生联网验证结果 [W1]。'},
+                  'finish_reason': 'stop',
+                },
+              ],
+              'search_info': {
+                'search_results': [
+                  {
+                    'url': 'https://www.sony.com.cn/a7c2',
+                    'title': '索尼官网 A7C2',
+                    'snippet': '官方电池续航 530 张',
+                  },
+                ],
+              },
+              'usage': {
+                'prompt_tokens': 50,
+                'completion_tokens': 20,
+                'total_tokens': 70,
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        });
+
+        final provider = OpenAiCompatibleProvider(
+          apiKey: 'sk-dash',
+          baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          model: 'qwen-plus',
+          apiMode: LlmApiMode.chatCompletions,
+          clientFactory: () => mockHttp,
+        );
+        addTearDown(provider.close);
+
+        final collector = AiCitationCollector();
+        final toolset = DejavuAgentToolset(
+          forum: _FakeAgentForum(),
+          citations: collector,
+          cancelToken: LlmCancelToken(),
+          webSearchConfig: const AiWebSearchConfig(mode: AiWebSearchMode.auto),
+        );
+        final runner = GenkitAgentRunner(
+          provider: provider,
+          usageLedger: _MemUsageLedger(),
+          modelName: 'qwen-plus',
+          webSearchConfig: const AiWebSearchConfig(mode: AiWebSearchMode.auto),
+        );
+
+        final res = await runner.run(
+          siteId: '4d4y',
+          feature: AiFeature.threadQa,
+          systemPrompt: '你是助手',
+          messages: const [LlmMessage.user('官网标称续航多少？')],
+          tools: toolset.forThreadQa(webEnabled: true),
+          webSearchEnabled: true,
+          citationCollector: collector,
+        );
+
+        expect(res.text, contains('原生联网验证结果'));
+        expect(seenBodies.length, 2);
+        // Attempt 1 decorated with DashScope Tier 1 fields and stripped client `web_search` tool
+        expect(seenBodies[0]['enable_search'], isTrue);
+        final sentToolNames = (seenBodies[0]['tools'] as List)
+            .map((t) => ((t as Map)['function'] as Map)['name'])
+            .toList();
+        expect(sentToolNames, isNot(contains('web_search')));
+        expect(sentToolNames, contains('fetch_url'));
+        // Attempt 2 retried cleanly without `enable_search` after 400
+        expect(seenBodies[1].containsKey('enable_search'), isFalse);
+        expect(
+          res.citations.any((c) => c.url == 'https://www.sony.com.cn/a7c2'),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'Tier 1 native web_search tool is injected on OpenAI Responses API when webSearchEnabled',
+      () async {
+        final seenBodies = <Map<String, dynamic>>[];
+        final mockHttp = MockClient((req) async {
+          seenBodies.add(jsonDecode(req.body) as Map<String, dynamic>);
+          return http.Response(
+            jsonEncode({
+              'id': 'resp_web_1',
+              'object': 'response',
+              'created_at': 1000,
+              'status': 'completed',
+              'output': [
+                {
+                  'type': 'message',
+                  'id': 'm1',
+                  'role': 'assistant',
+                  'content': [
+                    {
+                      'type': 'output_text',
+                      'text': '最新价格约 12999 [W1]。',
+                      'annotations': [
+                        {
+                          'type': 'url_citation',
+                          'start_index': 0,
+                          'end_index': 10,
+                          'url': 'https://www.dpreview.com/a7c2-price',
+                          'title': 'DPReview Price',
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+              'usage': {
+                'input_tokens': 40,
+                'output_tokens': 15,
+                'total_tokens': 55,
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        });
+
+        final provider = OpenAiCompatibleProvider(
+          apiKey: 'sk-openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4o',
+          apiMode: LlmApiMode.responses,
+          clientFactory: () => mockHttp,
+        );
+        addTearDown(provider.close);
+
+        final collector = AiCitationCollector();
+        final toolset = DejavuAgentToolset(
+          forum: _FakeAgentForum(),
+          citations: collector,
+          cancelToken: LlmCancelToken(),
+        );
+        final res =
+            await GenkitAgentRunner(
+              provider: provider,
+              usageLedger: _MemUsageLedger(),
+              modelName: 'gpt-4o',
+              webSearchConfig: const AiWebSearchConfig(
+                mode: AiWebSearchMode.auto,
+              ),
+            ).run(
+              siteId: '4d4y',
+              feature: AiFeature.threadQa,
+              systemPrompt: 'sys',
+              messages: const [LlmMessage.user('最新价格？')],
+              tools: toolset.forThreadQa(webEnabled: true),
+              webSearchEnabled: true,
+              citationCollector: collector,
+            );
+
+        expect(res.text, contains('12999'));
+        final tools = (seenBodies.single['tools'] as List)
+            .cast<Map<String, dynamic>>();
+        expect(tools.any((t) => t['type'] == 'web_search'), isTrue);
+        expect(tools.any((t) => t['name'] == 'web_search'), isFalse);
+        expect(
+          res.citations.any(
+            (c) => c.url == 'https://www.dpreview.com/a7c2-price',
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'GenkitAgentRunner maxTurns exhaustion triggers final no-tool synthesis and records tool failure cleanly',
+      () async {
+        final receivedToolCounts = <int>[];
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        server.listen((req) async {
+          final body =
+              jsonDecode(await utf8.decodeStream(req)) as Map<String, dynamic>;
+          final tools = body['tools'] as List?;
+          receivedToolCounts.add(tools?.length ?? 0);
+          req.response.headers.contentType = ContentType.json;
+          if (tools != null && tools.isNotEmpty) {
+            // Always request another tool call to exhaust maxTurns = 2.
+            req.response.write(
+              jsonEncode({
+                'id': 'c_${receivedToolCounts.length}',
+                'object': 'chat.completion',
+                'model': 'm',
+                'choices': [
+                  {
+                    'index': 0,
+                    'message': {
+                      'role': 'assistant',
+                      'content': null,
+                      'tool_calls': [
+                        {
+                          'id': 'call_${receivedToolCounts.length}',
+                          'type': 'function',
+                          'function': {
+                            'name': 'search_forum_cache',
+                            'arguments': '{"query":"A7C2"}',
+                          },
+                        },
+                      ],
+                    },
+                    'finish_reason': 'tool_calls',
+                  },
+                ],
+                'usage': {
+                  'prompt_tokens': 30,
+                  'completion_tokens': 10,
+                  'total_tokens': 40,
+                },
+              }),
+            );
+          } else {
+            // Synthesis turn with no tools.
+            req.response.write(
+              jsonEncode({
+                'id': 'c_synth',
+                'object': 'chat.completion',
+                'model': 'm',
+                'choices': [
+                  {
+                    'index': 0,
+                    'message': {
+                      'role': 'assistant',
+                      'content': '已根据前面收集的证据完成最终总结 [T1]。',
+                    },
+                    'finish_reason': 'stop',
+                  },
+                ],
+                'usage': {
+                  'prompt_tokens': 80,
+                  'completion_tokens': 25,
+                  'total_tokens': 105,
+                },
+              }),
+            );
+          }
+          await req.response.close();
+        });
+
+        final provider = OpenAiCompatibleProvider(
+          apiKey: 'sk-test',
+          baseUrl: 'http://${server.address.host}:${server.port}/v1',
+          model: 'm',
+          apiMode: LlmApiMode.chatCompletions,
+        );
+        addTearDown(provider.close);
+
+        final snapshots = <AiStepLedgerSnapshot>[];
+        final ledgerCtrl = AiStepLedgerController(onSnapshot: snapshots.add);
+        final toolset = DejavuAgentToolset(
+          forum: _FakeAgentForum(),
+          citations: AiCitationCollector(),
+          cancelToken: LlmCancelToken(),
+        );
+        final res =
+            await GenkitAgentRunner(
+              provider: provider,
+              usageLedger: _MemUsageLedger(),
+              modelName: 'm',
+            ).run(
+              siteId: '4d4y',
+              feature: AiFeature.threadQa,
+              systemPrompt: 'sys',
+              messages: const [LlmMessage.user('请查行情')],
+              tools: [toolset.searchForumCacheTool()],
+              maxTurns: 2,
+              ledgerController: ledgerCtrl,
+            );
+
+        expect(res.text, contains('最终总结'));
+        // Two tool turns + one no-tool synthesis turn.
+        expect(receivedToolCounts, [1, 1, 0]);
+        expect(
+          snapshots.last.steps.any((s) => s.title.contains('达到查阅步数上限')),
+          isTrue,
+        );
+        expect(snapshots.last.phase, AiRunPhase.completed);
+      },
+    );
+
+    test(
+      'DejavuAgentToolset guards: peek_thread concurrency <= 2, search_thread_floors filters deleted/multi-term/sequence reuse, read_thread_floors updates floor map, fetch_url handles errors and byte cap',
+      () async {
+        final concurrencyForum = _ConcurrencyTrackingForum();
+        final collector = AiCitationCollector();
+        final updatedMaps = <Map<int, String>>[];
+        final bigPayload = List<int>.filled(4096, 65); // 4 KiB > 512B cap
+        final fetcher = ExternalUrlFetcher(
+          maxBytes: 512,
+          clientFactory: () => MockClient((req) async {
+            if (req.url.host == 'timeout.example.com') {
+              throw TimeoutException('slow');
+            }
+            if (req.url.host == 'rate.example.com') {
+              return http.Response('too many', 429);
+            }
+            if (req.url.host == 'big.example.com') {
+              return http.Response.bytes(
+                bigPayload,
+                200,
+                headers: {'content-type': 'text/plain; charset=utf-8'},
+              );
+            }
+            return http.Response('not found', 404);
+          }),
+          dnsLookup: (_) async => [InternetAddress('93.184.216.34')],
+          useIsolateParsing: false,
+        );
+        final toolset = DejavuAgentToolset(
+          forum: concurrencyForum,
+          citations: collector,
+          cancelToken: LlmCancelToken(),
+          urlFetcher: fetcher,
+          onFloorSequencesUpdated: updatedMaps.add,
+        );
+
+        // 1. peek_thread enforces max 2 concurrent fetches + missing thread_id guard.
+        final missingId = (await toolset.peekThreadTool()({
+          'thread_id': '',
+        })).output;
+        expect(missingId['error'], contains('缺少 thread_id'));
+
+        final peekTool = toolset.peekThreadTool();
+        await Future.wait([
+          peekTool({'thread_id': 't1'}),
+          peekTool({'thread_id': 't2'}),
+          peekTool({'thread_id': 't3'}),
+          peekTool({'thread_id': 't4'}),
+        ]);
+        expect(
+          concurrencyForum.maxObservedConcurrentPeeks,
+          lessThanOrEqualTo(2),
+        );
+        expect(concurrencyForum.totalPeekCalls, 4);
+
+        // 2. search_thread_floors skips deleted posts, matches multi-term AND across author+content, and reuses existing sequence numbers.
+        final emptySearch = (await toolset.searchThreadFloorsTool()({
+          'query': '   ',
+        })).output;
+        expect(emptySearch['matches'], isEmpty);
+
+        final delSearch = (await toolset.searchThreadFloorsTool()({
+          'query': '已删除内容',
+        })).output;
+        expect(delSearch['hit_count'], 0);
+
+        final multiTerm = (await toolset.searchThreadFloorsTool()({
+          'query': 'bob 600',
+        })).output;
+        expect(multiTerm['hit_count'], 1);
+        expect(multiTerm['content'], contains('[2]'));
+        expect(updatedMaps, isNotEmpty);
+
+        // 3. read_thread_floors appends new floor sequence without colliding with existing sequences.
+        final page2 = (await toolset.readThreadFloorsTool()({
+          'page': 2,
+        })).output;
+        expect(page2['floor_count'], 1);
+        expect(updatedMaps.last.values, contains('p3'));
+
+        // 4. fetch_url error surfaces (429, timeout) + byte cap enforcement.
+        final rateRes = (await toolset.fetchUrlTool()({
+          'url': 'https://rate.example.com/item',
+        })).output;
+        expect(rateRes['ok'], isFalse);
+        expect(rateRes['error'], contains('429'));
+
+        final timeoutRes = (await toolset.fetchUrlTool()({
+          'url': 'https://timeout.example.com/item',
+        })).output;
+        expect(timeoutRes['ok'], isFalse);
+        expect(timeoutRes['error'], contains('超时'));
+
+        final cappedRes = (await toolset.fetchUrlTool()({
+          'url': 'https://big.example.com/huge.txt',
+        })).output;
+        expect(cappedRes['ok'], isTrue);
+        expect((cappedRes['content'] as String).length, lessThanOrEqualTo(512));
+
+        // 5. extractThreadLinks traverses nested QuoteBlock and deduplicates URLs.
+        final links = extractThreadLinks(concurrencyForum.currentThreadPosts);
+        expect(
+          links.map((l) => l.url),
+          contains('https://quoted.example.com/spec'),
+        );
+        expect(
+          links
+              .where((l) => l.url == 'https://www.dpreview.com/reviews/a7c2')
+              .length,
+          1,
+        );
+
+        // 6. list_board_threads maps `sort: 'lastpost'` to ThreadListSort.lastPost.
+        await toolset.listBoardThreadsTool()({
+          'board_id': '2',
+          'sort': 'lastpost',
+          'hours': 24,
+        });
+        expect(concurrencyForum.lastListSort, ThreadListSort.lastPost);
+      },
+    );
+  });
+}
+
+class _ConcurrencyTrackingForum extends _FakeAgentForum {
+  int _inFlight = 0;
+  int maxObservedConcurrentPeeks = 0;
+  int totalPeekCalls = 0;
+  ThreadListSort? lastListSort;
+
+  @override
+  Future<List<ThreadSummary>> listBoardThreads({
+    required String boardId,
+    required ThreadListSort sort,
+    required int hours,
+    bool unreadOnly = false,
+    LlmCancelToken? cancelToken,
+  }) {
+    lastListSort = sort;
+    return super.listBoardThreads(
+      boardId: boardId,
+      sort: sort,
+      hours: hours,
+      unreadOnly: unreadOnly,
+      cancelToken: cancelToken,
+    );
+  }
+
+  @override
+  List<Post> get currentThreadPosts => <Post>[
+    ...super.posts,
+    Post(
+      id: 'p_deleted',
+      sortKey: 3,
+      floor: 3,
+      authorName: 'ghost',
+      authorId: 'u_del',
+      postedAt: DateTime.utc(2026, 11, 26, 10, 10),
+      rawHtml: '<p>已删除内容</p>',
+      contentHash: 'h_del',
+      isDeleted: true,
+      content: Content(<Block>[
+        TextBlock(const <Inline>[TextRun('已删除内容')]),
+      ]),
+    ),
+    Post(
+      id: 'p_quote',
+      sortKey: 4,
+      floor: 4,
+      authorName: 'carol',
+      authorId: 'u4',
+      postedAt: DateTime.utc(2026, 11, 26, 10, 12),
+      rawHtml: '<blockquote>quote</blockquote>',
+      contentHash: 'h_q',
+      content: Content(<Block>[
+        QuoteBlock(<Block>[
+          TextBlock(const <Inline>[
+            TextRun('重复链接', href: 'https://www.dpreview.com/reviews/a7c2'),
+            TextRun('引用规格', href: 'https://quoted.example.com/spec'),
+          ]),
+        ], authorName: 'alice'),
+      ]),
+    ),
+  ];
+
+  @override
+  Future<({ThreadSummary? meta, List<Post> posts, bool fromCache})> peekThread(
+    String threadId, {
+    bool includeTail = false,
+    LlmCancelToken? cancelToken,
+  }) async {
+    totalPeekCalls++;
+    _inFlight++;
+    if (_inFlight > maxObservedConcurrentPeeks) {
+      maxObservedConcurrentPeeks = _inFlight;
+    }
+    try {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      return await super.peekThread(
+        threadId,
+        includeTail: includeTail,
+        cancelToken: cancelToken,
+      );
+    } finally {
+      _inFlight--;
+    }
+  }
+
+  @override
+  Future<List<Post>> readThreadPage(
+    String threadId,
+    int page, {
+    LlmCancelToken? cancelToken,
+  }) async {
+    if (page == 2) {
+      return <Post>[
+        Post(
+          id: 'p3',
+          sortKey: 5,
+          floor: 5,
+          authorName: 'dave',
+          authorId: 'u5',
+          postedAt: DateTime.utc(2026, 11, 26, 10, 20),
+          rawHtml: '<p>page2</p>',
+          contentHash: 'h3',
+          content: Content(<Block>[
+            TextBlock(const <Inline>[TextRun('第二页补充实测')]),
+          ]),
+        ),
+      ];
+    }
+    return super.readThreadPage(threadId, page, cancelToken: cancelToken);
+  }
 }
 
 class _MemSummaryStore implements SummaryStore {

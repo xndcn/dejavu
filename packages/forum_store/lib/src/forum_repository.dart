@@ -776,17 +776,27 @@ class ForumRepository {
         .split(RegExp(r'\s+'))
         .where((t) => t.isNotEmpty)
         .toList();
-    if (terms.isEmpty) return const <ThreadSummary>[];
+    if (terms.isEmpty || limit <= 0) return const <ThreadSummary>[];
+    final normalizedBoard = boardId?.trim();
     final q = db.select(db.threadMetaTable)
       ..where((t) {
         Expression<bool> expr = t.siteId.equals(siteId);
-        if (boardId != null && boardId.trim().isNotEmpty) {
-          expr = expr & t.boardId.equals(boardId.trim());
+        if (normalizedBoard != null && normalizedBoard.isNotEmpty) {
+          expr = expr & t.boardId.equals(normalizedBoard);
+        }
+        // Push literal case-insensitive substring filters into SQLite so older
+        // matching threads beyond the most-recent N rows are never missed.
+        for (final term in terms) {
+          final inTitle = t.title.lower().contains(term);
+          final inAuthor = t.authorName.lower().contains(term);
+          expr = expr & (inTitle | inAuthor);
         }
         return expr;
       })
-      ..orderBy([(t) => OrderingTerm.desc(t.lastPostAtMs)])
-      ..limit(300);
+      ..orderBy([(t) => OrderingTerm.desc(t.lastPostAtMs)]);
+    if (!soldOnly) {
+      q.limit(limit);
+    }
     final rows = await q.get();
     final matched = <ThreadSummary>[];
     for (final row in rows) {
