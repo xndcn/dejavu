@@ -13,6 +13,9 @@ final class MinimapPostEntry {
     required this.page,
     required this.indexInPage,
     required this.pagePostCount,
+    required this.heightWeight,
+    required this.startProgress,
+    required this.endProgress,
     required this.globalProgress,
     required this.plainText,
     required this.excerpt,
@@ -33,13 +36,23 @@ final class MinimapPostEntry {
   final int indexInPage;
   final int pagePostCount;
 
-  /// Normalized vertical position in `[0.0, 1.0]` across the whole thread.
+  /// Relative visual vertical weight of this floor based on its content volume
+  /// (hero OP floor, body text length, and attached images).
+  final double heightWeight;
+
+  /// Start of this floor's normalized vertical span in `[0.0, 1.0]`.
+  final double startProgress;
+
+  /// End of this floor's normalized vertical span in `[0.0, 1.0]`.
+  final double endProgress;
+
+  /// Center vertical position `(startProgress + endProgress) / 2` in `[0.0, 1.0]`.
   final double globalProgress;
   final String plainText;
   final String excerpt;
   final String? quoteHeader;
 
-  /// Normalized body length in `[0.15, 1.0]` for drawing text density bars.
+  /// Normalized body length in `[0.16, 1.0]` for drawing text density bars.
   final double textWeight;
   final int imageCount;
   final bool isOp;
@@ -121,10 +134,13 @@ final class MinimapPointerTarget {
   bool get isCached => post != null;
 }
 
-/// Slice of ~15–16 floors rendered inside the B3 inline magnifier window.
+/// Slice of floors rendered inside the B3 inline magnifier window, with
+/// soft-weighted normalized vertical row spans (`rowStarts` / `rowEnds`).
 final class MinimapLensSlice {
   const MinimapLensSlice({
     required this.entries,
+    required this.rowStarts,
+    required this.rowEnds,
     required this.focusedIndex,
     required this.startProgress,
     required this.endProgress,
@@ -132,9 +148,15 @@ final class MinimapLensSlice {
     required this.daySeparatorIndices,
   });
 
-  /// Null entries represent uncached boundary padding slots if any; normally
-  /// contains consecutive cached entries around the focused floor.
+  /// Consecutive cached entries around the focused floor.
   final List<MinimapPostEntry> entries;
+
+  /// Normalized `[0.0, 1.0]` start offset for each row inside the lens body.
+  final List<double> rowStarts;
+
+  /// Normalized `[0.0, 1.0]` end offset for each row inside the lens body.
+  final List<double> rowEnds;
+
   final int focusedIndex;
   final double startProgress;
   final double endProgress;
@@ -145,6 +167,90 @@ final class MinimapLensSlice {
       focusedIndex >= 0 && focusedIndex < entries.length
       ? entries[focusedIndex]
       : null;
+
+  /// Normalized `[0.0, 1.0]` center Y for [rowIndex] inside the lens body.
+  double rowCenterFraction(int rowIndex) {
+    final i = rowIndex.clamp(0, math.max<int>(0, entries.length - 1));
+    return (rowStarts[i] + rowEnds[i]) * 0.5;
+  }
+}
+
+/// Pure optical geometry for the H1 centered weighted floating dock and B3
+/// inline magnifier window.
+final class MinimapOpticalLayout {
+  const MinimapOpticalLayout({
+    required this.dockTop,
+    required this.dockHeight,
+    required this.bodyTop,
+    required this.bodyHeight,
+    required this.avgMainRowHeight,
+    required this.targetAvgLensRowHeight,
+    required this.maxLoupeHeight,
+    required this.dynamicMaxRows,
+  });
+
+  /// Natural visual pitch per height-weight unit (`~11–13px` average per floor).
+  static const double unitPitch = 9.2;
+
+  /// Computes the adaptive floating-island vertical bounds and monotonic
+  /// magnification parameters (`>= 1.85x` clamped to `[18.5, 26.5]px/row`).
+  factory MinimapOpticalLayout.compute({
+    required ThreadMinimapSnapshot snapshot,
+    required double topMargin,
+    required double availHeight,
+    required double headerHeight,
+  }) {
+    final safeAvail = math.max(80.0, availHeight);
+    final naturalHeight =
+        snapshot.totalVisualWeight * unitPitch + headerHeight + 8.0;
+    final minDockHeight = math.min(168.0, safeAvail);
+    final dockHeight = naturalHeight.clamp(minDockHeight, safeAvail).toDouble();
+    final dockTop = topMargin + (safeAvail - dockHeight) / 2;
+    final bodyTop = dockTop + headerHeight;
+    final bodyHeight = math.max(40.0, dockHeight - headerHeight);
+
+    final floorCount = math.max(1, snapshot.totalFloorsLabelCount);
+    final avgMainRowH = bodyHeight / floorCount;
+    final targetAvgLensRowH = (avgMainRowH * 1.85).clamp(18.5, 26.5).toDouble();
+    final maxLoupeH = math.min(
+      math.max(48.0, bodyHeight - 6.0),
+      math.min(236.0, math.max(168.0, bodyHeight * 0.56)),
+    );
+    // When the lens fills the available height on very short threads, ensure
+    // at least 1px of breathing margin remains and keep rows roomy.
+    final dynamicMaxRows = ((maxLoupeH - 10.0) / targetAvgLensRowH)
+        .floor()
+        .clamp(4, 12);
+
+    return MinimapOpticalLayout(
+      dockTop: dockTop,
+      dockHeight: dockHeight,
+      bodyTop: bodyTop,
+      bodyHeight: bodyHeight,
+      avgMainRowHeight: avgMainRowH,
+      targetAvgLensRowHeight: targetAvgLensRowH,
+      maxLoupeHeight: maxLoupeH,
+      dynamicMaxRows: dynamicMaxRows,
+    );
+  }
+
+  final double dockTop;
+  final double dockHeight;
+  final double bodyTop;
+  final double bodyHeight;
+  final double avgMainRowHeight;
+  final double targetAvgLensRowHeight;
+  final double maxLoupeHeight;
+  final int dynamicMaxRows;
+
+  /// Computes final rendered magnifier height for [sliceRowCount] rows.
+  double computeLensHeight(int sliceRowCount) {
+    final rows = math.max(1, sliceRowCount);
+    final minH = math.min(maxLoupeHeight, 36.0);
+    return (rows * targetAvgLensRowHeight + 10.0)
+        .clamp(minH, maxLoupeHeight)
+        .toDouble();
+  }
 }
 
 /// Pure immutable snapshot powering the macro-spine minimap, B3 magnifier,
@@ -154,6 +260,7 @@ final class ThreadMinimapSnapshot {
     required this.totalPages,
     required this.estimatedPerPage,
     required this.estimatedTotalFloors,
+    required this.totalVisualWeight,
     required this.slots,
     required this.allCachedEntries,
     required this.entryIndexByPostId,
@@ -162,6 +269,16 @@ final class ThreadMinimapSnapshot {
     required this.lastReadProgress,
     required this.newRepliesProgress,
   });
+
+  /// Computes the content-volume vertical weight of a cached floor.
+  static double computeFloorHeightWeight({
+    required int? floor,
+    required double textWeight,
+    required int imageCount,
+  }) {
+    if (floor == 1) return 2.35;
+    return 0.58 + textWeight * 1.05 + (imageCount > 0 ? 0.85 : 0.0);
+  }
 
   factory ThreadMinimapSnapshot.build({
     required int totalPages,
@@ -188,37 +305,70 @@ final class ThreadMinimapSnapshot {
       knownReplyCount: knownReplyCount,
     );
 
-    // Determine proportional weight (floor count) for every page 1..totalPages
-    // so a partially-filled last page (e.g. 5 floors vs 50 floors on full pages)
-    // occupies proportional track height rather than stretching sparsely to 1/N.
+    // Precompute content-volume weights for every cached floor and estimated
+    // floor counts (`× 1.0` unit weight) for uncached pages so the track height
+    // and per-floor spans match real editorial reading volume.
     final fallbackPerPage = math.max(1, estimatedPerPage ?? 50);
-    final liveByPage = <int, List<Post>>{};
+    final preparedByPage = <int, List<_PreparedPostMetrics>>{};
     final pageWeights = List<double>.filled(safeTotalPages, 0);
-    var totalWeight = 0.0;
+    var totalVisualWeight = 0.0;
 
     for (var page = 1; page <= safeTotalPages; page++) {
       final rawPosts = cachedPages[page];
       final livePosts = rawPosts == null
           ? const <Post>[]
           : rawPosts.where((p) => !p.isDeleted).toList(growable: false);
-      liveByPage[page] = livePosts;
 
-      double weight;
       if (livePosts.isNotEmpty) {
-        weight = livePosts.length.toDouble();
-      } else if (page == safeTotalPages && knownLastFloor != null) {
-        final precedingFloors = (safeTotalPages - 1) * fallbackPerPage;
-        final remaining = knownLastFloor - precedingFloors;
-        weight = remaining > 0
-            ? remaining.clamp(1, fallbackPerPage).toDouble()
-            : fallbackPerPage.toDouble();
+        final metrics = <_PreparedPostMetrics>[];
+        var pageWeight = 0.0;
+        for (final post in livePosts) {
+          final plain = _normalizePlainText(post.content);
+          final excerpt = plain.length <= 160
+              ? plain
+              : '${plain.substring(0, 160)}…';
+          final quoteHeader = _extractQuoteLead(post.content);
+          final textWeight = (plain.length / 260.0).clamp(0.16, 1.0);
+          final imageCount = post.content.collectImages().length;
+          final heightWeight = computeFloorHeightWeight(
+            floor: post.floor,
+            textWeight: textWeight,
+            imageCount: imageCount,
+          );
+          metrics.add(
+            _PreparedPostMetrics(
+              post: post,
+              plainText: plain,
+              excerpt: excerpt,
+              quoteHeader: quoteHeader,
+              textWeight: textWeight,
+              imageCount: imageCount,
+              heightWeight: heightWeight,
+            ),
+          );
+          pageWeight += heightWeight;
+        }
+        preparedByPage[page] = metrics;
+        pageWeights[page - 1] = pageWeight;
+        totalVisualWeight += pageWeight;
       } else {
-        weight = fallbackPerPage.toDouble();
+        preparedByPage[page] = const <_PreparedPostMetrics>[];
+        double estimatedFloors;
+        if (page == safeTotalPages && knownLastFloor != null) {
+          final precedingFloors = (safeTotalPages - 1) * fallbackPerPage;
+          final remaining = knownLastFloor - precedingFloors;
+          estimatedFloors = remaining > 0
+              ? remaining.clamp(1, fallbackPerPage).toDouble()
+              : fallbackPerPage.toDouble();
+        } else {
+          estimatedFloors = fallbackPerPage.toDouble();
+        }
+        final pageWeight = estimatedFloors * 1.0;
+        pageWeights[page - 1] = pageWeight;
+        totalVisualWeight += pageWeight;
       }
-      pageWeights[page - 1] = weight;
-      totalWeight += weight;
     }
-    if (totalWeight <= 0) totalWeight = safeTotalPages.toDouble();
+    if (totalVisualWeight <= 0) totalVisualWeight = safeTotalPages.toDouble();
 
     final slots = <MinimapPageSlot>[];
     final allEntries = <MinimapPostEntry>[];
@@ -228,24 +378,31 @@ final class ThreadMinimapSnapshot {
     var accumWeight = 0.0;
 
     for (var page = 1; page <= safeTotalPages; page++) {
-      final startP = accumWeight / totalWeight;
-      accumWeight += pageWeights[page - 1];
-      final endP = page == safeTotalPages ? 1.0 : accumWeight / totalWeight;
-      final livePosts = liveByPage[page]!;
+      final startP = accumWeight / totalVisualWeight;
+      final pageWeight = pageWeights[page - 1];
+      accumWeight += pageWeight;
+      final endP = page == safeTotalPages
+          ? 1.0
+          : accumWeight / totalVisualWeight;
+      final preparedPosts = preparedByPage[page]!;
 
       final pageEntries = <MinimapPostEntry>[];
-      if (livePosts.isNotEmpty) {
-        final count = livePosts.length;
+      if (preparedPosts.isNotEmpty) {
+        final count = preparedPosts.length;
+        final safePageWeight = math.max(1e-6, pageWeight);
+        final pageSpan = endP - startP;
+        var localAccum = 0.0;
+
         for (var i = 0; i < count; i++) {
-          final post = livePosts[i];
-          final progress = startP + ((i + 0.5) / count) * (endP - startP);
-          final plain = _normalizePlainText(post.content);
-          final excerpt = plain.length <= 160
-              ? plain
-              : '${plain.substring(0, 160)}…';
-          final quoteHeader = _extractQuoteLead(post.content);
-          final weight = (plain.length / 260.0).clamp(0.16, 1.0);
-          final imageCount = post.content.collectImages().length;
+          final item = preparedPosts[i];
+          final post = item.post;
+          final entryStart = startP + (localAccum / safePageWeight) * pageSpan;
+          localAccum += item.heightWeight;
+          final entryEnd = i == count - 1
+              ? endP
+              : startP + (localAccum / safePageWeight) * pageSpan;
+          final progress = (entryStart + entryEnd) * 0.5;
+
           final isOp =
               post.floor == 1 ||
               (opAuthorId != null &&
@@ -273,12 +430,15 @@ final class ThreadMinimapSnapshot {
             page: page,
             indexInPage: i,
             pagePostCount: count,
+            heightWeight: item.heightWeight,
+            startProgress: entryStart,
+            endProgress: entryEnd,
             globalProgress: progress,
-            plainText: plain,
-            excerpt: excerpt,
-            quoteHeader: quoteHeader,
-            textWeight: weight,
-            imageCount: imageCount,
+            plainText: item.plainText,
+            excerpt: item.excerpt,
+            quoteHeader: item.quoteHeader,
+            textWeight: item.textWeight,
+            imageCount: item.imageCount,
             isOp: isOp,
             isAiCited: isCited,
             matchesFilter: matchesFilter,
@@ -294,10 +454,13 @@ final class ThreadMinimapSnapshot {
       }
 
       ({int start, int end})? range;
-      if (livePosts.isNotEmpty &&
-          livePosts.first.floor != null &&
-          livePosts.last.floor != null) {
-        range = (start: livePosts.first.floor!, end: livePosts.last.floor!);
+      if (preparedPosts.isNotEmpty &&
+          preparedPosts.first.post.floor != null &&
+          preparedPosts.last.post.floor != null) {
+        range = (
+          start: preparedPosts.first.post.floor!,
+          end: preparedPosts.last.post.floor!,
+        );
       } else if (estimatedPerPage != null && estimatedPerPage > 0) {
         final s = (page - 1) * estimatedPerPage + 1;
         final rawEnd = page * estimatedPerPage;
@@ -326,6 +489,7 @@ final class ThreadMinimapSnapshot {
       totalPages: safeTotalPages,
       estimatedPerPage: estimatedPerPage,
       estimatedTotalFloors: knownLastFloor,
+      totalVisualWeight: totalVisualWeight,
       slots: List<MinimapPageSlot>.unmodifiable(slots),
       allCachedEntries: List<MinimapPostEntry>.unmodifiable(allEntries),
       entryIndexByPostId: Map<String, int>.unmodifiable(entryIndexByPostId),
@@ -339,6 +503,10 @@ final class ThreadMinimapSnapshot {
   final int totalPages;
   final int? estimatedPerPage;
   final int? estimatedTotalFloors;
+
+  /// Sum of all cached floors' `heightWeight` plus estimated weights of uncached
+  /// pages (`estimatedFloors * 1.0`). Single source of truth for dock height.
+  final double totalVisualWeight;
   final List<MinimapPageSlot> slots;
   final List<MinimapPostEntry> allCachedEntries;
   final Map<String, int> entryIndexByPostId;
@@ -352,7 +520,8 @@ final class ThreadMinimapSnapshot {
   int get totalFloorsLabelCount =>
       estimatedTotalFloors ?? allCachedEntries.length;
 
-  /// Resolves a normalized track progress `[0.0, 1.0]` into a page & optional post.
+  /// Resolves a normalized track progress `[0.0, 1.0]` into a page & optional post
+  /// via binary search over weighted page slots and weighted per-floor spans.
   MinimapPointerTarget resolveProgress(double progress) {
     final p = progress.clamp(0.0, 1.0);
     // Binary search over proportional slot boundaries (`startProgress..endProgress`).
@@ -376,12 +545,23 @@ final class ThreadMinimapSnapshot {
     if (!slot.isCached) {
       return MinimapPointerTarget(progress: p, page: page, slot: slot);
     }
-    final span = math.max(1e-6, slot.endProgress - slot.startProgress);
-    final local = ((p - slot.startProgress) / span).clamp(0.0, 0.999999);
-    final idx = (local * slot.posts.length).floor().clamp(
-      0,
-      slot.posts.length - 1,
-    );
+
+    // Binary search over weighted per-floor `[startProgress, endProgress]`.
+    var pLo = 0;
+    var pHi = slot.posts.length - 1;
+    var idx = pHi;
+    while (pLo <= pHi) {
+      final mid = (pLo + pHi) >> 1;
+      final e = slot.posts[mid];
+      if (p < e.startProgress) {
+        pHi = mid - 1;
+      } else if (p >= e.endProgress && mid < slot.posts.length - 1) {
+        pLo = mid + 1;
+      } else {
+        idx = mid;
+        break;
+      }
+    }
     return MinimapPointerTarget(
       progress: p,
       page: page,
@@ -397,19 +577,7 @@ final class ThreadMinimapSnapshot {
     final idx = entryIndexByPostId[postId];
     if (idx == null) return null;
     final entry = allCachedEntries[idx];
-    final slot = slots[entry.page - 1];
-    final step =
-        (slot.endProgress - slot.startProgress) /
-        math.max(1, slot.posts.length);
-    final start = (slot.startProgress + entry.indexInPage * step).clamp(
-      0.0,
-      1.0,
-    );
-    final end = (slot.startProgress + (entry.indexInPage + 1) * step).clamp(
-      start,
-      1.0,
-    );
-    return (start: start, end: end);
+    return (start: entry.startProgress, end: entry.endProgress);
   }
 
   /// Resolves the target for a given floor offset from a slow-mode anchor.
@@ -497,13 +665,15 @@ final class ThreadMinimapSnapshot {
     return (entries: entries, focusedIndex: localFocus - sliceStart);
   }
 
-  /// Builds the ~15-floor B3 inline magnifier window centered on [target],
-  /// together with exact day / 3-hour ticks anchored to window rows.
+  /// Builds the B3 inline magnifier window centered on [target] with
+  /// soft-weighted row proportions (`0.55 + 0.45 * heightWeight`) and exact
+  /// day / 3-hour ticks anchored to window rows.
   MinimapLensSlice? buildLensSlice(
     MinimapPointerTarget target, {
-    int maxRows = 15,
+    required int maxRows,
     DateTime? now,
   }) {
+    final safeMaxRows = math.max(1, maxRows);
     final focused = target.post;
     if (focused == null) return null;
     final globalIdx = entryIndexByPostId[focused.post.id];
@@ -511,9 +681,9 @@ final class ThreadMinimapSnapshot {
 
     final contiguous = _contiguousEntriesAround(globalIdx);
     final localFocus = globalIdx - contiguous.start;
-    final half = maxRows ~/ 2;
+    final half = safeMaxRows ~/ 2;
     var sliceStart = localFocus - half;
-    var sliceEnd = sliceStart + maxRows;
+    var sliceEnd = sliceStart + safeMaxRows;
     if (sliceStart < 0) {
       sliceEnd = math.min(contiguous.length, sliceEnd - sliceStart);
       sliceStart = 0;
@@ -528,6 +698,25 @@ final class ThreadMinimapSnapshot {
       contiguous.start + sliceEnd,
     );
     if (entries.isEmpty) return null;
+
+    // Soft-weighted row proportions preserve hero OP / image floor emphasis
+    // while keeping short one-line replies roomy and readable inside the lens.
+    final softWeights = List<double>.filled(entries.length, 0);
+    var totalSoftWeight = 0.0;
+    for (var i = 0; i < entries.length; i++) {
+      final w = 0.55 + 0.45 * entries[i].heightWeight;
+      softWeights[i] = w;
+      totalSoftWeight += w;
+    }
+    if (totalSoftWeight <= 0) totalSoftWeight = entries.length.toDouble();
+    final rowStarts = List<double>.filled(entries.length, 0);
+    final rowEnds = List<double>.filled(entries.length, 0);
+    var accumSoft = 0.0;
+    for (var i = 0; i < entries.length; i++) {
+      rowStarts[i] = accumSoft / totalSoftWeight;
+      accumSoft += softWeights[i];
+      rowEnds[i] = i == entries.length - 1 ? 1.0 : accumSoft / totalSoftWeight;
+    }
 
     final referenceNow = (now ?? DateTime.now()).toLocal();
     final ticks = <MinimapLensTimeTick>[];
@@ -573,27 +762,18 @@ final class ThreadMinimapSnapshot {
       prevBucket = bucket;
     }
 
-    final first = entries.first;
-    final last = entries.last;
-    final firstSlot = slots[first.page - 1];
-    final lastSlot = slots[last.page - 1];
-    final firstStep =
-        (firstSlot.endProgress - firstSlot.startProgress) /
-        math.max(1, firstSlot.posts.length);
-    final lastStep =
-        (lastSlot.endProgress - lastSlot.startProgress) /
-        math.max(1, lastSlot.posts.length);
-    final startProgress = (first.globalProgress - firstStep * 0.5).clamp(
-      0.0,
-      1.0,
-    );
-    final endProgress = (last.globalProgress + lastStep * 0.5).clamp(0.0, 1.0);
+    final startProgress = entries.first.startProgress.clamp(0.0, 1.0);
+    final endProgress = math
+        .min(1.0, math.max(startProgress + 0.005, entries.last.endProgress))
+        .toDouble();
 
     return MinimapLensSlice(
       entries: List<MinimapPostEntry>.unmodifiable(entries),
+      rowStarts: List<double>.unmodifiable(rowStarts),
+      rowEnds: List<double>.unmodifiable(rowEnds),
       focusedIndex: localFocus - sliceStart,
       startProgress: startProgress,
-      endProgress: math.max(startProgress + 0.01, endProgress),
+      endProgress: endProgress,
       ticks: List<MinimapLensTimeTick>.unmodifiable(ticks),
       daySeparatorIndices: Set<int>.unmodifiable(daySeparators),
     );
@@ -820,6 +1000,26 @@ final class ThreadMinimapSnapshot {
     }
     return null;
   }
+}
+
+final class _PreparedPostMetrics {
+  const _PreparedPostMetrics({
+    required this.post,
+    required this.plainText,
+    required this.excerpt,
+    required this.quoteHeader,
+    required this.textWeight,
+    required this.imageCount,
+    required this.heightWeight,
+  });
+
+  final Post post;
+  final String plainText;
+  final String excerpt;
+  final String? quoteHeader;
+  final double textWeight;
+  final int imageCount;
+  final double heightWeight;
 }
 
 /// Deterministic low-saturation micro-swatch color for a post author, reusing

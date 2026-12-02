@@ -81,7 +81,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
   static const double _desktopSpineWidth = 10;
   static const double _mobileTrackWidth = 50;
   static const double _mobileSpineWidth = 8;
-  static const double _topBadgeHeight = 19;
+  static const double _headerHeight = 19;
   static const double _dateRailWidth = 45;
   static const double _fastCardGap = 8;
   static const double _slowCardGap = _dateRailWidth + 8;
@@ -92,6 +92,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
 
   bool _desktopHoveringRail = false;
   bool _desktopHoverExpanded = false;
+  bool? _wasDesktopExpanded;
   Timer? _hoverCollapseTimer;
 
   bool _mobileHandleVisible = false;
@@ -102,9 +103,11 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
   bool _shiftHeld = false;
   bool _cancelledByEsc = false;
 
-  // Coordinates relative to the overlay box.
-  double _trackTop = 12;
-  double _trackHeight = 320;
+  // Coordinates relative to the overlay box (dock floating island & full rail).
+  double _dockTop = 12;
+  double _dockHeight = 320;
+  double _fullRailTop = 12;
+  double _fullRailHeight = 320;
   double _activeProgress = 0;
   double _pointerY = 0;
   double _slowAnchorY = 0;
@@ -142,7 +145,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
   double get _spineWidth =>
       widget.isWide ? _desktopSpineWidth : _mobileSpineWidth;
   double get _leftPullThreshold => widget.isWide ? 42.0 : 30.0;
-  double get _bodyHeight => math.max(120.0, _trackHeight - _topBadgeHeight);
+  double get _bodyHeight => math.max(40.0, _dockHeight - _headerHeight);
 
   bool get _isInteractiveVisible => _dragging || _desktopHoveringRail;
 
@@ -298,7 +301,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
   }
 
   double _bodyYFromOverlayY(double overlayY) =>
-      (overlayY - _trackTop - _topBadgeHeight).clamp(0.0, _bodyHeight);
+      (overlayY - _dockTop - _headerHeight).clamp(0.0, _bodyHeight);
 
   double _progressFromOverlayY(double overlayY) =>
       (_bodyYFromOverlayY(overlayY) / _bodyHeight).clamp(0.0, 1.0);
@@ -604,32 +607,56 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
         final liveEnd = widget.viewportEndProgress.clamp(liveStart, 1.0);
         final topMargin = widget.isWide ? 14.0 : 12.0;
         final bottomMargin = widget.isWide ? 14.0 : 76.0;
-        _trackTop = topMargin;
-        _trackHeight = math.max(
+        final availHeight = math.max(
           140.0,
           overlayHeight - topMargin - bottomMargin,
         );
-        final bodyTop = _trackTop + _topBadgeHeight;
-        final bodyHeight = _bodyHeight;
+        _fullRailTop = topMargin;
+        _fullRailHeight = availHeight;
+
+        // H1 centered weighted floating island + monotonic magnifier optics.
+        final optical = MinimapOpticalLayout.compute(
+          snapshot: widget.snapshot,
+          topMargin: topMargin,
+          availHeight: availHeight,
+          headerHeight: _headerHeight,
+        );
+        _dockTop = optical.dockTop;
+        _dockHeight = optical.dockHeight;
+        final bodyTop = optical.bodyTop;
+        final bodyHeight = optical.bodyHeight;
 
         final target = widget.snapshot.resolveProgress(_activeProgress);
         final lensSlice = _slowMode
-            ? widget.snapshot.buildLensSlice(target, maxRows: 15, now: now)
+            ? widget.snapshot.buildLensSlice(
+                target,
+                maxRows: optical.dynamicMaxRows,
+                now: now,
+              )
             : null;
 
-        // Compute B3 inline magnifier vertical geometry.
-        final lensDesiredHeight = math.min(
-          widget.isWide ? 222.0 : 210.0,
-          math.max(120.0, bodyHeight * 0.72),
-        );
+        // Compute B3 inline magnifier vertical geometry (strictly >= 1.85x).
+        final lensHeight = lensSlice != null
+            ? optical.computeLensHeight(lensSlice.entries.length)
+            : optical.maxLoupeHeight;
         final pointerBodyY = (_activeProgress * bodyHeight).clamp(
           0.0,
           bodyHeight,
         );
-        final lensTopInBody = (pointerBodyY - lensDesiredHeight / 2)
-            .clamp(0.0, math.max<double>(0.0, bodyHeight - lensDesiredHeight))
+        // Clamp symmetrically inside `[0.5, bodyHeight - 0.5]` so the frosted
+        // lens rail and CustomPainter lens border stay pixel-locked even on
+        // ultra-short docks where `lensHeight ≈ bodyHeight - 6px`.
+        final effectiveLensHeight = math.min(
+          lensHeight,
+          math.max(24.0, bodyHeight - 1.0),
+        );
+        final lensTopInBody = (pointerBodyY - effectiveLensHeight / 2)
+            .clamp(
+              0.5,
+              math.max<double>(0.5, bodyHeight - effectiveLensHeight - 0.5),
+            )
             .toDouble();
-        final lensBottomInBody = lensTopInBody + lensDesiredHeight;
+        final lensBottomInBody = lensTopInBody + effectiveLensHeight;
 
         // Compute side preview card vertical bounds (using live measured height
         // when available so date occlusion stays exact under 1.5x text scale).
@@ -690,6 +717,9 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
         final animDuration = reduceMotion
             ? Duration.zero
             : const Duration(milliseconds: 170);
+        final dockAnimDuration = reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 180);
 
         return Stack(
           clipBehavior: Clip.none,
@@ -703,7 +733,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                 bodyTop: bodyTop,
                 bodyHeight: bodyHeight,
                 lensTopInBody: lensTopInBody,
-                lensHeight: lensDesiredHeight,
+                lensHeight: effectiveLensHeight,
                 cardTop: cardTop,
                 cardBottom: cardBottom,
                 macroMarkers: macroMarkers,
@@ -713,13 +743,15 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
 
             // 2. Subtle left-pull guidance dashed line during initial fast drag.
             if (_dragging && !_slowMode)
-              Positioned(
-                top: _trackTop,
+              AnimatedPositioned(
+                duration: dockAnimDuration,
+                curve: Curves.easeOutQuart,
+                top: _dockTop,
                 right: _trackWidth + _leftPullThreshold,
-                height: _trackHeight,
+                height: _dockHeight,
                 child: IgnorePointer(
                   child: CustomPaint(
-                    size: Size(1, _trackHeight),
+                    size: Size(1, _dockHeight),
                     painter: _LeftPullGuidePainter(
                       color: tokens.borderStrong.withValues(alpha: 0.42),
                     ),
@@ -755,7 +787,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                 ),
               ),
 
-            // 4. Right-edge minimap track or collapsed handle.
+            // 4. Right-edge minimap floating dock or collapsed handle.
             if (widget.isWide)
               _buildDesktopRailOrHandle(
                 tokens: tokens,
@@ -766,6 +798,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                 lensBottomInBody: lensBottomInBody,
                 lensSlice: lensSlice,
                 animDuration: animDuration,
+                dockAnimDuration: dockAnimDuration,
                 viewportStart: liveStart,
                 viewportEnd: liveEnd,
               )
@@ -779,6 +812,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                 lensBottomInBody: lensBottomInBody,
                 lensSlice: lensSlice,
                 animDuration: animDuration,
+                dockAnimDuration: dockAnimDuration,
                 viewportStart: liveStart,
                 viewportEnd: liveEnd,
               ),
@@ -943,19 +977,20 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     required MinimapLensSlice lensSlice,
     required double lensHeight,
   }) {
-    final count = math.max(1, lensSlice.entries.length);
-    const padV = 6.0;
+    const padV = 5.0;
     final usableH = math.max(20.0, lensHeight - padV * 2);
-    final rowH = usableH / count;
 
     return Stack(
       clipBehavior: Clip.none,
       children: <Widget>[
         for (final tick in lensSlice.ticks)
           Positioned(
-            top: (padV + (tick.rowIndex + 0.5) * rowH - 7)
-                .clamp(2.0, math.max<double>(2.0, lensHeight - 15))
-                .toDouble(),
+            top:
+                (padV +
+                        lensSlice.rowCenterFraction(tick.rowIndex) * usableH -
+                        6.5)
+                    .clamp(1.0, math.max<double>(1.0, lensHeight - 13.0))
+                    .toDouble(),
             left: 2,
             right: 0,
             child: Row(
@@ -1006,18 +1041,31 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     required double lensBottomInBody,
     required MinimapLensSlice? lensSlice,
     required Duration animDuration,
+    required Duration dockAnimDuration,
     required double viewportStart,
     required double viewportEnd,
   }) {
     final isHoverMode = widget.desktopMode == ReaderMinimapDesktopMode.hover;
     final expanded = _trackExpanded;
     final hitWidth = expanded ? _trackWidth : 44.0;
+    final railTop = expanded ? _dockTop : _fullRailTop;
+    final railHeight = expanded ? _dockHeight : _fullRailHeight;
 
-    return Positioned(
-      top: _trackTop,
+    // Animate dock height smoothly when already expanded (e.g. newly fetched
+    // pages arriving or viewport resizing), while snapping open/close so fixed
+    // 62px width is preserved immediately without transient 44->62 interpolation.
+    final effectiveDockDuration = _wasDesktopExpanded == expanded
+        ? dockAnimDuration
+        : Duration.zero;
+    _wasDesktopExpanded = expanded;
+
+    return AnimatedPositioned(
+      duration: effectiveDockDuration,
+      curve: Curves.easeOutQuart,
+      top: railTop,
       right: 0,
       width: hitWidth,
-      height: _trackHeight,
+      height: railHeight,
       child: MouseRegion(
         onEnter: _onDesktopEnterRail,
         onHover: _onDesktopHoverRail,
@@ -1088,13 +1136,13 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
         ? 0.0
         : (viewportStart / scrollable).clamp(0.0, 1.0).toDouble();
     final handleTop =
-        (6.0 + handleProgress * math.max<double>(0.0, _trackHeight - 42))
-            .clamp(6.0, math.max<double>(6.0, _trackHeight - 36))
+        (6.0 + handleProgress * math.max<double>(0.0, _fullRailHeight - 42))
+            .clamp(6.0, math.max<double>(6.0, _fullRailHeight - 36))
             .toDouble();
     return SizedBox(
       key: const Key('minimap_desktop_collapsed_handle'),
       width: _EdgeHandleCapsule.unifiedWidth + 2,
-      height: _trackHeight,
+      height: _fullRailHeight,
       child: Stack(
         alignment: Alignment.topRight,
         children: <Widget>[
@@ -1139,17 +1187,12 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     required double lensBottomInBody,
     required MinimapLensSlice? lensSlice,
     required Duration animDuration,
+    required Duration dockAnimDuration,
     required double viewportStart,
     required double viewportEnd,
   }) {
-    // Map the scroll thumb position across the full track height using
-    // `viewportStart / (1 - viewportSpan)` (standard scrollbar thumb mapping),
-    // so reaching the bottom of the thread brings the edge handle all the way
-    // down to the track bottom — even on short threads with only a few floors
-    // where `viewportEnd == 1.0` while `viewportStart` is small.
-    // Meanwhile, dragging still starts from `initialGrabProgress` interpolated
-    // smoothly between `viewportStart` (at top) and `viewportEnd` (at bottom)
-    // so scrubbing feels 1:1 from where the finger lands.
+    // Collapsed edge handle covers the full available reading height (0..100%),
+    // then smoothly expands into the centered H1 floating dock on touch drag.
     final isSingleFloor =
         widget.snapshot.isSinglePage &&
         widget.snapshot.allCachedEntries.length <= 1;
@@ -1158,15 +1201,15 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     final handleProgress = isSingleFloor || scrollable <= 0.001
         ? 0.0
         : (viewportStart / scrollable).clamp(0.0, 1.0).toDouble();
-    final maxTopOffset = math.max<double>(0.0, _trackHeight - 54);
-    final topPos = (_trackTop + handleProgress * maxTopOffset).toDouble();
+    final maxTopOffset = math.max<double>(0.0, _fullRailHeight - 54);
+    final topPos = (_fullRailTop + handleProgress * maxTopOffset).toDouble();
     final grabProgress = isSingleFloor
         ? 0.0
         : (viewportStart + span * handleProgress).clamp(0.0, 1.0).toDouble();
 
-    final boxTop = _dragging ? _trackTop : topPos;
+    final boxTop = _dragging ? _dockTop : topPos;
     final boxWidth = _dragging ? _trackWidth : 44.0;
-    final boxHeight = _dragging ? _trackHeight : 54.0;
+    final boxHeight = _dragging ? _dockHeight : 54.0;
 
     return Positioned(
       top: boxTop,
@@ -1221,16 +1264,22 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                 ),
           },
           child: _dragging
-              ? _buildTrackSurface(
-                  tokens: tokens,
-                  type: type,
-                  bodyHeight: bodyHeight,
-                  lensTopInBody: lensTopInBody,
-                  lensBottomInBody: lensBottomInBody,
-                  lensSlice: lensSlice,
-                  elevated: true,
-                  viewportStart: viewportStart,
-                  viewportEnd: viewportEnd,
+              ? AnimatedContainer(
+                  duration: dockAnimDuration,
+                  curve: Curves.easeOutQuart,
+                  width: _trackWidth,
+                  height: _dockHeight,
+                  child: _buildTrackSurface(
+                    tokens: tokens,
+                    type: type,
+                    bodyHeight: bodyHeight,
+                    lensTopInBody: lensTopInBody,
+                    lensBottomInBody: lensBottomInBody,
+                    lensSlice: lensSlice,
+                    elevated: true,
+                    viewportStart: viewportStart,
+                    viewportEnd: viewportEnd,
+                  ),
                 )
               : Align(
                   alignment: Alignment.centerRight,
@@ -1266,26 +1315,28 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     final topLabel = _slowMode
         ? '放大镜'
         : (totalCount > 0 ? '$totalCount楼' : '${widget.snapshot.totalPages}页');
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final borderColor = _slowMode
+        ? tokens.accentPrimary
+        : (elevated ? tokens.borderStrong : tokens.borderSubtle);
 
-    return Container(
+    return AnimatedContainer(
       key: const Key('reader_minimap_track'),
+      duration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 160),
+      curve: Curves.easeOutQuart,
       width: _trackWidth,
-      height: _trackHeight,
+      height: _dockHeight,
       decoration: BoxDecoration(
         color: bgColor,
         borderRadius: const BorderRadius.horizontal(
           left: Radius.circular(DejavuThemeTokens.rSm),
         ),
         border: Border(
-          left: BorderSide(
-            color: elevated ? tokens.borderStrong : tokens.borderSubtle,
-          ),
-          top: BorderSide(
-            color: elevated ? tokens.borderStrong : tokens.borderSubtle,
-          ),
-          bottom: BorderSide(
-            color: elevated ? tokens.borderStrong : tokens.borderSubtle,
-          ),
+          left: BorderSide(color: borderColor),
+          top: BorderSide(color: borderColor),
+          bottom: BorderSide(color: borderColor),
         ),
         boxShadow: elevated && !tokens.isDark
             ? <BoxShadow>[
@@ -1317,7 +1368,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                 // 19px Top micro-header badge
                 Container(
                   key: const Key('minimap_top_badge'),
-                  height: _topBadgeHeight,
+                  height: _headerHeight,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: _slowMode
@@ -1684,6 +1735,8 @@ class _ThreadMinimapPainter extends CustomPainter {
     final pageRulePaint = Paint()
       ..color = tokens.borderSubtle.withValues(alpha: 0.75 * dimFactor)
       ..strokeWidth = 0.75;
+    final fillPaint = Paint();
+    final hairlinePaint = Paint()..strokeWidth = 0.75;
 
     for (final slot in snapshot.slots) {
       final y0 = slot.startProgress * rect.height;
@@ -1703,84 +1756,31 @@ class _ThreadMinimapPainter extends CustomPainter {
           );
         }
       } else {
-        final rowH = slotH / math.max(1, slot.posts.length);
-        final barH = rowH.clamp(1.2, 4.0);
         for (var i = 0; i < slot.posts.length; i++) {
           final entry = slot.posts[i];
-          final y = y0 + (i + 0.5) * rowH;
+          final rowTop = entry.startProgress * rect.height;
+          final rowBottom = entry.endProgress * rect.height;
+          final rowH = math.max(0.5, rowBottom - rowTop);
           final filterAlpha = (!snapshot.hasAuthorFilter || entry.matchesFilter)
               ? 1.0
               : 0.14;
           final alpha = filterAlpha * dimFactor;
-
-          // Left OP bar or author swatch.
-          if (entry.isOp) {
-            canvas.drawRect(
-              Rect.fromLTWH(rect.left + 3, y - barH / 2, 3.0, barH),
-              Paint()..color = tokens.accentPrimary.withValues(alpha: alpha),
-            );
-          } else {
-            final swatch = minimapAuthorSwatchColor(
-              tokens,
-              entry.post.authorId,
-            );
-            canvas.drawRect(
-              Rect.fromLTWH(rect.left + 3, y - barH / 2, 3.0, barH),
-              Paint()..color = swatch.withValues(alpha: alpha),
-            );
-          }
-
-          // Text length bar.
-          final textStartX = rect.left + 8.0;
-          final reservedRight =
-              (entry.imageCount > 0 ? 9.0 : 0.0) +
-              (entry.isAiCited ? 4.5 : 0.0) +
-              3.0;
-          final maxTextW = math.max(
-            4.0,
-            rect.right - textStartX - reservedRight,
-          );
-          final textW = maxTextW * entry.textWeight;
-          final textColor = entry.isOp
-              ? tokens.accentPrimary.withValues(alpha: 0.42 * alpha)
-              : tokens.inkMuted.withValues(alpha: 0.28 * alpha);
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(
-              Rect.fromLTWH(textStartX, y - barH * 0.36, textW, barH * 0.72),
-              const Radius.circular(0.8),
+          _paintFloorBlock(
+            canvas: canvas,
+            rowRect: Rect.fromLTWH(
+              rect.left + 1.0,
+              rowTop,
+              math.max(0.0, rect.width - 1.0),
+              rowH,
             ),
-            Paint()..color = textColor,
+            entry: entry,
+            alpha: alpha,
+            imageColor: imageColor,
+            fillPaint: fillPaint,
+            hairlinePaint: hairlinePaint,
+            isFocused: false,
+            drawBottomRule: i < slot.posts.length - 1,
           );
-
-          // Image badge bar on the right.
-          if (entry.imageCount > 0) {
-            final imgW = (3.5 + math.min(entry.imageCount, 4) * 1.1).clamp(
-              4.0,
-              8.0,
-            );
-            final imgRight = rect.right - (entry.isAiCited ? 5.5 : 2.5);
-            canvas.drawRRect(
-              RRect.fromRectAndRadius(
-                Rect.fromLTWH(
-                  imgRight - imgW,
-                  y - barH * 0.42,
-                  imgW,
-                  barH * 0.84,
-                ),
-                const Radius.circular(1.0),
-              ),
-              Paint()..color = imageColor.withValues(alpha: 0.85 * alpha),
-            );
-          }
-
-          // AI citation micro-dot on the far right edge (two-voice AI grammar).
-          if (entry.isAiCited) {
-            canvas.drawCircle(
-              Offset(rect.right - 2.2, y),
-              1.4,
-              Paint()..color = tokens.accentAi.withValues(alpha: alpha),
-            );
-          }
         }
       }
 
@@ -1859,11 +1859,316 @@ class _ThreadMinimapPainter extends CustomPainter {
     }
   }
 
+  /// Unified 3-tier adaptive editorial miniature painter shared by both the
+  /// main minimap and the B3 inline magnifier:
+  /// - Tier 1 (`rowH >= 15.5px`): Broadsheet miniature card (OP spine / squircle
+  ///   avatar, 2–4 staggered paragraph lines, up to 3 mini photo tiles, AI dot,
+  ///   and subtle `0.75px` bottom hairline).
+  /// - Tier 2 (`6.5px <= rowH < 15.5px`): Weighted 1–2 line micro-block with
+  ///   proportional `4.5px` left bar, right image chip, and AI dot.
+  /// - Tier 3 (`rowH < 6.5px`): High-density semantic ribbon (`>= 1.2px`) for
+  ///   150–500+ floor threads.
+  void _paintFloorBlock({
+    required Canvas canvas,
+    required Rect rowRect,
+    required MinimapPostEntry entry,
+    required double alpha,
+    required Color imageColor,
+    required Paint fillPaint,
+    required Paint hairlinePaint,
+    required bool isFocused,
+    required bool drawBottomRule,
+  }) {
+    final rowH = rowRect.height;
+    final swatchColor = entry.isOp
+        ? tokens.accentPrimary
+        : minimapAuthorSwatchColor(tokens, entry.post.authorId);
+
+    // Tier 1: Editorial miniature card (`rowH >= 15.5px`).
+    if (rowH >= 15.5) {
+      if (drawBottomRule) {
+        hairlinePaint.color = tokens.borderSubtle.withValues(
+          alpha: 0.55 * alpha,
+        );
+        canvas.drawLine(
+          Offset(rowRect.left + 2.5, rowRect.bottom - 0.375),
+          Offset(rowRect.right - 2.5, rowRect.bottom - 0.375),
+          hairlinePaint,
+        );
+      }
+
+      const padV = 2.6;
+      const padL = 3.0;
+      final padR = entry.isAiCited ? 6.5 : 3.0;
+      final contentTop = rowRect.top + padV;
+      final contentBottom = math.max(
+        contentTop + 6.0,
+        rowRect.bottom - padV - (drawBottomRule ? 0.8 : 0.0),
+      );
+      final contentH = contentBottom - contentTop;
+
+      // Left visual anchor: full-height 2.6px OP spine or rounded square avatar.
+      double textLeft;
+      if (entry.isOp) {
+        fillPaint.color = tokens.accentPrimary.withValues(alpha: alpha);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(rowRect.left + padL, contentTop, 2.6, contentH),
+            const Radius.circular(1.0),
+          ),
+          fillPaint,
+        );
+        textLeft = rowRect.left + padL + 5.2;
+      } else {
+        final avatarSize = (rowH * 0.28).clamp(5.0, 7.5);
+        fillPaint.color = swatchColor.withValues(alpha: alpha);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(
+              rowRect.left + padL,
+              contentTop + 0.4,
+              avatarSize,
+              avatarSize,
+            ),
+            const Radius.circular(1.6),
+          ),
+          fillPaint,
+        );
+        textLeft = rowRect.left + padL + avatarSize + 3.0;
+      }
+
+      final availTextW = math.max(4.0, rowRect.right - padR - textLeft);
+      final hasImages = entry.imageCount > 0;
+      final photoStripH = hasImages ? (contentH * 0.30).clamp(3.6, 5.6) : 0.0;
+      final photoGap = hasImages ? 2.4 : 0.0;
+      final textAreaH = math.max(3.5, contentH - photoStripH - photoGap);
+
+      // Draw 2–4 staggered miniature paragraph lines (shortened final line).
+      final desiredLines = (2 + (entry.textWeight * 2.2).floor()).clamp(2, 4);
+      final maxFitLines = math.max(1, ((textAreaH + 1.6) / 3.4).floor());
+      final lineCount = math.min(desiredLines, maxFitLines);
+      final lineH = (rowH >= 22.0) ? 1.9 : 1.7;
+      // Keep tight editorial line leading (<= 4.2px) so tall hero/5-floor cards
+      // read as a compact typeset paragraph rather than floating bars spread
+      // across the entire card height.
+      final lineStep = lineCount <= 1
+          ? 0.0
+          : math.min(4.2, math.max(2.8, (textAreaH - lineH) / (lineCount - 1)));
+      final linesBlockH = lineH + (lineCount - 1) * lineStep;
+      final totalVisualH =
+          linesBlockH + (hasImages ? photoGap + photoStripH : 0.0);
+      final blockStartY =
+          contentTop + math.max(0.0, (contentH - totalVisualH) * 0.32);
+
+      final baseLineColor = isFocused
+          ? tokens.inkPrimary.withValues(alpha: 0.68 * alpha)
+          : entry.isOp
+          ? tokens.accentPrimary.withValues(alpha: 0.46 * alpha)
+          : tokens.inkMuted.withValues(alpha: 0.36 * alpha);
+      fillPaint.color = baseLineColor;
+
+      // Subtle deterministic width variation so lines read like real broadsheet
+      // typesetting rather than identical mechanical bars.
+      final seed = entry.displayFloor;
+      for (var l = 0; l < lineCount; l++) {
+        final isLast = l == lineCount - 1;
+        double ratio;
+        if (isLast && lineCount > 1) {
+          ratio = (0.34 + 0.34 * entry.textWeight + ((seed + l) % 3) * 0.05)
+              .clamp(0.32, 0.74);
+        } else {
+          final jitter = ((seed * 7 + l * 13) % 5) * 0.025;
+          ratio = (0.70 + 0.24 * entry.textWeight - jitter).clamp(0.56, 0.98);
+        }
+        final y = blockStartY + l * lineStep;
+        if (y + lineH > contentBottom + 0.2) break;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(textLeft, y, availTextW * ratio, lineH),
+            const Radius.circular(0.8),
+          ),
+          fillPaint,
+        );
+      }
+
+      // Mini photo tile strip directly below paragraphs (up to 3 equal-width tiles).
+      if (hasImages) {
+        final tileCount = math.min(3, entry.imageCount);
+        const tileGap = 1.6;
+        final totalGap = (tileCount - 1) * tileGap;
+        final maxStripW = math.min(availTextW, tileCount * 9.5 + totalGap);
+        final tileW = math.max(3.0, (maxStripW - totalGap) / tileCount);
+        final tileY = math.min(
+          contentBottom - photoStripH,
+          blockStartY + linesBlockH + photoGap,
+        );
+        fillPaint.color = imageColor.withValues(alpha: 0.88 * alpha);
+        for (var t = 0; t < tileCount; t++) {
+          final tx = textLeft + t * (tileW + tileGap);
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromLTWH(tx, tileY, tileW, photoStripH),
+              const Radius.circular(1.1),
+            ),
+            fillPaint,
+          );
+        }
+      }
+
+      // AI citation micro-dot at top-right corner (two-voice AI grammar).
+      if (entry.isAiCited) {
+        fillPaint.color = tokens.accentAi.withValues(alpha: alpha);
+        canvas.drawCircle(
+          Offset(rowRect.right - 3.0, contentTop + 2.2),
+          1.7,
+          fillPaint,
+        );
+      }
+      return;
+    }
+
+    // Tier 2: Weighted 1–2 line micro-block (`6.5px <= rowH < 15.5px`).
+    if (rowH >= 6.5) {
+      final padV = rowH * 0.16;
+      final innerTop = rowRect.top + padV;
+      final innerH = math.max(3.2, rowH - padV * 2);
+      final cy = rowRect.top + rowH * 0.5;
+
+      // Left 4.5px OP / author bar filling inner content height.
+      fillPaint.color = swatchColor.withValues(alpha: alpha);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(rowRect.left + 2.5, innerTop, 4.5, innerH),
+          const Radius.circular(1.2),
+        ),
+        fillPaint,
+      );
+
+      final textLeft = rowRect.left + 9.5;
+      final hasImages = entry.imageCount > 0;
+      final imgW = hasImages
+          ? (4.2 + math.min(entry.imageCount, 3) * 1.15).clamp(4.5, 8.2)
+          : 0.0;
+      final reservedRight =
+          (hasImages ? imgW + 3.0 : 0.0) + (entry.isAiCited ? 4.8 : 0.0) + 2.5;
+      final maxTextW = math.max(4.0, rowRect.right - textLeft - reservedRight);
+
+      fillPaint.color = isFocused
+          ? tokens.inkPrimary.withValues(alpha: 0.66 * alpha)
+          : entry.isOp
+          ? tokens.accentPrimary.withValues(alpha: 0.44 * alpha)
+          : tokens.inkMuted.withValues(alpha: 0.34 * alpha);
+
+      if (rowH >= 8.5) {
+        final lineH = (innerH * 0.34).clamp(1.6, 2.3);
+        final lineGap = (innerH * 0.16).clamp(1.1, 2.0);
+        final totalLinesH = lineH * 2 + lineGap;
+        final startY = cy - totalLinesH * 0.5;
+        final line1W = maxTextW * (0.48 + 0.52 * entry.textWeight);
+        final line2W = maxTextW * (0.28 + 0.46 * entry.textWeight);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(textLeft, startY, line1W, lineH),
+            const Radius.circular(0.8),
+          ),
+          fillPaint,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(textLeft, startY + lineH + lineGap, line2W, lineH),
+            const Radius.circular(0.8),
+          ),
+          fillPaint,
+        );
+      } else {
+        final lineH = (innerH * 0.56).clamp(1.8, 2.8);
+        final lineW = maxTextW * (0.36 + 0.64 * entry.textWeight);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(textLeft, cy - lineH * 0.5, lineW, lineH),
+            const Radius.circular(0.8),
+          ),
+          fillPaint,
+        );
+      }
+
+      if (hasImages) {
+        final imgRight = rowRect.right - (entry.isAiCited ? 5.5 : 2.5);
+        final imgH = math.min(innerH, 6.2);
+        fillPaint.color = imageColor.withValues(alpha: 0.88 * alpha);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(imgRight - imgW, cy - imgH * 0.5, imgW, imgH),
+            const Radius.circular(1.1),
+          ),
+          fillPaint,
+        );
+      }
+
+      if (entry.isAiCited) {
+        fillPaint.color = tokens.accentAi.withValues(alpha: alpha);
+        canvas.drawCircle(Offset(rowRect.right - 2.3, cy), 1.5, fillPaint);
+      }
+      return;
+    }
+
+    // Tier 3: High-density semantic ribbon (`rowH < 6.5px`).
+    final barH = math.max(1.2, rowH * 0.88);
+    final cy = rowRect.top + rowH * 0.5;
+
+    fillPaint.color = swatchColor.withValues(alpha: alpha);
+    canvas.drawRect(
+      Rect.fromLTWH(rowRect.left + 2.0, cy - barH * 0.5, 3.0, barH),
+      fillPaint,
+    );
+
+    final textStartX = rowRect.left + 7.0;
+    final hasImages = entry.imageCount > 0;
+    final reservedRight =
+        (hasImages ? 9.0 : 0.0) + (entry.isAiCited ? 4.5 : 0.0) + 2.5;
+    final maxTextW = math.max(4.0, rowRect.right - textStartX - reservedRight);
+    final textW = maxTextW * entry.textWeight;
+    fillPaint.color = entry.isOp
+        ? tokens.accentPrimary.withValues(alpha: 0.42 * alpha)
+        : tokens.inkMuted.withValues(alpha: 0.28 * alpha);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(textStartX, cy - barH * 0.36, textW, barH * 0.72),
+        const Radius.circular(0.8),
+      ),
+      fillPaint,
+    );
+
+    if (hasImages) {
+      final imgW = (3.5 + math.min(entry.imageCount, 4) * 1.1).clamp(4.0, 8.0);
+      final imgRight = rowRect.right - (entry.isAiCited ? 5.5 : 2.5);
+      fillPaint.color = imageColor.withValues(alpha: 0.85 * alpha);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(imgRight - imgW, cy - barH * 0.42, imgW, barH * 0.84),
+          const Radius.circular(1.0),
+        ),
+        fillPaint,
+      );
+    }
+
+    if (entry.isAiCited) {
+      fillPaint.color = tokens.accentAi.withValues(alpha: alpha);
+      canvas.drawCircle(Offset(rowRect.right - 2.2, cy), 1.4, fillPaint);
+    }
+  }
+
   void _paintInlineLens(Canvas canvas, Rect mapRect, MinimapLensSlice slice) {
+    // Guard against zero-height / ultra-short lenses where `lensTop == lensBottom`.
+    final desiredH = math.max(24.0, lensBottom - lensTop);
+    final clampedH = math.min(desiredH, math.max(24.0, mapRect.height - 1.0));
     final fullTop = lensTop
-        .clamp(0.5, math.max<double>(0.5, mapRect.height - 40))
+        .clamp(0.5, math.max<double>(0.5, mapRect.height - clampedH - 0.5))
         .toDouble();
-    final fullBottom = lensBottom.clamp(40.5, mapRect.height - 0.5).toDouble();
+    final fullBottom = (fullTop + clampedH).clamp(
+      fullTop + 20.0,
+      mapRect.height - 0.5,
+    );
     final centerY = (fullTop + fullBottom) / 2;
     final scaleY = 0.25 + 0.75 * lensFactor.clamp(0.0, 1.0);
     final halfH = ((fullBottom - fullTop) / 2) * scaleY;
@@ -1881,21 +2186,29 @@ class _ThreadMinimapPainter extends CustomPainter {
 
     canvas.drawRRect(rrect, Paint()..color = tokens.bgSurface);
 
-    const padV = 6.0;
+    const padV = 5.0;
     final usableH = math.max(20.0, lensRect.height - padV * 2);
-    final rowH = usableH / math.max(1, slice.entries.length);
     final imageColor = Color.lerp(
       tokens.borderStrong,
       tokens.semanticPositive,
       0.35,
     )!;
+    final fillPaint = Paint();
+    final hairlinePaint = Paint()..strokeWidth = 0.75;
+    final daySepPaint = Paint()
+      ..color = tokens.accentPrimary.withValues(alpha: 0.55)
+      ..strokeWidth = 0.85;
+    final focusBgPaint = Paint()..color = tokens.accentPrimarySoft;
+    final focusBarPaint = Paint()..color = tokens.accentPrimary;
 
     canvas.save();
     canvas.clipRRect(rrect);
 
     for (var i = 0; i < slice.entries.length; i++) {
       final entry = slice.entries[i];
-      final y0 = lensRect.top + padV + i * rowH;
+      final y0 = lensRect.top + padV + slice.rowStarts[i] * usableH;
+      final y1 = lensRect.top + padV + slice.rowEnds[i] * usableH;
+      final rowH = math.max(1.0, y1 - y0);
       final isFocused = i == slice.focusedIndex;
       final filterAlpha = (!snapshot.hasAuthorFilter || entry.matchesFilter)
           ? 1.0
@@ -1905,98 +2218,39 @@ class _ThreadMinimapPainter extends CustomPainter {
         canvas.drawLine(
           Offset(lensRect.left + 2, y0),
           Offset(lensRect.right - 2, y0),
-          Paint()
-            ..color = tokens.accentPrimary.withValues(alpha: 0.55)
-            ..strokeWidth = 0.85,
+          daySepPaint,
         );
       }
 
       if (isFocused) {
         canvas.drawRect(
           Rect.fromLTWH(lensRect.left, y0, lensRect.width, rowH),
-          Paint()..color = tokens.accentPrimarySoft,
+          focusBgPaint,
         );
         canvas.drawRect(
           Rect.fromLTWH(lensRect.left, y0, 2.0, rowH),
-          Paint()..color = tokens.accentPrimary,
+          focusBarPaint,
         );
       }
 
-      final cy = y0 + rowH / 2;
-      final swatchSize = (rowH * 0.48).clamp(4.0, 6.0);
-      final swatchLeft = lensRect.left + 4.0;
-      final swatchColor = entry.isOp
-          ? tokens.accentPrimary
-          : minimapAuthorSwatchColor(tokens, entry.post.authorId);
-
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(
-            swatchLeft,
-            cy - swatchSize / 2,
-            swatchSize,
-            swatchSize,
-          ),
-          const Radius.circular(1.4),
+      _paintFloorBlock(
+        canvas: canvas,
+        rowRect: Rect.fromLTWH(
+          lensRect.left + (isFocused ? 1.5 : 0.0),
+          y0,
+          math.max(0.0, lensRect.width - (isFocused ? 1.5 : 0.0)),
+          rowH,
         ),
-        Paint()..color = swatchColor.withValues(alpha: filterAlpha),
+        entry: entry,
+        alpha: filterAlpha,
+        imageColor: imageColor,
+        fillPaint: fillPaint,
+        hairlinePaint: hairlinePaint,
+        isFocused: isFocused,
+        drawBottomRule:
+            i < slice.entries.length - 1 &&
+            !slice.daySeparatorIndices.contains(i + 1),
       );
-
-      // Two-line micro text texture inside the lens.
-      final textLeft = swatchLeft + swatchSize + 3.0;
-      final rightReserve =
-          (entry.imageCount > 0 ? 9.0 : 0.0) +
-          (entry.isAiCited ? 5.0 : 0.0) +
-          3.0;
-      final maxW = math.max(4.0, lensRect.right - textLeft - rightReserve);
-      final line1W = maxW * (0.45 + 0.55 * entry.textWeight);
-      final line2W = maxW * (0.25 + 0.55 * entry.textWeight);
-      final lineColor = isFocused
-          ? tokens.inkPrimary.withValues(alpha: 0.68 * filterAlpha)
-          : entry.isOp
-          ? tokens.accentPrimary.withValues(alpha: 0.46 * filterAlpha)
-          : tokens.inkMuted.withValues(alpha: 0.34 * filterAlpha);
-      final linePaint = Paint()..color = lineColor;
-
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(textLeft, cy - 2.6, line1W, 2.0),
-          const Radius.circular(0.8),
-        ),
-        linePaint,
-      );
-      if (rowH >= 10) {
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(textLeft, cy + 0.8, line2W, 1.8),
-            const Radius.circular(0.8),
-          ),
-          linePaint,
-        );
-      }
-
-      if (entry.imageCount > 0) {
-        final imgW = (4.5 + math.min(entry.imageCount, 3) * 1.1).clamp(
-          4.5,
-          7.8,
-        );
-        final imgRight = lensRect.right - (entry.isAiCited ? 6.0 : 3.0);
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(imgRight - imgW, cy - 3.0, imgW, 6.0),
-            const Radius.circular(1.2),
-          ),
-          Paint()..color = imageColor.withValues(alpha: 0.90 * filterAlpha),
-        );
-      }
-
-      if (entry.isAiCited) {
-        canvas.drawCircle(
-          Offset(lensRect.right - 2.6, cy),
-          1.7,
-          Paint()..color = tokens.accentAi.withValues(alpha: filterAlpha),
-        );
-      }
     }
 
     canvas.restore();

@@ -229,11 +229,12 @@ void main() {
     );
 
     test(
-      'allocates proportional vertical height to a short last page and keeps floor density uniform',
+      'allocates weighted vertical spans to hero OP, long/image posts, short replies, and short last pages continuously across [0, 1]',
       () {
         // Page 1 & 2 have 50 posts each; last page (Page 3) only has 5 posts
-        // (105 total posts). Page 3 must occupy 5/105 (~4.76%) of the track,
-        // NOT 1/3 (33.3%)!
+        // (105 total posts). Every post's span is proportional to heightWeight:
+        // - floor 1 (OP): 2.35
+        // - normal posts: 0.58 + textWeight * 1.05 + (imageCount > 0 ? 0.85 : 0)
         final p1 = List<Post>.generate(
           50,
           (i) => _buildPost(
@@ -269,41 +270,146 @@ void main() {
           now: fixedNow,
         );
 
+        final e1 = snapshot.allCachedEntries.first;
+        final e2 = snapshot.allCachedEntries[1];
+        final e105 = snapshot.allCachedEntries.last;
+        expect(e1.heightWeight, closeTo(2.35, 1e-6));
+        expect(e1.heightWeight, greaterThan(e2.heightWeight * 2.0));
+
+        // Total visual weight equals exact sum of all floors' heightWeight.
+        final expectedTotalWeight = snapshot.allCachedEntries.fold<double>(
+          0.0,
+          (sum, e) => sum + e.heightWeight,
+        );
+        expect(snapshot.totalVisualWeight, closeTo(expectedTotalWeight, 1e-6));
+
+        // Continuous coverage across [0, 1] without gaps or overlaps.
+        expect(snapshot.allCachedEntries.first.startProgress, 0.0);
+        for (var i = 1; i < snapshot.allCachedEntries.length; i++) {
+          expect(
+            snapshot.allCachedEntries[i].startProgress,
+            closeTo(snapshot.allCachedEntries[i - 1].endProgress, 1e-9),
+          );
+        }
+        expect(e105.endProgress, closeTo(1.0, 1e-9));
+
+        // Page 1 gets slightly more weight than Page 2 due to OP hero floor 1,
+        // while Page 3 (5 posts) stays tightly proportional (~4.7%) rather than 1/3.
         final s1 = snapshot.slots[0];
         final s2 = snapshot.slots[1];
         final s3 = snapshot.slots[2];
-        expect(s1.endProgress - s1.startProgress, closeTo(50 / 105, 1e-6));
-        expect(s2.endProgress - s2.startProgress, closeTo(50 / 105, 1e-6));
-        expect(s3.endProgress - s3.startProgress, closeTo(5 / 105, 1e-6));
+        expect(
+          s1.endProgress - s1.startProgress,
+          greaterThan(s2.endProgress - s2.startProgress),
+        );
+        expect(s3.endProgress - s3.startProgress, lessThan(0.06));
+        expect(s3.endProgress - s3.startProgress, greaterThan(0.04));
 
-        // Per-floor height is identical across P1, P2, and the short P3.
-        final bandP1 = snapshot.postProgressRange('p1')!;
+        // Equal-weight floors across P1/P2/P3 have identical progress height.
+        final bandP2 = snapshot.postProgressRange('p2')!;
         final bandP105 = snapshot.postProgressRange('p105')!;
         expect(
           bandP105.end - bandP105.start,
-          closeTo(bandP1.end - bandP1.start, 1e-6),
+          closeTo(bandP2.end - bandP2.start, 1e-6),
         );
         expect(bandP105.end, closeTo(1.0, 1e-6));
 
-        // Resolving progress across proportional boundaries lands on the right page & post.
-        expect(snapshot.resolveProgress(0.47).page, 1);
-        expect(snapshot.resolveProgress(0.50).page, 2);
-        expect(snapshot.resolveProgress(0.96).page, 3);
-        expect(snapshot.resolveProgress(0.999).post?.post.id, 'p105');
+        // Binary search resolveProgress lands on exact weighted floor.
+        for (final entry in <MinimapPostEntry>[
+          e1,
+          e2,
+          snapshot.allCachedEntries[60],
+          e105,
+        ]) {
+          final hit = snapshot.resolveProgress(entry.globalProgress);
+          expect(hit.post?.post.id, entry.post.id);
+        }
 
-        // Uncached short last page with knownReplyCount also allocates proportional weight.
+        // Uncached short last page with knownReplyCount allocates `remaining * 1.0`.
         final uncachedTail = ThreadMinimapSnapshot.build(
           totalPages: 3,
           cachedPages: <int, List<Post>>{1: p1},
           opAuthorId: 'op_uid',
-          knownReplyCount: 104, // 105 total floors -> P3 has 5 floors
+          knownReplyCount: 104, // 105 total floors -> P3 has 5 uncached floors
           now: fixedNow,
+        );
+        final p1Weight = p1.fold<double>(0.0, (sum, post) {
+          final e = snapshot.allCachedEntries[post.floor! - 1];
+          return sum + e.heightWeight;
+        });
+        expect(
+          uncachedTail.totalVisualWeight,
+          closeTo(p1Weight + 50.0 + 5.0, 1e-6),
         );
         expect(
           uncachedTail.slots[2].endProgress -
               uncachedTail.slots[2].startProgress,
-          closeTo(5 / 105, 1e-6),
+          closeTo(5.0 / (p1Weight + 55.0), 1e-6),
         );
+      },
+    );
+
+    test(
+      'heightWeight differentiates hero OP, long multi-image posts, and short replies, and lens slice keeps soft-weighted rowStarts/rowEnds',
+      () {
+        final posts = <Post>[
+          _buildPost(
+            floor: 1,
+            authorId: 'op_uid',
+            authorName: '楼主',
+            postedAt: fixedNow.subtract(const Duration(hours: 10)),
+            text: '首楼标题与正文',
+          ),
+          _buildPost(
+            floor: 2,
+            authorId: 'u2',
+            authorName: '短评',
+            postedAt: fixedNow.subtract(const Duration(hours: 9)),
+            text: '顶',
+          ),
+          _buildPost(
+            floor: 3,
+            authorId: 'u3',
+            authorName: '长图评',
+            postedAt: fixedNow.subtract(const Duration(hours: 8)),
+            text: '这是一段非常详实的深度评测正文内容，涵盖了多维度实测体验与长期使用结论。' * 10,
+            imageCount: 3,
+          ),
+        ];
+        final snapshot = ThreadMinimapSnapshot.build(
+          totalPages: 1,
+          cachedPages: <int, List<Post>>{1: posts},
+          opAuthorId: 'op_uid',
+          now: fixedNow,
+        );
+
+        final eOp = snapshot.allCachedEntries[0];
+        final eShort = snapshot.allCachedEntries[1];
+        final eLongImg = snapshot.allCachedEntries[2];
+
+        expect(eOp.heightWeight, closeTo(2.35, 1e-6));
+        expect(eLongImg.heightWeight, closeTo(0.58 + 1.0 * 1.05 + 0.85, 1e-6));
+        expect(eShort.heightWeight, closeTo(0.58 + 0.16 * 1.05, 1e-6));
+        expect(eLongImg.heightWeight, greaterThan(eShort.heightWeight * 3.0));
+
+        final slice = snapshot.buildLensSlice(
+          snapshot.resolveProgress(eShort.globalProgress),
+          maxRows: 6,
+          now: fixedNow,
+        )!;
+        expect(slice.entries.length, 3);
+        expect(slice.rowStarts.length, 3);
+        expect(slice.rowEnds.length, 3);
+        expect(slice.rowStarts.first, 0.0);
+        expect(slice.rowEnds.last, 1.0);
+        // Soft weighting keeps short reply generous (> 18% of 3-row slice)
+        // while still giving hero OP & long image post larger shares.
+        final opSpan = slice.rowEnds[0] - slice.rowStarts[0];
+        final shortSpan = slice.rowEnds[1] - slice.rowStarts[1];
+        final longImgSpan = slice.rowEnds[2] - slice.rowStarts[2];
+        expect(shortSpan, greaterThan(0.18));
+        expect(opSpan, greaterThan(shortSpan));
+        expect(longImgSpan, greaterThan(shortSpan));
       },
     );
   });
@@ -547,7 +653,7 @@ void main() {
 
         final slowRailHeight = tester.getSize(railFinder).height;
         expect(slowRailHeight, lessThan(fastRailHeight - 100));
-        expect(slowRailHeight, closeTo(222.0, 4.0));
+        expect(slowRailHeight, inInclusiveRange(168.0, 236.0));
 
         // Shrunken frosted rail displays lens-local day / 3-hour ticks.
         expect(
@@ -868,6 +974,338 @@ void main() {
         expect(lastProgress, inInclusiveRange(0.50, 0.72));
 
         await tester.pump(const Duration(seconds: 2));
+      },
+    );
+
+    testWidgets(
+      'short threads (12 & 25 floors) converge into centered floating islands and guarantee strict >= 1.5x true magnification with tick alignment',
+      (tester) async {
+        final pulse = ValueNotifier<int>(0);
+        addTearDown(pulse.dispose);
+        await tester.binding.setSurfaceSize(const Size(1280, 800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        for (final floorCount in <int>[12, 25]) {
+          final posts = List<Post>.generate(
+            floorCount,
+            (i) => _buildPost(
+              floor: i + 1,
+              authorId: i == 0 ? 'op_uid' : 'u_${(i % 5) + 1}',
+              authorName: i == 0 ? '楼主' : '坛友${(i % 5) + 1}',
+              postedAt: DateTime(
+                fixedNow.year,
+                fixedNow.month,
+                fixedNow.day - (i < floorCount ~/ 2 ? 1 : 0),
+                9 + (i % 12),
+                15,
+              ),
+              text: i == 0
+                  ? '首楼报刊长文正文' * 12
+                  : (i % 3 == 0 ? '短评' : '中等长度的回复内容记录' * 4),
+              imageCount: i % 4 == 0 ? 2 : 0,
+            ),
+          );
+          final snapshot = ThreadMinimapSnapshot.build(
+            totalPages: 1,
+            cachedPages: <int, List<Post>>{1: posts},
+            opAuthorId: 'op_uid',
+            now: fixedNow,
+          );
+
+          await tester.pumpWidget(
+            _wrapMinimap(
+              snapshot: snapshot,
+              isWide: true,
+              scrollPulse: pulse,
+              onJump: ({required page, postId, floor, required progress}) {},
+              onDwellPrefetch: (page, token) async {},
+              now: fixedNow,
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          const topMargin = 14.0;
+          const bottomMargin = 14.0;
+          const availHeight = 800.0 - topMargin - bottomMargin;
+          final trackRect = tester.getRect(
+            find.byKey(const Key('reader_minimap_track')),
+          );
+
+          // 1. Floating island height converges strictly below availHeight and
+          //    is vertically centered in the right rail area.
+          expect(trackRect.height, lessThan(availHeight - 100.0));
+          expect(trackRect.height, greaterThanOrEqualTo(168.0));
+          expect(trackRect.center.dy, closeTo(400.0, 2.0));
+
+          final bodyHeight = trackRect.height - 19.0;
+          final mainRowH = bodyHeight / floorCount;
+
+          // 2. Pull left into slow magnifier and verify true magnification
+          //    (lensRowH >= mainRowH * 1.5, never a shrinking glass!).
+          final optical = MinimapOpticalLayout.compute(
+            snapshot: snapshot,
+            topMargin: topMargin,
+            availHeight: availHeight,
+            headerHeight: 19.0,
+          );
+          final bodyCenterY = trackRect.top + 19.0 + bodyHeight * 0.5;
+          final drag = await tester.startGesture(
+            Offset(trackRect.center.dx, bodyCenterY),
+            kind: PointerDeviceKind.mouse,
+          );
+          await tester.pump(const Duration(milliseconds: 120));
+          await drag.moveTo(Offset(trackRect.left - 56, bodyCenterY));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 220));
+
+          final railFinder = find.byKey(const Key('minimap_frosted_date_rail'));
+          expect(railFinder, findsOneWidget);
+          final railRect = tester.getRect(railFinder);
+          final target = snapshot.resolveProgress(0.5);
+          final slice = snapshot.buildLensSlice(
+            target,
+            maxRows: optical.dynamicMaxRows,
+            now: fixedNow,
+          )!;
+          final actualLensRowH =
+              (railRect.height - 10.0) / slice.entries.length;
+          expect(
+            actualLensRowH,
+            greaterThanOrEqualTo(mainRowH * 1.5),
+            reason:
+                'Short thread ($floorCount floors) magnifier must magnify '
+                '(lensRowH=$actualLensRowH vs mainRowH=$mainRowH)',
+          );
+
+          // 3. Every tick inside _buildLensTicksLayer aligns vertically with
+          //    the corresponding weighted slice.rowStarts/rowEnds row center.
+          const padV = 5.0;
+          final usableH = railRect.height - padV * 2;
+          for (final tick in slice.ticks) {
+            final tickFinder = find.byKey(
+              ValueKey<String>(
+                'minimap_lens_tick_${tick.rowIndex}_${tick.label}',
+              ),
+            );
+            expect(tickFinder, findsOneWidget);
+            final tickRect = tester.getRect(tickFinder);
+            final expectedY =
+                railRect.top +
+                padV +
+                slice.rowCenterFraction(tick.rowIndex) * usableH;
+            expect(tickRect.center.dy, closeTo(expectedY, 6.0));
+          }
+
+          await drag.up();
+          await tester.pumpAndSettle();
+        }
+      },
+    );
+
+    testWidgets(
+      'mobile short thread (12 floors) expands into centered floating island and preserves true magnification without collapsing',
+      (tester) async {
+        final pulse = ValueNotifier<int>(0);
+        addTearDown(pulse.dispose);
+        await tester.binding.setSurfaceSize(const Size(390, 800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final posts = List<Post>.generate(
+          12,
+          (i) => _buildPost(
+            floor: i + 1,
+            authorId: i == 0 ? 'op_uid' : 'u_${(i % 4) + 1}',
+            authorName: i == 0 ? '楼主' : '坛友${(i % 4) + 1}',
+            postedAt: DateTime(
+              fixedNow.year,
+              fixedNow.month,
+              fixedNow.day - (i < 6 ? 1 : 0),
+              9 + i,
+              15,
+            ),
+            text: i == 0 ? '首楼长文正文内容' * 10 : '回复内容记录' * ((i % 3) + 1),
+            imageCount: i == 0 || i == 4 ? 2 : 0,
+          ),
+        );
+        final snapshot = ThreadMinimapSnapshot.build(
+          totalPages: 1,
+          cachedPages: <int, List<Post>>{1: posts},
+          opAuthorId: 'op_uid',
+          now: fixedNow,
+        );
+
+        await tester.pumpWidget(
+          _wrapMinimap(
+            snapshot: snapshot,
+            isWide: false,
+            viewportStart: 0.25,
+            viewportEnd: 0.65,
+            currentPage: 1,
+            scrollPulse: pulse,
+            tokens: DejavuThemeTokens.songYan,
+            onJump: ({required page, postId, floor, required progress}) {},
+            onDwellPrefetch: (page, token) async {},
+            now: fixedNow,
+          ),
+        );
+        pulse.value++;
+        await tester.pump(const Duration(milliseconds: 200));
+
+        // Collapsed single-page mobile handle shows 3-line dial capsule.
+        expect(
+          find.byKey(const Key('minimap_single_page_dial')),
+          findsOneWidget,
+        );
+        final handleCenter = tester.getCenter(
+          find.byKey(const Key('reader_minimap_mobile_handle')),
+        );
+        final drag = await tester.startGesture(handleCenter);
+        await tester.pump(const Duration(milliseconds: 140));
+
+        // Expands to fixed 50px centered floating island (< availHeight).
+        const availHeight = 800.0 - 12.0 - 76.0;
+        final trackRect = tester.getRect(
+          find.byKey(const Key('reader_minimap_track')),
+        );
+        expect(trackRect.width, 50.0);
+        expect(trackRect.height, lessThan(availHeight - 100.0));
+        expect(trackRect.center.dy, closeTo(12.0 + availHeight / 2, 2.0));
+
+        // Pull left into slow magnifier -> lens rail shrinks to match lens height
+        // and maintains strict true magnification over main minimap density.
+        await drag.moveTo(Offset(handleCenter.dx - 70, handleCenter.dy + 12));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 220));
+        expect(find.byKey(const Key('minimap_slow_card')), findsOneWidget);
+        final railRect = tester.getRect(
+          find.byKey(const Key('minimap_frosted_date_rail')),
+        );
+        expect(railRect.top, greaterThanOrEqualTo(trackRect.top + 19.0));
+        expect(railRect.bottom, lessThanOrEqualTo(trackRect.bottom));
+
+        final bodyH = trackRect.height - 19.0;
+        final mainRowH = bodyH / 12.0;
+        final optical = MinimapOpticalLayout.compute(
+          snapshot: snapshot,
+          topMargin: 12.0,
+          availHeight: availHeight,
+          headerHeight: 19.0,
+        );
+        final slice = snapshot.buildLensSlice(
+          snapshot.resolveProgress(0.45),
+          maxRows: optical.dynamicMaxRows,
+          now: fixedNow,
+        )!;
+        final lensRowH = (railRect.height - 10.0) / slice.entries.length;
+        expect(lensRowH, greaterThanOrEqualTo(mainRowH * 1.5));
+
+        await drag.up();
+        await tester.pump(const Duration(seconds: 2));
+      },
+    );
+
+    testWidgets(
+      'long thread (500 floors / 10 pages with uncached gap) fills full height, preserves S1 occlusion, slow lens shrinkage, and 500ms dwell prefetch',
+      (tester) async {
+        final pulse = ValueNotifier<int>(0);
+        addTearDown(pulse.dispose);
+        await tester.binding.setSurfaceSize(const Size(1280, 800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        List<Post> makePage(int page) {
+          final baseFloor = (page - 1) * 50 + 1;
+          final dayOffset = 10 - page;
+          final baseTime = DateTime(
+            fixedNow.year,
+            fixedNow.month,
+            fixedNow.day - dayOffset,
+            9,
+            0,
+          );
+          return List<Post>.generate(50, (i) {
+            final floor = baseFloor + i;
+            return _buildPost(
+              floor: floor,
+              authorId: floor == 1 || i % 10 == 0
+                  ? 'op_uid'
+                  : 'u_${floor % 12}',
+              authorName: floor == 1 || i % 10 == 0 ? '楼主' : '坛友${floor % 12}',
+              postedAt: baseTime.add(Duration(minutes: i * 15)),
+              text: '第 $floor 楼长帖高密度讨论内容。' * ((i % 4) + 1),
+              imageCount: i % 8 == 0 ? 1 : 0,
+            );
+          });
+        }
+
+        // Pages 1, 2, 10 cached; pages 3..9 uncached (500 floors total).
+        final snapshot = ThreadMinimapSnapshot.build(
+          totalPages: 10,
+          cachedPages: <int, List<Post>>{
+            1: makePage(1),
+            2: makePage(2),
+            10: makePage(10),
+          },
+          opAuthorId: 'op_uid',
+          knownReplyCount: 499,
+          now: fixedNow,
+        );
+
+        final prefetched = <int>[];
+        await tester.pumpWidget(
+          _wrapMinimap(
+            snapshot: snapshot,
+            isWide: true,
+            scrollPulse: pulse,
+            onJump: ({required page, postId, floor, required progress}) {},
+            onDwellPrefetch: (page, token) async {
+              prefetched.add(page);
+            },
+            now: fixedNow,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        const availHeight = 800.0 - 28.0;
+        final trackRect = tester.getRect(
+          find.byKey(const Key('reader_minimap_track')),
+        );
+        // Full 500-floor thread fills 100% of available height cleanly.
+        expect(trackRect.height, closeTo(availHeight, 0.5));
+        expect(trackRect.top, closeTo(14.0, 0.5));
+        expect(trackRect.width, 62.0);
+
+        // Fast drag in P1/P2 shows full-height frosted rail & slow pull shrinks it.
+        final p1Y = trackRect.top + 19.0 + (trackRect.height - 19.0) * 0.08;
+        final g1 = await tester.startGesture(
+          Offset(trackRect.center.dx, p1Y),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump(const Duration(milliseconds: 180));
+        final railFinder = find.byKey(const Key('minimap_frosted_date_rail'));
+        final fastRailH = tester.getSize(railFinder).height;
+        expect(fastRailH, closeTo(availHeight - 19.0, 1.0));
+
+        await g1.moveTo(Offset(trackRect.left - 56, p1Y));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 220));
+        final slowRailH = tester.getSize(railFinder).height;
+        expect(slowRailH, lessThan(fastRailH - 300.0));
+        expect(find.byKey(const Key('minimap_slow_card')), findsOneWidget);
+        await g1.up();
+        await tester.pumpAndSettle();
+
+        // Dwell 500ms in slow mode over uncached page 5 (~48% down).
+        final p5Y = trackRect.top + 19.0 + (trackRect.height - 19.0) * 0.48;
+        final g2 = await tester.startGesture(
+          Offset(trackRect.center.dx, p5Y),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump(const Duration(milliseconds: 120));
+        await g2.moveTo(Offset(trackRect.left - 56, p5Y));
+        await tester.pump(const Duration(milliseconds: 550));
+        expect(prefetched, isNotEmpty);
+        await g2.up();
+        await tester.pumpAndSettle();
       },
     );
   });
