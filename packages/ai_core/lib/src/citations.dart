@@ -1,0 +1,207 @@
+/// Unified structured citation & evidence metadata for floor (`[n]`),
+/// related thread (`[T#]`), and web/external link (`[W#]`) references.
+enum AiCitationKind { floor, thread, web }
+
+final class AiCitationSource {
+  const AiCitationSource({
+    required this.kind,
+    required this.key,
+    required this.label,
+    required this.title,
+    this.excerpt = '',
+    this.meta = '',
+    this.postId,
+    this.threadId,
+    this.url,
+  });
+
+  final AiCitationKind kind;
+  final String key;
+  final String label;
+  final String title;
+  final String excerpt;
+  final String meta;
+  final String? postId;
+  final String? threadId;
+  final String? url;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'kind': kind.name,
+    'key': key,
+    'label': label,
+    'title': title,
+    if (excerpt.isNotEmpty) 'excerpt': excerpt,
+    if (meta.isNotEmpty) 'meta': meta,
+    if (postId != null && postId!.isNotEmpty) 'postId': postId,
+    if (threadId != null && threadId!.isNotEmpty) 'threadId': threadId,
+    if (url != null && url!.isNotEmpty) 'url': url,
+  };
+
+  factory AiCitationSource.fromJson(Map<String, dynamic> json) {
+    final rawKind = json['kind'] as String? ?? 'web';
+    final kind = AiCitationKind.values.firstWhere(
+      (k) => k.name == rawKind,
+      orElse: () => AiCitationKind.web,
+    );
+    return AiCitationSource(
+      kind: kind,
+      key: json['key']?.toString() ?? '',
+      label: json['label']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      excerpt: json['excerpt']?.toString() ?? '',
+      meta: json['meta']?.toString() ?? '',
+      postId: json['postId'] as String?,
+      threadId: json['threadId'] as String?,
+      url: json['url'] as String?,
+    );
+  }
+}
+
+/// Mutable evidence ledger collected across agent tool calls and native web
+/// search annotations during a single generation run.
+class AiCitationCollector {
+  final Map<String, AiCitationSource> _byKey = <String, AiCitationSource>{};
+  final Map<String, String> _urlToKey = <String, String>{};
+  final Map<String, String> _threadIdToKey = <String, String>{};
+  int _nextWeb = 1;
+  int _nextThread = 1;
+
+  List<AiCitationSource> get sources =>
+      List<AiCitationSource>.unmodifiable(_byKey.values);
+
+  Map<String, AiCitationSource> get byKey =>
+      Map<String, AiCitationSource>.unmodifiable(_byKey);
+
+  void register(AiCitationSource source) {
+    if (source.key.isEmpty) return;
+    _byKey[source.key] = source;
+    if (source.kind == AiCitationKind.web &&
+        source.url != null &&
+        source.url!.isNotEmpty) {
+      _urlToKey[source.url!] = source.key;
+      final n = int.tryParse(source.key.replaceFirst(RegExp(r'^W'), ''));
+      if (n != null && n >= _nextWeb) _nextWeb = n + 1;
+    }
+    if (source.kind == AiCitationKind.thread &&
+        source.threadId != null &&
+        source.threadId!.isNotEmpty) {
+      _threadIdToKey[source.threadId!] = source.key;
+      final n = int.tryParse(source.key.replaceFirst(RegExp(r'^T'), ''));
+      if (n != null && n >= _nextThread) _nextThread = n + 1;
+    }
+  }
+
+  AiCitationSource registerWeb({
+    required String url,
+    required String title,
+    String excerpt = '',
+    String meta = '',
+    String? label,
+  }) {
+    final normalized = url.trim();
+    final existingKey = _urlToKey[normalized];
+    if (existingKey != null && _byKey.containsKey(existingKey)) {
+      final existing = _byKey[existingKey]!;
+      if (existing.excerpt.length >= excerpt.length) return existing;
+      final updated = AiCitationSource(
+        kind: AiCitationKind.web,
+        key: existing.key,
+        label: label ?? existing.label,
+        title: title.isNotEmpty ? title : existing.title,
+        excerpt: excerpt,
+        meta: meta.isNotEmpty ? meta : existing.meta,
+        url: normalized,
+      );
+      _byKey[existingKey] = updated;
+      return updated;
+    }
+    final key = 'W${_nextWeb++}';
+    final domain = extractWebDomain(normalized);
+    final source = AiCitationSource(
+      kind: AiCitationKind.web,
+      key: key,
+      label: (label != null && label.isNotEmpty) ? label : domain,
+      title: title.isNotEmpty ? title : domain,
+      excerpt: excerpt,
+      meta: meta,
+      url: normalized,
+    );
+    _byKey[key] = source;
+    _urlToKey[normalized] = key;
+    return source;
+  }
+
+  AiCitationSource registerThread({
+    required String threadId,
+    required String title,
+    String excerpt = '',
+    String meta = '',
+    String? label,
+    String? forcedKey,
+  }) {
+    final existingKey = forcedKey ?? _threadIdToKey[threadId];
+    if (existingKey != null && _byKey.containsKey(existingKey)) {
+      final existing = _byKey[existingKey]!;
+      if (existing.excerpt.length >= excerpt.length) return existing;
+      final updated = AiCitationSource(
+        kind: AiCitationKind.thread,
+        key: existing.key,
+        label: label ?? existing.label,
+        title: title.isNotEmpty ? title : existing.title,
+        excerpt: excerpt,
+        meta: meta.isNotEmpty ? meta : existing.meta,
+        threadId: threadId,
+      );
+      _byKey[existingKey] = updated;
+      return updated;
+    }
+    final key = forcedKey ?? 'T${_nextThread++}';
+    final source = AiCitationSource(
+      kind: AiCitationKind.thread,
+      key: key,
+      label: (label != null && label.isNotEmpty)
+          ? label
+          : _clipLabel(title, 10),
+      title: title,
+      excerpt: excerpt,
+      meta: meta,
+      threadId: threadId,
+    );
+    register(source);
+    return source;
+  }
+
+  void registerFloor({
+    required int sequence,
+    required String postId,
+    required String authorName,
+    String excerpt = '',
+    String meta = '',
+    String? threadId,
+  }) {
+    final key = '$sequence';
+    _byKey[key] = AiCitationSource(
+      kind: AiCitationKind.floor,
+      key: key,
+      label: _clipLabel(authorName, 6),
+      title: '#$sequence · $authorName',
+      excerpt: excerpt,
+      meta: meta,
+      postId: postId,
+      threadId: threadId,
+    );
+  }
+}
+
+String extractWebDomain(String url) {
+  final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+  if (host.startsWith('www.')) return host.substring(4);
+  return host.isNotEmpty ? host : url;
+}
+
+String _clipLabel(String text, int maxRunes) {
+  final clean = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final runes = clean.runes.toList();
+  if (runes.length <= maxRunes) return clean;
+  return '${String.fromCharCodes(runes.take(maxRunes))}…';
+}

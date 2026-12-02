@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show ImageByteFormat, PointerDeviceKind;
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
@@ -817,6 +818,7 @@ void main() {
         'sk-test-1234',
       );
       await tester.ensureVisible(find.byKey(const Key('settings_save_llm')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('settings_save_llm')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
@@ -833,6 +835,7 @@ void main() {
       expect(prefs.getString('aiUserInterests'), 'NAS 与摄影');
       final workshop = find.text('提示词工坊 · 已自定义 0/8 项');
       await tester.ensureVisible(workshop);
+      await tester.pumpAndSettle();
       await tester.tap(workshop);
       await tester.pumpAndSettle();
       final core = find.widgetWithText(TextField, '核心编辑指令');
@@ -1930,4 +1933,367 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'Hybrid web search mode, SearXNG URL, and opt-in r.jina.ai toggle persist cleanly',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final adapter = _SettingsStubAdapter();
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      addTearDown(scheduler.close);
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(null),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: const Scaffold(
+              body: SingleChildScrollView(
+                padding: EdgeInsets.all(16),
+                child: AiEngineSettingsPanel(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Default: apiMode == auto, reasoningEffort == auto, webSearchMode == auto, allowJinaReader == false.
+      expect(container.read(appSettingsProvider).llmApiMode, LlmApiMode.auto);
+      expect(
+        container.read(appSettingsProvider).llmReasoningEffort,
+        LlmReasoningEffort.auto,
+      );
+      expect(
+        container.read(appSettingsProvider).webSearchMode,
+        AiWebSearchMode.auto,
+      );
+      expect(container.read(appSettingsProvider).allowJinaReader, isFalse);
+
+      final apiModeControl = find.byKey(const Key('settings_llm_api_mode'));
+      await tester.ensureVisible(apiModeControl);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: apiModeControl, matching: find.text('Responses')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        container.read(appSettingsProvider).llmApiMode,
+        LlmApiMode.responses,
+      );
+      expect(prefs.getString('llmApiMode'), 'responses');
+
+      final reasoningControl = find.byKey(
+        const Key('settings_llm_reasoning_effort'),
+      );
+      await tester.ensureVisible(reasoningControl);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: reasoningControl, matching: find.text('低')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        container.read(appSettingsProvider).llmReasoningEffort,
+        LlmReasoningEffort.low,
+      );
+      expect(prefs.getString('llmReasoningEffort'), 'low');
+
+      final modeControl = find.byKey(const Key('settings_web_search_mode'));
+      await tester.ensureVisible(modeControl);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: modeControl, matching: find.text('仅端侧免 Key')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        container.read(appSettingsProvider).webSearchMode,
+        AiWebSearchMode.clientOnly,
+      );
+
+      final searxField = find.byKey(const Key('settings_searxng_url'));
+      await tester.ensureVisible(searxField);
+      await tester.enterText(searxField, 'https://searx.local');
+
+      final jinaSwitch = find.byKey(const Key('settings_allow_jina_switch'));
+      await tester.ensureVisible(jinaSwitch);
+      await tester.pumpAndSettle();
+      await tester.tap(jinaSwitch);
+      await tester.pumpAndSettle();
+
+      expect(container.read(appSettingsProvider).allowJinaReader, isTrue);
+      expect(
+        container.read(appSettingsProvider).searxngUrl,
+        'https://searx.local',
+      );
+      expect(prefs.getString('aiWebSearchMode'), 'clientOnly');
+      expect(prefs.getString('aiSearxngUrl'), 'https://searx.local');
+      expect(prefs.getBool('aiAllowJinaReader'), isTrue);
+
+      // Re-mount controller and verify reload of apiMode & reasoningEffort.
+      final reloaded = ProviderContainer(
+        overrides: [
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(reloaded.dispose);
+      expect(
+        reloaded.read(appSettingsProvider).llmApiMode,
+        LlmApiMode.responses,
+      );
+      expect(
+        reloaded.read(appSettingsProvider).llmReasoningEffort,
+        LlmReasoningEffort.low,
+      );
+
+      // Narrow 320dp + 1.5x scale check -> zero overflow.
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.binding.setSurfaceSize(const Size(320, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Negotiated protocol cache persists with 14-day TTL and active testConnection probe displays & saves resolved protocol',
+    (tester) async {
+      OpenAiCompatibleProvider.clearNegotiatedCapabilities();
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final adapter = _SettingsStubAdapter();
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      addTearDown(scheduler.close);
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(null),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+
+      // 1. Unit check: record, reload, and 14-day TTL expiry.
+      final t0 = DateTime.utc(2026, 12, 1, 10, 0);
+      await AppSettingsController.writeNegotiatedProtocol(
+        prefs,
+        baseUrl: 'https://proxy.example.com/v1/',
+        model: 'GPT-6.1-Terra',
+        protocol: LlmResolvedProtocol.chatCompletions,
+        now: t0,
+      );
+      expect(
+        AppSettingsController.readNegotiatedProtocols(
+          prefs,
+          now: t0.add(const Duration(days: 13)),
+        )[OpenAiCompatibleProvider.negotiationKey(
+          'https://proxy.example.com/v1',
+          'gpt-6.1-terra',
+        )],
+        LlmResolvedProtocol.chatCompletions,
+      );
+      expect(
+        AppSettingsController.readNegotiatedProtocols(
+          prefs,
+          now: t0.add(const Duration(days: 15)),
+        ),
+        isEmpty,
+      );
+
+      // 2. Live HTTP server where /v1/responses returns 404 and /v1/chat/completions succeeds.
+      final prevOverrides = HttpOverrides.current;
+      HttpOverrides.global = _PassThroughHttpOverrides();
+      addTearDown(() => HttpOverrides.global = prevOverrides);
+      final chatServed = Completer<void>();
+      final server = (await tester.runAsync(() async {
+        final s = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        s.listen((req) async {
+          await utf8.decodeStream(req);
+          req.response.persistentConnection = false;
+          req.response.headers.contentType = ContentType.json;
+          if (req.uri.path.endsWith('/responses')) {
+            req.response.statusCode = 404;
+            req.response.write(
+              jsonEncode({
+                'error': {'message': 'Unknown URL /v1/responses'},
+              }),
+            );
+            await req.response.close();
+            return;
+          }
+          req.response.write(
+            jsonEncode({
+              'id': 'c_probe',
+              'object': 'chat.completion',
+              'created': 1700000000,
+              'model': 'legacy-chat-model',
+              'choices': [
+                {
+                  'index': 0,
+                  'message': {'role': 'assistant', 'content': 'OK'},
+                  'finish_reason': 'stop',
+                },
+              ],
+              'usage': {
+                'prompt_tokens': 4,
+                'completion_tokens': 2,
+                'total_tokens': 6,
+              },
+            }),
+          );
+          await req.response.close();
+          if (!chatServed.isCompleted) chatServed.complete();
+        });
+        return s;
+      }))!;
+      addTearDown(() => server.close(force: true));
+
+      final serverBase = 'http://${server.address.host}:${server.port}/v1';
+      await prefs.setString('llmBaseUrl', serverBase);
+      await prefs.setString('llmModel', 'legacy-chat-model');
+      await prefs.setString('llmApiMode', LlmApiMode.auto.name);
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.binding.setSurfaceSize(const Size(1100, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.paper),
+            home: Scaffold(
+              body: SettingsPage(
+                onLoggedOut: () {},
+                providerBuilder: (draft) => OpenAiCompatibleProvider(
+                  apiKey: 'sk-probe-test',
+                  baseUrl: draft.llmBaseUrl,
+                  model: draft.llmModel,
+                  apiMode: draft.llmApiMode,
+                  reasoningEffort: draft.llmReasoningEffort,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('me_menu_ai')));
+      await tester.pumpAndSettle();
+
+      // Initially unprobed in auto mode.
+      expect(
+        find.byKey(const Key('settings_negotiated_protocol_status')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('尚未探测当前模型协议'), findsOneWidget);
+
+      // Click Test Connection -> probes Responses (404) -> falls back to Chat Completions!
+      final testBtn = find.byKey(const Key('settings_test_connection'));
+      await tester.ensureVisible(testBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(testBtn);
+      for (var i = 0; i < 20; i++) {
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        if (find
+            .textContaining('连接正常 · Chat Completions（已自动回落）')
+            .evaluate()
+            .isNotEmpty) {
+          break;
+        }
+      }
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('连接正常 · Chat Completions（已自动回落）'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('已缓存自动协商：Chat Completions'), findsOneWidget);
+      expect(
+        container
+            .read(appSettingsProvider)
+            .negotiatedProtocolFor(serverBase, 'legacy-chat-model'),
+        LlmResolvedProtocol.chatCompletions,
+      );
+    },
+  );
 }
+
+final class _PassThroughHttpOverrides extends HttpOverrides {}

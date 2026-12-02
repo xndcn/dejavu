@@ -29,6 +29,8 @@ final class LlmTraceEvent {
     required String outputPreview,
     this.errorType,
     String? errorMessage,
+    this.toolCallsCount = 0,
+    this.turnIndex,
   }) : redactedMessages = DiagnosticText.preview(redactedMessages),
        outputPreview = DiagnosticText.preview(outputPreview),
        model = DiagnosticText.preview(model),
@@ -52,10 +54,11 @@ final class LlmTraceEvent {
   final DateTime timestamp;
   final String? feature, finishReason, errorType, errorMessage;
   final int? ttftMs;
-  final int totalDurationMs, chunkCount, estimatedPromptTokens;
+  final int totalDurationMs, chunkCount, estimatedPromptTokens, toolCallsCount;
+  final int? turnIndex;
   final double tokensPerSecond;
   final LlmUsage? actualUsage;
-  bool get isStream => operation == 'stream';
+  bool get isStream => operation == 'stream' || operation == 'genkitStream';
   Map<String, Object?> toJson({bool details = true}) => {
     'id': id,
     'time': timestamp.toIso8601String(),
@@ -67,6 +70,8 @@ final class LlmTraceEvent {
     'ttftMs': ttftMs,
     'totalMs': totalDurationMs,
     'chunks': chunkCount,
+    if (toolCallsCount > 0) 'toolCalls': toolCallsCount,
+    if (turnIndex != null) 'turn': turnIndex,
     'tokensPerSecond': tokensPerSecond,
     'estimatedPromptTokens': estimatedPromptTokens,
     'promptTokens': actualUsage?.promptTokens,
@@ -101,6 +106,8 @@ class LlmTraceRecorder {
   final watch = Stopwatch()..start();
   final _output = StringBuffer();
   int chunks = 0;
+  int toolCallsCount = 0;
+  int? turnIndex;
   int? first;
   LlmUsage? usage;
   String? reason;
@@ -135,9 +142,13 @@ class LlmTraceRecorder {
             : error is LlmCancelledException
             ? 'cancelled'
             : 'error',
-        ttftMs: operation == 'stream' ? first : null,
+        ttftMs: (operation == 'stream' || operation == 'genkitStream')
+            ? first
+            : null,
         totalDurationMs: duration,
         chunkCount: chunks,
+        toolCallsCount: toolCallsCount,
+        turnIndex: turnIndex,
         tokensPerSecond: duration == 0 ? 0 : 1000 * count / duration,
         estimatedPromptTokens: const TokenEstimator().estimateMessages(
           messages,

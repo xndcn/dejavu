@@ -21,6 +21,8 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
     required this.accentEditorialSoft,
     required this.accentAi,
     required this.accentAiSoft,
+    this.accentWeb = const Color(0xFF0F766E),
+    this.accentWebSoft = const Color(0x170F766E),
     required this.semanticTrade,
     required this.semanticWarn,
     required this.semanticDanger,
@@ -44,6 +46,8 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
   final Color accentEditorialSoft;
   final Color accentAi;
   final Color accentAiSoft;
+  final Color accentWeb;
+  final Color accentWebSoft;
   final Color semanticTrade;
   final Color semanticWarn;
   final Color semanticDanger;
@@ -112,6 +116,8 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
     accentEditorialSoft: Color(0x1AB83E28),
     accentAi: Color(0xFF4338CA),
     accentAiSoft: Color(0x174338CA),
+    accentWeb: Color(0xFF0F766E),
+    accentWebSoft: Color(0x170F766E),
     semanticTrade: Color(0xFF166534),
     semanticWarn: Color(0xFFA16207),
     semanticDanger: Color(0xFFB91C1C),
@@ -136,6 +142,8 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
     accentEditorialSoft: Color(0x24E46B53),
     accentAi: Color(0xFF8A94FF),
     accentAiSoft: Color(0x218A94FF),
+    accentWeb: Color(0xFF2DD4BF),
+    accentWebSoft: Color(0x212DD4BF),
     semanticTrade: Color(0xFF34D399),
     semanticWarn: Color(0xFFFBBF24),
     semanticDanger: Color(0xFFF87171),
@@ -164,6 +172,8 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
     Color? accentEditorialSoft,
     Color? accentAi,
     Color? accentAiSoft,
+    Color? accentWeb,
+    Color? accentWebSoft,
     Color? semanticTrade,
     Color? semanticWarn,
     Color? semanticDanger,
@@ -186,6 +196,8 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
       accentEditorialSoft: accentEditorialSoft ?? this.accentEditorialSoft,
       accentAi: accentAi ?? this.accentAi,
       accentAiSoft: accentAiSoft ?? this.accentAiSoft,
+      accentWeb: accentWeb ?? this.accentWeb,
+      accentWebSoft: accentWebSoft ?? this.accentWebSoft,
       semanticTrade: semanticTrade ?? this.semanticTrade,
       semanticWarn: semanticWarn ?? this.semanticWarn,
       semanticDanger: semanticDanger ?? this.semanticDanger,
@@ -221,6 +233,8 @@ class DejavuThemeTokens extends ThemeExtension<DejavuThemeTokens> {
       )!,
       accentAi: Color.lerp(accentAi, other.accentAi, t)!,
       accentAiSoft: Color.lerp(accentAiSoft, other.accentAiSoft, t)!,
+      accentWeb: Color.lerp(accentWeb, other.accentWeb, t)!,
+      accentWebSoft: Color.lerp(accentWebSoft, other.accentWebSoft, t)!,
       semanticTrade: Color.lerp(semanticTrade, other.semanticTrade, t)!,
       semanticWarn: Color.lerp(semanticWarn, other.semanticWarn, t)!,
       semanticDanger: Color.lerp(semanticDanger, other.semanticDanger, t)!,

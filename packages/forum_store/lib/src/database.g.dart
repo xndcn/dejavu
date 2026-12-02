@@ -3650,6 +3650,30 @@ class $AiSummaryTableTable extends AiSummaryTable
         type: DriftSqlType.string,
         requiredDuringInsert: true,
       );
+  static const VerificationMeta _citationsJsonMeta = const VerificationMeta(
+    'citationsJson',
+  );
+  @override
+  late final GeneratedColumn<String> citationsJson = GeneratedColumn<String>(
+    'citations_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _auditSummaryMeta = const VerificationMeta(
+    'auditSummary',
+  );
+  @override
+  late final GeneratedColumn<String> auditSummary = GeneratedColumn<String>(
+    'audit_summary',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   static const VerificationMeta _modeMeta = const VerificationMeta('mode');
   @override
   late final GeneratedColumn<String> mode = GeneratedColumn<String>(
@@ -3711,6 +3735,8 @@ class $AiSummaryTableTable extends AiSummaryTable
     coveredPostCount,
     summaryMd,
     postIdsBySequenceJson,
+    citationsJson,
+    auditSummary,
     mode,
     model,
     promptHash,
@@ -3785,6 +3811,24 @@ class $AiSummaryTableTable extends AiSummaryTable
       );
     } else if (isInserting) {
       context.missing(_postIdsBySequenceJsonMeta);
+    }
+    if (data.containsKey('citations_json')) {
+      context.handle(
+        _citationsJsonMeta,
+        citationsJson.isAcceptableOrUnknown(
+          data['citations_json']!,
+          _citationsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('audit_summary')) {
+      context.handle(
+        _auditSummaryMeta,
+        auditSummary.isAcceptableOrUnknown(
+          data['audit_summary']!,
+          _auditSummaryMeta,
+        ),
+      );
     }
     if (data.containsKey('mode')) {
       context.handle(
@@ -3861,6 +3905,14 @@ class $AiSummaryTableTable extends AiSummaryTable
         DriftSqlType.string,
         data['${effectivePrefix}post_ids_by_sequence_json'],
       )!,
+      citationsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}citations_json'],
+      )!,
+      auditSummary: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}audit_summary'],
+      )!,
       mode: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}mode'],
@@ -3897,6 +3949,8 @@ class AiSummaryRow extends DataClass implements Insertable<AiSummaryRow> {
   final int coveredPostCount;
   final String summaryMd;
   final String postIdsBySequenceJson;
+  final String citationsJson;
+  final String auditSummary;
   final String mode;
   final String model;
   final String promptHash;
@@ -3909,6 +3963,8 @@ class AiSummaryRow extends DataClass implements Insertable<AiSummaryRow> {
     required this.coveredPostCount,
     required this.summaryMd,
     required this.postIdsBySequenceJson,
+    required this.citationsJson,
+    required this.auditSummary,
     required this.mode,
     required this.model,
     required this.promptHash,
@@ -3924,6 +3980,8 @@ class AiSummaryRow extends DataClass implements Insertable<AiSummaryRow> {
     map['covered_post_count'] = Variable<int>(coveredPostCount);
     map['summary_md'] = Variable<String>(summaryMd);
     map['post_ids_by_sequence_json'] = Variable<String>(postIdsBySequenceJson);
+    map['citations_json'] = Variable<String>(citationsJson);
+    map['audit_summary'] = Variable<String>(auditSummary);
     map['mode'] = Variable<String>(mode);
     map['model'] = Variable<String>(model);
     map['prompt_hash'] = Variable<String>(promptHash);
@@ -3940,6 +3998,8 @@ class AiSummaryRow extends DataClass implements Insertable<AiSummaryRow> {
       coveredPostCount: Value(coveredPostCount),
       summaryMd: Value(summaryMd),
       postIdsBySequenceJson: Value(postIdsBySequenceJson),
+      citationsJson: Value(citationsJson),
+      auditSummary: Value(auditSummary),
       mode: Value(mode),
       model: Value(model),
       promptHash: Value(promptHash),
@@ -3964,6 +4024,8 @@ class AiSummaryRow extends DataClass implements Insertable<AiSummaryRow> {
       postIdsBySequenceJson: serializer.fromJson<String>(
         json['postIdsBySequenceJson'],
       ),
+      citationsJson: serializer.fromJson<String>(json['citationsJson']),
+      auditSummary: serializer.fromJson<String>(json['auditSummary']),
       mode: serializer.fromJson<String>(json['mode']),
       model: serializer.fromJson<String>(json['model']),
       promptHash: serializer.fromJson<String>(json['promptHash']),
@@ -3981,6 +4043,8 @@ class AiSummaryRow extends DataClass implements Insertable<AiSummaryRow> {
       'coveredPostCount': serializer.toJson<int>(coveredPostCount),
       'summaryMd': serializer.toJson<String>(summaryMd),
       'postIdsBySequenceJson': serializer.toJson<String>(postIdsBySequenceJson),
+      'citationsJson': serializer.toJson<String>(citationsJson),
+      'auditSummary': serializer.toJson<String>(auditSummary),
       'mode': serializer.toJson<String>(mode),
       'model': serializer.toJson<String>(model),
       'promptHash': serializer.toJson<String>(promptHash),
@@ -3996,6 +4060,8 @@ class AiSummaryRow extends DataClass implements Insertable<AiSummaryRow> {
     int? coveredPostCount,
     String? summaryMd,
     String? postIdsBySequenceJson,
+    String? citationsJson,
+    String? auditSummary,
     String? mode,
     String? model,
     String? promptHash,
@@ -4008,6 +4074,8 @@ class AiSummaryRow extends DataClass implements Insertable<AiSummaryRow> {
     coveredPostCount: coveredPostCount ?? this.coveredPostCount,
     summaryMd: summaryMd ?? this.summaryMd,
     postIdsBySequenceJson: postIdsBySequenceJson ?? this.postIdsBySequenceJson,
+    citationsJson: citationsJson ?? this.citationsJson,
+    auditSummary: auditSummary ?? this.auditSummary,
     mode: mode ?? this.mode,
     model: model ?? this.model,
     promptHash: promptHash ?? this.promptHash,
@@ -4028,6 +4096,12 @@ class AiSummaryRow extends DataClass implements Insertable<AiSummaryRow> {
       postIdsBySequenceJson: data.postIdsBySequenceJson.present
           ? data.postIdsBySequenceJson.value
           : this.postIdsBySequenceJson,
+      citationsJson: data.citationsJson.present
+          ? data.citationsJson.value
+          : this.citationsJson,
+      auditSummary: data.auditSummary.present
+          ? data.auditSummary.value
+          : this.auditSummary,
       mode: data.mode.present ? data.mode.value : this.mode,
       model: data.model.present ? data.model.value : this.model,
       promptHash: data.promptHash.present
@@ -4051,6 +4125,8 @@ class AiSummaryRow extends DataClass implements Insertable<AiSummaryRow> {
           ..write('coveredPostCount: $coveredPostCount, ')
           ..write('summaryMd: $summaryMd, ')
           ..write('postIdsBySequenceJson: $postIdsBySequenceJson, ')
+          ..write('citationsJson: $citationsJson, ')
+          ..write('auditSummary: $auditSummary, ')
           ..write('mode: $mode, ')
           ..write('model: $model, ')
           ..write('promptHash: $promptHash, ')
@@ -4068,6 +4144,8 @@ class AiSummaryRow extends DataClass implements Insertable<AiSummaryRow> {
     coveredPostCount,
     summaryMd,
     postIdsBySequenceJson,
+    citationsJson,
+    auditSummary,
     mode,
     model,
     promptHash,
@@ -4084,6 +4162,8 @@ class AiSummaryRow extends DataClass implements Insertable<AiSummaryRow> {
           other.coveredPostCount == this.coveredPostCount &&
           other.summaryMd == this.summaryMd &&
           other.postIdsBySequenceJson == this.postIdsBySequenceJson &&
+          other.citationsJson == this.citationsJson &&
+          other.auditSummary == this.auditSummary &&
           other.mode == this.mode &&
           other.model == this.model &&
           other.promptHash == this.promptHash &&
@@ -4098,6 +4178,8 @@ class AiSummaryTableCompanion extends UpdateCompanion<AiSummaryRow> {
   final Value<int> coveredPostCount;
   final Value<String> summaryMd;
   final Value<String> postIdsBySequenceJson;
+  final Value<String> citationsJson;
+  final Value<String> auditSummary;
   final Value<String> mode;
   final Value<String> model;
   final Value<String> promptHash;
@@ -4111,6 +4193,8 @@ class AiSummaryTableCompanion extends UpdateCompanion<AiSummaryRow> {
     this.coveredPostCount = const Value.absent(),
     this.summaryMd = const Value.absent(),
     this.postIdsBySequenceJson = const Value.absent(),
+    this.citationsJson = const Value.absent(),
+    this.auditSummary = const Value.absent(),
     this.mode = const Value.absent(),
     this.model = const Value.absent(),
     this.promptHash = const Value.absent(),
@@ -4125,6 +4209,8 @@ class AiSummaryTableCompanion extends UpdateCompanion<AiSummaryRow> {
     required int coveredPostCount,
     required String summaryMd,
     required String postIdsBySequenceJson,
+    this.citationsJson = const Value.absent(),
+    this.auditSummary = const Value.absent(),
     this.mode = const Value.absent(),
     required String model,
     this.promptHash = const Value.absent(),
@@ -4147,6 +4233,8 @@ class AiSummaryTableCompanion extends UpdateCompanion<AiSummaryRow> {
     Expression<int>? coveredPostCount,
     Expression<String>? summaryMd,
     Expression<String>? postIdsBySequenceJson,
+    Expression<String>? citationsJson,
+    Expression<String>? auditSummary,
     Expression<String>? mode,
     Expression<String>? model,
     Expression<String>? promptHash,
@@ -4163,6 +4251,8 @@ class AiSummaryTableCompanion extends UpdateCompanion<AiSummaryRow> {
       if (summaryMd != null) 'summary_md': summaryMd,
       if (postIdsBySequenceJson != null)
         'post_ids_by_sequence_json': postIdsBySequenceJson,
+      if (citationsJson != null) 'citations_json': citationsJson,
+      if (auditSummary != null) 'audit_summary': auditSummary,
       if (mode != null) 'mode': mode,
       if (model != null) 'model': model,
       if (promptHash != null) 'prompt_hash': promptHash,
@@ -4179,6 +4269,8 @@ class AiSummaryTableCompanion extends UpdateCompanion<AiSummaryRow> {
     Value<int>? coveredPostCount,
     Value<String>? summaryMd,
     Value<String>? postIdsBySequenceJson,
+    Value<String>? citationsJson,
+    Value<String>? auditSummary,
     Value<String>? mode,
     Value<String>? model,
     Value<String>? promptHash,
@@ -4194,6 +4286,8 @@ class AiSummaryTableCompanion extends UpdateCompanion<AiSummaryRow> {
       summaryMd: summaryMd ?? this.summaryMd,
       postIdsBySequenceJson:
           postIdsBySequenceJson ?? this.postIdsBySequenceJson,
+      citationsJson: citationsJson ?? this.citationsJson,
+      auditSummary: auditSummary ?? this.auditSummary,
       mode: mode ?? this.mode,
       model: model ?? this.model,
       promptHash: promptHash ?? this.promptHash,
@@ -4226,6 +4320,12 @@ class AiSummaryTableCompanion extends UpdateCompanion<AiSummaryRow> {
         postIdsBySequenceJson.value,
       );
     }
+    if (citationsJson.present) {
+      map['citations_json'] = Variable<String>(citationsJson.value);
+    }
+    if (auditSummary.present) {
+      map['audit_summary'] = Variable<String>(auditSummary.value);
+    }
     if (mode.present) {
       map['mode'] = Variable<String>(mode.value);
     }
@@ -4256,6 +4356,8 @@ class AiSummaryTableCompanion extends UpdateCompanion<AiSummaryRow> {
           ..write('coveredPostCount: $coveredPostCount, ')
           ..write('summaryMd: $summaryMd, ')
           ..write('postIdsBySequenceJson: $postIdsBySequenceJson, ')
+          ..write('citationsJson: $citationsJson, ')
+          ..write('auditSummary: $auditSummary, ')
           ..write('mode: $mode, ')
           ..write('model: $model, ')
           ..write('promptHash: $promptHash, ')
@@ -9051,6 +9153,30 @@ class $AiDailyRecapTableTable extends AiDailyRecapTable
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _webCitationsJsonMeta = const VerificationMeta(
+    'webCitationsJson',
+  );
+  @override
+  late final GeneratedColumn<String> webCitationsJson = GeneratedColumn<String>(
+    'web_citations_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _auditSummaryMeta = const VerificationMeta(
+    'auditSummary',
+  );
+  @override
+  late final GeneratedColumn<String> auditSummary = GeneratedColumn<String>(
+    'audit_summary',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   static const VerificationMeta _modelMeta = const VerificationMeta('model');
   @override
   late final GeneratedColumn<String> model = GeneratedColumn<String>(
@@ -9091,6 +9217,8 @@ class $AiDailyRecapTableTable extends AiDailyRecapTable
     missedHighlightsJson,
     followupAlertsJson,
     statsJson,
+    webCitationsJson,
+    auditSummary,
     model,
     promptHash,
     createdAtMs,
@@ -9172,6 +9300,24 @@ class $AiDailyRecapTableTable extends AiDailyRecapTable
     } else if (isInserting) {
       context.missing(_statsJsonMeta);
     }
+    if (data.containsKey('web_citations_json')) {
+      context.handle(
+        _webCitationsJsonMeta,
+        webCitationsJson.isAcceptableOrUnknown(
+          data['web_citations_json']!,
+          _webCitationsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('audit_summary')) {
+      context.handle(
+        _auditSummaryMeta,
+        auditSummary.isAcceptableOrUnknown(
+          data['audit_summary']!,
+          _auditSummaryMeta,
+        ),
+      );
+    }
     if (data.containsKey('model')) {
       context.handle(
         _modelMeta,
@@ -9236,6 +9382,14 @@ class $AiDailyRecapTableTable extends AiDailyRecapTable
         DriftSqlType.string,
         data['${effectivePrefix}stats_json'],
       )!,
+      webCitationsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}web_citations_json'],
+      )!,
+      auditSummary: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}audit_summary'],
+      )!,
       model: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}model'],
@@ -9265,6 +9419,8 @@ class AiDailyRecapRow extends DataClass implements Insertable<AiDailyRecapRow> {
   final String missedHighlightsJson;
   final String followupAlertsJson;
   final String statsJson;
+  final String webCitationsJson;
+  final String auditSummary;
   final String model;
   final String promptHash;
   final int createdAtMs;
@@ -9276,6 +9432,8 @@ class AiDailyRecapRow extends DataClass implements Insertable<AiDailyRecapRow> {
     required this.missedHighlightsJson,
     required this.followupAlertsJson,
     required this.statsJson,
+    required this.webCitationsJson,
+    required this.auditSummary,
     required this.model,
     required this.promptHash,
     required this.createdAtMs,
@@ -9290,6 +9448,8 @@ class AiDailyRecapRow extends DataClass implements Insertable<AiDailyRecapRow> {
     map['missed_highlights_json'] = Variable<String>(missedHighlightsJson);
     map['followup_alerts_json'] = Variable<String>(followupAlertsJson);
     map['stats_json'] = Variable<String>(statsJson);
+    map['web_citations_json'] = Variable<String>(webCitationsJson);
+    map['audit_summary'] = Variable<String>(auditSummary);
     map['model'] = Variable<String>(model);
     map['prompt_hash'] = Variable<String>(promptHash);
     map['created_at_ms'] = Variable<int>(createdAtMs);
@@ -9305,6 +9465,8 @@ class AiDailyRecapRow extends DataClass implements Insertable<AiDailyRecapRow> {
       missedHighlightsJson: Value(missedHighlightsJson),
       followupAlertsJson: Value(followupAlertsJson),
       statsJson: Value(statsJson),
+      webCitationsJson: Value(webCitationsJson),
+      auditSummary: Value(auditSummary),
       model: Value(model),
       promptHash: Value(promptHash),
       createdAtMs: Value(createdAtMs),
@@ -9330,6 +9492,8 @@ class AiDailyRecapRow extends DataClass implements Insertable<AiDailyRecapRow> {
         json['followupAlertsJson'],
       ),
       statsJson: serializer.fromJson<String>(json['statsJson']),
+      webCitationsJson: serializer.fromJson<String>(json['webCitationsJson']),
+      auditSummary: serializer.fromJson<String>(json['auditSummary']),
       model: serializer.fromJson<String>(json['model']),
       promptHash: serializer.fromJson<String>(json['promptHash']),
       createdAtMs: serializer.fromJson<int>(json['createdAtMs']),
@@ -9346,6 +9510,8 @@ class AiDailyRecapRow extends DataClass implements Insertable<AiDailyRecapRow> {
       'missedHighlightsJson': serializer.toJson<String>(missedHighlightsJson),
       'followupAlertsJson': serializer.toJson<String>(followupAlertsJson),
       'statsJson': serializer.toJson<String>(statsJson),
+      'webCitationsJson': serializer.toJson<String>(webCitationsJson),
+      'auditSummary': serializer.toJson<String>(auditSummary),
       'model': serializer.toJson<String>(model),
       'promptHash': serializer.toJson<String>(promptHash),
       'createdAtMs': serializer.toJson<int>(createdAtMs),
@@ -9360,6 +9526,8 @@ class AiDailyRecapRow extends DataClass implements Insertable<AiDailyRecapRow> {
     String? missedHighlightsJson,
     String? followupAlertsJson,
     String? statsJson,
+    String? webCitationsJson,
+    String? auditSummary,
     String? model,
     String? promptHash,
     int? createdAtMs,
@@ -9371,6 +9539,8 @@ class AiDailyRecapRow extends DataClass implements Insertable<AiDailyRecapRow> {
     missedHighlightsJson: missedHighlightsJson ?? this.missedHighlightsJson,
     followupAlertsJson: followupAlertsJson ?? this.followupAlertsJson,
     statsJson: statsJson ?? this.statsJson,
+    webCitationsJson: webCitationsJson ?? this.webCitationsJson,
+    auditSummary: auditSummary ?? this.auditSummary,
     model: model ?? this.model,
     promptHash: promptHash ?? this.promptHash,
     createdAtMs: createdAtMs ?? this.createdAtMs,
@@ -9390,6 +9560,12 @@ class AiDailyRecapRow extends DataClass implements Insertable<AiDailyRecapRow> {
           ? data.followupAlertsJson.value
           : this.followupAlertsJson,
       statsJson: data.statsJson.present ? data.statsJson.value : this.statsJson,
+      webCitationsJson: data.webCitationsJson.present
+          ? data.webCitationsJson.value
+          : this.webCitationsJson,
+      auditSummary: data.auditSummary.present
+          ? data.auditSummary.value
+          : this.auditSummary,
       model: data.model.present ? data.model.value : this.model,
       promptHash: data.promptHash.present
           ? data.promptHash.value
@@ -9410,6 +9586,8 @@ class AiDailyRecapRow extends DataClass implements Insertable<AiDailyRecapRow> {
           ..write('missedHighlightsJson: $missedHighlightsJson, ')
           ..write('followupAlertsJson: $followupAlertsJson, ')
           ..write('statsJson: $statsJson, ')
+          ..write('webCitationsJson: $webCitationsJson, ')
+          ..write('auditSummary: $auditSummary, ')
           ..write('model: $model, ')
           ..write('promptHash: $promptHash, ')
           ..write('createdAtMs: $createdAtMs')
@@ -9426,6 +9604,8 @@ class AiDailyRecapRow extends DataClass implements Insertable<AiDailyRecapRow> {
     missedHighlightsJson,
     followupAlertsJson,
     statsJson,
+    webCitationsJson,
+    auditSummary,
     model,
     promptHash,
     createdAtMs,
@@ -9441,6 +9621,8 @@ class AiDailyRecapRow extends DataClass implements Insertable<AiDailyRecapRow> {
           other.missedHighlightsJson == this.missedHighlightsJson &&
           other.followupAlertsJson == this.followupAlertsJson &&
           other.statsJson == this.statsJson &&
+          other.webCitationsJson == this.webCitationsJson &&
+          other.auditSummary == this.auditSummary &&
           other.model == this.model &&
           other.promptHash == this.promptHash &&
           other.createdAtMs == this.createdAtMs);
@@ -9454,6 +9636,8 @@ class AiDailyRecapTableCompanion extends UpdateCompanion<AiDailyRecapRow> {
   final Value<String> missedHighlightsJson;
   final Value<String> followupAlertsJson;
   final Value<String> statsJson;
+  final Value<String> webCitationsJson;
+  final Value<String> auditSummary;
   final Value<String> model;
   final Value<String> promptHash;
   final Value<int> createdAtMs;
@@ -9466,6 +9650,8 @@ class AiDailyRecapTableCompanion extends UpdateCompanion<AiDailyRecapRow> {
     this.missedHighlightsJson = const Value.absent(),
     this.followupAlertsJson = const Value.absent(),
     this.statsJson = const Value.absent(),
+    this.webCitationsJson = const Value.absent(),
+    this.auditSummary = const Value.absent(),
     this.model = const Value.absent(),
     this.promptHash = const Value.absent(),
     this.createdAtMs = const Value.absent(),
@@ -9479,6 +9665,8 @@ class AiDailyRecapTableCompanion extends UpdateCompanion<AiDailyRecapRow> {
     required String missedHighlightsJson,
     required String followupAlertsJson,
     required String statsJson,
+    this.webCitationsJson = const Value.absent(),
+    this.auditSummary = const Value.absent(),
     required String model,
     required String promptHash,
     required int createdAtMs,
@@ -9501,6 +9689,8 @@ class AiDailyRecapTableCompanion extends UpdateCompanion<AiDailyRecapRow> {
     Expression<String>? missedHighlightsJson,
     Expression<String>? followupAlertsJson,
     Expression<String>? statsJson,
+    Expression<String>? webCitationsJson,
+    Expression<String>? auditSummary,
     Expression<String>? model,
     Expression<String>? promptHash,
     Expression<int>? createdAtMs,
@@ -9517,6 +9707,8 @@ class AiDailyRecapTableCompanion extends UpdateCompanion<AiDailyRecapRow> {
       if (followupAlertsJson != null)
         'followup_alerts_json': followupAlertsJson,
       if (statsJson != null) 'stats_json': statsJson,
+      if (webCitationsJson != null) 'web_citations_json': webCitationsJson,
+      if (auditSummary != null) 'audit_summary': auditSummary,
       if (model != null) 'model': model,
       if (promptHash != null) 'prompt_hash': promptHash,
       if (createdAtMs != null) 'created_at_ms': createdAtMs,
@@ -9532,6 +9724,8 @@ class AiDailyRecapTableCompanion extends UpdateCompanion<AiDailyRecapRow> {
     Value<String>? missedHighlightsJson,
     Value<String>? followupAlertsJson,
     Value<String>? statsJson,
+    Value<String>? webCitationsJson,
+    Value<String>? auditSummary,
     Value<String>? model,
     Value<String>? promptHash,
     Value<int>? createdAtMs,
@@ -9545,6 +9739,8 @@ class AiDailyRecapTableCompanion extends UpdateCompanion<AiDailyRecapRow> {
       missedHighlightsJson: missedHighlightsJson ?? this.missedHighlightsJson,
       followupAlertsJson: followupAlertsJson ?? this.followupAlertsJson,
       statsJson: statsJson ?? this.statsJson,
+      webCitationsJson: webCitationsJson ?? this.webCitationsJson,
+      auditSummary: auditSummary ?? this.auditSummary,
       model: model ?? this.model,
       promptHash: promptHash ?? this.promptHash,
       createdAtMs: createdAtMs ?? this.createdAtMs,
@@ -9578,6 +9774,12 @@ class AiDailyRecapTableCompanion extends UpdateCompanion<AiDailyRecapRow> {
     if (statsJson.present) {
       map['stats_json'] = Variable<String>(statsJson.value);
     }
+    if (webCitationsJson.present) {
+      map['web_citations_json'] = Variable<String>(webCitationsJson.value);
+    }
+    if (auditSummary.present) {
+      map['audit_summary'] = Variable<String>(auditSummary.value);
+    }
     if (model.present) {
       map['model'] = Variable<String>(model.value);
     }
@@ -9603,6 +9805,8 @@ class AiDailyRecapTableCompanion extends UpdateCompanion<AiDailyRecapRow> {
           ..write('missedHighlightsJson: $missedHighlightsJson, ')
           ..write('followupAlertsJson: $followupAlertsJson, ')
           ..write('statsJson: $statsJson, ')
+          ..write('webCitationsJson: $webCitationsJson, ')
+          ..write('auditSummary: $auditSummary, ')
           ..write('model: $model, ')
           ..write('promptHash: $promptHash, ')
           ..write('createdAtMs: $createdAtMs, ')
@@ -12439,6 +12643,8 @@ typedef $$AiSummaryTableTableCreateCompanionBuilder =
       required int coveredPostCount,
       required String summaryMd,
       required String postIdsBySequenceJson,
+      Value<String> citationsJson,
+      Value<String> auditSummary,
       Value<String> mode,
       required String model,
       Value<String> promptHash,
@@ -12454,6 +12660,8 @@ typedef $$AiSummaryTableTableUpdateCompanionBuilder =
       Value<int> coveredPostCount,
       Value<String> summaryMd,
       Value<String> postIdsBySequenceJson,
+      Value<String> citationsJson,
+      Value<String> auditSummary,
       Value<String> mode,
       Value<String> model,
       Value<String> promptHash,
@@ -12498,6 +12706,16 @@ class $$AiSummaryTableTableFilterComposer
 
   ColumnFilters<String> get postIdsBySequenceJson => $composableBuilder(
     column: $table.postIdsBySequenceJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get citationsJson => $composableBuilder(
+    column: $table.citationsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get auditSummary => $composableBuilder(
+    column: $table.auditSummary,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -12566,6 +12784,16 @@ class $$AiSummaryTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get citationsJson => $composableBuilder(
+    column: $table.citationsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get auditSummary => $composableBuilder(
+    column: $table.auditSummary,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get mode => $composableBuilder(
     column: $table.mode,
     builder: (column) => ColumnOrderings(column),
@@ -12622,6 +12850,16 @@ class $$AiSummaryTableTableAnnotationComposer
 
   GeneratedColumn<String> get postIdsBySequenceJson => $composableBuilder(
     column: $table.postIdsBySequenceJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get citationsJson => $composableBuilder(
+    column: $table.citationsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get auditSummary => $composableBuilder(
+    column: $table.auditSummary,
     builder: (column) => column,
   );
 
@@ -12690,6 +12928,8 @@ class $$AiSummaryTableTableTableManager
                 Value<int> coveredPostCount = const Value.absent(),
                 Value<String> summaryMd = const Value.absent(),
                 Value<String> postIdsBySequenceJson = const Value.absent(),
+                Value<String> citationsJson = const Value.absent(),
+                Value<String> auditSummary = const Value.absent(),
                 Value<String> mode = const Value.absent(),
                 Value<String> model = const Value.absent(),
                 Value<String> promptHash = const Value.absent(),
@@ -12703,6 +12943,8 @@ class $$AiSummaryTableTableTableManager
                 coveredPostCount: coveredPostCount,
                 summaryMd: summaryMd,
                 postIdsBySequenceJson: postIdsBySequenceJson,
+                citationsJson: citationsJson,
+                auditSummary: auditSummary,
                 mode: mode,
                 model: model,
                 promptHash: promptHash,
@@ -12718,6 +12960,8 @@ class $$AiSummaryTableTableTableManager
                 required int coveredPostCount,
                 required String summaryMd,
                 required String postIdsBySequenceJson,
+                Value<String> citationsJson = const Value.absent(),
+                Value<String> auditSummary = const Value.absent(),
                 Value<String> mode = const Value.absent(),
                 required String model,
                 Value<String> promptHash = const Value.absent(),
@@ -12731,6 +12975,8 @@ class $$AiSummaryTableTableTableManager
                 coveredPostCount: coveredPostCount,
                 summaryMd: summaryMd,
                 postIdsBySequenceJson: postIdsBySequenceJson,
+                citationsJson: citationsJson,
+                auditSummary: auditSummary,
                 mode: mode,
                 model: model,
                 promptHash: promptHash,
@@ -15434,6 +15680,8 @@ typedef $$AiDailyRecapTableTableCreateCompanionBuilder =
       required String missedHighlightsJson,
       required String followupAlertsJson,
       required String statsJson,
+      Value<String> webCitationsJson,
+      Value<String> auditSummary,
       required String model,
       required String promptHash,
       required int createdAtMs,
@@ -15448,6 +15696,8 @@ typedef $$AiDailyRecapTableTableUpdateCompanionBuilder =
       Value<String> missedHighlightsJson,
       Value<String> followupAlertsJson,
       Value<String> statsJson,
+      Value<String> webCitationsJson,
+      Value<String> auditSummary,
       Value<String> model,
       Value<String> promptHash,
       Value<int> createdAtMs,
@@ -15495,6 +15745,16 @@ class $$AiDailyRecapTableTableFilterComposer
 
   ColumnFilters<String> get statsJson => $composableBuilder(
     column: $table.statsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get webCitationsJson => $composableBuilder(
+    column: $table.webCitationsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get auditSummary => $composableBuilder(
+    column: $table.auditSummary,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -15558,6 +15818,16 @@ class $$AiDailyRecapTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get webCitationsJson => $composableBuilder(
+    column: $table.webCitationsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get auditSummary => $composableBuilder(
+    column: $table.auditSummary,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get model => $composableBuilder(
     column: $table.model,
     builder: (column) => ColumnOrderings(column),
@@ -15609,6 +15879,16 @@ class $$AiDailyRecapTableTableAnnotationComposer
 
   GeneratedColumn<String> get statsJson =>
       $composableBuilder(column: $table.statsJson, builder: (column) => column);
+
+  GeneratedColumn<String> get webCitationsJson => $composableBuilder(
+    column: $table.webCitationsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get auditSummary => $composableBuilder(
+    column: $table.auditSummary,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get model =>
       $composableBuilder(column: $table.model, builder: (column) => column);
@@ -15671,6 +15951,8 @@ class $$AiDailyRecapTableTableTableManager
                 Value<String> missedHighlightsJson = const Value.absent(),
                 Value<String> followupAlertsJson = const Value.absent(),
                 Value<String> statsJson = const Value.absent(),
+                Value<String> webCitationsJson = const Value.absent(),
+                Value<String> auditSummary = const Value.absent(),
                 Value<String> model = const Value.absent(),
                 Value<String> promptHash = const Value.absent(),
                 Value<int> createdAtMs = const Value.absent(),
@@ -15683,6 +15965,8 @@ class $$AiDailyRecapTableTableTableManager
                 missedHighlightsJson: missedHighlightsJson,
                 followupAlertsJson: followupAlertsJson,
                 statsJson: statsJson,
+                webCitationsJson: webCitationsJson,
+                auditSummary: auditSummary,
                 model: model,
                 promptHash: promptHash,
                 createdAtMs: createdAtMs,
@@ -15697,6 +15981,8 @@ class $$AiDailyRecapTableTableTableManager
                 required String missedHighlightsJson,
                 required String followupAlertsJson,
                 required String statsJson,
+                Value<String> webCitationsJson = const Value.absent(),
+                Value<String> auditSummary = const Value.absent(),
                 required String model,
                 required String promptHash,
                 required int createdAtMs,
@@ -15709,6 +15995,8 @@ class $$AiDailyRecapTableTableTableManager
                 missedHighlightsJson: missedHighlightsJson,
                 followupAlertsJson: followupAlertsJson,
                 statsJson: statsJson,
+                webCitationsJson: webCitationsJson,
+                auditSummary: auditSummary,
                 model: model,
                 promptHash: promptHash,
                 createdAtMs: createdAtMs,

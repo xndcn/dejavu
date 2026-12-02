@@ -476,10 +476,15 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
   late final TextEditingController _monthlyLimitCtrl;
   late final TextEditingController _inPriceCtrl;
   late final TextEditingController _outPriceCtrl;
+  late final TextEditingController _searxngUrlCtrl;
 
   String _presetId = 'openai';
   bool _aiEnabled = true;
   bool _threadSummaryEnabled = true;
+  LlmApiMode _apiMode = LlmApiMode.auto;
+  LlmReasoningEffort _reasoningEffort = LlmReasoningEffort.auto;
+  AiWebSearchMode _webSearchMode = AiWebSearchMode.auto;
+  bool _allowJinaReader = false;
   late final TextEditingController _interests;
   bool _obscureApiKey = true;
 
@@ -515,7 +520,12 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     _presetId = s.llmPresetId;
     _aiEnabled = s.aiEnabled;
     _threadSummaryEnabled = s.threadSummaryEnabled;
+    _apiMode = s.llmApiMode;
+    _reasoningEffort = s.llmReasoningEffort;
+    _webSearchMode = s.webSearchMode;
+    _allowJinaReader = s.allowJinaReader;
     _interests = TextEditingController(text: s.aiUserInterests);
+    _searxngUrlCtrl = TextEditingController(text: s.searxngUrl);
 
     _baseUrlCtrl = TextEditingController(text: s.llmBaseUrl);
     _modelCtrl = TextEditingController(text: s.llmModel);
@@ -543,6 +553,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     _monthlyLimitCtrl.dispose();
     _inPriceCtrl.dispose();
     _outPriceCtrl.dispose();
+    _searxngUrlCtrl.dispose();
     super.dispose();
   }
 
@@ -564,6 +575,11 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
       clearInputPrice: _inPriceCtrl.text.trim().isEmpty,
       outputPricePerMillion: double.tryParse(_outPriceCtrl.text.trim()),
       clearOutputPrice: _outPriceCtrl.text.trim().isEmpty,
+      llmApiMode: _apiMode,
+      llmReasoningEffort: _reasoningEffort,
+      webSearchMode: _webSearchMode,
+      searxngUrl: _searxngUrlCtrl.text.trim(),
+      allowJinaReader: _allowJinaReader,
     );
   }
 
@@ -584,6 +600,11 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
       monthlyTokenLimit: int.tryParse(_monthlyLimitCtrl.text.trim()) ?? 5000000,
       inputPricePerMillion: double.tryParse(_inPriceCtrl.text.trim()),
       outputPricePerMillion: double.tryParse(_outPriceCtrl.text.trim()),
+      llmApiMode: _apiMode,
+      llmReasoningEffort: _reasoningEffort,
+      webSearchMode: _webSearchMode,
+      searxngUrl: _searxngUrlCtrl.text.trim(),
+      allowJinaReader: _allowJinaReader,
       apiKey: _apiKeyCtrl.text,
     );
     if (!mounted) return;
@@ -673,6 +694,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
 
   Future<void> _testConnection() async {
     final draft = _draftSettings();
+    final settingsCtrl = ref.read(appSettingsProvider.notifier);
     final provider = widget.providerBuilder != null
         ? widget.providerBuilder!(draft)
         : OpenAiCompatibleProvider(
@@ -682,6 +704,13 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
             baseUrl: draft.llmBaseUrl,
             model: draft.llmModel,
             id: draft.llmPresetId,
+            apiMode: draft.llmApiMode,
+            reasoningEffort: draft.llmReasoningEffort,
+            onProtocolNegotiated: (baseUrl, model, protocol) {
+              unawaited(
+                settingsCtrl.recordNegotiatedProtocol(baseUrl, model, protocol),
+              );
+            },
           );
     if (provider == null) {
       setState(() {
@@ -698,11 +727,27 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     try {
       final latency = await provider.testConnection();
       if (!mounted) return;
+      var status = '连接正常 · ${latency.inMilliseconds}ms';
+      if (provider is OpenAiCompatibleProvider &&
+          provider.resolvedProtocol != null) {
+        final resolved = provider.resolvedProtocol!;
+        if (draft.llmApiMode == LlmApiMode.auto) {
+          await settingsCtrl.recordNegotiatedProtocol(
+            draft.llmBaseUrl,
+            draft.llmModel,
+            resolved,
+          );
+        }
+        final fallbackTag = provider.didAutoFallback ? '（已自动回落）' : '';
+        status =
+            '连接正常 · ${resolved.displayLabel}$fallbackTag · ${latency.inMilliseconds}ms';
+      }
+      if (!mounted) return;
       unawaited(HapticFeedback.lightImpact());
       setState(() {
         _testingConnection = false;
         _connectionOk = true;
-        _connectionStatus = '连接正常 · ${latency.inMilliseconds}ms';
+        _connectionStatus = status;
       });
     } catch (error) {
       if (!mounted) return;
@@ -1000,6 +1045,224 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                   style: type.metaMono.copyWith(color: tokens.semanticTrade),
                 ),
               ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        Text('接口协议与推理强度', style: type.microCaps),
+        const SizedBox(height: 8),
+        DejavuSurface(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                '接口协议（API 模式）',
+                style: type.uiLabel.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '自动模式优先尝试新一代 /v1/responses 接口，若网关不支持则自动回落至 /v1/chat/completions 并在本地缓存协商结果（14 天有效）。',
+                style: type.metaMono.copyWith(
+                  fontSize: 11,
+                  color: tokens.inkTertiary,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 10),
+              EditorialSegmentedControl<LlmApiMode>(
+                key: const Key('settings_llm_api_mode'),
+                maxLabelLines: 2,
+                segments: const <EditorialSegment<LlmApiMode>>[
+                  EditorialSegment(value: LlmApiMode.auto, label: '自动(推荐)'),
+                  EditorialSegment(
+                    value: LlmApiMode.chatCompletions,
+                    label: 'Chat',
+                  ),
+                  EditorialSegment(
+                    value: LlmApiMode.responses,
+                    label: 'Responses',
+                  ),
+                ],
+                selected: _apiMode,
+                onChanged: (mode) {
+                  setState(() {
+                    _apiMode = mode;
+                    _saveNotice = null;
+                  });
+                  unawaited(_saveLlmSettings());
+                },
+              ),
+              if (_apiMode == LlmApiMode.auto) ...<Widget>[
+                const SizedBox(height: 8),
+                ListenableBuilder(
+                  listenable: Listenable.merge(<Listenable>[
+                    _baseUrlCtrl,
+                    _modelCtrl,
+                  ]),
+                  builder: (context, _) {
+                    final cached = settings.negotiatedProtocolFor(
+                      _baseUrlCtrl.text,
+                      _modelCtrl.text,
+                    );
+                    final text = cached != null
+                        ? '已缓存自动协商：${cached.displayLabel}（点击「测试连接」可重新探测）'
+                        : '尚未探测当前模型协议，点击「测试连接」或首次请求将优先尝试 Responses API';
+                    return Text(
+                      text,
+                      key: const Key('settings_negotiated_protocol_status'),
+                      style: type.metaMono.copyWith(
+                        fontSize: 11,
+                        color: cached != null
+                            ? tokens.semanticTrade
+                            : tokens.inkTertiary,
+                        height: 1.4,
+                      ),
+                    );
+                  },
+                ),
+              ],
+              const SizedBox(height: 16),
+              Divider(height: 1, color: tokens.borderHairline),
+              const SizedBox(height: 14),
+              Text(
+                '推理强度（Reasoning Effort）',
+                style: type.uiLabel.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '选「默认」时不主动发送该参数，兼容所有非推理模型；选「关闭」可提速省 Token，选「低/中/高」控制深度思考力度。',
+                style: type.metaMono.copyWith(
+                  fontSize: 11,
+                  color: tokens.inkTertiary,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 10),
+              EditorialSegmentedControl<LlmReasoningEffort>(
+                key: const Key('settings_llm_reasoning_effort'),
+                compact: true,
+                maxLabelLines: 2,
+                segments: const <EditorialSegment<LlmReasoningEffort>>[
+                  EditorialSegment(value: LlmReasoningEffort.auto, label: '默认'),
+                  EditorialSegment(value: LlmReasoningEffort.none, label: '关闭'),
+                  EditorialSegment(value: LlmReasoningEffort.low, label: '低'),
+                  EditorialSegment(
+                    value: LlmReasoningEffort.medium,
+                    label: '中',
+                  ),
+                  EditorialSegment(value: LlmReasoningEffort.high, label: '高'),
+                ],
+                selected: _reasoningEffort,
+                onChanged: (effort) {
+                  setState(() {
+                    _reasoningEffort = effort;
+                    _saveNotice = null;
+                  });
+                  unawaited(_saveLlmSettings());
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        Text('联网检索与外链直读', style: type.microCaps),
+        const SizedBox(height: 8),
+        DejavuSurface(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Icon(FLucideIcons.globe, size: 14, color: tokens.accentAi),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '端侧混合双擎联网策略',
+                      style: type.uiLabel.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '当前引擎：${describeActiveWebSearchEngine(
+                  baseUrl: _baseUrlCtrl.text.trim(),
+                  config: AiWebSearchConfig(mode: _webSearchMode, searxngUrl: _searxngUrlCtrl.text.trim(), allowJinaReader: _allowJinaReader),
+                )}',
+                style: type.metaMono.copyWith(
+                  fontSize: 11,
+                  color: tokens.inkSecondary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              EditorialSegmentedControl<AiWebSearchMode>(
+                key: const Key('settings_web_search_mode'),
+                maxLabelLines: 2,
+                segments: const <EditorialSegment<AiWebSearchMode>>[
+                  EditorialSegment(
+                    value: AiWebSearchMode.auto,
+                    label: '自动(原生优先)',
+                  ),
+                  EditorialSegment(
+                    value: AiWebSearchMode.clientOnly,
+                    label: '仅端侧免 Key',
+                  ),
+                  EditorialSegment(value: AiWebSearchMode.off, label: '关闭'),
+                ],
+                selected: _webSearchMode,
+                onChanged: (mode) {
+                  setState(() {
+                    _webSearchMode = mode;
+                    _saveNotice = null;
+                  });
+                  unawaited(_saveLlmSettings());
+                },
+              ),
+              const SizedBox(height: 12),
+              _LabeledInput(
+                label: '自建 SearXNG 地址（可选，端侧免 Key 检索优先）',
+                controller: _searxngUrlCtrl,
+                hint: 'https://search.example.com',
+                fieldKey: const Key('settings_searxng_url'),
+              ),
+              const SizedBox(height: 12),
+              MergeSemantics(
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text('允许通过 r.jina.ai 读取动态网页', style: type.uiLabel),
+                          const SizedBox(height: 3),
+                          Text(
+                            '默认关闭。开启后仅在本地提取正文过短/疑似纯 JS 渲染时，将该外链 URL 发送至 r.jina.ai 解析。',
+                            style: type.metaMono.copyWith(
+                              fontSize: 11,
+                              color: tokens.inkTertiary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    EditorialSwitch(
+                      key: const Key('settings_allow_jina_switch'),
+                      value: _allowJinaReader,
+                      activeColor: tokens.accentAi,
+                      onChanged: (v) {
+                        setState(() {
+                          _allowJinaReader = v;
+                          _saveNotice = null;
+                        });
+                        unawaited(_saveLlmSettings());
+                      },
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),

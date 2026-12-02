@@ -1,9 +1,12 @@
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'ai_studio_ui_bridge.dart';
+
 /// Renders structured AI Markdown (headings `##`, bullet items, bold/italic/code,
-/// clickable `[n]` floor citation chips, and clickable `[T#]` daily digest chips)
-/// in Dejavu's Studio Indigo editorial voice.
+/// clickable semantic `[n]` floor pills, `[T#]` related thread pills, and `[W#]`
+/// web/external link pills) in Dejavu's Studio Indigo / Editorial Vermilion /
+/// Editorial Teal voices.
 class AiEditorialMarkdownView extends StatefulWidget {
   const AiEditorialMarkdownView({
     required this.markdown,
@@ -11,6 +14,8 @@ class AiEditorialMarkdownView extends StatefulWidget {
     this.onTapFloorCitation,
     this.citationPreviewBuilder,
     this.onTapThreadTag,
+    this.onTapWebCitation,
+    this.citationsByKey = const <String, EditorialCitationData>{},
     this.isStreaming = false,
   });
 
@@ -18,6 +23,13 @@ class AiEditorialMarkdownView extends StatefulWidget {
   final void Function(int sequenceNumber)? onTapFloorCitation;
   final String? Function(int sequenceNumber)? citationPreviewBuilder;
   final void Function(String tag)? onTapThreadTag;
+  final void Function(String key, EditorialCitationData? citation)?
+  onTapWebCitation;
+
+  /// Optional structured citation map keyed by `'14'`, `'T3'`, `'W1'`.
+  /// When present, renders semantic inline context pills with desktop rich
+  /// hover popovers and mobile bottom-sheet evidence pager (`‹ 1 / N ›`).
+  final Map<String, EditorialCitationData> citationsByKey;
   final bool isStreaming;
 
   @override
@@ -33,7 +45,9 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
       widget.isStreaming &&
       widget.onTapFloorCitation == null &&
       widget.onTapThreadTag == null &&
-      widget.citationPreviewBuilder == null;
+      widget.onTapWebCitation == null &&
+      widget.citationPreviewBuilder == null &&
+      widget.citationsByKey.isEmpty;
 
   void _clearLines() {
     _completedLines.clear();
@@ -55,18 +69,34 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
   }
 
   static final RegExp _tokenRegex = RegExp(
-    r'(\*\*[^*]+\*\*|`[^`]+`|\[(\d+)\]|\[(T\d+)\])',
+    r'(\*\*[^*]+\*\*|`[^`]+`|\[(\d+)\]|\[(T\d+)\]|\[(W\d+)\])',
   );
+
+  List<EditorialCitationData> _collectOrderedCitations() {
+    if (widget.citationsByKey.isEmpty) return const <EditorialCitationData>[];
+    final seen = <String>{};
+    final ordered = <EditorialCitationData>[];
+    for (final match in _tokenRegex.allMatches(widget.markdown)) {
+      final key = match.group(2) ?? match.group(3) ?? match.group(4);
+      if (key == null || !seen.add(key)) continue;
+      final data = widget.citationsByKey[key];
+      if (data != null) ordered.add(data);
+    }
+    for (final entry in widget.citationsByKey.entries) {
+      if (seen.add(entry.key)) ordered.add(entry.value);
+    }
+    return ordered;
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final markdown = widget.markdown;
+    final orderedCitations = _collectOrderedCitations();
+    final useDesktopPopover = shouldUseDesktopCitationPopover(context);
     final widgets = <Widget>[];
     if (_canReuseLines) {
-      // A newline seals a block in this line-oriented Markdown dialect. The
-      // unfinished line can still change kind (for example, into a heading).
       var newline = markdown.indexOf('\n', _tailStart);
       while (newline >= 0) {
         _appendLine(
@@ -74,15 +104,31 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
           _completedLines,
           tokens,
           type,
+          orderedCitations,
+          useDesktopPopover,
         );
         _tailStart = newline + 1;
         newline = markdown.indexOf('\n', _tailStart);
       }
       widgets.addAll(_completedLines);
-      _appendLine(markdown.substring(_tailStart), widgets, tokens, type);
+      _appendLine(
+        markdown.substring(_tailStart),
+        widgets,
+        tokens,
+        type,
+        orderedCitations,
+        useDesktopPopover,
+      );
     } else {
       for (final line in markdown.split('\n')) {
-        _appendLine(line, widgets, tokens, type);
+        _appendLine(
+          line,
+          widgets,
+          tokens,
+          type,
+          orderedCitations,
+          useDesktopPopover,
+        );
       }
     }
 
@@ -117,6 +163,8 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     List<Widget> widgets,
     DejavuThemeTokens tokens,
     DejavuTypography type,
+    List<EditorialCitationData> orderedCitations,
+    bool useDesktopPopover,
   ) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) {
@@ -207,7 +255,13 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
                       fontSize: (type.bodyFontSize - 1.0).clamp(13.0, 17.0),
                       height: 1.62,
                     ),
-                    children: _parseInlines(content, tokens, type),
+                    children: _parseInlines(
+                      content,
+                      tokens,
+                      type,
+                      orderedCitations,
+                      useDesktopPopover,
+                    ),
                   ),
                 ),
               ),
@@ -227,17 +281,75 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
               fontSize: (type.bodyFontSize - 1.0).clamp(13.0, 17.0),
               height: 1.62,
             ),
-            children: _parseInlines(trimmed, tokens, type),
+            children: _parseInlines(
+              trimmed,
+              tokens,
+              type,
+              orderedCitations,
+              useDesktopPopover,
+            ),
           ),
         ),
       ),
     );
   }
 
+  Widget _buildCitationChip({
+    required String keyId,
+    required String fallbackLabel,
+    required EditorialCitationVoice fallbackVoice,
+    required VoidCallback directAction,
+    String? fallbackTooltip,
+    required List<EditorialCitationData> orderedCitations,
+    required bool useDesktopPopover,
+  }) {
+    final data = widget.citationsByKey[keyId];
+    if (data == null) {
+      return AiCitationChip(
+        label: fallbackLabel,
+        voice: fallbackVoice,
+        previewTooltip: fallbackTooltip,
+        onTap: directAction,
+      );
+    }
+
+    void handleTap() {
+      if (useDesktopPopover) {
+        if (data.onPrimaryAction != null) {
+          data.onPrimaryAction!.call();
+        } else {
+          directAction();
+        }
+        return;
+      }
+      final idx = orderedCitations.indexWhere((c) => c.key == data.key);
+      showEditorialCitationEvidenceSheet(
+        context,
+        citations: orderedCitations.isEmpty
+            ? <EditorialCitationData>[data]
+            : orderedCitations,
+        initialIndex: idx < 0 ? 0 : idx,
+      );
+    }
+
+    final chip = AiCitationChip(
+      label: fallbackLabel,
+      voice: data.voice,
+      code: data.code,
+      contextLabel: data.contextLabel,
+      onTap: handleTap,
+    );
+
+    if (!useDesktopPopover) return chip;
+    return EditorialCitationPopover(citation: data, child: chip);
+  }
+
   List<InlineSpan> _parseInlines(
     String text,
     DejavuThemeTokens tokens,
     DejavuTypography type,
+    List<EditorialCitationData> orderedCitations,
+    bool useDesktopPopover,
   ) {
     final spans = <InlineSpan>[];
     var cursor = 0;
@@ -249,8 +361,11 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
       final full = match.group(0)!;
       final floorSeqStr = match.group(2);
       final threadTag = match.group(3);
+      final webTag = match.group(4);
 
-      if (floorSeqStr != null && widget.onTapFloorCitation != null) {
+      if (floorSeqStr != null &&
+          (widget.onTapFloorCitation != null ||
+              widget.citationsByKey.containsKey(floorSeqStr))) {
         final seq = int.tryParse(floorSeqStr);
         if (seq != null) {
           spans.add(
@@ -258,10 +373,14 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
               alignment: PlaceholderAlignment.middle,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: AiCitationChip(
-                  label: '[$seq]',
-                  previewTooltip: widget.citationPreviewBuilder?.call(seq),
-                  onTap: () => widget.onTapFloorCitation!(seq),
+                child: _buildCitationChip(
+                  keyId: floorSeqStr,
+                  fallbackLabel: '[$seq]',
+                  fallbackVoice: EditorialCitationVoice.floor,
+                  fallbackTooltip: widget.citationPreviewBuilder?.call(seq),
+                  directAction: () => widget.onTapFloorCitation?.call(seq),
+                  orderedCitations: orderedCitations,
+                  useDesktopPopover: useDesktopPopover,
                 ),
               ),
             ),
@@ -269,15 +388,41 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
         } else {
           spans.add(TextSpan(text: full));
         }
-      } else if (threadTag != null && widget.onTapThreadTag != null) {
+      } else if (threadTag != null &&
+          (widget.onTapThreadTag != null ||
+              widget.citationsByKey.containsKey(threadTag))) {
         spans.add(
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: AiCitationChip(
-                label: '[$threadTag]',
-                onTap: () => widget.onTapThreadTag!(threadTag),
+              child: _buildCitationChip(
+                keyId: threadTag,
+                fallbackLabel: '[$threadTag]',
+                fallbackVoice: EditorialCitationVoice.thread,
+                directAction: () => widget.onTapThreadTag?.call(threadTag),
+                orderedCitations: orderedCitations,
+                useDesktopPopover: useDesktopPopover,
+              ),
+            ),
+          ),
+        );
+      } else if (webTag != null &&
+          (widget.onTapWebCitation != null ||
+              widget.citationsByKey.containsKey(webTag))) {
+        final data = widget.citationsByKey[webTag];
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: _buildCitationChip(
+                keyId: webTag,
+                fallbackLabel: '[$webTag]',
+                fallbackVoice: EditorialCitationVoice.web,
+                directAction: () => widget.onTapWebCitation?.call(webTag, data),
+                orderedCitations: orderedCitations,
+                useDesktopPopover: useDesktopPopover,
               ),
             ),
           ),
@@ -291,6 +436,8 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
               full.substring(2, full.length - 2),
               tokens,
               type,
+              orderedCitations,
+              useDesktopPopover,
             ),
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
@@ -302,8 +449,8 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
           TextSpan(
             text: full.substring(1, full.length - 1),
             style: type.metaMono.copyWith(
-              color: tokens.inkPrimary,
               backgroundColor: tokens.bgSubtle,
+              color: tokens.inkPrimary,
             ),
           ),
         );

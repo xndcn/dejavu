@@ -1,7 +1,7 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v7 按站点隔离关注主题
-> 核对日期：2026-11-29\
+> 状态：Schema v8（AI 证据表、审计摘要与本地缓存检索）
+> 核对日期：2026-12-02
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
 ## 实现锚点
@@ -66,3 +66,8 @@
 [档案统计](../../packages/forum_store/lib/src/profile_stats_store.dart)按原始版块 ID 汇总已读数。足迹在 SQL 中先按显式选择的 ID 集合过滤，再按时间和主题 ID 分页。Schema v7 将关注主题主键改为 site_id + id，v5/v6 旧关注项归属 4D4Y，保留关键词、范围、次序与启用状态。既有摘要、提示词覆盖、断点和追问会话沿用原记录。[迁移](../../packages/forum_store/lib/src/database.dart) · [跨站与升级回归](../../packages/forum_store/test/intelligence_stores_test.dart)
 
 [摘要存储](../../packages/forum_store/lib/src/ai_stores.dart)按原始字符串往返视角 ID。打开或订阅归档时保留自定义 ID；当前安装列表缺少定义时，归档仍展示正文和保存的 ID。[读写回归](../../packages/forum_store/test/extension_summary_test.dart)
+
+## Schema v8 与 Agent 证据持久化
+
+- Schema v8 为 `ai_summary` 增加默认 `'[]'` 的 `citations_json` 与默认 `''` 的 `audit_summary`，为 `ai_daily_recap` 增加默认 `'[]'` 的 `web_citations_json` 与默认 `''` 的 `audit_summary`；`ai_topic_broadsheet.topics_json`、`ai_watchlist_briefing.hits_json` 及 `ai_thread_qa_session.turns_json` 向后兼容地扩展序列化 `citations`/`webCitations` 与 `auditSummary`，确保 v1–v7 旧数据库平滑升级且不丢失既有用户资产。[迁移](../../packages/forum_store/lib/src/database.dart) · [Store 实现](../../packages/forum_store/lib/src/ai_stores.dart) · [v7→v8 迁移回归](../../packages/forum_store/test/intelligence_stores_test.dart)
+- [ForumRepository.searchCachedThreads](../../packages/forum_store/lib/src/forum_repository.dart) 提供纯本地缓存帖标题与作者检索（支持按版块及 `soldOnly` 筛选），支撑 Agent `search_forum_cache` 工具零网络查询历史行情与相关讨论。

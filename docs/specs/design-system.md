@@ -35,3 +35,9 @@
 - [状态提示条](../../packages/dejavu_ui/lib/src/primitives.dart)可随可用宽度和系统字号将操作移到正文下一行。单帖工作室和情报局的截断提示启用此布局。
 
 - [图片覆层](../../packages/dejavu_ui/lib/src/tokens.dart)统一提供暗底、柔白字、发丝轨底色及朱红实心按钮文字。正文图片沿当前主题选择朱红，暗房沿 Obsidian 主题选择朱红进度和翡翠绿完成态。[分段控制](../../packages/dejavu_ui/lib/src/interaction_primitives.dart)支持设置页在窄宽度下按系统字号把网络策略标签分两行。
+
+## AI 进度与三声道语义引用原语（v4.0）
+
+- **Editorial Teal 网页引用色阶**：[DejavuThemeTokens](../../packages/dejavu_ui/lib/src/tokens.dart) 新增 `accentWeb`（Paper `#0F766E` / Obsidian `#2DD4BF`）与 `accentWebSoft`（Paper `#170F766E` / Obsidian `#212DD4BF`），在 `bgSurface` 与 `bgCanvas` 对比度均通过 WCAG AA（`>= 4.5:1`）自动化校验，与 `accentAi`（楼层引用）及 `accentEditorial`（相关帖引用）构成三声道视觉语义体系。
+- **[EditorialAiHairline & EditorialLiveStepLedger](../../packages/dejavu_ui/lib/src/ai_progress_primitives.dart)**：2px 流光/呼吸顶栏发丝线与内联可折叠步骤轨迹账本；在 `MediaQuery.disableAnimationsOf(context)` 下自动退化为静态色条；在 `320dp + 1.5x` 字号窄屏自动将元数据与停止胶囊折行，零溢出。
+- **[AiCitationChip / EditorialCitationPopover / EditorialCitationEvidenceSheet](../../packages/dejavu_ui/lib/src/citation_primitives.dart)**：支持结构化语义语境胶囊（向后兼容纯 `[n]`/`[T#]` 文本调用）、桌面端 `150ms` 悬停触发与 `160ms` 延迟关闭的边缘防裁切悬浮引文卡，以及移动端 `‹ 1 / N ›` 翻页证据抽屉。[双主题与大字号回归](../../packages/dejavu_ui/test/dejavu_ui_test.dart)

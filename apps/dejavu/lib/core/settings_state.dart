@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:ai_core/ai_core.dart';
@@ -151,12 +152,18 @@ class AppSettings {
     this.llmPresetId = 'openai',
     this.llmBaseUrl = 'https://api.openai.com/v1',
     this.llmModel = '',
+    this.llmApiMode = LlmApiMode.auto,
+    this.llmReasoningEffort = LlmReasoningEffort.auto,
+    this.negotiatedProtocols = const <String, LlmResolvedProtocol>{},
     this.contextWindow = 128000,
     this.maxOutputTokens = AiBudgetConfig.defaultMaxOutputTokens,
     this.dailyTokenLimit = 300000,
     this.monthlyTokenLimit = 5000000,
     this.inputPricePerMillion,
     this.outputPricePerMillion,
+    this.webSearchMode = AiWebSearchMode.auto,
+    this.searxngUrl = '',
+    this.allowJinaReader = false,
     this.apiKey = '',
     this.secretFallbackMode = SecretFallbackMode.secure,
     this.secureStorageFailed = false,
@@ -181,12 +188,18 @@ class AppSettings {
   final String llmPresetId;
   final String llmBaseUrl;
   final String llmModel;
+  final LlmApiMode llmApiMode;
+  final LlmReasoningEffort llmReasoningEffort;
+  final Map<String, LlmResolvedProtocol> negotiatedProtocols;
   final int contextWindow;
   final int maxOutputTokens;
   final int dailyTokenLimit;
   final int monthlyTokenLimit;
   final double? inputPricePerMillion;
   final double? outputPricePerMillion;
+  final AiWebSearchMode webSearchMode;
+  final String searxngUrl;
+  final bool allowJinaReader;
 
   final String apiKey;
   final SecretFallbackMode secretFallbackMode;
@@ -194,6 +207,16 @@ class AppSettings {
 
   bool get isLlmConfigured =>
       llmBaseUrl.trim().isNotEmpty && llmModel.trim().isNotEmpty;
+
+  /// Returns the cached auto-negotiated wire protocol for `(baseUrl, model)`,
+  /// or `null` if not yet probed or expired.
+  LlmResolvedProtocol? negotiatedProtocolFor(String baseUrl, String model) {
+    if (baseUrl.trim().isEmpty || model.trim().isEmpty) return null;
+    return negotiatedProtocols[OpenAiCompatibleProvider.negotiationKey(
+      baseUrl,
+      model,
+    )];
+  }
 
   AiBudgetConfig toBudgetConfig() => AiBudgetConfig(
     contextWindow: contextWindow,
@@ -203,6 +226,13 @@ class AppSettings {
     inputPricePerMillion: inputPricePerMillion,
     outputPricePerMillion: outputPricePerMillion,
   );
+
+  AiWebSearchConfig toWebSearchConfig({bool? sessionEnabled}) =>
+      AiWebSearchConfig(
+        mode: sessionEnabled == false ? AiWebSearchMode.off : webSearchMode,
+        searxngUrl: searxngUrl.trim(),
+        allowJinaReader: allowJinaReader,
+      );
 
   AppSettings copyWith({
     DejavuThemePreference? themePreference,
@@ -224,6 +254,9 @@ class AppSettings {
     String? llmPresetId,
     String? llmBaseUrl,
     String? llmModel,
+    LlmApiMode? llmApiMode,
+    LlmReasoningEffort? llmReasoningEffort,
+    Map<String, LlmResolvedProtocol>? negotiatedProtocols,
     int? contextWindow,
     int? maxOutputTokens,
     int? dailyTokenLimit,
@@ -232,6 +265,9 @@ class AppSettings {
     bool clearInputPrice = false,
     double? outputPricePerMillion,
     bool clearOutputPrice = false,
+    AiWebSearchMode? webSearchMode,
+    String? searxngUrl,
+    bool? allowJinaReader,
     String? apiKey,
     SecretFallbackMode? secretFallbackMode,
     bool? secureStorageFailed,
@@ -260,6 +296,9 @@ class AppSettings {
       llmPresetId: llmPresetId ?? this.llmPresetId,
       llmBaseUrl: llmBaseUrl ?? this.llmBaseUrl,
       llmModel: llmModel ?? this.llmModel,
+      llmApiMode: llmApiMode ?? this.llmApiMode,
+      llmReasoningEffort: llmReasoningEffort ?? this.llmReasoningEffort,
+      negotiatedProtocols: negotiatedProtocols ?? this.negotiatedProtocols,
       contextWindow: contextWindow ?? this.contextWindow,
       maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
       dailyTokenLimit: dailyTokenLimit ?? this.dailyTokenLimit,
@@ -270,6 +309,9 @@ class AppSettings {
       outputPricePerMillion: clearOutputPrice
           ? null
           : (outputPricePerMillion ?? this.outputPricePerMillion),
+      webSearchMode: webSearchMode ?? this.webSearchMode,
+      searxngUrl: searxngUrl ?? this.searxngUrl,
+      allowJinaReader: allowJinaReader ?? this.allowJinaReader,
       apiKey: apiKey ?? this.apiKey,
       secretFallbackMode: secretFallbackMode ?? this.secretFallbackMode,
       secureStorageFailed: secureStorageFailed ?? this.secureStorageFailed,
@@ -282,14 +324,146 @@ class AppSettingsController extends Notifier<AppSettings> {
     required this.prefs,
     required SecretStore initialSecretStore,
     this.supportDirPath,
+    DateTime Function()? clock,
   }) : _initialSecretStore = initialSecretStore,
-       _secretStore = initialSecretStore;
+       _secretStore = initialSecretStore,
+       _clock = clock ?? DateTime.now;
 
   final SharedPreferences prefs;
   final String? supportDirPath;
   final SecretStore _initialSecretStore;
+  final DateTime Function() _clock;
   SecretStore _secretStore;
   static const _modePreference = 'secretFallbackMode';
+  static const String negotiatedProtocolsPrefKey = 'llmNegotiatedProtocols';
+  static const Duration negotiatedProtocolTtl = Duration(days: 14);
+  static const int maxNegotiatedProtocolEntries = 32;
+
+  static Map<String, ({LlmResolvedProtocol protocol, int ts})>
+  _readNegotiatedEntriesRaw(SharedPreferences prefs, {DateTime? now}) {
+    final raw = prefs.getString(negotiatedProtocolsPrefKey);
+    if (raw == null || raw.isEmpty) {
+      return <String, ({LlmResolvedProtocol protocol, int ts})>{};
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) {
+        return <String, ({LlmResolvedProtocol protocol, int ts})>{};
+      }
+      final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
+      final minValidMs = nowMs - negotiatedProtocolTtl.inMilliseconds;
+      final maxValidMs = nowMs + const Duration(days: 1).inMilliseconds;
+      final result = <String, ({LlmResolvedProtocol protocol, int ts})>{};
+      for (final entry in decoded.entries) {
+        final v = entry.value;
+        if (v is! Map<String, dynamic>) continue;
+        final pName = v['p'];
+        final ts = v['ts'];
+        if (pName is! String || ts is! num) continue;
+        final tsMs = ts.toInt();
+        if (tsMs < minValidMs || tsMs > maxValidMs) continue;
+        final protocol = LlmResolvedProtocol.values
+            .where((e) => e.name == pName)
+            .firstOrNull;
+        if (protocol == null) continue;
+        result[entry.key] = (protocol: protocol, ts: tsMs);
+      }
+      return result;
+    } catch (_) {
+      return <String, ({LlmResolvedProtocol protocol, int ts})>{};
+    }
+  }
+
+  static Map<String, LlmResolvedProtocol> readNegotiatedProtocols(
+    SharedPreferences prefs, {
+    DateTime? now,
+  }) {
+    final raw = _readNegotiatedEntriesRaw(prefs, now: now);
+    return Map<String, LlmResolvedProtocol>.unmodifiable({
+      for (final entry in raw.entries) entry.key: entry.value.protocol,
+    });
+  }
+
+  static Future<Map<String, LlmResolvedProtocol>> writeNegotiatedProtocol(
+    SharedPreferences prefs, {
+    required String baseUrl,
+    required String model,
+    required LlmResolvedProtocol protocol,
+    DateTime? now,
+  }) async {
+    if (baseUrl.trim().isEmpty || model.trim().isEmpty) {
+      return readNegotiatedProtocols(prefs, now: now);
+    }
+    final currentTime = now ?? DateTime.now();
+    final entries = _readNegotiatedEntriesRaw(prefs, now: currentTime);
+    final key = OpenAiCompatibleProvider.negotiationKey(baseUrl, model);
+    entries[key] = (protocol: protocol, ts: currentTime.millisecondsSinceEpoch);
+
+    final sorted = entries.entries.toList(growable: false)
+      ..sort((a, b) => b.value.ts.compareTo(a.value.ts));
+    final kept = sorted.take(maxNegotiatedProtocolEntries);
+    final encoded = <String, Map<String, Object>>{
+      for (final e in kept)
+        e.key: <String, Object>{'p': e.value.protocol.name, 'ts': e.value.ts},
+    };
+    await prefs.setString(negotiatedProtocolsPrefKey, jsonEncode(encoded));
+    return Map<String, LlmResolvedProtocol>.unmodifiable({
+      for (final e in kept) e.key: e.value.protocol,
+    });
+  }
+
+  static Future<Map<String, LlmResolvedProtocol>> deleteNegotiatedProtocol(
+    SharedPreferences prefs, {
+    required String baseUrl,
+    required String model,
+    DateTime? now,
+  }) async {
+    final currentTime = now ?? DateTime.now();
+    final entries = _readNegotiatedEntriesRaw(prefs, now: currentTime);
+    final key = OpenAiCompatibleProvider.negotiationKey(baseUrl, model);
+    if (entries.remove(key) != null) {
+      if (entries.isEmpty) {
+        await prefs.remove(negotiatedProtocolsPrefKey);
+      } else {
+        final encoded = <String, Map<String, Object>>{
+          for (final e in entries.entries)
+            e.key: <String, Object>{
+              'p': e.value.protocol.name,
+              'ts': e.value.ts,
+            },
+        };
+        await prefs.setString(negotiatedProtocolsPrefKey, jsonEncode(encoded));
+      }
+    }
+    return Map<String, LlmResolvedProtocol>.unmodifiable({
+      for (final e in entries.entries) e.key: e.value.protocol,
+    });
+  }
+
+  Future<void> recordNegotiatedProtocol(
+    String baseUrl,
+    String model,
+    LlmResolvedProtocol protocol,
+  ) async {
+    final updated = await writeNegotiatedProtocol(
+      prefs,
+      baseUrl: baseUrl,
+      model: model,
+      protocol: protocol,
+      now: _clock(),
+    );
+    state = state.copyWith(negotiatedProtocols: updated);
+  }
+
+  Future<void> clearNegotiatedProtocol(String baseUrl, String model) async {
+    final updated = await deleteNegotiatedProtocol(
+      prefs,
+      baseUrl: baseUrl,
+      model: model,
+      now: _clock(),
+    );
+    state = state.copyWith(negotiatedProtocols: updated);
+  }
 
   @override
   AppSettings build() => _loadSync();
@@ -340,6 +514,15 @@ class AppSettingsController extends Notifier<AppSettings> {
       llmPresetId: prefs.getString('llmPresetId') ?? 'openai',
       llmBaseUrl: prefs.getString('llmBaseUrl') ?? 'https://api.openai.com/v1',
       llmModel: prefs.getString('llmModel') ?? '',
+      llmApiMode: LlmApiMode.values.firstWhere(
+        (m) => m.name == prefs.getString('llmApiMode'),
+        orElse: () => LlmApiMode.auto,
+      ),
+      llmReasoningEffort: LlmReasoningEffort.values.firstWhere(
+        (e) => e.name == prefs.getString('llmReasoningEffort'),
+        orElse: () => LlmReasoningEffort.auto,
+      ),
+      negotiatedProtocols: readNegotiatedProtocols(prefs, now: _clock()),
       contextWindow: contextWindow,
       maxOutputTokens:
           (prefs.getInt('maxOutputTokens') ??
@@ -352,6 +535,12 @@ class AppSettingsController extends Notifier<AppSettings> {
       monthlyTokenLimit: prefs.getInt('monthlyTokenLimit') ?? 5000000,
       inputPricePerMillion: prefs.getDouble('inputPricePerMillion'),
       outputPricePerMillion: prefs.getDouble('outputPricePerMillion'),
+      webSearchMode: AiWebSearchMode.values.firstWhere(
+        (m) => m.name == prefs.getString('aiWebSearchMode'),
+        orElse: () => AiWebSearchMode.auto,
+      ),
+      searxngUrl: prefs.getString('aiSearxngUrl') ?? '',
+      allowJinaReader: prefs.getBool('aiAllowJinaReader') ?? false,
     );
   }
 
@@ -518,6 +707,11 @@ class AppSettingsController extends Notifier<AppSettings> {
     required int monthlyTokenLimit,
     double? inputPricePerMillion,
     double? outputPricePerMillion,
+    LlmApiMode? llmApiMode,
+    LlmReasoningEffort? llmReasoningEffort,
+    AiWebSearchMode? webSearchMode,
+    String? searxngUrl,
+    bool? allowJinaReader,
     String? apiKey,
   }) async {
     final window = contextWindow.clamp(4000, 1000000);
@@ -530,6 +724,8 @@ class AppSettingsController extends Notifier<AppSettings> {
       llmPresetId: presetId,
       llmBaseUrl: trimmedUrl,
       llmModel: trimmedModel,
+      llmApiMode: llmApiMode ?? state.llmApiMode,
+      llmReasoningEffort: llmReasoningEffort ?? state.llmReasoningEffort,
       contextWindow: window,
       maxOutputTokens: maxOutputTokens.clamp(
         AppSettings.minimumOutputTokens,
@@ -541,6 +737,9 @@ class AppSettingsController extends Notifier<AppSettings> {
       clearInputPrice: inputPricePerMillion == null,
       outputPricePerMillion: outputPricePerMillion,
       clearOutputPrice: outputPricePerMillion == null,
+      webSearchMode: webSearchMode ?? state.webSearchMode,
+      searxngUrl: searxngUrl?.trim() ?? state.searxngUrl,
+      allowJinaReader: allowJinaReader ?? state.allowJinaReader,
       apiKey: apiKey ?? state.apiKey,
     );
     state = next;
@@ -552,9 +751,14 @@ class AppSettingsController extends Notifier<AppSettings> {
     await prefs.setString('llmPresetId', next.llmPresetId);
     await prefs.setString('llmBaseUrl', next.llmBaseUrl);
     await prefs.setString('llmModel', next.llmModel);
+    await prefs.setString('llmApiMode', next.llmApiMode.name);
+    await prefs.setString('llmReasoningEffort', next.llmReasoningEffort.name);
     await prefs.setInt('contextWindow', next.contextWindow);
     await prefs.setInt('dailyTokenLimit', next.dailyTokenLimit);
     await prefs.setInt('monthlyTokenLimit', next.monthlyTokenLimit);
+    await prefs.setString('aiWebSearchMode', next.webSearchMode.name);
+    await prefs.setString('aiSearxngUrl', next.searxngUrl);
+    await prefs.setBool('aiAllowJinaReader', next.allowJinaReader);
     if (next.inputPricePerMillion != null) {
       await prefs.setDouble('inputPricePerMillion', next.inputPricePerMillion!);
     } else {

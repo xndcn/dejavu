@@ -102,6 +102,7 @@ void main() {
       apiKey: 'sk-super-secret-123',
       baseUrl: baseUrl,
       model: 'gpt-6.1-terra',
+      apiMode: LlmApiMode.chatCompletions,
     );
     addTearDown(provider.close);
 
@@ -308,6 +309,10 @@ void main() {
 
       expect(LlmEndpointPreset.all.length, greaterThanOrEqualTo(5));
       expect(
+        LlmEndpointPreset.all.firstWhere((p) => p.id == 'deepseek').baseUrl,
+        'https://api.deepseek.com/v1',
+      );
+      expect(
         const LlmUsage(promptTokens: 3, completionTokens: 2) +
             const LlmUsage(
               promptTokens: 4,
@@ -316,6 +321,123 @@ void main() {
             ),
         isA<LlmUsage>(),
       );
+    },
+  );
+
+  test(
+    'Responses-first auto probe, 404 fallback, testConnection re-probe, and initialResolvedProtocol',
+    () async {
+      OpenAiCompatibleProvider.clearNegotiatedCapabilities();
+      var supportResponses = true;
+      final seenPaths = <String>[];
+
+      handler = (req) async {
+        seenPaths.add(req.uri.path);
+        await utf8.decodeStream(req);
+        req.response.headers.contentType = ContentType.json;
+        if (req.uri.path.endsWith('/responses')) {
+          if (!supportResponses) {
+            req.response.statusCode = 404;
+            req.response.write(
+              jsonEncode({
+                'error': {'message': 'Unknown URL /v1/responses'},
+              }),
+            );
+            await req.response.close();
+            return;
+          }
+          req.response.write(
+            jsonEncode({
+              'id': 'resp_probe_1',
+              'object': 'response',
+              'created_at': 1700000000,
+              'status': 'completed',
+              'output': [
+                {
+                  'type': 'message',
+                  'id': 'msg_1',
+                  'role': 'assistant',
+                  'content': [
+                    {'type': 'output_text', 'text': 'OK'},
+                  ],
+                },
+              ],
+              'usage': {
+                'input_tokens': 5,
+                'output_tokens': 2,
+                'total_tokens': 7,
+              },
+            }),
+          );
+          await req.response.close();
+          return;
+        }
+        req.response.write(
+          jsonEncode({
+            'id': 'chat_probe_1',
+            'object': 'chat.completion',
+            'created': 1700000000,
+            'model': 'demo-model',
+            'choices': [
+              {
+                'index': 0,
+                'message': {'role': 'assistant', 'content': 'OK'},
+                'finish_reason': 'stop',
+              },
+            ],
+            'usage': {
+              'prompt_tokens': 5,
+              'completion_tokens': 2,
+              'total_tokens': 7,
+            },
+          }),
+        );
+        await req.response.close();
+      };
+
+      final persisted = <LlmResolvedProtocol>[];
+      final provider = OpenAiCompatibleProvider(
+        apiKey: 'sk-probe',
+        baseUrl: baseUrl,
+        model: 'demo-model',
+        apiMode: LlmApiMode.auto,
+        onProtocolNegotiated: (_, _, p) => persisted.add(p),
+      );
+      addTearDown(provider.close);
+
+      // 1. Fresh probe hits /v1/responses directly and caches responses.
+      await provider.testConnection();
+      expect(seenPaths, ['/v1/responses']);
+      expect(provider.resolvedProtocol, LlmResolvedProtocol.responses);
+      expect(provider.didAutoFallback, isFalse);
+      expect(persisted, [LlmResolvedProtocol.responses]);
+
+      // 2. Switching server to 404 and calling testConnection() clears cache & re-probes.
+      supportResponses = false;
+      seenPaths.clear();
+      await provider.testConnection();
+      expect(seenPaths, ['/v1/responses', '/v1/chat/completions']);
+      expect(provider.resolvedProtocol, LlmResolvedProtocol.chatCompletions);
+      expect(provider.didAutoFallback, isTrue);
+      expect(persisted, [
+        LlmResolvedProtocol.responses,
+        LlmResolvedProtocol.chatCompletions,
+      ]);
+
+      // 3. After process cache clear, hydrating initialResolvedProtocol skips /v1/responses.
+      OpenAiCompatibleProvider.clearNegotiatedCapabilities();
+      seenPaths.clear();
+      final hydrated = OpenAiCompatibleProvider(
+        apiKey: 'sk-probe',
+        baseUrl: baseUrl,
+        model: 'demo-model',
+        apiMode: LlmApiMode.auto,
+        initialResolvedProtocol: LlmResolvedProtocol.chatCompletions,
+      );
+      addTearDown(hydrated.close);
+      final chatResp = await hydrated.chat(const [LlmMessage.user('hi')]);
+      expect(chatResp.text, 'OK');
+      expect(seenPaths, ['/v1/chat/completions']);
     },
   );
 }

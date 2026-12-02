@@ -377,10 +377,10 @@ void main() {
       await tester.pump();
 
       expect(find.text('核心结论'), findsOneWidget);
-      expect(find.text('[2]'), findsOneWidget);
+      expect(find.text('#2'), findsOneWidget);
 
-      // Tap [2] citation chip -> maps to pid_20!
-      await tester.tap(find.text('[2]'));
+      // Tap #2 semantic citation pill -> maps to pid_20!
+      await tester.tap(find.text('#2'));
       await tester.pump();
       expect(locatedPostId, 'pid_20');
 
@@ -415,7 +415,7 @@ void main() {
 
       // Prior cached summary still intact!
       expect(find.text('核心结论'), findsOneWidget);
-      expect(find.text('[2]'), findsOneWidget);
+      expect(find.text('#2'), findsOneWidget);
 
       // General boards offer the three general lenses.
       expect(find.text('综合脉络'), findsOneWidget);
@@ -491,9 +491,9 @@ void main() {
         );
       }
       await tester.pump();
-      expect(find.text('[2]'), findsOneWidget);
+      expect(find.text('#2'), findsOneWidget);
       locatedPostId = null;
-      await tester.tap(find.text('[2]'));
+      await tester.tap(find.text('#2'));
       await tester.pump();
       expect(locatedPostId, 'pid_20');
 
@@ -818,8 +818,10 @@ void main() {
       expect(opened?.locator, const ContainingPost('old-floor'));
       await tester.tap(find.text('生成昨日回顾'));
       await settleStore();
-      expect(find.text('预窥遗珠第 1 页'), findsOneWidget);
-      await tester.tap(find.text('跳过此步'));
+      expect(find.text('预窥遗珠第 1 页'), findsWidgets);
+      await tester.tap(
+        find.byKey(const Key('editorial_step_skip_peek_thread')),
+      );
       await settleStore();
       expect(
         (await DriftDailyRecapStore(
@@ -898,6 +900,109 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
       await tester.runAsync(() => db.close());
+    },
+  );
+
+  testWidgets(
+    'AiEditorialMarkdownView renders [n], [T#], [W#] semantic pills with desktop hover & mobile evidence pager',
+    (tester) async {
+      String? clickedFloor;
+      String? clickedThread;
+      String? clickedWeb;
+      final citations = <String, EditorialCitationData>{
+        '2': EditorialCitationData(
+          key: '2',
+          voice: EditorialCitationVoice.floor,
+          code: '#2',
+          contextLabel: '老王',
+          title: '#2 · 老王',
+          excerpt: '实测续航 560 张，比一代更稳。',
+          onPrimaryAction: () => clickedFloor = '2',
+        ),
+        'T1': EditorialCitationData(
+          key: 'T1',
+          voice: EditorialCitationVoice.thread,
+          code: '¶ T1',
+          contextLabel: 'A7C2已出',
+          title: '出 Sony A7C2 机身 12800',
+          excerpt: '成色 99 新，快门 1200 次。',
+          onPrimaryAction: () => clickedThread = 'T1',
+        ),
+        'W1': EditorialCitationData(
+          key: 'W1',
+          voice: EditorialCitationVoice.web,
+          code: '↗',
+          contextLabel: 'dpreview.com',
+          title: 'Sony a7C II Review',
+          excerpt: 'Compact full-frame camera.',
+          meta: 'https://www.dpreview.com/reviews/a7c2',
+          onPrimaryAction: () => clickedWeb = 'W1',
+        ),
+      };
+
+      const md = '综合结论见 [2]，行情参考 [T1]，评测见 [W1]。';
+
+      // Mobile narrow viewport (< 760dp) -> tap opens EditorialCitationEvidenceSheet pager!
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(
+            DejavuThemeTokens.paper,
+          ).copyWith(platform: TargetPlatform.android),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(12),
+              child: AiEditorialMarkdownView(
+                markdown: md,
+                citationsByKey: citations,
+                onTapFloorCitation: (seq) => clickedFloor = '$seq',
+                onTapThreadTag: (tag) => clickedThread = tag,
+                onTapWebCitation: (key, _) => clickedWeb = key,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('#2'), findsOneWidget);
+      expect(find.text('¶ T1'), findsOneWidget);
+      expect(find.text('dpreview.com'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Wide desktop viewport -> direct tap invokes primary action immediately.
+      await tester.binding.setSurfaceSize(const Size(1024, 720));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(
+            DejavuThemeTokens.obsidian,
+          ).copyWith(platform: TargetPlatform.linux),
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: AiEditorialMarkdownView(
+                markdown: md,
+                citationsByKey: citations,
+                onTapFloorCitation: (seq) => clickedFloor = '$seq',
+                onTapThreadTag: (tag) => clickedThread = tag,
+                onTapWebCitation: (key, _) => clickedWeb = key,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('#2'));
+      await tester.tap(find.text('¶ T1'));
+      await tester.tap(find.text('dpreview.com'));
+      await tester.pump();
+      expect(clickedFloor, '2');
+      expect(clickedThread, 'T1');
+      expect(clickedWeb, 'W1');
+      expect(tester.takeException(), isNull);
     },
   );
 }

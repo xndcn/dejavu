@@ -3,6 +3,35 @@ import 'package:forum_core/forum_core.dart';
 
 enum LlmRole { system, user, assistant }
 
+/// Wire protocol mode for OpenAI-compatible endpoints.
+/// - [auto]: prefers `/v1/responses` first (unified reasoning + tools), falls
+///   back to `/v1/chat/completions` when the gateway does not support
+///   `/v1/responses`, and finally applies `reasoning_effort: 'none'` on Chat
+///   Completions if tools conflict with default reasoning. Negotiated results
+///   are cached per `(baseUrl, model)`.
+/// - [chatCompletions]: always uses `/v1/chat/completions` (still auto-retries
+///   once with `reasoning_effort: 'none'` when `reasoningEffort == auto` and
+///   tools trigger the reasoning-effort conflict).
+/// - [responses]: always uses `/v1/responses`.
+enum LlmApiMode { auto, chatCompletions, responses }
+
+/// Concrete wire protocol negotiated & verified for a `(baseUrl, model)` pair.
+enum LlmResolvedProtocol {
+  responses('Responses API'),
+  chatCompletions('Chat Completions'),
+  chatReasoningNone('Chat Completions（推理已关闭）');
+
+  const LlmResolvedProtocol(this.displayLabel);
+  final String displayLabel;
+}
+
+/// Reasoning effort preference for reasoning-capable models.
+/// - [auto]: omit `reasoning_effort` / `reasoning` so the endpoint uses its
+///   model default and third-party non-reasoning gateways never reject unknown
+///   parameters.
+/// - [none], [low], [medium], [high]: explicitly request the chosen effort.
+enum LlmReasoningEffort { auto, none, low, medium, high }
+
 final class LlmMessage {
   const LlmMessage({required this.role, required this.content});
 
@@ -162,7 +191,7 @@ final class LlmEndpointPreset {
     LlmEndpointPreset(
       id: 'deepseek',
       label: 'DeepSeek',
-      baseUrl: 'https://api.deepseek.com',
+      baseUrl: 'https://api.deepseek.com/v1',
       defaultContextWindow: 128000,
     ),
     LlmEndpointPreset(

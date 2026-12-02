@@ -1,3 +1,5 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -155,6 +157,14 @@ void main() {
           );
           expect(
             contrastRatio(tokens.accentAi, tokens.bgSurface),
+            greaterThanOrEqualTo(4.5),
+          );
+          expect(
+            contrastRatio(tokens.accentWeb, tokens.bgSurface),
+            greaterThanOrEqualTo(4.5),
+          );
+          expect(
+            contrastRatio(tokens.accentWeb, tokens.bgCanvas),
             greaterThanOrEqualTo(4.5),
           );
         }
@@ -497,6 +507,214 @@ void main() {
         await tester.tap(find.text('暗夜墨'));
         await tester.pump();
         expect(pref, DejavuThemePreference.obsidian);
+      },
+    );
+
+    for (final tokens in <DejavuThemeTokens>[
+      DejavuThemeTokens.paper,
+      DejavuThemeTokens.obsidian,
+    ]) {
+      testWidgets(
+        'EditorialAiHairline & EditorialLiveStepLedger work at 320dp 1.5x scale (${tokens.brightness.name}) and auto-collapse on streaming',
+        (tester) async {
+          var stopped = false;
+          String? skippedTool;
+          var phase = EditorialAiProgressPhase.tooling;
+
+          Widget buildHarness({required bool disableAnimations}) {
+            return MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(tokens),
+              home: MediaQuery(
+                data: MediaQueryData(
+                  textScaler: const TextScaler.linear(1.5),
+                  disableAnimations: disableAnimations,
+                ),
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 320,
+                    child: Column(
+                      children: <Widget>[
+                        EditorialAiHairline(phase: phase, progress: 0.55),
+                        Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: EditorialLiveStepLedger(
+                            phase: phase,
+                            headline: '正在联网查证…',
+                            elapsedMs: 1400,
+                            receiptSummary: '查阅 2 处证据 · 2.1s',
+                            onStop: () => stopped = true,
+                            onSkipTool: (tool) => skippedTool = tool,
+                            steps: const <EditorialLiveStep>[
+                              EditorialLiveStep(
+                                id: 's1',
+                                title: '已读取帖子目录',
+                                status: EditorialStepStatus.done,
+                                toolName: 'list_board_threads',
+                                durationMs: 320,
+                                artifacts: <String>['12 条帖子'],
+                              ),
+                              EditorialLiveStep(
+                                id: 's2',
+                                title: '正在联网检索最新评测',
+                                status: EditorialStepStatus.running,
+                                toolName: 'web_search',
+                                detail: '查询：Sony A7C2 续航实测',
+                                canSkip: true,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+
+          await tester.pumpWidget(buildHarness(disableAnimations: true));
+          expect(find.text('已读取帖子目录'), findsOneWidget);
+          expect(find.text('12 条帖子'), findsOneWidget);
+
+          await tester.tap(
+            find.byKey(const Key('editorial_step_skip_web_search')),
+          );
+          expect(skippedTool, 'web_search');
+
+          await tester.tap(find.byKey(const Key('editorial_step_ledger_stop')));
+          expect(stopped, isTrue);
+
+          // Transition to streaming -> should auto-collapse timeline.
+          phase = EditorialAiProgressPhase.streaming;
+          await tester.pumpWidget(buildHarness(disableAnimations: false));
+          await tester.pump(const Duration(milliseconds: 260));
+          expect(
+            find.byKey(const Key('editorial_step_ledger_timeline')),
+            findsNothing,
+          );
+
+          // Completed audit receipt can be expanded again on tap.
+          phase = EditorialAiProgressPhase.completed;
+          await tester.pumpWidget(buildHarness(disableAnimations: true));
+          expect(find.text('查阅 2 处证据 · 2.1s'), findsOneWidget);
+          await tester.tap(
+            find.byKey(const Key('editorial_step_ledger_header')),
+          );
+          await tester.pump();
+          expect(
+            find.byKey(const Key('editorial_step_ledger_timeline')),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
+    testWidgets(
+      'Semantic AiCitationChip, desktop EditorialCitationPopover hover, and mobile EditorialCitationEvidenceSheet pager',
+      (tester) async {
+        var primaryTapped = false;
+        var secondaryTapped = false;
+        final citations = <EditorialCitationData>[
+          EditorialCitationData(
+            key: '14',
+            voice: EditorialCitationVoice.floor,
+            code: '#14',
+            contextLabel: '老王',
+            title: '#14 · 老王',
+            meta: '2026-11-26',
+            excerpt: '续航实测 560 张，对焦明显比一代快。',
+            secondaryActionLabel: '追问此楼',
+            onPrimaryAction: () => primaryTapped = true,
+            onSecondaryAction: () => secondaryTapped = true,
+          ),
+          const EditorialCitationData(
+            key: 'W1',
+            voice: EditorialCitationVoice.web,
+            code: '↗',
+            contextLabel: 'dpreview.com',
+            title: 'Sony a7C II Review',
+            meta: 'https://www.dpreview.com/reviews/a7c2',
+            excerpt: 'Compact full-frame body with updated autofocus.',
+          ),
+        ];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.obsidian),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      EditorialCitationPopover(
+                        citation: citations.first,
+                        child: AiCitationChip(
+                          key: const Key('semantic_floor_chip'),
+                          label: '[14]',
+                          voice: EditorialCitationVoice.floor,
+                          code: '#14',
+                          contextLabel: '老王',
+                          onTap: () => primaryTapped = true,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      AiCitationChip(
+                        key: const Key('semantic_web_chip'),
+                        label: '[W1]',
+                        voice: EditorialCitationVoice.web,
+                        code: '↗',
+                        contextLabel: 'dpreview.com',
+                        onTap: () => showEditorialCitationEvidenceSheet(
+                          context,
+                          citations: citations,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        // Hover over desktop popover trigger -> opens after 150ms.
+        final gesture = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
+        await gesture.addPointer(location: Offset.zero);
+        addTearDown(gesture.removePointer);
+        await gesture.moveTo(
+          tester.getCenter(find.byKey(const Key('semantic_floor_chip'))),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.byKey(const Key('citation_popover_14')), findsOneWidget);
+        expect(find.textContaining('续航实测 560 张'), findsOneWidget);
+
+        // Tap secondary CTA inside popover ("追问此楼").
+        await tester.tap(
+          find.byKey(const Key('citation_popover_secondary_14')),
+        );
+        await tester.pumpAndSettle();
+        expect(secondaryTapped, isTrue);
+
+        // Open mobile evidence sheet and verify ‹ 1 / 2 › pager.
+        await tester.tap(find.byKey(const Key('semantic_web_chip')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('citation_sheet_counter')), findsOneWidget);
+        expect(find.text('1 / 2'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('citation_sheet_next')));
+        await tester.pump();
+        expect(find.text('2 / 2'), findsOneWidget);
+        expect(find.text('Sony a7C II Review'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('citation_sheet_prev')));
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('citation_sheet_primary')));
+        await tester.pumpAndSettle();
+        expect(primaryTapped, isTrue);
+        expect(tester.takeException(), isNull);
       },
     );
   });

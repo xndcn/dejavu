@@ -763,6 +763,43 @@ class ForumRepository {
     return rows.map(_metaRowToSummary).toList();
   }
 
+  /// Pure-local search over cached thread titles/authors for agent tool `search_forum_cache`.
+  Future<List<ThreadSummary>> searchCachedThreads({
+    required String query,
+    String? boardId,
+    bool soldOnly = false,
+    int limit = 15,
+  }) async {
+    final terms = query
+        .trim()
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    if (terms.isEmpty) return const <ThreadSummary>[];
+    final q = db.select(db.threadMetaTable)
+      ..where((t) {
+        Expression<bool> expr = t.siteId.equals(siteId);
+        if (boardId != null && boardId.trim().isNotEmpty) {
+          expr = expr & t.boardId.equals(boardId.trim());
+        }
+        return expr;
+      })
+      ..orderBy([(t) => OrderingTerm.desc(t.lastPostAtMs)])
+      ..limit(300);
+    final rows = await q.get();
+    final matched = <ThreadSummary>[];
+    for (final row in rows) {
+      final haystack = '${row.title} ${row.authorName}'.toLowerCase();
+      if (!terms.every(haystack.contains)) continue;
+      final summary = _metaRowToSummary(row);
+      if (soldOnly && summary.tradeSignal?.kind != TradeKind.sold) continue;
+      matched.add(summary);
+      if (matched.length >= limit) break;
+    }
+    return matched;
+  }
+
   /// Loads stat snapshots for velocity calculation in Hot Radar.
   Future<Map<String, List<ThreadStatPoint>>> loadStatSnapshots(
     List<String> threadIds, {

@@ -1,12 +1,19 @@
 import 'package:forum_core/forum_core.dart';
 
-import 'prompt_registry.dart';
-import 'progress.dart';
+import 'agent_tools.dart';
+import 'citations.dart';
 import 'editorial_request.dart';
+import 'genkit_agent.dart';
 import 'llm_provider.dart';
+import 'openai_compatible_provider.dart';
 import 'post_compressor.dart';
+import 'progress.dart';
+import 'prompt_registry.dart';
+import 'step_ledger.dart';
 import 'stores.dart';
 import 'token_estimator.dart';
+import 'web_search_policy.dart';
+import 'web_tools.dart';
 
 typedef SummaryDryRunPreview = ({
   List<LlmMessage> messages,
@@ -43,6 +50,10 @@ class ThreadSummaryService {
     required this.model,
     this.prompts = const PromptRegistry(),
     this.budget = const AiBudgetConfig(),
+    this.webSearchConfig = const AiWebSearchConfig(),
+    this.agentForum,
+    this.webSearchEngine,
+    this.urlFetcher,
     DateTime Function()? clock,
   }) : _clock = clock ?? _defaultClock;
 
@@ -56,6 +67,10 @@ class ThreadSummaryService {
   final UsageLedger usageLedger;
   final String model;
   final AiBudgetConfig budget;
+  final AiWebSearchConfig webSearchConfig;
+  final AgentForumContext? agentForum;
+  final ClientWebSearchEngine? webSearchEngine;
+  final ExternalUrlFetcher? urlFetcher;
   final DateTime Function() _clock;
 
   static Future<SummaryDryRunPreview> previewSummaryPrompt({
@@ -108,6 +123,9 @@ class ThreadSummaryService {
     void Function(String delta)? onTextDelta,
     void Function(String stage)? onStageChange,
     ProgressCallback? onProgress,
+    StepLedgerCallback? onStepLedger,
+    bool Function(String toolName)? onToolSkipRequested,
+    bool webSearchEnabled = false,
     String boardName = '',
     LlmCancelToken? cancelToken,
   }) async {
@@ -198,8 +216,77 @@ class ThreadSummaryService {
     }
 
     late final String finalMarkdown;
+    List<AiCitationSource> collectedCitations = const <AiCitationSource>[];
+    String auditSummary = '';
+    final ledgerController = AiStepLedgerController(onSnapshot: onStepLedger);
 
-    if (estimatedSingle <= inputBudget) {
+    final hasLinks = extractThreadLinks(posts).isNotEmpty;
+    final useSummaryTools =
+        provider is GenkitCapableProvider &&
+        agentForum != null &&
+        estimatedSingle <= inputBudget &&
+        (webSearchEnabled ||
+            mode == SummaryMode.trade ||
+            (posts.length >= 25 && hasLinks));
+
+    if (useSummaryTools) {
+      final collector = AiCitationCollector();
+      final token = cancelToken ?? LlmCancelToken();
+      final tools =
+          DejavuAgentToolset(
+            forum: agentForum!,
+            citations: collector,
+            cancelToken: token,
+            webSearchConfig: webSearchConfig,
+            webSearchEngine: webSearchEngine,
+            urlFetcher: urlFetcher,
+          ).forThreadSummary(
+            webEnabled: webSearchEnabled,
+            includeForumCache: mode == SummaryMode.trade,
+          );
+      onProgress?.call(
+        const AiStageProgress(
+          stepIndex: 2,
+          totalSteps: 2,
+          fraction: .5,
+          title: '正在生成总结',
+          detail: '按需核验外链与本地参考',
+        ),
+      );
+      onStageChange?.call(canIncremental ? '正在增量更新总结…' : '正在生成总结…');
+      final agentResult =
+          await GenkitAgentRunner(
+            provider: provider,
+            usageLedger: usageLedger,
+            modelName: model,
+            budget: budget,
+            clock: _clock,
+            webSearchConfig: webSearchConfig,
+          ).run(
+            siteId: siteId,
+            feature: AiFeature.threadSummary,
+            systemPrompt:
+                '${singleMessages.first.content}\n\n若调用工具查阅了关联历史帖请用 [T#] 标注，查阅了外链或联网检索请用 [W#] 标注。',
+            messages: singleMessages.skip(1).toList(),
+            tools: tools,
+            maxTurns: 5,
+            webSearchEnabled: webSearchEnabled,
+            citationCollector: collector,
+            ledgerController: ledgerController,
+            cancelToken: token,
+            onToolSkipRequested: onToolSkipRequested,
+            onTextDelta: onTextDelta,
+          );
+      aggregatedUsage = aggregatedUsage + agentResult.usage;
+      finalMarkdown = agentResult.text.trim();
+      collectedCitations = agentResult.citations;
+      auditSummary = agentResult.ledger.buildReceiptSummary();
+    } else if (estimatedSingle <= inputBudget) {
+      final stepId = ledgerController.startStep(
+        phase: AiRunPhase.streaming,
+        title: canIncremental ? '正在增量更新总结' : '正在撰写单帖总结',
+        detail: '单次高速流式总结 (${posts.length} 楼)',
+      );
       try {
         onProgress?.call(
           const AiStageProgress(
@@ -220,6 +307,9 @@ class ThreadSummaryService {
         );
         aggregatedUsage = aggregatedUsage + res.usage;
         finalMarkdown = res.text.trim();
+        ledgerController.updateStep(stepId, status: AiStepStatus.done);
+        ledgerController.complete();
+        auditSummary = ledgerController.snapshot.buildReceiptSummary();
       } on LlmContextOverflow {
         notices.add(SummaryNotice.suggestSmallerContext);
         final chunked = await _runChunked(
@@ -264,6 +354,8 @@ class ThreadSummaryService {
       coveredPostCount: coveredPostCount,
       summaryMd: finalMarkdown,
       postIdsBySequence: compressed.postIdsBySequence,
+      citations: collectedCitations,
+      auditSummary: auditSummary,
       mode: mode,
       model: model,
       promptVersion: currentPromptVersion,

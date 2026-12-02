@@ -46,6 +46,10 @@ class DriftSummaryStore implements SummaryStore {
             coveredPostCount: summary.coveredPostCount,
             summaryMd: summary.summaryMd,
             postIdsBySequenceJson: encodedMap,
+            citationsJson: Value<String>(
+              jsonEncode(summary.citations.map((c) => c.toJson()).toList()),
+            ),
+            auditSummary: Value<String>(summary.auditSummary),
             mode: Value<String>(summary.mode.name),
             model: summary.model,
             promptHash: Value(summary.promptHash),
@@ -79,6 +83,8 @@ class DriftSummaryStore implements SummaryStore {
       coveredPostCount: row.coveredPostCount,
       summaryMd: row.summaryMd,
       postIdsBySequence: seqMap,
+      citations: _decodeCitations(row.citationsJson),
+      auditSummary: row.auditSummary,
       mode: SummaryMode(row.mode),
       model: row.model,
       promptHash: row.promptHash,
@@ -642,6 +648,18 @@ List<Map<String, dynamic>> _objects(String json) =>
     (jsonDecode(json) as List).cast<Map<String, dynamic>>();
 List<EditionSource> _sources(String json) =>
     _objects(json).map(EditionSource.fromJson).toList();
+List<AiCitationSource> _decodeCitations(Object? raw) {
+  try {
+    final decoded = raw is String ? jsonDecode(raw) : raw;
+    if (decoded is! List) return const <AiCitationSource>[];
+    return <AiCitationSource>[
+      for (final item in decoded)
+        if (item is Map<String, dynamic>) AiCitationSource.fromJson(item),
+    ];
+  } catch (_) {
+    return const <AiCitationSource>[];
+  }
+}
 
 class DriftWatchlistStore implements WatchlistStore {
   DriftWatchlistStore(this.db, {this.siteId = '4d4y'});
@@ -719,6 +737,8 @@ class DriftDailyRecapStore implements DailyRecapStore {
       sources: _sources(r.missedHighlightsJson),
       alerts: _sources(r.followupAlertsJson),
       stats: (jsonDecode(r.statsJson) as Map).cast<String, int>(),
+      webCitations: _decodeCitations(r.webCitationsJson),
+      auditSummary: r.auditSummary,
     );
   }
 
@@ -738,6 +758,10 @@ class DriftDailyRecapStore implements DailyRecapStore {
             missedHighlightsJson: jsonEncode(e.sources),
             followupAlertsJson: jsonEncode(e.alerts),
             statsJson: jsonEncode(e.stats),
+            webCitationsJson: Value<String>(
+              jsonEncode(e.webCitations.map((c) => c.toJson()).toList()),
+            ),
+            auditSummary: Value<String>(e.auditSummary),
           ),
         );
   }
@@ -770,6 +794,8 @@ class DriftTopicBroadsheetStore implements TopicBroadsheetStore {
           .cast<Map<String, dynamic>>()
           .map(EditionSource.fromJson)
           .toList(),
+      webCitations: _decodeCitations(sections['webCitations']),
+      auditSummary: sections['auditSummary'] as String? ?? '',
     );
   }
 
@@ -785,7 +811,13 @@ class DriftTopicBroadsheetStore implements TopicBroadsheetStore {
             model: e.model,
             promptHash: e.promptHash,
             createdAtMs: e.createdAt.millisecondsSinceEpoch,
-            topicsJson: jsonEncode({'cards': e.cards, 'sources': e.sources}),
+            topicsJson: jsonEncode(<String, Object?>{
+              'cards': e.cards,
+              'sources': e.sources,
+              if (e.webCitations.isNotEmpty)
+                'webCitations': e.webCitations.map((c) => c.toJson()).toList(),
+              if (e.auditSummary.isNotEmpty) 'auditSummary': e.auditSummary,
+            }),
             coveredThreadCount: e.sources.length,
           ),
         );
@@ -813,6 +845,8 @@ class DriftWatchlistBriefingStore implements WatchlistBriefingStore {
           .cast<Map<String, dynamic>>()
           .map(EditionSource.fromJson)
           .toList(),
+      webCitations: _decodeCitations(sections['webCitations']),
+      auditSummary: sections['auditSummary'] as String? ?? '',
     );
   }
 
@@ -827,7 +861,13 @@ class DriftWatchlistBriefingStore implements WatchlistBriefingStore {
             model: e.model,
             promptHash: e.promptHash,
             createdAtMs: e.createdAt.millisecondsSinceEpoch,
-            hitsJson: jsonEncode({'date': e.dateKey, 'sources': e.sources}),
+            hitsJson: jsonEncode(<String, Object?>{
+              'date': e.dateKey,
+              'sources': e.sources,
+              if (e.webCitations.isNotEmpty)
+                'webCitations': e.webCitations.map((c) => c.toJson()).toList(),
+              if (e.auditSummary.isNotEmpty) 'auditSummary': e.auditSummary,
+            }),
           ),
         );
   }

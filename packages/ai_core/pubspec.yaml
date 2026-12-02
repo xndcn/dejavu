@@ -11,8 +11,12 @@ dependencies:
   forum_core:
     path: ../forum_core
   crypto: ^3.0.6
+  enough_convert: ^1.7.0
+  genkit: ^1.0.3
+  html: ^0.15.6
   http: ^1.6.0
   openai_dart: ^13.0.0
+  schemantic: ^1.0.0
 
 dev_dependencies:
   coverage: ^1.15.0

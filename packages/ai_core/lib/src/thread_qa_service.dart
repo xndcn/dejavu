@@ -1,33 +1,45 @@
 import 'package:forum_core/forum_core.dart';
 
+import 'agent_tools.dart';
+import 'citations.dart';
 import 'editorial_request.dart';
-import 'prompt_registry.dart';
 import 'followup_stream_filter.dart';
 import 'llm_provider.dart';
+import 'openai_compatible_provider.dart';
 import 'post_compressor.dart';
+import 'prompt_registry.dart';
+import 'step_ledger.dart';
 import 'stores.dart';
 import 'token_estimator.dart';
+import 'web_search_policy.dart';
+import 'web_tools.dart';
 
-/// Output of a single grounded Q&A request with persistent `[n] -> postId` mapping.
+/// Output of a single grounded Q&A request with persistent `[n] -> postId` mapping
+/// plus any `[T#]` / `[W#]` citations gathered by agent tools.
 final class ThreadQaResult {
   ThreadQaResult({
     required this.answer,
     required Map<int, String> postIdsBySequence,
     required this.usage,
+    List<AiCitationSource> citations = const <AiCitationSource>[],
+    this.ledger,
     this.session,
     this.truncatedContext = false,
-  }) : postIdsBySequence = Map<int, String>.unmodifiable(postIdsBySequence);
+  }) : postIdsBySequence = Map<int, String>.unmodifiable(postIdsBySequence),
+       citations = List<AiCitationSource>.unmodifiable(citations);
 
   final StoredThreadQaSession? session;
   final String answer;
   final Map<int, String> postIdsBySequence;
+  final List<AiCitationSource> citations;
+  final AiStepLedgerSnapshot? ledger;
   final LlmUsage usage;
   final bool truncatedContext;
 }
 
 /// Interactive grounded Q&A service ("追问本帖") over a forum thread's posts.
-/// - Anchors every factual claim with clickable `[n]` floor citations
-/// - Supports multi-turn follow-ups and floor-focused questions
+/// - Anchors every factual claim with clickable `[n]` / `[T#]` / `[W#]` citations
+/// - Supports Genkit multi-turn Agent Tool Calling when [agentForum] is supplied
 /// - Enforces daily/monthly token budgets and logs usage under [AiFeature.threadQa]
 /// - Safely trims ultra-long threads to OP + most recent dense floors within budget
 class ThreadQaService {
@@ -38,6 +50,10 @@ class ThreadQaService {
     this.store,
     this.prompts = const PromptRegistry(),
     this.budget = const AiBudgetConfig(),
+    this.webSearchConfig = const AiWebSearchConfig(),
+    this.agentForum,
+    this.webSearchEngine,
+    this.urlFetcher,
     DateTime Function()? clock,
   }) : _clock = clock ?? _defaultClock;
 
@@ -49,6 +65,10 @@ class ThreadQaService {
   final PromptRegistry prompts;
   final String model;
   final AiBudgetConfig budget;
+  final AiWebSearchConfig webSearchConfig;
+  final AgentForumContext? agentForum;
+  final ClientWebSearchEngine? webSearchEngine;
+  final ExternalUrlFetcher? urlFetcher;
   final DateTime Function() _clock;
 
   static List<String> suggestedQuestions({
@@ -73,6 +93,9 @@ class ThreadQaService {
     String threadId = '',
     int? turnIndex,
     int? focusedFloor,
+    bool webSearchEnabled = false,
+    StepLedgerCallback? onStepLedger,
+    bool Function(String toolName)? onToolSkipRequested,
     void Function(String delta)? onTextDelta,
     LlmCancelToken? cancelToken,
   }) async {
@@ -156,19 +179,83 @@ class ThreadQaService {
     ];
 
     final filter = FollowupStreamFilter();
-    final response = await _request.stream(
-      siteId,
-      AiFeature.threadQa,
-      messages,
-      cancelToken: cancelToken,
-      onDelta: (s) {
-        final text = filter.add(s);
-        if (text.isNotEmpty) onTextDelta?.call(text);
-      },
-    );
-    final parsed = parseAnswerAndFollowups(response.text);
+    var postIdsBySeq = Map<int, String>.of(compressed.postIdsBySequence);
+    final collector = AiCitationCollector();
+    final ledgerController = AiStepLedgerController(onSnapshot: onStepLedger);
+
+    String responseText;
+    LlmUsage responseUsage;
+    List<AiCitationSource> collectedCitations = const <AiCitationSource>[];
+    AiStepLedgerSnapshot? finalLedger;
+
+    final useAgent =
+        provider is GenkitCapableProvider &&
+        (agentForum != null || webSearchEnabled);
+
+    if (useAgent) {
+      final token = cancelToken ?? LlmCancelToken();
+      final tools = agentForum != null
+          ? DejavuAgentToolset(
+              forum: agentForum!,
+              citations: collector,
+              cancelToken: token,
+              webSearchConfig: webSearchConfig,
+              webSearchEngine: webSearchEngine,
+              urlFetcher: urlFetcher,
+              onFloorSequencesUpdated: (updated) {
+                postIdsBySeq = <int, String>{...postIdsBySeq, ...updated};
+              },
+            ).forThreadQa(webEnabled: webSearchEnabled)
+          : const <Never>[];
+      final agentPrompt =
+          '${prompt.text}\n\n若你调用工具查阅了关联帖子请使用 [T#] 标注，查阅了外链或联网结果请使用 [W#] 标注。';
+      final agentRes = await _request.runAgent(
+        siteId,
+        AiFeature.threadQa,
+        systemPrompt: agentPrompt,
+        messages: messages.skip(1).toList(),
+        tools: tools,
+        maxTurns: 5,
+        webSearchEnabled: webSearchEnabled,
+        citationCollector: collector,
+        ledgerController: ledgerController,
+        cancelToken: token,
+        onToolSkipRequested: onToolSkipRequested,
+        onDelta: (s) {
+          final text = filter.add(s);
+          if (text.isNotEmpty) onTextDelta?.call(text);
+        },
+      );
+      responseText = agentRes.text;
+      responseUsage = agentRes.usage;
+      collectedCitations = agentRes.citations;
+      finalLedger = agentRes.ledger;
+    } else {
+      final stepId = ledgerController.startStep(
+        phase: AiRunPhase.streaming,
+        title: '正在撰写追问回答',
+      );
+      final response = await _request.stream(
+        siteId,
+        AiFeature.threadQa,
+        messages,
+        cancelToken: cancelToken,
+        onDelta: (s) {
+          final text = filter.add(s);
+          if (text.isNotEmpty) onTextDelta?.call(text);
+        },
+      );
+      ledgerController.updateStep(stepId, status: AiStepStatus.done);
+      ledgerController.complete();
+      responseText = response.text;
+      responseUsage = response.usage;
+      finalLedger = ledgerController.snapshot;
+    }
+
+    final parsed = parseAnswerAndFollowups(responseText);
     if (parsed.answer.isEmpty) throw const LlmOtherException('回答正文为空');
     final now = _clock();
+    final auditSummary = finalLedger.buildReceiptSummary();
     final session = StoredThreadQaSession(
       siteId: siteId,
       threadId: threadId,
@@ -180,11 +267,13 @@ class ThreadQaService {
           model: model,
           question: trimmedQ,
           answer: parsed.answer,
-          usage: response.usage,
+          usage: responseUsage,
           focusedFloor: focusedFloor,
+          citations: collectedCitations,
+          auditSummary: auditSummary,
         ),
       ],
-      postIdsBySequence: compressed.postIdsBySequence,
+      postIdsBySequence: postIdsBySeq,
       suggestedFollowups: parsed.followups,
       coveredUntilSortKey: posts.last.sortKey,
       model: model,
@@ -194,8 +283,10 @@ class ThreadQaService {
     await store?.save(session, previousUpdate: previous?.updatedAt);
     return ThreadQaResult(
       answer: parsed.answer,
-      postIdsBySequence: compressed.postIdsBySequence,
-      usage: response.usage,
+      postIdsBySequence: postIdsBySeq,
+      citations: collectedCitations,
+      ledger: finalLedger,
+      usage: responseUsage,
       truncatedContext: truncated,
       session: session,
     );
@@ -208,6 +299,7 @@ class ThreadQaService {
     budget: budget,
     clock: _clock,
     prompts: prompts,
+    webSearchConfig: webSearchConfig,
   );
   Future<StoredThreadQaSession?> loadSession(
     String siteId,

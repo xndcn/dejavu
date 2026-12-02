@@ -1,4 +1,5 @@
 import 'package:forum_core/forum_core.dart';
+import 'citations.dart';
 import 'llm_provider.dart';
 import 'prompt_registry.dart';
 
@@ -60,12 +61,15 @@ final class StoredSummary {
     required this.coveredPostCount,
     required this.summaryMd,
     required Map<int, String> postIdsBySequence,
+    List<AiCitationSource> citations = const <AiCitationSource>[],
+    this.auditSummary = '',
     required this.mode,
     required this.model,
     required this.promptVersion,
     this.promptHash = '',
     required this.createdAt,
-  }) : postIdsBySequence = Map<int, String>.unmodifiable(postIdsBySequence);
+  }) : postIdsBySequence = Map<int, String>.unmodifiable(postIdsBySequence),
+       citations = List<AiCitationSource>.unmodifiable(citations);
 
   final String siteId;
   final String threadId;
@@ -73,6 +77,8 @@ final class StoredSummary {
   final int coveredPostCount;
   final String summaryMd;
   final Map<int, String> postIdsBySequence;
+  final List<AiCitationSource> citations;
+  final String auditSummary;
   final SummaryMode mode;
   final String model;
   final int promptVersion;
@@ -305,14 +311,17 @@ class ThreadQaTurn {
     required this.answer,
     this.usage,
     this.focusedFloor,
+    this.citations = const <AiCitationSource>[],
+    this.auditSummary = '',
     this.id = '',
     this.model = '',
     this.createdAt,
   });
-  final String id, question, answer, model;
+  final String id, question, answer, model, auditSummary;
   final DateTime? createdAt;
   final LlmUsage? usage;
   final int? focusedFloor;
+  final List<AiCitationSource> citations;
   Map<String, Object?> toJson() => {
     'id': id,
     'question': question,
@@ -323,6 +332,9 @@ class ThreadQaTurn {
     'input': usage?.promptTokens,
     'output': usage?.completionTokens,
     'cached': usage?.cachedTokens,
+    if (citations.isNotEmpty)
+      'citations': citations.map((c) => c.toJson()).toList(),
+    if (auditSummary.isNotEmpty) 'audit': auditSummary,
   };
   factory ThreadQaTurn.fromJson(Map<String, dynamic> j) => ThreadQaTurn(
     id: j['id'] as String,
@@ -340,6 +352,13 @@ class ThreadQaTurn {
             completionTokens: j['output'] as int,
             cachedTokens: j['cached'] as int?,
           ),
+    citations: j['citations'] is List
+        ? (j['citations'] as List)
+              .whereType<Map<dynamic, dynamic>>()
+              .map((m) => AiCitationSource.fromJson(m.cast<String, dynamic>()))
+              .toList()
+        : const <AiCitationSource>[],
+    auditSummary: j['audit'] as String? ?? '',
   );
 }
 
@@ -435,12 +454,15 @@ class IntelligenceEdition {
     this.alerts = const [],
     this.stats = const {},
     this.cards = const [],
+    this.webCitations = const <AiCitationSource>[],
+    this.auditSummary = '',
   });
-  final String siteId, dateKey, markdown, model, promptHash;
+  final String siteId, dateKey, markdown, model, promptHash, auditSummary;
   final DateTime createdAt;
   final List<EditionSource> read, sources, alerts;
   final List<TopicClusterCard> cards;
   final Map<String, int> stats;
+  final List<AiCitationSource> webCitations;
   List<EditionSource> get missedHighlights {
     final section = RegExp(
       r'^##[ \t]+昨日可能错过的遗珠[^\n]*',

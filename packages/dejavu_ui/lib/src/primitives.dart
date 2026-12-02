@@ -1,6 +1,7 @@
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'citation_primitives.dart';
 import 'interaction_primitives.dart';
 import 'tokens.dart';
 import 'typography.dart';
@@ -412,39 +413,101 @@ class EditorialButton extends StatelessWidget {
 
 /// Interactive `[n]` AI floor citation chip in Studio Indigo voice,
 /// supporting optional hover/long-press verbatim source preview tooltip.
+/// Inline semantic citation pill (`#14 · 老王` / `¶ T3 · A7C2已出` / `↗ dpreview.com`),
+/// backward compatible with plain `[n]` / `[T#]` labels.
 class AiCitationChip extends StatelessWidget {
   const AiCitationChip({
     required this.label,
     required this.onTap,
     super.key,
     this.previewTooltip,
+    this.voice = EditorialCitationVoice.floor,
+    this.code,
+    this.contextLabel,
   });
 
   final String label;
   final VoidCallback onTap;
   final String? previewTooltip;
+  final EditorialCitationVoice voice;
+
+  /// Optional structured monospace code (e.g. `#14`, `¶ T3`, `↗`).
+  /// When provided together with [contextLabel], renders a semantic context pill.
+  final String? code;
+  final String? contextLabel;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    final (fg, softBg, borderColor) = resolveCitationColors(tokens, voice);
 
+    final hasSemanticContext =
+        code != null &&
+        code!.trim().isNotEmpty &&
+        contextLabel != null &&
+        contextLabel!.trim().isNotEmpty;
+
+    final radius = BorderRadius.circular(5);
     final chip = Material(
-      color: tokens.accentAiSoft,
-      borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+      color: softBg,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius,
+        side: BorderSide(color: borderColor, width: 0.75),
+      ),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+        borderRadius: radius,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-          child: Text(
-            label,
-            style: type.metaMono.copyWith(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: tokens.accentAi,
-            ),
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.5),
+          child: hasSemanticContext
+              ? ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 168),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        code!.trim(),
+                        style: type.metaMono.copyWith(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: fg,
+                        ),
+                      ),
+                      if (voice != EditorialCitationVoice.web) ...<Widget>[
+                        Text(
+                          ' · ',
+                          style: type.metaMono.copyWith(
+                            fontSize: 10.5,
+                            color: fg.withValues(alpha: 0.55),
+                          ),
+                        ),
+                      ] else
+                        const SizedBox(width: 3),
+                      Flexible(
+                        child: Text(
+                          contextLabel!.trim(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.uiLabel.copyWith(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: fg,
+                            height: 1.2,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : Text(
+                  code?.trim().isNotEmpty == true ? code!.trim() : label,
+                  style: type.metaMono.copyWith(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                  ),
+                ),
         ),
       ),
     );

@@ -1,7 +1,13 @@
+import 'package:genkit/lite.dart' as gk;
+
+import 'citations.dart';
+import 'genkit_agent.dart';
 import 'llm_provider.dart';
+import 'prompt_registry.dart';
+import 'step_ledger.dart';
 import 'stores.dart';
 import 'token_estimator.dart';
-import 'prompt_registry.dart';
+import 'web_search_policy.dart';
 
 class EditorialRequest {
   const EditorialRequest({
@@ -11,6 +17,7 @@ class EditorialRequest {
     this.prompts = const PromptRegistry(),
     this.budget = const AiBudgetConfig(),
     this.clock = DateTime.now,
+    this.webSearchConfig = const AiWebSearchConfig(),
   });
   final LlmProvider provider;
   final UsageLedger usageLedger;
@@ -18,6 +25,48 @@ class EditorialRequest {
   final PromptRegistry prompts;
   final AiBudgetConfig budget;
   final DateTime Function() clock;
+  final AiWebSearchConfig webSearchConfig;
+
+  Future<AgentRunResult> runAgent(
+    String siteId,
+    AiFeature feature, {
+    required String systemPrompt,
+    required List<LlmMessage> messages,
+    List<gk.Tool<dynamic, dynamic>> tools = const <gk.Tool<dynamic, dynamic>>[],
+    int maxTurns = 5,
+    bool webSearchEnabled = false,
+    AiCitationCollector? citationCollector,
+    AiStepLedgerController? ledgerController,
+    LlmCancelToken? cancelToken,
+    bool Function(String toolName)? onToolSkipRequested,
+    void Function(String)? onDelta,
+    int? outputLimit,
+    double? temperature,
+  }) {
+    return GenkitAgentRunner(
+      provider: provider,
+      usageLedger: usageLedger,
+      modelName: model,
+      budget: budget,
+      clock: clock,
+      webSearchConfig: webSearchConfig,
+    ).run(
+      siteId: siteId,
+      feature: feature,
+      systemPrompt: systemPrompt,
+      messages: messages,
+      tools: tools,
+      maxTurns: maxTurns,
+      outputLimit: outputLimit,
+      temperature: temperature,
+      webSearchEnabled: webSearchEnabled,
+      citationCollector: citationCollector,
+      ledgerController: ledgerController,
+      cancelToken: cancelToken,
+      onToolSkipRequested: onToolSkipRequested,
+      onTextDelta: onDelta,
+    );
+  }
 
   Future<({String text, LlmUsage usage})> stream(
     String siteId,

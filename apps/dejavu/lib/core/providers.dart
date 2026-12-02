@@ -241,7 +241,13 @@ final class AppDependencies {
   }
 
   /// Creates a fresh [LlmProvider] from current settings (caller owns `close()`).
-  LlmProvider? createLlmProvider(AppSettings settings, {String? featureTag}) {
+  LlmProvider? createLlmProvider(
+    AppSettings settings, {
+    String? featureTag,
+    AiWebSearchConfig? webSearchConfigOverride,
+    void Function(String baseUrl, String model, LlmResolvedProtocol protocol)?
+    onProtocolNegotiated,
+  }) {
     if (!settings.aiEnabled || !settings.isLlmConfigured) return null;
     return OpenAiCompatibleProvider(
       traceObserver: debugHub,
@@ -250,6 +256,24 @@ final class AppDependencies {
       baseUrl: settings.llmBaseUrl,
       model: settings.llmModel,
       id: settings.llmPresetId,
+      apiMode: settings.llmApiMode,
+      reasoningEffort: settings.llmReasoningEffort,
+      initialResolvedProtocol: settings.negotiatedProtocolFor(
+        settings.llmBaseUrl,
+        settings.llmModel,
+      ),
+      onProtocolNegotiated: (baseUrl, model, protocol) {
+        unawaited(
+          AppSettingsController.writeNegotiatedProtocol(
+            prefs,
+            baseUrl: baseUrl,
+            model: model,
+            protocol: protocol,
+          ),
+        );
+        onProtocolNegotiated?.call(baseUrl, model, protocol);
+      },
+      webSearchConfig: webSearchConfigOverride ?? settings.toWebSearchConfig(),
     );
   }
 }

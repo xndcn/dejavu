@@ -31,7 +31,7 @@ class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -88,6 +88,50 @@ class DejavuDatabase extends _$DejavuDatabase {
             opened_count = MAX(opened_count, excluded.opened_count)
         """);
       }
+      if (from < 8) {
+        await _addColumnIfMissing(
+          m,
+          'ai_summary',
+          aiSummaryTable,
+          aiSummaryTable.citationsJson,
+          'citations_json',
+        );
+        await _addColumnIfMissing(
+          m,
+          'ai_summary',
+          aiSummaryTable,
+          aiSummaryTable.auditSummary,
+          'audit_summary',
+        );
+        await _addColumnIfMissing(
+          m,
+          'ai_daily_recap',
+          aiDailyRecapTable,
+          aiDailyRecapTable.webCitationsJson,
+          'web_citations_json',
+        );
+        await _addColumnIfMissing(
+          m,
+          'ai_daily_recap',
+          aiDailyRecapTable,
+          aiDailyRecapTable.auditSummary,
+          'audit_summary',
+        );
+      }
     },
   );
+
+  Future<void> _addColumnIfMissing(
+    Migrator m,
+    String tableName,
+    TableInfo<Table, Object?> table,
+    GeneratedColumn<Object> column,
+    String columnName,
+  ) async {
+    final cols = await customSelect('PRAGMA table_info($tableName)').get();
+    final exists = cols.any((row) => row.read<String>('name') == columnName);
+    if (!exists) {
+      await m.addColumn(table, column);
+    }
+  }
 }

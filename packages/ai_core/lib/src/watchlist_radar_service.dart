@@ -1,10 +1,14 @@
 import 'dart:math';
 import 'package:forum_core/forum_core.dart';
+import 'agent_tools.dart';
+import 'citations.dart';
 import 'editorial_request.dart';
 import 'intelligence_source.dart';
 import 'llm_provider.dart';
+import 'openai_compatible_provider.dart';
 import 'progress.dart';
 import 'prompt_registry.dart';
+import 'step_ledger.dart';
 import 'stores.dart';
 
 typedef WatchlistHit = ({
@@ -96,6 +100,7 @@ class WatchlistRadarService {
       ),
     ),
   );
+
   Future<IntelligenceEdition> generate(
     EditorialRequest request,
     WatchlistBriefingStore store,
@@ -103,8 +108,17 @@ class WatchlistRadarService {
     BoardScope filter = const BoardScope.all(),
     required LlmCancelToken cancelToken,
     ProgressCallback? onProgress,
+    StepLedgerCallback? onStepLedger,
+    bool webSearchEnabled = false,
+    AgentForumContext? agentForum,
     void Function(String)? onTextDelta,
   }) async {
+    final ledger = AiStepLedgerController(onSnapshot: onStepLedger);
+    final syncStep = ledger.startStep(
+      phase: AiRunPhase.preparing,
+      title: '同步关注主题候选帖',
+      detail: '整理过去 24h 活跃帖子',
+    );
     final pool = await sync(
       cancelToken,
       topics: topics,
@@ -115,6 +129,11 @@ class WatchlistRadarService {
     pool.removeWhere((t) => t.lastPostAt.isBefore(cutoff));
     final hits = await match(topics, pool, now: request.clock());
     if (hits.isEmpty) throw StateError('当前没有命中关注主题的帖子');
+    ledger.updateStep(
+      syncStep,
+      status: AiStepStatus.done,
+      detail: '命中 ${hits.length} 篇关注帖',
+    );
     final sources = <EditionSource>[], lines = <String>[];
     for (final hit in hits.take(100)) {
       cancelToken.check();
@@ -136,27 +155,75 @@ class WatchlistRadarService {
       ),
     );
     onProgress?.call(twoStage(2, 'AI 提炼关注主题简报', '已匹配 ${sources.length} 篇', .5));
-    final result = await request.stream(
-      source.siteId,
-      AiFeature.watchlistRadar,
-      [LlmMessage.system(prompt.text), LlmMessage.user(lines.join('\n'))],
-      cancelToken: cancelToken,
-      onDelta: EditionStreamProgress(
-        title: '提炼定向简报',
-        step: 2,
-        start: .5,
-        onProgress: onProgress,
-        onText: onTextDelta,
-      ).add,
+    final streamProgress = EditionStreamProgress(
+      title: '提炼定向简报',
+      step: 2,
+      start: .5,
+      onProgress: onProgress,
+      onText: onTextDelta,
     );
+    final nl = String.fromCharCode(10);
+    String finalText;
+    List<AiCitationSource> webCitations = const <AiCitationSource>[];
+    String auditSummary;
+
+    if (request.provider is GenkitCapableProvider &&
+        (agentForum != null || webSearchEnabled)) {
+      final collector = AiCitationCollector();
+      final tools = agentForum != null
+          ? DejavuAgentToolset(
+              forum: agentForum,
+              citations: collector,
+              cancelToken: cancelToken,
+              webSearchConfig: request.webSearchConfig,
+            ).forIntelligence(webEnabled: webSearchEnabled)
+          : const <Never>[];
+      final agentRes = await request.runAgent(
+        source.siteId,
+        AiFeature.watchlistRadar,
+        systemPrompt: prompt.text,
+        messages: <LlmMessage>[LlmMessage.user(lines.join(nl))],
+        tools: tools,
+        maxTurns: 5,
+        webSearchEnabled: webSearchEnabled,
+        citationCollector: collector,
+        ledgerController: ledger,
+        cancelToken: cancelToken,
+        onDelta: streamProgress.add,
+      );
+      finalText = agentRes.text;
+      webCitations = agentRes.citations
+          .where((c) => c.kind == AiCitationKind.web)
+          .toList();
+      auditSummary = agentRes.ledger.buildReceiptSummary();
+    } else {
+      final writeStep = ledger.startStep(
+        phase: AiRunPhase.streaming,
+        title: '提炼关注主题简报',
+      );
+      final result = await request.stream(
+        source.siteId,
+        AiFeature.watchlistRadar,
+        [LlmMessage.system(prompt.text), LlmMessage.user(lines.join(nl))],
+        cancelToken: cancelToken,
+        onDelta: streamProgress.add,
+      );
+      ledger.updateStep(writeStep, status: AiStepStatus.done);
+      ledger.complete();
+      finalText = result.text;
+      auditSummary = ledger.snapshot.buildReceiptSummary();
+    }
+
     final edition = IntelligenceEdition(
       siteId: source.siteId,
       dateKey: date,
-      markdown: result.text,
+      markdown: finalText,
       model: request.model,
       promptHash: prompt.promptHash,
       createdAt: request.clock(),
       sources: sources,
+      webCitations: webCitations,
+      auditSummary: auditSummary,
     );
     await store.save(edition);
     onProgress?.call(twoStage(2, '定向简报已保存', '已完成 1/1 份', 1));

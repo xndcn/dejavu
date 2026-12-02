@@ -1,16 +1,192 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:forum_core/forum_core.dart';
+import 'package:genkit/genkit.dart' as gk_core show Model;
+import 'package:genkit/lite.dart' as gk;
 import 'package:http/http.dart' as http;
 import 'package:openai_dart/openai_dart.dart' as oai;
 
+import 'citations.dart';
 import 'llm_provider.dart';
 import 'llm_trace.dart';
-import 'package:forum_core/forum_core.dart';
+import 'web_search_policy.dart';
 
-/// OpenAI-compatible [LlmProvider] with cooperative stream abort and safe
-/// `max_tokens` / `max_completion_tokens` negotiation.
-final class OpenAiCompatibleProvider implements LlmProvider {
+/// HTTP client wrapper that can decorate outgoing Chat Completions JSON bodies
+/// (e.g. injecting DeepSeek `reasoning_content` replay on multi-turn tool calls
+/// and vendor Tier 1 native web search fields) and inspect raw responses for
+/// vendor-specific search citations.
+class ChatBodyDecoratingClient extends http.BaseClient {
+  ChatBodyDecoratingClient(
+    this._inner, {
+    this.onMutateRequestBody,
+    this.onInspectResponseJson,
+  });
+
+  final http.Client _inner;
+  final void Function(Map<String, dynamic> body)? onMutateRequestBody;
+  final void Function(Map<String, dynamic> payload)? onInspectResponseJson;
+  final List<StreamSubscription<List<int>>> _activeSubs =
+      <StreamSubscription<List<int>>>[];
+  final List<StreamController<List<int>>> _activeControllers =
+      <StreamController<List<int>>>[];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    var outgoing = request;
+    final isChatCompletions =
+        request.method.toUpperCase() == 'POST' &&
+        request.url.path.endsWith('/chat/completions');
+    if (isChatCompletions &&
+        onMutateRequestBody != null &&
+        request is http.Request) {
+      try {
+        final decoded = jsonDecode(request.body);
+        if (decoded is Map<String, dynamic>) {
+          final originalJson = jsonEncode(decoded);
+          onMutateRequestBody!(decoded);
+          final mutatedJson = jsonEncode(decoded);
+          if (mutatedJson != originalJson) {
+            final next = request is http.AbortableRequest
+                ? http.AbortableRequest(
+                    request.method,
+                    request.url,
+                    abortTrigger: request.abortTrigger,
+                  )
+                : http.Request(request.method, request.url);
+            next
+              ..headers.addAll(request.headers)
+              ..followRedirects = request.followRedirects
+              ..maxRedirects = request.maxRedirects
+              ..persistentConnection = request.persistentConnection
+              ..body = mutatedJson;
+            next.headers.remove('content-length');
+            outgoing = next;
+          }
+        }
+      } catch (_) {
+        // Non-JSON payload passes through untouched.
+      }
+    }
+
+    final response = await _inner.send(outgoing);
+    if (!isChatCompletions || onInspectResponseJson == null) {
+      return response;
+    }
+
+    final contentType = (response.headers['content-type'] ?? '').toLowerCase();
+    if (contentType.contains('text/event-stream')) {
+      final controller = StreamController<List<int>>();
+      final lineBuffer = StringBuffer();
+      late final StreamSubscription<List<int>> sub;
+      sub = response.stream.listen(
+        (chunk) {
+          controller.add(chunk);
+          try {
+            final text = utf8.decode(chunk, allowMalformed: true);
+            lineBuffer.write(text);
+            final raw = lineBuffer.toString();
+            final lines = raw.split('\n');
+            lineBuffer
+              ..clear()
+              ..write(lines.removeLast());
+            for (final line in lines) {
+              final trimmed = line.trim();
+              if (!trimmed.startsWith('data:')) continue;
+              final data = trimmed.substring(5).trim();
+              if (data.isEmpty || data == '[DONE]') continue;
+              final parsed = jsonDecode(data);
+              if (parsed is Map<String, dynamic>) {
+                onInspectResponseJson!(parsed);
+              }
+            }
+          } catch (_) {}
+        },
+        onError: controller.addError,
+        onDone: () {
+          unawaited(controller.close());
+        },
+        cancelOnError: false,
+      );
+      controller.onCancel = () => sub.cancel();
+      _activeSubs.add(sub);
+      _activeControllers.add(controller);
+      return http.StreamedResponse(
+        controller.stream,
+        response.statusCode,
+        contentLength: response.contentLength,
+        request: response.request,
+        headers: response.headers,
+        isRedirect: response.isRedirect,
+        persistentConnection: response.persistentConnection,
+        reasonPhrase: response.reasonPhrase,
+      );
+    }
+
+    if (contentType.contains('application/json') &&
+        response.statusCode >= 200 &&
+        response.statusCode < 300) {
+      final bytes = await response.stream.toBytes();
+      try {
+        final parsed = jsonDecode(utf8.decode(bytes, allowMalformed: true));
+        if (parsed is Map<String, dynamic>) {
+          onInspectResponseJson!(parsed);
+        }
+      } catch (_) {}
+      return http.StreamedResponse(
+        Stream<List<int>>.value(bytes),
+        response.statusCode,
+        contentLength: bytes.length,
+        request: response.request,
+        headers: response.headers,
+        isRedirect: response.isRedirect,
+        persistentConnection: response.persistentConnection,
+        reasonPhrase: response.reasonPhrase,
+      );
+    }
+
+    return response;
+  }
+
+  @override
+  void close() {
+    for (final s in List<StreamSubscription<List<int>>>.of(_activeSubs)) {
+      unawaited(s.cancel());
+    }
+    _activeSubs.clear();
+    for (final c in List<StreamController<List<int>>>.of(_activeControllers)) {
+      if (!c.isClosed) {
+        c.addError(const LlmCancelledException());
+        unawaited(c.close());
+      }
+    }
+    _activeControllers.clear();
+    _inner.close();
+  }
+}
+
+/// Optional interface implemented by providers that expose a Genkit [gk_model.Model]
+/// adapter for multi-turn tool calling & middleware orchestration.
+abstract interface class GenkitCapableProvider implements LlmProvider {
+  String get baseUrl;
+  String get defaultModel;
+  AiWebSearchConfig get webSearchConfig;
+
+  gk_core.Model<Map<String, dynamic>> createGenkitModel({
+    String? modelOverride,
+    AiCitationCollector? citationCollector,
+    bool enableNativeWebSearch = false,
+    LlmCancelToken? cancelToken,
+    String? featureTag,
+  });
+}
+
+/// OpenAI-compatible [LlmProvider] with cooperative stream abort, safe
+/// `max_tokens` / `max_completion_tokens` negotiation, full Tool Calling,
+/// DeepSeek `reasoning_content` replay, Tier 1 native web search pass-through,
+/// and Genkit [gk_model.Model] adapter support.
+final class OpenAiCompatibleProvider implements GenkitCapableProvider {
   OpenAiCompatibleProvider({
     required String apiKey,
     required String baseUrl,
@@ -18,6 +194,11 @@ final class OpenAiCompatibleProvider implements LlmProvider {
     this.traceObserver,
     this.featureTag,
     this.id = 'openai-compatible',
+    this.webSearchConfig = const AiWebSearchConfig(),
+    this.apiMode = LlmApiMode.auto,
+    this.reasoningEffort = LlmReasoningEffort.auto,
+    LlmResolvedProtocol? initialResolvedProtocol,
+    this.onProtocolNegotiated,
     Duration timeout = const Duration(minutes: 2),
     http.Client Function()? clientFactory,
   }) : _apiKey = apiKey,
@@ -26,19 +207,122 @@ final class OpenAiCompatibleProvider implements LlmProvider {
        _timeout = timeout,
        _clientFactory = clientFactory ?? http.Client.new,
        _allowTokenLimitFallback = !_isOfficialOpenAi(baseUrl),
-       _useCompletionTokens = _isOfficialOpenAi(baseUrl) {
+       _useCompletionTokens = _isOfficialOpenAi(baseUrl),
+       _initialResolvedProtocol = initialResolvedProtocol {
+    final key = negotiationKey(baseUrl, model);
+    if (initialResolvedProtocol != null &&
+        !_negotiatedProtocols.containsKey(key)) {
+      _negotiatedProtocols[key] = initialResolvedProtocol;
+    }
+    final cached = _negotiatedProtocols[key] ?? initialResolvedProtocol;
+    _resolvedProtocol = switch (apiMode) {
+      LlmApiMode.auto => cached,
+      LlmApiMode.responses => LlmResolvedProtocol.responses,
+      LlmApiMode.chatCompletions =>
+        cached == LlmResolvedProtocol.chatReasoningNone
+            ? LlmResolvedProtocol.chatReasoningNone
+            : LlmResolvedProtocol.chatCompletions,
+    };
     _sharedClient = _createOpenAiClient(httpClient: _clientFactory());
+  }
+
+  static final Map<String, LlmResolvedProtocol> _negotiatedProtocols =
+      <String, LlmResolvedProtocol>{};
+
+  /// Normalized cache key for `(baseUrl, model)` protocol negotiation.
+  static String negotiationKey(String baseUrl, String model) {
+    final normalizedUrl = baseUrl.trim().toLowerCase().replaceAll(
+      RegExp(r'/+$'),
+      '',
+    );
+    return '$normalizedUrl|${model.trim().toLowerCase()}';
+  }
+
+  /// Clears cached endpoint wire-protocol negotiations (primarily for tests).
+  static void clearNegotiatedCapabilities() => _negotiatedProtocols.clear();
+
+  /// The wire protocol resolved for [defaultModel] (from explicit [apiMode],
+  /// persisted/in-memory cache, or live probe / fallback).
+  LlmResolvedProtocol? get resolvedProtocol => _resolvedProtocol;
+
+  /// True when [LlmApiMode.auto] probed `/v1/responses` on this provider
+  /// instance and fell back to `/v1/chat/completions`.
+  bool get didAutoFallback => _didAutoFallback;
+
+  LlmResolvedProtocol? _resolvedProtocolFor(String modelName) {
+    final key = negotiationKey(_baseUrl, modelName);
+    return _negotiatedProtocols[key] ??
+        (modelName == _model ? _resolvedProtocol : null);
+  }
+
+  bool _shouldStartWithResponses(String modelName) => switch (apiMode) {
+    LlmApiMode.responses => true,
+    LlmApiMode.chatCompletions => false,
+    LlmApiMode.auto => switch (_resolvedProtocolFor(modelName)) {
+      LlmResolvedProtocol.chatCompletions ||
+      LlmResolvedProtocol.chatReasoningNone => false,
+      LlmResolvedProtocol.responses || null => true,
+    },
+  };
+
+  bool _shouldForceChatReasoningNone(String modelName) =>
+      apiMode != LlmApiMode.responses &&
+      _resolvedProtocolFor(modelName) == LlmResolvedProtocol.chatReasoningNone;
+
+  void _rememberNegotiatedProtocol(
+    String modelName,
+    LlmResolvedProtocol protocol, {
+    bool fellBackFromResponses = false,
+  }) {
+    if (_negotiatedProtocols.length > 64) _negotiatedProtocols.clear();
+    final key = negotiationKey(_baseUrl, modelName);
+    final previous = _negotiatedProtocols[key];
+    _negotiatedProtocols[key] = protocol;
+    if (modelName == _model) {
+      _resolvedProtocol = protocol;
+      if (fellBackFromResponses) _didAutoFallback = true;
+    }
+    final alreadyPersisted = _persistedProtocols[key] == protocol;
+    final needsPersist =
+        previous != protocol ||
+        (modelName == _model &&
+            _initialResolvedProtocol != protocol &&
+            !alreadyPersisted);
+    if (needsPersist) {
+      _persistedProtocols[key] = protocol;
+      onProtocolNegotiated?.call(_baseUrl, modelName, protocol);
+    }
   }
 
   final LlmTraceObserver? traceObserver;
   final String? featureTag;
+  final LlmApiMode apiMode;
+  final LlmReasoningEffort reasoningEffort;
+  final void Function(
+    String baseUrl,
+    String model,
+    LlmResolvedProtocol protocol,
+  )?
+  onProtocolNegotiated;
+
+  @override
+  final AiWebSearchConfig webSearchConfig;
+
+  @override
+  String get baseUrl => _baseUrl;
+
+  @override
+  String get defaultModel => _model;
+
   String get _tokenParameter =>
       _useCompletionTokens ? 'max_completion_tokens' : 'max_tokens';
+
   LlmTraceRecorder? _trace(
     String operation,
     List<LlmMessage> messages,
-    LlmOptions? opts,
-  ) {
+    LlmOptions? opts, {
+    String? featureOverride,
+  }) {
     final observer = traceObserver;
     return observer == null || !captureDiagnostics(observer)
         ? null
@@ -47,7 +331,7 @@ final class OpenAiCompatibleProvider implements LlmProvider {
             id,
             opts?.model ?? _model,
             operation,
-            featureTag,
+            featureOverride ?? featureTag,
             messages,
             opts?.maxTokens == null ? 'default' : _tokenParameter,
             redactSecrets,
@@ -60,15 +344,90 @@ final class OpenAiCompatibleProvider implements LlmProvider {
   final Duration _timeout;
   final http.Client Function() _clientFactory;
   final bool _allowTokenLimitFallback;
+  final LlmResolvedProtocol? _initialResolvedProtocol;
+  final Map<String, LlmResolvedProtocol> _persistedProtocols =
+      <String, LlmResolvedProtocol>{};
   late final oai.OpenAIClient _sharedClient;
   bool _useCompletionTokens;
+  LlmResolvedProtocol? _resolvedProtocol;
+  bool _didAutoFallback = false;
   bool _closed = false;
+
+  static oai.ReasoningEffort? _toOaiReasoningEffort(
+    LlmReasoningEffort effort,
+  ) => switch (effort) {
+    LlmReasoningEffort.auto => null,
+    LlmReasoningEffort.none => oai.ReasoningEffort.none,
+    LlmReasoningEffort.low => oai.ReasoningEffort.low,
+    LlmReasoningEffort.medium => oai.ReasoningEffort.medium,
+    LlmReasoningEffort.high => oai.ReasoningEffort.high,
+  };
+
+  static bool isToolsReasoningEffortConflict(Object error) {
+    if (error is! oai.ApiException || error.statusCode != 400) return false;
+    final msg = error.message.toLowerCase();
+    return (msg.contains('function tools') || msg.contains('tools')) &&
+        msg.contains('reasoning_effort') &&
+        (msg.contains('/v1/responses') ||
+            msg.contains('responses') ||
+            msg.contains('none'));
+  }
+
+  bool _shouldFallbackFromResponses(Object error) {
+    if (error is LlmCancelledException ||
+        error is oai.AuthenticationException ||
+        error is oai.RateLimitException ||
+        error is oai.ConnectionException ||
+        error is oai.RequestTimeoutException ||
+        error is SocketException ||
+        error is TimeoutException ||
+        _isOverflow(error)) {
+      return false;
+    }
+    if (error is oai.ApiException) {
+      final code = error.statusCode;
+      return code == 400 ||
+          code == 404 ||
+          code == 405 ||
+          code == 422 ||
+          code == 501;
+    }
+    if (error is FormatException || error is TypeError) {
+      return true;
+    }
+    if (error is oai.StreamException) {
+      if (error.cause is FormatException || error.cause is TypeError) {
+        return true;
+      }
+      final msg = error.message.toLowerCase();
+      return msg.contains('parse') ||
+          msg.contains('format') ||
+          msg.contains('json') ||
+          msg.contains('unknown') ||
+          msg.contains('type') ||
+          msg.contains('null');
+    }
+    return false;
+  }
+
+  static bool _isReasoningEffortUnsupported(Object error) {
+    if (error is! oai.ApiException || error.statusCode != 400) return false;
+    final msg = error.message.toLowerCase();
+    return msg.contains('reasoning_effort') ||
+        msg.contains("unsupported parameter: 'reasoning'") ||
+        msg.contains('unsupported parameter: "reasoning"');
+  }
 
   @override
   final String id;
 
   static bool _isOfficialOpenAi(String baseUrl) =>
       Uri.tryParse(baseUrl)?.host.toLowerCase() == 'api.openai.com';
+
+  static bool _isDeepSeekEndpoint(String baseUrl) {
+    final host = Uri.tryParse(baseUrl)?.host.toLowerCase() ?? '';
+    return host.contains('deepseek');
+  }
 
   oai.OpenAIClient _createOpenAiClient({
     required http.Client httpClient,
@@ -83,6 +442,1093 @@ final class OpenAiCompatibleProvider implements LlmProvider {
       ),
       httpClient: httpClient,
       streamClientFactory: streamClientFactory,
+    );
+  }
+
+  @override
+  gk_core.Model<Map<String, dynamic>> createGenkitModel({
+    String? modelOverride,
+    AiCitationCollector? citationCollector,
+    bool enableNativeWebSearch = false,
+    LlmCancelToken? cancelToken,
+    String? featureTag,
+  }) {
+    final targetModel = (modelOverride != null && modelOverride.isNotEmpty)
+        ? modelOverride
+        : _model;
+    return gk_core.Model<Map<String, dynamic>>(
+      name: '$id/$targetModel',
+      fn: (request, ctx) => _executeGenkitModelCall(
+        request,
+        ctx,
+        defaultModelName: targetModel,
+        citationCollector: citationCollector,
+        enableNativeWebSearch: enableNativeWebSearch,
+        externalCancel: cancelToken,
+        featureOverride: featureTag,
+      ),
+    );
+  }
+
+  Future<gk.ModelResponse> _executeGenkitModelCall(
+    gk.ModelRequest request,
+    dynamic ctx, {
+    required String defaultModelName,
+    AiCitationCollector? citationCollector,
+    required bool enableNativeWebSearch,
+    LlmCancelToken? externalCancel,
+    String? featureOverride,
+  }) async {
+    final gk.CancellationToken? genkitCancel =
+        ctx.cancel as gk.CancellationToken?;
+    final streaming = ctx.streamingRequested as bool;
+    final void Function(gk.ModelResponseChunk) sendChunk =
+        ctx.sendChunk as void Function(gk.ModelResponseChunk);
+
+    final mergedCancel = LlmCancelToken();
+    final detachExternal = externalCancel?.addListener(mergedCancel.cancel);
+    final detachGenkit = genkitCancel?.onCancel(mergedCancel.cancel);
+
+    final config = request.config ?? const <String, dynamic>{};
+    final modelName = (config['model'] as String?) ?? defaultModelName;
+    final maxTokens = (config['maxOutputTokens'] as num?)?.toInt();
+    final temperature = (config['temperature'] as num?)?.toDouble();
+    final turnIndex = (config['turnIndex'] as num?)?.toInt();
+
+    final traceMessages = _toTraceMessages(request.messages);
+    final trace = _trace(
+      streaming ? 'genkitStream' : 'genkitChat',
+      traceMessages,
+      LlmOptions(
+        model: modelName,
+        maxTokens: maxTokens,
+        temperature: temperature,
+      ),
+      featureOverride: featureOverride,
+    );
+    trace?.turnIndex = turnIndex;
+
+    final nativeVendor = enableNativeWebSearch
+        ? detectNativeWebSearchVendor(_baseUrl)
+        : NativeWebSearchVendor.none;
+    var activeNativeVendor = nativeVendor;
+
+    // Collect reasoning_content keyed by assistant message index for DeepSeek replay.
+    final reasoningReplayByMsgIndex = <int, String>{};
+    final oaiMessages = _convertGenkitMessages(
+      request.messages,
+      reasoningReplayByMsgIndex: reasoningReplayByMsgIndex,
+    );
+    final oaiTools = _convertGenkitTools(request.tools);
+    final oaiToolChoice = _convertGenkitToolChoice(
+      request.toolChoice,
+      hasTools: oaiTools != null && oaiTools.isNotEmpty,
+    );
+    final shouldReplayReasoning =
+        _isDeepSeekEndpoint(_baseUrl) || reasoningReplayByMsgIndex.isNotEmpty;
+
+    Object? failure;
+    try {
+      if (mergedCancel.isCancelled) {
+        throw const LlmCancelledException();
+      }
+      var useCompletionTokens = _useCompletionTokens;
+      var useResponsesApi = _shouldStartWithResponses(modelName);
+      var effectiveReasoning = _toOaiReasoningEffort(reasoningEffort);
+      if (!useResponsesApi &&
+          _shouldForceChatReasoningNone(modelName) &&
+          effectiveReasoning == null &&
+          oaiTools != null &&
+          oaiTools.isNotEmpty) {
+        effectiveReasoning = oai.ReasoningEffort.none;
+      }
+      var attemptedTokenFallback = false;
+      var attemptedNativeSearchFallback = false;
+      var attemptedResponsesFallback = false;
+      var attemptedResponsesUpgrade = false;
+      var attemptedReasoningNoneFallback = false;
+      var attemptedOmitReasoningFallback = false;
+
+      while (true) {
+        final activeClients = <http.Client>[];
+
+        http.Client buildDecoratedClient() {
+          final raw = _clientFactory();
+          final needsDecoration =
+              !useResponsesApi &&
+              ((shouldReplayReasoning &&
+                      reasoningReplayByMsgIndex.isNotEmpty) ||
+                  activeNativeVendor != NativeWebSearchVendor.none ||
+                  citationCollector != null);
+          final client = needsDecoration
+              ? ChatBodyDecoratingClient(
+                  raw,
+                  onMutateRequestBody: (body) {
+                    if (shouldReplayReasoning &&
+                        reasoningReplayByMsgIndex.isNotEmpty &&
+                        body['messages'] is List) {
+                      final msgs = body['messages'] as List;
+                      for (final entry in reasoningReplayByMsgIndex.entries) {
+                        if (entry.key < msgs.length && msgs[entry.key] is Map) {
+                          (msgs[entry.key] as Map)['reasoning_content'] =
+                              entry.value;
+                        }
+                      }
+                    }
+                    if (activeNativeVendor != NativeWebSearchVendor.none) {
+                      decorateNativeWebSearchBody(body, activeNativeVendor);
+                    }
+                  },
+                  onInspectResponseJson: citationCollector == null
+                      ? null
+                      : (payload) => extractNativeWebCitations(
+                          payload,
+                          citationCollector,
+                        ),
+                )
+              : raw;
+          activeClients.add(client);
+          return client;
+        }
+
+        final reqHttp = buildDecoratedClient();
+        final client = _createOpenAiClient(
+          httpClient: reqHttp,
+          streamClientFactory: buildDecoratedClient,
+        );
+        final abortCompleter = Completer<void>();
+        final removeCancel = mergedCancel.addListener(() {
+          if (!abortCompleter.isCompleted) abortCompleter.complete();
+          for (final c in List<http.Client>.of(activeClients)) {
+            c.close();
+          }
+        });
+
+        var receivedAnyOutput = false;
+        try {
+          if (useResponsesApi) {
+            final res = await _executeResponsesGenkitCall(
+              client: client,
+              request: request,
+              modelName: modelName,
+              maxTokens: maxTokens,
+              temperature: temperature,
+              reasoningEffort: effectiveReasoning,
+              enableNativeWebSearch:
+                  activeNativeVendor != NativeWebSearchVendor.none,
+              streaming: streaming,
+              abortTrigger: abortCompleter.future,
+              mergedCancel: mergedCancel,
+              sendChunk: sendChunk,
+              onOutputStarted: () => receivedAnyOutput = true,
+              citationCollector: citationCollector,
+              trace: trace,
+            );
+            if (apiMode == LlmApiMode.auto) {
+              _rememberNegotiatedProtocol(
+                modelName,
+                LlmResolvedProtocol.responses,
+              );
+            }
+            return res;
+          }
+
+          final chatReq = oai.ChatCompletionCreateRequest(
+            model: modelName,
+            messages: oaiMessages,
+            maxTokens: useCompletionTokens ? null : maxTokens,
+            maxCompletionTokens: useCompletionTokens ? maxTokens : null,
+            temperature: temperature,
+            reasoningEffort: effectiveReasoning,
+            tools: oaiTools,
+            toolChoice: oaiToolChoice,
+            streamOptions: streaming
+                ? const oai.StreamOptions(includeUsage: true)
+                : null,
+          );
+
+          if (streaming) {
+            final textBuf = StringBuffer();
+            final reasoningBuf = StringBuffer();
+            final toolAccum = <int, _StreamingToolCall>{};
+            LlmUsage? usage;
+            String? finishReason;
+
+            final stream = client.chat.completions.createStream(
+              chatReq,
+              abortTrigger: abortCompleter.future,
+            );
+            final iter = StreamIterator<oai.ChatStreamEvent>(stream);
+            final cancelCompleter = Completer<bool>();
+            final detachRace = mergedCancel.addListener(() {
+              if (!cancelCompleter.isCompleted) cancelCompleter.complete(false);
+            });
+            try {
+              while (true) {
+                if (mergedCancel.isCancelled) {
+                  throw const LlmCancelledException();
+                }
+                final moveFuture = iter.moveNext();
+                // Attach an error handler so if cancel wins the race and
+                // closing the HTTP client later fails moveFuture, it never
+                // becomes an unhandled async error.
+                unawaited(moveFuture.catchError((Object _) => false));
+                final hasNext = await Future.any<bool>(<Future<bool>>[
+                  moveFuture,
+                  cancelCompleter.future,
+                ]);
+                if (mergedCancel.isCancelled) {
+                  throw const LlmCancelledException();
+                }
+                if (!hasNext) break;
+                final event = iter.current;
+                final choice = event.firstChoice;
+                final delta = choice?.delta;
+                if (delta != null) {
+                  final reasoning = delta.reasoningContent;
+                  if (reasoning != null && reasoning.isNotEmpty) {
+                    reasoningBuf.write(reasoning);
+                  }
+                  final text = delta.content;
+                  if (text != null && text.isNotEmpty) {
+                    receivedAnyOutput = true;
+                    textBuf.write(text);
+                    trace?.add(text);
+                    sendChunk(
+                      gk.ModelResponseChunk(
+                        role: gk.Role.model,
+                        content: <gk.Part>[gk.TextPart(text: text)],
+                      ),
+                    );
+                  }
+                  final toolDeltas = delta.toolCalls;
+                  if (toolDeltas != null && toolDeltas.isNotEmpty) {
+                    receivedAnyOutput = true;
+                    for (final td in toolDeltas) {
+                      final slot = toolAccum.putIfAbsent(
+                        td.index,
+                        () => _StreamingToolCall(td.index),
+                      );
+                      if (td.id != null && td.id!.isNotEmpty) slot.id = td.id!;
+                      if (td.function?.name != null &&
+                          td.function!.name!.isNotEmpty) {
+                        slot.name = td.function!.name!;
+                      }
+                      if (td.function?.arguments != null) {
+                        slot.argsBuffer.write(td.function!.arguments!);
+                      }
+                    }
+                  }
+                }
+                if (choice?.finishReason != null) {
+                  finishReason = choice!.finishReason!.value;
+                }
+                final u = _usage(event.usage);
+                if (u != null) usage = u;
+              }
+            } finally {
+              detachRace();
+              unawaited(iter.cancel().catchError((Object _) {}));
+            }
+
+            if (mergedCancel.isCancelled) {
+              throw const LlmCancelledException();
+            }
+
+            final parts = <gk.Part>[];
+            final reasoningText = reasoningBuf.toString();
+            if (reasoningText.isNotEmpty) {
+              parts.add(gk.ReasoningPart(reasoning: reasoningText));
+            }
+            final fullText = textBuf.toString();
+            if (fullText.isNotEmpty) {
+              parts.add(gk.TextPart(text: fullText));
+            }
+            final sortedCalls = toolAccum.values.toList()
+              ..sort((a, b) => a.index.compareTo(b.index));
+            for (final tc in sortedCalls) {
+              parts.add(
+                gk.ToolRequestPart(
+                  toolRequest: gk.ToolRequest(
+                    ref: tc.id.isNotEmpty ? tc.id : 'call_${tc.index}',
+                    name: tc.name,
+                    input: _decodeToolArguments(tc.argsBuffer.toString()),
+                  ),
+                ),
+              );
+            }
+            trace
+              ?..toolCallsCount = sortedCalls.length
+              ..usage = usage
+              ..reason = finishReason;
+
+            if (attemptedReasoningNoneFallback &&
+                effectiveReasoning == oai.ReasoningEffort.none) {
+              _rememberNegotiatedProtocol(
+                modelName,
+                LlmResolvedProtocol.chatReasoningNone,
+                fellBackFromResponses: attemptedResponsesFallback,
+              );
+            } else if (attemptedResponsesFallback &&
+                apiMode == LlmApiMode.auto) {
+              _rememberNegotiatedProtocol(
+                modelName,
+                LlmResolvedProtocol.chatCompletions,
+                fellBackFromResponses: true,
+              );
+            }
+
+            return gk.ModelResponse(
+              message: gk.Message(role: gk.Role.model, content: parts),
+              finishReason: _mapFinishReason(finishReason),
+              usage: _toGenkitUsage(usage),
+              custom: <String, dynamic>{
+                'rawFinishReason': ?finishReason,
+                if (activeNativeVendor != NativeWebSearchVendor.none)
+                  'nativeWebSearchVendor': activeNativeVendor.name,
+              },
+            );
+          } else {
+            final response = await client.chat.completions.create(chatReq);
+            if (mergedCancel.isCancelled) {
+              throw const LlmCancelledException();
+            }
+            final first = response.firstChoice;
+            final msg = first?.message;
+            final parts = <gk.Part>[];
+            final reasoning = msg?.reasoningContent;
+            if (reasoning != null && reasoning.isNotEmpty) {
+              parts.add(gk.ReasoningPart(reasoning: reasoning));
+            }
+            final content = msg?.content;
+            if (content != null && content.isNotEmpty) {
+              parts.add(gk.TextPart(text: content));
+              trace?.add(content);
+            }
+            final toolCalls = msg?.toolCalls ?? const <oai.ToolCall>[];
+            for (final tc in toolCalls) {
+              parts.add(
+                gk.ToolRequestPart(
+                  toolRequest: gk.ToolRequest(
+                    ref: tc.id,
+                    name: tc.function.name,
+                    input: _decodeToolArguments(tc.function.arguments),
+                  ),
+                ),
+              );
+            }
+            final usage = _usage(response.usage);
+            final finishReason = first?.finishReason?.value;
+            trace
+              ?..toolCallsCount = toolCalls.length
+              ..usage = usage
+              ..reason = finishReason;
+
+            if (attemptedReasoningNoneFallback &&
+                effectiveReasoning == oai.ReasoningEffort.none) {
+              _rememberNegotiatedProtocol(
+                modelName,
+                LlmResolvedProtocol.chatReasoningNone,
+                fellBackFromResponses: attemptedResponsesFallback,
+              );
+            } else if (attemptedResponsesFallback &&
+                apiMode == LlmApiMode.auto) {
+              _rememberNegotiatedProtocol(
+                modelName,
+                LlmResolvedProtocol.chatCompletions,
+                fellBackFromResponses: true,
+              );
+            }
+
+            return gk.ModelResponse(
+              message: gk.Message(role: gk.Role.model, content: parts),
+              finishReason: _mapFinishReason(finishReason),
+              usage: _toGenkitUsage(usage),
+              custom: <String, dynamic>{
+                'rawFinishReason': ?finishReason,
+                if (activeNativeVendor != NativeWebSearchVendor.none)
+                  'nativeWebSearchVendor': activeNativeVendor.name,
+              },
+            );
+          }
+        } catch (error) {
+          if (mergedCancel.isCancelled) {
+            throw const LlmCancelledException();
+          }
+          if (!receivedAnyOutput &&
+              !attemptedOmitReasoningFallback &&
+              effectiveReasoning != null &&
+              _isReasoningEffortUnsupported(error) &&
+              !isToolsReasoningEffortConflict(error)) {
+            trace?.negotiation = 'fallback: omit unsupported reasoning_effort';
+            attemptedOmitReasoningFallback = true;
+            effectiveReasoning = null;
+            continue;
+          }
+          if (!receivedAnyOutput &&
+              !attemptedNativeSearchFallback &&
+              activeNativeVendor != NativeWebSearchVendor.none &&
+              _isNativeSearchUnsupported(error)) {
+            attemptedNativeSearchFallback = true;
+            activeNativeVendor = NativeWebSearchVendor.none;
+            continue;
+          }
+          if (!receivedAnyOutput &&
+              useResponsesApi &&
+              apiMode == LlmApiMode.auto &&
+              !attemptedResponsesFallback &&
+              _shouldFallbackFromResponses(error)) {
+            if (attemptedResponsesUpgrade &&
+                !attemptedReasoningNoneFallback &&
+                effectiveReasoning != oai.ReasoningEffort.none) {
+              trace?.negotiation =
+                  'fallback: /v1/responses unsupported -> chat/completions (reasoning_effort=none)';
+              useResponsesApi = false;
+              attemptedResponsesFallback = true;
+              attemptedReasoningNoneFallback = true;
+              effectiveReasoning = oai.ReasoningEffort.none;
+              continue;
+            }
+            trace?.negotiation =
+                'fallback: /v1/responses -> /v1/chat/completions';
+            useResponsesApi = false;
+            attemptedResponsesFallback = true;
+            continue;
+          }
+          if (!receivedAnyOutput &&
+              !useResponsesApi &&
+              isToolsReasoningEffortConflict(error)) {
+            if (apiMode == LlmApiMode.auto &&
+                !attemptedResponsesFallback &&
+                !attemptedResponsesUpgrade) {
+              trace?.negotiation =
+                  'fallback: chat/completions -> /v1/responses (tools + reasoning)';
+              attemptedResponsesUpgrade = true;
+              useResponsesApi = true;
+              continue;
+            }
+            if (!attemptedReasoningNoneFallback &&
+                effectiveReasoning != oai.ReasoningEffort.none) {
+              trace?.negotiation =
+                  'fallback: reasoning_effort -> none (tools on chat/completions)';
+              attemptedReasoningNoneFallback = true;
+              effectiveReasoning = oai.ReasoningEffort.none;
+              continue;
+            }
+          }
+          if (!receivedAnyOutput &&
+              !useResponsesApi &&
+              !attemptedTokenFallback &&
+              maxTokens != null &&
+              _canUseAlternateTokenLimit(error, useCompletionTokens)) {
+            trace?.negotiation =
+                'fallback: ${useCompletionTokens ? 'max_completion_tokens' : 'max_tokens'} -> $_tokenParameter';
+            attemptedTokenFallback = true;
+            useCompletionTokens = !useCompletionTokens;
+            continue;
+          }
+          throw _mapError(error);
+        } finally {
+          removeCancel();
+          for (final c in activeClients) {
+            c.close();
+          }
+          client.close();
+        }
+      }
+    } catch (e) {
+      failure = e;
+      rethrow;
+    } finally {
+      detachExternal?.call();
+      detachGenkit?.call();
+      trace?.finish(failure);
+    }
+  }
+
+  static bool _isNativeSearchUnsupported(Object error) {
+    if (error is! oai.ApiException || error.statusCode != 400) return false;
+    final msg = error.message.toLowerCase();
+    return msg.contains('web_search_options') ||
+        msg.contains('enable_search') ||
+        msg.contains('search_options') ||
+        msg.contains('plugins') ||
+        msg.contains('web search');
+  }
+
+  Future<gk.ModelResponse> _executeResponsesGenkitCall({
+    required oai.OpenAIClient client,
+    required gk.ModelRequest request,
+    required String modelName,
+    required int? maxTokens,
+    required double? temperature,
+    required oai.ReasoningEffort? reasoningEffort,
+    required bool enableNativeWebSearch,
+    required bool streaming,
+    required Future<void> abortTrigger,
+    required LlmCancelToken mergedCancel,
+    required void Function(gk.ModelResponseChunk) sendChunk,
+    required void Function() onOutputStarted,
+    AiCitationCollector? citationCollector,
+    LlmTraceRecorder? trace,
+  }) async {
+    final (:instructions, :inputItems) = _convertGenkitMessagesToResponses(
+      request.messages,
+    );
+    final tools = _convertGenkitToolsToResponseTools(
+      request.tools,
+      includeWebSearch: enableNativeWebSearch,
+    );
+    final toolChoice = _convertGenkitToolChoiceToResponse(
+      request.toolChoice,
+      hasTools: tools != null && tools.isNotEmpty,
+    );
+    final effectiveTemp =
+        reasoningEffort != null && reasoningEffort != oai.ReasoningEffort.none
+        ? null
+        : temperature;
+    final clampedMaxOut = maxTokens == null
+        ? null
+        : (maxTokens < 16 ? 16 : maxTokens);
+
+    final req = oai.CreateResponseRequest(
+      model: modelName,
+      instructions: instructions,
+      input: oai.ResponseInput.fromOutputItems(inputItems),
+      maxOutputTokens: clampedMaxOut,
+      temperature: effectiveTemp,
+      reasoning: reasoningEffort == null
+          ? null
+          : oai.ReasoningConfig(effort: reasoningEffort),
+      tools: tools,
+      toolChoice: toolChoice,
+      store: false,
+    );
+
+    if (streaming) {
+      final textBuf = StringBuffer();
+      final reasoningBuf = StringBuffer();
+      final functionCalls = <oai.FunctionCallOutputItemResponse>[];
+      final reasoningItems = <oai.ReasoningItem>[];
+      LlmUsage? usage;
+      String? finishReason;
+      oai.Response? finalResponse;
+
+      final stream = client.responses.createStream(
+        req,
+        abortTrigger: abortTrigger,
+      );
+      final iter = StreamIterator<oai.ResponseStreamEvent>(stream);
+      final cancelCompleter = Completer<bool>();
+      final detachRace = mergedCancel.addListener(() {
+        if (!cancelCompleter.isCompleted) cancelCompleter.complete(false);
+      });
+      try {
+        while (true) {
+          if (mergedCancel.isCancelled) {
+            throw const LlmCancelledException();
+          }
+          final moveFuture = iter.moveNext();
+          unawaited(moveFuture.catchError((Object _) => false));
+          final hasNext = await Future.any<bool>(<Future<bool>>[
+            moveFuture,
+            cancelCompleter.future,
+          ]);
+          if (mergedCancel.isCancelled) {
+            throw const LlmCancelledException();
+          }
+          if (!hasNext) break;
+          final event = iter.current;
+          switch (event) {
+            case oai.OutputTextDeltaEvent(:final delta):
+              if (delta.isNotEmpty) {
+                onOutputStarted();
+                textBuf.write(delta);
+                trace?.add(delta);
+                sendChunk(
+                  gk.ModelResponseChunk(
+                    role: gk.Role.model,
+                    content: <gk.Part>[gk.TextPart(text: delta)],
+                  ),
+                );
+              }
+            case oai.ReasoningTextDeltaEvent(:final delta):
+              if (delta.isNotEmpty) reasoningBuf.write(delta);
+            case oai.ReasoningSummaryTextDeltaEvent(:final delta):
+              if (delta.isNotEmpty) reasoningBuf.write(delta);
+            case oai.OutputTextAnnotationAddedEvent(:final annotation):
+              if (citationCollector != null && annotation is oai.UrlCitation) {
+                citationCollector.registerWeb(
+                  url: annotation.url,
+                  title: annotation.title,
+                );
+              }
+            case oai.OutputItemDoneEvent(:final item):
+              if (item is oai.FunctionCallOutputItemResponse) {
+                onOutputStarted();
+                functionCalls.add(item);
+              } else if (item is oai.ReasoningItem) {
+                reasoningItems.add(item);
+              } else if (item is oai.MessageOutputItem &&
+                  citationCollector != null) {
+                _extractMessageItemAnnotations(item, citationCollector);
+              }
+            case oai.ResponseCompletedEvent(:final response):
+              finalResponse = response;
+              usage = _responseUsage(response.usage) ?? usage;
+              finishReason = _responsesFinishReason(response);
+            case oai.ResponseIncompleteEvent(:final response):
+              finalResponse = response;
+              usage = _responseUsage(response.usage) ?? usage;
+              finishReason = _responsesFinishReason(response);
+            case oai.ResponseFailedEvent(:final response):
+              final errMsg = response.error?.message ?? '模型响应失败';
+              throw LlmOtherException(redactSecrets(errMsg));
+            case oai.ErrorEvent(:final message):
+              throw LlmOtherException(redactSecrets(message));
+            default:
+              break;
+          }
+        }
+      } finally {
+        detachRace();
+        unawaited(iter.cancel().catchError((Object _) {}));
+      }
+
+      if (mergedCancel.isCancelled) {
+        throw const LlmCancelledException();
+      }
+
+      if (finalResponse != null) {
+        if (functionCalls.isEmpty) {
+          functionCalls.addAll(finalResponse.functionCalls);
+        }
+        if (reasoningItems.isEmpty) {
+          reasoningItems.addAll(finalResponse.reasoningItems);
+        }
+        if (textBuf.isEmpty && finalResponse.outputText.isNotEmpty) {
+          textBuf.write(finalResponse.outputText);
+          trace?.add(finalResponse.outputText);
+        }
+        if (citationCollector != null) {
+          for (final item in finalResponse.output) {
+            if (item is oai.MessageOutputItem) {
+              _extractMessageItemAnnotations(item, citationCollector);
+            }
+          }
+        }
+      }
+
+      final parts = _buildGenkitPartsFromResponses(
+        text: textBuf.toString(),
+        reasoningText: reasoningBuf.toString(),
+        reasoningItems: reasoningItems,
+        functionCalls: functionCalls,
+      );
+      trace
+        ?..toolCallsCount = functionCalls.length
+        ..usage = usage
+        ..reason = finishReason;
+
+      return gk.ModelResponse(
+        message: gk.Message(role: gk.Role.model, content: parts),
+        finishReason: _mapFinishReason(finishReason),
+        usage: _toGenkitUsage(usage),
+        custom: <String, dynamic>{
+          'rawFinishReason': ?finishReason,
+          'wireProtocol': 'responses',
+        },
+      );
+    }
+
+    final response = await client.responses.create(
+      req,
+      abortTrigger: abortTrigger,
+    );
+    if (mergedCancel.isCancelled) {
+      throw const LlmCancelledException();
+    }
+    if (response.status == oai.ResponseStatus.failed) {
+      throw LlmOtherException(
+        redactSecrets(response.error?.message ?? '模型响应失败'),
+      );
+    }
+    final text = response.outputText;
+    if (text.isNotEmpty) {
+      onOutputStarted();
+      trace?.add(text);
+    }
+    if (citationCollector != null) {
+      for (final item in response.output) {
+        if (item is oai.MessageOutputItem) {
+          _extractMessageItemAnnotations(item, citationCollector);
+        }
+      }
+    }
+    final functionCalls = response.functionCalls;
+    final reasoningItems = response.reasoningItems;
+    final usage = _responseUsage(response.usage);
+    final finishReason = _responsesFinishReason(response);
+    final parts = _buildGenkitPartsFromResponses(
+      text: text,
+      reasoningText: '',
+      reasoningItems: reasoningItems,
+      functionCalls: functionCalls,
+    );
+    trace
+      ?..toolCallsCount = functionCalls.length
+      ..usage = usage
+      ..reason = finishReason;
+
+    return gk.ModelResponse(
+      message: gk.Message(role: gk.Role.model, content: parts),
+      finishReason: _mapFinishReason(finishReason),
+      usage: _toGenkitUsage(usage),
+      custom: <String, dynamic>{
+        'rawFinishReason': ?finishReason,
+        'wireProtocol': 'responses',
+      },
+    );
+  }
+
+  static List<gk.Part> _buildGenkitPartsFromResponses({
+    required String text,
+    required String reasoningText,
+    required List<oai.ReasoningItem> reasoningItems,
+    required List<oai.FunctionCallOutputItemResponse> functionCalls,
+  }) {
+    final parts = <gk.Part>[];
+    if (reasoningItems.isNotEmpty) {
+      for (final ri in reasoningItems) {
+        final summaryText = ri.summary.map((s) => s.text).join('\n');
+        parts.add(
+          gk.ReasoningPart(
+            reasoning: summaryText.isNotEmpty ? summaryText : reasoningText,
+            custom: <String, dynamic>{'responseReasoningItem': ri.toJson()},
+          ),
+        );
+      }
+    } else if (reasoningText.isNotEmpty) {
+      parts.add(gk.ReasoningPart(reasoning: reasoningText));
+    }
+    if (text.isNotEmpty) {
+      parts.add(gk.TextPart(text: text));
+    }
+    for (final fc in functionCalls) {
+      parts.add(
+        gk.ToolRequestPart(
+          toolRequest: gk.ToolRequest(
+            ref: fc.callId,
+            name: fc.name,
+            input: _decodeToolArguments(fc.arguments),
+          ),
+        ),
+      );
+    }
+    return parts;
+  }
+
+  static void _extractMessageItemAnnotations(
+    oai.MessageOutputItem item,
+    AiCitationCollector collector,
+  ) {
+    for (final content in item.content) {
+      if (content is oai.OutputTextContent && content.annotations != null) {
+        for (final ann in content.annotations!) {
+          if (ann is oai.UrlCitation) {
+            collector.registerWeb(url: ann.url, title: ann.title);
+          }
+        }
+      }
+    }
+  }
+
+  static ({String? instructions, List<Map<String, dynamic>> inputItems})
+  _convertGenkitMessagesToResponses(List<gk.Message> messages) {
+    final sysParts = <String>[];
+    final items = <Map<String, dynamic>>[];
+
+    for (final msg in messages) {
+      switch (msg.role.value) {
+        case 'system':
+          final t = msg.text.trim();
+          if (t.isNotEmpty) sysParts.add(t);
+        case 'user':
+          items.add(oai.MessageItem.userText(msg.text).toJson());
+        case 'model':
+          final textBuf = StringBuffer();
+          for (final part in msg.content) {
+            if (part.isReasoning) {
+              final rawItem = part.custom?['responseReasoningItem'];
+              if (rawItem is Map<String, dynamic>) {
+                items.add(rawItem);
+              }
+            } else if (part.isText) {
+              textBuf.write(part.text ?? '');
+            } else if (part.isToolRequest) {
+              if (textBuf.isNotEmpty) {
+                items.add(
+                  oai.MessageItem.assistantText(textBuf.toString()).toJson(),
+                );
+                textBuf.clear();
+              }
+              final tr = part.toolRequest!;
+              items.add(
+                oai.FunctionCallItem(
+                  callId: tr.ref ?? 'call_${items.length}',
+                  name: tr.name,
+                  arguments: jsonEncode(tr.input ?? const <String, Object?>{}),
+                ).toJson(),
+              );
+            }
+          }
+          if (textBuf.isNotEmpty) {
+            items.add(
+              oai.MessageItem.assistantText(textBuf.toString()).toJson(),
+            );
+          }
+        case 'tool':
+          for (final part in msg.content) {
+            if (!part.isToolResponse) continue;
+            final resp = part.toolResponse!;
+            final output = resp.output is String
+                ? resp.output as String
+                : jsonEncode(resp.output);
+            items.add(
+              oai.FunctionCallOutputItem.string(
+                callId: resp.ref ?? 'call_0',
+                output: output,
+              ).toJson(),
+            );
+          }
+      }
+    }
+    return (
+      instructions: sysParts.isEmpty ? null : sysParts.join('\n\n'),
+      inputItems: items,
+    );
+  }
+
+  static List<oai.ResponseTool>? _convertGenkitToolsToResponseTools(
+    List<gk.ToolDefinition>? tools, {
+    required bool includeWebSearch,
+  }) {
+    final out = <oai.ResponseTool>[
+      if (tools != null)
+        for (final t in tools)
+          oai.ResponseTool.function(
+            name: t.name,
+            description: t.description,
+            parameters:
+                t.inputSchema ??
+                const <String, dynamic>{
+                  'type': 'object',
+                  'properties': <String, dynamic>{},
+                },
+          ),
+      if (includeWebSearch) oai.ResponseTool.webSearch(),
+    ];
+    return out.isEmpty ? null : out;
+  }
+
+  static oai.ResponseToolChoice? _convertGenkitToolChoiceToResponse(
+    gk.ToolChoice? choice, {
+    required bool hasTools,
+  }) {
+    if (!hasTools || choice == null) return null;
+    return switch (choice.value) {
+      'auto' => const oai.ResponseToolChoiceAuto(),
+      'required' => const oai.ResponseToolChoiceRequired(),
+      'none' => const oai.ResponseToolChoiceNone(),
+      _ => const oai.ResponseToolChoiceAuto(),
+    };
+  }
+
+  static LlmUsage? _responseUsage(oai.ResponseUsage? usage) => usage == null
+      ? null
+      : LlmUsage(
+          promptTokens: usage.inputTokens,
+          completionTokens: usage.outputTokens,
+          cachedTokens: usage.inputTokensDetails?.cachedTokens,
+        );
+
+  static String? _responsesFinishReason(oai.Response response) {
+    if (response.status == oai.ResponseStatus.incomplete &&
+        response.incompleteDetails?.reason == 'max_output_tokens') {
+      return 'length';
+    }
+    if (response.hasToolCalls) return 'tool_calls';
+    return 'stop';
+  }
+
+  static bool isToolsUnsupportedError(Object error) {
+    final text = (error is LlmException ? error.message : error.toString())
+        .toLowerCase();
+    final is400 =
+        (error is LlmException && error.statusCode == 400) ||
+        (error is oai.ApiException && error.statusCode == 400);
+    if (!is400 && !text.contains('400')) return false;
+    return text.contains('does not support tools') ||
+        text.contains('tools is not supported') ||
+        text.contains('tool_choice') ||
+        text.contains('function calling is not supported') ||
+        text.contains("unsupported parameter: 'tools'") ||
+        text.contains('unsupported parameter: "tools"') ||
+        text.contains('tools are not supported') ||
+        text.contains('不支持工具调用') ||
+        text.contains('不支持 tools');
+  }
+
+  List<LlmMessage> _toTraceMessages(List<gk.Message> messages) {
+    return [
+      for (final m in messages)
+        LlmMessage(
+          role: switch (m.role.value) {
+            'system' => LlmRole.system,
+            'model' => LlmRole.assistant,
+            _ => LlmRole.user,
+          },
+          content: m.content
+              .map((p) {
+                if (p.isText) return p.text ?? '';
+                if (p.isToolRequest) {
+                  return '[tool_call:${p.toolRequest?.name}]';
+                }
+                if (p.isToolResponse) {
+                  return '[tool_result:${p.toolResponse?.name}] ${jsonEncode(p.toolResponse?.output)}';
+                }
+                return '';
+              })
+              .where((s) => s.isNotEmpty)
+              .join('\n'),
+        ),
+    ];
+  }
+
+  List<oai.ChatMessage> _convertGenkitMessages(
+    List<gk.Message> messages, {
+    required Map<int, String> reasoningReplayByMsgIndex,
+  }) {
+    final out = <oai.ChatMessage>[];
+    for (final msg in messages) {
+      switch (msg.role.value) {
+        case 'system':
+          out.add(oai.ChatMessage.system(msg.text));
+        case 'user':
+          out.add(oai.ChatMessage.user(msg.text));
+        case 'model':
+          final textBuf = StringBuffer();
+          final reasoningBuf = StringBuffer();
+          final toolCalls = <oai.ToolCall>[];
+          for (final part in msg.content) {
+            if (part.isText) {
+              textBuf.write(part.text ?? '');
+            } else if (part.isReasoning) {
+              reasoningBuf.write(part.reasoningPart?.reasoning ?? '');
+            } else if (part.isToolRequest) {
+              final tr = part.toolRequest!;
+              toolCalls.add(
+                oai.ToolCall.functionCall(
+                  id: tr.ref ?? 'call_${toolCalls.length}',
+                  call: oai.FunctionCall(
+                    name: tr.name,
+                    arguments: jsonEncode(
+                      tr.input ?? const <String, Object?>{},
+                    ),
+                  ),
+                ),
+              );
+            }
+          }
+          final contentStr = textBuf.toString();
+          final reasoningStr = reasoningBuf.toString();
+          if (reasoningStr.isNotEmpty) {
+            reasoningReplayByMsgIndex[out.length] = reasoningStr;
+          }
+          out.add(
+            oai.AssistantMessage(
+              content: contentStr.isEmpty && toolCalls.isNotEmpty
+                  ? null
+                  : contentStr,
+              toolCalls: toolCalls.isEmpty ? null : toolCalls,
+              reasoningContent: reasoningStr.isEmpty ? null : reasoningStr,
+            ),
+          );
+        case 'tool':
+          for (final part in msg.content) {
+            if (!part.isToolResponse) continue;
+            final resp = part.toolResponse!;
+            final content = resp.output is String
+                ? resp.output as String
+                : jsonEncode(resp.output);
+            out.add(
+              oai.ChatMessage.tool(
+                toolCallId: resp.ref ?? 'call_0',
+                content: content,
+              ),
+            );
+          }
+      }
+    }
+    return out;
+  }
+
+  List<oai.Tool>? _convertGenkitTools(List<gk.ToolDefinition>? tools) {
+    if (tools == null || tools.isEmpty) return null;
+    return [
+      for (final t in tools)
+        oai.Tool.function(
+          name: t.name,
+          description: t.description,
+          parameters:
+              t.inputSchema ??
+              const <String, dynamic>{
+                'type': 'object',
+                'properties': <String, dynamic>{},
+              },
+        ),
+    ];
+  }
+
+  oai.ToolChoice? _convertGenkitToolChoice(
+    gk.ToolChoice? choice, {
+    required bool hasTools,
+  }) {
+    if (!hasTools || choice == null) return null;
+    return switch (choice.value) {
+      'auto' => oai.ToolChoice.auto(),
+      'required' => oai.ToolChoice.required(),
+      'none' => oai.ToolChoice.none(),
+      _ => oai.ToolChoice.auto(),
+    };
+  }
+
+  static Map<String, dynamic> _decodeToolArguments(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return <String, dynamic>{};
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map) return decoded.cast<String, dynamic>();
+      return <String, dynamic>{'input': decoded};
+    } catch (_) {
+      return <String, dynamic>{};
+    }
+  }
+
+  static gk.FinishReason _mapFinishReason(String? reason) => switch (reason) {
+    'stop' || 'tool_calls' || 'function_call' => gk.FinishReason.stop,
+    'length' => gk.FinishReason.length,
+    'content_filter' => gk.FinishReason.blocked,
+    _ => gk.FinishReason.stop,
+  };
+
+  static gk.GenerationUsage? _toGenkitUsage(LlmUsage? usage) {
+    if (usage == null) return null;
+    return gk.GenerationUsage(
+      inputTokens: usage.promptTokens,
+      outputTokens: usage.completionTokens,
+      totalTokens: usage.totalTokens,
+      cachedContentTokens: usage.cachedTokens,
     );
   }
 
@@ -127,24 +1573,73 @@ final class OpenAiCompatibleProvider implements LlmProvider {
     if (cancelToken?.isCancelled == true) {
       throw const LlmCancelledException();
     }
+    final modelName = opts?.model ?? _model;
     var useCompletionTokens = _useCompletionTokens;
+    var useResponses = _shouldStartWithResponses(modelName);
+    var effectiveReasoning = _toOaiReasoningEffort(reasoningEffort);
     var attemptedFallback = false;
+    var attemptedResponsesFallback = false;
+    var attemptedOmitReasoning = false;
 
     while (true) {
       final reqHttp = cancelToken == null ? null : _clientFactory();
       final client = reqHttp == null
           ? _sharedClient
           : _createOpenAiClient(httpClient: reqHttp);
+      final abortCompleter = Completer<void>();
       final removeCancel = cancelToken?.addListener(() {
+        if (!abortCompleter.isCompleted) abortCompleter.complete();
         reqHttp?.close();
       });
 
       try {
+        if (useResponses) {
+          final response = await client.responses.create(
+            _simpleResponseRequest(
+              messages,
+              opts,
+              reasoningEffort: effectiveReasoning,
+            ),
+            abortTrigger: abortCompleter.future,
+          );
+          if (cancelToken?.isCancelled == true) {
+            throw const LlmCancelledException();
+          }
+          if (response.status == oai.ResponseStatus.failed) {
+            throw LlmOtherException(
+              redactSecrets(response.error?.message ?? '模型响应失败'),
+            );
+          }
+          if (apiMode == LlmApiMode.auto) {
+            _rememberNegotiatedProtocol(
+              modelName,
+              LlmResolvedProtocol.responses,
+            );
+          }
+          return LlmResponse(
+            text: response.outputText,
+            usage: _responseUsage(response.usage),
+            finishReason: _responsesFinishReason(response),
+          );
+        }
+
         final response = await client.chat.completions.create(
-          _request(messages, opts, useCompletionTokens: useCompletionTokens),
+          _request(
+            messages,
+            opts,
+            useCompletionTokens: useCompletionTokens,
+            reasoningEffort: effectiveReasoning,
+          ),
         );
         if (cancelToken?.isCancelled == true) {
           throw const LlmCancelledException();
+        }
+        if (attemptedResponsesFallback && apiMode == LlmApiMode.auto) {
+          _rememberNegotiatedProtocol(
+            modelName,
+            LlmResolvedProtocol.chatCompletions,
+            fellBackFromResponses: true,
+          );
         }
         return LlmResponse(
           text: response.text ?? '',
@@ -155,7 +1650,26 @@ final class OpenAiCompatibleProvider implements LlmProvider {
         if (cancelToken?.isCancelled == true) {
           throw const LlmCancelledException();
         }
-        if (!attemptedFallback &&
+        if (!attemptedOmitReasoning &&
+            effectiveReasoning != null &&
+            _isReasoningEffortUnsupported(error)) {
+          trace?.negotiation = 'fallback: omit unsupported reasoning_effort';
+          attemptedOmitReasoning = true;
+          effectiveReasoning = null;
+          continue;
+        }
+        if (useResponses &&
+            apiMode == LlmApiMode.auto &&
+            !attemptedResponsesFallback &&
+            _shouldFallbackFromResponses(error)) {
+          trace?.negotiation =
+              'fallback: /v1/responses -> /v1/chat/completions';
+          useResponses = false;
+          attemptedResponsesFallback = true;
+          continue;
+        }
+        if (!useResponses &&
+            !attemptedFallback &&
             opts?.maxTokens != null &&
             _canUseAlternateTokenLimit(error, useCompletionTokens)) {
           trace?.negotiation =
@@ -209,8 +1723,13 @@ final class OpenAiCompatibleProvider implements LlmProvider {
     if (cancelToken?.isCancelled == true) {
       throw const LlmCancelledException();
     }
+    final modelName = opts?.model ?? _model;
     var useCompletionTokens = _useCompletionTokens;
+    var useResponses = _shouldStartWithResponses(modelName);
+    var effectiveReasoning = _toOaiReasoningEffort(reasoningEffort);
     var attemptedFallback = false;
+    var attemptedResponsesFallback = false;
+    var attemptedOmitReasoning = false;
     var receivedText = false;
 
     while (true) {
@@ -224,7 +1743,9 @@ final class OpenAiCompatibleProvider implements LlmProvider {
           return streamClient;
         },
       );
+      final abortCompleter = Completer<void>();
       final removeCancel = cancelToken?.addListener(() {
+        if (!abortCompleter.isCompleted) abortCompleter.complete();
         reqHttp.close();
         for (final c in activeStreamClients) {
           c.close();
@@ -234,12 +1755,67 @@ final class OpenAiCompatibleProvider implements LlmProvider {
       final finishReasons = <String>[];
       final usages = <LlmUsage>[];
       try {
+        if (useResponses) {
+          await for (final event in client.responses.createStream(
+            _simpleResponseRequest(
+              messages,
+              opts,
+              reasoningEffort: effectiveReasoning,
+            ),
+            abortTrigger: abortCompleter.future,
+          )) {
+            if (cancelToken?.isCancelled == true) {
+              throw const LlmCancelledException();
+            }
+            switch (event) {
+              case oai.OutputTextDeltaEvent(:final delta):
+                if (delta.isNotEmpty) {
+                  receivedText = true;
+                  yield LlmChunk(text: delta);
+                }
+              case oai.ResponseCompletedEvent(:final response):
+                final u = _responseUsage(response.usage);
+                if (u != null) usages.add(u);
+                final r = _responsesFinishReason(response);
+                if (r != null) finishReasons.add(r);
+              case oai.ResponseIncompleteEvent(:final response):
+                final u = _responseUsage(response.usage);
+                if (u != null) usages.add(u);
+                final r = _responsesFinishReason(response);
+                if (r != null) finishReasons.add(r);
+              case oai.ResponseFailedEvent(:final response):
+                throw LlmOtherException(
+                  redactSecrets(response.error?.message ?? '模型响应失败'),
+                );
+              case oai.ErrorEvent(:final message):
+                throw LlmOtherException(redactSecrets(message));
+              default:
+                break;
+            }
+          }
+          if (cancelToken?.isCancelled == true) {
+            throw const LlmCancelledException();
+          }
+          if (apiMode == LlmApiMode.auto) {
+            _rememberNegotiatedProtocol(
+              modelName,
+              LlmResolvedProtocol.responses,
+            );
+          }
+          yield LlmChunk(
+            usage: usages.isEmpty ? null : usages.last,
+            finishReason: finishReasons.isEmpty ? null : finishReasons.last,
+          );
+          return;
+        }
+
         await for (final event in client.chat.completions.createStream(
           _request(
             messages,
             opts,
             stream: true,
             useCompletionTokens: useCompletionTokens,
+            reasoningEffort: effectiveReasoning,
           ),
         )) {
           if (cancelToken?.isCancelled == true) {
@@ -258,6 +1834,13 @@ final class OpenAiCompatibleProvider implements LlmProvider {
         if (cancelToken?.isCancelled == true) {
           throw const LlmCancelledException();
         }
+        if (attemptedResponsesFallback && apiMode == LlmApiMode.auto) {
+          _rememberNegotiatedProtocol(
+            modelName,
+            LlmResolvedProtocol.chatCompletions,
+            fellBackFromResponses: true,
+          );
+        }
         yield LlmChunk(
           usage: usages.isEmpty ? null : usages.last,
           finishReason: finishReasons.isEmpty ? null : finishReasons.last,
@@ -268,6 +1851,27 @@ final class OpenAiCompatibleProvider implements LlmProvider {
           throw const LlmCancelledException();
         }
         if (!receivedText &&
+            !attemptedOmitReasoning &&
+            effectiveReasoning != null &&
+            _isReasoningEffortUnsupported(error)) {
+          trace?.negotiation = 'fallback: omit unsupported reasoning_effort';
+          attemptedOmitReasoning = true;
+          effectiveReasoning = null;
+          continue;
+        }
+        if (!receivedText &&
+            useResponses &&
+            apiMode == LlmApiMode.auto &&
+            !attemptedResponsesFallback &&
+            _shouldFallbackFromResponses(error)) {
+          trace?.negotiation =
+              'fallback: /v1/responses -> /v1/chat/completions';
+          useResponses = false;
+          attemptedResponsesFallback = true;
+          continue;
+        }
+        if (!useResponses &&
+            !receivedText &&
             !attemptedFallback &&
             opts?.maxTokens != null &&
             _canUseAlternateTokenLimit(error, useCompletionTokens)) {
@@ -321,6 +1925,13 @@ final class OpenAiCompatibleProvider implements LlmProvider {
 
   @override
   Future<Duration> testConnection({LlmCancelToken? cancelToken}) async {
+    if (apiMode == LlmApiMode.auto) {
+      final key = negotiationKey(_baseUrl, _model);
+      _negotiatedProtocols.remove(key);
+      _persistedProtocols.remove(key);
+      _resolvedProtocol = null;
+      _didAutoFallback = false;
+    }
     final watch = Stopwatch()..start();
     // Reserve 256 tokens so reasoning models do not fail a 1-token probe.
     await _observedChat(
@@ -345,14 +1956,53 @@ final class OpenAiCompatibleProvider implements LlmProvider {
     LlmOptions? opts, {
     bool stream = false,
     required bool useCompletionTokens,
+    oai.ReasoningEffort? reasoningEffort,
   }) => oai.ChatCompletionCreateRequest(
     model: opts?.model ?? _model,
     messages: messages.map(_message).toList(growable: false),
     maxTokens: useCompletionTokens ? null : opts?.maxTokens,
     maxCompletionTokens: useCompletionTokens ? opts?.maxTokens : null,
     temperature: opts?.temperature,
+    reasoningEffort: reasoningEffort,
     streamOptions: stream ? const oai.StreamOptions(includeUsage: true) : null,
   );
+
+  oai.CreateResponseRequest _simpleResponseRequest(
+    List<LlmMessage> messages,
+    LlmOptions? opts, {
+    oai.ReasoningEffort? reasoningEffort,
+  }) {
+    final sysParts = <String>[];
+    final items = <oai.Item>[];
+    for (final m in messages) {
+      switch (m.role) {
+        case LlmRole.system:
+          if (m.content.trim().isNotEmpty) sysParts.add(m.content.trim());
+        case LlmRole.user:
+          items.add(oai.MessageItem.userText(m.content));
+        case LlmRole.assistant:
+          items.add(oai.MessageItem.assistantText(m.content));
+      }
+    }
+    final maxOut = opts?.maxTokens == null
+        ? null
+        : (opts!.maxTokens! < 16 ? 16 : opts.maxTokens!);
+    final effectiveTemp =
+        reasoningEffort != null && reasoningEffort != oai.ReasoningEffort.none
+        ? null
+        : opts?.temperature;
+    return oai.CreateResponseRequest(
+      model: opts?.model ?? _model,
+      instructions: sysParts.isEmpty ? null : sysParts.join('\n\n'),
+      input: oai.ResponseInput.items(items),
+      maxOutputTokens: maxOut,
+      temperature: effectiveTemp,
+      reasoning: reasoningEffort == null
+          ? null
+          : oai.ReasoningConfig(effort: reasoningEffort),
+      store: false,
+    );
+  }
 
   bool _canUseAlternateTokenLimit(
     Object error,
@@ -455,4 +2105,13 @@ final class OpenAiCompatibleProvider implements LlmProvider {
 
   String redactSecrets(String raw) =>
       DiagnosticText.redact(raw, secret: _apiKey);
+}
+
+class _StreamingToolCall {
+  _StreamingToolCall(this.index);
+
+  final int index;
+  String id = '';
+  String name = '';
+  final StringBuffer argsBuffer = StringBuffer();
 }

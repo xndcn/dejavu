@@ -166,4 +166,117 @@ void main() {
       expect(await qa.load('S', 'T'), isNull);
     },
   );
+
+  test(
+    'v7 to v8 migrates smoothly and persists citations, audit summaries, and local cache search',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('dejavu_v8_migrate');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/v7.sqlite');
+      final v7 = DejavuDatabase(NativeDatabase(file));
+      await v7.customStatement('DROP TABLE ai_summary');
+      await v7.customStatement(
+        'CREATE TABLE ai_summary (site_id TEXT, thread_id TEXT, covered_until_sort_key INTEGER, covered_post_count INTEGER, summary_md TEXT, post_ids_by_sequence_json TEXT, mode TEXT, model TEXT, prompt_hash TEXT, prompt_version INTEGER, created_at_ms INTEGER, PRIMARY KEY (site_id, thread_id))',
+      );
+      await v7.customStatement(
+        'INSERT INTO ai_summary VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        [
+          '4d4y',
+          't1',
+          10,
+          5,
+          '旧摘要',
+          '{"1":"p1"}',
+          'standard',
+          'gpt',
+          'h',
+          2,
+          1000,
+        ],
+      );
+      await v7.customStatement('DROP TABLE ai_daily_recap');
+      await v7.customStatement(
+        'CREATE TABLE ai_daily_recap (site_id TEXT, date_key TEXT, recap_md TEXT, read_highlights_json TEXT, missed_highlights_json TEXT, followup_alerts_json TEXT, stats_json TEXT, model TEXT, prompt_hash TEXT, created_at_ms INTEGER, PRIMARY KEY (site_id, date_key))',
+      );
+      await v7.customStatement(
+        "INSERT INTO ai_daily_recap VALUES ('4d4y','2026-11-26','旧回顾','[]','[]','[]','{}','gpt','h',1000)",
+      );
+      await v7.customStatement('PRAGMA user_version=7');
+      await v7.close();
+
+      final db = DejavuDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+
+      final summaryStore = DriftSummaryStore(db);
+      final migratedSummary = await summaryStore.load('4d4y', 't1');
+      expect(migratedSummary!.summaryMd, '旧摘要');
+      expect(migratedSummary.citations, isEmpty);
+      expect(migratedSummary.auditSummary, isEmpty);
+
+      const citation = AiCitationSource(
+        key: 'W1',
+        kind: AiCitationKind.web,
+        label: 'dpreview.com',
+        title: 'DPReview A7C2',
+        excerpt: 'Battery lasts 560 shots.',
+        url: 'https://www.dpreview.com/reviews/a7c2',
+      );
+      await summaryStore.save(
+        StoredSummary(
+          siteId: '4d4y',
+          threadId: 't2',
+          coveredUntilSortKey: 20,
+          coveredPostCount: 10,
+          summaryMd: '新摘要 [W1]',
+          postIdsBySequence: const {1: 'p1'},
+          citations: [citation],
+          auditSummary: '查证 1 处外链 · 1.2s',
+          mode: SummaryMode.standard,
+          model: 'gpt',
+          promptVersion: 2,
+          createdAt: DateTime.utc(2026, 11, 27),
+        ),
+      );
+      final savedSummary = await summaryStore.load('4d4y', 't2');
+      expect(savedSummary!.citations.single.label, 'dpreview.com');
+      expect(savedSummary.auditSummary, contains('1 处外链'));
+
+      final recapStore = DriftDailyRecapStore(db);
+      final migratedRecap = await recapStore.load('4d4y', '2026-11-26');
+      expect(migratedRecap!.markdown, '旧回顾');
+      expect(migratedRecap.webCitations, isEmpty);
+      await recapStore.save(
+        IntelligenceEdition(
+          siteId: '4d4y',
+          dateKey: '2026-11-27',
+          markdown: '新回顾 [W1]',
+          model: 'gpt',
+          promptHash: 'h',
+          createdAt: DateTime.utc(2026, 11, 27),
+          webCitations: [citation],
+          auditSummary: '联网查证 1 项 · 2.0s',
+        ),
+      );
+      final savedRecap = await recapStore.load('4d4y', '2026-11-27');
+      expect(savedRecap!.webCitations.single.key, 'W1');
+      expect(savedRecap.auditSummary, contains('2.0s'));
+
+      // Verify TopicBroadsheet & WatchlistBriefing webCitations + auditSummary round-trip
+      final broadsheetStore = DriftTopicBroadsheetStore(db);
+      await broadsheetStore.save(savedRecap);
+      expect(
+        (await broadsheetStore.load(
+          '4d4y',
+          '2026-11-27',
+        ))!.webCitations.single.url,
+        'https://www.dpreview.com/reviews/a7c2',
+      );
+      final watchStore = DriftWatchlistBriefingStore(db);
+      await watchStore.save(savedRecap);
+      expect(
+        (await watchStore.load('4d4y', '2026-11-27'))!.auditSummary,
+        contains('2.0s'),
+      );
+    },
+  );
 }

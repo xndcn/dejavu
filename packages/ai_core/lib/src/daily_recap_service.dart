@@ -1,12 +1,16 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:forum_core/forum_core.dart';
-import 'intelligence_source.dart';
+import 'agent_tools.dart';
+import 'citations.dart';
 import 'editorial_request.dart';
+import 'intelligence_source.dart';
 import 'llm_provider.dart';
-import 'stores.dart';
+import 'openai_compatible_provider.dart';
 import 'progress.dart';
 import 'prompt_registry.dart';
+import 'step_ledger.dart';
+import 'stores.dart';
 
 class DailyRecapService {
   const DailyRecapService(this.source, this.request, this.store);
@@ -54,8 +58,12 @@ class DailyRecapService {
     required LlmCancelToken skipPeek,
     List<WatchlistTopic> topics = const [],
     ProgressCallback? onProgress,
+    StepLedgerCallback? onStepLedger,
+    bool webSearchEnabled = false,
+    AgentForumContext? agentForum,
     void Function(String)? onTextDelta,
   }) async {
+    final ledger = AiStepLedgerController(onSnapshot: onStepLedger);
     void report(int step, double fraction, String title, String detail) =>
         onProgress?.call(
           AiStageProgress(
@@ -68,11 +76,21 @@ class DailyRecapService {
           ),
         );
     cancelToken.check();
+    final fpStep = ledger.startStep(
+      phase: AiRunPhase.preparing,
+      title: '整理昨日阅读足迹',
+      detail: '读取 $dateKey 的阅读记录',
+    );
     report(1, 0, '整理昨日足迹', '读取 $dateKey 的阅读记录');
     final footprint = await source.reads(dateKey);
     final seconds = await source.activeSeconds(dateKey);
     final read = [for (final row in footprint) row.source];
     final ids = read.map((s) => s.threadId).toSet();
+    ledger.updateStep(
+      fpStep,
+      status: AiStepStatus.done,
+      detail: '已读 ${read.length} 篇',
+    );
     report(1, .15, '整理昨日足迹', '已读 ${read.length} 篇');
     final now = request.clock().toLocal();
     final days = DateTime.utc(
@@ -80,6 +98,11 @@ class DailyRecapService {
       now.month,
       now.day,
     ).difference(DateTime.parse('${dateKey}T00:00:00Z')).inDays;
+    final syncStep = ledger.startStep(
+      phase: AiRunPhase.preparing,
+      title: days > 7 ? '读取历史活跃帖子' : '同步活跃讨论版块',
+      detail: days > 7 ? '读取本地历史记录' : '同步关注版块目录',
+    );
     report(2, .15, '计算追更新楼', days > 7 ? '读取本地历史记录' : '同步两个版块');
     final pool = await syncCandidates(
       source,
@@ -93,6 +116,11 @@ class DailyRecapService {
         '拉取活跃帖子',
         '${source.intelligence.catalog.label(b)} $i/$n',
       ),
+    );
+    ledger.updateStep(
+      syncStep,
+      status: AiStepStatus.done,
+      detail: '整理 ${pool.length} 篇候选讨论',
     );
     final alerts = await followupAlerts(source, footprint);
     final candidates = pool
@@ -126,6 +154,13 @@ class DailyRecapService {
     final detachSkip = skipPeek.addListener(stop.cancel);
     final interrupted = Completer<void>();
     final detachStop = stop.addListener(() => interrupted.complete());
+    final peekStep = ledger.startStep(
+      phase: AiRunPhase.tooling,
+      toolName: 'peek_thread',
+      title: '预窥遗珠第 1 页',
+      detail: '准备预窥 $count 篇高价值帖',
+      canSkip: true,
+    );
     Future<void> worker() async {
       while (next < count && !stop.isCancelled) {
         final i = next++, t = targets[i];
@@ -137,12 +172,10 @@ class DailyRecapService {
         }
         if (!stop.isCancelled) {
           done++;
-          report(
-            3,
-            .40 + .25 * done / max(1, count),
-            '预窥遗珠第 1 页',
-            '${source.intelligence.catalog.label(t.boardId)} · 已处理 $done/$count 篇${failed > 0 ? ' · $failed 篇仅用标题' : ''}',
-          );
+          final detail =
+              '${source.intelligence.catalog.label(t.boardId)} · 已处理 $done/$count 篇${failed > 0 ? ' · $failed 篇仅用标题' : ''}';
+          ledger.updateStep(peekStep, detail: detail);
+          report(3, .40 + .25 * done / max(1, count), '预窥遗珠第 1 页', detail);
         }
       }
     }
@@ -158,6 +191,14 @@ class DailyRecapService {
       detachSkip();
       detachStop();
     }
+    ledger.updateStep(
+      peekStep,
+      status: skipPeek.isCancelled ? AiStepStatus.skipped : AiStepStatus.done,
+      detail: skipPeek.isCancelled
+          ? '已跳过剩余预窥（保留已取得 $done 篇摘录）'
+          : '已取得 ${sources.where((s) => s.cached).length}/$count 篇摘录',
+      canSkip: false,
+    );
     cancelToken.check();
     if (read.isEmpty && sources.isEmpty) throw StateError('该日期缺少帖子和阅读记录');
     final prompt = await request.prompts.resolve(
@@ -171,28 +212,83 @@ class DailyRecapService {
       title,
       '已整理 ${read.length} 篇已读、${sources.length} 篇候选 · 已取得 ${sources.where((s) => s.cached).length}/$count 篇摘录',
     );
-    final result = await request.stream(
-      source.siteId,
-      AiFeature.dailyRecap,
-      [
-        LlmMessage.system(prompt.text),
-        LlmMessage.user(
-          '$title\n昨日已读材料\n${numberedSources(source.intelligence.catalog, read)}\n追更：${alerts.map((s) => "${s.title} +${s.deltaReplies}").join("、")}\n候选遗珠\n${numberedSources(source.intelligence.catalog, sources, start: read.length + 1)}',
-        ),
-      ],
-      cancelToken: cancelToken,
-      onDelta: EditionStreamProgress(
-        title: '流式撰写昨日回顾',
-        step: 4,
-        start: .65,
-        onProgress: onProgress,
-        onText: onTextDelta,
-      ).add,
+    final nl = String.fromCharCode(10);
+    final userMaterial = [
+      title,
+      '昨日已读材料',
+      numberedSources(source.intelligence.catalog, read),
+      '追更：${alerts.map((s) => "${s.title} +${s.deltaReplies}").join("、")}',
+      '候选遗珠',
+      numberedSources(
+        source.intelligence.catalog,
+        sources,
+        start: read.length + 1,
+      ),
+    ].join(nl);
+    final streamProgress = EditionStreamProgress(
+      title: '流式撰写昨日回顾',
+      step: 4,
+      start: .65,
+      onProgress: onProgress,
+      onText: onTextDelta,
     );
+
+    String finalText;
+    List<AiCitationSource> webCitations = const <AiCitationSource>[];
+    String auditSummary;
+
+    if (request.provider is GenkitCapableProvider &&
+        (agentForum != null || webSearchEnabled)) {
+      final collector = AiCitationCollector();
+      final tools = agentForum != null
+          ? DejavuAgentToolset(
+              forum: agentForum,
+              citations: collector,
+              cancelToken: cancelToken,
+              webSearchConfig: request.webSearchConfig,
+            ).forIntelligence(webEnabled: webSearchEnabled)
+          : const <Never>[];
+      final agentRes = await request.runAgent(
+        source.siteId,
+        AiFeature.dailyRecap,
+        systemPrompt: prompt.text,
+        messages: <LlmMessage>[LlmMessage.user(userMaterial)],
+        tools: tools,
+        maxTurns: 5,
+        webSearchEnabled: webSearchEnabled,
+        citationCollector: collector,
+        ledgerController: ledger,
+        cancelToken: cancelToken,
+        onToolSkipRequested: (_) => skipPeek.isCancelled,
+        onDelta: streamProgress.add,
+      );
+      finalText = agentRes.text;
+      webCitations = agentRes.citations
+          .where((c) => c.kind == AiCitationKind.web)
+          .toList();
+      auditSummary = agentRes.ledger.buildReceiptSummary();
+    } else {
+      final writeStep = ledger.startStep(
+        phase: AiRunPhase.streaming,
+        title: title,
+      );
+      final result = await request.stream(
+        source.siteId,
+        AiFeature.dailyRecap,
+        [LlmMessage.system(prompt.text), LlmMessage.user(userMaterial)],
+        cancelToken: cancelToken,
+        onDelta: streamProgress.add,
+      );
+      ledger.updateStep(writeStep, status: AiStepStatus.done);
+      ledger.complete();
+      finalText = result.text;
+      auditSummary = ledger.snapshot.buildReceiptSummary();
+    }
+
     final edition = IntelligenceEdition(
       siteId: source.siteId,
       dateKey: dateKey,
-      markdown: result.text,
+      markdown: finalText,
       model: request.model,
       promptHash: prompt.promptHash,
       createdAt: now,
@@ -200,6 +296,8 @@ class DailyRecapService {
       sources: sources,
       alerts: alerts,
       stats: readingStats(read, seconds),
+      webCitations: webCitations,
+      auditSummary: auditSummary,
     );
     cancelToken.check();
     await store.save(edition);

@@ -12,6 +12,9 @@ import '../../core/providers.dart';
 import '../../core/settings_state.dart';
 import '../reader/thread_reader_pane.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
+import 'ai_studio_ui_bridge.dart';
+import 'forum_agent_context.dart';
+import 'forum_intelligence_source.dart';
 import 'markdown_editorial_view.dart';
 import 'streaming_markdown.dart';
 
@@ -152,15 +155,93 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     _editing = null;
   }
 
-  Widget _progressCard(AiStageProgress p, VoidCallback stop) =>
-      EditorialStageProgressCard(
-        stepIndex: p.stepIndex,
-        totalSteps: p.totalSteps,
-        fraction: p.fraction,
-        title: p.title,
-        detail: p.detail,
-        onStop: stop,
-      );
+  Widget _buildLedgerCard({
+    required AiStepLedgerSnapshot? ledger,
+    required AiStageProgress fallbackProgress,
+    required bool running,
+    required VoidCallback onStop,
+    required Set<String> skippedTools,
+  }) {
+    final phase = ledger != null
+        ? mapAiRunPhase(ledger.phase)
+        : (running
+              ? EditorialAiProgressPhase.tooling
+              : EditorialAiProgressPhase.completed);
+    final steps = ledger != null && ledger.steps.isNotEmpty
+        ? mapAiStepEntries(ledger.steps)
+        : <EditorialLiveStep>[
+            EditorialLiveStep(
+              id: 'stage_${fallbackProgress.stepIndex}',
+              title: fallbackProgress.title,
+              detail: fallbackProgress.detail,
+              status: running
+                  ? EditorialStepStatus.running
+                  : EditorialStepStatus.done,
+            ),
+          ];
+    final headline =
+        ledger?.headline != null && ledger!.headline!.trim().isNotEmpty
+        ? ledger.headline!
+        : fallbackProgress.title;
+    final receipt = ledger?.buildReceiptSummary() ?? '';
+    return EditorialLiveStepLedger(
+      phase: phase,
+      headline: headline,
+      steps: steps,
+      elapsedMs: ledger?.elapsedMs ?? 0,
+      receiptSummary: receipt,
+      onStop: running ? onStop : null,
+      onSkipTool: running
+          ? (toolName) => setState(() => skippedTools.add(toolName))
+          : null,
+    );
+  }
+
+  AiStepLedgerSnapshot? _summaryLedger;
+  AiStepLedgerSnapshot? _qaLedger;
+  final Set<String> _summarySkippedTools = <String>{};
+  final Set<String> _qaSkippedTools = <String>{};
+  bool? _sessionWebSearchOverride;
+
+  bool _isSessionWebSearchOn(AppSettings settings) =>
+      _sessionWebSearchOverride ??
+      (settings.webSearchMode != AiWebSearchMode.off);
+
+  AiWebSearchConfig _effectiveWebSearchConfig(AppSettings settings) {
+    final on = _isSessionWebSearchOn(settings);
+    if (!on) {
+      return settings.toWebSearchConfig(sessionEnabled: false);
+    }
+    // If global preference was off and user flipped session toggle ON, use auto.
+    final mode = settings.webSearchMode == AiWebSearchMode.off
+        ? AiWebSearchMode.auto
+        : settings.webSearchMode;
+    return AiWebSearchConfig(
+      mode: mode,
+      searxngUrl: settings.searxngUrl.trim(),
+      allowJinaReader: settings.allowJinaReader,
+    );
+  }
+
+  ForumAgentContext _buildAgentContext(
+    List<Post> posts,
+    Map<int, String> postIdsBySeq,
+  ) {
+    final repo = ref.read(forumRepositoryProvider);
+    final source = ForumIntelligenceSource(
+      repo,
+      ref.read(summaryStoreProvider),
+      ref.read(hotRadarStoreProvider),
+      () => ref.read(boardIntelligenceProvider),
+    );
+    return ForumAgentContext(
+      repository: repo,
+      intelligenceSource: source,
+      currentThreadId: widget.selection.threadId,
+      currentThreadPosts: posts,
+      currentPostIdsBySequence: postIdsBySeq,
+    );
+  }
 
   final _streamDisplay = AiTextBuffer();
   LlmCancelToken? _cancelToken;
@@ -242,6 +323,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       _qaCancelToken = null;
       _generating = false;
       _qaGenerating = false;
+      _summaryLedger = null;
+      _qaLedger = null;
+      _summarySkippedTools.clear();
+      _qaSkippedTools.clear();
       _resolvedBoard = null;
       _mode = _defaultModeForBoard(_boardId);
       _activeTab = widget.initialTab;
@@ -378,9 +463,22 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   Future<void> _generate({required bool forceRegenerate}) async {
     final settings = ref.read(appSettingsProvider);
     final deps = ref.read(appDependenciesProvider);
+    final webConfig = _effectiveWebSearchConfig(settings);
     final provider = widget.providerBuilder != null
         ? widget.providerBuilder!(settings)
-        : deps.createLlmProvider(settings);
+        : deps.createLlmProvider(
+            settings,
+            featureTag: 'thread_summary',
+            webSearchConfigOverride: webConfig,
+            onProtocolNegotiated: (baseUrl, model, protocol) {
+              if (!mounted) return;
+              unawaited(
+                ref
+                    .read(appSettingsProvider.notifier)
+                    .recordNegotiatedProtocol(baseUrl, model, protocol),
+              );
+            },
+          );
 
     if (provider == null) {
       setState(() {
@@ -393,9 +491,16 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
     final token = LlmCancelToken();
     _cancelToken = token;
+    _summarySkippedTools.clear();
 
     setState(() {
       _generating = true;
+      _summaryLedger = const AiStepLedgerSnapshot(
+        phase: AiRunPhase.tooling,
+        steps: <AiStepEntry>[],
+        elapsedMs: 0,
+        headline: '整理全帖楼层',
+      );
       _progress = const AiStageProgress(
         stepIndex: 1,
         totalSteps: 2,
@@ -425,6 +530,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         throw StateError('当前帖子尚无可用于总结的楼层内容');
       }
 
+      final seqMap = <int, String>{
+        for (var i = 0; i < posts.length; i++) i + 1: posts[i].id,
+      };
       final service = ThreadSummaryService(
         provider: provider,
         prompts: _prompts,
@@ -432,6 +540,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         usageLedger: ref.read(usageLedgerProvider),
         model: settings.llmModel.isEmpty ? 'gpt-6.1-terra' : settings.llmModel,
         budget: settings.toBudgetConfig(),
+        webSearchConfig: webConfig,
+        agentForum: _buildAgentContext(posts, seqMap),
       );
 
       final result = await service.summarize(
@@ -443,11 +553,30 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         forceRegenerate: forceRegenerate,
         cancelToken: token,
         boardName: _boardName,
+        webSearchEnabled: webConfig.isEnabled,
         onProgress: (p) {
           if (mounted && _cancelToken == token) setState(() => _progress = p);
         },
+        onStepLedger: (snapshot) {
+          if (mounted && _cancelToken == token) {
+            setState(() => _summaryLedger = snapshot);
+          }
+        },
+        onToolSkipRequested: _summarySkippedTools.contains,
         onTextDelta: (delta) {
-          if (mounted && !token.isCancelled) _streamDisplay.append(delta);
+          if (mounted && !token.isCancelled) {
+            if (_summaryLedger?.phase == AiRunPhase.tooling) {
+              setState(
+                () => _summaryLedger = AiStepLedgerSnapshot(
+                  phase: AiRunPhase.streaming,
+                  headline: '正在撰写脉络总结…',
+                  steps: _summaryLedger?.steps ?? const <AiStepEntry>[],
+                  elapsedMs: _summaryLedger?.elapsedMs ?? 0,
+                ),
+              );
+            }
+            _streamDisplay.append(delta);
+          }
         },
       );
 
@@ -512,9 +641,22 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
     final settings = ref.read(appSettingsProvider);
     final deps = ref.read(appDependenciesProvider);
+    final webConfig = _effectiveWebSearchConfig(settings);
     final provider = widget.providerBuilder != null
         ? widget.providerBuilder!(settings)
-        : deps.createLlmProvider(settings);
+        : deps.createLlmProvider(
+            settings,
+            featureTag: 'thread_qa',
+            webSearchConfigOverride: webConfig,
+            onProtocolNegotiated: (baseUrl, model, protocol) {
+              if (!mounted) return;
+              unawaited(
+                ref
+                    .read(appSettingsProvider.notifier)
+                    .recordNegotiatedProtocol(baseUrl, model, protocol),
+              );
+            },
+          );
 
     if (provider == null) {
       setState(() {
@@ -527,6 +669,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
     final token = LlmCancelToken();
     _qaCancelToken = token;
+    _qaSkippedTools.clear();
     if (!refresh) _qaController.clear();
     final focusId = _focusedPostId;
     final focusFloor = _focusedFloor;
@@ -535,6 +678,12 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       _activeTab = AiStudioTab.qa;
       _qaGenerating = true;
       _qaLimit = null;
+      _qaLedger = AiStepLedgerSnapshot(
+        phase: AiRunPhase.tooling,
+        steps: const <AiStepEntry>[],
+        elapsedMs: 0,
+        headline: refresh ? '生成新一批追问' : '整理追问上下文',
+      );
       _qaProgress = AiStageProgress(
         stepIndex: 1,
         totalSteps: refresh ? 1 : 2,
@@ -549,16 +698,18 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
     try {
       final repo = ref.read(forumRepositoryProvider);
-      final qaService = ThreadQaService(
-        provider: provider,
-        store: ref.read(threadQaStoreProvider),
-        prompts: _prompts,
-        usageLedger: ref.read(usageLedgerProvider),
-        model: settings.llmModel.isEmpty ? 'gpt-6.1-terra' : settings.llmModel,
-        budget: settings.toBudgetConfig(),
-      );
-
       if (refresh) {
+        final qaService = ThreadQaService(
+          provider: provider,
+          store: ref.read(threadQaStoreProvider),
+          prompts: _prompts,
+          usageLedger: ref.read(usageLedgerProvider),
+          model: settings.llmModel.isEmpty
+              ? 'gpt-6.1-terra'
+              : settings.llmModel,
+          budget: settings.toBudgetConfig(),
+          webSearchConfig: webConfig,
+        );
         final session = await qaService.refreshFollowups(
           repo.siteId,
           widget.selection.threadId,
@@ -588,6 +739,20 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         throw StateError('当前帖子尚无可用于问答的楼层内容');
       }
 
+      final seqMap = <int, String>{
+        for (var i = 0; i < posts.length; i++) i + 1: posts[i].id,
+      };
+      final qaService = ThreadQaService(
+        provider: provider,
+        store: ref.read(threadQaStoreProvider),
+        prompts: _prompts,
+        usageLedger: ref.read(usageLedgerProvider),
+        model: settings.llmModel.isEmpty ? 'gpt-6.1-terra' : settings.llmModel,
+        budget: settings.toBudgetConfig(),
+        webSearchConfig: webConfig,
+        agentForum: _buildAgentContext(posts, seqMap),
+      );
+
       setState(
         () => _qaProgress = AiStageProgress(
           stepIndex: 2,
@@ -608,8 +773,27 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         question: question,
         history: List<ThreadQaTurn>.of(_qaTurns),
         focusedPostId: focusId,
+        webSearchEnabled: webConfig.isEnabled,
+        onStepLedger: (snapshot) {
+          if (mounted && _qaCancelToken == token) {
+            setState(() => _qaLedger = snapshot);
+          }
+        },
+        onToolSkipRequested: _qaSkippedTools.contains,
         onTextDelta: (delta) {
-          if (mounted && !token.isCancelled) _qaStreamDisplay.append(delta);
+          if (mounted && !token.isCancelled) {
+            if (_qaLedger?.phase == AiRunPhase.tooling) {
+              setState(
+                () => _qaLedger = AiStepLedgerSnapshot(
+                  phase: AiRunPhase.streaming,
+                  headline: '正在撰写回答…',
+                  steps: _qaLedger?.steps ?? const <AiStepEntry>[],
+                  elapsedMs: _qaLedger?.elapsedMs ?? 0,
+                ),
+              );
+            }
+            _qaStreamDisplay.append(delta);
+          }
         },
         cancelToken: token,
       );
@@ -756,6 +940,85 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     final postId = _resolvePostId(seq, fromQa: fromQa);
     if (postId == null || postId.isEmpty) return;
     widget.onLocatePost(postId);
+  }
+
+  Map<String, EditorialCitationData> _buildCitationsMap({
+    required bool fromQa,
+    List<AiCitationSource> extraCitations = const <AiCitationSource>[],
+  }) {
+    final map = <String, EditorialCitationData>{};
+    final seqMap = fromQa
+        ? (_qaPostIdsBySeq.isNotEmpty
+              ? _qaPostIdsBySeq
+              : (_cached?.postIdsBySequence ?? const <int, String>{}))
+        : (_cached?.postIdsBySequence ?? _qaPostIdsBySeq);
+
+    for (final entry in seqMap.entries) {
+      final seq = entry.key;
+      final postId = entry.value;
+      final post = _postIndexById[postId];
+      final floorNum = post?.floor ?? seq;
+      final author = post?.authorName.trim() ?? '';
+      final plain = post == null
+          ? ''
+          : post.content.plainText().replaceAll(RegExp(r'\s+'), ' ').trim();
+      final excerpt = plain.length > 220
+          ? '${plain.substring(0, 219)}…'
+          : plain;
+      map['$seq'] = EditorialCitationData(
+        key: '$seq',
+        voice: EditorialCitationVoice.floor,
+        code: '#$floorNum',
+        contextLabel: author,
+        title: author.isEmpty ? '#$floorNum 楼' : '#$floorNum · $author',
+        excerpt: excerpt,
+        meta: post == null
+            ? ''
+            : '${post.postedAt.toLocal().month}/${post.postedAt.toLocal().day} ${post.postedAt.toLocal().hour.toString().padLeft(2, '0')}:${post.postedAt.toLocal().minute.toString().padLeft(2, '0')}',
+        primaryActionLabel: '定位到 #$floorNum 楼',
+        secondaryActionLabel: '追问此楼',
+        onPrimaryAction: () => _handleCitationTap(seq, fromQa: fromQa),
+        onSecondaryAction: () => setState(() {
+          _activeTab = AiStudioTab.qa;
+          _focusedPostId = postId;
+          _focusedFloor = floorNum;
+        }),
+      );
+    }
+
+    for (final src in extraCitations) {
+      if (src.key.isEmpty) continue;
+      if (src.kind == AiCitationKind.web) {
+        final url = src.url ?? '';
+        map[src.key] = EditorialCitationData(
+          key: src.key,
+          voice: EditorialCitationVoice.web,
+          code: '↗',
+          contextLabel: src.label.isNotEmpty
+              ? src.label
+              : extractWebDomain(url),
+          title: src.title.isNotEmpty ? src.title : url,
+          excerpt: src.excerpt,
+          meta: url,
+          primaryActionLabel: '在浏览器打开 ↗',
+          onPrimaryAction: url.isEmpty
+              ? null
+              : () => unawaited(launchExternalCitationUrl(url)),
+        );
+      } else if (src.kind == AiCitationKind.thread) {
+        map[src.key] = EditorialCitationData(
+          key: src.key,
+          voice: EditorialCitationVoice.thread,
+          code: '¶ ${src.key}',
+          contextLabel: src.label.isNotEmpty ? src.label : src.title,
+          title: src.title,
+          excerpt: src.excerpt,
+          meta: src.meta,
+          primaryActionLabel: '查看原帖',
+        );
+      }
+    }
+    return map;
   }
 
   void _consumeLaunchIntentIfMatching(AiStudioLaunchIntent? intent) {
@@ -933,6 +1196,24 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
             ),
           ),
 
+          // 2px AI progress hairline attached to the bottom edge of the header
+          EditorialAiHairline(
+            phase: _activeTab == AiStudioTab.summary
+                ? (_generating
+                      ? (_summaryLedger != null
+                            ? mapAiRunPhase(_summaryLedger!.phase)
+                            : EditorialAiProgressPhase.tooling)
+                      : EditorialAiProgressPhase.idle)
+                : (_qaGenerating
+                      ? (_qaLedger != null
+                            ? mapAiRunPhase(_qaLedger!.phase)
+                            : EditorialAiProgressPhase.tooling)
+                      : EditorialAiProgressPhase.idle),
+            progress: _activeTab == AiStudioTab.summary
+                ? _progress.fraction
+                : _qaProgress.fraction,
+          ),
+
           if (_activeTab == AiStudioTab.qa && _qaLimit != null)
             EditorialStatusBanner(
               tone: EditorialBannerTone.warn,
@@ -1008,7 +1289,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         controller: widget.scrollController,
         padding: const EdgeInsets.all(16),
         children: <Widget>[
-          _progressCard(_progress, _cancelGeneration),
+          _buildLedgerCard(
+            ledger: _summaryLedger,
+            fallbackProgress: _progress,
+            running: true,
+            onStop: _cancelGeneration,
+            skippedTools: _summarySkippedTools,
+          ),
           const SizedBox(height: 14),
           StreamingAiMarkdown(
             buffer: _streamDisplay,
@@ -1091,11 +1378,38 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                 ),
               ),
             ),
+          if (_cached!.auditSummary.isNotEmpty ||
+              (_summaryLedger != null &&
+                  _summaryLedger!.steps.isNotEmpty)) ...<Widget>[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: EditorialLiveStepLedger(
+                phase: EditorialAiProgressPhase.completed,
+                headline: _cached!.auditSummary.isNotEmpty
+                    ? _cached!.auditSummary
+                    : (_summaryLedger?.buildReceiptSummary() ?? '已完成脉络分析'),
+                receiptSummary: _cached!.auditSummary.isNotEmpty
+                    ? _cached!.auditSummary
+                    : (_summaryLedger?.buildReceiptSummary() ?? ''),
+                steps: _summaryLedger == null
+                    ? const <EditorialLiveStep>[]
+                    : mapAiStepEntries(_summaryLedger!.steps),
+                elapsedMs: _summaryLedger?.elapsedMs ?? 0,
+                initiallyExpanded: false,
+              ),
+            ),
+          ],
           AiEditorialMarkdownView(
             markdown: _cached!.summaryMd,
+            citationsByKey: _buildCitationsMap(
+              fromQa: false,
+              extraCitations: _cached!.citations,
+            ),
             onTapFloorCitation: (seq) => _handleCitationTap(seq, fromQa: false),
             citationPreviewBuilder: (seq) =>
                 _buildCitationPreview(seq, fromQa: false),
+            onTapWebCitation: (_, citation) =>
+                citation?.onPrimaryAction?.call(),
           ),
           const SizedBox(height: 16),
           // Gentle bridge into grounded Q&A right at the end of summary
@@ -1219,7 +1533,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
       children: <Widget>[
         if (_qaGenerating) ...<Widget>[
-          _progressCard(_qaProgress, _cancelQaGeneration),
+          _buildLedgerCard(
+            ledger: _qaLedger,
+            fallbackProgress: _qaProgress,
+            running: true,
+            onStop: _cancelQaGeneration,
+            skippedTools: _qaSkippedTools,
+          ),
           const SizedBox(height: 14),
         ],
         if (_qaTurns.isEmpty && !_qaGenerating) ...<Widget>[
@@ -1335,85 +1655,96 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
           const SizedBox(height: 8),
           DejavuSurface(
             color: tokens.bgCanvas,
-            child: IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Container(
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  left: BorderSide(
                     width: 2.5,
                     color: tokens.accentAi.withValues(
                       alpha: tokens.isDark ? 0.55 : 0.42,
                     ),
                   ),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(13, 14, 14, 10),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          AiEditorialMarkdownView(
-                            markdown: turn.answer,
-                            onTapFloorCitation: (seq) =>
-                                _handleCitationTap(seq, fromQa: true),
-                            citationPreviewBuilder: (seq) =>
-                                _buildCitationPreview(seq, fromQa: true),
-                          ),
-                          if (!_qaGenerating) ...<Widget>[
-                            const SizedBox(height: 10),
-                            Divider(height: 1, color: tokens.borderHairline),
-                            const SizedBox(height: 6),
-                            Wrap(
-                              spacing: 4,
-                              runSpacing: 4,
-                              alignment: WrapAlignment.end,
-                              children: <Widget>[
-                                EditorialButton(
-                                  label: '编辑重问',
-                                  icon: FLucideIcons.pencil,
-                                  compact: true,
-                                  variant: EditorialButtonVariant.ghost,
-                                  onPressed: () {
-                                    unawaited(HapticFeedback.selectionClick());
-                                    setState(() {
-                                      _editing = index;
-                                      _qaController.text = turn.question;
-                                    });
-                                  },
-                                ),
-                                EditorialButton(
-                                  label: _copiedTurnIndex == index
-                                      ? '已复制'
-                                      : '复制',
-                                  icon: _copiedTurnIndex == index
-                                      ? FLucideIcons.check
-                                      : FLucideIcons.copy,
-                                  compact: true,
-                                  variant: EditorialButtonVariant.ghost,
-                                  onPressed: () {
-                                    unawaited(
-                                      Clipboard.setData(
-                                        ClipboardData(text: turn.answer),
-                                      ),
-                                    );
-                                    unawaited(HapticFeedback.lightImpact());
-                                    _markCopied(turnIndex: index);
-                                  },
-                                ),
-                                EditorialButton(
-                                  label: '重新生成',
-                                  icon: FLucideIcons.refreshCw,
-                                  compact: true,
-                                  variant: EditorialButtonVariant.ghost,
-                                  onPressed: () =>
-                                      _askQuestion(turn.question, index: index),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ],
+                ),
+              ),
+              padding: const EdgeInsets.fromLTRB(13, 14, 14, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  if (turn.auditSummary.isNotEmpty) ...<Widget>[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: EditorialLiveStepLedger(
+                        phase: EditorialAiProgressPhase.completed,
+                        headline: turn.auditSummary,
+                        receiptSummary: turn.auditSummary,
+                        steps: const <EditorialLiveStep>[],
+                        initiallyExpanded: false,
                       ),
                     ),
+                  ],
+                  AiEditorialMarkdownView(
+                    markdown: turn.answer,
+                    citationsByKey: _buildCitationsMap(
+                      fromQa: true,
+                      extraCitations: turn.citations,
+                    ),
+                    onTapFloorCitation: (seq) =>
+                        _handleCitationTap(seq, fromQa: true),
+                    citationPreviewBuilder: (seq) =>
+                        _buildCitationPreview(seq, fromQa: true),
+                    onTapWebCitation: (_, citation) =>
+                        citation?.onPrimaryAction?.call(),
                   ),
+                  if (!_qaGenerating) ...<Widget>[
+                    const SizedBox(height: 10),
+                    Divider(height: 1, color: tokens.borderHairline),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      alignment: WrapAlignment.end,
+                      children: <Widget>[
+                        EditorialButton(
+                          label: '编辑重问',
+                          icon: FLucideIcons.pencil,
+                          compact: true,
+                          variant: EditorialButtonVariant.ghost,
+                          onPressed: () {
+                            unawaited(HapticFeedback.selectionClick());
+                            setState(() {
+                              _editing = index;
+                              _qaController.text = turn.question;
+                            });
+                          },
+                        ),
+                        EditorialButton(
+                          label: _copiedTurnIndex == index ? '已复制' : '复制',
+                          icon: _copiedTurnIndex == index
+                              ? FLucideIcons.check
+                              : FLucideIcons.copy,
+                          compact: true,
+                          variant: EditorialButtonVariant.ghost,
+                          onPressed: () {
+                            unawaited(
+                              Clipboard.setData(
+                                ClipboardData(text: turn.answer),
+                              ),
+                            );
+                            unawaited(HapticFeedback.lightImpact());
+                            _markCopied(turnIndex: index);
+                          },
+                        ),
+                        EditorialButton(
+                          label: '重新生成',
+                          icon: FLucideIcons.refreshCw,
+                          compact: true,
+                          variant: EditorialButtonVariant.ghost,
+                          onPressed: () =>
+                              _askQuestion(turn.question, index: index),
+                        ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1742,6 +2073,24 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
               ],
               Row(
                 children: <Widget>[
+                  EditorialWebSearchTogglePill(
+                    key: const Key('ai_qa_web_search_toggle'),
+                    enabled: _isSessionWebSearchOn(settings),
+                    compact: true,
+                    tooltip: describeActiveWebSearchEngine(
+                      baseUrl: settings.llmBaseUrl,
+                      config: _effectiveWebSearchConfig(settings),
+                    ),
+                    onToggle: () {
+                      unawaited(HapticFeedback.selectionClick());
+                      setState(() {
+                        _sessionWebSearchOverride = !_isSessionWebSearchOn(
+                          settings,
+                        );
+                      });
+                    },
+                  ),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: TextField(
                       key: const Key('ai_qa_input'),
@@ -1816,13 +2165,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                           borderRadius: BorderRadius.circular(
                             DejavuThemeTokens.rPill,
                           ),
-                          child: const SizedBox(
+                          child: SizedBox(
                             width: 34,
                             height: 34,
                             child: Icon(
                               FLucideIcons.arrowUp,
                               size: 16,
-                              color: Color(0xFFFCFBF8),
+                              color: tokens.editorialFilledInk,
                             ),
                           ),
                         ),

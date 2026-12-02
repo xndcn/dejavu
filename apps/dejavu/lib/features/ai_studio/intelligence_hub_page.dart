@@ -10,6 +10,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
 import '../../core/board_scope_picker.dart';
+import 'ai_studio_ui_bridge.dart';
+import 'forum_agent_context.dart';
 import 'forum_intelligence_source.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 import 'markdown_editorial_view.dart';
@@ -284,8 +286,78 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
   IntelligenceEdition? _edition;
   StoredDailyDigest? _legacy;
   AiStageProgress? _progress;
+  AiStepLedgerSnapshot? _stepLedger;
+  final Set<String> _skippedTools = <String>{};
+  bool? _sessionWebSearchOverride;
   LlmCancelToken? _running;
   LlmCancelToken? _skip;
+
+  bool _isWebSearchOn(AppSettings settings) =>
+      _sessionWebSearchOverride ??
+      (settings.webSearchMode != AiWebSearchMode.off);
+
+  AiWebSearchConfig _effectiveWebSearchConfig(AppSettings settings) {
+    if (!_isWebSearchOn(settings)) {
+      return settings.toWebSearchConfig(sessionEnabled: false);
+    }
+    final mode = settings.webSearchMode == AiWebSearchMode.off
+        ? AiWebSearchMode.auto
+        : settings.webSearchMode;
+    return AiWebSearchConfig(
+      mode: mode,
+      searxngUrl: settings.searxngUrl.trim(),
+      allowJinaReader: settings.allowJinaReader,
+    );
+  }
+
+  Map<String, EditorialCitationData> _buildEditionCitations(
+    IntelligenceEdition edition,
+  ) {
+    final map = <String, EditorialCitationData>{};
+    final refs = edition.citations;
+    for (var i = 0; i < refs.length; i++) {
+      final src = refs[i];
+      final key = 'T${i + 1}';
+      final board = src.boardId.isNotEmpty
+          ? _source.repo.catalog.label(src.boardId)
+          : '';
+      final shortLabel = src.title.length > 14
+          ? '${src.title.substring(0, 13)}…'
+          : src.title;
+      map[key] = EditorialCitationData(
+        key: key,
+        voice: EditorialCitationVoice.thread,
+        code: '¶ $key',
+        contextLabel: shortLabel,
+        title: src.title,
+        excerpt: src.excerpt.isNotEmpty
+            ? ThreadSummaryService.extractLeadBrief(src.excerpt, maxChars: 200)
+            : '',
+        meta: board,
+        primaryActionLabel: '打开原帖',
+        onPrimaryAction: () => _open(src),
+      );
+    }
+    for (final web in edition.webCitations) {
+      if (web.key.isEmpty) continue;
+      final url = web.url ?? '';
+      map[web.key] = EditorialCitationData(
+        key: web.key,
+        voice: EditorialCitationVoice.web,
+        code: '↗',
+        contextLabel: web.label.isNotEmpty ? web.label : extractWebDomain(url),
+        title: web.title.isNotEmpty ? web.title : url,
+        excerpt: web.excerpt,
+        meta: url,
+        primaryActionLabel: '在浏览器打开 ↗',
+        onPrimaryAction: url.isEmpty
+            ? null
+            : () => unawaited(launchExternalCitationUrl(url)),
+      );
+    }
+    return map;
+  }
+
   late final StreamSubscription<List<WatchlistTopic>> _subscription;
   StreamSubscription<Object?>? _localChanges;
   int _revision = 0;
@@ -423,10 +495,27 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
     if (_running != null) return;
     final settings = ref.read(appSettingsProvider);
     final deps = ref.read(appDependenciesProvider);
+    final webConfig = _effectiveWebSearchConfig(settings);
     final provider = syncOnly
         ? null
         : (widget.hub.providerBuilder == null
-              ? deps.createLlmProvider(settings)
+              ? deps.createLlmProvider(
+                  settings,
+                  featureTag: _recap
+                      ? 'daily_recap'
+                      : _watch
+                      ? 'watchlist_radar'
+                      : 'topic_broadsheet',
+                  webSearchConfigOverride: webConfig,
+                  onProtocolNegotiated: (baseUrl, model, protocol) {
+                    if (!mounted) return;
+                    unawaited(
+                      ref
+                          .read(appSettingsProvider.notifier)
+                          .recordNegotiatedProtocol(baseUrl, model, protocol),
+                    );
+                  },
+                )
               : widget.hub.providerBuilder!(settings));
     if (!syncOnly && provider == null) {
       setState(() => _error = '请先在设置中配置 AI 模型端点');
@@ -436,10 +525,17 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
     final token = LlmCancelToken();
     final peek = LlmCancelToken();
     _revision++;
+    _skippedTools.clear();
     setState(() {
       _running = token;
       _skip = peek;
       _error = null;
+      _stepLedger = const AiStepLedgerSnapshot(
+        phase: AiRunPhase.tooling,
+        steps: <AiStepEntry>[],
+        elapsedMs: 0,
+        headline: '整理本地素材',
+      );
       _progress = AiStageProgress(
         stepIndex: 1,
         totalSteps: _recap
@@ -457,8 +553,24 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
       if (mounted && !token.isCancelled) setState(() => _progress = p);
     }
 
+    void reportLedger(AiStepLedgerSnapshot snapshot) {
+      if (mounted && !token.isCancelled) setState(() => _stepLedger = snapshot);
+    }
+
     void delta(String s) {
-      if (mounted && !token.isCancelled) _buffer.append(s);
+      if (mounted && !token.isCancelled) {
+        if (_stepLedger?.phase == AiRunPhase.tooling) {
+          setState(
+            () => _stepLedger = AiStepLedgerSnapshot(
+              phase: AiRunPhase.streaming,
+              headline: '正在撰写简报正文…',
+              steps: _stepLedger?.steps ?? const <AiStepEntry>[],
+              elapsedMs: _stepLedger?.elapsedMs ?? 0,
+            ),
+          );
+        }
+        _buffer.append(s);
+      }
     }
 
     try {
@@ -478,12 +590,17 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
           ),
         );
       } else {
+        final agentForum = ForumAgentContext(
+          repository: _source.repo,
+          intelligenceSource: _source,
+        );
         final request = EditorialRequest(
           provider: provider!,
           usageLedger: ref.read(usageLedgerProvider),
           model: settings.llmModel,
           budget: settings.toBudgetConfig(),
           prompts: _prompts,
+          webSearchConfig: webConfig,
         );
         switch (widget.tab) {
           case IntelligenceHubTab.dailyRecap:
@@ -496,7 +613,10 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
               cancelToken: token,
               skipPeek: peek,
               topics: _topics,
+              agentForum: agentForum,
+              webSearchEnabled: webConfig.isEnabled,
               onProgress: report,
+              onStepLedger: reportLedger,
               onTextDelta: delta,
             );
           case IntelligenceHubTab.watchlistRadar:
@@ -506,7 +626,10 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
               _topics,
               filter: _scope,
               cancelToken: token,
+              agentForum: agentForum,
+              webSearchEnabled: webConfig.isEnabled,
               onProgress: report,
+              onStepLedger: reportLedger,
               onTextDelta: delta,
             );
           case IntelligenceHubTab.topicBroadsheet:
@@ -518,7 +641,10 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
               _date,
               topics: _topics,
               cancelToken: token,
+              agentForum: agentForum,
+              webSearchEnabled: webConfig.isEnabled,
               onProgress: report,
+              onStepLedger: reportLedger,
               onTextDelta: delta,
             );
         }
@@ -1013,6 +1139,7 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
     );
     final type = DejavuTypography.of(context);
     final tokens = DejavuThemeTokens.of(context);
+    final settings = ref.watch(appSettingsProvider);
     final error = _error;
     final errorMessage = error is LlmException
         ? error.message
@@ -1038,287 +1165,637 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
     final enabledTopics = _topics.where((t) => t.enabled).toList();
     final grouped = _groupedHits;
 
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 760),
-        child: Material(
-          type: MaterialType.transparency,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(18, 18, 18, 92),
-            children: <Widget>[
-              // Broadsheet Masthead
-              Wrap(
-                spacing: 12,
-                runSpacing: 10,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.end,
-                children: <Widget>[
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        _recap
-                            ? "YESTERDAY'S RECAP · ${_source.repo.adapter.displayName}"
-                            : _watch
-                            ? 'WATCHLIST RADAR · ${_source.repo.adapter.displayName}'
-                            : 'COMMUNITY EDITION · ${_source.repo.adapter.displayName}',
-                        style: type.microCaps.copyWith(color: tokens.accentAi),
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        _watch
-                            ? widget.tab.title
-                            : '${widget.tab.title} · $_date',
-                        style: type.masthead.copyWith(fontSize: 23),
-                      ),
-                    ],
-                  ),
-                  if (p == null)
-                    EditorialButton(
-                      label: result == null ? _primaryCtaLabel : '重新生成',
-                      icon: result == null
-                          ? FLucideIcons.sparkles
-                          : FLucideIcons.refreshCw,
-                      compact: true,
-                      variant: EditorialButtonVariant.ai,
-                      onPressed: _run,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 11),
-              EditorialDatelineRule(
-                leading: _recap
-                    ? 'DAILY RECAP · 48H ARCHIVE'
-                    : _watch
-                    ? 'WATCHLIST · LIVE SIGNALS'
-                    : '24H EDITION · COMMUNITY TOPICS',
-                trailing: _source.repo.adapter.displayName,
-              ),
-              const SizedBox(height: 12),
-
-              // 14-Day History Date Capsule Strip
-              if (!_watch) ...<Widget>[
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: <Widget>[
-                      for (final (i, key) in _dates.indexed) ...<Widget>[
-                        TactilePress(
-                          enabled: _running == null,
-                          child: InkWell(
-                            onTap: _running != null
-                                ? null
-                                : () {
-                                    unawaited(HapticFeedback.selectionClick());
-                                    setState(() {
-                                      _date = key;
-                                      _edition = null;
-                                      _legacy = null;
-                                      _alerts = <EditionSource>[];
-                                      _stats = <String, int>{};
-                                      _error = null;
-                                    });
-                                    unawaited(_load());
-                                  },
-                            borderRadius: BorderRadius.circular(
-                              DejavuThemeTokens.rPill,
-                            ),
-                            hoverColor: tokens.accentAi.withValues(alpha: 0.06),
-                            splashColor: tokens.accentAi.withValues(
-                              alpha: 0.12,
-                            ),
-                            child: AnimatedContainer(
-                              duration: DejavuMotion.micro(context),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 11,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: key == _date
-                                    ? tokens.accentAiSoft
-                                    : tokens.bgSurface,
-                                borderRadius: BorderRadius.circular(
-                                  DejavuThemeTokens.rPill,
-                                ),
-                                border: Border.all(
-                                  color: key == _date
-                                      ? tokens.accentAi.withValues(alpha: 0.42)
-                                      : tokens.borderHairline,
-                                ),
-                              ),
-                              child: Text(
-                                _recap && i == 0 ? '$key · 昨日' : key,
-                                style: type.metaMono.copyWith(
-                                  color: key == _date
-                                      ? tokens.accentAi
-                                      : tokens.inkSecondary,
-                                  fontWeight: key == _date
-                                      ? FontWeight.w600
-                                      : FontWeight.w400,
-                                ),
+    return Column(
+      children: <Widget>[
+        EditorialAiHairline(
+          phase: p == null
+              ? EditorialAiProgressPhase.idle
+              : (_stepLedger != null
+                    ? mapAiRunPhase(_stepLedger!.phase)
+                    : EditorialAiProgressPhase.tooling),
+          progress: p?.fraction ?? 0,
+        ),
+        Expanded(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: Material(
+                type: MaterialType.transparency,
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(18, 18, 18, 92),
+                  children: <Widget>[
+                    // Broadsheet Masthead
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 10,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.end,
+                      children: <Widget>[
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              _recap
+                                  ? "YESTERDAY'S RECAP · ${_source.repo.adapter.displayName}"
+                                  : _watch
+                                  ? 'WATCHLIST RADAR · ${_source.repo.adapter.displayName}'
+                                  : 'COMMUNITY EDITION · ${_source.repo.adapter.displayName}',
+                              style: type.microCaps.copyWith(
+                                color: tokens.accentAi,
                               ),
                             ),
-                          ),
+                            const SizedBox(height: 5),
+                            Text(
+                              _watch
+                                  ? widget.tab.title
+                                  : '${widget.tab.title} · $_date',
+                              style: type.masthead.copyWith(fontSize: 23),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 6),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-              ],
-
-              // Active Stage Progress + Streaming Box
-              if (p != null) ...<Widget>[
-                EditorialStageProgressCard(
-                  stepIndex: p.stepIndex,
-                  totalSteps: p.totalSteps,
-                  title: p.title,
-                  fraction: p.fraction,
-                  detail: p.detail,
-                  onStop: _running!.cancel,
-                  onSkip: p.canSkip ? _skip!.cancel : null,
-                ),
-                const SizedBox(height: 12),
-                ValueListenableBuilder<String>(
-                  valueListenable: _buffer,
-                  builder: (_, text, _) {
-                    if (text.isEmpty) return const SizedBox.shrink();
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: DejavuSurface(
-                        padding: const EdgeInsets.all(18),
-                        child: StreamingAiMarkdown(
-                          buffer: _buffer,
-                          placeholder: const SizedBox.shrink(),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ],
-
-              // Banners
-              if (_stale && result != null) ...<Widget>[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                  child: EditorialStatusBanner(
-                    tone: EditorialBannerTone.ai,
-                    message: '提示词已更新，可重新生成',
-                    actionLabel: '重新生成',
-                    onAction: _running == null ? _run : null,
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-              if (error != null) ...<Widget>[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                  child: EditorialStatusBanner(
-                    tone: EditorialBannerTone.warn,
-                    message: errorMessage,
-                    actionLabel: errorAction,
-                    wrapActionOnNarrow: error is LlmOutputLimitException,
-                    onAction: onErrorAction,
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-
-              // ==================== TAB 1: RECAP TOP SECTIONS ====================
-              if (_recap) ...<Widget>[
-                _buildReadingImprintCard(tokens, type),
-                if (_alerts.isNotEmpty) ...<Widget>[
-                  _buildSectionHeader(
-                    '看完后的新动态',
-                    trailing: '点击直达上次楼层',
-                    accent: tokens.accentEditorial,
-                    icon: FLucideIcons.trendingUp,
-                  ),
-                  for (final s in _alerts) ...<Widget>[
-                    _buildThreadCard(
-                      s,
-                      badgeText: '+${s.deltaReplies} 新回复',
-                      badgeColor: tokens.accentEditorial,
-                      badgeIcon: FLucideIcons.messageSquare,
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                ],
-                if (p == null && result == null) ...<Widget>[
-                  const SizedBox(height: 12),
-                  _buildEditionLeadNote(tokens, type),
-                ],
-              ],
-
-              // ==================== TAB 2: WATCHLIST CONTROLS & HITS ====================
-              if (_watch) ...<Widget>[
-                DejavuSurface(
-                  padding: const EdgeInsets.all(15),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: <Widget>[
-                          Text(
-                            '已订阅主题 (${enabledTopics.length})',
-                            style: type.microCaps,
-                          ),
+                        if (p == null)
                           Wrap(
-                            spacing: 6,
+                            spacing: 8,
                             runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: <Widget>[
-                              EditorialButton(
-                                label: '管理关注主题',
-                                icon: FLucideIcons.slidersHorizontal,
-                                compact: true,
-                                variant: EditorialButtonVariant.subtle,
-                                onPressed: _running != null
-                                    ? null
-                                    : _openWatchlistSheet,
+                              EditorialWebSearchTogglePill(
+                                key: const Key('hub_web_search_toggle'),
+                                enabled: _isWebSearchOn(settings),
+                                tooltip: describeActiveWebSearchEngine(
+                                  baseUrl: settings.llmBaseUrl,
+                                  config: _effectiveWebSearchConfig(settings),
+                                ),
+                                onToggle: () {
+                                  unawaited(HapticFeedback.selectionClick());
+                                  setState(() {
+                                    _sessionWebSearchOverride = !_isWebSearchOn(
+                                      settings,
+                                    );
+                                  });
+                                },
                               ),
                               EditorialButton(
-                                label: '同步最新帖',
-                                icon: FLucideIcons.refreshCw,
+                                label: result == null
+                                    ? _primaryCtaLabel
+                                    : '重新生成',
+                                icon: result == null
+                                    ? FLucideIcons.sparkles
+                                    : FLucideIcons.refreshCw,
                                 compact: true,
-                                variant: EditorialButtonVariant.subtle,
-                                onPressed: _running != null
-                                    ? null
-                                    : () => _run(syncOnly: true),
+                                variant: EditorialButtonVariant.ai,
+                                onPressed: _run,
                               ),
                             ],
                           ),
-                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 11),
+                    EditorialDatelineRule(
+                      leading: _recap
+                          ? 'DAILY RECAP · 48H ARCHIVE'
+                          : _watch
+                          ? 'WATCHLIST · LIVE SIGNALS'
+                          : '24H EDITION · COMMUNITY TOPICS',
+                      trailing: _source.repo.adapter.displayName,
+                    ),
+                    const SizedBox(height: 12),
+
+                    // 14-Day History Date Capsule Strip
+                    if (!_watch) ...<Widget>[
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: <Widget>[
+                            for (final (i, key) in _dates.indexed) ...<Widget>[
+                              TactilePress(
+                                enabled: _running == null,
+                                child: InkWell(
+                                  onTap: _running != null
+                                      ? null
+                                      : () {
+                                          unawaited(
+                                            HapticFeedback.selectionClick(),
+                                          );
+                                          setState(() {
+                                            _date = key;
+                                            _edition = null;
+                                            _legacy = null;
+                                            _alerts = <EditionSource>[];
+                                            _stats = <String, int>{};
+                                            _error = null;
+                                          });
+                                          unawaited(_load());
+                                        },
+                                  borderRadius: BorderRadius.circular(
+                                    DejavuThemeTokens.rPill,
+                                  ),
+                                  hoverColor: tokens.accentAi.withValues(
+                                    alpha: 0.06,
+                                  ),
+                                  splashColor: tokens.accentAi.withValues(
+                                    alpha: 0.12,
+                                  ),
+                                  child: AnimatedContainer(
+                                    duration: DejavuMotion.micro(context),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 11,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: key == _date
+                                          ? tokens.accentAiSoft
+                                          : tokens.bgSurface,
+                                      borderRadius: BorderRadius.circular(
+                                        DejavuThemeTokens.rPill,
+                                      ),
+                                      border: Border.all(
+                                        color: key == _date
+                                            ? tokens.accentAi.withValues(
+                                                alpha: 0.42,
+                                              )
+                                            : tokens.borderHairline,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      _recap && i == 0 ? '$key · 昨日' : key,
+                                      style: type.metaMono.copyWith(
+                                        color: key == _date
+                                            ? tokens.accentAi
+                                            : tokens.inkSecondary,
+                                        fontWeight: key == _date
+                                            ? FontWeight.w600
+                                            : FontWeight.w400,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                          ],
+                        ),
                       ),
-                      const SizedBox(height: 10),
-                      if (enabledTopics.isEmpty)
-                        Text(
-                          '尚未启用关注主题，点击「管理关注主题」添加关键词或一键导入预设。',
-                          style: type.quoteBody.copyWith(
-                            fontSize: 12.5,
-                            color: tokens.inkTertiary,
+                      const SizedBox(height: 14),
+                    ],
+
+                    // Active Live Step Ledger + Streaming Box
+                    if (p != null) ...<Widget>[
+                      EditorialLiveStepLedger(
+                        phase: _stepLedger != null
+                            ? mapAiRunPhase(_stepLedger!.phase)
+                            : EditorialAiProgressPhase.tooling,
+                        headline:
+                            _stepLedger?.headline != null &&
+                                _stepLedger!.headline!.trim().isNotEmpty
+                            ? _stepLedger!.headline!
+                            : p.title,
+                        elapsedMs: _stepLedger?.elapsedMs ?? 0,
+                        steps:
+                            _stepLedger != null && _stepLedger!.steps.isNotEmpty
+                            ? mapAiStepEntries(_stepLedger!.steps)
+                            : <EditorialLiveStep>[
+                                EditorialLiveStep(
+                                  id: 'stage_${p.stepIndex}',
+                                  title: p.title,
+                                  detail: p.detail,
+                                  toolName: p.canSkip ? 'peek_thread' : null,
+                                  status: EditorialStepStatus.running,
+                                  canSkip: p.canSkip,
+                                ),
+                              ],
+                        onStop: _running!.cancel,
+                        onSkipTool: (toolName) {
+                          setState(() => _skippedTools.add(toolName));
+                          if (toolName == 'peek_thread') _skip?.cancel();
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      ValueListenableBuilder<String>(
+                        valueListenable: _buffer,
+                        builder: (_, text, _) {
+                          if (text.isEmpty) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 14),
+                            child: DejavuSurface(
+                              padding: const EdgeInsets.all(18),
+                              child: StreamingAiMarkdown(
+                                buffer: _buffer,
+                                placeholder: const SizedBox.shrink(),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+
+                    // Banners
+                    if (_stale && result != null) ...<Widget>[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(
+                          DejavuThemeTokens.rSm,
+                        ),
+                        child: EditorialStatusBanner(
+                          tone: EditorialBannerTone.ai,
+                          message: '提示词已更新，可重新生成',
+                          actionLabel: '重新生成',
+                          onAction: _running == null ? _run : null,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (error != null) ...<Widget>[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(
+                          DejavuThemeTokens.rSm,
+                        ),
+                        child: EditorialStatusBanner(
+                          tone: EditorialBannerTone.warn,
+                          message: errorMessage,
+                          actionLabel: errorAction,
+                          wrapActionOnNarrow: error is LlmOutputLimitException,
+                          onAction: onErrorAction,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+
+                    // ==================== TAB 1: RECAP TOP SECTIONS ====================
+                    if (_recap) ...<Widget>[
+                      _buildReadingImprintCard(tokens, type),
+                      if (_alerts.isNotEmpty) ...<Widget>[
+                        _buildSectionHeader(
+                          '看完后的新动态',
+                          trailing: '点击直达上次楼层',
+                          accent: tokens.accentEditorial,
+                          icon: FLucideIcons.trendingUp,
+                        ),
+                        for (final s in _alerts) ...<Widget>[
+                          _buildThreadCard(
+                            s,
+                            badgeText: '+${s.deltaReplies} 新回复',
+                            badgeColor: tokens.accentEditorial,
+                            badgeIcon: FLucideIcons.messageSquare,
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                      ],
+                      if (p == null && result == null) ...<Widget>[
+                        const SizedBox(height: 12),
+                        _buildEditionLeadNote(tokens, type),
+                      ],
+                    ],
+
+                    // ==================== TAB 2: WATCHLIST CONTROLS & HITS ====================
+                    if (_watch) ...<Widget>[
+                      DejavuSurface(
+                        padding: const EdgeInsets.all(15),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: <Widget>[
+                                Text(
+                                  '已订阅主题 (${enabledTopics.length})',
+                                  style: type.microCaps,
+                                ),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: <Widget>[
+                                    EditorialButton(
+                                      label: '管理关注主题',
+                                      icon: FLucideIcons.slidersHorizontal,
+                                      compact: true,
+                                      variant: EditorialButtonVariant.subtle,
+                                      onPressed: _running != null
+                                          ? null
+                                          : _openWatchlistSheet,
+                                    ),
+                                    EditorialButton(
+                                      label: '同步最新帖',
+                                      icon: FLucideIcons.refreshCw,
+                                      compact: true,
+                                      variant: EditorialButtonVariant.subtle,
+                                      onPressed: _running != null
+                                          ? null
+                                          : () => _run(syncOnly: true),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            if (enabledTopics.isEmpty)
+                              Text(
+                                '尚未启用关注主题，点击「管理关注主题」添加关键词或一键导入预设。',
+                                style: type.quoteBody.copyWith(
+                                  fontSize: 12.5,
+                                  color: tokens.inkTertiary,
+                                ),
+                              )
+                            else
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: <Widget>[
+                                  for (final t in enabledTopics)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: tokens.accentAiSoft,
+                                        borderRadius: BorderRadius.circular(
+                                          DejavuThemeTokens.rPill,
+                                        ),
+                                        border: Border.all(
+                                          color: tokens.accentAi.withValues(
+                                            alpha: 0.28,
+                                          ),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        t.title,
+                                        style: type.metaMono.copyWith(
+                                          color: tokens.accentAi,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+
+                      // Board filter + unread switch
+                      DejavuSurface(
+                        color: tokens.bgSubtle.withValues(alpha: 0.65),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 13,
+                          vertical: 10,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            BoardScopePicker(
+                              catalog: _source.repo.catalog,
+                              scope: _scope,
+                              onChanged: _running != null
+                                  ? null
+                                  : (next) {
+                                      setState(() => _scope = next);
+                                      unawaited(_load());
+                                    },
+                            ),
+                            const SizedBox(height: 8),
+                            Divider(height: 1, color: tokens.borderHairline),
+                            const SizedBox(height: 8),
+                            _buildUnreadSwitchRow(tokens, type),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+
+                      // Stage 2 Directed Briefing (leads above Stage 1 hits once generated)
+                      if (result != null &&
+                          result.markdown.trim().isNotEmpty) ...<Widget>[
+                        Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              maxWidth: DejavuThemeTokens.maxReadingWidth,
+                            ),
+                            child: DejavuSurface(
+                              color: Color.alphaBlend(
+                                tokens.accentAi.withValues(
+                                  alpha: tokens.isDark ? 0.07 : 0.025,
+                                ),
+                                tokens.bgSurface,
+                              ),
+                              borderColor: tokens.accentAi.withValues(
+                                alpha: 0.30,
+                              ),
+                              padding: const EdgeInsets.all(18),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: <Widget>[
+                                  Row(
+                                    children: <Widget>[
+                                      Icon(
+                                        FLucideIcons.sparkles,
+                                        size: 13,
+                                        color: tokens.accentAi,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        '主题动态简报',
+                                        style: type.microCaps.copyWith(
+                                          color: tokens.accentAi,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  if (result
+                                      .auditSummary
+                                      .isNotEmpty) ...<Widget>[
+                                    EditorialLiveStepLedger(
+                                      phase: EditorialAiProgressPhase.completed,
+                                      headline: result.auditSummary,
+                                      receiptSummary: result.auditSummary,
+                                      steps: const <EditorialLiveStep>[],
+                                      initiallyExpanded: false,
+                                    ),
+                                    const SizedBox(height: 10),
+                                  ],
+                                  AiEditorialMarkdownView(
+                                    markdown: result.markdown,
+                                    citationsByKey: _buildEditionCitations(
+                                      result,
+                                    ),
+                                    onTapThreadTag: _cite,
+                                    onTapWebCitation: (_, citation) =>
+                                        citation?.onPrimaryAction?.call(),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  Divider(
+                                    height: 1,
+                                    color: tokens.borderHairline,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    '由 ${result.model} 整理 · 基于 ${result.sources.length} 篇相关讨论',
+                                    style: type.metaMono.copyWith(
+                                      color: tokens.inkTertiary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+
+                      // Stage 1 Grouped Hits
+                      if (grouped.isEmpty && enabledTopics.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: DejavuSurface(
+                            color: tokens.bgCanvas,
+                            padding: const EdgeInsets.all(16),
+                            child: Text(
+                              '当前筛选条件下暂无命中帖子，可尝试点击「同步最新帖」或取消「仅看未读」。',
+                              style: type.quoteBody.copyWith(
+                                fontSize: 12.5,
+                                color: tokens.inkTertiary,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
                           ),
                         )
                       else
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: <Widget>[
-                            for (final t in enabledTopics)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4.5,
+                        for (final group in grouped.entries) ...<Widget>[
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10, bottom: 8),
+                            child: Row(
+                              children: <Widget>[
+                                Container(
+                                  width: 3,
+                                  height: 14,
+                                  decoration: BoxDecoration(
+                                    color: tokens.accentAi,
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
                                 ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${group.key} · ${group.value.length} 篇',
+                                  style: type.uiLabel.copyWith(
+                                    color: tokens.accentAi,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          for (final h in group.value) ...<Widget>[
+                            _buildThreadCard(
+                              EditionSource(
+                                h.thread.id,
+                                h.thread.boardId,
+                                h.thread.title,
+                              ),
+                              detail:
+                                  '${_source.repo.catalog.label(h.thread.boardId)} · ${h.velocity.toStringAsFixed(1)} 回复/小时',
+                              showUnreadDot: h.isUnread,
+                            ),
+                            const SizedBox(height: 8),
+                          ],
+                        ],
+                    ],
+
+                    // ==================== TAB 3: EMPTY LEAD NOTE ====================
+                    if (!_recap &&
+                        !_watch &&
+                        p == null &&
+                        result == null) ...<Widget>[
+                      _buildEditionLeadNote(tokens, type),
+                      const SizedBox(height: 14),
+                    ],
+
+                    // ==================== GENERATED EDITION OUTPUT ====================
+                    if (result != null) ...<Widget>[
+                      if (_recap) ...<Widget>[
+                        if (result.read.isNotEmpty) ...<Widget>[
+                          _buildSectionHeader(
+                            '昨日已读脉络',
+                            trailing: '${result.read.length} 篇足迹',
+                            icon: FLucideIcons.bookOpen,
+                          ),
+                          for (final s in result.read) ...<Widget>[
+                            _buildThreadCard(
+                              s,
+                              detail: s.excerpt.isEmpty
+                                  ? null
+                                  : ThreadSummaryService.extractLeadBrief(
+                                      s.excerpt,
+                                      maxChars: 120,
+                                    ),
+                            ),
+                            const SizedBox(height: 8),
+                          ],
+                        ],
+                        if (result.missedHighlights.isNotEmpty) ...<Widget>[
+                          _buildSectionHeader(
+                            '昨日遗珠',
+                            trailing: '结合你的阅读偏好精选',
+                            icon: FLucideIcons.sparkles,
+                          ),
+                          for (final s in result.missedHighlights) ...<Widget>[
+                            _buildThreadCard(
+                              s,
+                              badgeText: _cachedFirstPages.contains(s.threadId)
+                                  ? '已缓存首页'
+                                  : null,
+                              badgeColor: tokens.semanticTrade,
+                              badgeIcon: FLucideIcons.zap,
+                            ),
+                            const SizedBox(height: 8),
+                          ],
+                        ],
+                      ],
+
+                      // Structured Topic Cluster Cards
+                      if (result.cards.isNotEmpty) ...<Widget>[
+                        _buildSectionHeader(
+                          '聚合专题',
+                          trailing: '展开查看关联原帖',
+                          icon: FLucideIcons.layoutGrid,
+                        ),
+                        for (final (idx, card)
+                            in result.cards.indexed) ...<Widget>[
+                          DejavuSurface(
+                            borderColor: tokens.borderHairline,
+                            child: ExpansionTile(
+                              shape: const Border(),
+                              collapsedShape: const Border(),
+                              tilePadding: const EdgeInsets.fromLTRB(
+                                14,
+                                10,
+                                14,
+                                10,
+                              ),
+                              childrenPadding: const EdgeInsets.fromLTRB(
+                                14,
+                                0,
+                                14,
+                                14,
+                              ),
+                              trailing: const Icon(
+                                FLucideIcons.chevronDown,
+                                size: 16,
+                              ),
+                              expandedCrossAxisAlignment:
+                                  CrossAxisAlignment.stretch,
+                              iconColor: tokens.accentAi,
+                              collapsedIconColor: tokens.inkSecondary,
+                              leading: Container(
+                                width: 30,
+                                height: 30,
+                                alignment: Alignment.center,
                                 decoration: BoxDecoration(
                                   color: tokens.accentAiSoft,
                                   borderRadius: BorderRadius.circular(
-                                    DejavuThemeTokens.rPill,
+                                    DejavuThemeTokens.rSm,
                                   ),
                                   border: Border.all(
                                     color: tokens.accentAi.withValues(
@@ -1327,475 +1804,278 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                                   ),
                                 ),
                                 child: Text(
-                                  t.title,
+                                  '${idx + 1}'.padLeft(2, '0'),
                                   style: type.metaMono.copyWith(
                                     color: tokens.accentAi,
-                                    fontWeight: FontWeight.w600,
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                               ),
-                          ],
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                // Board filter + unread switch
-                DejavuSurface(
-                  color: tokens.bgSubtle.withValues(alpha: 0.65),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 13,
-                    vertical: 10,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      BoardScopePicker(
-                        catalog: _source.repo.catalog,
-                        scope: _scope,
-                        onChanged: _running != null
-                            ? null
-                            : (next) {
-                                setState(() => _scope = next);
-                                unawaited(_load());
-                              },
-                      ),
-                      const SizedBox(height: 8),
-                      Divider(height: 1, color: tokens.borderHairline),
-                      const SizedBox(height: 8),
-                      _buildUnreadSwitchRow(tokens, type),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                // Stage 2 Directed Briefing (leads above Stage 1 hits once generated)
-                if (result != null &&
-                    result.markdown.trim().isNotEmpty) ...<Widget>[
-                  Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        maxWidth: DejavuThemeTokens.maxReadingWidth,
-                      ),
-                      child: DejavuSurface(
-                        color: Color.alphaBlend(
-                          tokens.accentAi.withValues(
-                            alpha: tokens.isDark ? 0.07 : 0.025,
-                          ),
-                          tokens.bgSurface,
-                        ),
-                        borderColor: tokens.accentAi.withValues(alpha: 0.30),
-                        padding: const EdgeInsets.all(18),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            Row(
-                              children: <Widget>[
-                                Icon(
-                                  FLucideIcons.sparkles,
-                                  size: 13,
-                                  color: tokens.accentAi,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  '主题动态简报',
-                                  style: type.microCaps.copyWith(
-                                    color: tokens.accentAi,
+                              title: Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: <Widget>[
+                                  Text(
+                                    card.title,
+                                    style: type.sectionHeading.copyWith(
+                                      fontSize: 15.5,
+                                    ),
                                   ),
+                                  if (card.references.isNotEmpty)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 1.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: tokens.bgSubtle,
+                                        borderRadius: BorderRadius.circular(
+                                          DejavuThemeTokens.rPill,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        '${card.references.length} 篇相关',
+                                        style: type.metaMono.copyWith(
+                                          fontSize: 10,
+                                          color: tokens.inkTertiary,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              subtitle: Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  ThreadSummaryService.extractLeadBrief(
+                                    card.body,
+                                    maxChars: 100,
+                                  ),
+                                  style: type.quoteBody.copyWith(
+                                    fontSize: 12.5,
+                                    color: tokens.inkSecondary,
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
+                              ),
+                              children: <Widget>[
+                                Divider(
+                                  height: 1,
+                                  color: tokens.borderHairline,
+                                ),
+                                const SizedBox(height: 12),
+                                AiEditorialMarkdownView(
+                                  markdown: card.body,
+                                  citationsByKey: _buildEditionCitations(
+                                    result,
+                                  ),
+                                  onTapThreadTag: _cite,
+                                  onTapWebCitation: (_, citation) =>
+                                      citation?.onPrimaryAction?.call(),
+                                ),
+                                if (card.references.isNotEmpty) ...<Widget>[
+                                  const SizedBox(height: 12),
+                                  Text('专题关联原帖', style: type.microCaps),
+                                  const SizedBox(height: 7),
+                                  for (final i in card.references) ...<Widget>[
+                                    _buildThreadCard(
+                                      result.sources[i - 1],
+                                      citation: i,
+                                      insetCanvas: true,
+                                    ),
+                                    const SizedBox(height: 6),
+                                  ],
+                                ],
                               ],
                             ),
-                            const SizedBox(height: 10),
-                            AiEditorialMarkdownView(
-                              markdown: result.markdown,
-                              onTapThreadTag: _cite,
-                            ),
-                            const SizedBox(height: 14),
-                            Divider(height: 1, color: tokens.borderHairline),
-                            const SizedBox(height: 8),
-                            Text(
-                              '由 ${result.model} 整理 · 基于 ${result.sources.length} 篇相关讨论',
-                              style: type.metaMono.copyWith(
-                                color: tokens.inkTertiary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                ],
-
-                // Stage 1 Grouped Hits
-                if (grouped.isEmpty && enabledTopics.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: DejavuSurface(
-                      color: tokens.bgCanvas,
-                      padding: const EdgeInsets.all(16),
-                      child: Text(
-                        '当前筛选条件下暂无命中帖子，可尝试点击「同步最新帖」或取消「仅看未读」。',
-                        style: type.quoteBody.copyWith(
-                          fontSize: 12.5,
-                          color: tokens.inkTertiary,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  )
-                else
-                  for (final group in grouped.entries) ...<Widget>[
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10, bottom: 8),
-                      child: Row(
-                        children: <Widget>[
-                          Container(
-                            width: 3,
-                            height: 14,
-                            decoration: BoxDecoration(
-                              color: tokens.accentAi,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
                           ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '${group.key} · ${group.value.length} 篇',
-                            style: type.uiLabel.copyWith(
-                              color: tokens.accentAi,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
+                          const SizedBox(height: 10),
                         ],
-                      ),
-                    ),
-                    for (final h in group.value) ...<Widget>[
-                      _buildThreadCard(
-                        EditionSource(
-                          h.thread.id,
-                          h.thread.boardId,
-                          h.thread.title,
-                        ),
-                        detail:
-                            '${_source.repo.catalog.label(h.thread.boardId)} · ${h.velocity.toStringAsFixed(1)} 回复/小时',
-                        showUnreadDot: h.isUnread,
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                  ],
-              ],
+                      ],
 
-              // ==================== TAB 3: EMPTY LEAD NOTE ====================
-              if (!_recap &&
-                  !_watch &&
-                  p == null &&
-                  result == null) ...<Widget>[
-                _buildEditionLeadNote(tokens, type),
-                const SizedBox(height: 14),
-              ],
-
-              // ==================== GENERATED EDITION OUTPUT ====================
-              if (result != null) ...<Widget>[
-                if (_recap) ...<Widget>[
-                  if (result.read.isNotEmpty) ...<Widget>[
-                    _buildSectionHeader(
-                      '昨日已读脉络',
-                      trailing: '${result.read.length} 篇足迹',
-                      icon: FLucideIcons.bookOpen,
-                    ),
-                    for (final s in result.read) ...<Widget>[
-                      _buildThreadCard(
-                        s,
-                        detail: s.excerpt.isEmpty
-                            ? null
-                            : ThreadSummaryService.extractLeadBrief(
-                                s.excerpt,
-                                maxChars: 120,
-                              ),
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                  ],
-                  if (result.missedHighlights.isNotEmpty) ...<Widget>[
-                    _buildSectionHeader(
-                      '昨日遗珠',
-                      trailing: '结合你的阅读偏好精选',
-                      icon: FLucideIcons.sparkles,
-                    ),
-                    for (final s in result.missedHighlights) ...<Widget>[
-                      _buildThreadCard(
-                        s,
-                        badgeText: _cachedFirstPages.contains(s.threadId)
-                            ? '已缓存首页'
-                            : null,
-                        badgeColor: tokens.semanticTrade,
-                        badgeIcon: FLucideIcons.zap,
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                  ],
-                ],
-
-                // Structured Topic Cluster Cards
-                if (result.cards.isNotEmpty) ...<Widget>[
-                  _buildSectionHeader(
-                    '聚合专题',
-                    trailing: '展开查看关联原帖',
-                    icon: FLucideIcons.layoutGrid,
-                  ),
-                  for (final (idx, card) in result.cards.indexed) ...<Widget>[
-                    DejavuSurface(
-                      borderColor: tokens.borderHairline,
-                      child: ExpansionTile(
-                        shape: const Border(),
-                        collapsedShape: const Border(),
-                        tilePadding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-                        childrenPadding: const EdgeInsets.fromLTRB(
-                          14,
-                          0,
-                          14,
-                          14,
-                        ),
-                        trailing: const Icon(
-                          FLucideIcons.chevronDown,
-                          size: 16,
-                        ),
-                        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-                        iconColor: tokens.accentAi,
-                        collapsedIconColor: tokens.inkSecondary,
-                        leading: Container(
-                          width: 30,
-                          height: 30,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: tokens.accentAiSoft,
-                            borderRadius: BorderRadius.circular(
-                              DejavuThemeTokens.rSm,
+                      // Full Archival Markdown Prose (680px measure; Watchlist renders above hits)
+                      if (!_watch &&
+                          result.markdown.trim().isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 10),
+                        Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              maxWidth: DejavuThemeTokens.maxReadingWidth,
                             ),
-                            border: Border.all(
-                              color: tokens.accentAi.withValues(alpha: 0.28),
-                            ),
-                          ),
-                          child: Text(
-                            '${idx + 1}'.padLeft(2, '0'),
-                            style: type.metaMono.copyWith(
-                              color: tokens.accentAi,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        title: Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: <Widget>[
-                            Text(
-                              card.title,
-                              style: type.sectionHeading.copyWith(
-                                fontSize: 15.5,
-                              ),
-                            ),
-                            if (card.references.isNotEmpty)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 1.5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.bgSubtle,
-                                  borderRadius: BorderRadius.circular(
-                                    DejavuThemeTokens.rPill,
+                            child: DejavuSurface(
+                              borderColor: tokens.borderHairline,
+                              padding: const EdgeInsets.all(20),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: <Widget>[
+                                  if (result.cards.isNotEmpty) ...<Widget>[
+                                    Text(
+                                      '完整版面正文',
+                                      style: type.microCaps.copyWith(
+                                        color: tokens.accentAi,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                  ],
+                                  if (result
+                                      .auditSummary
+                                      .isNotEmpty) ...<Widget>[
+                                    EditorialLiveStepLedger(
+                                      phase: EditorialAiProgressPhase.completed,
+                                      headline: result.auditSummary,
+                                      receiptSummary: result.auditSummary,
+                                      steps: const <EditorialLiveStep>[],
+                                      initiallyExpanded: false,
+                                    ),
+                                    const SizedBox(height: 12),
+                                  ],
+                                  AiEditorialMarkdownView(
+                                    markdown: result.markdown,
+                                    citationsByKey: _buildEditionCitations(
+                                      result,
+                                    ),
+                                    onTapThreadTag: _cite,
+                                    onTapWebCitation: (_, citation) =>
+                                        citation?.onPrimaryAction?.call(),
                                   ),
-                                ),
-                                child: Text(
-                                  '${card.references.length} 篇相关',
-                                  style: type.metaMono.copyWith(
-                                    fontSize: 10,
-                                    color: tokens.inkTertiary,
+                                  const SizedBox(height: 14),
+                                  Divider(
+                                    height: 1,
+                                    color: tokens.borderHairline,
                                   ),
-                                ),
+                                  const SizedBox(height: 9),
+                                  Text(
+                                    '由 ${result.model} 撰写 · 涵盖 ${result.sources.length} 篇讨论',
+                                    style: type.metaMono.copyWith(
+                                      color: tokens.inkTertiary,
+                                    ),
+                                  ),
+                                ],
                               ),
-                          ],
-                        ),
-                        subtitle: Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            ThreadSummaryService.extractLeadBrief(
-                              card.body,
-                              maxChars: 100,
                             ),
-                            style: type.quoteBody.copyWith(
-                              fontSize: 12.5,
-                              color: tokens.inkSecondary,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        children: <Widget>[
-                          Divider(height: 1, color: tokens.borderHairline),
-                          const SizedBox(height: 12),
-                          AiEditorialMarkdownView(
-                            markdown: card.body,
-                            onTapThreadTag: _cite,
-                          ),
-                          if (card.references.isNotEmpty) ...<Widget>[
-                            const SizedBox(height: 12),
-                            Text('专题关联原帖', style: type.microCaps),
-                            const SizedBox(height: 7),
-                            for (final i in card.references) ...<Widget>[
-                              _buildThreadCard(
-                                result.sources[i - 1],
-                                citation: i,
-                                insetCanvas: true,
-                              ),
-                              const SizedBox(height: 6),
-                            ],
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                ],
-
-                // Full Archival Markdown Prose (680px measure; Watchlist renders above hits)
-                if (!_watch && result.markdown.trim().isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 10),
-                  Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        maxWidth: DejavuThemeTokens.maxReadingWidth,
-                      ),
-                      child: DejavuSurface(
-                        borderColor: tokens.borderHairline,
-                        padding: const EdgeInsets.all(20),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            if (result.cards.isNotEmpty) ...<Widget>[
-                              Text(
-                                '完整版面正文',
-                                style: type.microCaps.copyWith(
-                                  color: tokens.accentAi,
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                            ],
-                            AiEditorialMarkdownView(
-                              markdown: result.markdown,
-                              onTapThreadTag: _cite,
-                            ),
-                            const SizedBox(height: 14),
-                            Divider(height: 1, color: tokens.borderHairline),
-                            const SizedBox(height: 9),
-                            Text(
-                              '由 ${result.model} 撰写 · 涵盖 ${result.sources.length} 篇讨论',
-                              style: type.metaMono.copyWith(
-                                color: tokens.inkTertiary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-
-              // Legacy Digest Archive (Read-only Compatibility)
-              if (_legacy != null) ...<Widget>[
-                const SizedBox(height: 14),
-                DejavuSurface(
-                  child: ExpansionTile(
-                    shape: const Border(),
-                    collapsedShape: const Border(),
-                    tilePadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 4,
-                    ),
-                    childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    trailing: const Icon(FLucideIcons.chevronDown, size: 16),
-                    leading: Icon(
-                      FLucideIcons.archive,
-                      size: 15,
-                      color: tokens.inkSecondary,
-                    ),
-                    title: Text('历史每日简报', style: type.uiLabel),
-                    children: <Widget>[
-                      AiEditorialMarkdownView(
-                        markdown: _legacy!.digestMd,
-                        onTapThreadTag: (tag) {
-                          final i = int.tryParse(tag.substring(1));
-                          for (final h in _legacy!.highlights) {
-                            if (h.index == i) {
-                              _open(
-                                EditionSource(h.threadId, h.boardId, h.title),
-                              );
-                            }
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-
-              // Live Velocity Pulse Appendix (Tab 3)
-              if (!_recap && !_watch) ...<Widget>[
-                const SizedBox(height: 14),
-                DejavuSurface(
-                  child: ExpansionTile(
-                    shape: const Border(),
-                    collapsedShape: const Border(),
-                    tilePadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 4,
-                    ),
-                    childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                    trailing: const Icon(FLucideIcons.chevronDown, size: 16),
-                    leading: Icon(
-                      FLucideIcons.flame,
-                      size: 15,
-                      color: tokens.accentEditorial,
-                    ),
-                    title: Text('此刻实时增速榜', style: type.uiLabel),
-                    subtitle: Text(
-                      '按回复增速实时排序 · ${_ranked.length} 篇活跃',
-                      style: type.metaMono.copyWith(
-                        fontSize: 11,
-                        color: tokens.inkTertiary,
-                      ),
-                    ),
-                    children: <Widget>[
-                      Divider(height: 1, color: tokens.borderHairline),
-                      const SizedBox(height: 10),
-                      _buildUnreadSwitchRow(tokens, type),
-                      const SizedBox(height: 10),
-                      for (final t
-                          in _ranked
-                              .where(
-                                (t) => !_onlyUnread || _unread.contains(t.id),
-                              )
-                              .take(30)) ...<Widget>[
-                        _buildThreadCard(
-                          EditionSource(t.id, t.boardId, t.title),
-                          detail:
-                              '${(_velocity[t.id] ?? 0).toStringAsFixed(1)} 回复/小时',
-                          showUnreadDot: _unread.contains(t.id),
-                          insetCanvas: true,
-                        ),
-                        const SizedBox(height: 7),
                       ],
                     ],
-                  ),
+
+                    // Legacy Digest Archive (Read-only Compatibility)
+                    if (_legacy != null) ...<Widget>[
+                      const SizedBox(height: 14),
+                      DejavuSurface(
+                        child: ExpansionTile(
+                          shape: const Border(),
+                          collapsedShape: const Border(),
+                          tilePadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 4,
+                          ),
+                          childrenPadding: const EdgeInsets.fromLTRB(
+                            16,
+                            0,
+                            16,
+                            16,
+                          ),
+                          trailing: const Icon(
+                            FLucideIcons.chevronDown,
+                            size: 16,
+                          ),
+                          leading: Icon(
+                            FLucideIcons.archive,
+                            size: 15,
+                            color: tokens.inkSecondary,
+                          ),
+                          title: Text('历史每日简报', style: type.uiLabel),
+                          children: <Widget>[
+                            AiEditorialMarkdownView(
+                              markdown: _legacy!.digestMd,
+                              onTapThreadTag: (tag) {
+                                final i = int.tryParse(tag.substring(1));
+                                for (final h in _legacy!.highlights) {
+                                  if (h.index == i) {
+                                    _open(
+                                      EditionSource(
+                                        h.threadId,
+                                        h.boardId,
+                                        h.title,
+                                      ),
+                                    );
+                                  }
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+
+                    // Live Velocity Pulse Appendix (Tab 3)
+                    if (!_recap && !_watch) ...<Widget>[
+                      const SizedBox(height: 14),
+                      DejavuSurface(
+                        child: ExpansionTile(
+                          shape: const Border(),
+                          collapsedShape: const Border(),
+                          tilePadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 4,
+                          ),
+                          childrenPadding: const EdgeInsets.fromLTRB(
+                            14,
+                            0,
+                            14,
+                            14,
+                          ),
+                          trailing: const Icon(
+                            FLucideIcons.chevronDown,
+                            size: 16,
+                          ),
+                          leading: Icon(
+                            FLucideIcons.flame,
+                            size: 15,
+                            color: tokens.accentEditorial,
+                          ),
+                          title: Text('此刻实时增速榜', style: type.uiLabel),
+                          subtitle: Text(
+                            '按回复增速实时排序 · ${_ranked.length} 篇活跃',
+                            style: type.metaMono.copyWith(
+                              fontSize: 11,
+                              color: tokens.inkTertiary,
+                            ),
+                          ),
+                          children: <Widget>[
+                            Divider(height: 1, color: tokens.borderHairline),
+                            const SizedBox(height: 10),
+                            _buildUnreadSwitchRow(tokens, type),
+                            const SizedBox(height: 10),
+                            for (final t
+                                in _ranked
+                                    .where(
+                                      (t) =>
+                                          !_onlyUnread ||
+                                          _unread.contains(t.id),
+                                    )
+                                    .take(30)) ...<Widget>[
+                              _buildThreadCard(
+                                EditionSource(t.id, t.boardId, t.title),
+                                detail:
+                                    '${(_velocity[t.id] ?? 0).toStringAsFixed(1)} 回复/小时',
+                                showUnreadDot: _unread.contains(t.id),
+                                insetCanvas: true,
+                              ),
+                              const SizedBox(height: 7),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-              ],
-            ],
+              ),
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
 }

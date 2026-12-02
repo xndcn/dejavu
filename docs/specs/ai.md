@@ -55,3 +55,19 @@
 [扩展视角](../../packages/ai_core/lib/src/board_intelligence.dart)随扩展的提示词定义声明稳定的视角 ID。宿主由同一份声明生成版块可选视角、工坊条目、预览和实际请求。重复的扩展 ID、提示词键或视角 ID 在注册时报告。关闭扩展后仍可解析已安装视角的归档标签。[摄影扩展端到端测试](../../packages/forum_store/test/extension_summary_test.dart)
 
 [候选同步](../../packages/ai_core/lib/src/intelligence_source.dart)与[离线取材](../../apps/dejavu/lib/features/ai_studio/forum_intelligence_source.dart)使用同一份精确版块 ID。昨日回顾与社区专题使用站点配置的取材版块，未配置时选默认入口。关注雷达取启用订阅范围的并集，再与当前筛选取交集；单选子版会直接请求该子版。日报按每篇材料的实际版块分栏。
+
+## Genkit Agent 编排与端侧混合双擎联网（v4.0）
+
+| 行为 | 源码 | 验证 |
+|---|---|---|
+| Genkit 核心编排、逐轮用量累计与预算守卫中间件、Live Step Ledger 遥测中间件、400 工具不支持自动平滑降级 | [`genkit_agent.dart`](../../packages/ai_core/lib/src/genkit_agent.dart)、[`step_ledger.dart`](../../packages/ai_core/lib/src/step_ledger.dart) | `packages/ai_core/test/genkit_agent_and_tools_test.dart` |
+| 自研 `OpenAiCompatibleProvider` Genkit `Model` 适配（流式/非流式 Tool Calling、DeepSeek `reasoning_content` 重放、毫秒级合作取消、Tier 1 原生联网透传与引用抽取） | [`openai_compatible_provider.dart`](../../packages/ai_core/lib/src/openai_compatible_provider.dart)、[`web_search_policy.dart`](../../packages/ai_core/lib/src/web_search_policy.dart) | `packages/ai_core/test/genkit_agent_and_tools_test.dart` |
+| 9 个纯 Dart Agent 工具与证据表（`peek_thread` / `read_thread_floors` / `search_thread_floors` / `get_thread_links` / `list_board_threads` / `search_forum_cache` / `get_reading_footprint` / `web_search` / `fetch_url`） | [`agent_tools.dart`](../../packages/ai_core/lib/src/agent_tools.dart)、[`citations.dart`](../../packages/ai_core/lib/src/citations.dart) | `packages/ai_core/test/genkit_agent_and_tools_test.dart` |
+| 端侧免 Key 检索瀑布流（SearXNG → Bing → DuckDuckGo Lite → Wikipedia）与 SSRF 安全外链直读（本地 Readability / GBK 自动解码 / GitHub API 快路径 / 默认关闭的可选 `r.jina.ai`） | [`web_tools.dart`](../../packages/ai_core/lib/src/web_tools.dart) | `packages/ai_core/test/genkit_agent_and_tools_test.dart` |
+
+- `packages/ai_core` 引入 `genkit: ^1.0.3`（纯 Dart `package:genkit/lite.dart`，不启动服务端反射服务）与 `schemantic: ^1.0.0`，不引入 `genkit_openai` 或 `genkit_google_genai`，继续基于 `openai_dart: ^13.0.0` 自研适配器。
+- **双协议与推理强度协商（`LlmApiMode` × `LlmReasoningEffort` × `LlmResolvedProtocol`）**：[OpenAiCompatibleProvider](../../packages/ai_core/lib/src/openai_compatible_provider.dart) 同时支持 `/v1/responses` 与 `/v1/chat/completions`（含流式/非流式 Function Tools、Reasoning Item 多轮重放、原生 `web_search` 引用及 `incomplete/max_output_tokens` 截断检测）。默认 `LlmApiMode.auto` 采用 **Responses 优先自动瀑布流**：未命中缓存时优先尝试 `/v1/responses`，若网关不支持（404/405/501/422、非溢出 400 或非 Responses 响应体）则透明回落至 `/v1/chat/completions`；若 Chat Completions 遇到 `Function tools with reasoning_effort` 冲突，则在无法走 `/v1/responses` 时平滑降级至 `reasoning_effort: 'none'`；非推理模型拒绝 `reasoning_effort` 时自动省略该字段重试（401/429/上下文溢出绝不降级）。协商结果按归一化 `(baseUrl, model)` 键持久化至 `SharedPreferences`（`llmNegotiatedProtocols`，14 天 TTL、最多 32 条）供冷启动直接复用；点击「测试连接」在自动模式下清除当前模型缓存并主动重新探测。DeepSeek 预设 `baseUrl` 对齐官方 `https://api.deepseek.com/v1`。
+- 多轮 Tool Calling 通过 `BudgetAndUsageMiddleware.model()` 钩子逐轮检查预算并累加 `promptTokens` / `completionTokens` / `cachedTokens`，避免仅记录最后一轮用量。
+- 联网策略支持 `auto`（原生优先，端侧免 Key 兜底）/ `clientOnly`（仅端侧免 Key）/ `off`。Tier 1 仅向 DashScope、OpenAI、OpenRouter、Perplexity、xAI 透传原生联网参数；DeepSeek、Ollama 及未知自定义端点绝不发送非标字段，直接走 Tier 2。
+- Tier 2 端侧免 Key 检索瀑布流单源超时 `4s`，遇 HTTP 403/429 或人机验证立即短路切换下一源（严禁绕过反爬/CAPTCHA），单轮会话 `web_search` 上限 3 次调用、单次上限 5 条摘要。
+- Tier 3 `fetch_url` 仅允许 `http/https`，严格拦截 IPv4/IPv6 回环、内网、链路本地与 ULA 地址（SSRF 防护），响应限流 `1.5 MiB`，自动识别 UTF-8/GBK 并截断 ≤ `3500` 字；`r.jina.ai` 默认关闭，仅在用户显式授权且本地正文提取过短时启用。

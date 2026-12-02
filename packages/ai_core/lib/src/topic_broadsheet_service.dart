@@ -1,9 +1,13 @@
 import 'dart:math';
+import 'agent_tools.dart';
+import 'citations.dart';
 import 'editorial_request.dart';
 import 'intelligence_source.dart';
 import 'llm_provider.dart';
+import 'openai_compatible_provider.dart';
 import 'progress.dart';
 import 'prompt_registry.dart';
+import 'step_ledger.dart';
 import 'stores.dart';
 
 class TopicBroadsheetService {
@@ -52,13 +56,22 @@ class TopicBroadsheetService {
     List<WatchlistTopic> topics = const [],
     required LlmCancelToken cancelToken,
     ProgressCallback? onProgress,
+    StepLedgerCallback? onStepLedger,
+    bool webSearchEnabled = false,
+    AgentForumContext? agentForum,
     void Function(String)? onTextDelta,
   }) async {
+    final ledger = AiStepLedgerController(onSnapshot: onStepLedger);
     final now = request.clock().toLocal();
     final historical = dateKey != localDateKey(now),
         day = DateTime.parse(dateKey);
     final end = historical ? DateTime(day.year, day.month, day.day + 1) : now;
     final since = end.subtract(const Duration(hours: 24));
+    final syncStep = ledger.startStep(
+      phase: AiRunPhase.preparing,
+      title: historical ? '读取历史活跃帖' : '同步过去 24h 活跃帖',
+      detail: '整理 $dateKey 帖子',
+    );
     onProgress?.call(
       twoStage(1, historical ? '读取历史活跃帖' : '同步过去 24h 活跃帖', '整理 $dateKey 帖子', 0),
     );
@@ -94,6 +107,11 @@ class TopicBroadsheetService {
       sources.add(await excerptSource(t, source));
     }
     if (sources.isEmpty) throw StateError('该刊期暂无活跃帖子');
+    ledger.updateStep(
+      syncStep,
+      status: AiStepStatus.done,
+      detail: '已整理 ${sources.length} 篇活跃讨论',
+    );
     final prompt = await request.prompts.resolve(
       AiPromptKey.topicBroadsheet,
       variables: editionVariables(
@@ -107,35 +125,80 @@ class TopicBroadsheetService {
     onProgress?.call(
       twoStage(2, 'AI 话题聚类与专题撰写', '已整理 ${sources.length} 篇', .5),
     );
-    final result = await request.stream(
-      source.siteId,
-      AiFeature.topicBroadsheet,
-      [
-        LlmMessage.system(prompt.text),
-        LlmMessage.user(numberedSources(source.intelligence.catalog, sources)),
-      ],
-      cancelToken: cancelToken,
-      onDelta: EditionStreamProgress(
-        title: '撰写社区专题',
-        step: 2,
-        start: .5,
-        onProgress: onProgress,
-        onText: onTextDelta,
-      ).add,
+    final streamProgress = EditionStreamProgress(
+      title: '撰写社区专题',
+      step: 2,
+      start: .5,
+      onProgress: onProgress,
+      onText: onTextDelta,
     );
+    final material = numberedSources(source.intelligence.catalog, sources);
+    String finalText;
+    List<AiCitationSource> webCitations = const <AiCitationSource>[];
+    String auditSummary;
+
+    if (request.provider is GenkitCapableProvider &&
+        (agentForum != null || webSearchEnabled)) {
+      final collector = AiCitationCollector();
+      final tools = agentForum != null
+          ? DejavuAgentToolset(
+              forum: agentForum,
+              citations: collector,
+              cancelToken: cancelToken,
+              webSearchConfig: request.webSearchConfig,
+            ).forIntelligence(webEnabled: webSearchEnabled)
+          : const <Never>[];
+      final agentRes = await request.runAgent(
+        source.siteId,
+        AiFeature.topicBroadsheet,
+        systemPrompt: prompt.text,
+        messages: <LlmMessage>[LlmMessage.user(material)],
+        tools: tools,
+        maxTurns: 5,
+        webSearchEnabled: webSearchEnabled,
+        citationCollector: collector,
+        ledgerController: ledger,
+        cancelToken: cancelToken,
+        onDelta: streamProgress.add,
+      );
+      finalText = agentRes.text;
+      webCitations = agentRes.citations
+          .where((c) => c.kind == AiCitationKind.web)
+          .toList();
+      auditSummary = agentRes.ledger.buildReceiptSummary();
+    } else {
+      final writeStep = ledger.startStep(
+        phase: AiRunPhase.streaming,
+        title: '撰写社区专题',
+      );
+      final result = await request.stream(
+        source.siteId,
+        AiFeature.topicBroadsheet,
+        [LlmMessage.system(prompt.text), LlmMessage.user(material)],
+        cancelToken: cancelToken,
+        onDelta: streamProgress.add,
+      );
+      ledger.updateStep(writeStep, status: AiStepStatus.done);
+      ledger.complete();
+      finalText = result.text;
+      auditSummary = ledger.snapshot.buildReceiptSummary();
+    }
+
     final edition = IntelligenceEdition(
       siteId: source.siteId,
       dateKey: dateKey,
-      markdown: result.text,
+      markdown: finalText,
       model: request.model,
       promptHash: prompt.promptHash,
       createdAt: now,
       sources: sources,
       cards: parse(
-        result.text,
+        finalText,
         sources.length,
         sectionTitles: source.intelligence.sectionTitles,
       ),
+      webCitations: webCitations,
+      auditSummary: auditSummary,
     );
     await store.save(edition);
     onProgress?.call(twoStage(2, '专题已归档', '已完成 1/1 份', 1));

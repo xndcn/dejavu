@@ -1,6 +1,8 @@
 /// Dejavu editorial design system: Editorial Paper & Obsidian Ink tokens and primitives.
 library;
 
+export 'src/ai_progress_primitives.dart';
+export 'src/citation_primitives.dart';
 export 'src/color_contrast.dart';
 export 'src/interaction_primitives.dart';
 export 'src/primitives.dart';
