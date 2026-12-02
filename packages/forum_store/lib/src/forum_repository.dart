@@ -546,6 +546,66 @@ class ForumRepository {
     return posts;
   }
 
+  /// Loads all locally cached pages of [threadId] grouped by page number in
+  /// ascending order without performing any network I/O.
+  ///
+  /// Overlapping page boundaries resolve in favor of the strictly fresher
+  /// `thread_page` record, mirroring `_readCachedThreadPage`.
+  Future<Map<int, List<Post>>> loadCachedThreadPages(
+    String threadId, {
+    bool includeDeleted = false,
+  }) async {
+    final pageRows =
+        await (db.select(db.threadPageTable)
+              ..where(
+                (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.page)]))
+            .get();
+    if (pageRows.isEmpty) return const <int, List<Post>>{};
+
+    final postQuery = db.select(db.postCacheTable)
+      ..where((t) {
+        final base = t.siteId.equals(siteId) & t.threadId.equals(threadId);
+        return includeDeleted ? base : base & t.isDeleted.equals(false);
+      })
+      ..orderBy([(t) => OrderingTerm.asc(t.sortKey)]);
+    final postRows = await postQuery.get();
+    if (postRows.isEmpty) return const <int, List<Post>>{};
+
+    final posts = <Post>[];
+    for (final row in postRows) {
+      posts.add(await _rowToPost(row));
+    }
+
+    final result = <int, List<Post>>{};
+    for (final pageRow in pageRows) {
+      final fresherPages = pageRows
+          .where(
+            (p) =>
+                p.page != pageRow.page && p.fetchedAtMs > pageRow.fetchedAtMs,
+          )
+          .toList(growable: false);
+      final pagePosts = <Post>[];
+      for (final post in posts) {
+        if (post.sortKey < pageRow.firstSortKey ||
+            post.sortKey > pageRow.lastSortKey) {
+          continue;
+        }
+        final superseded = fresherPages.any(
+          (p) =>
+              p.firstSortKey <= post.sortKey && post.sortKey <= p.lastSortKey,
+        );
+        if (superseded) continue;
+        pagePosts.add(post);
+      }
+      if (pagePosts.isNotEmpty) {
+        result[pageRow.page] = List<Post>.unmodifiable(pagePosts);
+      }
+    }
+    return result;
+  }
+
   /// Reads individual cached floors, including deletion markers, without network I/O.
   Future<Map<String, Post>> loadCachedPostsByIds(
     String threadId,

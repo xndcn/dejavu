@@ -7,6 +7,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
+import '../../core/settings_state.dart';
 
 /// Bespoke `Aa` Typography & Reading Canvas Studio sheet replacing raw Material
 /// Slider/Switch popovers with 4-card Chinese pigment theme swatch cards,
@@ -148,6 +149,15 @@ Future<void> showEditorialTypographySheet(BuildContext context) {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 18),
+                Container(height: 1, color: tokens.borderSubtle),
+                const SizedBox(height: 16),
+                Text('微图导航', style: type.microCaps),
+                const SizedBox(height: 10),
+                const ReaderMinimapSettingsSection(
+                  keyPrefix: 'aa_minimap',
+                  compact: true,
                 ),
               ],
             ),
@@ -411,6 +421,138 @@ class _FontStepButton extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Shared minimap navigation settings controls synchronized between
+/// `AppearanceSettingsPanel` and the reader `Aa` typography studio sheet.
+class ReaderMinimapSettingsSection extends ConsumerWidget {
+  const ReaderMinimapSettingsSection({
+    required this.keyPrefix,
+    super.key,
+    this.compact = false,
+  });
+
+  final String keyPrefix;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final settings = ref.watch(appSettingsProvider);
+    final enabled = settings.readerMinimapEnabled;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        MergeSemantics(
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text('启用微图滚动导航', style: type.uiLabel),
+                    const SizedBox(height: 3),
+                    Text(
+                      '右缘宏书脊与左拉精细放大镜，关闭后仍可点击顶栏页码跳页',
+                      style: type.metaMono.copyWith(
+                        fontSize: compact ? 11 : 11.5,
+                        color: tokens.inkSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              EditorialSwitch(
+                key: ValueKey<String>('${keyPrefix}_enabled_switch'),
+                value: enabled,
+                activeColor: tokens.accentPrimary,
+                onChanged: (value) => ref
+                    .read(appSettingsProvider.notifier)
+                    .updateAppearance(readerMinimapEnabled: value),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Opacity(
+          opacity: enabled ? 1.0 : 0.48,
+          child: IgnorePointer(
+            ignoring: !enabled,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text(
+                  '桌面端显示方式',
+                  style: type.uiLabel.copyWith(
+                    fontSize: compact ? 12.5 : 13,
+                    color: tokens.inkSecondary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                EditorialSegmentedControl<ReaderMinimapDesktopMode>(
+                  key: ValueKey<String>('${keyPrefix}_desktop_mode'),
+                  maxLabelLines: 2,
+                  segments: const <EditorialSegment<ReaderMinimapDesktopMode>>[
+                    EditorialSegment<ReaderMinimapDesktopMode>(
+                      value: ReaderMinimapDesktopMode.always,
+                      label: '常驻显示',
+                    ),
+                    EditorialSegment<ReaderMinimapDesktopMode>(
+                      value: ReaderMinimapDesktopMode.hover,
+                      label: '默认隐藏 · 悬停唤出',
+                    ),
+                  ],
+                  selected: settings.readerMinimapDesktopMode,
+                  onChanged: (mode) => ref
+                      .read(appSettingsProvider.notifier)
+                      .updateAppearance(readerMinimapDesktopMode: mode),
+                ),
+                const SizedBox(height: 12),
+                MergeSemantics(
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text('慢速停顿 0.5s 自动预窥未缓存页', style: type.uiLabel),
+                            const SizedBox(height: 3),
+                            Text(
+                              '左拉放大镜停留在未缓存页半秒自动拉取该页，滑离或松手即取消',
+                              style: type.metaMono.copyWith(
+                                fontSize: compact ? 11 : 11.5,
+                                color: tokens.inkSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      EditorialSwitch(
+                        key: ValueKey<String>(
+                          '${keyPrefix}_dwell_prefetch_switch',
+                        ),
+                        value: settings.readerMinimapDwellPrefetch,
+                        activeColor: tokens.accentPrimary,
+                        onChanged: (value) => ref
+                            .read(appSettingsProvider.notifier)
+                            .updateAppearance(
+                              readerMinimapDwellPrefetch: value,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

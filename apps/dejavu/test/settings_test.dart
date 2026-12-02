@@ -14,6 +14,7 @@ import 'package:dejavu/core/board_scope_picker.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/profile/profile_widgets.dart';
 import 'package:dejavu/core/app.dart';
+import 'package:dejavu/features/reader/reader_sheets.dart';
 import 'package:dejavu/features/settings/settings_page.dart';
 import 'package:dejavu/features/settings/settings_subpages.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
@@ -1118,7 +1119,13 @@ void main() {
       expect(tester.widget<Text>(first).style!.height, 1.78);
       expect(tester.widget<Text>(second).style!.height, 1.78);
       expect(find.textContaining('px · 稍松'), findsOneWidget);
+      await tester.ensureVisible(find.text('玄漆'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('玄漆'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('dim_images_switch')),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('dim_images_switch')));
       await tester.pumpAndSettle();
@@ -2501,6 +2508,112 @@ void main() {
       );
       expect(resolved.bgCanvas, DejavuThemeTokens.songYan.bgCanvas);
       expect(resolved.accentPrimary, DejavuThemeTokens.songYan.accentPrimary);
+    },
+  );
+
+  testWidgets(
+    'minimap navigation settings persist and stay synchronized between AppearanceSettingsPanel and Aa typography sheet',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final container = ProviderContainer(
+        overrides: [
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Verify defaults.
+      var state = container.read(appSettingsProvider);
+      expect(state.readerMinimapEnabled, isTrue);
+      expect(state.readerMinimapDesktopMode, ReaderMinimapDesktopMode.always);
+      expect(state.readerMinimapDwellPrefetch, isTrue);
+
+      await tester.binding.setSurfaceSize(const Size(1000, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    children: [
+                      ElevatedButton(
+                        key: const Key('open_aa_sheet_btn'),
+                        onPressed: () => showEditorialTypographySheet(context),
+                        child: const Text('Aa'),
+                      ),
+                      const AppearanceSettingsPanel(),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Toggle desktop mode to hover and disable dwell prefetch in AppearanceSettingsPanel.
+      final hoverSegment = find.descendant(
+        of: find.byKey(const ValueKey<String>('settings_minimap_desktop_mode')),
+        matching: find.text('默认隐藏 · 悬停唤出'),
+      );
+      await tester.ensureVisible(hoverSegment);
+      await tester.tap(hoverSegment);
+      await tester.pumpAndSettle();
+
+      final dwellSwitch = find.byKey(
+        const ValueKey<String>('settings_minimap_dwell_prefetch_switch'),
+      );
+      await tester.ensureVisible(dwellSwitch);
+      await tester.tap(dwellSwitch);
+      await tester.pumpAndSettle();
+
+      expect(
+        prefs.getString('readerMinimapDesktopMode'),
+        ReaderMinimapDesktopMode.hover.name,
+      );
+      expect(prefs.getBool('readerMinimapDwellPrefetch'), isFalse);
+
+      // 2. Open Aa sheet and verify state is synced; toggle master switch off from Aa sheet.
+      final openBtn = find.byKey(const Key('open_aa_sheet_btn'));
+      await tester.ensureVisible(openBtn);
+      await tester.tap(openBtn);
+      await tester.pumpAndSettle();
+
+      final aaDwellSwitch = tester.widget<EditorialSwitch>(
+        find.byKey(const ValueKey<String>('aa_minimap_dwell_prefetch_switch')),
+      );
+      expect(aaDwellSwitch.value, isFalse);
+
+      final aaEnabledSwitch = find.byKey(
+        const ValueKey<String>('aa_minimap_enabled_switch'),
+      );
+      await tester.ensureVisible(aaEnabledSwitch);
+      await tester.tap(aaEnabledSwitch);
+      await tester.pumpAndSettle();
+
+      expect(prefs.getBool('readerMinimapEnabled'), isFalse);
+
+      // Reload provider from SharedPreferences to verify full persistence.
+      container.invalidate(appSettingsProvider);
+      state = container.read(appSettingsProvider);
+      expect(state.readerMinimapEnabled, isFalse);
+      expect(state.readerMinimapDesktopMode, ReaderMinimapDesktopMode.hover);
+      expect(state.readerMinimapDwellPrefetch, isFalse);
     },
   );
 }

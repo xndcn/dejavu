@@ -12,6 +12,7 @@ import '../../core/forum_image_store.dart';
 import '../../core/network_policy_monitor.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
+import '../reader/reader_sheets.dart' show ReaderMinimapSettingsSection;
 import 'prompt_workshop.dart';
 import 'output_limit_field.dart';
 import '../debug/debug_widgets.dart' show confirmDebug;
@@ -354,6 +355,13 @@ class AppearanceSettingsPanel extends ConsumerWidget {
               }, style: type.uiLabel.copyWith(color: tokens.inkSecondary)),
             ],
           ),
+        ),
+        const SizedBox(height: 18),
+        Text('长帖微图导航', style: type.microCaps),
+        const SizedBox(height: 8),
+        const DejavuSurface(
+          padding: EdgeInsets.all(16),
+          child: ReaderMinimapSettingsSection(keyPrefix: 'settings_minimap'),
         ),
       ],
     );

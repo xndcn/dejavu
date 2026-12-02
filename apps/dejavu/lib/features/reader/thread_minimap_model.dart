@@ -1,0 +1,876 @@
+import 'dart:collection';
+import 'dart:math' as math;
+
+import 'package:ai_core/ai_core.dart';
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Cached metadata for a single post rendered inside the minimap and magnifier.
+final class MinimapPostEntry {
+  const MinimapPostEntry({
+    required this.post,
+    required this.page,
+    required this.indexInPage,
+    required this.pagePostCount,
+    required this.globalProgress,
+    required this.plainText,
+    required this.excerpt,
+    required this.quoteHeader,
+    required this.textWeight,
+    required this.imageCount,
+    required this.isOp,
+    required this.isAiCited,
+    required this.matchesFilter,
+    required this.isLastReadAnchor,
+    required this.isNewRepliesStart,
+    required this.localPostedAt,
+    required this.dayKey,
+  });
+
+  final Post post;
+  final int page;
+  final int indexInPage;
+  final int pagePostCount;
+
+  /// Normalized vertical position in `[0.0, 1.0]` across the whole thread.
+  final double globalProgress;
+  final String plainText;
+  final String excerpt;
+  final String? quoteHeader;
+
+  /// Normalized body length in `[0.15, 1.0]` for drawing text density bars.
+  final double textWeight;
+  final int imageCount;
+  final bool isOp;
+  final bool isAiCited;
+  final bool matchesFilter;
+  final bool isLastReadAnchor;
+  final bool isNewRepliesStart;
+  final DateTime localPostedAt;
+  final String dayKey;
+
+  int get displayFloor =>
+      post.floor ??
+      ((page - 1) * math.max<int>(1, pagePostCount) + indexInPage + 1);
+}
+
+/// Summary of one page slot (`1..totalPages`) in the thread minimap.
+final class MinimapPageSlot {
+  const MinimapPageSlot({
+    required this.page,
+    required this.startProgress,
+    required this.endProgress,
+    required this.posts,
+    required this.estimatedFloorRange,
+  });
+
+  final int page;
+  final double startProgress;
+  final double endProgress;
+  final List<MinimapPostEntry> posts;
+  final ({int start, int end})? estimatedFloorRange;
+
+  bool get isCached => posts.isNotEmpty;
+}
+
+/// A cross-day boundary label displayed in the frosted macro-spine date column.
+final class MinimapDateMarker {
+  const MinimapDateMarker({
+    required this.progress,
+    required this.label,
+    required this.dayKey,
+    required this.page,
+  });
+
+  final double progress;
+  final String label;
+  final String dayKey;
+  final int page;
+}
+
+/// A precise date or 3-hour time boundary anchored to a row inside the B3 lens.
+final class MinimapLensTimeTick {
+  const MinimapLensTimeTick({
+    required this.rowIndex,
+    required this.label,
+    required this.isDayBoundary,
+  });
+
+  final int rowIndex;
+  final String label;
+  final bool isDayBoundary;
+}
+
+/// Resolved pointer target on the minimap track.
+final class MinimapPointerTarget {
+  const MinimapPointerTarget({
+    required this.progress,
+    required this.page,
+    required this.slot,
+    this.post,
+    this.indexInPage,
+  });
+
+  final double progress;
+  final int page;
+  final MinimapPageSlot slot;
+  final MinimapPostEntry? post;
+  final int? indexInPage;
+
+  bool get isCached => post != null;
+}
+
+/// Slice of ~15–16 floors rendered inside the B3 inline magnifier window.
+final class MinimapLensSlice {
+  const MinimapLensSlice({
+    required this.entries,
+    required this.focusedIndex,
+    required this.startProgress,
+    required this.endProgress,
+    required this.ticks,
+    required this.daySeparatorIndices,
+  });
+
+  /// Null entries represent uncached boundary padding slots if any; normally
+  /// contains consecutive cached entries around the focused floor.
+  final List<MinimapPostEntry> entries;
+  final int focusedIndex;
+  final double startProgress;
+  final double endProgress;
+  final List<MinimapLensTimeTick> ticks;
+  final Set<int> daySeparatorIndices;
+
+  MinimapPostEntry? get focusedEntry =>
+      focusedIndex >= 0 && focusedIndex < entries.length
+      ? entries[focusedIndex]
+      : null;
+}
+
+/// Pure immutable snapshot powering the macro-spine minimap, B3 magnifier,
+/// frosted date rails, and S1 side preview cards.
+final class ThreadMinimapSnapshot {
+  ThreadMinimapSnapshot._({
+    required this.totalPages,
+    required this.estimatedPerPage,
+    required this.estimatedTotalFloors,
+    required this.slots,
+    required this.allCachedEntries,
+    required this.entryIndexByPostId,
+    required this.dateMarkers,
+    required this.hasAuthorFilter,
+    required this.lastReadProgress,
+    required this.newRepliesProgress,
+  });
+
+  factory ThreadMinimapSnapshot.build({
+    required int totalPages,
+    required Map<int, List<Post>> cachedPages,
+    required String? opAuthorId,
+    String? filterAuthorId,
+    StoredSummary? summary,
+    int? knownReplyCount,
+    String? lastReadPostId,
+    String? newRepliesStartPostId,
+    DateTime? now,
+  }) {
+    final safeTotalPages = math.max(1, totalPages);
+    final referenceNow = (now ?? DateTime.now()).toLocal();
+    final citedPostIds = extractCitedPostIds(summary);
+    final estimatedPerPage = inferPerPage(
+      cachedPages: cachedPages,
+      totalPages: safeTotalPages,
+    );
+    final knownLastFloor = _inferTotalFloors(
+      cachedPages: cachedPages,
+      totalPages: safeTotalPages,
+      estimatedPerPage: estimatedPerPage,
+      knownReplyCount: knownReplyCount,
+    );
+
+    // Determine proportional weight (floor count) for every page 1..totalPages
+    // so a partially-filled last page (e.g. 5 floors vs 50 floors on full pages)
+    // occupies proportional track height rather than stretching sparsely to 1/N.
+    final fallbackPerPage = math.max(1, estimatedPerPage ?? 50);
+    final liveByPage = <int, List<Post>>{};
+    final pageWeights = List<double>.filled(safeTotalPages, 0);
+    var totalWeight = 0.0;
+
+    for (var page = 1; page <= safeTotalPages; page++) {
+      final rawPosts = cachedPages[page];
+      final livePosts = rawPosts == null
+          ? const <Post>[]
+          : rawPosts.where((p) => !p.isDeleted).toList(growable: false);
+      liveByPage[page] = livePosts;
+
+      double weight;
+      if (livePosts.isNotEmpty) {
+        weight = livePosts.length.toDouble();
+      } else if (page == safeTotalPages && knownLastFloor != null) {
+        final precedingFloors = (safeTotalPages - 1) * fallbackPerPage;
+        final remaining = knownLastFloor - precedingFloors;
+        weight = remaining > 0
+            ? remaining.clamp(1, fallbackPerPage).toDouble()
+            : fallbackPerPage.toDouble();
+      } else {
+        weight = fallbackPerPage.toDouble();
+      }
+      pageWeights[page - 1] = weight;
+      totalWeight += weight;
+    }
+    if (totalWeight <= 0) totalWeight = safeTotalPages.toDouble();
+
+    final slots = <MinimapPageSlot>[];
+    final allEntries = <MinimapPostEntry>[];
+    final entryIndexByPostId = <String, int>{};
+    double? lastReadProgress;
+    double? newRepliesProgress;
+    var accumWeight = 0.0;
+
+    for (var page = 1; page <= safeTotalPages; page++) {
+      final startP = accumWeight / totalWeight;
+      accumWeight += pageWeights[page - 1];
+      final endP = page == safeTotalPages ? 1.0 : accumWeight / totalWeight;
+      final livePosts = liveByPage[page]!;
+
+      final pageEntries = <MinimapPostEntry>[];
+      if (livePosts.isNotEmpty) {
+        final count = livePosts.length;
+        for (var i = 0; i < count; i++) {
+          final post = livePosts[i];
+          final progress = startP + ((i + 0.5) / count) * (endP - startP);
+          final plain = _normalizePlainText(post.content);
+          final excerpt = plain.length <= 160
+              ? plain
+              : '${plain.substring(0, 160)}…';
+          final quoteHeader = _extractQuoteLead(post.content);
+          final weight = (plain.length / 260.0).clamp(0.16, 1.0);
+          final imageCount = post.content.collectImages().length;
+          final isOp =
+              post.floor == 1 ||
+              (opAuthorId != null &&
+                  opAuthorId.isNotEmpty &&
+                  post.authorId == opAuthorId);
+          final isCited = citedPostIds.contains(post.id);
+          final matchesFilter =
+              filterAuthorId == null || post.authorId == filterAuthorId;
+          final isLastRead =
+              lastReadPostId != null && post.id == lastReadPostId;
+          final isNewStart =
+              newRepliesStartPostId != null && post.id == newRepliesStartPostId;
+          if (isLastRead) lastReadProgress = progress;
+          if (isNewStart) newRepliesProgress = progress;
+
+          final localTime = post.postedAt.millisecondsSinceEpoch > 0
+              ? post.postedAt.toLocal()
+              : DateTime.fromMillisecondsSinceEpoch(0);
+          final dayKey = localTime.millisecondsSinceEpoch > 0
+              ? _dayKey(localTime)
+              : '';
+
+          final entry = MinimapPostEntry(
+            post: post,
+            page: page,
+            indexInPage: i,
+            pagePostCount: count,
+            globalProgress: progress,
+            plainText: plain,
+            excerpt: excerpt,
+            quoteHeader: quoteHeader,
+            textWeight: weight,
+            imageCount: imageCount,
+            isOp: isOp,
+            isAiCited: isCited,
+            matchesFilter: matchesFilter,
+            isLastReadAnchor: isLastRead,
+            isNewRepliesStart: isNewStart,
+            localPostedAt: localTime,
+            dayKey: dayKey,
+          );
+          entryIndexByPostId[post.id] = allEntries.length;
+          allEntries.add(entry);
+          pageEntries.add(entry);
+        }
+      }
+
+      ({int start, int end})? range;
+      if (livePosts.isNotEmpty &&
+          livePosts.first.floor != null &&
+          livePosts.last.floor != null) {
+        range = (start: livePosts.first.floor!, end: livePosts.last.floor!);
+      } else if (estimatedPerPage != null && estimatedPerPage > 0) {
+        final s = (page - 1) * estimatedPerPage + 1;
+        final rawEnd = page * estimatedPerPage;
+        final e = knownLastFloor != null
+            ? math.min(rawEnd, math.max(s, knownLastFloor))
+            : rawEnd;
+        if (knownLastFloor == null || s <= knownLastFloor) {
+          range = (start: s, end: e);
+        }
+      }
+
+      slots.add(
+        MinimapPageSlot(
+          page: page,
+          startProgress: startP,
+          endProgress: endP,
+          posts: List<MinimapPostEntry>.unmodifiable(pageEntries),
+          estimatedFloorRange: range,
+        ),
+      );
+    }
+
+    final dateMarkers = _buildMacroDateMarkers(slots: slots, now: referenceNow);
+
+    return ThreadMinimapSnapshot._(
+      totalPages: safeTotalPages,
+      estimatedPerPage: estimatedPerPage,
+      estimatedTotalFloors: knownLastFloor,
+      slots: List<MinimapPageSlot>.unmodifiable(slots),
+      allCachedEntries: List<MinimapPostEntry>.unmodifiable(allEntries),
+      entryIndexByPostId: Map<String, int>.unmodifiable(entryIndexByPostId),
+      dateMarkers: List<MinimapDateMarker>.unmodifiable(dateMarkers),
+      hasAuthorFilter: filterAuthorId != null,
+      lastReadProgress: lastReadProgress,
+      newRepliesProgress: newRepliesProgress,
+    );
+  }
+
+  final int totalPages;
+  final int? estimatedPerPage;
+  final int? estimatedTotalFloors;
+  final List<MinimapPageSlot> slots;
+  final List<MinimapPostEntry> allCachedEntries;
+  final Map<String, int> entryIndexByPostId;
+  final List<MinimapDateMarker> dateMarkers;
+  final bool hasAuthorFilter;
+  final double? lastReadProgress;
+  final double? newRepliesProgress;
+
+  bool get isSinglePage => totalPages <= 1;
+
+  int get totalFloorsLabelCount =>
+      estimatedTotalFloors ?? allCachedEntries.length;
+
+  /// Resolves a normalized track progress `[0.0, 1.0]` into a page & optional post.
+  MinimapPointerTarget resolveProgress(double progress) {
+    final p = progress.clamp(0.0, 1.0);
+    // Binary search over proportional slot boundaries (`startProgress..endProgress`).
+    var lo = 0;
+    var hi = slots.length - 1;
+    var slotIdx = hi;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      final s = slots[mid];
+      if (p < s.startProgress) {
+        hi = mid - 1;
+      } else if (p >= s.endProgress && mid < slots.length - 1) {
+        lo = mid + 1;
+      } else {
+        slotIdx = mid;
+        break;
+      }
+    }
+    final slot = slots[slotIdx];
+    final page = slot.page;
+    if (!slot.isCached) {
+      return MinimapPointerTarget(progress: p, page: page, slot: slot);
+    }
+    final span = math.max(1e-6, slot.endProgress - slot.startProgress);
+    final local = ((p - slot.startProgress) / span).clamp(0.0, 0.999999);
+    final idx = (local * slot.posts.length).floor().clamp(
+      0,
+      slot.posts.length - 1,
+    );
+    return MinimapPointerTarget(
+      progress: p,
+      page: page,
+      slot: slot,
+      post: slot.posts[idx],
+      indexInPage: idx,
+    );
+  }
+
+  /// Returns the exact `[start, end]` vertical progress band on the minimap
+  /// occupied by [postId], or `null` if the post is not present in this snapshot.
+  ({double start, double end})? postProgressRange(String postId) {
+    final idx = entryIndexByPostId[postId];
+    if (idx == null) return null;
+    final entry = allCachedEntries[idx];
+    final slot = slots[entry.page - 1];
+    final step =
+        (slot.endProgress - slot.startProgress) /
+        math.max(1, slot.posts.length);
+    final start = (slot.startProgress + entry.indexInPage * step).clamp(
+      0.0,
+      1.0,
+    );
+    final end = (slot.startProgress + (entry.indexInPage + 1) * step).clamp(
+      start,
+      1.0,
+    );
+    return (start: start, end: end);
+  }
+
+  /// Resolves the target for a given floor offset from a slow-mode anchor.
+  ///
+  /// When the anchor is inside a cached page, steps cleanly through consecutive
+  /// cached entries and crosses smoothly into adjacent uncached pages if the
+  /// user drags past a cached boundary.
+  MinimapPointerTarget resolveSlowStep({
+    required double anchorProgress,
+    required double deltaY,
+    required double trackHeight,
+  }) {
+    final pxPerFloor = isSinglePage ? 10.0 : 6.0;
+    final floorDelta = (deltaY / pxPerFloor).round();
+    final anchorTarget = resolveProgress(anchorProgress);
+
+    if (anchorTarget.post != null) {
+      final anchorGlobalIdx = entryIndexByPostId[anchorTarget.post!.post.id];
+      if (anchorGlobalIdx != null) {
+        final desiredIdx = anchorGlobalIdx + floorDelta;
+        if (desiredIdx >= 0 && desiredIdx < allCachedEntries.length) {
+          final candidate = allCachedEntries[desiredIdx];
+          // Check whether there is an uncached page gap between anchor and candidate.
+          final minP = math.min(anchorTarget.page, candidate.page);
+          final maxP = math.max(anchorTarget.page, candidate.page);
+          var hasGap = false;
+          for (var p = minP; p <= maxP; p++) {
+            if (!slots[p - 1].isCached) {
+              hasGap = true;
+              break;
+            }
+          }
+          if (!hasGap) {
+            final slot = slots[candidate.page - 1];
+            return MinimapPointerTarget(
+              progress: candidate.globalProgress,
+              page: candidate.page,
+              slot: slot,
+              post: candidate,
+              indexInPage: candidate.indexInPage,
+            );
+          }
+        }
+      }
+    }
+
+    // Fallback (uncached page or crossing a cache gap): damped ~0.18x scale.
+    final safeHeight = math.max(120.0, trackHeight);
+    final dampedProgress = (anchorProgress + (deltaY * 0.18) / safeHeight)
+        .clamp(0.0, 1.0);
+    return resolveProgress(dampedProgress);
+  }
+
+  /// Returns up to 5 adjacent entries centered around [target] for the fast-mode
+  /// multi-floor preview card.
+  ({List<MinimapPostEntry> entries, int focusedIndex}) fastPreviewWindow(
+    MinimapPointerTarget target, {
+    int windowSize = 5,
+  }) {
+    final focused = target.post;
+    if (focused == null) {
+      return (entries: const <MinimapPostEntry>[], focusedIndex: -1);
+    }
+    final globalIdx = entryIndexByPostId[focused.post.id];
+    if (globalIdx == null) {
+      return (entries: <MinimapPostEntry>[focused], focusedIndex: 0);
+    }
+    final contiguous = _contiguousEntriesAround(globalIdx);
+    final localFocus = globalIdx - contiguous.start;
+    final half = windowSize ~/ 2;
+    var sliceStart = localFocus - half;
+    var sliceEnd = sliceStart + windowSize;
+    if (sliceStart < 0) {
+      sliceEnd = math.min(contiguous.length, sliceEnd - sliceStart);
+      sliceStart = 0;
+    }
+    if (sliceEnd > contiguous.length) {
+      sliceStart = math.max(0, sliceStart - (sliceEnd - contiguous.length));
+      sliceEnd = contiguous.length;
+    }
+    final entries = allCachedEntries.sublist(
+      contiguous.start + sliceStart,
+      contiguous.start + sliceEnd,
+    );
+    return (entries: entries, focusedIndex: localFocus - sliceStart);
+  }
+
+  /// Builds the ~15-floor B3 inline magnifier window centered on [target],
+  /// together with exact day / 3-hour ticks anchored to window rows.
+  MinimapLensSlice? buildLensSlice(
+    MinimapPointerTarget target, {
+    int maxRows = 15,
+    DateTime? now,
+  }) {
+    final focused = target.post;
+    if (focused == null) return null;
+    final globalIdx = entryIndexByPostId[focused.post.id];
+    if (globalIdx == null) return null;
+
+    final contiguous = _contiguousEntriesAround(globalIdx);
+    final localFocus = globalIdx - contiguous.start;
+    final half = maxRows ~/ 2;
+    var sliceStart = localFocus - half;
+    var sliceEnd = sliceStart + maxRows;
+    if (sliceStart < 0) {
+      sliceEnd = math.min(contiguous.length, sliceEnd - sliceStart);
+      sliceStart = 0;
+    }
+    if (sliceEnd > contiguous.length) {
+      sliceStart = math.max(0, sliceStart - (sliceEnd - contiguous.length));
+      sliceEnd = contiguous.length;
+    }
+
+    final entries = allCachedEntries.sublist(
+      contiguous.start + sliceStart,
+      contiguous.start + sliceEnd,
+    );
+    if (entries.isEmpty) return null;
+
+    final referenceNow = (now ?? DateTime.now()).toLocal();
+    final ticks = <MinimapLensTimeTick>[];
+    final daySeparators = <int>{};
+
+    String? prevDay;
+    int? prevBucket;
+    var lastTickRow = -99;
+
+    for (var i = 0; i < entries.length; i++) {
+      final entry = entries[i];
+      if (entry.dayKey.isEmpty) continue;
+      final bucket = entry.localPostedAt.hour ~/ 3;
+      final isFirstValid = prevDay == null;
+      final dayChanged = !isFirstValid && entry.dayKey != prevDay;
+
+      if (dayChanged) {
+        daySeparators.add(i);
+      }
+
+      if (isFirstValid || dayChanged) {
+        ticks.add(
+          MinimapLensTimeTick(
+            rowIndex: i,
+            label: formatCompactDate(entry.localPostedAt, referenceNow),
+            isDayBoundary: true,
+          ),
+        );
+        lastTickRow = i;
+      } else if (bucket != prevBucket && (i - lastTickRow) >= 2) {
+        final hour = bucket * 3;
+        ticks.add(
+          MinimapLensTimeTick(
+            rowIndex: i,
+            label: '${hour.toString().padLeft(2, '0')}:00',
+            isDayBoundary: false,
+          ),
+        );
+        lastTickRow = i;
+      }
+
+      prevDay = entry.dayKey;
+      prevBucket = bucket;
+    }
+
+    final first = entries.first;
+    final last = entries.last;
+    final firstSlot = slots[first.page - 1];
+    final lastSlot = slots[last.page - 1];
+    final firstStep =
+        (firstSlot.endProgress - firstSlot.startProgress) /
+        math.max(1, firstSlot.posts.length);
+    final lastStep =
+        (lastSlot.endProgress - lastSlot.startProgress) /
+        math.max(1, lastSlot.posts.length);
+    final startProgress = (first.globalProgress - firstStep * 0.5).clamp(
+      0.0,
+      1.0,
+    );
+    final endProgress = (last.globalProgress + lastStep * 0.5).clamp(0.0, 1.0);
+
+    return MinimapLensSlice(
+      entries: List<MinimapPostEntry>.unmodifiable(entries),
+      focusedIndex: localFocus - sliceStart,
+      startProgress: startProgress,
+      endProgress: math.max(startProgress + 0.01, endProgress),
+      ticks: List<MinimapLensTimeTick>.unmodifiable(ticks),
+      daySeparatorIndices: Set<int>.unmodifiable(daySeparators),
+    );
+  }
+
+  /// Filters macro-spine date markers by [minSpacingPx] so labels never collide.
+  List<({MinimapDateMarker marker, double y})> layoutMacroDateMarkers({
+    required double trackHeight,
+    double minSpacingPx = 24,
+  }) {
+    if (dateMarkers.isEmpty || trackHeight <= 0) {
+      return const <({MinimapDateMarker marker, double y})>[];
+    }
+    final laidOut = <({MinimapDateMarker marker, double y})>[];
+    var lastY = -minSpacingPx * 2;
+    for (final marker in dateMarkers) {
+      final y = (marker.progress * trackHeight)
+          .clamp(10.0, math.max<double>(10.0, trackHeight - 10.0))
+          .toDouble();
+      if (y - lastY < minSpacingPx) continue;
+      laidOut.add((marker: marker, y: y));
+      lastY = y;
+    }
+    return laidOut;
+  }
+
+  ({int start, int length}) _contiguousEntriesAround(int globalIdx) {
+    final centerPage = allCachedEntries[globalIdx].page;
+    var minPage = centerPage;
+    while (minPage > 1 && slots[minPage - 2].isCached) {
+      minPage--;
+    }
+    var maxPage = centerPage;
+    while (maxPage < totalPages && slots[maxPage].isCached) {
+      maxPage++;
+    }
+    var start = globalIdx;
+    while (start > 0 && allCachedEntries[start - 1].page >= minPage) {
+      start--;
+    }
+    var end = globalIdx + 1;
+    while (end < allCachedEntries.length &&
+        allCachedEntries[end].page <= maxPage) {
+      end++;
+    }
+    return (start: start, length: end - start);
+  }
+
+  /// Extracts all post IDs cited by [summary] (both `citations` and `[n]` tags).
+  static Set<String> extractCitedPostIds(StoredSummary? summary) {
+    if (summary == null) return const <String>{};
+    final result = <String>{};
+    for (final citation in summary.citations) {
+      if (citation.kind == AiCitationKind.floor &&
+          citation.postId != null &&
+          citation.postId!.isNotEmpty) {
+        result.add(citation.postId!);
+      }
+    }
+    final regex = RegExp(r'\[(\d+)\]');
+    for (final match in regex.allMatches(summary.summaryMd)) {
+      final seq = int.tryParse(match.group(1) ?? '');
+      if (seq != null) {
+        final pid = summary.postIdsBySequence[seq];
+        if (pid != null && pid.isNotEmpty) {
+          result.add(pid);
+        }
+      }
+    }
+    return result;
+  }
+
+  /// Infers floors per page from observed page boundaries without inventing
+  /// counts when evidence is insufficient.
+  static int? inferPerPage({
+    required Map<int, List<Post>> cachedPages,
+    required int totalPages,
+  }) {
+    for (final entry in cachedPages.entries) {
+      final start = entry.value.firstOrNull?.floor;
+      if (entry.key > 1 &&
+          start != null &&
+          start > 1 &&
+          (start - 1) % (entry.key - 1) == 0) {
+        return (start - 1) ~/ (entry.key - 1);
+      }
+      if (entry.key == 1 && start == 1 && totalPages > 1) {
+        final lastFloor = entry.value.lastOrNull?.floor;
+        if (lastFloor != null && lastFloor > 0) return lastFloor;
+      }
+    }
+    for (final entry in cachedPages.entries) {
+      if (entry.key < totalPages && entry.value.isNotEmpty) {
+        return entry.value.length;
+      }
+    }
+    return cachedPages.values.firstOrNull?.length;
+  }
+
+  static int? _inferTotalFloors({
+    required Map<int, List<Post>> cachedPages,
+    required int totalPages,
+    required int? estimatedPerPage,
+    required int? knownReplyCount,
+  }) {
+    final lastPageLastFloor = cachedPages[totalPages]?.lastOrNull?.floor;
+    if (lastPageLastFloor != null && lastPageLastFloor > 0) {
+      return lastPageLastFloor;
+    }
+    if (knownReplyCount != null && knownReplyCount >= 0) {
+      return knownReplyCount + 1;
+    }
+    if (totalPages == 1 && cachedPages[1] != null) {
+      return cachedPages[1]!.lastOrNull?.floor ?? cachedPages[1]!.length;
+    }
+    if (estimatedPerPage != null && estimatedPerPage > 0) {
+      return totalPages * estimatedPerPage;
+    }
+    return null;
+  }
+
+  static List<MinimapDateMarker> _buildMacroDateMarkers({
+    required List<MinimapPageSlot> slots,
+    required DateTime now,
+  }) {
+    final markers = <MinimapDateMarker>[];
+    String? lastDayKey;
+    for (final slot in slots) {
+      if (!slot.isCached) {
+        // Never bridge dates across uncached gaps.
+        lastDayKey = null;
+        continue;
+      }
+      for (final entry in slot.posts) {
+        if (entry.dayKey.isEmpty) continue;
+        if (entry.dayKey != lastDayKey) {
+          markers.add(
+            MinimapDateMarker(
+              progress: entry.globalProgress,
+              label: formatCompactDate(entry.localPostedAt, now),
+              dayKey: entry.dayKey,
+              page: slot.page,
+            ),
+          );
+          lastDayKey = entry.dayKey;
+        }
+      }
+    }
+    return markers;
+  }
+
+  static String formatCompactDate(DateTime local, DateTime now) {
+    final today = DateTime(now.year, now.month, now.day);
+    final date = DateTime(local.year, local.month, local.day);
+    final diffDays = today.difference(date).inDays;
+    if (diffDays == 0) return '今天';
+    if (diffDays == 1) return '昨天';
+    if (local.year == now.year) {
+      return '${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
+    }
+    final yy = (local.year % 100).toString().padLeft(2, '0');
+    return '$yy/${local.month.toString().padLeft(2, '0')}';
+  }
+
+  static String _dayKey(DateTime local) =>
+      '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
+
+  static String _normalizePlainText(Content content) {
+    final buf = StringBuffer();
+    for (final block in content.blocks) {
+      if (block is QuoteBlock) continue;
+      switch (block) {
+        case TextBlock(:final inlines):
+          for (final inline in inlines) {
+            switch (inline) {
+              case TextRun(:final text):
+                buf.write(text);
+              case EmojiInline(:final code):
+                buf.write(code);
+              case PostRefInline(:final label):
+                buf.write(label);
+              case MentionInline(:final name):
+                buf.write('@$name');
+              case FallbackInline(:final text):
+                buf.write(text);
+            }
+          }
+          buf.write(' ');
+        case CodeBlock(:final code):
+          buf.write(code);
+          buf.write(' ');
+        case ImageBlock():
+          buf.write('[图] ');
+        case FileBlock(:final filename):
+          buf.write('[附件:$filename] ');
+        case EmbedBlock(:final title):
+          buf.write(title != null && title.isNotEmpty ? '[$title] ' : '[视频] ');
+        case NoticeBlock(:final text):
+          buf.write(text);
+          buf.write(' ');
+        case FallbackBlock(:final text):
+          buf.write(text);
+          buf.write(' ');
+        case QuoteBlock():
+          break;
+      }
+    }
+    return buf.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  static String? _extractQuoteLead(Content content) {
+    for (final block in content.blocks) {
+      if (block is QuoteBlock) {
+        final author = block.authorName?.trim();
+        final quoteText = Content(
+          block.blocks,
+        ).plainText().replaceAll(RegExp(r'\s+'), ' ').trim();
+        if (author != null && author.isNotEmpty) {
+          if (quoteText.isNotEmpty) return '引用 $author：$quoteText';
+          return '引用 $author';
+        }
+        if (quoteText.isNotEmpty) return '引用：$quoteText';
+      }
+    }
+    return null;
+  }
+}
+
+/// Deterministic low-saturation micro-swatch color for a post author, reusing
+/// `MonogramAvatar`'s exact 4-voice hash rule from `DejavuThemeTokens`.
+Color minimapAuthorSwatchColor(DejavuThemeTokens tokens, String seed) {
+  final tints = <Color>[
+    tokens.accentPrimary,
+    tokens.accentAi,
+    tokens.semanticPositive,
+    tokens.borderStrong,
+  ];
+  final hash = seed.codeUnits.fold<int>(0, (acc, c) => (acc * 31 + c) & 0x7fff);
+  final tint = tints[hash % tints.length];
+  return Color.lerp(tokens.bgSubtle, tint, tokens.isDark ? 0.30 : 0.24)!;
+}
+
+/// Sliding ~60ms release-stabilizer window preventing thumb-lift final-frame
+/// drift on touch screens.
+final class MinimapReleaseStabilizer {
+  MinimapReleaseStabilizer({
+    this.window = const Duration(milliseconds: 60),
+    this.maxSamples = 12,
+  });
+
+  final Duration window;
+  final int maxSamples;
+  final Queue<({DateTime time, double y})> _samples =
+      Queue<({DateTime time, double y})>();
+
+  void record(double y, DateTime now) {
+    _samples.addLast((time: now, y: y));
+    while (_samples.length > maxSamples) {
+      _samples.removeFirst();
+    }
+    _prune(now);
+  }
+
+  /// Returns the earliest sample inside the trailing [window] (immune to the
+  /// last-frame lift jerk), or [fallback] if no samples exist.
+  double stabilizedY(double fallback, DateTime now) {
+    _prune(now);
+    if (_samples.isEmpty) return fallback;
+    return _samples.first.y;
+  }
+
+  void clear() => _samples.clear();
+
+  void _prune(DateTime now) {
+    final cutoff = now.subtract(window);
+    while (_samples.length > 1 && _samples.first.time.isBefore(cutoff)) {
+      _samples.removeFirst();
+    }
+  }
+}

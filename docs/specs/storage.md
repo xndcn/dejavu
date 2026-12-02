@@ -12,6 +12,7 @@
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | `ForumRepository.resolveReplyLanding` 按已存打开时间跨页找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
 | 按楼层 ID 批量读取缓存及按版本重解析 | [`ForumRepository.loadCachedPostsByIds`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart`、`apps/dejavu/test/reader_test.dart` |
+| 按页号一次性读取主题全部本地稀疏缓存页（零网络、删楼过滤、重叠按新页覆盖） | [`ForumRepository.loadCachedThreadPages`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
 | 本地阅读洞察、足迹、成员本地交集与档案 SWR 缓存 | [`profile_stats_store.dart`](../../packages/forum_store/lib/src/profile_stats_store.dart) | `packages/forum_store/test/profile_stats_store_test.dart` |
 | 编辑/删除区间校正与免网重解析 | [`page_reconciler.dart`](../../packages/forum_store/lib/src/page_reconciler.dart)、[`reparser.dart`](../../packages/forum_store/lib/src/reparser.dart) | `forum_store_test.dart` |
 | 并发调度与统一预取 | [`request_scheduler.dart`](../../packages/forum_store/lib/src/request_scheduler.dart)、[`prefetcher.dart`](../../packages/forum_store/lib/src/prefetcher.dart) | `forum_store_test.dart` |
@@ -71,3 +72,4 @@
 
 - Schema v8 为 `ai_summary` 增加默认 `'[]'` 的 `citations_json` 与默认 `''` 的 `audit_summary`，为 `ai_daily_recap` 增加默认 `'[]'` 的 `web_citations_json` 与默认 `''` 的 `audit_summary`；`ai_topic_broadsheet.topics_json`、`ai_watchlist_briefing.hits_json` 及 `ai_thread_qa_session.turns_json` 向后兼容地扩展序列化 `citations`/`webCitations` 与 `auditSummary`，确保 v1–v7 旧数据库平滑升级且不丢失既有用户资产。[迁移](../../packages/forum_store/lib/src/database.dart) · [Store 实现](../../packages/forum_store/lib/src/ai_stores.dart) · [v7→v8 迁移回归](../../packages/forum_store/test/intelligence_stores_test.dart)
 - [ForumRepository.searchCachedThreads](../../packages/forum_store/lib/src/forum_repository.dart) 提供纯本地缓存帖标题与作者检索（先在 SQLite 层下推大小写不敏感字面子串过滤，不受近期 N 条扫描窗口截断；支持按版块及 `soldOnly` 筛选），支撑 Agent `search_forum_cache` 工具零网络查询历史行情与相关讨论。
+- [ForumRepository.loadCachedThreadPages](../../packages/forum_store/lib/src/forum_repository.dart) 零网络一次性读取主题全部已缓存页（按页号升序分组、默认排除已删除楼层，跨页重叠边界与 `_readCachedThreadPage` 一致按更新的 `thread_page.fetched_at_ms` 归属），供阅读器微图导航初始化渲染全帖稀疏拓扑与跨日界线。

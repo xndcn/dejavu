@@ -11,6 +11,9 @@ import 'network_policy_monitor.dart';
 
 enum SecretFallbackMode { secure, memoryOnly, file0600 }
 
+/// Desktop presentation mode for the reader's right-edge semantic minimap rail.
+enum ReaderMinimapDesktopMode { always, hover }
+
 abstract interface class SecretStore {
   Future<String?> readApiKey();
   Future<void> writeApiKey(String value);
@@ -140,6 +143,9 @@ class AppSettings {
     this.mergeConsecutiveImages = true,
     this.autoFullImageMode = AutoFullImageMode.wifiOrEthernet,
     this.useSerifHeadings = true,
+    this.readerMinimapEnabled = true,
+    this.readerMinimapDesktopMode = ReaderMinimapDesktopMode.always,
+    this.readerMinimapDwellPrefetch = true,
     this.tradeExtensionEnabled = true,
     this.resumeReadingPosition = true,
     this.masterPaneWidth = 384,
@@ -176,6 +182,9 @@ class AppSettings {
   final bool mergeConsecutiveImages;
   final AutoFullImageMode autoFullImageMode;
   final bool useSerifHeadings;
+  final bool readerMinimapEnabled;
+  final ReaderMinimapDesktopMode readerMinimapDesktopMode;
+  final bool readerMinimapDwellPrefetch;
   final bool tradeExtensionEnabled;
   final bool resumeReadingPosition;
   final double masterPaneWidth;
@@ -242,6 +251,9 @@ class AppSettings {
     bool? mergeConsecutiveImages,
     AutoFullImageMode? autoFullImageMode,
     bool? useSerifHeadings,
+    bool? readerMinimapEnabled,
+    ReaderMinimapDesktopMode? readerMinimapDesktopMode,
+    bool? readerMinimapDwellPrefetch,
     bool? tradeExtensionEnabled,
     bool? resumeReadingPosition,
     double? masterPaneWidth,
@@ -281,6 +293,11 @@ class AppSettings {
           mergeConsecutiveImages ?? this.mergeConsecutiveImages,
       autoFullImageMode: autoFullImageMode ?? this.autoFullImageMode,
       useSerifHeadings: useSerifHeadings ?? this.useSerifHeadings,
+      readerMinimapEnabled: readerMinimapEnabled ?? this.readerMinimapEnabled,
+      readerMinimapDesktopMode:
+          readerMinimapDesktopMode ?? this.readerMinimapDesktopMode,
+      readerMinimapDwellPrefetch:
+          readerMinimapDwellPrefetch ?? this.readerMinimapDwellPrefetch,
       tradeExtensionEnabled:
           tradeExtensionEnabled ?? this.tradeExtensionEnabled,
       resumeReadingPosition:
@@ -506,6 +523,13 @@ class AppSettingsController extends Notifier<AppSettings> {
         orElse: () => AutoFullImageMode.wifiOrEthernet,
       ),
       useSerifHeadings: prefs.getBool('useSerifHeadings') ?? true,
+      readerMinimapEnabled: prefs.getBool('readerMinimapEnabled') ?? true,
+      readerMinimapDesktopMode: ReaderMinimapDesktopMode.values.firstWhere(
+        (m) => m.name == prefs.getString('readerMinimapDesktopMode'),
+        orElse: () => ReaderMinimapDesktopMode.always,
+      ),
+      readerMinimapDwellPrefetch:
+          prefs.getBool('readerMinimapDwellPrefetch') ?? true,
       tradeExtensionEnabled: tradeExtensionPreference(prefs),
       resumeReadingPosition: prefs.getBool('resumeReadingPosition') ?? true,
       masterPaneWidth: (prefs.getDouble('masterPaneWidth') ?? 384).clamp(
@@ -632,6 +656,9 @@ class AppSettingsController extends Notifier<AppSettings> {
     bool? mergeConsecutiveImages,
     AutoFullImageMode? autoFullImageMode,
     bool? useSerifHeadings,
+    bool? readerMinimapEnabled,
+    ReaderMinimapDesktopMode? readerMinimapDesktopMode,
+    bool? readerMinimapDwellPrefetch,
   }) async {
     final next = state.copyWith(
       themePreference: themePreference,
@@ -641,6 +668,9 @@ class AppSettingsController extends Notifier<AppSettings> {
       mergeConsecutiveImages: mergeConsecutiveImages,
       autoFullImageMode: autoFullImageMode,
       useSerifHeadings: useSerifHeadings,
+      readerMinimapEnabled: readerMinimapEnabled,
+      readerMinimapDesktopMode: readerMinimapDesktopMode,
+      readerMinimapDwellPrefetch: readerMinimapDwellPrefetch,
     );
     state = next;
     await Future.wait([
@@ -650,6 +680,15 @@ class AppSettingsController extends Notifier<AppSettings> {
         prefs.setDouble('bodyFontSize', next.bodyFontSize),
       if (useSerifHeadings != null)
         prefs.setBool('useSerifHeadings', useSerifHeadings),
+      if (readerMinimapEnabled != null)
+        prefs.setBool('readerMinimapEnabled', readerMinimapEnabled),
+      if (readerMinimapDesktopMode != null)
+        prefs.setString(
+          'readerMinimapDesktopMode',
+          readerMinimapDesktopMode.name,
+        ),
+      if (readerMinimapDwellPrefetch != null)
+        prefs.setBool('readerMinimapDwellPrefetch', readerMinimapDwellPrefetch),
       if (readingRhythm != null)
         prefs.setString('readingRhythm', readingRhythm.name),
       if (dimImagesInDarkMode != null)

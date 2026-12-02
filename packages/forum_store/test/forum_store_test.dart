@@ -1243,6 +1243,88 @@ void main() {
           expect(literalWildcard.map((t) => t.id), <String>['t_ancient_sold']);
         },
       );
+
+      test(
+        'loadCachedThreadPages returns sparse cached pages, excludes deleted by default, and resolves overlaps by fresher page',
+        () async {
+          expect(await repo.loadCachedThreadPages('t_missing'), isEmpty);
+
+          adapter.onPage = (tid, at) async {
+            final p = (at as PageNumber).page;
+            if (p == 1) {
+              return ThreadPage(
+                threadId: tid,
+                title: 'Sparse Long Thread',
+                page: 1,
+                totalPages: 6,
+                posts: <Post>[
+                  _makePost(10, 'floor 1', floor: 1),
+                  _makePost(20, 'floor 2', floor: 2),
+                  _makePost(30, 'floor 3', floor: 3),
+                ],
+              );
+            }
+            if (p == 4) {
+              return ThreadPage(
+                threadId: tid,
+                title: 'Sparse Long Thread',
+                page: 4,
+                totalPages: 6,
+                posts: <Post>[
+                  _makePost(40, 'floor 40', floor: 40),
+                  _makePost(50, 'floor 41', floor: 41),
+                  _makePost(60, 'floor 42', floor: 42),
+                ],
+              );
+            }
+            throw StateError('Unexpected page $p');
+          };
+
+          await repo.refreshThreadPage('t_sparse', const PageNumber(1));
+          await repo.refreshThreadPage('t_sparse', const PageNumber(4));
+
+          // Re-fetch page 4 with middle floor 50 deleted -> reconciled as deleted.
+          adapter.onPage = (tid, at) async => ThreadPage(
+            threadId: tid,
+            title: 'Sparse Long Thread',
+            page: 4,
+            totalPages: 6,
+            posts: <Post>[
+              _makePost(40, 'floor 40', floor: 40),
+              _makePost(60, 'floor 42', floor: 42),
+            ],
+          );
+          await repo.refreshThreadPage('t_sparse', const PageNumber(4));
+
+          // Fetch page 2 overlapping post 30 from page 1 -> fresher page 2 owns post 30.
+          adapter.onPage = (tid, at) async => ThreadPage(
+            threadId: tid,
+            title: 'Sparse Long Thread',
+            page: 2,
+            totalPages: 6,
+            posts: <Post>[
+              _makePost(30, 'floor 3 shifted', floor: 3),
+              _makePost(35, 'floor 4', floor: 4),
+            ],
+          );
+          await repo.refreshThreadPage('t_sparse', const PageNumber(2));
+
+          final callsBefore = adapter.pageCalls;
+          final cached = await repo.loadCachedThreadPages('t_sparse');
+          expect(adapter.pageCalls, callsBefore);
+          expect(cached.keys.toList(), <int>[1, 2, 4]);
+          expect(cached[1]!.map((p) => p.id), <String>['10', '20']);
+          expect(cached[2]!.map((p) => p.id), <String>['30', '35']);
+          expect(cached[4]!.map((p) => p.id), <String>['40', '60']);
+
+          final withDeleted = await repo.loadCachedThreadPages(
+            't_sparse',
+            includeDeleted: true,
+          );
+          expect(withDeleted[4]!.map((p) => p.id), <String>['40', '50', '60']);
+          expect(withDeleted[4]![1].isDeleted, isTrue);
+        },
+      );
     },
   );
 }

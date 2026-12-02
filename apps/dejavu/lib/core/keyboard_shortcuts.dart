@@ -87,6 +87,10 @@ class _DejavuKeyboardShortcutsLayerState
     // Esc strict peel-back order:
     // 1. Any pushed route / Gallery / Dialog / Sheet pops deterministically first.
     if (key == LogicalKeyboardKey.escape) {
+      if (ref.read(readerKeyboardHandleProvider).cancelMinimapScrub?.call() ??
+          false) {
+        return true;
+      }
       if ((widget.hudRouteIsCurrent?.call() ?? !modalOpen) &&
           ref.read(hudExpandedProvider) &&
           ref.read(appSettingsProvider).debugHudEnabled) {
