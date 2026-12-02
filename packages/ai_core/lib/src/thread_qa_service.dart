@@ -194,6 +194,12 @@ class ThreadQaService {
 
     if (useAgent) {
       final token = cancelToken ?? LlmCancelToken();
+      final genkitProvider = provider as GenkitCapableProvider;
+      final useNativeSearch = genkitProvider.supportsNativeWebSearchFor(
+        config: webSearchConfig,
+        modelName: model,
+        webSearchEnabled: webSearchEnabled,
+      );
       final tools = agentForum != null
           ? DejavuAgentToolset(
               forum: agentForum!,
@@ -207,8 +213,12 @@ class ThreadQaService {
               },
             ).forThreadQa(webEnabled: webSearchEnabled)
           : const <Never>[];
-      final agentPrompt =
-          '${prompt.text}\n\n若你调用工具查阅了关联帖子请使用 [T#] 标注，查阅了外链或联网结果请使用 [W#] 标注。';
+      final agentPrompt = buildAgentToolSystemPrompt(
+        basePrompt: prompt.text,
+        webSearchEnabled: webSearchEnabled,
+        useNativeWebSearch: useNativeSearch,
+        isThreadScope: true,
+      );
       final agentRes = await _request.runAgent(
         siteId,
         AiFeature.threadQa,

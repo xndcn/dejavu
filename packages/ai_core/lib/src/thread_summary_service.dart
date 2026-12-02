@@ -232,6 +232,12 @@ class ThreadSummaryService {
     if (useSummaryTools) {
       final collector = AiCitationCollector();
       final token = cancelToken ?? LlmCancelToken();
+      final genkitProvider = provider as GenkitCapableProvider;
+      final useNativeSearch = genkitProvider.supportsNativeWebSearchFor(
+        config: webSearchConfig,
+        modelName: model,
+        webSearchEnabled: webSearchEnabled,
+      );
       final tools =
           DejavuAgentToolset(
             forum: agentForum!,
@@ -265,8 +271,12 @@ class ThreadSummaryService {
           ).run(
             siteId: siteId,
             feature: AiFeature.threadSummary,
-            systemPrompt:
-                '${singleMessages.first.content}\n\n若调用工具查阅了关联历史帖请用 [T#] 标注，查阅了外链或联网检索请用 [W#] 标注。',
+            systemPrompt: buildAgentToolSystemPrompt(
+              basePrompt: singleMessages.first.content,
+              webSearchEnabled: webSearchEnabled,
+              useNativeWebSearch: useNativeSearch,
+              isThreadScope: true,
+            ),
             messages: singleMessages.skip(1).toList(),
             tools: tools,
             maxTurns: 5,

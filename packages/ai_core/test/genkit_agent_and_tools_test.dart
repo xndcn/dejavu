@@ -1915,14 +1915,255 @@ void main() {
         expect(res.text, contains('12999'));
         final tools = (seenBodies.single['tools'] as List)
             .cast<Map<String, dynamic>>();
-        expect(tools.any((t) => t['type'] == 'web_search'), isTrue);
+        final webTool = tools.firstWhere((t) => t['type'] == 'web_search');
+        expect((webTool['user_location'] as Map?)?['country'], 'CN');
         expect(tools.any((t) => t['name'] == 'web_search'), isFalse);
+        expect(
+          seenBodies.single['include'],
+          contains('web_search_call.action.sources'),
+        );
         expect(
           res.citations.any(
             (c) => c.url == 'https://www.dpreview.com/a7c2-price',
           ),
           isTrue,
         );
+      },
+    );
+
+    test(
+      'Streaming OpenAI Responses native web_search_call events drive StepLedger, auditSummary, and citations',
+      () async {
+        final sseEvents = <String>[
+          'data: ${jsonEncode({
+            'type': 'response.created',
+            'sequence_number': 0,
+            'response': {'id': 'resp_ws_1', 'object': 'response', 'created_at': 1000, 'status': 'in_progress', 'output': <Object?>[]},
+          })}',
+          'data: ${jsonEncode({'type': 'response.web_search_call.in_progress', 'item_id': 'ws_1', 'output_index': 0, 'sequence_number': 1})}',
+          'data: ${jsonEncode({'type': 'response.web_search_call.searching', 'item_id': 'ws_1', 'output_index': 0, 'sequence_number': 2})}',
+          'data: ${jsonEncode({'type': 'response.web_search_call.completed', 'item_id': 'ws_1', 'output_index': 0, 'sequence_number': 3})}',
+          'data: ${jsonEncode({
+            'type': 'response.output_item.done',
+            'output_index': 0,
+            'sequence_number': 4,
+            'item': {
+              'id': 'ws_1',
+              'type': 'web_search_call',
+              'status': 'completed',
+              'action': {
+                'type': 'search',
+                'queries': ['Sony A7C2 官方售价 2026'],
+                'sources': [
+                  {'type': 'url', 'url': 'https://www.sonystyle.com.cn/a7c2'},
+                ],
+              },
+            },
+          })}',
+          'data: ${jsonEncode({'type': 'response.output_text.delta', 'item_id': 'msg_1', 'output_index': 1, 'content_index': 0, 'delta': '联网核实报价 10,699 元 ([sonystyle.com.cn](https://www.sonystyle.com.cn/a7c2))。', 'sequence_number': 5})}',
+          'data: ${jsonEncode({
+            'type': 'response.output_text.annotation.added',
+            'item_id': 'msg_1',
+            'output_index': 1,
+            'content_index': 0,
+            'annotation_index': 0,
+            'sequence_number': 6,
+            'annotation': {'type': 'url_citation', 'start_index': 10, 'end_index': 55, 'url': 'https://www.sonystyle.com.cn/a7c2', 'title': '索尼中国在线商城'},
+          })}',
+          'data: ${jsonEncode({
+            'type': 'response.completed',
+            'sequence_number': 7,
+            'response': {
+              'id': 'resp_ws_1',
+              'object': 'response',
+              'created_at': 1000,
+              'status': 'completed',
+              'output': [
+                {
+                  'id': 'ws_1',
+                  'type': 'web_search_call',
+                  'status': 'completed',
+                  'action': {
+                    'type': 'search',
+                    'queries': ['Sony A7C2 官方售价 2026'],
+                    'sources': [
+                      {'type': 'url', 'url': 'https://www.sonystyle.com.cn/a7c2'},
+                    ],
+                  },
+                },
+                {
+                  'id': 'msg_1',
+                  'type': 'message',
+                  'role': 'assistant',
+                  'content': [
+                    {
+                      'type': 'output_text',
+                      'text': '联网核实报价 10,699 元 ([sonystyle.com.cn](https://www.sonystyle.com.cn/a7c2))。',
+                      'annotations': [
+                        {'type': 'url_citation', 'start_index': 10, 'end_index': 55, 'url': 'https://www.sonystyle.com.cn/a7c2', 'title': '索尼中国在线商城'},
+                      ],
+                    },
+                  ],
+                },
+              ],
+              'usage': {'input_tokens': 80, 'output_tokens': 30, 'total_tokens': 110},
+            },
+          })}',
+        ];
+        final nl = String.fromCharCode(10);
+        final sseBytes = utf8.encode('${sseEvents.join('$nl$nl')}$nl$nl');
+
+        final mockHttp = MockClient.streaming((req, _) async {
+          return http.StreamedResponse(
+            Stream<List<int>>.value(sseBytes),
+            200,
+            headers: {'content-type': 'text/event-stream; charset=utf-8'},
+          );
+        });
+
+        final provider = OpenAiCompatibleProvider(
+          apiKey: 'sk-openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-6.1-terra',
+          apiMode: LlmApiMode.responses,
+          clientFactory: () => mockHttp,
+        );
+        addTearDown(provider.close);
+
+        final snapshots = <AiStepLedgerSnapshot>[];
+        final qa = ThreadQaService(
+          provider: provider,
+          usageLedger: _MemUsageLedger(),
+          model: 'gpt-6.1-terra',
+          webSearchConfig: const AiWebSearchConfig(mode: AiWebSearchMode.auto),
+          agentForum: _FakeAgentForum(),
+        );
+        final res = await qa.ask(
+          siteId: '4d4y',
+          threadId: 't100',
+          threadTitle: 'Sony A7C2 咨询',
+          posts: _FakeAgentForum().posts,
+          question: '请帮我联网查一下官方售价',
+          webSearchEnabled: true,
+          onStepLedger: snapshots.add,
+          onTextDelta: (_) {},
+        );
+
+        expect(res.answer, contains('10,699'));
+        expect(
+          res.citations.any(
+            (c) => c.url == 'https://www.sonystyle.com.cn/a7c2',
+          ),
+          isTrue,
+        );
+        expect(
+          res.ledger!.steps.any(
+            (s) =>
+                s.toolName == 'web_search' &&
+                s.status == AiStepStatus.done &&
+                s.title.contains('Sony A7C2') &&
+                s.artifacts.contains('sonystyle.com.cn'),
+          ),
+          isTrue,
+        );
+        expect(res.ledger!.buildReceiptSummary(), contains('实时联网检索'));
+        expect(
+          snapshots.any(
+            (snap) => snap.steps.any(
+              (s) =>
+                  s.toolName == 'web_search' &&
+                  s.status == AiStepStatus.running,
+            ),
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'OpenAI Chat Completions mode keeps client-side web_search tool for general models and buildAgentToolSystemPrompt adapts evidence priority',
+      () async {
+        final seenBodies = <Map<String, dynamic>>[];
+        final mockHttp = MockClient.streaming((req, bodyStream) async {
+          final rawBody = await bodyStream.bytesToString();
+          seenBodies.add(jsonDecode(rawBody) as Map<String, dynamic>);
+          final nl = String.fromCharCode(10);
+          final sse = [
+            'data: ${jsonEncode({
+              'id': 'chat_1',
+              'object': 'chat.completion.chunk',
+              'created': 1000,
+              'model': 'gpt-6.1-terra',
+              'choices': [
+                {
+                  'index': 0,
+                  'delta': {'role': 'assistant', 'content': '已完成回答 [1]。'},
+                  'finish_reason': 'stop',
+                },
+              ],
+              'usage': {'prompt_tokens': 50, 'completion_tokens': 20, 'total_tokens': 70},
+            })}',
+            'data: [DONE]',
+          ].join('$nl$nl');
+          return http.StreamedResponse(
+            Stream<List<int>>.value(utf8.encode('$sse$nl$nl')),
+            200,
+            headers: {'content-type': 'text/event-stream; charset=utf-8'},
+          );
+        });
+
+        final provider = OpenAiCompatibleProvider(
+          apiKey: 'sk-openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-6.1-terra',
+          apiMode: LlmApiMode.chatCompletions,
+          clientFactory: () => mockHttp,
+        );
+        addTearDown(provider.close);
+
+        expect(
+          provider.supportsNativeWebSearchFor(
+            config: const AiWebSearchConfig(mode: AiWebSearchMode.auto),
+            modelName: 'gpt-6.1-terra',
+            webSearchEnabled: true,
+          ),
+          isFalse,
+        );
+
+        final qa = ThreadQaService(
+          provider: provider,
+          usageLedger: _MemUsageLedger(),
+          model: 'gpt-6.1-terra',
+          webSearchConfig: const AiWebSearchConfig(mode: AiWebSearchMode.auto),
+          agentForum: _FakeAgentForum(),
+        );
+        await qa.ask(
+          siteId: '4d4y',
+          threadId: 't100',
+          threadTitle: '测试帖',
+          posts: _FakeAgentForum().posts,
+          question: '最新行情？',
+          webSearchEnabled: true,
+        );
+
+        final body = seenBodies.single;
+        expect(body.containsKey('web_search_options'), isFalse);
+        final toolNames = (body['tools'] as List)
+            .map((t) => ((t as Map)['function'] as Map)['name'])
+            .toList();
+        expect(toolNames, contains('web_search'));
+        final sysContent =
+            ((body['messages'] as List).first as Map)['content'] as String;
+        expect(sysContent, contains('联网检索已开启'));
+        expect(sysContent, contains('自动放宽'));
+        expect(sysContent, contains('[W#]'));
+
+        final nativePrompt = buildAgentToolSystemPrompt(
+          basePrompt: '基础提示',
+          webSearchEnabled: true,
+          useNativeWebSearch: true,
+        );
+        expect(nativePrompt, contains('不要凭空编造未返回的 `[W#]`'));
       },
     );
 

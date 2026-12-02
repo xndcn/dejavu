@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:ai_core/ai_core.dart' show extractWebDomain;
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -69,18 +72,37 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
   }
 
   static final RegExp _tokenRegex = RegExp(
-    r'(\*\*[^*]+\*\*|`[^`]+`|\[(\d+)\]|\[(T\d+)\]|\[(W\d+)\])',
+    r'(\*\*[^*]+\*\*|`[^`]+`|\[([^\]]+)\]\((https?://[^\s)]+)\)|\[(\d+)\]|\[(T\d+)\]|\[(W\d+)\])',
   );
+
+  EditorialCitationData? _findCitationByUrl(String url) {
+    final trimmed = url.trim();
+    for (final data in widget.citationsByKey.values) {
+      if (data.voice == EditorialCitationVoice.web &&
+          data.meta.trim() == trimmed) {
+        return data;
+      }
+    }
+    return null;
+  }
 
   List<EditorialCitationData> _collectOrderedCitations() {
     if (widget.citationsByKey.isEmpty) return const <EditorialCitationData>[];
     final seen = <String>{};
     final ordered = <EditorialCitationData>[];
     for (final match in _tokenRegex.allMatches(widget.markdown)) {
-      final key = match.group(2) ?? match.group(3) ?? match.group(4);
-      if (key == null || !seen.add(key)) continue;
-      final data = widget.citationsByKey[key];
-      if (data != null) ordered.add(data);
+      final key = match.group(4) ?? match.group(5) ?? match.group(6);
+      if (key != null) {
+        if (!seen.add(key)) continue;
+        final data = widget.citationsByKey[key];
+        if (data != null) ordered.add(data);
+        continue;
+      }
+      final url = match.group(3);
+      if (url != null) {
+        final data = _findCitationByUrl(url);
+        if (data != null && seen.add(data.key)) ordered.add(data);
+      }
     }
     for (final entry in widget.citationsByKey.entries) {
       if (seen.add(entry.key)) ordered.add(entry.value);
@@ -359,11 +381,69 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
         spans.add(TextSpan(text: text.substring(cursor, match.start)));
       }
       final full = match.group(0)!;
-      final floorSeqStr = match.group(2);
-      final threadTag = match.group(3);
-      final webTag = match.group(4);
+      final linkLabel = match.group(2);
+      final linkUrl = match.group(3);
+      final floorSeqStr = match.group(4);
+      final threadTag = match.group(5);
+      final webTag = match.group(6);
 
-      if (floorSeqStr != null &&
+      if (linkLabel != null && linkUrl != null) {
+        final matched = _findCitationByUrl(linkUrl);
+        final domain = extractWebDomain(linkUrl);
+        final chipData =
+            matched ??
+            EditorialCitationData(
+              key: linkUrl,
+              voice: EditorialCitationVoice.web,
+              code: '↗',
+              contextLabel: linkLabel.trim().isNotEmpty
+                  ? linkLabel.trim()
+                  : domain,
+              title: linkLabel.trim().isNotEmpty ? linkLabel.trim() : domain,
+              meta: linkUrl,
+              primaryActionLabel: '在浏览器打开 ↗',
+              onPrimaryAction: () =>
+                  unawaited(launchExternalCitationUrl(linkUrl)),
+            );
+        void handleTap() {
+          if (useDesktopPopover) {
+            if (widget.onTapWebCitation != null) {
+              widget.onTapWebCitation!(chipData.key, chipData);
+            } else {
+              chipData.onPrimaryAction?.call();
+            }
+            return;
+          }
+          final all = orderedCitations.any((c) => c.key == chipData.key)
+              ? orderedCitations
+              : <EditorialCitationData>[...orderedCitations, chipData];
+          final idx = all.indexWhere((c) => c.key == chipData.key);
+          showEditorialCitationEvidenceSheet(
+            context,
+            citations: all,
+            initialIndex: idx < 0 ? 0 : idx,
+          );
+        }
+
+        final chip = AiCitationChip(
+          label: chipData.contextLabel,
+          voice: EditorialCitationVoice.web,
+          code: '↗',
+          contextLabel: chipData.contextLabel,
+          onTap: handleTap,
+        );
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: useDesktopPopover
+                  ? EditorialCitationPopover(citation: chipData, child: chip)
+                  : chip,
+            ),
+          ),
+        );
+      } else if (floorSeqStr != null &&
           (widget.onTapFloorCitation != null ||
               widget.citationsByKey.containsKey(floorSeqStr))) {
         final seq = int.tryParse(floorSeqStr);

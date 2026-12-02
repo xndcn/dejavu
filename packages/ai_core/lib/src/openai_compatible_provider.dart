@@ -11,6 +11,7 @@ import 'package:openai_dart/openai_dart.dart' as oai;
 import 'citations.dart';
 import 'llm_provider.dart';
 import 'llm_trace.dart';
+import 'step_ledger.dart';
 import 'web_search_policy.dart';
 
 /// HTTP client wrapper that can decorate outgoing Chat Completions JSON bodies
@@ -173,9 +174,23 @@ abstract interface class GenkitCapableProvider implements LlmProvider {
   String get defaultModel;
   AiWebSearchConfig get webSearchConfig;
 
+  /// Whether Tier 1 native web search can be used for [modelName] without
+  /// tripping known incompatible wire protocols (e.g. OpenAI Chat Completions
+  /// rejecting `web_search_options` on general models).
+  bool supportsNativeWebSearchFor({
+    required AiWebSearchConfig config,
+    required String modelName,
+    required bool webSearchEnabled,
+  }) => shouldUseNativeWebSearch(
+    config: config,
+    baseUrl: baseUrl,
+    webSearchEnabled: webSearchEnabled,
+  );
+
   gk_core.Model<Map<String, dynamic>> createGenkitModel({
     String? modelOverride,
     AiCitationCollector? citationCollector,
+    AiStepLedgerController? ledgerController,
     bool enableNativeWebSearch = false,
     LlmCancelToken? cancelToken,
     String? featureTag,
@@ -446,9 +461,33 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
   }
 
   @override
+  bool supportsNativeWebSearchFor({
+    required AiWebSearchConfig config,
+    required String modelName,
+    required bool webSearchEnabled,
+  }) {
+    if (!shouldUseNativeWebSearch(
+      config: config,
+      baseUrl: _baseUrl,
+      webSearchEnabled: webSearchEnabled,
+    )) {
+      return false;
+    }
+    final vendor = detectNativeWebSearchVendor(_baseUrl);
+    if (vendor == NativeWebSearchVendor.openai &&
+        !_shouldStartWithResponses(modelName)) {
+      // OpenAI's Chat Completions `web_search_options` only works on dedicated
+      // `*-search-preview` models; standard/reasoning models reject it with 400.
+      return modelName.toLowerCase().contains('search-preview');
+    }
+    return true;
+  }
+
+  @override
   gk_core.Model<Map<String, dynamic>> createGenkitModel({
     String? modelOverride,
     AiCitationCollector? citationCollector,
+    AiStepLedgerController? ledgerController,
     bool enableNativeWebSearch = false,
     LlmCancelToken? cancelToken,
     String? featureTag,
@@ -463,6 +502,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
         ctx,
         defaultModelName: targetModel,
         citationCollector: citationCollector,
+        ledgerController: ledgerController,
         enableNativeWebSearch: enableNativeWebSearch,
         externalCancel: cancelToken,
         featureOverride: featureTag,
@@ -475,6 +515,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     dynamic ctx, {
     required String defaultModelName,
     AiCitationCollector? citationCollector,
+    AiStepLedgerController? ledgerController,
     required bool enableNativeWebSearch,
     LlmCancelToken? externalCancel,
     String? featureOverride,
@@ -622,6 +663,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
               sendChunk: sendChunk,
               onOutputStarted: () => receivedAnyOutput = true,
               citationCollector: citationCollector,
+              ledgerController: ledgerController,
               trace: trace,
             );
             if (apiMode == LlmApiMode.auto) {
@@ -970,6 +1012,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     required void Function(gk.ModelResponseChunk) sendChunk,
     required void Function() onOutputStarted,
     AiCitationCollector? citationCollector,
+    AiStepLedgerController? ledgerController,
     LlmTraceRecorder? trace,
   }) async {
     final (:instructions, :inputItems) = _convertGenkitMessagesToResponses(
@@ -1002,6 +1045,9 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
           : oai.ReasoningConfig(effort: reasoningEffort),
       tools: tools,
       toolChoice: toolChoice,
+      include: enableNativeWebSearch
+          ? const <oai.Include>[oai.Include.webSearchActionSources]
+          : null,
       store: false,
     );
 
@@ -1010,9 +1056,53 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
       final reasoningBuf = StringBuffer();
       final functionCalls = <oai.FunctionCallOutputItemResponse>[];
       final reasoningItems = <oai.ReasoningItem>[];
+      final webSearchStepIds = <String, String>{};
+      final webSearchStartMs = <String, int>{};
+      final webSearchCalls = <oai.WebSearchCallOutputItem>[];
+      final watch = Stopwatch()..start();
       LlmUsage? usage;
       String? finishReason;
       oai.Response? finalResponse;
+
+      void ensureWebSearchStarted(String itemId, {String? detail}) {
+        if (ledgerController == null) return;
+        final existing = webSearchStepIds[itemId];
+        if (existing != null) {
+          if (detail != null) {
+            ledgerController.updateStep(existing, detail: detail);
+          }
+          return;
+        }
+        webSearchStartMs[itemId] = watch.elapsedMilliseconds;
+        webSearchStepIds[itemId] = ledgerController.startStep(
+          phase: AiRunPhase.tooling,
+          toolName: 'web_search',
+          title: '正在原生联网查证',
+          detail: detail ?? 'OpenAI Responses 原生检索中',
+          canSkip: false,
+        );
+      }
+
+      void finishWebSearchItem(oai.WebSearchCallOutputItem item) {
+        webSearchCalls.add(item);
+        if (ledgerController == null) return;
+        ensureWebSearchStarted(item.id);
+        final stepId = webSearchStepIds[item.id]!;
+        final started = webSearchStartMs[item.id] ?? 0;
+        final elapsed = (watch.elapsedMilliseconds - started).clamp(0, 600000);
+        final meta = _describeNativeWebSearchItem(item);
+        ledgerController.updateStep(
+          stepId,
+          status: item.status == oai.WebSearchCallStatus.failed
+              ? AiStepStatus.failed
+              : AiStepStatus.done,
+          title: meta.title,
+          detail: meta.detail,
+          durationMs: elapsed,
+          artifacts: meta.artifacts,
+          canSkip: false,
+        );
+      }
 
       final stream = client.responses.createStream(
         req,
@@ -1056,11 +1146,21 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
               if (delta.isNotEmpty) reasoningBuf.write(delta);
             case oai.ReasoningSummaryTextDeltaEvent(:final delta):
               if (delta.isNotEmpty) reasoningBuf.write(delta);
+            case oai.ResponseWebSearchCallInProgressEvent(:final itemId):
+              ensureWebSearchStarted(itemId, detail: '准备原生联网检索');
+            case oai.ResponseWebSearchCallSearchingEvent(:final itemId):
+              ensureWebSearchStarted(itemId, detail: '正在检索网页来源');
+            case oai.ResponseWebSearchCallCompletedEvent(:final itemId):
+              final stepId = webSearchStepIds[itemId];
+              if (stepId != null && ledgerController != null) {
+                ledgerController.updateStep(stepId, detail: '正在整理检索来源');
+              }
             case oai.OutputTextAnnotationAddedEvent(:final annotation):
               if (citationCollector != null && annotation is oai.UrlCitation) {
                 citationCollector.registerWeb(
                   url: annotation.url,
                   title: annotation.title,
+                  meta: '原生联网引用',
                 );
               }
             case oai.OutputItemDoneEvent(:final item):
@@ -1069,6 +1169,8 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
                 functionCalls.add(item);
               } else if (item is oai.ReasoningItem) {
                 reasoningItems.add(item);
+              } else if (item is oai.WebSearchCallOutputItem) {
+                finishWebSearchItem(item);
               } else if (item is oai.MessageOutputItem &&
                   citationCollector != null) {
                 _extractMessageItemAnnotations(item, citationCollector);
@@ -1106,6 +1208,11 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
         if (reasoningItems.isEmpty) {
           reasoningItems.addAll(finalResponse.reasoningItems);
         }
+        if (webSearchCalls.isEmpty) {
+          for (final ws in finalResponse.webSearchCalls) {
+            finishWebSearchItem(ws);
+          }
+        }
         if (textBuf.isEmpty && finalResponse.outputText.isNotEmpty) {
           textBuf.write(finalResponse.outputText);
           trace?.add(finalResponse.outputText);
@@ -1126,7 +1233,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
         functionCalls: functionCalls,
       );
       trace
-        ?..toolCallsCount = functionCalls.length
+        ?..toolCallsCount = functionCalls.length + webSearchCalls.length
         ..usage = usage
         ..reason = finishReason;
 
@@ -1137,6 +1244,8 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
         custom: <String, dynamic>{
           'rawFinishReason': ?finishReason,
           'wireProtocol': 'responses',
+          if (webSearchCalls.isNotEmpty)
+            'nativeWebSearchCount': webSearchCalls.length,
         },
       );
     }
@@ -1158,6 +1267,27 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
       onOutputStarted();
       trace?.add(text);
     }
+    final webSearchCalls = response.webSearchCalls;
+    if (ledgerController != null) {
+      for (final ws in webSearchCalls) {
+        final meta = _describeNativeWebSearchItem(ws);
+        final stepId = ledgerController.startStep(
+          phase: AiRunPhase.tooling,
+          toolName: 'web_search',
+          title: meta.title,
+          detail: meta.detail,
+        );
+        ledgerController.updateStep(
+          stepId,
+          status: ws.status == oai.WebSearchCallStatus.failed
+              ? AiStepStatus.failed
+              : AiStepStatus.done,
+          detail: meta.detail,
+          artifacts: meta.artifacts,
+          canSkip: false,
+        );
+      }
+    }
     if (citationCollector != null) {
       for (final item in response.output) {
         if (item is oai.MessageOutputItem) {
@@ -1176,7 +1306,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
       functionCalls: functionCalls,
     );
     trace
-      ?..toolCallsCount = functionCalls.length
+      ?..toolCallsCount = functionCalls.length + webSearchCalls.length
       ..usage = usage
       ..reason = finishReason;
 
@@ -1187,8 +1317,78 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
       custom: <String, dynamic>{
         'rawFinishReason': ?finishReason,
         'wireProtocol': 'responses',
+        if (webSearchCalls.isNotEmpty)
+          'nativeWebSearchCount': webSearchCalls.length,
       },
     );
+  }
+
+  static ({String title, String detail, List<String> artifacts})
+  _describeNativeWebSearchItem(oai.WebSearchCallOutputItem item) {
+    final action = item.action;
+    if (action is oai.WebSearchActionSearch) {
+      final queries = <String>[
+        ...?action.queries,
+        if ((action.queries == null || action.queries!.isEmpty) &&
+            action.query != null &&
+            action.query!.trim().isNotEmpty)
+          action.query!.trim(),
+      ].where((q) => q.trim().isNotEmpty).toList();
+      final leadQuery = queries.isNotEmpty ? queries.first : '';
+      final sources = action.sources ?? const <oai.WebSearchActionSource>[];
+      final domains = <String>[];
+      for (final s in sources) {
+        final d = extractWebDomain(s.url);
+        if (d.isNotEmpty && !domains.contains(d) && domains.length < 4) {
+          domains.add(d);
+        }
+      }
+      final title = leadQuery.isNotEmpty
+          ? '原生联网检索「${_clipInline(leadQuery, 28)}」'
+          : '原生联网检索';
+      final detailParts = <String>[
+        if (queries.length > 1) '共 ${queries.length} 条查询',
+        if (sources.isNotEmpty) '查阅 ${sources.length} 个来源' else '检索完成',
+      ];
+      return (
+        title: title,
+        detail: detailParts.join(' · '),
+        artifacts: domains,
+      );
+    }
+    if (action is oai.WebSearchActionOpenPage) {
+      final url = action.url?.trim() ?? '';
+      final domain = url.isNotEmpty ? extractWebDomain(url) : '';
+      return (
+        title: domain.isNotEmpty ? '原生联网直读 $domain' : '原生联网打开网页',
+        detail: url.isNotEmpty ? _clipInline(url, 60) : '已读取目标页面',
+        artifacts: domain.isNotEmpty ? <String>[domain] : const <String>[],
+      );
+    }
+    if (action is oai.WebSearchActionFind) {
+      final pattern = action.pattern.trim();
+      return (
+        title: pattern.isNotEmpty
+            ? '页内查找「${_clipInline(pattern, 24)}」'
+            : '页内查找',
+        detail: '已在网页中定位关键片段',
+        artifacts: const <String>[],
+      );
+    }
+    return (
+      title: '原生联网查证',
+      detail: item.status == oai.WebSearchCallStatus.failed
+          ? '原生联网调用受限'
+          : '检索完成',
+      artifacts: const <String>[],
+    );
+  }
+
+  static String _clipInline(String value, int maxRunes) {
+    final clean = value.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final runes = clean.runes.toList();
+    if (runes.length <= maxRunes) return clean;
+    return '${String.fromCharCodes(runes.take(maxRunes))}…';
   }
 
   static List<gk.Part> _buildGenkitPartsFromResponses({
@@ -1236,7 +1436,11 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
       if (content is oai.OutputTextContent && content.annotations != null) {
         for (final ann in content.annotations!) {
           if (ann is oai.UrlCitation) {
-            collector.registerWeb(url: ann.url, title: ann.title);
+            collector.registerWeb(
+              url: ann.url,
+              title: ann.title,
+              meta: '原生联网引用',
+            );
           }
         }
       }
@@ -1326,7 +1530,10 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
                   'properties': <String, dynamic>{},
                 },
           ),
-      if (includeWebSearch) oai.ResponseTool.webSearch(),
+      if (includeWebSearch)
+        oai.ResponseTool.webSearch(
+          userLocation: const oai.ApproximateLocation(country: 'CN'),
+        ),
     ];
     return out.isEmpty ? null : out;
   }

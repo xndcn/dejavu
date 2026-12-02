@@ -503,9 +503,9 @@ class GenkitAgentRunner {
       );
     }
 
-    final useNativeSearch = shouldUseNativeWebSearch(
+    final useNativeSearch = genkitProvider.supportsNativeWebSearchFor(
       config: webSearchConfig,
-      baseUrl: genkitProvider.baseUrl,
+      modelName: modelName,
       webSearchEnabled: webSearchEnabled,
     );
 
@@ -537,6 +537,7 @@ class GenkitAgentRunner {
       final gkModel = genkitProvider.createGenkitModel(
         modelOverride: modelName,
         citationCollector: collector,
+        ledgerController: ledger,
         enableNativeWebSearch: enableNativeSearch,
         cancelToken: cancelToken,
         featureTag: feature.name,

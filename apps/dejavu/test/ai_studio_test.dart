@@ -201,6 +201,45 @@ void main() {
   );
 
   testWidgets(
+    'AiEditorialMarkdownView renders inline Markdown web links as clickable web citation chips',
+    (tester) async {
+      String? tappedKey;
+      EditorialCitationData? tappedData;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
+          home: Scaffold(
+            body: AiEditorialMarkdownView(
+              markdown:
+                  '官方活动价 10,699 元 ([sonystyle.com.cn](https://www.sonystyle.com.cn/a7c2))。',
+              citationsByKey: const <String, EditorialCitationData>{
+                'W1': EditorialCitationData(
+                  key: 'W1',
+                  voice: EditorialCitationVoice.web,
+                  code: '↗',
+                  contextLabel: 'sonystyle.com.cn',
+                  title: '索尼中国在线商城',
+                  meta: 'https://www.sonystyle.com.cn/a7c2',
+                ),
+              },
+              onTapWebCitation: (key, data) {
+                tappedKey = key;
+                tappedData = data;
+              },
+            ),
+          ),
+        ),
+      );
+      expect(find.textContaining('https://www.sonystyle.com.cn'), findsNothing);
+      expect(find.text('sonystyle.com.cn'), findsOneWidget);
+      await tester.tap(find.text('sonystyle.com.cn'));
+      await tester.pump();
+      expect(tappedKey, 'W1');
+      expect(tappedData?.title, '索尼中国在线商城');
+    },
+  );
+
+  testWidgets(
     'ThreadSummaryPanel streams summary, resolves [n] citation clicks, and safely preserves cache on cancel',
     (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{

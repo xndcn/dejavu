@@ -11,6 +11,7 @@ import 'progress.dart';
 import 'prompt_registry.dart';
 import 'step_ledger.dart';
 import 'stores.dart';
+import 'web_search_policy.dart';
 
 class DailyRecapService {
   const DailyRecapService(this.source, this.request, this.store);
@@ -240,6 +241,12 @@ class DailyRecapService {
     if (request.provider is GenkitCapableProvider &&
         (agentForum != null || webSearchEnabled)) {
       final collector = AiCitationCollector();
+      final genkitProvider = request.provider as GenkitCapableProvider;
+      final useNativeSearch = genkitProvider.supportsNativeWebSearchFor(
+        config: request.webSearchConfig,
+        modelName: request.model,
+        webSearchEnabled: webSearchEnabled,
+      );
       final tools = agentForum != null
           ? DejavuAgentToolset(
               forum: agentForum,
@@ -251,7 +258,12 @@ class DailyRecapService {
       final agentRes = await request.runAgent(
         source.siteId,
         AiFeature.dailyRecap,
-        systemPrompt: prompt.text,
+        systemPrompt: buildAgentToolSystemPrompt(
+          basePrompt: prompt.text,
+          webSearchEnabled: webSearchEnabled,
+          useNativeWebSearch: useNativeSearch,
+          isThreadScope: false,
+        ),
         messages: <LlmMessage>[LlmMessage.user(userMaterial)],
         tools: tools,
         maxTurns: 5,

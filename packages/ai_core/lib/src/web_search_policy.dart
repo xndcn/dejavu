@@ -113,6 +113,55 @@ bool shouldUseNativeWebSearch({
   return detectNativeWebSearchVendor(baseUrl) != NativeWebSearchVendor.none;
 }
 
+/// Builds a conflict-free system-prompt addendum that aligns the model's
+/// evidence hierarchy with the active web-search and tool-calling mode.
+///
+/// Modern strong-instruction models (e.g. GPT-5/6) obey strict "only use the
+/// thread" guards over weak trailing notes, causing them either to skip
+/// `web_search` or to discard results returned by native `web_search`. When
+/// [webSearchEnabled] is true, this explicitly elevates a two-tier evidence
+/// priority (thread first, live web search allowed & expected for missing /
+/// time-sensitive / external facts) and matches citation syntax to native vs.
+/// client-side search.
+String buildAgentToolSystemPrompt({
+  required String basePrompt,
+  required bool webSearchEnabled,
+  required bool useNativeWebSearch,
+  bool isThreadScope = true,
+}) {
+  final lines = <String>[basePrompt.trimRight(), ''];
+  if (webSearchEnabled) {
+    if (isThreadScope) {
+      lines.addAll(const <String>[
+        '【联网检索已开启 · 证据优先级】',
+        '1. 优先依据本帖内容回答，帖内事实或观点须用对应楼层 [n] 标注；若通过工具查阅了关联帖子请用 [T#] 标注。',
+        '2. 当本帖未提及、帖内价格/参数/状态可能已过时，或用户询问帖外事实、最新行情或明确要求联网查证时，上述「严格依据本帖 / 未提及仅说明」限制自动放宽：请主动使用联网搜索工具核实，并将检索到的最新事实写入回答，明确区分「帖内信息」与「联网核实结果」（若存在时间差或冲突请如实披露）。',
+      ]);
+    } else {
+      lines.addAll(const <String>[
+        '【联网检索已开启】',
+        '以论坛材料 [T#] 为主；当涉及外部事件、最新行情、官方发布或需核验背景事实时，请主动使用联网搜索补充核实并标注时间口径。',
+      ]);
+    }
+    if (useNativeWebSearch) {
+      lines.add(
+        '3. 联网核实的外部结论请附带可验证的来源链接（如 Markdown 链接）；仅当调用端侧 `fetch_url` 工具拿到 `[W#]` 编号时才使用 `[W#]` 标注，不要凭空编造未返回的 `[W#]` 编号。',
+      );
+    } else {
+      lines.add(
+        '3. 调用 `web_search` 或 `fetch_url` 查阅到的联网与外链证据请使用工具返回的 [W#] 标注。',
+      );
+    }
+  } else {
+    lines.add(
+      isThreadScope
+          ? '若你调用工具查阅了关联帖子请使用 [T#] 标注。'
+          : '若你调用工具查阅了关联历史帖请使用 [T#] 标注。',
+    );
+  }
+  return lines.join(String.fromCharCode(10));
+}
+
 /// Decorates the outgoing Chat Completions JSON body with vendor-specific
 /// Tier 1 native web search fields.
 void decorateNativeWebSearchBody(
