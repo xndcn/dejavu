@@ -10,6 +10,8 @@ import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/avatar_cache.dart';
+import 'feed_velocity.dart';
+import 'feed_velocity_widgets.dart';
 
 enum ThreadReadVisualState { neverRead, hasNewReplies, caughtUp }
 
@@ -55,6 +57,8 @@ class EditorialFeedRow extends StatefulWidget {
     this.onQuickAiSummary,
     this.onOpenInBrowser,
     this.onCopyLink,
+    this.velocity,
+    this.onInspectVelocity,
   });
 
   final ThreadSummary thread;
@@ -75,6 +79,8 @@ class EditorialFeedRow extends StatefulWidget {
   final VoidCallback? onQuickAiSummary;
   final VoidCallback? onOpenInBrowser;
   final VoidCallback? onCopyLink;
+  final FeedVelocityMetric? velocity;
+  final VoidCallback? onInspectVelocity;
 
   @override
   State<EditorialFeedRow> createState() => _EditorialFeedRowState();
@@ -153,6 +159,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                 thread: widget.thread,
                 readState: widget.readState,
                 now: now,
+                velocity: widget.velocity,
                 imageProvider: widget.avatarUri == null
                     ? null
                     : AvatarImageProvider(
@@ -180,7 +187,20 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                     ),
                   ),
                   const SizedBox(height: 6),
-                  _Byline(thread: widget.thread, readState: widget.readState),
+                  _Byline(
+                    thread: widget.thread,
+                    readState: widget.readState,
+                    velocity: widget.velocity,
+                    onInspectVelocity: widget.onInspectVelocity,
+                    rowSurfaceColor: widget.selected
+                        ? tokens.bgActive
+                        : (widget.highlighted || _hovered)
+                        ? Color.alphaBlend(
+                            tokens.bgSubtle.withValues(alpha: 0.72),
+                            tokens.bgSurface,
+                          )
+                        : tokens.bgSurface,
+                  ),
                 ],
               ),
               trailing: Semantics(
@@ -567,12 +587,14 @@ class _AuthorRail extends StatelessWidget {
     required this.readState,
     required this.now,
     required this.imageProvider,
+    this.velocity,
   });
 
   final ThreadSummary thread;
   final ThreadReadVisualState readState;
   final DateTime now;
   final ImageProvider? imageProvider;
+  final FeedVelocityMetric? velocity;
 
   // Preserve luminance while reducing saturation to 65%.
   static const _caughtUpFilter = ColorFilter.matrix([
@@ -585,17 +607,42 @@ class _AuthorRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
+    final caughtUp = readState == ThreadReadVisualState.caughtUp;
     final avatar = MonogramAvatar(
       name: thread.authorName,
       seed: thread.authorId,
       size: _avatarSize,
       imageProvider: imageProvider,
     );
-    final dateLabel = '发帖日期：${formatCreatedDate(thread.createdDate, now: now)}';
+    final createdText = formatCreatedDate(thread.createdDate, now: now);
+    final metric = velocity;
+    final String slotText;
+    final String slotLabel;
+    final Color slotColor;
+    final FontWeight slotWeight;
+    final double slotLetterSpacing;
+    if (metric != null) {
+      final isTopThree = metric.rank <= 3 && !caughtUp;
+      slotText = metric.rankLabel;
+      slotLabel = '第 ${metric.rank} 名 · 发帖日期：$createdText';
+      slotColor = isTopThree ? tokens.accentPrimary : tokens.inkMuted;
+      slotWeight = caughtUp
+          ? FontWeight.w400
+          : isTopThree
+          ? FontWeight.w700
+          : FontWeight.w500;
+      slotLetterSpacing = 0;
+    } else {
+      slotText = formatCompactCreatedDate(thread.createdDate, now: now);
+      slotLabel = '发帖日期：$createdText';
+      slotColor = tokens.inkMuted;
+      slotWeight = FontWeight.w400;
+      slotLetterSpacing = _dateLetterSpacing;
+    }
     return Column(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        if (readState == ThreadReadVisualState.caughtUp)
+        if (caughtUp)
           Opacity(
             opacity: 0.62,
             child: ColorFiltered(colorFilter: _caughtUpFilter, child: avatar),
@@ -606,14 +653,14 @@ class _AuthorRail extends StatelessWidget {
         Tooltip(
           excludeFromSemantics: true,
           triggerMode: TooltipTriggerMode.manual,
-          message: dateLabel,
+          message: slotLabel,
           child: _FeedMetadataText(
-            formatCompactCreatedDate(thread.createdDate, now: now),
-            semanticsLabel: dateLabel,
+            slotText,
+            semanticsLabel: slotLabel,
             style: DejavuTypography.of(context).metaMono.copyWith(
-              color: tokens.inkMuted,
-              fontWeight: FontWeight.w400,
-              letterSpacing: _dateLetterSpacing,
+              color: slotColor,
+              fontWeight: slotWeight,
+              letterSpacing: slotLetterSpacing,
             ),
           ),
         ),
@@ -827,22 +874,47 @@ class _RenderAlignedHeadline extends RenderTransform {
 }
 
 class _Byline extends StatelessWidget {
-  const _Byline({required this.thread, required this.readState});
+  const _Byline({
+    required this.thread,
+    required this.readState,
+    required this.rowSurfaceColor,
+    this.velocity,
+    this.onInspectVelocity,
+  });
 
   final ThreadSummary thread;
   final ThreadReadVisualState readState;
+  final Color rowSurfaceColor;
+  final FeedVelocityMetric? velocity;
+  final VoidCallback? onInspectVelocity;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
+    final caughtUp = readState == ThreadReadVisualState.caughtUp;
     final style = DejavuTypography.of(context).uiLabel.copyWith(
-      fontWeight: readState == ThreadReadVisualState.caughtUp
-          ? FontWeight.w400
-          : FontWeight.w500,
-      color: readState == ThreadReadVisualState.caughtUp
-          ? tokens.inkMuted
-          : tokens.inkSecondary,
+      fontWeight: caughtUp ? FontWeight.w400 : FontWeight.w500,
+      color: caughtUp ? tokens.inkMuted : tokens.inkSecondary,
     );
+
+    final metric = velocity;
+    if (metric != null) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: <Widget>[
+          Expanded(child: _FeedMetadataText(thread.authorName, style: style)),
+          const SizedBox(width: 8),
+          _VelocityTelemetryTrigger(
+            threadId: thread.id,
+            metric: metric,
+            caughtUp: caughtUp,
+            rowSurfaceColor: rowSurfaceColor,
+            onTap: onInspectVelocity,
+          ),
+        ],
+      );
+    }
+
     final selfReply = thread.lastPosterName == thread.authorName;
     final lastPoster = _FeedMetadataText(
       selfReply ? '楼主' : thread.lastPosterName,
@@ -899,6 +971,116 @@ class _Byline extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _VelocityTelemetryTrigger extends StatefulWidget {
+  const _VelocityTelemetryTrigger({
+    required this.threadId,
+    required this.metric,
+    required this.caughtUp,
+    required this.rowSurfaceColor,
+    this.onTap,
+  });
+
+  final String threadId;
+  final FeedVelocityMetric metric;
+  final bool caughtUp;
+  final Color rowSurfaceColor;
+  final VoidCallback? onTap;
+
+  @override
+  State<_VelocityTelemetryTrigger> createState() =>
+      _VelocityTelemetryTriggerState();
+}
+
+class _VelocityTelemetryTriggerState extends State<_VelocityTelemetryTrigger> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final metric = widget.metric;
+    final caughtUp = widget.caughtUp;
+    final rateColor = caughtUp
+        ? tokens.inkMuted
+        : metric.isSurging
+        ? tokens.accentPrimary
+        : tokens.inkSecondary;
+    final sparkColor = caughtUp
+        ? tokens.inkMuted.withValues(alpha: 0.6)
+        : rateColor;
+    final rateWeight = caughtUp
+        ? FontWeight.w400
+        : metric.isSurging
+        ? FontWeight.w700
+        : FontWeight.w600;
+    final tooltipMessage = metric.measured
+        ? '实测增速 ${metric.rateLabel}（${metric.deltaSummaryLabel}）· 点击查看采样明细'
+        : '存活均值估算 ${metric.rateLabel} · 点击查看采样说明';
+    final hollowCenter = _hovered ? tokens.bgSubtle : widget.rowSurfaceColor;
+
+    final content = AnimatedContainer(
+      duration: DejavuMotion.micro(context),
+      curve: DejavuMotion.microCurve,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: BoxDecoration(
+        color: _hovered ? tokens.bgSubtle : Colors.transparent,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          FeedVelocitySparkline(
+            measured: metric.measured,
+            points: metric.sparkPoints,
+            color: sparkColor,
+            hollowCenterColor: hollowCenter,
+            width: 34,
+            height: 12,
+          ),
+          const SizedBox(width: 5),
+          _FeedMetadataText(
+            metric.rateLabel,
+            style: DejavuTypography.of(
+              context,
+            ).metaMono.copyWith(color: rateColor, fontWeight: rateWeight),
+          ),
+        ],
+      ),
+    );
+
+    return Semantics(
+      key: ValueKey('feed_velocity_inspect_${widget.threadId}'),
+      container: true,
+      button: widget.onTap != null,
+      label: tooltipMessage,
+      onTap: widget.onTap,
+      child: Tooltip(
+        excludeFromSemantics: true,
+        triggerMode: TooltipTriggerMode.manual,
+        message: tooltipMessage,
+        waitDuration: const Duration(milliseconds: 450),
+        child: MouseRegion(
+          cursor: widget.onTap != null
+              ? SystemMouseCursors.click
+              : MouseCursor.defer,
+          onEnter: (_) {
+            if (!_hovered) setState(() => _hovered = true);
+          },
+          onExit: (_) {
+            if (_hovered) setState(() => _hovered = false);
+          },
+          child: GestureDetector(
+            excludeFromSemantics: true,
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: content,
+          ),
+        ),
+      ),
     );
   }
 }

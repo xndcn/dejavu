@@ -1,7 +1,7 @@
 # AI Studio、情报中心与偏好设置（`ai-studio`）
 
-> 状态：M4.1–M4.2、M4.4 & v3.0 AI-Native 工作室全面升级已实现  
-> 核对日期：2026-11-27  
+> 状态：M4.1–M4.2、M4.4 & v3.0 AI-Native 工作室全面升级已实现（已移除社区专题底部旧增速榜附录，统一收敛至版块「增速」Tab）  
+> 核对日期：2026-12-02  
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.4–6.5、[`docs/interaction-spec.md`](../interaction-spec.md) §1.2、§3–4
 
 ## 实现锚点
@@ -20,7 +20,7 @@
 - 生成期间底部固定提供「停止生成」按钮，中断后完整保留此前缓存的 `StoredSummary` 不被损坏文本覆盖。
 - 单帖工作室按版块提供通用与扩展视角（`综合脉络` / `争议与正反方` / `干货清单` / `买卖验机估价`）以及双模式切换至「追问本帖」交互式多轮问答；支持从阅读画布任意楼层长按/右键「问 AI 解读本楼」直达聚焦问答。
 - 点击任意 `[n]` 芯片通过持久化 `postIdsBySequence[n]` 定位目标楼层并播放 `650ms` Studio Indigo 柔光脉冲；悬停/长按呈现原楼作者与摘录预览；移动端自动收起 Sheet 并浮现「`返回 #X 楼`」与「`回到 AI 摘要`」双上下文胶囊。
-- 情报局默认打开昨日回顾，最近 14 个自然日按刊期切换。关注雷达与社区增速榜可仅看未读。
+- 情报局默认打开昨日回顾，最近 14 个自然日按刊期切换。关注雷达可按版块范围与「仅看未读」筛选（原社区专题底部的「此刻实时增速榜」附录已移除，统一收敛至版块页「增速」Tab，详见 [`feed-reader.md`](feed-reader.md)）。
 - 单帖摘要、追问与简报通过 [streaming_markdown.dart](../../apps/dejavu/lib/features/ai_studio/streaming_markdown.dart) 合批显示，文字到达只更新当前输出区。流式 Markdown 复用已换行的内容，每批继续解析尾行。替换文本或切换主题时重新排版，完成后由正式结果渲染可点击的引用。回归见 [ai_studio_test.dart](../../apps/dejavu/test/ai_studio_test.dart)。
 
 - [档案首页](../../apps/dejavu/lib/features/settings/settings_page.dart)订阅读断点和本地阅读活动变更，手动刷新等待空间资料返回；失败时保留已有档案并显示错误。阅读占比的整数标签合计为 100%，汇总项和成员缓存交集在窄屏大字号下换行。

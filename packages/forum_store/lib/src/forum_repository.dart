@@ -115,6 +115,9 @@ class ForumRepository {
 
   String get siteId => adapter.siteId;
 
+  /// Current UTC timestamp according to the repository's configured clock.
+  DateTime get now => _clock();
+
   Future<bool> hasCachedThreadList(String boardId) async {
     final row =
         await (db.select(db.threadMetaTable)

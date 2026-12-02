@@ -11,6 +11,8 @@ import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/feed/feed_page.dart';
 import 'package:dejavu/features/feed/feed_row.dart';
+import 'package:dejavu/features/feed/feed_velocity.dart';
+import 'package:dejavu/features/feed/feed_velocity_widgets.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart';
@@ -1978,6 +1980,613 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('刚刚发布的新热帖'), findsOneWidget);
       expect(find.byKey(const Key('feed_new_posts_pill')), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() => db.close());
+    },
+  );
+
+  testWidgets(
+    'Velocity tab switches modes, transitions cold-start to measured on sample, filters unread & trade, and opens inspect sheet',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(430, 860));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_feed_velocity_');
+
+      var fakeClock = DateTime.utc(2026, 12, 2, 16, 0);
+      var sampleRound = 0;
+      final fetchedModes = <ThreadListMode>[];
+
+      final adapter = _FeedStubAdapter((boardId, page, mode) async {
+        fetchedModes.add(mode);
+        if (boardId == '6') {
+          return ThreadListPage(
+            boardId: '6',
+            page: page,
+            totalPages: 1,
+            mode: mode,
+            threads: <ThreadSummary>[
+              ThreadSummary(
+                id: 'trade_open',
+                boardId: '6',
+                title: '[出] 索尼 A7C2 银色 ¥11800 包邮',
+                authorName: '相机玩家',
+                authorId: 'u_trade_1',
+                createdDate: fakeClock.subtract(const Duration(hours: 2)),
+                replyCount: 28,
+                viewCount: 300,
+                lastPostAt: fakeClock.subtract(const Duration(minutes: 5)),
+                lastPosterName: '买家A',
+                tradeSignal: const TradeSignal(
+                  kind: TradeKind.sell,
+                  priceText: '¥11800',
+                  isFreeShipping: true,
+                ),
+              ),
+              ThreadSummary(
+                id: 'trade_sold',
+                boardId: '6',
+                title: '[已出] 富士 X100VI ¥9800',
+                authorName: '出镜人',
+                authorId: 'u_trade_2',
+                createdDate: fakeClock.subtract(const Duration(hours: 4)),
+                replyCount: 12,
+                viewCount: 150,
+                lastPostAt: fakeClock.subtract(const Duration(minutes: 20)),
+                lastPosterName: '买家B',
+                tradeSignal: const TradeSignal(
+                  kind: TradeKind.sold,
+                  priceText: '¥9800',
+                ),
+              ),
+            ],
+          );
+        }
+
+        sampleRound++;
+        final fastReplies = sampleRound == 1 ? 50 : 95;
+        final steadyReplies = sampleRound == 1 ? 40 : 44;
+        return ThreadListPage(
+          boardId: boardId,
+          page: page,
+          totalPages: 1,
+          mode: mode,
+          threads: <ThreadSummary>[
+            ThreadSummary(
+              id: 'pin_1',
+              boardId: boardId,
+              title: '版规置顶贴',
+              authorName: '版主',
+              authorId: 'u_mod',
+              createdDate: fakeClock.subtract(const Duration(days: 30)),
+              replyCount: 999,
+              viewCount: 9999,
+              lastPostAt: fakeClock,
+              lastPosterName: '版主',
+              isSticky: true,
+            ),
+            ThreadSummary(
+              id: 't_fast',
+              boardId: boardId,
+              title: '显卡跳水讨论帖',
+              authorName: '极客老王',
+              authorId: 'u_1',
+              createdDate: fakeClock.subtract(const Duration(hours: 10)),
+              replyCount: fastReplies,
+              viewCount: 800,
+              lastPostAt: fakeClock.subtract(const Duration(minutes: 10)),
+              lastPosterName: '路人甲',
+              hasImage: true,
+            ),
+            ThreadSummary(
+              id: 't_steady',
+              boardId: boardId,
+              title: '早间咖啡豆分享',
+              authorName: '手冲爱好者',
+              authorId: 'u_2',
+              createdDate: fakeClock.subtract(const Duration(hours: 5)),
+              replyCount: steadyReplies,
+              viewCount: 300,
+              lastPostAt: fakeClock.subtract(const Duration(hours: 4)),
+              lastPosterName: '路人乙',
+            ),
+          ],
+        );
+      });
+
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+        policy: const RevalidationPolicy(listFirstPageTtl: Duration(hours: 1)),
+        clock: () => fakeClock,
+      );
+
+      // Seed single snapshot on board 2 & board 6 (cold-start state)
+      await repo.refreshThreadList('2', page: 1);
+      await repo.refreshThreadList('6', page: 1);
+      fetchedModes.clear();
+
+      // Feed startup revalidates page 1 because missingSubforumNavigation is true on page 1.
+      // Return the exact same round-1 snapshot on startup by keeping sampleRound = 0 until forced.
+      sampleRound = 0;
+
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      addTearDown(() {
+        scheduler.close();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      ThreadSelection? opened;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: deps.secretStore,
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: EditorialFeedPane(
+                isWide: false,
+                onOpenThread: (selection) => opened = selection,
+              ),
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+
+      // Tier 2 four-segment control renders 最新 / 热门 / 精华 / 增速
+      expect(find.text('最新'), findsOneWidget);
+      expect(find.text('热门'), findsOneWidget);
+      expect(find.text('精华'), findsOneWidget);
+      expect(find.text('增速'), findsOneWidget);
+
+      // Switch to 增速 without triggering remote fetch since local cache exists
+      fetchedModes.clear();
+      await tester.tap(find.text('增速'));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(fetchedModes, isEmpty);
+
+      // Cold-start banner & control strip visible, sticky filtered out
+      expect(
+        find.byKey(const Key('feed_velocity_control_strip')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('feed_velocity_cold_start_notice')),
+        findsOneWidget,
+      );
+      expect(find.text('2篇 · 均值估算'), findsOneWidget);
+      expect(find.text('采样校准'), findsOneWidget);
+      expect(find.text('版规置顶贴'), findsNothing);
+      expect(find.text('01'), findsOneWidget);
+      expect(find.text('02'), findsOneWidget);
+      expect(find.text('≈8.0/h'), findsOneWidget);
+
+      // Inspect cold-start sheet
+      await tester.tap(
+        find.byKey(const ValueKey('feed_velocity_inspect_t_steady')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('◌ 单点采样 · 存活均值估算'), findsOneWidget);
+      expect(find.text('待下次采样'), findsOneWidget);
+      expect(find.text('零 LLM Token · 本地采样计算'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('velocity_sheet_open_thread')));
+      await tester.pumpAndSettle();
+      expect(opened?.threadId, 't_steady');
+      expect(opened?.openReplies, isFalse);
+
+      // Advance clock by 1.5h and tap 采样校准 -> measured differential state!
+      fakeClock = fakeClock.add(const Duration(minutes: 90));
+      await tester.tap(find.byKey(const Key('feed_velocity_sample_button')));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+
+      expect(fetchedModes, <ThreadListMode>[ThreadListMode.latest]);
+      expect(
+        find.byKey(const Key('feed_velocity_cold_start_notice')),
+        findsNothing,
+      );
+      expect(find.text('2篇 · 2实测'), findsOneWidget);
+      // t_fast gained +45 / 1.5h = +30.0/h -> #01
+      expect(find.text('+30.0/h'), findsOneWidget);
+
+      // Tap measured sparkline -> shows measured sheet & opens replies
+      await tester.tap(
+        find.byKey(const ValueKey('feed_velocity_inspect_t_fast')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('● 双快照差分实测'), findsOneWidget);
+      expect(find.text('+45 / 1.5h'), findsOneWidget);
+      expect(find.text('95 楼'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('velocity_sheet_open_replies')));
+      await tester.pumpAndSettle();
+      expect(opened?.threadId, 't_fast');
+      expect(opened?.openReplies, isTrue);
+
+      // Switch window to 近2h -> excludes t_steady whose lastPostAt is 4h ago
+      await tester.tap(
+        find.byKey(const ValueKey('feed_velocity_window_burst2h')),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('显卡跳水讨论帖'), findsOneWidget);
+      expect(find.text('早间咖啡豆分享'), findsNothing);
+
+      // Switch back to 24h & mark t_fast read -> unread-only filter hides it and re-ranks t_steady to 01
+      await tester.tap(
+        find.byKey(const ValueKey('feed_velocity_window_active24h')),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        final fastThread = await repo.cachedThread('t_fast');
+        await repo.markThreadRead(fastThread!);
+      });
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('feed_unread_toggle')));
+      await tester.pumpAndSettle();
+      expect(find.text('显卡跳水讨论帖'), findsNothing);
+      expect(find.text('早间咖啡豆分享'), findsOneWidget);
+      expect(find.text('01'), findsOneWidget);
+
+      // Turn off unread-only and switch to Buy & Sell -> trade tags & sold strikethrough preserved in velocity mode
+      await tester.tap(find.byKey(const Key('feed_unread_toggle')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Buy & Sell'));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('¥11800'), findsOneWidget);
+      expect(find.text('包邮'), findsOneWidget);
+      expect(find.text('已出'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() => db.close());
+    },
+  );
+
+  testWidgets(
+    'C1 velocity feed row honors rank accent, caught-up ink recession, 320dp + 1.5x zero overflow across all 3 traditional themes',
+    (tester) async {
+      final now = DateTime.utc(2026, 12, 2, 16, 0);
+      final surgingMetric = FeedVelocityMetric(
+        rank: 1,
+        repliesPerHour: 28.4,
+        measured: true,
+        deltaReplies: 42,
+        deltaHours: 1.5,
+        sparkPoints: const <double>[10, 18, 32, 40],
+        snapshots: <ThreadStatPoint>[
+          ThreadStatPoint(
+            threadId: 's2',
+            timestamp: now.subtract(const Duration(minutes: 90)),
+            replyCount: 144,
+            viewCount: 900,
+          ),
+          ThreadStatPoint(
+            threadId: 's2',
+            timestamp: now,
+            replyCount: 186,
+            viewCount: 1200,
+          ),
+        ],
+        window: FeedVelocityWindow.active24h,
+      );
+      const regularMetric = FeedVelocityMetric(
+        rank: 4,
+        repliesPerHour: 6.2,
+        measured: false,
+        deltaReplies: 0,
+        deltaHours: 0,
+        sparkPoints: <double>[],
+        snapshots: <ThreadStatPoint>[],
+        window: FeedVelocityWindow.active24h,
+      );
+      final caughtUpMetric = surgingMetric.withRank(2);
+
+      for (final tokens in DejavuThemeTokens.builtInThemes) {
+        await _pumpFeedRows(
+          tester,
+          <EditorialFeedRow>[
+            EditorialFeedRow(
+              thread: ThreadSummary(
+                id: 'v1',
+                boardId: '2',
+                title: '这是一条非常长用于测试窄屏与一点五倍缩放零溢出的极速讨论主题标题',
+                authorName: '很长很长的发帖作者名称',
+                authorId: '1',
+                createdDate: DateTime.utc(2026, 12, 1),
+                replyCount: 186,
+                viewCount: 1200,
+                lastPostAt: now,
+                lastPosterName: '末回人',
+                hasImage: true,
+                hasAttachment: true,
+              ),
+              readState: ThreadReadVisualState.neverRead,
+              now: now,
+              selected: false,
+              hasAiSummary: true,
+              avatarCache: AvatarDiskCache(Directory.systemTemp),
+              avatarUri: null,
+              velocity: surgingMetric,
+              onInspectVelocity: () {},
+              onOpenThread: () {},
+              onOpenReplies: () {},
+              onPrefetchIntent: () {},
+            ),
+            EditorialFeedRow(
+              thread: ThreadSummary(
+                id: 'v2',
+                boardId: '2',
+                title: '已追平的高速帖应完整退墨为淡墨色',
+                authorName: '已读作者',
+                authorId: '2',
+                createdDate: DateTime.utc(2026, 12, 1),
+                replyCount: 120,
+                viewCount: 800,
+                lastPostAt: now,
+                lastPosterName: '末回人',
+              ),
+              readState: ThreadReadVisualState.caughtUp,
+              now: now,
+              selected: false,
+              hasAiSummary: false,
+              avatarCache: AvatarDiskCache(Directory.systemTemp),
+              avatarUri: null,
+              velocity: caughtUpMetric,
+              onInspectVelocity: () {},
+              onOpenThread: () {},
+              onOpenReplies: () {},
+              onPrefetchIntent: () {},
+            ),
+            EditorialFeedRow(
+              thread: ThreadSummary(
+                id: 'v3',
+                boardId: '2',
+                title: '第四名常规估算增速主题',
+                authorName: '普通作者',
+                authorId: '3',
+                createdDate: DateTime.utc(2026, 12, 1),
+                replyCount: 12,
+                viewCount: 100,
+                lastPostAt: now,
+                lastPosterName: '末回人',
+              ),
+              readState: ThreadReadVisualState.hasNewReplies,
+              now: now,
+              selected: false,
+              hasAiSummary: false,
+              avatarCache: AvatarDiskCache(Directory.systemTemp),
+              avatarUri: null,
+              velocity: regularMetric,
+              onInspectVelocity: () {},
+              onOpenThread: () {},
+              onOpenReplies: () {},
+              onPrefetchIntent: () {},
+            ),
+          ],
+          scale: 1.5,
+          tokens: tokens,
+        );
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(FeedVelocitySparkline), findsNWidgets(3));
+
+        // Rank 01 unread uses accentPrimary w700
+        final rank01 = tester.widget<Text>(find.text('01'));
+        expect(rank01.style?.color, tokens.accentPrimary);
+        expect(rank01.style?.fontWeight, FontWeight.w700);
+
+        // Rank 02 caught-up recedes to inkMuted w400
+        final rank02 = tester.widget<Text>(find.text('02'));
+        expect(rank02.style?.color, tokens.inkMuted);
+        expect(rank02.style?.fontWeight, FontWeight.w400);
+
+        // Rank 04 uses inkMuted w500
+        final rank04 = tester.widget<Text>(find.text('04'));
+        expect(rank04.style?.color, tokens.inkMuted);
+        expect(rank04.style?.fontWeight, FontWeight.w500);
+
+        // Surging unread rate uses accentPrimary w700; caught-up uses inkMuted w400
+        final rateTexts = tester
+            .widgetList<Text>(find.text('+28.4/h'))
+            .toList();
+        expect(rateTexts.length, 2);
+        expect(rateTexts[0].style?.color, tokens.accentPrimary);
+        expect(rateTexts[0].style?.fontWeight, FontWeight.w700);
+        expect(rateTexts[1].style?.color, tokens.inkMuted);
+        expect(rateTexts[1].style?.fontWeight, FontWeight.w400);
+
+        // Regular non-surging rate uses inkSecondary w600
+        final regularRate = tester.widget<Text>(find.text('≈6.2/h'));
+        expect(regularRate.style?.color, tokens.inkSecondary);
+        expect(regularRate.style?.fontWeight, FontWeight.w600);
+      }
+    },
+  );
+
+  testWidgets(
+    'Full velocity feed pane renders cleanly at 320dp and 1.5x text scale across all 3 traditional themes',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_vel_320_');
+      final now = DateTime.now().toUtc();
+      final adapter = _FeedStubAdapter(
+        (boardId, page, mode) async => ThreadListPage(
+          boardId: boardId,
+          page: page,
+          totalPages: 1,
+          mode: mode,
+          threads: <ThreadSummary>[
+            ThreadSummary(
+              id: 'narrow_1',
+              boardId: boardId,
+              title: '窄屏大字号增速榜零溢出回归测试帖子',
+              authorName: '测试作者名称较长',
+              authorId: 'u_n1',
+              createdDate: now.subtract(const Duration(hours: 2)),
+              replyCount: 36,
+              viewCount: 400,
+              lastPostAt: now.subtract(const Duration(minutes: 5)),
+              lastPosterName: '路人',
+            ),
+          ],
+        ),
+      );
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+        policy: const RevalidationPolicy(listFirstPageTtl: Duration(hours: 1)),
+      );
+      await repo.refreshThreadList('2', page: 1);
+
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      addTearDown(() {
+        scheduler.close();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      for (final tokens in DejavuThemeTokens.builtInThemes) {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDependenciesProvider.overrideWithValue(deps),
+              appSettingsProvider.overrideWith(
+                () => AppSettingsController(
+                  prefs: prefs,
+                  initialSecretStore: deps.secretStore,
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(tokens),
+              home: MediaQuery(
+                data: const MediaQueryData(
+                  size: Size(320, 720),
+                  textScaler: TextScaler.linear(1.5),
+                ),
+                child: Scaffold(
+                  body: EditorialFeedPane(isWide: false, onOpenThread: (_) {}),
+                ),
+              ),
+            ),
+          ),
+        );
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 30));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+        }
+        await tester.tap(find.text('增速'));
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 30));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(const Key('feed_velocity_control_strip')),
+          findsOneWidget,
+        );
+      }
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));

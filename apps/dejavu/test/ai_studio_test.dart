@@ -838,6 +838,7 @@ void main() {
       expect(adapter.peekCancelled, isTrue);
       await tester.tap(find.text('社区专题').first);
       await settleStore();
+      expect(find.text('此刻实时增速榜'), findsNothing);
       await tester.tap(find.text('生成专题简报'));
       await settleStore();
       truncateEdition = true;

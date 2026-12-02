@@ -270,9 +270,6 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
 
   List<WatchlistTopic> _topics = <WatchlistTopic>[];
   List<WatchlistHit> _hits = <WatchlistHit>[];
-  List<ThreadSummary> _ranked = <ThreadSummary>[];
-  Map<String, double> _velocity = <String, double>{};
-  Set<String> _unread = <String>{};
   List<EditionSource> _alerts = <EditionSource>[];
   Map<String, int> _stats = <String, int>{};
   Set<String> _cachedFirstPages = <String>{};
@@ -434,26 +431,15 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
           sources: loaded?.sources ?? [],
         ),
       );
-      final pool = _recap
-          ? <ThreadSummary>[]
-          : await _source.cachedCandidates(
-              boardIds: _watch
-                  ? _radar.candidateBoardIds(_topics, _scope)
-                  : null,
-            );
-      final cutoff = DateTime.now().subtract(const Duration(hours: 24));
-      pool.removeWhere((t) => t.lastPostAt.isBefore(cutoff));
-      final matches = _watch
-          ? await _radar.match(_topics, pool)
-          : <WatchlistHit>[];
-      final speeds = _watch || _recap
-          ? <String, double>{}
-          : await _source.velocities(pool);
-      final unreadIds = _watch || _recap
-          ? <String>{}
-          : await _source.unread(pool);
-      pool.removeWhere((t) => t.isSticky);
-      pool.sort((a, b) => (speeds[b.id] ?? 0).compareTo(speeds[a.id] ?? 0));
+      var matches = <WatchlistHit>[];
+      if (_watch) {
+        final pool = await _source.cachedCandidates(
+          boardIds: _radar.candidateBoardIds(_topics, _scope),
+        );
+        final cutoff = DateTime.now().subtract(const Duration(hours: 24));
+        pool.removeWhere((t) => t.lastPostAt.isBefore(cutoff));
+        matches = await _radar.match(_topics, pool);
+      }
       final read = _recap ? await _source.reads(_date) : <DailyFootprint>[];
       final updates = await DailyRecapService.followupAlerts(_source, read);
       final seconds = _recap ? await _source.activeSeconds(_date) : 0;
@@ -474,9 +460,6 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
         _legacy = archive;
         _stale = loaded != null && loaded.promptHash != prompt.promptHash;
         _hits = matches;
-        _ranked = pool;
-        _velocity = speeds;
-        _unread = unreadIds;
         _alerts = updates;
         _cachedFirstPages = available;
         _stats = DailyRecapService.readingStats(
@@ -2001,67 +1984,6 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                                 }
                               },
                             ),
-                          ],
-                        ),
-                      ),
-                    ],
-
-                    // Live Velocity Pulse Appendix (Tab 3)
-                    if (!_recap && !_watch) ...<Widget>[
-                      const SizedBox(height: 14),
-                      DejavuSurface(
-                        child: ExpansionTile(
-                          shape: const Border(),
-                          collapsedShape: const Border(),
-                          tilePadding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 4,
-                          ),
-                          childrenPadding: const EdgeInsets.fromLTRB(
-                            14,
-                            0,
-                            14,
-                            14,
-                          ),
-                          trailing: const Icon(
-                            FLucideIcons.chevronDown,
-                            size: 16,
-                          ),
-                          leading: Icon(
-                            FLucideIcons.flame,
-                            size: 15,
-                            color: tokens.accentPrimary,
-                          ),
-                          title: Text('此刻实时增速榜', style: type.uiLabel),
-                          subtitle: Text(
-                            '按回复增速实时排序 · ${_ranked.length} 篇活跃',
-                            style: type.metaMono.copyWith(
-                              fontSize: 11,
-                              color: tokens.inkMuted,
-                            ),
-                          ),
-                          children: <Widget>[
-                            Divider(height: 1, color: tokens.borderSubtle),
-                            const SizedBox(height: 10),
-                            _buildUnreadSwitchRow(tokens, type),
-                            const SizedBox(height: 10),
-                            for (final t
-                                in _ranked
-                                    .where(
-                                      (t) =>
-                                          !_onlyUnread ||
-                                          _unread.contains(t.id),
-                                    )
-                                    .take(30)) ...<Widget>[
-                              _buildThreadCard(
-                                EditionSource(t.id, t.boardId, t.title),
-                                detail:
-                                    '${(_velocity[t.id] ?? 0).toStringAsFixed(1)} 回复/小时',
-                                showUnreadDot: _unread.contains(t.id),
-                                insetCanvas: true,
-                              ),
-                              const SizedBox(height: 7),
-                            ],
                           ],
                         ),
                       ),

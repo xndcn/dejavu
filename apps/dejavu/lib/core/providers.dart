@@ -79,6 +79,25 @@ final class AiStudioLaunchIntent {
 /// Active section inside the "我的" Editorial Dossier & Secondary Settings hub.
 enum MeWorkspaceSection { overview, appearance, ai, storage, debug }
 
+/// Application-layer board sort modes. Keeps protocol-layer [ThreadListMode]
+/// strictly scoped to remote `forumdisplay.php` modes while adding local
+/// zero-token velocity ranking.
+enum FeedSortMode {
+  latest,
+  hot,
+  digest,
+  velocity;
+
+  /// Maps remote forum modes to [ThreadListMode]; returns `null` for local
+  /// modes such as [velocity].
+  ThreadListMode? get remoteMode => switch (this) {
+    FeedSortMode.latest => ThreadListMode.latest,
+    FeedSortMode.hot => ThreadListMode.hot,
+    FeedSortMode.digest => ThreadListMode.digest,
+    FeedSortMode.velocity => null,
+  };
+}
+
 /// Complete production dependency graph initialized before [runApp].
 final class AppDependencies {
   AppDependencies({
@@ -432,10 +451,10 @@ class _ThreadSelectionNotifier extends Notifier<ThreadSelection?> {
   void select(ThreadSelection? selection) => state = selection;
 }
 
-class _FeedModeNotifier extends Notifier<ThreadListMode> {
+class _FeedModeNotifier extends Notifier<FeedSortMode> {
   @override
-  ThreadListMode build() => ThreadListMode.latest;
-  void set(ThreadListMode mode) => state = mode;
+  FeedSortMode build() => FeedSortMode.latest;
+  void set(FeedSortMode mode) => state = mode;
 }
 
 final activeNavTabProvider = NotifierProvider<_IntStateNotifier, int>(
@@ -462,7 +481,7 @@ final activeSubforumNameProvider =
     );
 
 final activeFeedModeProvider =
-    NotifierProvider<_FeedModeNotifier, ThreadListMode>(
+    NotifierProvider<_FeedModeNotifier, FeedSortMode>(
       _FeedModeNotifier.new,
       name: 'activeFeedModeProvider',
     );

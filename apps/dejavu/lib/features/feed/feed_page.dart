@@ -11,6 +11,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
 import 'feed_row.dart';
+import 'feed_velocity.dart';
+import 'feed_velocity_widgets.dart';
 
 /// Exposed controller hooks so desktop keyboard shortcuts (`j/k/Enter/r/u`)
 /// can drive the active feed cleanly.
@@ -38,7 +40,7 @@ void openWorkspaceBoard(WidgetRef ref, String boardId) {
 }
 
 /// Editorial Feed pane supporting Discovery & Buy & Sell, inline subforum menu,
-/// smooth in-place pinned archival drawer, segmented sort (`最新/热门/精华`),
+/// smooth in-place pinned archival drawer, segmented sort (`最新/热门/精华/增速`),
 /// unread toggle, fluid mobile swipe actions, 80% prefetch, reactive read-state
 /// sync, and non-disruptive top `"有 N 条新动态 · 点击更新"` SWR update pill.
 class EditorialFeedPane extends ConsumerStatefulWidget {
@@ -89,6 +91,11 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   String? _errorMessage;
   bool _isOffline = false;
   int _highlightedIndex = -1;
+
+  FeedVelocityWindow _velocityWindow = FeedVelocityWindow.active24h;
+  FeedVelocityRanking? _velocityRanking;
+  DateTime? _lastVelocitySampledAt;
+  bool _velocitySampling = false;
 
   bool _pinnedExpanded = false;
   final _chromeHidden = ValueNotifier(false);
@@ -155,6 +162,10 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       route.navigator?.popUntil((entry) => entry == route);
     }
     _subforums = const [];
+    _stickyThreads = const <ThreadSummary>[];
+    _pinnedExpanded = false;
+    _velocityRanking = null;
+    _lastVelocitySampledAt = null;
     unawaited(_reload(force: false, isStartup: false));
   }
 
@@ -183,7 +194,15 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     super.dispose();
   }
 
+  bool get _isVelocityMode =>
+      widget.memberTopics == null &&
+      ref.read(activeFeedModeProvider) == FeedSortMode.velocity;
+
   List<ThreadSummary> get _mergedNormalThreads {
+    if (_isVelocityMode) {
+      return _velocityRanking?.entries.map((e) => e.thread).toList() ??
+          const <ThreadSummary>[];
+    }
     final pageNumbers = _pages.keys.toList()..sort();
     final seen = <String>{};
     final stickyIds = _stickyThreads.map((t) => t.id).toSet();
@@ -201,7 +220,23 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     return out;
   }
 
+  List<FeedVelocityEntry> _visibleVelocityEntries(bool unreadOnly) {
+    final ranking = _velocityRanking;
+    if (ranking == null) return const <FeedVelocityEntry>[];
+    if (!unreadOnly) return ranking.entries;
+    return ranking.rankFiltered((t) {
+      final state = _visualStateFor(t);
+      return state == ThreadReadVisualState.neverRead ||
+          state == ThreadReadVisualState.hasNewReplies;
+    });
+  }
+
   List<ThreadSummary> _visibleThreads(bool unreadOnly) {
+    if (_isVelocityMode) {
+      return _visibleVelocityEntries(
+        unreadOnly,
+      ).map((entry) => entry.thread).toList();
+    }
     final all = _mergedNormalThreads;
     if (!unreadOnly) return all;
     return all.where((t) {
@@ -262,8 +297,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       }
     }
 
-    // 80% scroll threshold triggers next-page prefetch.
-    if (pos.maxScrollExtent > 0 &&
+    // 80% scroll threshold triggers next-page prefetch (disabled in local velocity mode).
+    if (!_isVelocityMode &&
+        pos.maxScrollExtent > 0 &&
         pos.pixels >= pos.maxScrollExtent * 0.80 &&
         !_networkBusy &&
         !_nextPageFailed) {
@@ -282,9 +318,12 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   int get _lastPage =>
       _pages.keys.fold(0, (highest, page) => page > highest ? page : highest);
 
-  bool get _hasNextPage => widget.memberTopics != null
-      ? _nextSearchPath != null
-      : _lastPage < _totalPages;
+  bool get _hasNextPage {
+    if (_isVelocityMode) return false;
+    return widget.memberTopics != null
+        ? _nextSearchPath != null
+        : _lastPage < _totalPages;
+  }
 
   List<ThreadSummary> _memberRows(UserThreadsPage page) => [
     for (final item in page.items)
@@ -319,19 +358,24 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
 
     final boardId = _effectiveBoardId;
     final mode = ref.read(activeFeedModeProvider);
+    final isVelocity =
+        widget.memberTopics == null && mode == FeedSortMode.velocity;
 
     setState(() {
       if (!force) {
-        _pages.clear();
-        _requestedPages.clear();
-        _stickyThreads = const <ThreadSummary>[];
-        _pinnedExpanded = false;
-        _initialLoading = true;
+        if (!isVelocity) {
+          _pages.clear();
+          _requestedPages.clear();
+          _stickyThreads = const <ThreadSummary>[];
+          _pinnedExpanded = false;
+        }
+        _initialLoading = !isVelocity || _velocityRanking == null;
       }
       _pendingMemberPage = null;
       _pendingFreshPage = null;
       _pendingNewCount = 0;
-      _networkBusy = true;
+      _networkBusy = !isVelocity || force;
+      _velocitySampling = isVelocity && force;
       _downloadFraction.value = null;
       _errorMessage = null;
       _isOffline = false;
@@ -398,10 +442,21 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     }
 
     final repo = ref.read(forumRepositoryProvider);
+    if (isVelocity) {
+      await _reloadVelocity(
+        boardId: boardId,
+        gen: gen,
+        op: op,
+        forceSample: force,
+      );
+      return;
+    }
+
+    final remoteMode = mode.remoteMode ?? ThreadListMode.latest;
     final stream = repo.watchThreadList(
       boardId,
       page: 1,
-      mode: mode,
+      mode: remoteMode,
       force: force,
       scope: _scopeKey,
       onProgress: (received, total) {
@@ -442,7 +497,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
             if (page.subforums.isNotEmpty) {
               _subforums = page.subforums;
             }
-            if (mode == ThreadListMode.latest) {
+            if (remoteMode == ThreadListMode.latest) {
               _stickyThreads = page.threads.where((t) => t.isSticky).toList();
             }
             _errorMessage = null;
@@ -451,7 +506,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
           return;
         }
 
-        _applyPageOne(page, mode);
+        _applyPageOne(page, remoteMode);
       },
       onError: (Object error) {
         if (!mounted || gen != _generation) return;
@@ -474,6 +529,180 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         });
       },
     );
+  }
+
+  Future<void> _reloadVelocity({
+    required String boardId,
+    required int gen,
+    required int op,
+    required bool forceSample,
+  }) async {
+    final repo = ref.read(forumRepositoryProvider);
+    final window = _velocityWindow;
+
+    Future<FeedVelocityRanking> computeLocal() async {
+      final candidates = await repo.loadRecentCachedThreads(
+        boardIds: <String>[boardId],
+        since: window.duration,
+        limit: 200,
+      );
+      final ids = candidates
+          .where((t) => !t.isSticky)
+          .map((t) => t.id)
+          .toSet()
+          .toList();
+      final snapshots = await repo.loadStatSnapshots(
+        ids,
+        lookback: window.duration,
+      );
+      return FeedVelocityCalculator.compute(
+        candidates: candidates,
+        snapshotsByThread: snapshots,
+        window: window,
+        now: repo.now,
+      );
+    }
+
+    Future<List<ThreadSummary>> loadStickyFallback() async {
+      if (_stickyThreads.isNotEmpty) return _stickyThreads;
+      try {
+        final cached = await repo.loadRecentCachedThreads(
+          boardIds: <String>[boardId],
+          limit: 60,
+        );
+        return cached.where((t) => t.isSticky).toList();
+      } catch (_) {
+        return _stickyThreads;
+      }
+    }
+
+    DateTime? latestSnapshotTime(FeedVelocityRanking ranking) {
+      DateTime? latest;
+      for (final entry in ranking.entries) {
+        final snaps = entry.metric.snapshots;
+        if (snaps.isNotEmpty) {
+          final ts = snaps.last.timestamp;
+          if (latest == null || ts.isAfter(latest)) latest = ts;
+        }
+      }
+      return latest;
+    }
+
+    try {
+      var ranking = await computeLocal();
+      if (!mounted || gen != _generation) return;
+
+      final needsAutoSample =
+          !forceSample &&
+          ranking.entries.isEmpty &&
+          !(await repo.hasCachedThreadList(boardId));
+      if (!mounted || gen != _generation) return;
+
+      if (forceSample || needsAutoSample) {
+        final stickies = await loadStickyFallback();
+        if (!mounted || gen != _generation) return;
+        setState(() {
+          _stickyThreads = stickies;
+          if (ranking.entries.isNotEmpty) {
+            _velocityRanking = ranking;
+            _initialLoading = false;
+          }
+          _velocitySampling = true;
+          _networkBusy = true;
+          _errorMessage = null;
+          _isOffline = false;
+        });
+
+        try {
+          final freshPage = await repo.refreshThreadList(
+            boardId,
+            page: 1,
+            mode: ThreadListMode.latest,
+            scope: _scopeKey,
+            onProgress: (received, total) {
+              if (!mounted || gen != _generation || op != _progressOp) return;
+              if (total > 0) {
+                _downloadFraction.value = (received / total).clamp(0, 1);
+              }
+            },
+          );
+          if (!mounted || gen != _generation) return;
+          if (freshPage.subforums.isNotEmpty) {
+            _subforums = freshPage.subforums;
+          }
+          _stickyThreads = freshPage.threads.where((t) => t.isSticky).toList();
+          ranking = await computeLocal();
+          if (!mounted || gen != _generation) return;
+          setState(() {
+            _velocityRanking = ranking;
+            _lastVelocitySampledAt =
+                latestSnapshotTime(ranking) ?? DateTime.now();
+            _initialLoading = false;
+            _velocitySampling = false;
+            _networkBusy = false;
+            _downloadFraction.value = null;
+            _errorMessage = null;
+            _isOffline = false;
+          });
+          _rewatchMetadataStreams();
+          return;
+        } catch (error) {
+          if (!mounted || gen != _generation) return;
+          setState(() {
+            _velocityRanking = ranking;
+            _lastVelocitySampledAt ??= latestSnapshotTime(ranking);
+            _initialLoading = false;
+            _velocitySampling = false;
+            _networkBusy = false;
+            _downloadFraction.value = null;
+            _isOffline = error is NetworkException;
+            _errorMessage = error is ForumException
+                ? error.message
+                : '采样刷新失败，请稍后重试';
+          });
+          if (ranking.entries.isNotEmpty) _rewatchMetadataStreams();
+          return;
+        }
+      }
+
+      final stickies = await loadStickyFallback();
+      if (!mounted || gen != _generation) return;
+
+      setState(() {
+        _stickyThreads = stickies;
+        _velocityRanking = ranking;
+        _lastVelocitySampledAt =
+            latestSnapshotTime(ranking) ?? _lastVelocitySampledAt;
+        _initialLoading = false;
+        _velocitySampling = false;
+        _networkBusy = false;
+        _downloadFraction.value = null;
+        _errorMessage = null;
+        _isOffline = false;
+      });
+      _rewatchMetadataStreams();
+    } catch (error) {
+      if (!mounted || gen != _generation) return;
+      setState(() {
+        _initialLoading = false;
+        _velocitySampling = false;
+        _networkBusy = false;
+        _downloadFraction.value = null;
+        _isOffline = error is NetworkException;
+        _errorMessage = error is ForumException
+            ? error.message
+            : '计算增速榜失败，请稍后重试';
+      });
+    }
+  }
+
+  void _switchVelocityWindow(FeedVelocityWindow next) {
+    if (_velocityWindow == next) return;
+    unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      _velocityWindow = next;
+    });
+    unawaited(_reload(force: false, isStartup: false));
   }
 
   void _applyPageOne(ThreadListPage page, ThreadListMode mode) {
@@ -521,7 +750,10 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       _nextPageFailed = false;
       _applyMemberPageOne(member);
     } else if (fresh != null) {
-      _applyPageOne(fresh, ref.read(activeFeedModeProvider));
+      _applyPageOne(
+        fresh,
+        ref.read(activeFeedModeProvider).remoteMode ?? ThreadListMode.latest,
+      );
     } else {
       return;
     }
@@ -546,7 +778,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   }
 
   Future<void> _loadNextPage() async {
-    if (_networkBusy || !_hasNextPage) return;
+    if (_isVelocityMode || _networkBusy || !_hasNextPage) return;
     final nextPage = _lastPage + 1;
     if (_requestedPages.contains(nextPage)) return;
     final gen = _generation;
@@ -580,7 +812,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         final page = await repo.refreshThreadList(
           _effectiveBoardId,
           page: nextPage,
-          mode: ref.read(activeFeedModeProvider),
+          mode:
+              ref.read(activeFeedModeProvider).remoteMode ??
+              ThreadListMode.latest,
           priority: RequestPriority.prefetch,
           scope: _scopeKey,
           onProgress: (received, total) {
@@ -733,10 +967,14 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     ref.read(activeSubforumIdProvider.notifier).set(null);
     ref.read(activeSubforumNameProvider.notifier).set(null);
     _subforums = const <Board>[];
+    _stickyThreads = const <ThreadSummary>[];
+    _pinnedExpanded = false;
+    _velocityRanking = null;
+    _lastVelocitySampledAt = null;
     unawaited(_reload(force: false, isStartup: false));
   }
 
-  void _switchMode(ThreadListMode mode) {
+  void _switchMode(FeedSortMode mode) {
     if (ref.read(activeFeedModeProvider) == mode) return;
     unawaited(HapticFeedback.selectionClick());
     ref.read(activeFeedModeProvider.notifier).set(mode);
@@ -774,6 +1012,8 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       ],
     );
     final feedMode = ref.watch(activeFeedModeProvider);
+    final isVelocity =
+        widget.memberTopics == null && feedMode == FeedSortMode.velocity;
     final unreadOnly = widget.memberTopics == null
         ? ref.watch(unreadOnlyProvider)
         : _memberUnreadOnly;
@@ -781,9 +1021,25 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     final avatarCache = ref.watch(avatarCacheProvider);
     final adapter = ref.watch(forumAdapterProvider);
 
-    final visible = _visibleThreads(unreadOnly);
+    final velocityEntries = isVelocity
+        ? _visibleVelocityEntries(unreadOnly)
+        : const <FeedVelocityEntry>[];
+    final visible = isVelocity
+        ? velocityEntries.map((e) => e.thread).toList()
+        : _visibleThreads(unreadOnly);
+    final velocityByThreadId = isVelocity
+        ? <String, FeedVelocityMetric>{
+            for (final entry in velocityEntries) entry.thread.id: entry.metric,
+          }
+        : const <String, FeedVelocityMetric>{};
+    final visibleMeasuredCount = isVelocity
+        ? velocityEntries.where((e) => e.metric.measured).length
+        : 0;
+    final hasAnyLoadedData = isVelocity
+        ? (_velocityRanking?.entries.isNotEmpty ?? false)
+        : _pages.isNotEmpty;
     final dateBuckets =
-        widget.memberTopics == null && feedMode == ThreadListMode.latest
+        widget.memberTopics == null && feedMode == FeedSortMode.latest
         ? bucketFeedDates(visible)
         : const <int, FeedDateBucket>{};
     final hasMorePages = _hasNextPage;
@@ -905,24 +1161,41 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                       ),
                       child: Padding(
                         padding: const EdgeInsets.only(top: 10, bottom: 10),
-                        child: EditorialSegmentedControl<ThreadListMode>(
-                          compact: true,
-                          selected: feedMode,
-                          segments: const <EditorialSegment<ThreadListMode>>[
-                            EditorialSegment<ThreadListMode>(
-                              value: ThreadListMode.latest,
-                              label: '最新',
-                            ),
-                            EditorialSegment<ThreadListMode>(
-                              value: ThreadListMode.hot,
-                              label: '热门',
-                            ),
-                            EditorialSegment<ThreadListMode>(
-                              value: ThreadListMode.digest,
-                              label: '精华',
-                            ),
-                          ],
-                          onChanged: _switchMode,
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final textScale =
+                                MediaQuery.textScalerOf(context).scale(12) /
+                                12.0;
+                            // Keep symmetric two-character labels crisp at 320dp + 1.5x scale.
+                            final showVelocityIcon =
+                                constraints.maxWidth / textScale >= 300;
+                            return EditorialSegmentedControl<FeedSortMode>(
+                              compact: true,
+                              selected: feedMode,
+                              segments: <EditorialSegment<FeedSortMode>>[
+                                const EditorialSegment<FeedSortMode>(
+                                  value: FeedSortMode.latest,
+                                  label: '最新',
+                                ),
+                                const EditorialSegment<FeedSortMode>(
+                                  value: FeedSortMode.hot,
+                                  label: '热门',
+                                ),
+                                const EditorialSegment<FeedSortMode>(
+                                  value: FeedSortMode.digest,
+                                  label: '精华',
+                                ),
+                                EditorialSegment<FeedSortMode>(
+                                  value: FeedSortMode.velocity,
+                                  label: '增速',
+                                  icon: showVelocityIcon
+                                      ? FLucideIcons.trendingUp
+                                      : null,
+                                ),
+                              ],
+                              onChanged: _switchMode,
+                            );
+                          },
                         ),
                       ),
                     ),
@@ -944,8 +1217,26 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                 : const SizedBox.shrink(),
           ),
 
+          // Compact velocity control strip & cold-start notice (only in velocity mode)
+          if (isVelocity) ...<Widget>[
+            _VelocityControlStrip(
+              window: _velocityWindow,
+              totalCount: visible.length,
+              measuredCount: visibleMeasuredCount,
+              lastSampledAt: _lastVelocitySampledAt,
+              sampling: _velocitySampling,
+              coldStart: visible.isNotEmpty && visibleMeasuredCount == 0,
+              onWindowChanged: _switchVelocityWindow,
+              onSampleRefresh: () => _reload(force: true, isStartup: false),
+            ),
+            if (visible.isNotEmpty && visibleMeasuredCount == 0)
+              const _VelocityColdStartNotice(
+                key: Key('feed_velocity_cold_start_notice'),
+              ),
+          ],
+
           // Offline / non-blocking error strip when cached data exists
-          if (_errorMessage != null && _pages.isNotEmpty)
+          if (_errorMessage != null && hasAnyLoadedData)
             EditorialStatusBanner(
               message: _isOffline && widget.memberTopics == null
                   ? '离线模式 · 正在展示本地缓存'
@@ -975,12 +1266,12 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
           Expanded(
             child: Stack(
               children: <Widget>[
-                if (_initialLoading && _pages.isEmpty)
+                if (_initialLoading && !hasAnyLoadedData)
                   ListView.builder(
                     itemCount: 8,
                     itemBuilder: (_, _) => const _FeedSkeletonRow(),
                   )
-                else if (_errorMessage != null && _pages.isEmpty)
+                else if (_errorMessage != null && !hasAnyLoadedData)
                   EditorialEmptyState(
                     icon: FLucideIcons.wifiOff,
                     title: _isOffline ? '离线，网络连接失败' : '加载失败',
@@ -990,13 +1281,27 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                   )
                 else if (visible.isEmpty)
                   EditorialEmptyState(
-                    icon: FLucideIcons.bookOpen,
-                    title: unreadOnly ? '当前已加载页均已读毕' : '暂无帖子',
-                    subtitle: unreadOnly ? '享受片刻安静，或继续加载下一页探索' : null,
-                    actionLabel: hasMorePages ? '加载下一页' : '刷新',
-                    onAction: hasMorePages
-                        ? _loadNextPage
-                        : () => _reload(force: true, isStartup: false),
+                    icon: isVelocity
+                        ? FLucideIcons.trendingUp
+                        : FLucideIcons.bookOpen,
+                    title: unreadOnly
+                        ? (isVelocity ? '当前窗口内暂无未读活跃帖' : '当前已加载页均已读毕')
+                        : (isVelocity
+                              ? '${_velocityWindow.label} 窗口内暂无本地缓存主题'
+                              : '暂无帖子'),
+                    subtitle: isVelocity
+                        ? (unreadOnly
+                              ? '可取消「只看未读」或切换时间窗口查看'
+                              : '点击采样获取本版块最新列表，或切换更长时间窗口')
+                        : (unreadOnly ? '享受片刻安静，或继续加载下一页探索' : null),
+                    actionLabel: isVelocity
+                        ? '采样刷新'
+                        : (hasMorePages ? '加载下一页' : '刷新'),
+                    onAction: isVelocity
+                        ? () => _reload(force: true, isStartup: false)
+                        : (hasMorePages
+                              ? _loadNextPage
+                              : () => _reload(force: true, isStartup: false)),
                   )
                 else
                   RefreshIndicator(
@@ -1020,17 +1325,55 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                             );
                           }
                           final thread = visible[index];
-                          final rowKey = _rowKeys.putIfAbsent(
-                            thread.id,
-                            GlobalKey.new,
-                          );
+                          final readState = _visualStateFor(thread);
+                          final velocityMetric = velocityByThreadId[thread.id];
                           final row = KeyedSubtree(
-                            key: rowKey,
+                            key: isVelocity
+                                ? null
+                                : _rowKeys.putIfAbsent(
+                                    thread.id,
+                                    GlobalKey.new,
+                                  ),
                             child: EditorialFeedRow(
-                              key: ValueKey<String>('feed_${thread.id}'),
+                              key: ValueKey<String>(
+                                isVelocity
+                                    ? 'feed_vel_${thread.id}'
+                                    : 'feed_${thread.id}',
+                              ),
                               tradeExtension: trade,
                               thread: thread,
-                              readState: _visualStateFor(thread),
+                              readState: readState,
+                              velocity: velocityMetric,
+                              onInspectVelocity: velocityMetric == null
+                                  ? null
+                                  : () {
+                                      final replyLabel = thread.replyCount == 0
+                                          ? '查看首楼'
+                                          : readState ==
+                                                ThreadReadVisualState
+                                                    .hasNewReplies
+                                          ? '直达新回复'
+                                          : '直达末楼';
+                                      unawaited(
+                                        showFeedVelocityInspectSheet(
+                                          context: context,
+                                          thread: thread,
+                                          metric: velocityMetric,
+                                          replyActionLabel: replyLabel,
+                                          onOpenThread: () {
+                                            _highlightedIndex = index;
+                                            _openThread(thread);
+                                          },
+                                          onOpenReplies: () {
+                                            _highlightedIndex = index;
+                                            _openThread(
+                                              thread,
+                                              openReplies: true,
+                                            );
+                                          },
+                                        ),
+                                      );
+                                    },
                               selected:
                                   widget.isWide && selectedId == thread.id,
                               highlighted:
@@ -1107,7 +1450,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                                     row,
                                   ],
                                 );
-                          if (index < 6 && _pages.length == 1) {
+                          if (index < 6 && (isVelocity || _pages.length == 1)) {
                             return _CappedStaggerEntrance(
                               index: index,
                               child: item,
@@ -1179,6 +1522,17 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     DejavuTypography type, {
     required bool hasMorePages,
   }) {
+    if (_isVelocityMode) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 22),
+        child: Center(
+          child: Text(
+            '— 本地 ${_velocityWindow.label} 窗口共 ${_visibleThreads(ref.read(unreadOnlyProvider)).length} 篇 —',
+            style: type.metaMono,
+          ),
+        ),
+      );
+    }
     if (_loadingMore) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 20),
@@ -1235,6 +1589,10 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                 Navigator.pop(ctx);
                 ref.read(activeSubforumIdProvider.notifier).set(null);
                 ref.read(activeSubforumNameProvider.notifier).set(null);
+                _stickyThreads = const <ThreadSummary>[];
+                _pinnedExpanded = false;
+                _velocityRanking = null;
+                _lastVelocitySampledAt = null;
                 unawaited(_reload(force: false, isStartup: false));
               },
             ),
@@ -1253,10 +1611,239 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                   Navigator.pop(ctx);
                   ref.read(activeSubforumIdProvider.notifier).set(sub.id);
                   ref.read(activeSubforumNameProvider.notifier).set(sub.name);
+                  _stickyThreads = const <ThreadSummary>[];
+                  _pinnedExpanded = false;
+                  _velocityRanking = null;
+                  _lastVelocitySampledAt = null;
                   unawaited(_reload(force: false, isStartup: false));
                 },
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _VelocityControlStrip extends StatelessWidget {
+  const _VelocityControlStrip({
+    required this.window,
+    required this.totalCount,
+    required this.measuredCount,
+    required this.lastSampledAt,
+    required this.sampling,
+    required this.coldStart,
+    required this.onWindowChanged,
+    required this.onSampleRefresh,
+  });
+
+  final FeedVelocityWindow window;
+  final int totalCount;
+  final int measuredCount;
+  final DateTime? lastSampledAt;
+  final bool sampling;
+  final bool coldStart;
+  final ValueChanged<FeedVelocityWindow> onWindowChanged;
+  final VoidCallback onSampleRefresh;
+
+  String _formatClock(DateTime dt) {
+    final local = dt.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final statsText = totalCount == 0
+        ? '0篇'
+        : measuredCount == 0
+        ? '$totalCount篇 · 均值估算'
+        : '$totalCount篇 · $measuredCount实测';
+    final sampleLabel = sampling
+        ? '采样中'
+        : coldStart
+        ? '采样校准'
+        : (lastSampledAt != null ? _formatClock(lastSampledAt!) : '采样');
+    final buttonBg = coldStart ? tokens.accentPrimarySoft : tokens.bgSurface;
+    final buttonBorder = coldStart
+        ? tokens.accentPrimaryBorder
+        : tokens.borderSubtle;
+    final buttonFg = coldStart ? tokens.accentPrimary : tokens.inkSecondary;
+
+    return Container(
+      key: const Key('feed_velocity_control_strip'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      decoration: BoxDecoration(
+        color: tokens.bgCanvas,
+        border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+      ),
+      child: Row(
+        children: <Widget>[
+          // Mini two-option window capsule
+          Container(
+            padding: const EdgeInsets.all(2),
+            decoration: BoxDecoration(
+              color: tokens.bgSubtle,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                for (final option in FeedVelocityWindow.values)
+                  _VelocityWindowChip(
+                    key: ValueKey('feed_velocity_window_${option.name}'),
+                    label: option.label,
+                    selected: option == window,
+                    onTap: () => onWindowChanged(option),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              statsText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.metaMono.copyWith(
+                fontSize: 10.5,
+                color: tokens.inkMuted,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          TactilePress(
+            enabled: !sampling,
+            child: Material(
+              color: buttonBg,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              child: InkWell(
+                key: const Key('feed_velocity_sample_button'),
+                onTap: sampling ? null : onSampleRefresh,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                child: AnimatedContainer(
+                  duration: DejavuMotion.micro(context),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                    border: Border.all(color: buttonBorder),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      if (sampling)
+                        SizedBox(
+                          width: 11.5,
+                          height: 11.5,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.5,
+                            color: buttonFg,
+                          ),
+                        )
+                      else
+                        Icon(
+                          FLucideIcons.refreshCw,
+                          size: 11.5,
+                          color: buttonFg,
+                        ),
+                      const SizedBox(width: 4),
+                      Text(
+                        sampleLabel,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: type.metaMono.copyWith(
+                          fontSize: 10.5,
+                          fontWeight: coldStart
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: buttonFg,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VelocityWindowChip extends StatelessWidget {
+  const _VelocityWindowChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    super.key,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: DejavuMotion.micro(context),
+        curve: DejavuMotion.microCurve,
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: selected ? tokens.bgSurface : Colors.transparent,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs + 1),
+          border: Border.all(
+            color: selected ? tokens.borderSubtle : Colors.transparent,
+          ),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+          style: type.uiLabel.copyWith(
+            fontSize: 11,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            color: selected ? tokens.inkPrimary : tokens.inkMuted,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VelocityColdStartNotice extends StatelessWidget {
+  const _VelocityColdStartNotice({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+      decoration: BoxDecoration(
+        color: tokens.semanticWarningSoft,
+        border: Border(bottom: BorderSide(color: tokens.semanticWarningBorder)),
+      ),
+      child: Text(
+        '首次进入尚无历史快照，当前按存活均值估算',
+        style: type.uiLabel.copyWith(
+          fontSize: 11,
+          fontWeight: FontWeight.w500,
+          color: tokens.semanticWarning,
         ),
       ),
     );
