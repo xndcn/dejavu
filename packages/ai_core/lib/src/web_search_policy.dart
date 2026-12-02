@@ -130,6 +130,13 @@ String buildAgentToolSystemPrompt({
   bool isThreadScope = true,
 }) {
   final lines = <String>[basePrompt.trimRight(), ''];
+  if (!isThreadScope) {
+    lines.addAll(const <String>[
+      '【论坛工具调用规范】',
+      '- 材料中的帖子已标注真实 `thread_id` 与 `board_id`；如需补看某篇候选帖正文或最新进展，请直接传该 `thread_id`（或材料编号如 `T4`）调用 `peek_thread`，不要用长标题去 `search_forum_cache` 反查。',
+      '- `search_forum_cache` 仅用于 1–2 个核心关键词的历史跨帖检索；上下文已提供的目标日期阅读足迹与候选目录无需重复调用 `get_reading_footprint` 或 `list_board_threads`。',
+    ]);
+  }
   if (webSearchEnabled) {
     if (isThreadScope) {
       lines.addAll(const <String>[

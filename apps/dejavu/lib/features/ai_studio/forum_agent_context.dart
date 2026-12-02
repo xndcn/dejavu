@@ -62,8 +62,9 @@ class ForumAgentContext implements AgentForumContext {
       priority: RequestPriority.prefetch,
       cancellation: cancelToken,
     );
+    final resolvedMeta = meta ?? await repository.cachedThread(threadId);
     final live = page.posts.where((p) => !p.isDeleted).toList();
-    return (meta: meta, posts: live, fromCache: false);
+    return (meta: resolvedMeta, posts: live, fromCache: false);
   }
 
   @override
@@ -106,9 +107,13 @@ class ForumAgentContext implements AgentForumContext {
     cancelToken?.check();
     final clampedHours = hours.clamp(1, 336);
     final allowedBoards = catalog.intelligenceBoardIds;
-    final targetBoards = boardId.trim().isEmpty || boardId.trim() == 'all'
+    final trimmedBoard = boardId.trim();
+    final resolvedBoard = trimmedBoard.isEmpty || trimmedBoard == 'all'
+        ? null
+        : (catalog.resolveBoardId(trimmedBoard) ?? trimmedBoard);
+    final targetBoards = resolvedBoard == null
         ? allowedBoards
-        : <String>[boardId.trim()];
+        : <String>[resolvedBoard];
 
     final cached = await repository.loadRecentCachedThreads(
       boardIds: targetBoards,
@@ -152,12 +157,18 @@ class ForumAgentContext implements AgentForumContext {
     String? boardId,
     bool soldOnly = false,
     int limit = 15,
-  }) => repository.searchCachedThreads(
-    query: query,
-    boardId: boardId,
-    soldOnly: soldOnly,
-    limit: limit,
-  );
+  }) {
+    final trimmed = boardId?.trim();
+    final resolvedBoard = trimmed == null || trimmed.isEmpty
+        ? null
+        : (catalog.resolveBoardId(trimmed) ?? trimmed);
+    return repository.searchCachedThreads(
+      query: query,
+      boardId: resolvedBoard,
+      soldOnly: soldOnly,
+      limit: limit,
+    );
+  }
 
   @override
   Future<

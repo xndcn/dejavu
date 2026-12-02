@@ -351,6 +351,25 @@ void main() {
         })).output;
         expect(allA7c2['count'], 3);
 
+        // 1b. search_forum_cache & list_board_threads resolve human board names ("Discovery" -> "2", "Buy & Sell" -> "6").
+        final soldByName = (await toolset.searchForumCacheTool()({
+          'query': 'a7c2',
+          'board_id': 'Buy & Sell',
+          'sold_only': true,
+        })).output;
+        expect(soldByName['ok'], isTrue);
+        expect(soldByName['board_id'], '6');
+        expect(soldByName['count'], 1);
+
+        final discoveryByName = (await toolset.listBoardThreadsTool()({
+          'board_id': 'Discovery',
+          'sort': 'replies',
+          'hours': 24,
+        })).output;
+        expect(discoveryByName['ok'], isTrue);
+        expect(discoveryByName['board_id'], '2');
+        expect(discoveryByName['count'], greaterThanOrEqualTo(2));
+
         // 2. peek_thread -> cache hit with include_tail returns OP + last 3 floors without network!
         final pageCallsBeforePeek = adapter.pageCalls;
         final cachedPeek = (await toolset.peekThreadTool()({

@@ -216,10 +216,14 @@ class DailyRecapService {
     final nl = String.fromCharCode(10);
     final userMaterial = [
       title,
-      '昨日已读材料',
-      numberedSources(source.intelligence.catalog, read),
-      '追更：${alerts.map((s) => "${s.title} +${s.deltaReplies}").join("、")}',
-      '候选遗珠',
+      '回顾目标日期：$dateKey（以下已完整提供该日期的阅读足迹、追更提醒与候选遗珠，切勿将此日期再减一天，也无需重复查询 $dateKey 的阅读足迹）',
+      '已读材料（$dateKey · 共 ${read.length} 篇）',
+      if (read.isEmpty)
+        '（该日期无阅读足迹）'
+      else
+        numberedSources(source.intelligence.catalog, read),
+      '追更：${alerts.isEmpty ? "无" : alerts.map((s) => "${s.title} +${s.deltaReplies}").join("、")}',
+      '候选遗珠（共 ${sources.length} 篇，前 $count 篇已附首楼摘录，其余可通过 thread_id 调用 peek_thread 补看正文）',
       numberedSources(
         source.intelligence.catalog,
         sources,
@@ -241,6 +245,20 @@ class DailyRecapService {
     if (request.provider is GenkitCapableProvider &&
         (agentForum != null || webSearchEnabled)) {
       final collector = AiCitationCollector();
+      final threadAliases = <String, String>{
+        ...registerEditionSources(
+          source.intelligence.catalog,
+          collector,
+          read,
+          start: 1,
+        ),
+        ...registerEditionSources(
+          source.intelligence.catalog,
+          collector,
+          sources,
+          start: read.length + 1,
+        ),
+      };
       final genkitProvider = request.provider as GenkitCapableProvider;
       final useNativeSearch = genkitProvider.supportsNativeWebSearchFor(
         config: request.webSearchConfig,
@@ -253,6 +271,7 @@ class DailyRecapService {
               citations: collector,
               cancelToken: cancelToken,
               webSearchConfig: request.webSearchConfig,
+              threadAliases: threadAliases,
             ).forIntelligence(webEnabled: webSearchEnabled)
           : const <Never>[];
       final agentRes = await request.runAgent(

@@ -167,11 +167,8 @@ typedef ToolStepPresenter =
     );
 
 typedef ToolStepResultPresenter =
-    ({String doneDetail, List<String> artifacts, bool skipped}) Function(
-      String toolName,
-      Object? input,
-      Object? output,
-    );
+    ({String doneDetail, List<String> artifacts, bool skipped, bool failed})
+    Function(String toolName, Object? input, Object? output);
 
 /// Genkit [gk_core.GenerateMiddleware] that drives the Live Step Ledger across
 /// `generate`, `model`, and `tool` lifecycle hooks.
@@ -290,7 +287,11 @@ class StepLedgerMiddleware extends gk_core.GenerateMiddleware {
             defaultToolDoneMeta(name, input, result.output);
         ledger.updateStep(
           stepId,
-          status: summary.skipped ? AiStepStatus.skipped : AiStepStatus.done,
+          status: summary.skipped
+              ? AiStepStatus.skipped
+              : summary.failed
+              ? AiStepStatus.failed
+              : AiStepStatus.done,
           detail: summary.doneDetail,
           durationMs: watch.elapsedMilliseconds,
           artifacts: summary.artifacts,
@@ -367,20 +368,22 @@ defaultToolStartMeta(String toolName, Object? input) {
   };
 }
 
-({String doneDetail, List<String> artifacts, bool skipped}) defaultToolDoneMeta(
-  String toolName,
-  Object? input,
-  Object? output,
-) {
+({String doneDetail, List<String> artifacts, bool skipped, bool failed})
+defaultToolDoneMeta(String toolName, Object? input, Object? output) {
   if (output is Map) {
     if (output['skipped'] == true) {
       return (
         doneDetail: output['reason']?.toString() ?? '已跳过此步',
         artifacts: const <String>[],
         skipped: true,
+        failed: false,
       );
     }
-    final summary = output['summary']?.toString();
+    final isFailed =
+        output['ok'] == false ||
+        (output['error']?.toString().trim().isNotEmpty == true);
+    final summary =
+        output['summary']?.toString() ?? output['error']?.toString();
     final rawArtifacts = output['artifacts'];
     final artifacts = rawArtifacts is List
         ? rawArtifacts
@@ -389,10 +392,28 @@ defaultToolStartMeta(String toolName, Object? input) {
               .toList()
         : const <String>[];
     if (summary != null && summary.isNotEmpty) {
-      return (doneDetail: summary, artifacts: artifacts, skipped: false);
+      return (
+        doneDetail: summary,
+        artifacts: artifacts,
+        skipped: false,
+        failed: isFailed,
+      );
+    }
+    if (isFailed) {
+      return (
+        doneDetail: '查阅失败',
+        artifacts: artifacts,
+        skipped: false,
+        failed: true,
+      );
     }
   }
-  return (doneDetail: '查阅完成', artifacts: const <String>[], skipped: false);
+  return (
+    doneDetail: '查阅完成',
+    artifacts: const <String>[],
+    skipped: false,
+    failed: false,
+  );
 }
 
 /// Output returned by [GenkitAgentRunner.run].

@@ -141,6 +141,11 @@ class TopicBroadsheetService {
     if (request.provider is GenkitCapableProvider &&
         (agentForum != null || webSearchEnabled)) {
       final collector = AiCitationCollector();
+      final threadAliases = registerEditionSources(
+        source.intelligence.catalog,
+        collector,
+        sources,
+      );
       final genkitProvider = request.provider as GenkitCapableProvider;
       final useNativeSearch = genkitProvider.supportsNativeWebSearchFor(
         config: request.webSearchConfig,
@@ -153,6 +158,7 @@ class TopicBroadsheetService {
               citations: collector,
               cancelToken: cancelToken,
               webSearchConfig: request.webSearchConfig,
+              threadAliases: threadAliases,
             ).forIntelligence(webEnabled: webSearchEnabled)
           : const <Never>[];
       final agentRes = await request.runAgent(

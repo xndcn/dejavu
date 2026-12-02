@@ -32,6 +32,31 @@ class BoardCatalog {
   String label(String? id) =>
       _boards[id]?.name ?? (id == null || id.isEmpty ? '未知版块' : '版块 #$id');
 
+  /// Resolves a board identifier or human-readable name/subtitle (case- and
+  /// whitespace-insensitive) to a canonical board ID in this catalog.
+  String? resolveBoardId(String? input) {
+    final trimmed = input?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    if (_boards.containsKey(trimmed)) return trimmed;
+    final stripped = trimmed
+        .replaceFirst(RegExp(r'^(版块\s*#|#|fid=)', caseSensitive: false), '')
+        .trim();
+    if (_boards.containsKey(stripped)) return stripped;
+    final needle = _normalizeBoardToken(stripped);
+    if (needle.isEmpty) return null;
+    for (final board in _boards.values) {
+      if (_normalizeBoardToken(board.name) == needle) return board.id;
+    }
+    for (final board in _boards.values) {
+      final sub = board.subtitle;
+      if (sub != null && _normalizeBoardToken(sub) == needle) return board.id;
+    }
+    return null;
+  }
+
+  static String _normalizeBoardToken(String value) =>
+      value.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+
   Iterable<String> _ancestors(String id) sync* {
     final seen = <String>{};
     String? current = id;

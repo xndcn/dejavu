@@ -149,8 +149,13 @@ class DejavuAgentToolset {
     ClientWebSearchEngine? webSearchEngine,
     ExternalUrlFetcher? urlFetcher,
     this.onFloorSequencesUpdated,
+    Map<String, String> threadAliases = const <String, String>{},
   }) : _webSearchEngine = webSearchEngine ?? ClientWebSearchEngine(),
-       _urlFetcher = urlFetcher ?? ExternalUrlFetcher();
+       _urlFetcher = urlFetcher ?? ExternalUrlFetcher(),
+       _threadAliases = <String, String>{
+         for (final e in threadAliases.entries)
+           _normalizeThreadAlias(e.key): e.value.trim(),
+       };
 
   final AgentForumContext forum;
   final AiCitationCollector citations;
@@ -160,6 +165,91 @@ class DejavuAgentToolset {
   final ExternalUrlFetcher _urlFetcher;
   final void Function(Map<int, String> postIdsBySequence)?
   onFloorSequencesUpdated;
+  final Map<String, String> _threadAliases;
+
+  static String _normalizeThreadAlias(String raw) => raw
+      .trim()
+      .replaceAll(RegExp(r'^\[|\]$'), '')
+      .replaceFirst(RegExp(r'^#'), '')
+      .trim()
+      .toUpperCase();
+
+  /// Resolves a `thread_id` argument that may be a real ID (`"3473854"`) or a
+  /// prompt material alias (`"T4"` / `"[T4]"`). Returns an actionable error
+  /// when a `[T#]` alias is unknown instead of firing a 404 network request.
+  ({String? threadId, String? error}) _resolveThreadId(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return (threadId: null, error: '缺少 thread_id，请提供帖子 ID 或材料编号（如 T4）。');
+    }
+    final normalizedAlias = _normalizeThreadAlias(trimmed);
+    final mapped = _threadAliases[normalizedAlias];
+    if (mapped != null && mapped.isNotEmpty) {
+      return (threadId: mapped, error: null);
+    }
+    final isBracketedCitation = RegExp(
+      r'^\[T\d+\]$',
+      caseSensitive: false,
+    ).hasMatch(trimmed);
+    final isUpperAlias = RegExp(r'^T\d+$').hasMatch(trimmed);
+    if (isBracketedCitation || (_threadAliases.isNotEmpty && isUpperAlias)) {
+      final hint = _threadAliases.isEmpty
+          ? '当前上下文未提供 [$normalizedAlias] 映射，请先调用 list_board_threads 或 search_forum_cache 获取真实 thread_id。'
+          : '未找到材料编号 [$normalizedAlias]，请使用材料中标注的真实 thread_id（如 thread_id=...）或有效材料编号。';
+      return (threadId: null, error: hint);
+    }
+    final strippedTid = trimmed.replaceFirst(
+      RegExp(r'^(tid=|thread_id=|#)', caseSensitive: false),
+      '',
+    );
+    return (threadId: strippedTid.trim(), error: null);
+  }
+
+  /// Resolves a board argument that may be a canonical ID (`"2"`), a human
+  /// board name (`"Discovery"` / `"Buy & Sell"`), or `"all"`.
+  ({String? boardId, String? error}) _resolveBoardId(
+    String raw, {
+    required bool allowEmpty,
+    bool allowAll = false,
+  }) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return allowEmpty
+          ? (boardId: null, error: null)
+          : (
+              boardId: forum.catalog.intelligenceBoardIds.firstOrNull ?? '',
+              error: null,
+            );
+    }
+    if (allowAll &&
+        const <String>{'all', '全部', '*'}.contains(trimmed.toLowerCase())) {
+      return (boardId: 'all', error: null);
+    }
+    final resolved = forum.catalog.resolveBoardId(trimmed);
+    if (resolved != null) {
+      return (boardId: resolved, error: null);
+    }
+    // Keep numeric / unknown IDs working when the catalog hasn't discovered a
+    // subforum yet (e.g. fid=7 / fid=59), but reject obvious mistyped names.
+    if (RegExp(r'^\d+$').hasMatch(trimmed)) {
+      return (boardId: trimmed, error: null);
+    }
+    return (
+      boardId: null,
+      error:
+          '未知版块「$trimmed」。可用版块：${_boardCatalogSummary()}（请传入数字 board_id 或上述版块名${allowAll ? '，或 "all"' : '，也可省略以搜索全部版块'}）。',
+    );
+  }
+
+  String _boardCatalogSummary() {
+    final boards = forum.catalog.boards.toList();
+    if (boards.isEmpty) return '当前无已注册版块';
+    return boards.map((b) => '${b.id}=${b.name}').join('、');
+  }
+
+  List<String> _boardIdExamples() => [
+    for (final b in forum.catalog.boards) '${b.id} (${b.name})',
+  ];
 
   int _activePeeks = 0;
   int _webSearchCalls = 0;
@@ -245,28 +335,35 @@ class DejavuAgentToolset {
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> peekThreadTool() {
     return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
       name: 'peek_thread',
-      description: '轻量预窥帖子首楼（可选附带最新 3 楼），优先读本地缓存，截断 ≤ 600 字，产出 [T#] 引用证据。',
+      description:
+          '预窥帖子首楼（可选附带最新 3 楼），优先读本地缓存，截断 ≤ 600 字，产出 [T#] 引用证据。'
+          '仅在材料缺少正文摘录或需核实最新楼层进展时调用；请直接传入材料中的 thread_id（如 3473854）或材料编号（如 T4）。',
       inputSchema: _objectSchema(
         <String, Object?>{
           'thread_id': <String, Object?>{
             'type': 'string',
-            'description': '目标帖子 ID',
+            'description':
+                '目标帖子真实 thread_id（优先使用材料中标注的 thread_id=...，也兼容材料编号如 T4）',
           },
           'include_tail': <String, Object?>{
             'type': 'boolean',
-            'description': '是否附带最新 3 楼进展',
+            'description': '是否附带最新 3 楼进展（需要看楼内讨论进展时设为 true）',
           },
         },
         required: const <String>['thread_id'],
       ),
       fn: (input, ctx) async {
         cancelToken.throwIfCancelled();
-        final threadId = input['thread_id']?.toString().trim() ?? '';
-        if (threadId.isEmpty) {
+        final rawThreadId = input['thread_id']?.toString() ?? '';
+        final resolved = _resolveThreadId(rawThreadId);
+        if (resolved.error != null || resolved.threadId == null) {
           return gk.ToolResult.response(<String, dynamic>{
-            'error': '缺少 thread_id',
+            'ok': false,
+            'error': resolved.error ?? '缺少 thread_id',
+            'summary': resolved.error ?? '缺少 thread_id',
           });
         }
+        final threadId = resolved.threadId!;
         final includeTail = input['include_tail'] == true;
         while (_activePeeks >= _maxConcurrentPeeks) {
           cancelToken.throwIfCancelled();
@@ -274,16 +371,40 @@ class DejavuAgentToolset {
         }
         _activePeeks++;
         try {
-          final res = await forum.peekThread(
-            threadId,
-            includeTail: includeTail,
-            cancelToken: cancelToken,
-          );
+          final ({ThreadSummary? meta, List<Post> posts, bool fromCache}) res;
+          try {
+            res = await forum.peekThread(
+              threadId,
+              includeTail: includeTail,
+              cancelToken: cancelToken,
+            );
+          } catch (e) {
+            if (e is LlmCancelledException) rethrow;
+            return gk.ToolResult.response(<String, dynamic>{
+              'ok': false,
+              'thread_id': threadId,
+              'error':
+                  '无法读取帖子 #$threadId（$e）。请确认 thread_id 来自材料或 list_board_threads 返回结果，不要猜测 ID。',
+              'summary': '无法读取帖子 #$threadId',
+            });
+          }
           final title = res.meta?.title ?? '帖子 #$threadId';
           final posts = res.posts;
-          final opText = posts.isNotEmpty
-              ? _clipRunes(PostExcerptBuilder.build([posts.first]), 420)
-              : '';
+          if (posts.isEmpty) {
+            return gk.ToolResult.response(<String, dynamic>{
+              'ok': false,
+              'thread_id': threadId,
+              'title': title,
+              'from_cache': res.fromCache,
+              'excerpt': '',
+              'error': '帖子 #$threadId 暂无可用正文（未命中缓存或远端无有效楼层），请勿臆测楼内进展。',
+              'summary': '未取到帖子 #$threadId 正文',
+            });
+          }
+          final opText = _clipRunes(
+            PostExcerptBuilder.build([posts.first]),
+            420,
+          );
           final tailPosts = includeTail && posts.length > 1
               ? posts.skip(posts.length > 4 ? posts.length - 3 : 1).toList()
               : const <Post>[];
@@ -309,6 +430,7 @@ class DejavuAgentToolset {
             ].join(' · '),
           );
           return gk.ToolResult.response(<String, dynamic>{
+            'ok': true,
             'citation_key': '[${citation.key}]',
             'thread_id': threadId,
             'title': title,
@@ -342,12 +464,13 @@ class DejavuAgentToolset {
       fn: (input, ctx) async {
         cancelToken.throwIfCancelled();
         _syncSequenceMap();
-        final threadId =
-            input['thread_id']?.toString().trim().isNotEmpty == true
-            ? input['thread_id']!.toString().trim()
+        final rawThreadId = input['thread_id']?.toString() ?? '';
+        final threadId = rawThreadId.trim().isNotEmpty
+            ? (_resolveThreadId(rawThreadId).threadId ?? '')
             : (forum.currentThreadId ?? '');
         if (threadId.isEmpty) {
           return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
             'error': '缺少 thread_id',
           });
         }
@@ -525,32 +648,56 @@ class DejavuAgentToolset {
 
   // 5. list_board_threads(board_id, sort, hours, unread_only?)
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> listBoardThreadsTool() {
+    final boardListText = _boardIdExamples().join('、');
     return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
       name: 'list_board_threads',
-      description: '按版块、排序与时间窗返回帖子目录元数据（不含正文，最多 40 条），遵守站点取材版块配置。',
+      description:
+          '按版块、排序与时间窗返回帖子目录元数据（不含正文，最多 40 条）。'
+          '当上下文已给出足够候选目录时无需重复调用；如需补充某版块帖子，board_id 可填数字 ID、版块名或 "all"。'
+          '${boardListText.isNotEmpty ? '当前可用版块：$boardListText。' : ''}',
       inputSchema: _objectSchema(
         <String, Object?>{
-          'board_id': <String, Object?>{'type': 'string'},
+          'board_id': <String, Object?>{
+            'type': 'string',
+            'description':
+                '目标版块 ID、版块名称或 "all"${boardListText.isNotEmpty ? '（例如：$boardListText）' : ''}',
+          },
           'sort': <String, Object?>{
             'type': 'string',
             'enum': ['replies', 'dateline', 'lastpost'],
+            'description': '排序方式：replies=回复数、dateline=发帖时间、lastpost=最后回复',
           },
           'hours': <String, Object?>{
             'type': 'integer',
             'minimum': 1,
             'maximum': 168,
+            'description': '回溯时间窗（小时，1–168）',
           },
-          'unread_only': <String, Object?>{'type': 'boolean'},
+          'unread_only': <String, Object?>{
+            'type': 'boolean',
+            'description': '是否仅返回未读或有新回复的帖子',
+          },
         },
         required: const <String>['board_id'],
       ),
       fn: (input, ctx) async {
         cancelToken.throwIfCancelled();
-        final requestedBoard = input['board_id']?.toString().trim() ?? '';
-        final allowed = forum.catalog.intelligenceBoardIds;
-        final boardId = requestedBoard.isNotEmpty
-            ? requestedBoard
-            : (allowed.firstOrNull ?? '');
+        final requestedBoard = input['board_id']?.toString() ?? '';
+        final resolvedBoard = _resolveBoardId(
+          requestedBoard,
+          allowEmpty: false,
+          allowAll: true,
+        );
+        if (resolvedBoard.error != null || resolvedBoard.boardId == null) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'count': 0,
+            'threads': const <Object?>[],
+            'error': resolvedBoard.error,
+            'summary': '无效版块参数「${requestedBoard.trim()}」',
+          });
+        }
+        final boardId = resolvedBoard.boardId!;
         final sortRaw = input['sort']?.toString() ?? 'replies';
         final sort = switch (sortRaw) {
           'dateline' => ThreadListSort.dateline,
@@ -568,9 +715,13 @@ class DejavuAgentToolset {
           cancelToken: cancelToken,
         );
         final capped = threads.take(40).toList();
+        final boardName = boardId == 'all'
+            ? '全部取材版块'
+            : forum.catalog.label(boardId);
         return gk.ToolResult.response(<String, dynamic>{
+          'ok': true,
           'board_id': boardId,
-          'board_name': forum.catalog.label(boardId),
+          'board_name': boardName,
           'count': capped.length,
           'threads': [
             for (final t in capped)
@@ -586,8 +737,8 @@ class DejavuAgentToolset {
                 if (t.tradeSignal?.kind == TradeKind.sold) 'sold': true,
               },
           ],
-          'summary': '${forum.catalog.label(boardId)} 共 ${capped.length} 篇候选帖',
-          'artifacts': <String>[forum.catalog.label(boardId)],
+          'summary': '$boardName 共 ${capped.length} 篇候选帖',
+          'artifacts': <String>[boardName],
         });
       },
     );
@@ -595,26 +746,66 @@ class DejavuAgentToolset {
 
   // 6. search_forum_cache(query, board_id?, sold_only?)
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> searchForumCacheTool() {
+    final boardListText = _boardIdExamples().join('、');
     return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
       name: 'search_forum_cache',
       description:
-          '纯本地 Drift 历史帖检索（支持 Buy & Sell 仅看已出成交价），赋能估价与跨帖对比，产出 [T#] 证据。',
+          '纯本地 Drift 历史帖标题/作者关键词检索（支持 Buy & Sell 仅看已出成交价），产出 [T#] 证据。'
+          '适合用 1–2 个核心词跨帖检索（如产品型号、主题词）；请勿粘贴整句长标题，也不要用于获取已知 thread_id 帖子的正文（读正文请直接调用 peek_thread）。'
+          '${boardListText.isNotEmpty ? '可用版块：$boardListText（可省略以检索全站缓存）。' : ''}',
       inputSchema: _objectSchema(
         <String, Object?>{
-          'query': <String, Object?>{'type': 'string'},
-          'board_id': <String, Object?>{'type': 'string'},
-          'sold_only': <String, Object?>{'type': 'boolean'},
+          'query': <String, Object?>{
+            'type': 'string',
+            'description': '简短检索关键词（建议 1–2 个词，多词按空格 AND 匹配标题或作者）',
+          },
+          'board_id': <String, Object?>{
+            'type': 'string',
+            'description':
+                '可选版块 ID 或版块名称，省略则全站检索${boardListText.isNotEmpty ? '（例如：$boardListText）' : ''}',
+          },
+          'sold_only': <String, Object?>{
+            'type': 'boolean',
+            'description': '是否仅返回已出/已成交的交易帖',
+          },
         },
         required: const <String>['query'],
       ),
       fn: (input, ctx) async {
         cancelToken.throwIfCancelled();
         final query = input['query']?.toString().trim() ?? '';
-        final boardId = input['board_id']?.toString().trim();
+        if (query.isEmpty) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'count': 0,
+            'results': const <Object?>[],
+            'error': '缺少 query 关键词，请提供 1–2 个简短检索词。',
+            'summary': '缺少检索关键词',
+          });
+        }
+        final rawBoard = input['board_id']?.toString() ?? '';
+        final resolvedBoard = _resolveBoardId(
+          rawBoard,
+          allowEmpty: true,
+          allowAll: true,
+        );
+        if (resolvedBoard.error != null) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'query': query,
+            'count': 0,
+            'results': const <Object?>[],
+            'error': resolvedBoard.error,
+            'summary': '无效版块参数「${rawBoard.trim()}」',
+          });
+        }
+        final boardId = resolvedBoard.boardId == 'all'
+            ? null
+            : resolvedBoard.boardId;
         final soldOnly = input['sold_only'] == true;
         final matches = await forum.searchForumCache(
           query: query,
-          boardId: (boardId != null && boardId.isNotEmpty) ? boardId : null,
+          boardId: boardId,
           soldOnly: soldOnly,
         );
         final results = <Map<String, dynamic>>[];
@@ -639,6 +830,7 @@ class DejavuAgentToolset {
           results.add(<String, dynamic>{
             'citation_key': '[${cite.key}]',
             'thread_id': t.id,
+            'board_id': t.boardId,
             'board': bLabel,
             'title': t.title,
             'replies': t.replyCount,
@@ -647,9 +839,14 @@ class DejavuAgentToolset {
           });
         }
         return gk.ToolResult.response(<String, dynamic>{
+          'ok': true,
           'query': query,
+          'board_id': ?boardId,
           'count': results.length,
           'results': results,
+          if (results.isEmpty)
+            'hint':
+                '未命中时可缩短为 1 个核心词或省略 board_id 重试；若已知 thread_id，请直接调用 peek_thread。',
           'summary': results.isEmpty
               ? '本地历史缓存未找到「$query」'
               : '命中 ${results.length} 篇本地历史帖',
@@ -664,14 +861,20 @@ class DejavuAgentToolset {
   getReadingFootprintTool() {
     return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
       name: 'get_reading_footprint',
-      description: '纯本地读取指定日期的阅读足迹、停留时长与回复增量达标的追更列表。',
+      description:
+          '纯本地读取指定日期的阅读足迹、停留时长与回复增量达标的追更列表。'
+          '若上下文已明确提供当前刊期日期的阅读足迹，则无需重复查询同一日期，仅在需要对照其他日期足迹时调用。',
       inputSchema: _objectSchema(
         <String, Object?>{
           'date': <String, Object?>{
             'type': 'string',
-            'description': '本地日期 YYYY-MM-DD',
+            'description': '本地日期 YYYY-MM-DD（精确匹配目标日，不要自行减一天）',
           },
-          'min_reply_delta': <String, Object?>{'type': 'integer', 'minimum': 1},
+          'min_reply_delta': <String, Object?>{
+            'type': 'integer',
+            'minimum': 1,
+            'description': '追更最小回复增量阈值（默认 5）',
+          },
         },
         required: const <String>['date'],
       ),

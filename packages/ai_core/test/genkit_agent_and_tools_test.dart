@@ -2403,7 +2403,186 @@ void main() {
         expect(concurrencyForum.lastListSort, ThreadListSort.lastPost);
       },
     );
+
+    test(
+      'agent tools resolve human board names, [T#] aliases, actionable errors, and fail status in step ledger',
+      () async {
+        final forum = _AliasAndErrorForum();
+        final collector = AiCitationCollector();
+        final readSources = <EditionSource>[
+          const EditionSource('3478290', '2', '正确的历史记忆', excerpt: '首楼摘录'),
+        ];
+        final candidateSources = <EditionSource>[
+          const EditionSource('3473854', '2', '做了个想了许久其实难度不大的东西'),
+        ];
+        final aliases = <String, String>{
+          ...registerEditionSources(forum.catalog, collector, readSources),
+          ...registerEditionSources(
+            forum.catalog,
+            collector,
+            candidateSources,
+            start: readSources.length + 1,
+          ),
+        };
+        final formatted = numberedSources(
+          forum.catalog,
+          candidateSources,
+          start: 2,
+        );
+        expect(formatted, contains('[T2] (thread_id=3473854, board_id=2)'));
+
+        final toolset = DejavuAgentToolset(
+          forum: forum,
+          citations: collector,
+          cancelToken: LlmCancelToken(),
+          threadAliases: aliases,
+        );
+
+        // 1. peek_thread resolves T2 -> 3473854 and preserves [T2] citation key!
+        final peekByAlias = (await toolset.peekThreadTool()({
+          'thread_id': 'T2',
+          'include_tail': true,
+        })).output;
+        expect(peekByAlias['ok'], isTrue);
+        expect(peekByAlias['thread_id'], '3473854');
+        expect(peekByAlias['citation_key'], '[T2]');
+        expect(forum.peekedThreadIds, contains('3473854'));
+
+        // 2. Unknown [T99] alias returns actionable ok=false error without hitting forum.peekThread.
+        final badAlias = (await toolset.peekThreadTool()({
+          'thread_id': 'T99',
+        })).output;
+        expect(badAlias['ok'], isFalse);
+        expect(badAlias['error'], contains('[T99]'));
+        expect(forum.peekedThreadIds, isNot(contains('T99')));
+
+        // 3. Empty posts or network exception return ok=false instead of fake citation.
+        final emptyPeek = (await toolset.peekThreadTool()({
+          'thread_id': 'empty_thread',
+        })).output;
+        expect(emptyPeek['ok'], isFalse);
+        expect(emptyPeek['error'], contains('暂无可用正文'));
+
+        final errPeek = (await toolset.peekThreadTool()({
+          'thread_id': 'boom_thread',
+        })).output;
+        expect(errPeek['ok'], isFalse);
+        expect(errPeek['error'], contains('无法读取帖子'));
+
+        // 4. list_board_threads & search_forum_cache resolve human board names ("Discovery" -> "2")
+        //    and reject unknown non-numeric board names with actionable valid-board hints.
+        final listByName = (await toolset.listBoardThreadsTool()({
+          'board_id': 'Discovery',
+          'sort': 'replies',
+          'hours': 48,
+        })).output;
+        expect(listByName['ok'], isTrue);
+        expect(listByName['board_id'], '2');
+        expect(forum.lastListedBoardId, '2');
+
+        final listBadBoard = (await toolset.listBoardThreadsTool()({
+          'board_id': 'MarsBoard',
+        })).output;
+        expect(listBadBoard['ok'], isFalse);
+        expect(listBadBoard['error'], contains('2=Discovery'));
+
+        final searchByName = (await toolset.searchForumCacheTool()({
+          'query': 'A7C2',
+          'board_id': 'Buy & Sell',
+        })).output;
+        expect(searchByName['ok'], isTrue);
+        expect(searchByName['board_id'], '6');
+        expect(forum.lastSearchedBoardId, '6');
+
+        final searchBadBoard = (await toolset.searchForumCacheTool()({
+          'query': 'A7C2',
+          'board_id': 'UnknownSection',
+        })).output;
+        expect(searchBadBoard['ok'], isFalse);
+        expect(searchBadBoard['error'], contains('6=Buy & Sell'));
+
+        // 5. defaultToolDoneMeta marks ok=false responses as failed so audit summary excludes them.
+        final metaFail = defaultToolDoneMeta('peek_thread', null, badAlias);
+        expect(metaFail.failed, isTrue);
+        expect(metaFail.skipped, isFalse);
+        final ledgerCtrl = AiStepLedgerController();
+        final sId = ledgerCtrl.startStep(
+          phase: AiRunPhase.tooling,
+          toolName: 'peek_thread',
+          title: '预窥',
+        );
+        ledgerCtrl.updateStep(
+          sId,
+          status: metaFail.failed ? AiStepStatus.failed : AiStepStatus.done,
+          detail: metaFail.doneDetail,
+        );
+        expect(
+          ledgerCtrl.snapshot.buildReceiptSummary(),
+          isNot(contains('组帖子')),
+        );
+      },
+    );
   });
+}
+
+class _AliasAndErrorForum extends _FakeAgentForum {
+  final List<String> peekedThreadIds = <String>[];
+  String? lastListedBoardId;
+  String? lastSearchedBoardId;
+
+  @override
+  Future<({ThreadSummary? meta, List<Post> posts, bool fromCache})> peekThread(
+    String threadId, {
+    bool includeTail = false,
+    LlmCancelToken? cancelToken,
+  }) async {
+    peekedThreadIds.add(threadId);
+    if (threadId == 'empty_thread') {
+      return (meta: null, posts: const <Post>[], fromCache: false);
+    }
+    if (threadId == 'boom_thread') {
+      throw const ForbiddenException('HTTP 404');
+    }
+    return super.peekThread(
+      threadId,
+      includeTail: includeTail,
+      cancelToken: cancelToken,
+    );
+  }
+
+  @override
+  Future<List<ThreadSummary>> listBoardThreads({
+    required String boardId,
+    required ThreadListSort sort,
+    required int hours,
+    bool unreadOnly = false,
+    LlmCancelToken? cancelToken,
+  }) {
+    lastListedBoardId = boardId;
+    return super.listBoardThreads(
+      boardId: boardId,
+      sort: sort,
+      hours: hours,
+      unreadOnly: unreadOnly,
+      cancelToken: cancelToken,
+    );
+  }
+
+  @override
+  Future<List<ThreadSummary>> searchForumCache({
+    required String query,
+    String? boardId,
+    bool soldOnly = false,
+    int limit = 15,
+  }) {
+    lastSearchedBoardId = boardId;
+    return super.searchForumCache(
+      query: query,
+      boardId: boardId,
+      soldOnly: soldOnly,
+      limit: limit,
+    );
+  }
 }
 
 class _ConcurrencyTrackingForum extends _FakeAgentForum {

@@ -1,4 +1,5 @@
 import 'package:forum_core/forum_core.dart';
+import 'citations.dart';
 import 'editorial_request.dart';
 import 'llm_provider.dart';
 import 'stores.dart';
@@ -106,8 +107,39 @@ String numberedSources(
   int start = 1,
 }) => [
   for (final (i, s) in sources.indexed)
-    '[T${i + start}] ${catalog.label(s.boardId)} · ${s.title}\n${s.excerpt}',
+    '[T${i + start}] (thread_id=${s.threadId}${s.boardId.isNotEmpty ? ', board_id=${s.boardId}' : ''}) ${catalog.label(s.boardId)} · ${s.title}${s.excerpt.trim().isNotEmpty ? '\n${s.excerpt}' : ''}',
 ].join('\n');
+
+/// Builds a stable `T# -> thread_id` lookup map and pre-registers all edition
+/// materials on [collector] so agent tools (`peek_thread` / `search_forum_cache`)
+/// reuse existing `[T#]` keys and accept either `[T#]` aliases or real IDs.
+Map<String, String> registerEditionSources(
+  BoardCatalog catalog,
+  AiCitationCollector collector,
+  List<EditionSource> sources, {
+  int start = 1,
+}) {
+  final aliases = <String, String>{};
+  for (final (i, s) in sources.indexed) {
+    final key = 'T${i + start}';
+    if (s.threadId.isEmpty) continue;
+    aliases[key] = s.threadId;
+    final cleanExcerpt = s.excerpt.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final runes = cleanExcerpt.runes.toList();
+    final clipped = runes.length <= 180
+        ? cleanExcerpt
+        : '${String.fromCharCodes(runes.take(180))}…';
+    collector.registerThread(
+      threadId: s.threadId,
+      title: s.title,
+      excerpt: clipped,
+      meta: catalog.label(s.boardId),
+      forcedKey: key,
+    );
+  }
+  return aliases;
+}
+
 AiStageProgress twoStage(
   int step,
   String title,

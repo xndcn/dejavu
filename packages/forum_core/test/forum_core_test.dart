@@ -22,6 +22,24 @@ void main() {
     },
   );
 
+  test(
+    'BoardCatalog.resolveBoardId resolves canonical IDs, names, subtitles, and prefixes',
+    () {
+      final catalog = siteBoardCatalog('4d4y');
+      expect(catalog.resolveBoardId('2'), '2');
+      expect(catalog.resolveBoardId('Discovery'), '2');
+      expect(catalog.resolveBoardId('  discovery  '), '2');
+      expect(catalog.resolveBoardId('发现与讨论'), '2');
+      expect(catalog.resolveBoardId('Buy & Sell'), '6');
+      expect(catalog.resolveBoardId('buy&sell'), '6');
+      expect(catalog.resolveBoardId('fid=6'), '6');
+      expect(catalog.resolveBoardId('版块 #64'), '64');
+      expect(catalog.resolveBoardId('只讨论2.0'), '64');
+      expect(catalog.resolveBoardId(''), isNull);
+      expect(catalog.resolveBoardId('nonexistent'), isNull);
+    },
+  );
+
   group('Content IR & helpers', () {
     test('collects referencedPostIds, images, and fallback presence', () {
       final content = Content(<Block>[
