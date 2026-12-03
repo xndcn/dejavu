@@ -18,6 +18,7 @@ import '../features/feed/feed_page.dart';
 import '../features/reader/thread_reader_pane.dart';
 import '../features/settings/settings_page.dart';
 import 'adaptive_shell.dart';
+import 'external_ai_handoff.dart';
 import 'keyboard_shortcuts.dart';
 import 'providers.dart';
 
@@ -256,7 +257,10 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
 
     final network = ref.read(appDependenciesProvider).networkPolicy;
     _lifecycleListener = AppLifecycleListener(
-      onResume: () => unawaited(network.refresh()),
+      onResume: () {
+        unawaited(network.refresh());
+        unawaited(ref.read(externalAiHandoffProvider.notifier).onAppResumed());
+      },
       onInactive: () => unawaited(_readFlusher.flushNow()),
       onPause: () => unawaited(_readFlusher.flushNow()),
       onHide: () => unawaited(_readFlusher.flushNow()),

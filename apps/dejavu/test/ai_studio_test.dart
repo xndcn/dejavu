@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
+import 'package:dejavu/core/external_ai_handoff.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/ai_studio/intelligence_hub_page.dart';
@@ -1598,6 +1599,471 @@ void main() {
       await tester.runAsync(db.close);
     },
   );
+
+  testWidgets(
+    'External AI handoff C1-B & C1-C: no-key split button, target picker memory, >10k .md transport, auto-archive + undo, preserve-old replace banner, single-floor QA archive, and [14] citation jump',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync(
+        'dejavu_ext_handoff_test_',
+      );
+      addTearDown(() async {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      final repo = ForumRepository(
+        adapter: _StubAdapter(),
+        db: db,
+        scheduler: RequestScheduler(),
+        reparser: const DiscuzIsolateReparser(),
+      );
+      final deps = AppDependencies(
+        adapter: _StubAdapter(),
+        database: db,
+        scheduler: RequestScheduler(),
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+
+      final fakeBridge = _FakeExternalAiBridge(
+        supportsAndroidIntentShare: true,
+        installedTargets: const <ExternalAiAppTarget>[
+          ExternalAiAppTarget(
+            packageName: 'com.deepseek.chat',
+            displayName: 'DeepSeek',
+          ),
+          ExternalAiAppTarget(packageName: 'com.larus.nova', displayName: '豆包'),
+        ],
+      );
+
+      final now = DateTime.utc(2026, 12, 3, 10, 0);
+      Post makePost(String id, int floor, String author, String text) => Post(
+        id: id,
+        authorId: 'u_$floor',
+        authorName: author,
+        postedAt: now.add(Duration(minutes: floor)),
+        sortKey: floor * 10,
+        floor: floor,
+        rawHtml: '<p>$text</p>',
+        contentHash: 'h_$id',
+        content: Content(<Block>[
+          TextBlock(<Inline>[TextRun(text)]),
+        ]),
+      );
+
+      final shortPosts = <Post>[
+        for (var i = 1; i <= 14; i++)
+          makePost('sp_$i', i, '坛友$i', '第 $i 楼分享真实使用体验与对比参数。'),
+      ];
+      final longPosts = <Post>[
+        makePost('lp_1', 1, '楼主', '超长帖子正文评测细节与多轮测试结果记录。' * 360),
+        makePost('lp_2', 2, '回复者', '补充测试数据和长文回复内容详情说明。' * 360),
+      ];
+
+      final seededAdapter = _SeededThreadAdapter(<String, ThreadPage>{
+        't_short': ThreadPage(
+          threadId: 't_short',
+          title: '实测讨论 t_short',
+          boardId: '2',
+          page: 1,
+          totalPages: 1,
+          posts: shortPosts,
+        ),
+        't_long': ThreadPage(
+          threadId: 't_long',
+          title: '实测讨论 t_long',
+          boardId: '2',
+          page: 1,
+          totalPages: 1,
+          posts: longPosts,
+        ),
+      });
+      final seededScheduler = RequestScheduler();
+      addTearDown(seededScheduler.close);
+      final seededRepo = ForumRepository(
+        adapter: seededAdapter,
+        db: db,
+        scheduler: seededScheduler,
+        reparser: const DiscuzIsolateReparser(),
+      );
+      await tester.runAsync(() async {
+        await seededRepo.watchThreadPage('t_short', const PageNumber(1)).first;
+        await seededRepo.watchThreadPage('t_long', const PageNumber(1)).first;
+      });
+
+      final locatedPosts = <String>[];
+      late ProviderContainer container;
+      Widget buildHarness({
+        required String threadId,
+        AiStudioTab initialTab = AiStudioTab.summary,
+        String? focusedPostId,
+        int? focusedFloor,
+      }) {
+        return UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: ThreadSummaryPanel(
+                selection: ThreadSelection(
+                  threadId: threadId,
+                  locator: const PageNumber(1),
+                  initialTitle: '实测讨论 $threadId',
+                  boardId: '2',
+                ),
+                initialTab: initialTab,
+                initialFocusedPostId: focusedPostId,
+                initialFocusedFloor: focusedFloor,
+                onLocatePost: locatedPosts.add,
+                onOpenSettings: () {},
+              ),
+            ),
+          ),
+        );
+      }
+
+      container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+          externalAiHandoffBridgeProvider.overrideWithValue(fakeBridge),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // 1) No-key empty state renders C1-B split button defaulting to DeepSeek
+      await tester.pumpWidget(buildHarness(threadId: 't_short'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('external_summary_split_button')),
+        findsOneWidget,
+      );
+      // No-key mode hides the inert disabled bottom bridge input.
+      expect(find.byKey(const Key('ai_summary_bridge_input')), findsNothing);
+      expect(find.text('发送到 DeepSeek'), findsOneWidget);
+      expect(
+        find.byKey(const Key('external_handoff_spec_badge')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('文本直传'), findsOneWidget);
+
+      // Open target picker sheet (EditorialSheetContainer), pick 豆包, verify
+      // remembered target & text share + clipboard double-backup.
+      await tester.tap(find.byKey(const Key('external_summary_target_picker')));
+      await tester.pumpAndSettle();
+      expect(find.text('选择外部 AI'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey<String>('external_ai_target_com.larus.nova')),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(fakeBridge.lastSharedTextPackage, 'com.larus.nova');
+      expect(fakeBridge.lastSharedText, contains('[14] 坛友14'));
+      expect(fakeBridge.clipboard, fakeBridge.lastSharedText);
+      expect(
+        container.read(appSettingsProvider).lastExternalAiPackage,
+        'com.larus.nova',
+      );
+      expect(find.text('发送到 豆包'), findsOneWidget);
+
+      // 2) Simulate copying external AI reply with [#14] / 第14楼 and returning
+      // -> auto-archives directly since there is no prior summary.
+      fakeBridge.clipboard = '''## 概要
+本帖多位坛友分享了实测参数，[#1] 楼主提出选型问题，第14楼 补充了最关键的长期使用稳定性结论与避坑要点，整体建议非常清晰。''';
+      await tester.runAsync(
+        () => container.read(externalAiHandoffProvider.notifier).onAppResumed(),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('external_reply_auto_archived_banner')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('已自动归档 豆包 回答'), findsOneWidget);
+      expect(find.textContaining('命中 2 处引用'), findsOneWidget);
+      expect(find.textContaining('外部归档 · 豆包'), findsOneWidget);
+      // Tapping normalized [14] citation chip triggers onLocatePost('sp_14')
+      await tester.tap(find.textContaining('#14').first);
+      await tester.pumpAndSettle();
+      expect(locatedPosts, isEmpty); // narrow bar locks evidence bar first
+      await tester.tap(find.text('定位原楼 →'));
+      await tester.pumpAndSettle();
+      expect(locatedPosts, contains('sp_14'));
+
+      // Tap [撤销] rolls back the archived summary cleanly.
+      await tester.tap(find.text('撤销'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+      expect(await deps.summaryStore.load(repo.siteId, 't_short'), isNull);
+      expect(
+        find.byKey(const Key('external_summary_split_button')),
+        findsOneWidget,
+      );
+
+      // 3) Existing summary present -> strict preserve-old confirmation banner
+      await deps.summaryStore.save(
+        StoredSummary(
+          siteId: repo.siteId,
+          threadId: 't_short',
+          coveredUntilSortKey: 140,
+          coveredPostCount: 14,
+          summaryMd: '''## 概要
+这是原有 BYOK 摘要，未确认前绝不被覆盖。''',
+          postIdsBySequence: const <int, String>{1: 'sp_1', 14: 'sp_14'},
+          mode: SummaryMode.standard,
+          model: 'gpt-6.1-terra',
+          promptVersion: 2,
+          createdAt: now,
+        ),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(buildHarness(threadId: 't_short'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+
+      // Cached summary footer exposes subtle secondary entry `发外部 AI`
+      expect(
+        find.byKey(const Key('summary_cached_external_handoff_link')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const Key('summary_cached_external_handoff_link')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('external_ai_target_com.deepseek.chat'),
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+
+      fakeBridge.clipboard = '''## 概要
+这是来自 DeepSeek 的全新外部总结回答，重点引用了 14楼 的长期稳定性评测与 1楼 原始需求，供用户确认后决定是否替换旧摘要。''';
+      await tester.runAsync(
+        () => container.read(externalAiHandoffProvider.notifier).onAppResumed(),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+
+      // Old summary must still be intact before user taps [替换归档]
+      expect(
+        find.byKey(const Key('external_reply_replace_banner')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('这是原有 BYOK 摘要'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('external_reply_replace_button')));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('这是来自 DeepSeek 的全新外部总结回答'), findsOneWidget);
+
+      // Undoing a confirmed replacement restores the original BYOK summary.
+      await tester.tap(find.text('撤销'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('这是原有 BYOK 摘要'), findsOneWidget);
+
+      // 4) Long thread (> 10,000 chars) shows warning badge and uses .md file share + short clipboard prompt
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(buildHarness(threadId: 't_long'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('自动转 .md 附件'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const Key('external_summary_primary_action')),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+      expect(fakeBridge.lastSharedFileName, endsWith('.md'));
+      expect(fakeBridge.lastSharedFileContent, contains('## 帖子正文'));
+      expect(fakeBridge.clipboard!.length, lessThan(2000));
+
+      // 5) Single-floor focus under no-key dispatches and auto-archives into ThreadQaSession
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        buildHarness(
+          threadId: 't_short',
+          initialTab: AiStudioTab.qa,
+          focusedPostId: 'sp_14',
+          focusedFloor: 14,
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('external_floor_split_button')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('external_floor_primary_action')));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+
+      fakeBridge.clipboard = '第14楼的核心论点在于长期稳定性实测比首发参数更重要，并且直接回应了 1楼 的预算担忧。';
+      await tester.runAsync(
+        () => container.read(externalAiHandoffProvider.notifier).onAppResumed(),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('长期稳定性实测比首发参数更重要'), findsOneWidget);
+      expect(
+        find.byKey(const Key('external_reply_auto_archived_banner')),
+        findsOneWidget,
+      );
+
+      // 6) BYOK configured empty state keeps primary button + secondary external entry
+      await container
+          .read(appSettingsProvider.notifier)
+          .saveLlmConfig(
+            aiEnabled: true,
+            threadSummaryEnabled: true,
+            aiUserInterests: '',
+            presetId: 'openai',
+            baseUrl: 'https://api.openai.com/v1',
+            model: 'gpt-6.1-terra',
+            contextWindow: 128000,
+            maxOutputTokens: 3200,
+            dailyTokenLimit: 300000,
+            monthlyTokenLimit: 5000000,
+          );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(buildHarness(threadId: 't_long'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('开始 AI 总结'), findsOneWidget);
+      expect(
+        find.byKey(const Key('byok_empty_external_handoff_link')),
+        findsOneWidget,
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(db.close);
+    },
+  );
+}
+
+class _FakeExternalAiBridge implements ExternalAiHandoffBridge {
+  _FakeExternalAiBridge({
+    required this.supportsAndroidIntentShare,
+    required this.installedTargets,
+  });
+
+  @override
+  final bool supportsAndroidIntentShare;
+  final List<ExternalAiAppTarget> installedTargets;
+
+  String? clipboard;
+  String? lastSharedText;
+  String? lastSharedTextPackage;
+  String? lastSharedFileContent;
+  String? lastSharedFileName;
+  String? lastSharedFilePackage;
+
+  @override
+  Future<List<ExternalAiAppTarget>> listInstalledAiTargets() async =>
+      installedTargets;
+
+  @override
+  Future<void> shareTextToApp({
+    required String text,
+    String? packageName,
+    String chooserTitle = '发送给外部 AI',
+  }) async {
+    lastSharedText = text;
+    lastSharedTextPackage = packageName;
+  }
+
+  @override
+  Future<void> shareMarkdownFileToApp({
+    required String content,
+    required String fileName,
+    String? packageName,
+    String chooserTitle = '发送帖子文档给外部 AI',
+    String? promptText,
+  }) async {
+    lastSharedFileContent = content;
+    lastSharedFileName = fileName;
+    lastSharedFilePackage = packageName;
+  }
+
+  @override
+  Future<String?> exportMarkdownFileDesktop({
+    required String content,
+    required String suggestedFileName,
+  }) async => '/tmp/$suggestedFileName';
+
+  @override
+  Future<void> writeClipboardText(String text) async {
+    clipboard = text;
+  }
+
+  @override
+  Future<String?> readClipboardText() async => clipboard;
+}
+
+class _SeededThreadAdapter extends _StubAdapter {
+  _SeededThreadAdapter(this.pages);
+  final Map<String, ThreadPage> pages;
+
+  @override
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) async => pages[threadId]!;
 }
 
 class _ListStubAdapter extends _StubAdapter {

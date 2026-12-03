@@ -99,6 +99,7 @@ abstract interface class SummaryStore {
   Future<StoredSummary?> load(String siteId, String threadId);
   Stream<StoredSummary?> watch(String siteId, String threadId);
   Future<void> save(StoredSummary summary);
+  Future<void> delete(String siteId, String threadId);
 }
 
 final class HotRadarItem {

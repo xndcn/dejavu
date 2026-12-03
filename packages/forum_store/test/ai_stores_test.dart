@@ -52,6 +52,26 @@ void main() {
 
       final watched = await store.watch('4d4y', '100').first;
       expect(watched?.coveredPostCount, 12);
+
+      // Delete removes only the matching thread summary and notifies watchers.
+      await store.save(
+        StoredSummary(
+          siteId: '4d4y',
+          threadId: '101',
+          coveredUntilSortKey: 100,
+          coveredPostCount: 2,
+          summaryMd: '另一帖摘要',
+          postIdsBySequence: const <int, String>{1: '501'},
+          mode: SummaryMode.standard,
+          model: '外部归档 · DeepSeek',
+          promptVersion: 2,
+          createdAt: now,
+        ),
+      );
+      await store.delete('4d4y', '100');
+      expect(await store.load('4d4y', '100'), isNull);
+      expect(await store.watch('4d4y', '100').first, isNull);
+      expect((await store.load('4d4y', '101'))?.model, '外部归档 · DeepSeek');
     },
   );
 

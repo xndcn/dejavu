@@ -331,6 +331,38 @@ void main() {
       expect(generate.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
 
+      // No-key C1-B split button & spec badge at 320dp + 1.5x text scale: zero overflow.
+      await tester.pumpWidget(
+        wrap(
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: SizedBox(
+              height: 410,
+              child: ThreadSummaryPanel(
+                selection: const ThreadSelection(
+                  threadId: 'edge_1',
+                  locator: PageNumber(1),
+                  boardId: '2',
+                ),
+                onLocatePost: (_) {},
+                onOpenSettings: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      final splitBtn = find.byKey(const Key('external_summary_split_button'));
+      await tester.ensureVisible(splitBtn);
+      await tester.pumpAndSettle();
+      expect(splitBtn.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
       // Switch to Q&A at 320dp + 1.5x with soft keyboard viewInsets active:
       // verify two-row composer & followups hide with zero overflow.
       await DriftThreadQaStore(deps.database).save(

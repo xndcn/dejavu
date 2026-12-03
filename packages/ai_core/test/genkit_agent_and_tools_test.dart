@@ -2751,4 +2751,9 @@ class _MemSummaryStore implements SummaryStore {
   Future<void> save(StoredSummary summary) async {
     _map['${summary.siteId}:${summary.threadId}'] = summary;
   }
+
+  @override
+  Future<void> delete(String siteId, String threadId) async {
+    _map.remove('$siteId:$threadId');
+  }
 }

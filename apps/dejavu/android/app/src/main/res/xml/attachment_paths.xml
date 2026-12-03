@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <external-path name="dejavu_downloads" path="Download/Dejavu/" />
+    <cache-path name="ai_handoff" path="ai_handoff/" />
 </paths>

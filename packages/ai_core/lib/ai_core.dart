@@ -16,6 +16,7 @@ export 'src/intelligence_source.dart';
 export 'src/watchlist_radar_service.dart';
 export 'src/topic_broadsheet_service.dart';
 export 'src/daily_digest_service.dart';
+export 'src/external_handoff.dart';
 export 'src/hot_radar_service.dart';
 export 'src/llm_provider.dart';
 export 'src/openai_compatible_provider.dart';

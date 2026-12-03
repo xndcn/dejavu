@@ -66,7 +66,7 @@
 
 [档案统计](../../packages/forum_store/lib/src/profile_stats_store.dart)按原始版块 ID 汇总已读数。足迹在 SQL 中先按显式选择的 ID 集合过滤，再按时间和主题 ID 分页。Schema v7 将关注主题主键改为 site_id + id，v5/v6 旧关注项归属 4D4Y，保留关键词、范围、次序与启用状态。既有摘要、提示词覆盖、断点和追问会话沿用原记录。[迁移](../../packages/forum_store/lib/src/database.dart) · [跨站与升级回归](../../packages/forum_store/test/intelligence_stores_test.dart)
 
-[摘要存储](../../packages/forum_store/lib/src/ai_stores.dart)按原始字符串往返视角 ID。打开或订阅归档时保留自定义 ID；当前安装列表缺少定义时，归档仍展示正文和保存的 ID。[读写回归](../../packages/forum_store/test/extension_summary_test.dart)
+[摘要存储](../../packages/forum_store/lib/src/ai_stores.dart)按原始字符串往返视角 ID，并提供 `delete(siteId, threadId)` 供外部 AI 自动归档撤销回滚（零 Schema 变更）。打开或订阅归档时保留自定义 ID；当前安装列表缺少定义时，归档仍展示正文和保存的 ID。[读写与删除回归](../../packages/forum_store/test/ai_stores_test.dart) · [扩展回归](../../packages/forum_store/test/extension_summary_test.dart)
 
 ## Schema v8–v10 与 Agent 证据 / 总结追问 / 步骤轨迹持久化
 

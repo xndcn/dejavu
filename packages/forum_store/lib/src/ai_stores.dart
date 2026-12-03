@@ -66,6 +66,13 @@ class DriftSummaryStore implements SummaryStore {
         );
   }
 
+  @override
+  Future<void> delete(String siteId, String threadId) async {
+    await (_db.delete(_db.aiSummaryTable)
+          ..where((t) => t.siteId.equals(siteId) & t.threadId.equals(threadId)))
+        .go();
+  }
+
   StoredSummary _toDomain(AiSummaryRow row) {
     final seqMap = <int, String>{};
     try {

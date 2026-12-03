@@ -8,11 +8,13 @@ import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/external_ai_handoff.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
 import '../reader/thread_reader_pane.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 import 'ai_studio_ui_bridge.dart';
+import 'external_ai_handoff_widgets.dart';
 import 'forum_agent_context.dart';
 import 'forum_intelligence_source.dart';
 import 'markdown_editorial_view.dart';
@@ -265,7 +267,11 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   String? _errorMessage;
   bool _budgetExceeded = false;
   int _loadedPostsCount = 0;
+  int _estimatedHandoffChars = 0;
   int _highestKnownSortKey = 0;
+  bool _handoffBusy = false;
+  String? _handoffNotice;
+  Timer? _handoffNoticeTimer;
 
   // Bridge α (Summary bottom direct-ask input)
   final TextEditingController _bridgeController = TextEditingController();
@@ -537,6 +543,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _copyFeedbackTimer?.cancel();
+    _handoffNoticeTimer?.cancel();
     _updates?.cancel();
     _streamDisplay.dispose();
     _cancelToken?.cancel();
@@ -593,6 +600,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         _mode = cached.mode;
       }
       _loadedPostsCount = cachedPosts.length;
+      _estimatedHandoffChars = _estimateCachedHandoffChars(cachedPosts);
       _highestKnownSortKey = cachedPosts.isEmpty ? 0 : cachedPosts.last.sortKey;
       _postIndexById = <String, Post>{for (final p in cachedPosts) p.id: p};
       _newQaFloors = session == null
@@ -601,6 +609,204 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                 .where((p) => p.sortKey > session.coveredUntilSortKey)
                 .length;
     });
+  }
+
+  void _showHandoffNotice(String? message) {
+    _handoffNoticeTimer?.cancel();
+    if (message == null || message.trim().isEmpty) return;
+    setState(() => _handoffNotice = message.trim());
+    _handoffNoticeTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => _handoffNotice = null);
+    });
+  }
+
+  int _estimateCachedHandoffChars(List<Post> posts) {
+    final active = posts.where((p) => !p.isDeleted).toList();
+    if (active.isEmpty) return 0;
+    // Matches PostCompressor output length + ~260 chars instruction header.
+    final compressed = PostCompressor.compress(active).joinUnits();
+    return compressed.length + 260;
+  }
+
+  ExternalAiAppTarget? _resolvePreferredExternalTarget(
+    AppSettings settings,
+    List<ExternalAiAppTarget> installed,
+  ) {
+    if (installed.isEmpty) return null;
+    if (settings.lastExternalAiPackage.isNotEmpty) {
+      for (final app in installed) {
+        if (app.packageName == settings.lastExternalAiPackage) {
+          return app;
+        }
+      }
+    }
+    return installed.first;
+  }
+
+  String _primaryExternalSummaryLabel({
+    required bool supportsAndroid,
+    required ExternalAiAppTarget? preferred,
+    required bool overLimit,
+  }) {
+    if (supportsAndroid) {
+      return preferred != null ? '发送到 ${preferred.displayName}' : '发送给外部 AI';
+    }
+    return overLimit ? '导出 .md 给外部 AI' : '复制结构化 Prompt';
+  }
+
+  String _primaryExternalFloorLabel({
+    required bool supportsAndroid,
+    required ExternalAiAppTarget? preferred,
+    required int? floor,
+  }) {
+    final floorTag = floor != null ? '#$floor 楼' : '本楼';
+    if (supportsAndroid) {
+      return preferred != null
+          ? '发 $floorTag到 ${preferred.displayName}'
+          : '发 $floorTag给外部 AI';
+    }
+    return '复制 $floorTag解读 Prompt';
+  }
+
+  Future<void> _sendToExternalAi({
+    required ExternalHandoffKind kind,
+    ExternalAiSheetChoice? explicitChoice,
+  }) async {
+    if (_handoffBusy) return;
+    final bridge = ref.read(externalAiHandoffBridgeProvider);
+    final supportsAndroid = bridge.supportsAndroidIntentShare;
+    final installed =
+        ref.read(installedExternalAiTargetsProvider).asData?.value ??
+        await bridge.listInstalledAiTargets();
+    if (!mounted) return;
+    final settings = ref.read(appSettingsProvider);
+    final preferred = _resolvePreferredExternalTarget(settings, installed);
+
+    setState(() {
+      _handoffBusy = true;
+      _errorMessage = null;
+    });
+
+    final token = LlmCancelToken();
+    try {
+      final repo = ref.read(forumRepositoryProvider);
+      final (:title, :posts) = await _resolveThreadPosts(token, (_) {});
+      if (!mounted) return;
+      final activePosts = posts.where((p) => !p.isDeleted).toList();
+      if (activePosts.isEmpty) {
+        setState(() => _errorMessage = '当前帖子尚无可用于外发的楼层内容');
+        return;
+      }
+
+      late final ExternalHandoffPayload payload;
+      if (kind == ExternalHandoffKind.threadSummary) {
+        payload = await ExternalHandoffBuilder.buildThreadSummary(
+          threadId: widget.selection.threadId,
+          threadTitle: title,
+          posts: activePosts,
+          mode: _mode,
+          prompts: _prompts,
+          boardName: _boardName,
+        );
+      } else {
+        final focusId = _focusedPostId;
+        if (focusId == null || !activePosts.any((p) => p.id == focusId)) {
+          setState(() => _errorMessage = '未找到当前聚焦楼层内容，请重新选择楼层');
+          return;
+        }
+        payload = await ExternalHandoffBuilder.buildSingleFloor(
+          threadId: widget.selection.threadId,
+          threadTitle: title,
+          posts: activePosts,
+          focusedPostId: focusId,
+          focusedFloor: _focusedFloor,
+          question: _qaController.text.trim().isNotEmpty
+              ? _qaController.text.trim()
+              : null,
+          existingPostIdsBySequence: _qaPostIdsBySeq,
+          prompts: _prompts,
+          boardName: _boardName,
+        );
+      }
+
+      late final ExternalHandoffDispatchMode dispatchMode;
+      ExternalAiAppTarget? targetApp;
+
+      switch (explicitChoice) {
+        case ChooseInstalledAiTarget(:final target):
+          dispatchMode = ExternalHandoffDispatchMode.androidShare;
+          targetApp = target;
+        case ChooseSystemShareSheet():
+          dispatchMode = ExternalHandoffDispatchMode.androidShare;
+          targetApp = null;
+        case ChooseCopyPromptOnly():
+          dispatchMode = ExternalHandoffDispatchMode.copyOnly;
+          targetApp = null;
+        case ChooseExportMarkdownDesktop():
+          dispatchMode = ExternalHandoffDispatchMode.desktopExportMarkdown;
+          targetApp = null;
+        case null:
+          if (supportsAndroid) {
+            dispatchMode = ExternalHandoffDispatchMode.androidShare;
+            targetApp = preferred;
+          } else {
+            dispatchMode = payload.usesMarkdownFile
+                ? ExternalHandoffDispatchMode.desktopExportMarkdown
+                : ExternalHandoffDispatchMode.copyOnly;
+            targetApp = null;
+          }
+      }
+
+      final result = await ref
+          .read(externalAiHandoffProvider.notifier)
+          .dispatch(
+            siteId: repo.siteId,
+            threadId: widget.selection.threadId,
+            payload: payload,
+            dispatchMode: dispatchMode,
+            targetApp: targetApp,
+          );
+      if (!mounted) return;
+      if (result.dispatched) {
+        _estimatedHandoffChars = payload.charCount;
+        _loadedPostsCount = activePosts.length;
+        _showHandoffNotice(result.notice);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _errorMessage = '外发准备失败，请重试或选择仅复制 Prompt');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _handoffBusy = false);
+      }
+    }
+  }
+
+  Future<void> _openExternalTargetPicker({
+    required ExternalHandoffKind kind,
+  }) async {
+    final bridge = ref.read(externalAiHandoffBridgeProvider);
+    final supportsAndroid = bridge.supportsAndroidIntentShare;
+    final installed =
+        ref.read(installedExternalAiTargetsProvider).asData?.value ??
+        await bridge.listInstalledAiTargets();
+    if (!mounted) return;
+    final settings = ref.read(appSettingsProvider);
+    final preferred = _resolvePreferredExternalTarget(settings, installed);
+    final floorCount = _loadedPostsCount > 0 ? _loadedPostsCount : 1;
+    final charCount = _estimatedHandoffChars;
+
+    final choice = await showExternalAiTargetSheet(
+      context: context,
+      supportsAndroidIntentShare: supportsAndroid,
+      installedTargets: installed,
+      selectedPackageName: preferred?.packageName ?? '',
+      floorCount: floorCount,
+      charCount: charCount,
+    );
+    if (choice == null || !mounted) return;
+    await _sendToExternalAi(kind: kind, explicitChoice: choice);
   }
 
   void _cancelGeneration() {
@@ -1336,8 +1542,33 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         setState(() => _mode = next.defaultLens(_boardId));
       }
     });
+    ref.listen(externalAiHandoffProvider.select((s) => s.archiveRevision), (
+      previous,
+      next,
+    ) {
+      if (previous != next && mounted) {
+        final archived = ref.read(externalAiHandoffProvider).autoArchived;
+        if (archived != null &&
+            archived.threadId == widget.selection.threadId &&
+            archived.kind == ExternalHandoffKind.singleFloor) {
+          _focusedPostId = null;
+          _focusedFloor = null;
+        }
+        unawaited(_loadCachedAndInspectPosts());
+      }
+    });
     final launchIntent = ref.watch(aiStudioLaunchIntentProvider);
     _consumeLaunchIntentIfMatching(launchIntent);
+    final handoffState = ref.watch(externalAiHandoffProvider);
+    final autoArchivedForThread =
+        handoffState.autoArchived?.threadId == widget.selection.threadId
+        ? handoffState.autoArchived
+        : null;
+    final pendingReplaceForThread =
+        handoffState.pendingReplace?.handoff.threadId ==
+            widget.selection.threadId
+        ? handoffState.pendingReplace
+        : null;
 
     final newFloorDelta =
         (_cached != null && _highestKnownSortKey > _cached!.coveredUntilSortKey)
@@ -1367,6 +1598,45 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
           // Summary underline lens bar (lightweight, borderless pills replaced)
           if (_activeTab == AiStudioTab.summary)
             _buildSummaryLensBar(tokens, type, settings),
+
+          // C1-C external AI reply return banners (auto-archived + undo, or
+          // strict preserve-old confirmation when an existing summary exists)
+          if (_activeTab == AiStudioTab.summary &&
+              pendingReplaceForThread != null)
+            ExternalReplyReplaceBanner(
+              pendingReplace: pendingReplaceForThread,
+              onReplace: () => unawaited(
+                ref
+                    .read(externalAiHandoffProvider.notifier)
+                    .confirmReplaceSummary(),
+              ),
+              onDismiss: () => ref
+                  .read(externalAiHandoffProvider.notifier)
+                  .dismissPendingReplace(),
+            )
+          else if (autoArchivedForThread != null &&
+              ((_activeTab == AiStudioTab.summary &&
+                      autoArchivedForThread.kind ==
+                          ExternalHandoffKind.threadSummary) ||
+                  (_activeTab == AiStudioTab.qa &&
+                      autoArchivedForThread.kind ==
+                          ExternalHandoffKind.singleFloor)))
+            EditorialStatusBanner(
+              key: const Key('external_reply_auto_archived_banner'),
+              tone: EditorialBannerTone.ai,
+              message: autoArchivedForThread.bannerMessage,
+              wrapActionOnNarrow: true,
+              actionLabel: '撤销',
+              onAction: () => unawaited(
+                ref.read(externalAiHandoffProvider.notifier).undoAutoArchived(),
+              ),
+            )
+          else if (_handoffNotice != null)
+            EditorialStatusBanner(
+              key: const Key('external_handoff_notice_banner'),
+              tone: EditorialBannerTone.ai,
+              message: _handoffNotice!,
+            ),
 
           if (_activeTab == AiStudioTab.qa && _qaLimit != null)
             EditorialStatusBanner(
@@ -1474,12 +1744,24 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                         variant: (lensDiffersFromCache || newFloorDelta > 0)
                             ? EditorialButtonVariant.ai
                             : EditorialButtonVariant.subtle,
-                        onPressed: () => unawaited(
-                          _generate(
-                            forceRegenerate:
-                                lensDiffersFromCache || newFloorDelta == 0,
-                          ),
-                        ),
+                        onPressed: () {
+                          final currentSettings = ref.read(appSettingsProvider);
+                          if (!currentSettings.isLlmConfigured &&
+                              widget.providerBuilder == null) {
+                            unawaited(
+                              _sendToExternalAi(
+                                kind: ExternalHandoffKind.threadSummary,
+                              ),
+                            );
+                            return;
+                          }
+                          unawaited(
+                            _generate(
+                              forceRegenerate:
+                                  lensDiffersFromCache || newFloorDelta == 0,
+                            ),
+                          );
+                        },
                       ),
                     ),
                   if (_activeTab == AiStudioTab.qa &&
@@ -1794,15 +2076,60 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                 citation?.onPrimaryAction?.call(),
           ),
           const SizedBox(height: 12),
-          Text(
-            '${_cached!.model} · 覆盖 ${_cached!.coveredPostCount} 楼$tokenInfo',
-            style: type.metaMono.copyWith(
-              fontSize: 10.5,
-              color: tokens.inkMuted,
-            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              Text(
+                '${_cached!.model} · 覆盖 ${_cached!.coveredPostCount} 楼$tokenInfo',
+                style: type.metaMono.copyWith(
+                  fontSize: 10.5,
+                  color: tokens.inkMuted,
+                ),
+              ),
+              InkWell(
+                key: const Key('summary_cached_external_handoff_link'),
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                onTap: _handoffBusy
+                    ? null
+                    : () => unawaited(
+                        _openExternalTargetPicker(
+                          kind: ExternalHandoffKind.threadSummary,
+                        ),
+                      ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 2,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        '发外部 AI',
+                        style: type.metaMono.copyWith(
+                          fontSize: 10.5,
+                          color: tokens.accentAi,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        FLucideIcons.arrowUpRight,
+                        size: 11,
+                        color: tokens.accentAi,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
-          if (summaryFollowups.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 16),
+          const SizedBox(height: 16),
+          if (summaryFollowups.isNotEmpty &&
+              (settings.isLlmConfigured ||
+                  widget.providerBuilder != null)) ...<Widget>[
             Divider(height: 1, color: tokens.borderSubtle),
             const SizedBox(height: 12),
             _VerticalFollowupsSection(
@@ -1831,13 +2158,111 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         ],
       );
     }
+    final bridge = ref.watch(externalAiHandoffBridgeProvider);
+    final supportsAndroid = bridge.supportsAndroidIntentShare;
+    final installedTargets =
+        ref.watch(installedExternalAiTargetsProvider).asData?.value ??
+        const <ExternalAiAppTarget>[];
+    final preferredTarget = _resolvePreferredExternalTarget(
+      settings,
+      installedTargets,
+    );
+    final overLimit = _estimatedHandoffChars > kExternalHandoffTextCharLimit;
+
     if (!settings.isLlmConfigured && widget.providerBuilder == null) {
-      return EditorialEmptyState(
-        icon: FLucideIcons.sparkles,
-        title: '配置你的专属 AI 端点',
-        subtitle: '支持 OpenAI、DeepSeek、Qwen、OpenRouter 与本地 Ollama，密钥仅存本地。',
-        actionLabel: '前往配置模型',
-        onAction: widget.onOpenSettings,
+      final primaryLabel = _primaryExternalSummaryLabel(
+        supportsAndroid: supportsAndroid,
+        preferred: preferredTarget,
+        overLimit: overLimit,
+      );
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 340),
+          child: SingleChildScrollView(
+            controller: _summaryScrollController,
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: tokens.accentAiSoft,
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+                    border: Border.all(color: tokens.accentAiBorder),
+                  ),
+                  child: Icon(
+                    FLucideIcons.sparkles,
+                    size: 19,
+                    color: tokens.accentAi,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  '提炼全帖核心脉络',
+                  style: type.sectionHeading,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '按「${_prompts.labelFor(_mode)}」视角整理全楼层，发给外部 AI 分析后复制回答即可自动归档。',
+                  style: type.quoteBody.copyWith(color: tokens.inkMuted),
+                  textAlign: TextAlign.center,
+                ),
+                if (_loadedPostsCount > 0 &&
+                    _estimatedHandoffChars > 0) ...<Widget>[
+                  const SizedBox(height: 10),
+                  ExternalHandoffSpecBadge(
+                    key: const Key('external_handoff_spec_badge'),
+                    floorCount: _loadedPostsCount,
+                    charCount: _estimatedHandoffChars,
+                    isAndroid: supportsAndroid,
+                  ),
+                ],
+                const SizedBox(height: 16),
+                ExternalAiSplitButton(
+                  key: const Key('external_summary_split_button'),
+                  primaryKey: const Key('external_summary_primary_action'),
+                  menuKey: const Key('external_summary_target_picker'),
+                  primaryLabel: primaryLabel,
+                  icon: supportsAndroid
+                      ? FLucideIcons.share2
+                      : (overLimit ? FLucideIcons.fileText : FLucideIcons.copy),
+                  busy: _handoffBusy,
+                  onPrimaryPressed: () => unawaited(
+                    _sendToExternalAi(kind: ExternalHandoffKind.threadSummary),
+                  ),
+                  onChooseTarget: () => unawaited(
+                    _openExternalTargetPicker(
+                      kind: ExternalHandoffKind.threadSummary,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                InkWell(
+                  key: const Key('external_summary_configure_key_link'),
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                  onTap: widget.onOpenSettings,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    child: Text(
+                      '或 前往配置 API Key（解锁站内流式直读）',
+                      textAlign: TextAlign.center,
+                      style: type.uiLabel.copyWith(
+                        fontSize: 12,
+                        color: tokens.inkMuted,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       );
     }
     return Center(
@@ -1882,6 +2307,77 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                 variant: EditorialButtonVariant.ai,
                 onPressed: () => unawaited(_generate(forceRegenerate: false)),
               ),
+              const SizedBox(height: 10),
+              Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 2,
+                children: <Widget>[
+                  InkWell(
+                    key: const Key('byok_empty_external_handoff_link'),
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                    onTap: _handoffBusy
+                        ? null
+                        : () => unawaited(
+                            _sendToExternalAi(
+                              kind: ExternalHandoffKind.threadSummary,
+                            ),
+                          ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Flexible(
+                            child: Text(
+                              '或 ${_primaryExternalSummaryLabel(supportsAndroid: supportsAndroid, preferred: preferredTarget, overLimit: overLimit)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: type.uiLabel.copyWith(
+                                fontSize: 12,
+                                color: tokens.inkMuted,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            FLucideIcons.arrowUpRight,
+                            size: 12,
+                            color: tokens.inkMuted,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Tooltip(
+                    message: '选择外部 AI 目标',
+                    child: InkWell(
+                      key: const Key('byok_empty_external_target_picker'),
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rXs,
+                      ),
+                      onTap: _handoffBusy
+                          ? null
+                          : () => unawaited(
+                              _openExternalTargetPicker(
+                                kind: ExternalHandoffKind.threadSummary,
+                              ),
+                            ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(
+                          FLucideIcons.chevronDown,
+                          size: 13,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -1899,6 +2395,109 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         !_qaGenerating &&
         !settings.isLlmConfigured &&
         widget.providerBuilder == null) {
+      if (_focusedPostId != null) {
+        final bridge = ref.watch(externalAiHandoffBridgeProvider);
+        final supportsAndroid = bridge.supportsAndroidIntentShare;
+        final installedTargets =
+            ref.watch(installedExternalAiTargetsProvider).asData?.value ??
+            const <ExternalAiAppTarget>[];
+        final preferredTarget = _resolvePreferredExternalTarget(
+          settings,
+          installedTargets,
+        );
+        final floorLabel = _focusedFloor != null
+            ? '聚焦 #$_focusedFloor 楼'
+            : '聚焦选中楼层';
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 340),
+            child: SingleChildScrollView(
+              controller: _qaScrollController,
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.accentAiSoft,
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rPill,
+                      ),
+                      border: Border.all(color: tokens.accentAiBorder),
+                    ),
+                    child: Text(
+                      floorLabel,
+                      style: type.metaMono.copyWith(
+                        fontSize: 11,
+                        color: tokens.accentAi,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    '单楼外部 AI 聚焦解读',
+                    style: type.sectionHeading,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '已打包目标楼层与引用上下文，发送至外部 AI 解读后复制回答，切回自动归档为追问记录。',
+                    style: type.quoteBody.copyWith(color: tokens.inkMuted),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 16),
+                  ExternalAiSplitButton(
+                    key: const Key('external_floor_split_button'),
+                    primaryKey: const Key('external_floor_primary_action'),
+                    menuKey: const Key('external_floor_target_picker'),
+                    primaryLabel: _primaryExternalFloorLabel(
+                      supportsAndroid: supportsAndroid,
+                      preferred: preferredTarget,
+                      floor: _focusedFloor,
+                    ),
+                    icon: supportsAndroid
+                        ? FLucideIcons.share2
+                        : FLucideIcons.copy,
+                    busy: _handoffBusy,
+                    onPrimaryPressed: () => unawaited(
+                      _sendToExternalAi(kind: ExternalHandoffKind.singleFloor),
+                    ),
+                    onChooseTarget: () => unawaited(
+                      _openExternalTargetPicker(
+                        kind: ExternalHandoffKind.singleFloor,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  InkWell(
+                    key: const Key('external_floor_configure_key_link'),
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                    onTap: widget.onOpenSettings,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
+                      ),
+                      child: Text(
+                        '前往配置模型',
+                        style: type.uiLabel.copyWith(
+                          fontSize: 12,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
       return EditorialEmptyState(
         icon: FLucideIcons.messageSquare,
         title: '配置模型后即可追问本帖',
@@ -2252,15 +2851,19 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
 
   /// Bridge α: permanent single-line direct-ask bar anchored at the bottom of
   /// the Summary tab (or compact cancel bar while generating summary).
+  /// Hidden when no LLM endpoint is configured (external-AI-only users) so
+  /// they don't see an inert disabled input bar occupying mobile sheet space.
   Widget _buildSummaryBridgeFooter(
     DejavuThemeTokens tokens,
     DejavuTypography type,
     AppSettings settings,
   ) {
-    final canAsk =
-        !_generating &&
-        !_loadingCache &&
-        (settings.isLlmConfigured || widget.providerBuilder != null);
+    final hasInAppLlm =
+        settings.isLlmConfigured || widget.providerBuilder != null;
+    if (!_generating && !hasInAppLlm) {
+      return const SizedBox.shrink();
+    }
+    final canAsk = !_generating && !_loadingCache && hasInAppLlm;
 
     return Container(
       decoration: BoxDecoration(
@@ -2358,16 +2961,20 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   }
 
   /// Docked Two-Row Auto-Grow Composer with morphing action slot.
+  /// Hidden when no LLM endpoint is configured so no-key external-AI users see
+  /// a clean focused single-floor handoff without an inert disabled composer.
   Widget _buildQaComposerFooter(
     DejavuThemeTokens tokens,
     DejavuTypography type,
     AppSettings settings, {
     required bool keyboardOpen,
   }) {
-    final canAsk =
-        !_qaGenerating &&
-        !_loadingCache &&
-        (settings.isLlmConfigured || widget.providerBuilder != null);
+    final hasInAppLlm =
+        settings.isLlmConfigured || widget.providerBuilder != null;
+    if (!_qaGenerating && !hasInAppLlm) {
+      return const SizedBox.shrink();
+    }
+    final canAsk = !_qaGenerating && !_loadingCache && hasInAppLlm;
     final isDesktop = DejavuMotion.isDesktopPlatform();
 
     return Container(
@@ -2546,7 +3153,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                                     });
                                   },
                                 ),
-                                if (_focusedPostId != null)
+                                if (_focusedPostId != null) ...<Widget>[
                                   Container(
                                     key: const Key('ai_qa_focused_floor_pill'),
                                     padding: const EdgeInsets.symmetric(
@@ -2590,6 +3197,48 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                                       ],
                                     ),
                                   ),
+                                  InkWell(
+                                    key: const Key(
+                                      'byok_focused_floor_external_handoff_link',
+                                    ),
+                                    borderRadius: BorderRadius.circular(
+                                      DejavuThemeTokens.rPill,
+                                    ),
+                                    onTap: _handoffBusy
+                                        ? null
+                                        : () => unawaited(
+                                            _sendToExternalAi(
+                                              kind: ExternalHandoffKind
+                                                  .singleFloor,
+                                            ),
+                                          ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 3.5,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: <Widget>[
+                                          Text(
+                                            '发外部 AI 解读',
+                                            style: type.metaMono.copyWith(
+                                              fontSize: 10.5,
+                                              color: tokens.accentAi,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 2),
+                                          Icon(
+                                            FLucideIcons.arrowUpRight,
+                                            size: 11,
+                                            color: tokens.accentAi,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ),

@@ -20,6 +20,11 @@ class _InMemorySummaryStore implements SummaryStore {
   Future<void> save(StoredSummary summary) async {
     current = summary;
   }
+
+  @override
+  Future<void> delete(String siteId, String threadId) async {
+    current = null;
+  }
 }
 
 class _InMemoryUsageLedger implements UsageLedger {

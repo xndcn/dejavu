@@ -15,6 +15,7 @@ import 'package:super_sliver_list/super_sliver_list.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/avatar_cache.dart';
+import '../../core/external_ai_handoff.dart';
 import '../../core/providers.dart';
 import '../../core/network_policy_monitor.dart';
 import '../../core/settings_state.dart';
@@ -2233,6 +2234,19 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final pageRangeLabel = _minLoadedPage == _maxLoadedPage
         ? '第 $_minLoadedPage / $_totalPages 页'
         : '第 $_minLoadedPage–$_maxLoadedPage / $_totalPages 页';
+    final handoffState = ref.watch(externalAiHandoffProvider);
+    final hasExternalAiAttention = handoffState.hasAttentionForThread(
+      widget.selection.threadId,
+    );
+    final collapsedExternalAiHint = handoffState.collapsedHintForThread(
+      widget.selection.threadId,
+    );
+    final externalAiTargetsQa =
+        handoffState.autoArchived?.threadId == widget.selection.threadId &&
+        handoffState.autoArchived?.kind == ExternalHandoffKind.singleFloor;
+    final VoidCallback? openExternalAiTarget = externalAiTargetsQa
+        ? (widget.onOpenAiQa ?? widget.onOpenAiSummary)
+        : widget.onOpenAiSummary;
 
     return ColoredBox(
       color: tokens.bgCanvas,
@@ -2482,17 +2496,44 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 2,
                                       ),
-                                      child: EditorialButton(
-                                        key: const Key('reader_ai_button'),
-                                        label: compactHeader ? 'AI' : 'AI 摘要',
-                                        icon: FLucideIcons.sparkles,
-                                        compact: true,
-                                        variant: aiPaneOpen
-                                            ? EditorialButtonVariant.subtle
-                                            : EditorialButtonVariant.ai,
-                                        onPressed:
-                                            widget.onToggleAiSummary ??
-                                            widget.onOpenAiSummary,
+                                      child: Stack(
+                                        clipBehavior: Clip.none,
+                                        children: <Widget>[
+                                          EditorialButton(
+                                            key: const Key('reader_ai_button'),
+                                            label: compactHeader
+                                                ? 'AI'
+                                                : 'AI 摘要',
+                                            icon: FLucideIcons.sparkles,
+                                            compact: true,
+                                            variant: aiPaneOpen
+                                                ? EditorialButtonVariant.subtle
+                                                : EditorialButtonVariant.ai,
+                                            onPressed:
+                                                widget.onToggleAiSummary ??
+                                                widget.onOpenAiSummary,
+                                          ),
+                                          if (!aiPaneOpen &&
+                                              hasExternalAiAttention)
+                                            Positioned(
+                                              top: -2,
+                                              right: -2,
+                                              child: Container(
+                                                key: const Key(
+                                                  'reader_ai_external_dot',
+                                                ),
+                                                width: 6,
+                                                height: 6,
+                                                decoration: BoxDecoration(
+                                                  color: tokens.accentAi,
+                                                  shape: BoxShape.circle,
+                                                  border: Border.all(
+                                                    color: tokens.bgSurface,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
                                       ),
                                     ),
                                   IconButton(
@@ -2634,6 +2675,27 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                     ),
                   ),
 
+                // Restrained single-line pill above floating dock when external
+                // AI reply returned while the AI sheet / pane is collapsed.
+                if (collapsedExternalAiHint != null &&
+                    openExternalAiTarget != null &&
+                    aiEnabled &&
+                    (!widget.isWide || !aiPaneOpen))
+                  Positioned(
+                    right: 16,
+                    bottom: widget.isWide ? 18 : 74,
+                    child: SafeArea(
+                      top: false,
+                      child: EditorialFloatingPill(
+                        key: const Key('reader_external_ai_return_pill'),
+                        icon: FLucideIcons.sparkles,
+                        label: collapsedExternalAiHint,
+                        accentColor: tokens.accentAi,
+                        onTap: openExternalAiTarget,
+                      ),
+                    ),
+                  ),
+
                 // Unified Mobile Thumb-Zone Floating Dock (`[↓]` Floor Stepper + `[✦ AI 摘要]`)
                 if (!widget.isWide)
                   Positioned(
@@ -2650,9 +2712,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           child: _MobileReaderCapsule(
                             showAiButton:
                                 aiEnabled && widget.onOpenAiSummary != null,
+                            showAiAttentionDot: hasExternalAiAttention,
                             onNextFloor: () => _stepFloor(1),
                             onPreviousFloor: () => _stepFloor(-1),
-                            onOpenAiSummary: widget.onOpenAiSummary,
+                            onOpenAiSummary:
+                                openExternalAiTarget ?? widget.onOpenAiSummary,
                           ),
                         ),
                       ),
@@ -3016,10 +3080,12 @@ class _MobileReaderCapsule extends StatelessWidget {
     required this.showAiButton,
     required this.onNextFloor,
     required this.onPreviousFloor,
+    this.showAiAttentionDot = false,
     this.onOpenAiSummary,
   });
 
   final bool showAiButton;
+  final bool showAiAttentionDot;
   final VoidCallback onNextFloor;
   final VoidCallback onPreviousFloor;
   final VoidCallback? onOpenAiSummary;
@@ -3099,6 +3165,18 @@ class _MobileReaderCapsule extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
+                        if (showAiAttentionDot) ...<Widget>[
+                          const SizedBox(width: 6),
+                          Container(
+                            key: const Key('mobile_ai_external_dot'),
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: tokens.inkOnAccent,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),

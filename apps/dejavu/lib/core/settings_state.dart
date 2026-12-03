@@ -170,6 +170,8 @@ class AppSettings {
     this.webSearchMode = AiWebSearchMode.auto,
     this.searxngUrl = '',
     this.allowJinaReader = false,
+    this.lastExternalAiPackage = '',
+    this.lastExternalAiName = '',
     this.apiKey = '',
     this.secretFallbackMode = SecretFallbackMode.secure,
     this.secureStorageFailed = false,
@@ -209,6 +211,8 @@ class AppSettings {
   final AiWebSearchMode webSearchMode;
   final String searxngUrl;
   final bool allowJinaReader;
+  final String lastExternalAiPackage;
+  final String lastExternalAiName;
 
   final String apiKey;
   final SecretFallbackMode secretFallbackMode;
@@ -280,6 +284,8 @@ class AppSettings {
     AiWebSearchMode? webSearchMode,
     String? searxngUrl,
     bool? allowJinaReader,
+    String? lastExternalAiPackage,
+    String? lastExternalAiName,
     String? apiKey,
     SecretFallbackMode? secretFallbackMode,
     bool? secureStorageFailed,
@@ -329,6 +335,9 @@ class AppSettings {
       webSearchMode: webSearchMode ?? this.webSearchMode,
       searxngUrl: searxngUrl ?? this.searxngUrl,
       allowJinaReader: allowJinaReader ?? this.allowJinaReader,
+      lastExternalAiPackage:
+          lastExternalAiPackage ?? this.lastExternalAiPackage,
+      lastExternalAiName: lastExternalAiName ?? this.lastExternalAiName,
       apiKey: apiKey ?? this.apiKey,
       secretFallbackMode: secretFallbackMode ?? this.secretFallbackMode,
       secureStorageFailed: secureStorageFailed ?? this.secureStorageFailed,
@@ -570,6 +579,8 @@ class AppSettingsController extends Notifier<AppSettings> {
       ),
       searxngUrl: prefs.getString('aiSearxngUrl') ?? '',
       allowJinaReader: prefs.getBool('aiAllowJinaReader') ?? false,
+      lastExternalAiPackage: prefs.getString('lastExternalAiPackage') ?? '',
+      lastExternalAiName: prefs.getString('lastExternalAiName') ?? '',
     );
   }
 
@@ -721,6 +732,20 @@ class AppSettingsController extends Notifier<AppSettings> {
     await prefs.setString('aiUserInterests', trimmed);
   }
 
+  Future<void> setLastExternalAiTarget({
+    required String packageName,
+    required String displayName,
+  }) async {
+    final pkg = packageName.trim();
+    final name = displayName.trim();
+    state = state.copyWith(
+      lastExternalAiPackage: pkg,
+      lastExternalAiName: name,
+    );
+    await prefs.setString('lastExternalAiPackage', pkg);
+    await prefs.setString('lastExternalAiName', name);
+  }
+
   Future<void> updateBudgetAndPricing({
     required int dailyTokenLimit,
     required int monthlyTokenLimit,
@@ -798,6 +823,8 @@ class AppSettingsController extends Notifier<AppSettings> {
     AiWebSearchMode? webSearchMode,
     String? searxngUrl,
     bool? allowJinaReader,
+    String? lastExternalAiPackage,
+    String? lastExternalAiName,
     String? apiKey,
   }) async {
     final window = contextWindow.clamp(4000, 1000000);

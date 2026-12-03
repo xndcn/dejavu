@@ -18,6 +18,7 @@
 | 历史每日简报兼容 | [`daily_digest_service.dart`](../../packages/ai_core/lib/src/daily_digest_service.dart) | `daily_digest_service_test.dart` |
 | Drift AI 存储与用量账本 / CSV 导出 | [`ai_stores.dart`](../../packages/forum_store/lib/src/ai_stores.dart) | `packages/forum_store/test/ai_stores_test.dart` |
 | 纯 Dart AI 用量统计聚合引擎（`UsageAnalyticsAggregator` / `UsageAnalyticsSnapshot`：今日/近 7 天/本月分桶、14 日堆叠序列、Prompt Cache 命中率与估值节省、按功能与按模型分组） | [`usage_analytics.dart`](../../packages/ai_core/lib/src/usage_analytics.dart) | `packages/ai_core/test/usage_analytics_test.dart` |
+| 外部 AI 接力打包与剪贴板回流识别（`ExternalHandoffBuilder` / `ExternalReplyDetector` / `normalizeFloorCitations`：10,000 字自动双轨分流、单帖/单楼打包、15 分钟窗口识别与 `[#n]`/`#n`/`n楼`/`第n楼` 归一化为 `[n]`） | [`external_handoff.dart`](../../packages/ai_core/lib/src/external_handoff.dart) | `packages/ai_core/test/external_handoff_test.dart` |
 
 ## 关键契约
 - 所有流式与非流式调用支持 `LlmCancelToken`，取消时立即关闭底层 HTTP 连接并抛出 `LlmCancelledException`。
@@ -80,3 +81,9 @@
   - `DailyRecapService` 在输入材料头部明确标注 `回顾目标日期：$dateKey` 且已完整提供该日足迹，避免模型对「昨日」二次减一天重复调用 `get_reading_footprint`。
 - Tier 2 端侧免 Key 检索瀑布流单源超时 `4s`，遇 HTTP 403/429 或人机验证立即短路切换下一源（严禁绕过反爬/CAPTCHA），单轮会话 `web_search` 上限 3 次调用、单次上限 5 条摘要。
 - Tier 3 `fetch_url` 仅允许 `http/https`，严格拦截 IPv4/IPv6 回环、内网、链路本地与 ULA 地址（SSRF 防护），响应限流 `1.5 MiB`，自动识别 UTF-8/GBK 并截断 ≤ `3500` 字；`r.jina.ai` 默认关闭，仅在用户显式授权且本地正文提取过短时启用。
+
+## 外部 AI 接力与自动贴回归档（C1-B + C1-C）
+
+- [ExternalHandoffBuilder](../../packages/ai_core/lib/src/external_handoff.dart) 复用 `PostCompressor` 与 `PromptRegistry` 为**单帖总结**（全视角含版块扩展）与**单楼解读**（聚焦楼层 + OP + 引用楼 + 相邻楼）打包结构化 Prompt，并自动剥离内部 `<!--DEJAVU_FOLLOWUPS-->` 协议尾标。按 `kExternalHandoffTextCharLimit = 10000` 字自动分流：`≤ 10,000` 字走 `inlineText` 并整包写入剪贴板双保险；`> 10,000` 字自动转 `markdownFile`（带非法字符清洗的安全 `.md` 文件名），同时将简短分析指令写入剪贴板以防目标 App 接附件时忽略 `EXTRA_TEXT`。
+- [ExternalReplyDetector](../../packages/ai_core/lib/src/external_handoff.dart) 仅在 15 分钟活跃窗口（`kExternalHandoffWindow`）内匹配剪贴板新内容，自动拦截过期、空文本、与外发 `outboundHash` 相同、过短（单帖 `< 60` 字 / 单楼 `< 40` 字）、纯 URL 及无句读单行片段；`normalizeFloorCitations` 跳过围栏代码块、行内代码与 URL，将合法楼层号的 `[#n]`、`#n`、`n楼`、`第n楼` 归一化为 `[n]` 原生芯片语法。
+- `SummaryStore` 补充 `delete(siteId, threadId)`（[stores.dart](../../packages/ai_core/lib/src/stores.dart)、[ai_stores.dart](../../packages/forum_store/lib/src/ai_stores.dart)），零表结构迁移，用于自动直入归档后的 `[撤销]` 回滚；外部归档记录以 `model = '外部归档 · <App>'`（或 `'外部归档'`）与 `auditSummary = '来自外部 AI 归档'` 落盘，不计入 Token 用量账本。
