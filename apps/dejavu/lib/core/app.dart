@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'debug/debug_hud_overlay.dart';
 
+import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
@@ -400,18 +401,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
           ref.read(aiSidePaneOpenProvider.notifier).set(true);
         },
         onAskFloor: (post) {
-          ref
-              .read(aiStudioLaunchIntentProvider.notifier)
-              .set(
-                AiStudioLaunchIntent(
-                  threadId: selection.threadId,
-                  startInQa: true,
-                  focusedPostId: post.id,
-                  focusedFloor: post.floor,
-                  prefilledQuestion: '请解读该楼层的核心观点与事实依据',
-                ),
-              );
-          ref.read(aiSidePaneOpenProvider.notifier).set(true);
+          unawaited(_launchAskFloor(selection, post));
         },
         onOpenThread: (next) {
           ref.read(selectedThreadProvider.notifier).select(next);
@@ -492,12 +482,71 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     );
   }
 
+  Future<String> _resolveFloorExplainQuestion(
+    ThreadSelection selection,
+    Post post,
+  ) async {
+    final prompts = ref
+        .read(boardIntelligenceProvider)
+        .prompts(
+          store: ref.read(promptOverrideStoreProvider),
+          userInterests: ref.read(appSettingsProvider).aiUserInterests,
+        );
+    final boardName = ref.read(boardCatalogProvider).label(selection.boardId);
+    final resolved = await prompts.resolveInstruction(
+      AiPromptKey.floorExplainQuestion,
+      variables: {
+        'board_name': boardName,
+        'floor': post.floor != null ? '#${post.floor}' : '',
+        'author_name': post.authorName,
+      },
+    );
+    return resolved.isNotEmpty ? resolved : '请解读该楼层的核心观点与事实依据';
+  }
+
+  Future<void> _launchAskFloor(ThreadSelection selection, Post post) async {
+    final question = await _resolveFloorExplainQuestion(selection, post);
+    if (!mounted) return;
+    ref
+        .read(aiStudioLaunchIntentProvider.notifier)
+        .set(
+          AiStudioLaunchIntent(
+            threadId: selection.threadId,
+            startInQa: true,
+            focusedPostId: post.id,
+            focusedFloor: post.floor,
+            prefilledQuestion: question,
+          ),
+        );
+    ref.read(aiSidePaneOpenProvider.notifier).set(true);
+  }
+
   void _openMobileAiSheet(
     BuildContext context,
     ThreadSelection selection, {
     AiStudioTab initialTab = AiStudioTab.summary,
     Post? focusedPost,
   }) {
+    unawaited(
+      _openMobileAiSheetAsync(
+        context,
+        selection,
+        initialTab: initialTab,
+        focusedPost: focusedPost,
+      ),
+    );
+  }
+
+  Future<void> _openMobileAiSheetAsync(
+    BuildContext context,
+    ThreadSelection selection, {
+    AiStudioTab initialTab = AiStudioTab.summary,
+    Post? focusedPost,
+  }) async {
+    final initialQuestion = focusedPost != null
+        ? await _resolveFloorExplainQuestion(selection, focusedPost)
+        : null;
+    if (!context.mounted) return;
     final tokens = DejavuThemeTokens.of(context);
     unawaited(
       showModalBottomSheet<void>(
@@ -538,9 +587,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                           initialTab: initialTab,
                           initialFocusedPostId: focusedPost?.id,
                           initialFocusedFloor: focusedPost?.floor,
-                          initialQuestion: focusedPost != null
-                              ? '请解读该楼层的核心观点与事实依据'
-                              : null,
+                          initialQuestion: initialQuestion,
                           onLocatePost: (postId) {
                             Navigator.of(ctx).pop();
                             unawaited(

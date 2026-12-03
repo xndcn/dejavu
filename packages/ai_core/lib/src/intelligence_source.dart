@@ -45,6 +45,25 @@ Map<String, String> editionVariables(
       .join('、'),
 };
 
+Future<Map<String, String>> resolveEditionVariables(
+  String date,
+  List<WatchlistTopic> topics, {
+  BoardIntelligence? extension,
+  AiPromptKey? key,
+  Iterable<EditionSource> sources = const [],
+  PromptRegistry? prompts,
+}) async => {
+  if (extension != null && key != null)
+    'extension_instruction': prompts != null
+        ? await extension.resolveEditionInstruction(key, sources, prompts)
+        : extension.editionInstruction(key, sources),
+  'date': date,
+  'watchlist_topics': topics
+      .where((t) => t.enabled)
+      .map((t) => t.title)
+      .join('、'),
+};
+
 Future<List<ThreadSummary>> syncCandidates(
   IntelligenceSource source,
   LlmCancelToken token, {

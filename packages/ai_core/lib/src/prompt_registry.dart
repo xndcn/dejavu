@@ -9,9 +9,58 @@ extension type const AiPromptKey(String name) {
   static const summaryTakeaways = AiPromptKey('summaryTakeaways');
   static const summaryTrade = AiPromptKey('summaryTrade');
   static const threadQa = AiPromptKey('threadQa');
+  static const threadQaFollowups = AiPromptKey('threadQaFollowups');
+  static const floorExplainQuestion = AiPromptKey('floorExplainQuestion');
   static const dailyRecap = AiPromptKey('dailyRecap');
   static const watchlistRadar = AiPromptKey('watchlistRadar');
   static const topicBroadsheet = AiPromptKey('topicBroadsheet');
+  static const tradeWatchlistAddendum = AiPromptKey('tradeWatchlistAddendum');
+  static const tradeBroadsheetAddendum = AiPromptKey('tradeBroadsheetAddendum');
+  static const agentWebThreadPolicy = AiPromptKey('agentWebThreadPolicy');
+  static const agentWebEditionPolicy = AiPromptKey('agentWebEditionPolicy');
+
+  // Internal runtime control prompts
+  static const agentEditionToolGuide = AiPromptKey('agentEditionToolGuide');
+  static const agentWebCitationNative = AiPromptKey('agentWebCitationNative');
+  static const agentWebCitationClient = AiPromptKey('agentWebCitationClient');
+  static const agentOfflineCitationHint = AiPromptKey(
+    'agentOfflineCitationHint',
+  );
+  static const agentMaxTurnsSynthesis = AiPromptKey('agentMaxTurnsSynthesis');
+  static const summaryIncrementalInstruction = AiPromptKey(
+    'summaryIncrementalInstruction',
+  );
+  static const summaryChunkMergeInstruction = AiPromptKey(
+    'summaryChunkMergeInstruction',
+  );
+
+  // Agent tool descriptions & JSON Schemas (9 tools)
+  static const toolPeekThread = AiPromptKey('toolPeekThread');
+  static const toolReadThreadFloors = AiPromptKey('toolReadThreadFloors');
+  static const toolSearchThreadFloors = AiPromptKey('toolSearchThreadFloors');
+  static const toolGetThreadLinks = AiPromptKey('toolGetThreadLinks');
+  static const toolListBoardThreads = AiPromptKey('toolListBoardThreads');
+  static const toolSearchForumCache = AiPromptKey('toolSearchForumCache');
+  static const toolGetReadingFootprint = AiPromptKey('toolGetReadingFootprint');
+  static const toolWebSearch = AiPromptKey('toolWebSearch');
+  static const toolFetchUrl = AiPromptKey('toolFetchUrl');
+}
+
+/// Functional grouping shown in the Prompt Workshop.
+enum AiPromptCategory {
+  threadStudio('单帖工作室', '单帖阅读'),
+  intelligence('AI 情报局', 'AI 情报中心'),
+  agentAndWeb('工具与联网', '工具与联网策略'),
+  boardExtension('版块扩展', '版块扩展'),
+  internalControls('内部控制语', '内部控制语 · 高级'),
+  toolSchemas('工具 Schema', '工具定义与 Schema · 高级');
+
+  const AiPromptCategory(this.groupName, this.displayLabel);
+
+  final String groupName;
+  final String displayLabel;
+
+  bool get isAdvanced => this == internalControls || this == toolSchemas;
 }
 
 class PromptOverride {
@@ -30,6 +79,11 @@ class PromptOverride {
 const followupMarker = '<!--DEJAVU_FOLLOWUPS-->';
 const _floorGuard = '每个事实或观点须用对应楼层 [n] 标注。帖子未提及时请明确说明。';
 
+const _internalControlCaution =
+    '高级内部控制语：修改不当可能导致引用芯片无法跳转、Agent 工具循环异常或分段合并失真。建议仅在充分了解协议后调整，异常时点击「恢复默认」。';
+const _toolSchemaCaution =
+    '高级工具定义：顶部编辑给模型阅读的工具说明（决定何时调用），下方高级区可修改 JSON Schema。切勿随意重命名或删除后端代码读取的字段名，否则工具将返回参数错误。';
+
 class AiPromptDefinition {
   const AiPromptDefinition(
     this.key,
@@ -38,18 +92,43 @@ class AiPromptDefinition {
     this.protocolGuard, {
     this.isEdition = false,
     this.summaryMode,
-  });
+    AiPromptCategory? category,
+    this.summary,
+    Map<String, String>? variables,
+    this.supportsFullOverride = true,
+    this.caution,
+    this.isToolSchema = false,
+    this.defaultSchemaJson,
+  }) : category =
+           category ??
+           (isEdition
+               ? AiPromptCategory.intelligence
+               : AiPromptCategory.threadStudio),
+       _customVariables = variables;
+
   final AiPromptKey key;
   final String title, defaultInstruction, protocolGuard;
   final bool isEdition;
   final SummaryMode? summaryMode;
-  String get group => !isEdition ? '单帖工作室' : 'AI 情报局';
-  String get description => defaultInstruction.split('\n').first;
-  Map<String, String> get supportedVariables => {
-    if (!isEdition) 'board_name': '所在版块',
-    'user_interests': '个人阅读偏好',
-    if (isEdition) ...{'date': '刊期', 'watchlist_topics': '关注主题'},
-  };
+  final AiPromptCategory category;
+  final String? summary;
+  final Map<String, String>? _customVariables;
+  final bool supportsFullOverride;
+  final String? caution;
+  final bool isToolSchema;
+  final String? defaultSchemaJson;
+
+  String get group => category.groupName;
+  String get description => summary ?? defaultInstruction.split('\n').first;
+  bool get hasProtocolGuard => protocolGuard.trim().isNotEmpty;
+  bool get hasCaution => caution != null && caution!.trim().isNotEmpty;
+  Map<String, String> get supportedVariables =>
+      _customVariables ??
+      {
+        if (!isEdition) 'board_name': '所在版块',
+        'user_interests': '个人阅读偏好',
+        if (isEdition) ...{'date': '刊期', 'watchlist_topics': '关注主题'},
+      };
 }
 
 const _interests = '\n{{user_interests}}';
@@ -62,6 +141,8 @@ class PromptRegistry {
     this.definitions = standaloneDefinitions,
   });
   final List<AiPromptDefinition> definitions;
+  AiPromptDefinition? forKey(AiPromptKey key) =>
+      definitions.where((d) => d.key == key).firstOrNull;
   AiPromptDefinition? forMode(SummaryMode mode) =>
       definitions.where((d) => d.summaryMode == mode).firstOrNull;
   String labelFor(SummaryMode mode) => forMode(mode)?.title ?? mode.name;
@@ -79,6 +160,8 @@ class PromptRegistry {
   static const standaloneDefinitions = [
     ...generalDefinitions,
     TradeIntelligence.estimatePrompt,
+    TradeIntelligence.watchlistAddendumPrompt,
+    TradeIntelligence.broadsheetAddendumPrompt,
   ];
   static const generalDefinitions = [
     AiPromptDefinition(
@@ -87,6 +170,7 @@ class PromptRegistry {
       '提炼主题背景、核心结论与主要分歧。$_interests',
       '按 ## 概要、## 要点、## 分歧 输出。$_floorGuard',
       summaryMode: SummaryMode.standard,
+      summary: '提炼主题背景、核心结论与主要分歧。',
     ),
     AiPromptDefinition(
       AiPromptKey.summaryDebate,
@@ -94,6 +178,7 @@ class PromptRegistry {
       '还原真实争议，保留有价值的少数派反例。$_interests',
       '按 ## 核心争议焦点、## 正方 / 主流观点、## 反方 / 少数派质疑、## 未决问题 输出。$_floorGuard',
       summaryMode: SummaryMode.debate,
+      summary: '还原真实争议，保留有价值的少数派反例。',
     ),
     AiPromptDefinition(
       AiPromptKey.summaryTakeaways,
@@ -101,12 +186,36 @@ class PromptRegistry {
       '提取可复用方案、具体型号、参数和实操经验。$_interests',
       '按 ## 一句话结论、## 实用推荐与具体方案、## 避坑与注意事项 输出。$_floorGuard',
       summaryMode: SummaryMode.takeaways,
+      summary: '提取可复用方案、具体型号、参数和实操经验。',
     ),
     AiPromptDefinition(
       AiPromptKey.threadQa,
       '追问本帖',
       '用简体中文严格依据本帖回答。$_interests',
       '$_floorGuard\n正文结束后严格按以下格式追加三条帖内可查的追问。问题末尾省略楼层引用，每条最多22字，尖括号内换成具体问题：\n$followupMarker\n- <细节深挖>\n- <反方质疑或避坑>\n- <后续进展或实操结论>',
+      summary: '单帖多轮交互式溯源问答的系统核心指令。',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.threadQaFollowups,
+      '推荐追问刷新',
+      '根据帖子主题、摘要和近期问答，拟三条不同角度、帖内可查的简短追问，优先覆盖未讨论的细节、反例或后续进展。$_interests',
+      '每行一问，每问最多16字。只给问题，省略答案、编号和引用。',
+      summary: '点击「换一批」刷新推荐追问卡片时的生成指令（独立 150 Token 额度）。',
+      variables: {'board_name': '所在版块', 'user_interests': '个人阅读偏好'},
+    ),
+    AiPromptDefinition(
+      AiPromptKey.floorExplainQuestion,
+      '单楼快捷解读',
+      '请解读该楼层的核心观点与事实依据',
+      '',
+      summary: '右键或长按任意楼层点击「问 AI 解读本楼」时自动填入的提问模板。',
+      variables: {
+        'board_name': '所在版块',
+        'floor': '目标楼层号',
+        'author_name': '目标楼层作者',
+        'user_interests': '个人阅读偏好',
+      },
+      supportsFullOverride: false,
     ),
     AiPromptDefinition(
       AiPromptKey.dailyRecap,
@@ -114,6 +223,7 @@ class PromptRegistry {
       '根据阅读足迹串联已读讨论，精选3–5篇遗珠，说明推荐理由与楼内进展。没有足迹时为读者补课。$_edition',
       '输出 ## 昨日已读脉络 与 ## 昨日可能错过的遗珠。有足够候选时精选 3–5 篇，每项附材料编号（如 [T1]）。',
       isEdition: true,
+      summary: '串联当日阅读足迹，并从活跃讨论中精选 3–5 篇遗珠。',
     ),
     AiPromptDefinition(
       AiPromptKey.watchlistRadar,
@@ -121,6 +231,13 @@ class PromptRegistry {
       '按关注主题提炼跨帖动态、变化与证据。$_edition\n{{extension_instruction}}',
       '按主题使用 Markdown 二级标题。每项结论附材料中对应的帖子编号（如 [T1]）。',
       isEdition: true,
+      summary: '按关注主题提炼 24 小时跨帖动态、变化与证据。',
+      variables: {
+        'date': '刊期',
+        'user_interests': '个人阅读偏好',
+        'watchlist_topics': '关注主题',
+        'extension_instruction': '版块扩展补充指令',
+      },
     ),
     AiPromptDefinition(
       AiPromptKey.topicBroadsheet,
@@ -128,12 +245,399 @@ class PromptRegistry {
       '把相关帖子合成 3–5 个专题。每个专题用 1–2 句话概括共识、分歧或新进展，引 2–3 个代表帖。全文以 350 个汉字为目标。$_edition\n{{extension_instruction}}',
       '按事件聚合成 3–5 个专题。每个专题独占一个 ## 二级标题，正文写明共识、分歧，并列出相关帖编号（如 [T1] [T3]）。',
       isEdition: true,
+      summary: '将过去 24 小时活跃讨论聚类为 3–5 个精编社区专题。',
+      variables: {
+        'date': '刊期',
+        'user_interests': '个人阅读偏好',
+        'watchlist_topics': '关注主题',
+        'extension_instruction': '版块扩展补充指令',
+      },
+    ),
+    AiPromptDefinition(
+      AiPromptKey.agentWebThreadPolicy,
+      '单帖联网策略',
+      '- 优先依据本帖内容回答，帖内事实或观点须用对应楼层 [n] 标注；若通过工具查阅了关联帖子请用 [T#] 标注。\n'
+          '- 当本帖未提及、帖内价格/参数/状态可能已过时，或用户询问帖外事实、最新行情或明确要求联网查证时，上述「严格依据本帖 / 未提及仅说明」限制自动放宽：请主动使用联网搜索工具核实，并将检索到的最新事实写入回答，明确区分「帖内信息」与「联网核实结果」（若存在时间差或冲突请如实披露）。',
+      '引用协议由「内部控制语 → 原生/端侧联网引用规则」按当前生效引擎自动附加。',
+      category: AiPromptCategory.agentAndWeb,
+      summary: '单帖总结与追问开启联网开关时，附加的帖内/联网双轨证据优先级规则。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+    ),
+    AiPromptDefinition(
+      AiPromptKey.agentWebEditionPolicy,
+      '情报联网策略',
+      '- 以论坛材料 [T#] 为主；当涉及外部事件、最新行情、官方发布或需核验背景事实时，请主动使用联网搜索补充核实并标注时间口径。',
+      '论坛工具调用规范与联网引用语法由「内部控制语」按当前生效引擎自动附加。',
+      category: AiPromptCategory.agentAndWeb,
+      summary: '昨日回顾、关注雷达与社区专题开启联网开关时，附加的外部查证策略。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+    ),
+
+    // ---- Internal runtime control prompts ----
+    AiPromptDefinition(
+      AiPromptKey.agentEditionToolGuide,
+      '情报工具调用规范',
+      '- 材料中的帖子已标注真实 `thread_id` 与 `board_id`；如需补看某篇候选帖正文或最新进展，请直接传该 `thread_id`（或材料编号如 `T4`）调用 `peek_thread`，不要用长标题去 `search_forum_cache` 反查。\n'
+          '- `search_forum_cache` 仅用于 1–2 个核心关键词的历史跨帖检索；上下文已提供的目标日期阅读足迹与候选目录无需重复调用 `get_reading_footprint` 或 `list_board_threads`。',
+      '',
+      category: AiPromptCategory.internalControls,
+      summary: '情报局 Agent 启动时附加的【论坛工具调用规范】，防止重复查足迹或误用长标题搜索。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _internalControlCaution,
+    ),
+    AiPromptDefinition(
+      AiPromptKey.agentWebCitationNative,
+      '原生联网引用规则',
+      '- 联网核实的外部结论请附带可验证的来源链接（如 Markdown 链接）；仅当调用端侧 `fetch_url` 工具拿到 `[W#]` 编号时才使用 `[W#]` 标注，不要凭空编造未返回的 `[W#]` 编号。',
+      '',
+      category: AiPromptCategory.internalControls,
+      summary: '启用厂商原生联网（OpenAI / DashScope 等）时，约束链接引用与防编造 [W#]。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _internalControlCaution,
+    ),
+    AiPromptDefinition(
+      AiPromptKey.agentWebCitationClient,
+      '端侧联网引用规则',
+      '- 调用 `web_search` 或 `fetch_url` 查阅到的联网与外链证据请使用工具返回的 [W#] 标注。',
+      '',
+      category: AiPromptCategory.internalControls,
+      summary: '使用端侧免 Key 检索（SearXNG/Bing/DDG/Wiki）或直读外链时的 [W#] 标注规则。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _internalControlCaution,
+    ),
+    AiPromptDefinition(
+      AiPromptKey.agentOfflineCitationHint,
+      '离线工具引用提示',
+      '若你调用工具查阅了关联帖子请使用 [T#] 标注。',
+      '',
+      category: AiPromptCategory.internalControls,
+      summary: '未开启联网开关、仅启用论坛本地/站内工具时的关联帖子引用提示。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _internalControlCaution,
+    ),
+    AiPromptDefinition(
+      AiPromptKey.agentMaxTurnsSynthesis,
+      '步数上限收尾指令',
+      '请不再调用工具，立即基于已收集的所有证据给出完整中文回答。',
+      '',
+      category: AiPromptCategory.internalControls,
+      summary: '当 Agent 工具调用达到最大轮次仍未输出正文时，注入此收尾指令强制汇总。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _internalControlCaution,
+    ),
+    AiPromptDefinition(
+      AiPromptKey.summaryIncrementalInstruction,
+      '单帖增量融合指令',
+      '请在已有总结基础上融合新增楼层，严格按既定小节输出完整的新总结，并保留准确的 [n] 来源编号。',
+      '',
+      category: AiPromptCategory.internalControls,
+      summary: '帖子有新回复并执行「+X 新楼增量更新」时，附加在新增楼层末尾的融合要求。',
+      variables: {
+        'title': '帖子标题',
+        'previous_count': '已覆盖楼层数',
+        'user_interests': '个人阅读偏好',
+      },
+      supportsFullOverride: false,
+      caution: _internalControlCaution,
+    ),
+    AiPromptDefinition(
+      AiPromptKey.summaryChunkMergeInstruction,
+      '超长帖分段合并指令',
+      '{{merge_stage}}\n以下是各段要点：',
+      '',
+      category: AiPromptCategory.internalControls,
+      summary:
+          '超长帖触发分层 Map-Reduce 合并阶段时的任务头模板（{{merge_stage}} 为「合并最终总结」或「压缩中间摘要」）。',
+      variables: {
+        'title': '帖子标题',
+        'merge_stage': '合并阶段（合并最终总结 / 压缩中间摘要）',
+        'user_interests': '个人阅读偏好',
+      },
+      supportsFullOverride: false,
+      caution: _internalControlCaution,
+    ),
+
+    // ---- Agent tool descriptions & JSON Schemas (9 tools) ----
+    AiPromptDefinition(
+      AiPromptKey.toolPeekThread,
+      '工具 · peek_thread',
+      '预窥帖子首楼（可选附带最新 3 楼），优先读本地缓存，截断 ≤ 600 字，产出 [T#] 引用证据。'
+          '仅在材料缺少正文摘录或需核实最新楼层进展时调用；请直接传入材料中的 thread_id（如 3473854）或材料编号（如 T4）。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '预窥关联帖子首楼与最新进展（thread_id, include_tail?）。',
+      variables: {'board_list': '当前站点可用版块列表', 'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "thread_id": {\n'
+          '      "type": "string",\n'
+          '      "description": "目标帖子真实 thread_id（优先使用材料中标注的 thread_id=...，也兼容材料编号如 T4）"\n'
+          '    },\n'
+          '    "include_tail": {\n'
+          '      "type": "boolean",\n'
+          '      "description": "是否附带最新 3 楼进展（需要看楼内讨论进展时设为 true）"\n'
+          '    }\n'
+          '  },\n'
+          '  "required": ["thread_id"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolReadThreadFloors,
+      '工具 · read_thread_floors',
+      '按页码（支持只看楼主）读取压缩后的帖子楼层，单次上限 30 楼，复用稳定楼层编号，产出 [#n] 证据。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '按页翻阅帖子楼层（thread_id?, page, author_only?）。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "thread_id": {"type": "string"},\n'
+          '    "page": {"type": "integer", "minimum": 1},\n'
+          '    "author_only": {"type": "boolean"}\n'
+          '  },\n'
+          '  "required": ["page"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolSearchThreadFloors,
+      '工具 · search_thread_floors',
+      '在当前帖已缓存楼层中纯本地关键词或作者检索（上限 12 条），解决超长帖截断漏楼问题，产出 [#n] 证据。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '在当前帖已缓存楼层中本地检索关键词或作者（thread_id?, query, limit?）。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "thread_id": {"type": "string"},\n'
+          '    "query": {"type": "string"},\n'
+          '    "limit": {"type": "integer", "minimum": 1, "maximum": 12}\n'
+          '  },\n'
+          '  "required": ["query"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolGetThreadLinks,
+      '工具 · get_thread_links',
+      '纯本地从 Content IR 提取本帖所有外链与视频清单，供按需挑选后调用 fetch_url 直读。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '提取当前帖中的外链与视频清单（thread_id?）。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "thread_id": {"type": "string"}\n'
+          '  }\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolListBoardThreads,
+      '工具 · list_board_threads',
+      '按版块、排序与时间窗返回帖子目录元数据（不含正文，最多 40 条）。'
+          '当上下文已给出足够候选目录时无需重复调用；如需补充某版块帖子，board_id 可填数字 ID、版块名或 "all"。'
+          '当前可用版块：{{board_list}}。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '按版块与时间窗浏览帖子目录（board_id, sort?, hours?, unread_only?）。',
+      variables: {'board_list': '当前站点可用版块列表', 'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "board_id": {\n'
+          '      "type": "string",\n'
+          '      "description": "目标版块 ID、版块名称或 \\"all\\"（例如：{{board_list}}）"\n'
+          '    },\n'
+          '    "sort": {\n'
+          '      "type": "string",\n'
+          '      "enum": ["replies", "dateline", "lastpost"],\n'
+          '      "description": "排序方式：replies=回复数、dateline=发帖时间、lastpost=最后回复"\n'
+          '    },\n'
+          '    "hours": {\n'
+          '      "type": "integer",\n'
+          '      "minimum": 1,\n'
+          '      "maximum": 168,\n'
+          '      "description": "回溯时间窗（小时，1–168）"\n'
+          '    },\n'
+          '    "unread_only": {\n'
+          '      "type": "boolean",\n'
+          '      "description": "是否仅返回未读或有新回复的帖子"\n'
+          '    }\n'
+          '  },\n'
+          '  "required": ["board_id"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolSearchForumCache,
+      '工具 · search_forum_cache',
+      '纯本地 Drift 历史帖标题/作者关键词检索（支持 Buy & Sell 仅看已出成交价），产出 [T#] 证据。'
+          '适合用 1–2 个核心词跨帖检索（如产品型号、主题词）；请勿粘贴整句长标题，也不要用于获取已知 thread_id 帖子的正文（读正文请直接调用 peek_thread）。'
+          '可用版块：{{board_list}}（可省略以检索全站缓存）。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '纯本地历史缓存跨帖检索（query, board_id?, sold_only?）。',
+      variables: {'board_list': '当前站点可用版块列表', 'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "query": {\n'
+          '      "type": "string",\n'
+          '      "description": "简短检索关键词（建议 1–2 个词，多词按空格 AND 匹配标题或作者）"\n'
+          '    },\n'
+          '    "board_id": {\n'
+          '      "type": "string",\n'
+          '      "description": "可选版块 ID 或版块名称，省略则全站检索（例如：{{board_list}}）"\n'
+          '    },\n'
+          '    "sold_only": {\n'
+          '      "type": "boolean",\n'
+          '      "description": "是否仅返回已出/已成交的交易帖"\n'
+          '    }\n'
+          '  },\n'
+          '  "required": ["query"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolGetReadingFootprint,
+      '工具 · get_reading_footprint',
+      '纯本地读取指定日期的阅读足迹、停留时长与回复增量达标的追更列表。'
+          '若上下文已明确提供当前刊期日期的阅读足迹，则无需重复查询同一日期，仅在需要对照其他日期足迹时调用。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '读取指定日期本地阅读足迹与追更列表（date, min_reply_delta?）。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "date": {\n'
+          '      "type": "string",\n'
+          '      "description": "本地日期 YYYY-MM-DD（精确匹配目标日，不要自行减一天）"\n'
+          '    },\n'
+          '    "min_reply_delta": {\n'
+          '      "type": "integer",\n'
+          '      "minimum": 1,\n'
+          '      "description": "追更最小回复增量阈值（默认 5）"\n'
+          '    }\n'
+          '  },\n'
+          '  "required": ["date"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolWebSearch,
+      '工具 · web_search',
+      '端侧免 Key 联网检索工具，单次上限 5 条摘要（≤ 160 字/条）、单轮会话上限 3 次调用，产出 [W#] 证据。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '端侧免 Key 联网搜索瀑布流（query, freshness?, max_results?）。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "query": {"type": "string"},\n'
+          '    "freshness": {\n'
+          '      "type": "string",\n'
+          '      "enum": ["day", "week", "month", "year"]\n'
+          '    },\n'
+          '    "max_results": {\n'
+          '      "type": "integer",\n'
+          '      "minimum": 1,\n'
+          '      "maximum": 5\n'
+          '    }\n'
+          '  },\n'
+          '  "required": ["query"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolFetchUrl,
+      '工具 · fetch_url',
+      '直读帖内外链或网页正文（受 SSRF 防护与大小限流保护），产出 [W#] 证据。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '直读外链或网页正文（url, focus_hint?）。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "url": {"type": "string"},\n'
+          '    "focus_hint": {"type": "string"}\n'
+          '  },\n'
+          '  "required": ["url"]\n'
+          '}',
     ),
   ];
+
+  String _renderTemplate(String template, Map<String, String> values) =>
+      template
+          .split('\n')
+          .map((line) {
+            final variable = RegExp(r'\{\{(\w+)\}\}');
+            final placeholders = variable.allMatches(line);
+            if (placeholders.isNotEmpty &&
+                placeholders.every(
+                  (m) => (values[m[1]] ?? '').trim().isEmpty,
+                )) {
+              final label = line.replaceAll(variable, '').trim();
+              if (label.isEmpty || label.endsWith('：') || label.endsWith(':')) {
+                return '';
+              }
+            }
+            return line
+                .replaceAllMapped(variable, (m) => values[m[1]]?.trim() ?? '')
+                .trimRight();
+          })
+          .join('\n')
+          .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+          .trim();
+
   Future<({String text, String promptHash})> resolve(
     AiPromptKey key, {
     Map<String, String> variables = const {},
   }) async => assemble(key, await store?.load(key), variables: variables);
+
   ({String text, String promptHash}) assemble(
     AiPromptKey key,
     PromptOverride? override, {
@@ -141,35 +645,180 @@ class PromptRegistry {
   }) {
     final def = definitions.firstWhere((def) => def.key == key);
     final values = {'user_interests': userInterests, ...variables};
-    String render(String template) => template
-        .split('\n')
-        .map((line) {
-          final variable = RegExp(r'\{\{(\w+)\}\}');
-          final placeholders = variable.allMatches(line);
-          if (placeholders.isNotEmpty &&
-              placeholders.every((m) => (values[m[1]] ?? '').trim().isEmpty)) {
-            final label = line.replaceAll(variable, '').trim();
-            if (label.isEmpty || label.endsWith('：') || label.endsWith(':')) {
-              return '';
-            }
-          }
-          return line
-              .replaceAllMapped(variable, (m) => values[m[1]]?.trim() ?? '')
-              .trimRight();
-        })
-        .join('\n')
-        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
-        .trim();
     final raw = override?.fullSystemPrompt?.trim();
-    final text = override?.fullOverride == true && raw != null && raw.isNotEmpty
-        ? render(raw)
+    final useFull =
+        def.supportsFullOverride &&
+        override?.fullOverride == true &&
+        raw != null &&
+        raw.isNotEmpty;
+    final text = useFull
+        ? _renderTemplate(raw, values)
         : [
-            render(override?.customInstruction ?? def.defaultInstruction),
-            render(def.protocolGuard),
+            _renderTemplate(
+              override?.customInstruction ?? def.defaultInstruction,
+              values,
+            ),
+            if (def.hasProtocolGuard)
+              _renderTemplate(def.protocolGuard, values),
           ].where((s) => s.isNotEmpty).join('\n\n');
     return (
       text: text,
       promptHash: sha256.convert(utf8.encode(text)).toString().substring(0, 12),
     );
+  }
+
+  /// Resolves only the editable instruction segment (without [AiPromptDefinition.protocolGuard]),
+  /// useful for runtime policy addenda or prefilled user-facing templates whose
+  /// protocol guard is appended dynamically by the caller.
+  Future<String> resolveInstruction(
+    AiPromptKey key, {
+    Map<String, String> variables = const {},
+  }) async {
+    final def = forKey(key);
+    if (def == null) return '';
+    final override = await store?.load(key);
+    final values = {'user_interests': userInterests, ...variables};
+    final template = override?.customInstruction.trim().isNotEmpty == true
+        ? override!.customInstruction
+        : def.defaultInstruction;
+    return _renderTemplate(template, values);
+  }
+
+  /// Resolves a tool's description and JSON Schema, honoring any custom
+  /// overrides stored in [store] (where `customInstruction` overrides the tool
+  /// description and `fullSystemPrompt` overrides the JSON Schema when valid).
+  Future<({String description, Map<String, Object?> schema})?> resolveToolSpec(
+    AiPromptKey key, {
+    Map<String, String> variables = const {},
+  }) async {
+    final def = forKey(key);
+    if (def == null || !def.isToolSchema) return null;
+    final override = await store?.load(key);
+    return assembleToolSpec(def, override, variables: variables);
+  }
+
+  /// Synchronously assembles a tool's description and validated JSON Schema.
+  /// Falls back cleanly to [AiPromptDefinition.defaultSchemaJson] if custom
+  /// JSON is missing or fails validation.
+  ({String description, Map<String, Object?> schema}) assembleToolSpec(
+    AiPromptDefinition def,
+    PromptOverride? override, {
+    Map<String, String> variables = const {},
+  }) {
+    final values = {'user_interests': userInterests, ...variables};
+    final descTemplate = override?.customInstruction.trim().isNotEmpty == true
+        ? override!.customInstruction
+        : def.defaultInstruction;
+    final description = _renderTemplate(descTemplate, values);
+
+    final rawSchema =
+        (override?.fullOverride == true &&
+            override?.fullSystemPrompt?.trim().isNotEmpty == true)
+        ? override!.fullSystemPrompt!
+        : (def.defaultSchemaJson ?? '{"type":"object","properties":{}}');
+    final parsed = parseToolSchemaJson(rawSchema, values: values);
+    if (parsed.schema != null) {
+      return (description: description, schema: parsed.schema!);
+    }
+    final fallback = parseToolSchemaJson(
+      def.defaultSchemaJson ?? '{"type":"object","properties":{}}',
+      values: values,
+    );
+    return (
+      description: description,
+      schema:
+          fallback.schema ??
+          const <String, Object?>{
+            'type': 'object',
+            'properties': <String, Object?>{},
+          },
+    );
+  }
+
+  /// Loads all persisted overrides into a map keyed by [AiPromptKey] for fast
+  /// synchronous lookup when constructing agent toolsets.
+  Future<Map<AiPromptKey, PromptOverride>> loadOverrideMap() async {
+    final list = await store?.list();
+    if (list == null || list.isEmpty) return const {};
+    return <AiPromptKey, PromptOverride>{for (final o in list) o.key: o};
+  }
+
+  /// Validates a JSON Schema string for an agent tool, optionally substituting
+  /// `{{var}}` placeholders inside string values before validation.
+  static ({Map<String, Object?>? schema, String? error}) parseToolSchemaJson(
+    String rawJson, {
+    Map<String, String> values = const {},
+  }) {
+    final trimmed = rawJson.trim();
+    if (trimmed.isEmpty) {
+      return (schema: null, error: 'JSON Schema 不能为空');
+    }
+    Object? decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException catch (e) {
+      return (schema: null, error: 'JSON 语法错误：${e.message}');
+    }
+    if (decoded is! Map) {
+      return (schema: null, error: '根节点必须是 JSON 对象（{ ... }）');
+    }
+    final map = _substituteSchemaVariables(decoded, values);
+    if (map['type'] != 'object') {
+      return (schema: null, error: '根节点必须包含 "type": "object"');
+    }
+    final props = map['properties'];
+    if (props is! Map) {
+      return (schema: null, error: '根节点必须包含对象类型的 "properties" 字段');
+    }
+    final req = map['required'];
+    if (req != null && (req is! List || req.any((item) => item is! String))) {
+      return (schema: null, error: '"required" 必须是字符串数组');
+    }
+    return (schema: map, error: null);
+  }
+
+  static Map<String, Object?> _substituteSchemaVariables(
+    Map<dynamic, dynamic> input,
+    Map<String, String> values,
+  ) {
+    final variable = RegExp(r'\{\{(\w+)\}\}');
+    Object? walk(Object? node) {
+      if (node is String) {
+        return node.replaceAllMapped(
+          variable,
+          (m) => values[m[1]]?.trim() ?? '',
+        );
+      }
+      if (node is List) {
+        return <Object?>[for (final item in node) walk(item)];
+      }
+      if (node is Map) {
+        return <String, Object?>{
+          for (final e in node.entries) e.key.toString(): walk(e.value),
+        };
+      }
+      return node;
+    }
+
+    return <String, Object?>{
+      for (final e in input.entries) e.key.toString(): walk(e.value),
+    };
+  }
+
+  /// Checks whether [template] references any `{{var}}` keys outside
+  /// [AiPromptDefinition.supportedVariables].
+  static List<String> findUnknownVariables(
+    AiPromptDefinition definition,
+    String template,
+  ) {
+    final allowed = definition.supportedVariables.keys.toSet();
+    final found = <String>[];
+    for (final match in RegExp(r'\{\{(\w+)\}\}').allMatches(template)) {
+      final name = match[1]!;
+      if (!allowed.contains(name) && !found.contains(name)) {
+        found.add(name);
+      }
+    }
+    return found;
   }
 }

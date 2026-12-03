@@ -715,6 +715,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
           widget.selection.threadId,
           title: widget.selection.initialTitle ?? '',
           summary: _cached?.summaryMd ?? '',
+          boardName: _boardName,
           cancelToken: token,
         );
         if (mounted && _qaCancelToken == token) {

@@ -309,6 +309,19 @@ void main() {
   );
 }
 
+class _MemPromptOverrideStore implements PromptOverrideStore {
+  _MemPromptOverrideStore(this.items);
+  final Map<AiPromptKey, PromptOverride> items;
+  @override
+  Future<PromptOverride?> load(AiPromptKey key) async => items[key];
+  @override
+  Future<List<PromptOverride>> list() async => items.values.toList();
+  @override
+  Future<void> save(PromptOverride value) async => items[value.key] = value;
+  @override
+  Future<void> reset(AiPromptKey key) async => items.remove(key);
+}
+
 class _QaStore implements ThreadQaStore {
   StoredThreadQaSession? value;
   @override
@@ -472,9 +485,10 @@ void _editorialTests() {
     },
   );
   test(
-    'eight P1 definitions render isolated overrides, variables and stable hashes',
+    'all workshop definitions render isolated overrides, variables, unknown-variable checks, and stable hashes',
     () async {
       const registry = PromptRegistry(userInterests: 'NAS');
+      expect(registry.definitions.length, 30);
       for (final definition in registry.definitions) {
         expect(definition.description, isNotEmpty);
         expect(definition.group, isNotEmpty);
@@ -483,8 +497,24 @@ void _editorialTests() {
           isTrue,
         );
         final prompt = await registry.resolve(definition.key);
-        expect(prompt.text, contains(definition.protocolGuard));
-        expect(prompt.text, contains('NAS'));
+        if (definition.hasProtocolGuard) {
+          expect(prompt.text, contains(definition.protocolGuard));
+        }
+        if (definition.isToolSchema) {
+          final parsed = PromptRegistry.parseToolSchemaJson(
+            definition.defaultSchemaJson ?? '',
+            values: const {'board_list': '2 (Discovery)'},
+          );
+          expect(
+            parsed.error,
+            isNull,
+            reason: 'invalid defaultSchemaJson for ${definition.key.name}',
+          );
+          expect(parsed.schema, isNotNull);
+        }
+        if (definition.defaultInstruction.contains('{{user_interests}}')) {
+          expect(prompt.text, contains('NAS'));
+        }
         expect(prompt.text, isNot(contains('{{')));
         final custom = PromptOverride(
           definition.key,
@@ -495,27 +525,321 @@ void _editorialTests() {
           custom,
           variables: {'board_name': '交易'},
         );
-        expect(changed.text, '按 交易 分析\n\n${definition.protocolGuard}');
+        final expectedChanged = definition.hasProtocolGuard
+            ? '按 交易 分析\n\n${definition.protocolGuard}'
+            : '按 交易 分析';
+        expect(changed.text, expectedChanged);
         expect(changed.promptHash, isNot(prompt.promptHash));
         expect(
           registry.assemble(definition.key, null).promptHash,
           prompt.promptHash,
         );
         expect(
-          registry
-              .assemble(
-                definition.key,
-                PromptOverride(
-                  definition.key,
-                  'A',
-                  fullOverride: true,
-                  fullSystemPrompt: '{{user_interests}}',
-                ),
-              )
-              .text,
-          'NAS',
+          PromptRegistry.findUnknownVariables(
+            definition,
+            '{{user_interests}} {{unknown_var}}',
+          ),
+          ['unknown_var'],
         );
+        if (definition.supportsFullOverride) {
+          expect(
+            registry
+                .assemble(
+                  definition.key,
+                  PromptOverride(
+                    definition.key,
+                    'A',
+                    fullOverride: true,
+                    fullSystemPrompt: '{{user_interests}}',
+                  ),
+                )
+                .text,
+            'NAS',
+          );
+        } else {
+          final assembled = registry.assemble(
+            definition.key,
+            PromptOverride(
+              definition.key,
+              '仅修改指令 {{user_interests}}',
+              fullOverride: true,
+              fullSystemPrompt: 'SHOULD_BE_IGNORED',
+            ),
+          );
+          expect(assembled.text, contains('仅修改指令 NAS'));
+          expect(assembled.text, isNot(contains('SHOULD_BE_IGNORED')));
+        }
       }
+    },
+  );
+  test(
+    'newly exposed workshop prompts customize followup refresh, floor explain, trade addenda, and web search policies',
+    () async {
+      final overrides = <AiPromptKey, PromptOverride>{
+        AiPromptKey.threadQaFollowups: const PromptOverride(
+          AiPromptKey.threadQaFollowups,
+          '只提价格与售后相关问题。{{user_interests}}',
+        ),
+        AiPromptKey.floorExplainQuestion: const PromptOverride(
+          AiPromptKey.floorExplainQuestion,
+          '请拆解 {{floor}} {{author_name}} 的逻辑漏洞',
+        ),
+        AiPromptKey.tradeWatchlistAddendum: const PromptOverride(
+          AiPromptKey.tradeWatchlistAddendum,
+          '请输出表格对比二手价格与成色。',
+        ),
+        AiPromptKey.tradeBroadsheetAddendum: const PromptOverride(
+          AiPromptKey.tradeBroadsheetAddendum,
+          '在 ## 市场切面 中只统计已出成交价。',
+        ),
+        AiPromptKey.agentWebThreadPolicy: const PromptOverride(
+          AiPromptKey.agentWebThreadPolicy,
+          '优先联网核实官方最新固件与价格。',
+        ),
+        AiPromptKey.agentWebEditionPolicy: const PromptOverride(
+          AiPromptKey.agentWebEditionPolicy,
+          '对科技新品事件补充官方发布日期。',
+        ),
+      };
+      final store = _MemPromptOverrideStore(overrides);
+      final market = siteBoardCatalog('4d4y');
+      final intelligence = BoardIntelligence(market, [
+        TradeIntelligence(TradeExtension(market)),
+      ]);
+      final registry = intelligence.prompts(
+        store: store,
+        userInterests: '摄影器材',
+      );
+
+      final floorQuestion = await registry.resolveInstruction(
+        AiPromptKey.floorExplainQuestion,
+        variables: {'floor': '#8', 'author_name': '老王', 'board_name': '交易'},
+      );
+      expect(floorQuestion, '请拆解 #8 老王 的逻辑漏洞');
+
+      const tradePosts = [
+        EditionSource('a', '6', '镜头 A'),
+        EditionSource('b', '63', '镜头 B'),
+      ];
+      final radarVars = await resolveEditionVariables(
+        '2026-12-03',
+        const [],
+        extension: intelligence,
+        key: AiPromptKey.watchlistRadar,
+        sources: tradePosts,
+        prompts: registry,
+      );
+      expect(radarVars['extension_instruction'], '请输出表格对比二手价格与成色。');
+      final broadsheetVars = await resolveEditionVariables(
+        '2026-12-03',
+        const [],
+        extension: intelligence,
+        key: AiPromptKey.topicBroadsheet,
+        sources: tradePosts,
+        prompts: registry,
+      );
+      expect(broadsheetVars['extension_instruction'], '在 ## 市场切面 中只统计已出成交价。');
+
+      final seenFollowupSystems = <String>[];
+      final qaStore = _QaStore();
+      qaStore.value = StoredThreadQaSession(
+        siteId: 's',
+        threadId: 't',
+        turns: [
+          ThreadQaTurn(
+            id: '1',
+            createdAt: DateTime.utc(2026),
+            model: 'm',
+            question: '成色如何？',
+            answer: '95新 [1]',
+          ),
+        ],
+        postIdsBySequence: const {1: 'p1'},
+        suggestedFollowups: const ['原追问'],
+        coveredUntilSortKey: 1,
+        model: 'm',
+        promptHash: 'h',
+        updatedAt: DateTime.utc(2026),
+      );
+      final qaService = ThreadQaService(
+        provider: _FakeQaProvider((messages, _) async* {
+          seenFollowupSystems.add(messages.first.content);
+          yield const LlmChunk(text: '保修还剩多久？\n发票还在吗？\n支持当面验机吗？');
+        }),
+        usageLedger: _MemUsageLedger(),
+        model: 'm',
+        store: qaStore,
+        prompts: registry,
+      );
+      final refreshed = await qaService.refreshFollowups(
+        's',
+        't',
+        title: '出镜头',
+        boardName: 'Buy & Sell',
+      );
+      expect(seenFollowupSystems.single, contains('只提价格与售后相关问题。摄影器材'));
+      expect(seenFollowupSystems.single, contains('每行一问，每问最多16字'));
+      expect(refreshed.suggestedFollowups, hasLength(3));
+
+      final threadPolicy = await registry.resolveInstruction(
+        AiPromptKey.agentWebThreadPolicy,
+      );
+      final builtThread = buildAgentToolSystemPrompt(
+        basePrompt: '基础提示',
+        webSearchEnabled: true,
+        useNativeWebSearch: false,
+        isThreadScope: true,
+        customWebPolicy: threadPolicy,
+      );
+      expect(builtThread, contains('优先联网核实官方最新固件与价格。'));
+      expect(builtThread, contains('[W#]'));
+
+      final editionPolicy = await registry.resolveInstruction(
+        AiPromptKey.agentWebEditionPolicy,
+      );
+      final builtEdition = buildAgentToolSystemPrompt(
+        basePrompt: '情报提示',
+        webSearchEnabled: true,
+        useNativeWebSearch: true,
+        isThreadScope: false,
+        customWebPolicy: editionPolicy,
+      );
+      expect(builtEdition, contains('对科技新品事件补充官方发布日期。'));
+      expect(builtEdition, contains('【论坛工具调用规范】'));
+      expect(builtEdition, contains('不要凭空编造未返回的 `[W#]`'));
+
+      // 5. Internal control overrides & tool schema overrides
+      final internalOverrides = <AiPromptKey, PromptOverride>{
+        AiPromptKey.agentEditionToolGuide: const PromptOverride(
+          AiPromptKey.agentEditionToolGuide,
+          '- 优先使用自定义工具调用规范。',
+        ),
+        AiPromptKey.agentWebCitationNative: const PromptOverride(
+          AiPromptKey.agentWebCitationNative,
+          '- 自定义原生引用规则。',
+        ),
+        AiPromptKey.agentWebCitationClient: const PromptOverride(
+          AiPromptKey.agentWebCitationClient,
+          '- 自定义端侧引用规则。',
+        ),
+        AiPromptKey.agentOfflineCitationHint: const PromptOverride(
+          AiPromptKey.agentOfflineCitationHint,
+          '自定义离线关联帖提示 [T#]。',
+        ),
+        AiPromptKey.toolSearchForumCache: const PromptOverride(
+          AiPromptKey.toolSearchForumCache,
+          '自定义历史检索说明 · {{board_list}}',
+          fullOverride: true,
+          fullSystemPrompt:
+              '{"type":"object","properties":{"query":{"type":"string","description":"自定义词"},"board_id":{"type":"string","description":"版块：{{board_list}}"}},"required":["query"]}',
+        ),
+      };
+      final internalRegistry = intelligence.prompts(
+        store: _MemPromptOverrideStore(internalOverrides),
+      );
+      final resolvedNative = await resolveAgentToolSystemPrompt(
+        prompts: internalRegistry,
+        basePrompt: 'BASE',
+        webSearchEnabled: true,
+        useNativeWebSearch: true,
+        isThreadScope: false,
+      );
+      expect(resolvedNative, contains('优先使用自定义工具调用规范'));
+      expect(resolvedNative, contains('自定义原生引用规则'));
+      final resolvedOffline = await resolveAgentToolSystemPrompt(
+        prompts: internalRegistry,
+        basePrompt: 'BASE',
+        webSearchEnabled: false,
+        useNativeWebSearch: false,
+        isThreadScope: true,
+      );
+      expect(resolvedOffline, contains('自定义离线关联帖提示 [T#]。'));
+
+      // Tool schema validation & fallback
+      expect(
+        PromptRegistry.parseToolSchemaJson('not json').error,
+        contains('JSON 语法错误'),
+      );
+      expect(
+        PromptRegistry.parseToolSchemaJson('{"type":"array"}').error,
+        contains('"type": "object"'),
+      );
+      expect(
+        PromptRegistry.parseToolSchemaJson('{"type":"object"}').error,
+        contains('"properties"'),
+      );
+      expect(
+        PromptRegistry.parseToolSchemaJson(
+          '{"type":"object","properties":{},"required":[1]}',
+        ).error,
+        contains('"required"'),
+      );
+
+      final toolSpec = await internalRegistry.resolveToolSpec(
+        AiPromptKey.toolSearchForumCache,
+        variables: const {'board_list': '2 (Discovery)、6 (Buy & Sell)'},
+      );
+      expect(toolSpec, isNotNull);
+      expect(toolSpec!.description, '自定义历史检索说明 · 2 (Discovery)、6 (Buy & Sell)');
+      final props = toolSpec.schema['properties'] as Map<String, Object?>;
+      expect(
+        (props['board_id'] as Map<String, Object?>)['description'],
+        '版块：2 (Discovery)、6 (Buy & Sell)',
+      );
+      // Invalid custom schema gracefully falls back to defaultSchemaJson
+      final brokenSpec = internalRegistry.assembleToolSpec(
+        internalRegistry.forKey(AiPromptKey.toolPeekThread)!,
+        const PromptOverride(
+          AiPromptKey.toolPeekThread,
+          '自定义预窥描述',
+          fullOverride: true,
+          fullSystemPrompt: '{invalid',
+        ),
+      );
+      expect(brokenSpec.description, '自定义预窥描述');
+      expect(brokenSpec.schema['type'], 'object');
+      expect(
+        (brokenSpec.schema['properties'] as Map<String, Object?>).containsKey(
+          'thread_id',
+        ),
+        isTrue,
+      );
+
+      // 6. Full system prompt preview composes base + guard + extension + tool guide + web policy + citation + tools
+      final fullBroadsheet = composeFullSystemPromptPreview(
+        registry: internalRegistry,
+        scenarioKey: AiPromptKey.topicBroadsheet,
+        overrides: internalOverrides,
+        webMode: FullPromptPreviewWebMode.nativeWeb,
+        variables: const {
+          'date': '2026-12-03',
+          'watchlist_topics': '数码硬件',
+          'board_list': '2 (Discovery)、6 (Buy & Sell)',
+        },
+      );
+      expect(fullBroadsheet.systemPrompt, contains('按事件聚合成 3–5 个专题'));
+      expect(fullBroadsheet.systemPrompt, contains('## 市场切面'));
+      expect(fullBroadsheet.systemPrompt, contains('优先使用自定义工具调用规范'));
+      expect(fullBroadsheet.systemPrompt, contains('自定义原生引用规则'));
+      expect(
+        fullBroadsheet.tools.map((t) => t.name),
+        containsAll(['list_board_threads', 'search_forum_cache', 'fetch_url']),
+      );
+      expect(
+        fullBroadsheet.tools.map((t) => t.name),
+        isNot(contains('web_search')),
+      );
+
+      final fullQaClient = composeFullSystemPromptPreview(
+        registry: internalRegistry,
+        scenarioKey: AiPromptKey.threadQa,
+        overrides: internalOverrides,
+        webMode: FullPromptPreviewWebMode.clientWeb,
+      );
+      expect(fullQaClient.systemPrompt, contains('【联网检索已开启 · 证据优先级】'));
+      expect(fullQaClient.systemPrompt, contains('自定义端侧引用规则'));
+      expect(fullQaClient.systemPrompt, isNot(contains('3. ')));
+      expect(fullQaClient.tools.map((t) => t.name), contains('web_search'));
     },
   );
   test(

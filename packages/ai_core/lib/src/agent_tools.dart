@@ -9,6 +9,7 @@ import 'intelligence_source.dart';
 import 'llm_provider.dart';
 import 'post_compressor.dart';
 import 'post_excerpt_builder.dart';
+import 'prompt_registry.dart';
 import 'web_search_policy.dart';
 import 'web_tools.dart';
 
@@ -150,8 +151,12 @@ class DejavuAgentToolset {
     ExternalUrlFetcher? urlFetcher,
     this.onFloorSequencesUpdated,
     Map<String, String> threadAliases = const <String, String>{},
+    this.prompts = const PromptRegistry(),
+    Map<AiPromptKey, PromptOverride> promptOverrides =
+        const <AiPromptKey, PromptOverride>{},
   }) : _webSearchEngine = webSearchEngine ?? ClientWebSearchEngine(),
        _urlFetcher = urlFetcher ?? ExternalUrlFetcher(),
+       _promptOverrides = promptOverrides,
        _threadAliases = <String, String>{
          for (final e in threadAliases.entries)
            _normalizeThreadAlias(e.key): e.value.trim(),
@@ -161,6 +166,8 @@ class DejavuAgentToolset {
   final AiCitationCollector citations;
   final LlmCancelToken cancelToken;
   final AiWebSearchConfig webSearchConfig;
+  final PromptRegistry prompts;
+  final Map<AiPromptKey, PromptOverride> _promptOverrides;
   final ClientWebSearchEngine _webSearchEngine;
   final ExternalUrlFetcher _urlFetcher;
   final void Function(Map<int, String> postIdsBySequence)?
@@ -315,43 +322,71 @@ class DejavuAgentToolset {
     fetchUrlTool(),
   ];
 
-  static SchemanticType<Map<String, dynamic>> _objectSchema(
-    Map<String, Object?> properties, {
-    List<String> required = const <String>[],
-  }) {
+  static SchemanticType<Map<String, dynamic>> _schemaFromMap(
+    Map<String, Object?> jsonSchema,
+  ) {
     return SchemanticType.from<Map<String, dynamic>>(
-      jsonSchema: <String, Object?>{
-        'type': 'object',
-        'properties': properties,
-        if (required.isNotEmpty) 'required': required,
-      },
+      jsonSchema: jsonSchema,
       parse: (json) => json is Map
           ? json.cast<String, dynamic>()
           : const <String, dynamic>{},
     );
   }
 
+  ({String description, SchemanticType<Map<String, dynamic>> schema}) _toolSpec(
+    AiPromptKey key,
+    String fallbackDescription,
+    Map<String, Object?> fallbackProperties, {
+    List<String> required = const <String>[],
+  }) {
+    final def = prompts.forKey(key);
+    final boardListText = _boardIdExamples().join('、');
+    if (def != null && def.isToolSchema) {
+      final assembled = prompts.assembleToolSpec(
+        def,
+        _promptOverrides[key],
+        variables: <String, String>{'board_list': boardListText},
+      );
+      return (
+        description: assembled.description.isNotEmpty
+            ? assembled.description
+            : fallbackDescription,
+        schema: _schemaFromMap(assembled.schema),
+      );
+    }
+    return (
+      description: fallbackDescription,
+      schema: _schemaFromMap(<String, Object?>{
+        'type': 'object',
+        'properties': fallbackProperties,
+        if (required.isNotEmpty) 'required': required,
+      }),
+    );
+  }
+
   // 1. peek_thread(thread_id, include_tail?)
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> peekThreadTool() {
+    final spec = _toolSpec(
+      AiPromptKey.toolPeekThread,
+      '预窥帖子首楼（可选附带最新 3 楼），优先读本地缓存，截断 ≤ 600 字，产出 [T#] 引用证据。'
+      '仅在材料缺少正文摘录或需核实最新楼层进展时调用；请直接传入材料中的 thread_id（如 3473854）或材料编号（如 T4）。',
+      <String, Object?>{
+        'thread_id': <String, Object?>{
+          'type': 'string',
+          'description':
+              '目标帖子真实 thread_id（优先使用材料中标注的 thread_id=...，也兼容材料编号如 T4）',
+        },
+        'include_tail': <String, Object?>{
+          'type': 'boolean',
+          'description': '是否附带最新 3 楼进展（需要看楼内讨论进展时设为 true）',
+        },
+      },
+      required: const <String>['thread_id'],
+    );
     return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
       name: 'peek_thread',
-      description:
-          '预窥帖子首楼（可选附带最新 3 楼），优先读本地缓存，截断 ≤ 600 字，产出 [T#] 引用证据。'
-          '仅在材料缺少正文摘录或需核实最新楼层进展时调用；请直接传入材料中的 thread_id（如 3473854）或材料编号（如 T4）。',
-      inputSchema: _objectSchema(
-        <String, Object?>{
-          'thread_id': <String, Object?>{
-            'type': 'string',
-            'description':
-                '目标帖子真实 thread_id（优先使用材料中标注的 thread_id=...，也兼容材料编号如 T4）',
-          },
-          'include_tail': <String, Object?>{
-            'type': 'boolean',
-            'description': '是否附带最新 3 楼进展（需要看楼内讨论进展时设为 true）',
-          },
-        },
-        required: const <String>['thread_id'],
-      ),
+      description: spec.description,
+      inputSchema: spec.schema,
       fn: (input, ctx) async {
         cancelToken.throwIfCancelled();
         final rawThreadId = input['thread_id']?.toString() ?? '';
@@ -450,17 +485,20 @@ class DejavuAgentToolset {
 
   // 2. read_thread_floors(thread_id, page, author_only?)
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> readThreadFloorsTool() {
+    final spec = _toolSpec(
+      AiPromptKey.toolReadThreadFloors,
+      '按页码（支持只看楼主）读取压缩后的帖子楼层，单次上限 30 楼，复用稳定楼层编号，产出 [#n] 证据。',
+      <String, Object?>{
+        'thread_id': <String, Object?>{'type': 'string'},
+        'page': <String, Object?>{'type': 'integer', 'minimum': 1},
+        'author_only': <String, Object?>{'type': 'boolean'},
+      },
+      required: const <String>['page'],
+    );
     return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
       name: 'read_thread_floors',
-      description: '按页码（支持只看楼主）读取压缩后的帖子楼层，单次上限 30 楼，复用稳定楼层编号，产出 [#n] 证据。',
-      inputSchema: _objectSchema(
-        <String, Object?>{
-          'thread_id': <String, Object?>{'type': 'string'},
-          'page': <String, Object?>{'type': 'integer', 'minimum': 1},
-          'author_only': <String, Object?>{'type': 'boolean'},
-        },
-        required: const <String>['page'],
-      ),
+      description: spec.description,
+      inputSchema: spec.schema,
       fn: (input, ctx) async {
         cancelToken.throwIfCancelled();
         _syncSequenceMap();
@@ -528,21 +566,24 @@ class DejavuAgentToolset {
 
   // 3. search_thread_floors(thread_id, query, limit?)
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> searchThreadFloorsTool() {
+    final spec = _toolSpec(
+      AiPromptKey.toolSearchThreadFloors,
+      '在当前帖已缓存楼层中纯本地关键词或作者检索（上限 12 条），解决超长帖截断漏楼问题，产出 [#n] 证据。',
+      <String, Object?>{
+        'thread_id': <String, Object?>{'type': 'string'},
+        'query': <String, Object?>{'type': 'string'},
+        'limit': <String, Object?>{
+          'type': 'integer',
+          'minimum': 1,
+          'maximum': 12,
+        },
+      },
+      required: const <String>['query'],
+    );
     return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
       name: 'search_thread_floors',
-      description: '在当前帖已缓存楼层中纯本地关键词或作者检索（上限 12 条），解决超长帖截断漏楼问题，产出 [#n] 证据。',
-      inputSchema: _objectSchema(
-        <String, Object?>{
-          'thread_id': <String, Object?>{'type': 'string'},
-          'query': <String, Object?>{'type': 'string'},
-          'limit': <String, Object?>{
-            'type': 'integer',
-            'minimum': 1,
-            'maximum': 12,
-          },
-        },
-        required: const <String>['query'],
-      ),
+      description: spec.description,
+      inputSchema: spec.schema,
       fn: (input, ctx) async {
         cancelToken.throwIfCancelled();
         _syncSequenceMap();
@@ -608,12 +649,17 @@ class DejavuAgentToolset {
 
   // 4. get_thread_links(thread_id)
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> getThreadLinksTool() {
+    final spec = _toolSpec(
+      AiPromptKey.toolGetThreadLinks,
+      '纯本地从 Content IR 提取本帖所有外链与视频清单，供按需挑选后调用 fetch_url 直读。',
+      <String, Object?>{
+        'thread_id': <String, Object?>{'type': 'string'},
+      },
+    );
     return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
       name: 'get_thread_links',
-      description: '纯本地从 Content IR 提取本帖所有外链与视频清单，供按需挑选后调用 fetch_url 直读。',
-      inputSchema: _objectSchema(<String, Object?>{
-        'thread_id': <String, Object?>{'type': 'string'},
-      }),
+      description: spec.description,
+      inputSchema: spec.schema,
       fn: (input, ctx) async {
         cancelToken.throwIfCancelled();
         _syncSequenceMap();
@@ -649,37 +695,39 @@ class DejavuAgentToolset {
   // 5. list_board_threads(board_id, sort, hours, unread_only?)
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> listBoardThreadsTool() {
     final boardListText = _boardIdExamples().join('、');
+    final spec = _toolSpec(
+      AiPromptKey.toolListBoardThreads,
+      '按版块、排序与时间窗返回帖子目录元数据（不含正文，最多 40 条）。'
+      '当上下文已给出足够候选目录时无需重复调用；如需补充某版块帖子，board_id 可填数字 ID、版块名或 "all"。'
+      '${boardListText.isNotEmpty ? '当前可用版块：$boardListText。' : ''}',
+      <String, Object?>{
+        'board_id': <String, Object?>{
+          'type': 'string',
+          'description':
+              '目标版块 ID、版块名称或 "all"${boardListText.isNotEmpty ? '（例如：$boardListText）' : ''}',
+        },
+        'sort': <String, Object?>{
+          'type': 'string',
+          'enum': ['replies', 'dateline', 'lastpost'],
+          'description': '排序方式：replies=回复数、dateline=发帖时间、lastpost=最后回复',
+        },
+        'hours': <String, Object?>{
+          'type': 'integer',
+          'minimum': 1,
+          'maximum': 168,
+          'description': '回溯时间窗（小时，1–168）',
+        },
+        'unread_only': <String, Object?>{
+          'type': 'boolean',
+          'description': '是否仅返回未读或有新回复的帖子',
+        },
+      },
+      required: const <String>['board_id'],
+    );
     return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
       name: 'list_board_threads',
-      description:
-          '按版块、排序与时间窗返回帖子目录元数据（不含正文，最多 40 条）。'
-          '当上下文已给出足够候选目录时无需重复调用；如需补充某版块帖子，board_id 可填数字 ID、版块名或 "all"。'
-          '${boardListText.isNotEmpty ? '当前可用版块：$boardListText。' : ''}',
-      inputSchema: _objectSchema(
-        <String, Object?>{
-          'board_id': <String, Object?>{
-            'type': 'string',
-            'description':
-                '目标版块 ID、版块名称或 "all"${boardListText.isNotEmpty ? '（例如：$boardListText）' : ''}',
-          },
-          'sort': <String, Object?>{
-            'type': 'string',
-            'enum': ['replies', 'dateline', 'lastpost'],
-            'description': '排序方式：replies=回复数、dateline=发帖时间、lastpost=最后回复',
-          },
-          'hours': <String, Object?>{
-            'type': 'integer',
-            'minimum': 1,
-            'maximum': 168,
-            'description': '回溯时间窗（小时，1–168）',
-          },
-          'unread_only': <String, Object?>{
-            'type': 'boolean',
-            'description': '是否仅返回未读或有新回复的帖子',
-          },
-        },
-        required: const <String>['board_id'],
-      ),
+      description: spec.description,
+      inputSchema: spec.schema,
       fn: (input, ctx) async {
         cancelToken.throwIfCancelled();
         final requestedBoard = input['board_id']?.toString() ?? '';
@@ -747,30 +795,32 @@ class DejavuAgentToolset {
   // 6. search_forum_cache(query, board_id?, sold_only?)
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> searchForumCacheTool() {
     final boardListText = _boardIdExamples().join('、');
+    final spec = _toolSpec(
+      AiPromptKey.toolSearchForumCache,
+      '纯本地 Drift 历史帖标题/作者关键词检索（支持 Buy & Sell 仅看已出成交价），产出 [T#] 证据。'
+      '适合用 1–2 个核心词跨帖检索（如产品型号、主题词）；请勿粘贴整句长标题，也不要用于获取已知 thread_id 帖子的正文（读正文请直接调用 peek_thread）。'
+      '${boardListText.isNotEmpty ? '可用版块：$boardListText（可省略以检索全站缓存）。' : ''}',
+      <String, Object?>{
+        'query': <String, Object?>{
+          'type': 'string',
+          'description': '简短检索关键词（建议 1–2 个词，多词按空格 AND 匹配标题或作者）',
+        },
+        'board_id': <String, Object?>{
+          'type': 'string',
+          'description':
+              '可选版块 ID 或版块名称，省略则全站检索${boardListText.isNotEmpty ? '（例如：$boardListText）' : ''}',
+        },
+        'sold_only': <String, Object?>{
+          'type': 'boolean',
+          'description': '是否仅返回已出/已成交的交易帖',
+        },
+      },
+      required: const <String>['query'],
+    );
     return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
       name: 'search_forum_cache',
-      description:
-          '纯本地 Drift 历史帖标题/作者关键词检索（支持 Buy & Sell 仅看已出成交价），产出 [T#] 证据。'
-          '适合用 1–2 个核心词跨帖检索（如产品型号、主题词）；请勿粘贴整句长标题，也不要用于获取已知 thread_id 帖子的正文（读正文请直接调用 peek_thread）。'
-          '${boardListText.isNotEmpty ? '可用版块：$boardListText（可省略以检索全站缓存）。' : ''}',
-      inputSchema: _objectSchema(
-        <String, Object?>{
-          'query': <String, Object?>{
-            'type': 'string',
-            'description': '简短检索关键词（建议 1–2 个词，多词按空格 AND 匹配标题或作者）',
-          },
-          'board_id': <String, Object?>{
-            'type': 'string',
-            'description':
-                '可选版块 ID 或版块名称，省略则全站检索${boardListText.isNotEmpty ? '（例如：$boardListText）' : ''}',
-          },
-          'sold_only': <String, Object?>{
-            'type': 'boolean',
-            'description': '是否仅返回已出/已成交的交易帖',
-          },
-        },
-        required: const <String>['query'],
-      ),
+      description: spec.description,
+      inputSchema: spec.schema,
       fn: (input, ctx) async {
         cancelToken.throwIfCancelled();
         final query = input['query']?.toString().trim() ?? '';
@@ -859,25 +909,27 @@ class DejavuAgentToolset {
   // 7. get_reading_footprint(date, min_reply_delta?)
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>>
   getReadingFootprintTool() {
+    final spec = _toolSpec(
+      AiPromptKey.toolGetReadingFootprint,
+      '纯本地读取指定日期的阅读足迹、停留时长与回复增量达标的追更列表。'
+      '若上下文已明确提供当前刊期日期的阅读足迹，则无需重复查询同一日期，仅在需要对照其他日期足迹时调用。',
+      <String, Object?>{
+        'date': <String, Object?>{
+          'type': 'string',
+          'description': '本地日期 YYYY-MM-DD（精确匹配目标日，不要自行减一天）',
+        },
+        'min_reply_delta': <String, Object?>{
+          'type': 'integer',
+          'minimum': 1,
+          'description': '追更最小回复增量阈值（默认 5）',
+        },
+      },
+      required: const <String>['date'],
+    );
     return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
       name: 'get_reading_footprint',
-      description:
-          '纯本地读取指定日期的阅读足迹、停留时长与回复增量达标的追更列表。'
-          '若上下文已明确提供当前刊期日期的阅读足迹，则无需重复查询同一日期，仅在需要对照其他日期足迹时调用。',
-      inputSchema: _objectSchema(
-        <String, Object?>{
-          'date': <String, Object?>{
-            'type': 'string',
-            'description': '本地日期 YYYY-MM-DD（精确匹配目标日，不要自行减一天）',
-          },
-          'min_reply_delta': <String, Object?>{
-            'type': 'integer',
-            'minimum': 1,
-            'description': '追更最小回复增量阈值（默认 5）',
-          },
-        },
-        required: const <String>['date'],
-      ),
+      description: spec.description,
+      inputSchema: spec.schema,
       fn: (input, ctx) async {
         cancelToken.throwIfCancelled();
         final date = input['date']?.toString().trim() ?? '';
@@ -915,25 +967,27 @@ class DejavuAgentToolset {
 
   // 8. web_search(query, freshness?, max_results?)
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> webSearchTool() {
+    final spec = _toolSpec(
+      AiPromptKey.toolWebSearch,
+      '端侧免 Key 联网检索工具，单次上限 5 条摘要（≤ 160 字/条）、单轮会话上限 3 次调用，产出 [W#] 证据。',
+      <String, Object?>{
+        'query': <String, Object?>{'type': 'string'},
+        'freshness': <String, Object?>{
+          'type': 'string',
+          'enum': ['day', 'week', 'month', 'year'],
+        },
+        'max_results': <String, Object?>{
+          'type': 'integer',
+          'minimum': 1,
+          'maximum': 5,
+        },
+      },
+      required: const <String>['query'],
+    );
     return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
       name: 'web_search',
-      description:
-          '端侧免 Key 联网检索工具，单次上限 5 条摘要（≤ 160 字/条）、单轮会话上限 3 次调用，产出 [W#] 证据。',
-      inputSchema: _objectSchema(
-        <String, Object?>{
-          'query': <String, Object?>{'type': 'string'},
-          'freshness': <String, Object?>{
-            'type': 'string',
-            'enum': ['day', 'week', 'month', 'year'],
-          },
-          'max_results': <String, Object?>{
-            'type': 'integer',
-            'minimum': 1,
-            'maximum': 5,
-          },
-        },
-        required: const <String>['query'],
-      ),
+      description: spec.description,
+      inputSchema: spec.schema,
       fn: (input, ctx) async {
         cancelToken.throwIfCancelled();
         if (_webSearchCalls >= _maxWebSearchCallsPerSession) {
@@ -993,16 +1047,19 @@ class DejavuAgentToolset {
 
   // 9. fetch_url(url, focus_hint?)
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> fetchUrlTool() {
+    final spec = _toolSpec(
+      AiPromptKey.toolFetchUrl,
+      '直读帖内外链或网页正文（受 SSRF 防护与大小限流保护），产出 [W#] 证据。',
+      <String, Object?>{
+        'url': <String, Object?>{'type': 'string'},
+        'focus_hint': <String, Object?>{'type': 'string'},
+      },
+      required: const <String>['url'],
+    );
     return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
       name: 'fetch_url',
-      description: '直读帖内外链或网页正文（受 SSRF 防护与大小限流保护），产出 [W#] 证据。',
-      inputSchema: _objectSchema(
-        <String, Object?>{
-          'url': <String, Object?>{'type': 'string'},
-          'focus_hint': <String, Object?>{'type': 'string'},
-        },
-        required: const <String>['url'],
-      ),
+      description: spec.description,
+      inputSchema: spec.schema,
       fn: (input, ctx) async {
         cancelToken.throwIfCancelled();
         final url = input['url']?.toString().trim() ?? '';

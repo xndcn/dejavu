@@ -265,6 +265,9 @@ class DailyRecapService {
         modelName: request.model,
         webSearchEnabled: webSearchEnabled,
       );
+      final toolOverrides = agentForum != null
+          ? await request.prompts.loadOverrideMap()
+          : const <AiPromptKey, PromptOverride>{};
       final tools = agentForum != null
           ? DejavuAgentToolset(
               forum: agentForum,
@@ -272,17 +275,21 @@ class DailyRecapService {
               cancelToken: cancelToken,
               webSearchConfig: request.webSearchConfig,
               threadAliases: threadAliases,
+              prompts: request.prompts,
+              promptOverrides: toolOverrides,
             ).forIntelligence(webEnabled: webSearchEnabled)
           : const <Never>[];
+      final agentSystemPrompt = await resolveAgentToolSystemPrompt(
+        prompts: request.prompts,
+        basePrompt: prompt.text,
+        webSearchEnabled: webSearchEnabled,
+        useNativeWebSearch: useNativeSearch,
+        isThreadScope: false,
+      );
       final agentRes = await request.runAgent(
         source.siteId,
         AiFeature.dailyRecap,
-        systemPrompt: buildAgentToolSystemPrompt(
-          basePrompt: prompt.text,
-          webSearchEnabled: webSearchEnabled,
-          useNativeWebSearch: useNativeSearch,
-          isThreadScope: false,
-        ),
+        systemPrompt: agentSystemPrompt,
         messages: <LlmMessage>[LlmMessage.user(userMaterial)],
         tools: tools,
         maxTurns: 5,

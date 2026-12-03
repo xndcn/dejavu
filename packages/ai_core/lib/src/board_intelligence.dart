@@ -2,6 +2,7 @@ import 'package:forum_core/forum_core.dart';
 
 import 'prompt_registry.dart';
 import 'stores.dart';
+import 'trade_intelligence.dart';
 
 abstract interface class BoardAiExtension {
   String get id;
@@ -77,6 +78,21 @@ class BoardIntelligence {
         for (final extension in _enabled)
           extension.editionInstruction(key, sources),
       ].where((s) => s.isNotEmpty).join('\n');
+  Future<String> resolveEditionInstruction(
+    AiPromptKey key,
+    Iterable<EditionSource> sources,
+    PromptRegistry prompts,
+  ) async {
+    final parts = <String>[];
+    for (final extension in _enabled) {
+      final text = extension is TradeIntelligence
+          ? await extension.resolveEditionInstruction(key, sources, prompts)
+          : extension.editionInstruction(key, sources);
+      if (text.trim().isNotEmpty) parts.add(text.trim());
+    }
+    return parts.join(String.fromCharCode(10));
+  }
+
   Set<String> get sectionTitles => {
     for (final extension in _enabled) ...extension.sectionTitles,
   };

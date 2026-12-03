@@ -115,12 +115,13 @@ class TopicBroadsheetService {
     );
     final prompt = await request.prompts.resolve(
       AiPromptKey.topicBroadsheet,
-      variables: editionVariables(
+      variables: await resolveEditionVariables(
         dateKey,
         topics,
         extension: source.intelligence,
         key: AiPromptKey.topicBroadsheet,
         sources: sources,
+        prompts: request.prompts,
       ),
     );
     onProgress?.call(
@@ -152,6 +153,9 @@ class TopicBroadsheetService {
         modelName: request.model,
         webSearchEnabled: webSearchEnabled,
       );
+      final toolOverrides = agentForum != null
+          ? await request.prompts.loadOverrideMap()
+          : const <AiPromptKey, PromptOverride>{};
       final tools = agentForum != null
           ? DejavuAgentToolset(
               forum: agentForum,
@@ -159,17 +163,21 @@ class TopicBroadsheetService {
               cancelToken: cancelToken,
               webSearchConfig: request.webSearchConfig,
               threadAliases: threadAliases,
+              prompts: request.prompts,
+              promptOverrides: toolOverrides,
             ).forIntelligence(webEnabled: webSearchEnabled)
           : const <Never>[];
+      final agentSystemPrompt = await resolveAgentToolSystemPrompt(
+        prompts: request.prompts,
+        basePrompt: prompt.text,
+        webSearchEnabled: webSearchEnabled,
+        useNativeWebSearch: useNativeSearch,
+        isThreadScope: false,
+      );
       final agentRes = await request.runAgent(
         source.siteId,
         AiFeature.topicBroadsheet,
-        systemPrompt: buildAgentToolSystemPrompt(
-          basePrompt: prompt.text,
-          webSearchEnabled: webSearchEnabled,
-          useNativeWebSearch: useNativeSearch,
-          isThreadScope: false,
-        ),
+        systemPrompt: agentSystemPrompt,
         messages: <LlmMessage>[LlmMessage.user(material)],
         tools: tools,
         maxTurns: 5,

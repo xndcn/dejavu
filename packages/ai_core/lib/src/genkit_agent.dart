@@ -8,6 +8,7 @@ import 'package:genkit/lite.dart' as gk;
 import 'citations.dart';
 import 'llm_provider.dart';
 import 'openai_compatible_provider.dart';
+import 'prompt_registry.dart';
 import 'step_ledger.dart';
 import 'stores.dart';
 import 'token_estimator.dart';
@@ -449,6 +450,7 @@ class GenkitAgentRunner {
     this.budget = const AiBudgetConfig(),
     this.clock = DateTime.now,
     this.webSearchConfig = const AiWebSearchConfig(),
+    this.prompts = const PromptRegistry(),
   });
 
   final LlmProvider provider;
@@ -457,6 +459,7 @@ class GenkitAgentRunner {
   final AiBudgetConfig budget;
   final DateTime Function() clock;
   final AiWebSearchConfig webSearchConfig;
+  final PromptRegistry prompts;
 
   Future<AgentRunResult> run({
     required String siteId,
@@ -641,6 +644,9 @@ class GenkitAgentRunner {
           cancelToken: cancelToken,
           featureTag: feature.name,
         );
+        final synthesisInstruction = await prompts.resolveInstruction(
+          AiPromptKey.agentMaxTurnsSynthesis,
+        );
         final synthRes = await gk.generate<dynamic, Map<String, dynamic>>(
           model: finalModel,
           messages: <gk.Message>[
@@ -648,7 +654,11 @@ class GenkitAgentRunner {
             gk.Message(
               role: gk.Role.user,
               content: <gk.Part>[
-                gk.TextPart(text: '请不再调用工具，立即基于已收集的所有证据给出完整中文回答。'),
+                gk.TextPart(
+                  text: synthesisInstruction.isNotEmpty
+                      ? synthesisInstruction
+                      : '请不再调用工具，立即基于已收集的所有证据给出完整中文回答。',
+                ),
               ],
             ),
           ],

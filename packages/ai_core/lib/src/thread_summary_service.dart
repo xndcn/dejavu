@@ -203,12 +203,22 @@ class ThreadSummaryService {
       coveredPostCount = posts.length;
     }
 
+    final incrementalInstruction = previousSummaryMd != null
+        ? await prompts.resolveInstruction(
+            AiPromptKey.summaryIncrementalInstruction,
+            variables: <String, String>{
+              'title': threadTitle,
+              'previous_count': '${existing?.coveredPostCount ?? 0}',
+            },
+          )
+        : null;
     final singleMessages = _buildSingleMessages(
       title: threadTitle,
       body: compressed.joinUnits(),
       system: prompt.text,
       previousSummary: previousSummaryMd,
       previousCount: existing?.coveredPostCount ?? 0,
+      incrementalInstruction: incrementalInstruction,
     );
     final estimatedSingle = estimator.estimateMessages(singleMessages);
     if (estimatedSingle > 20000) {
@@ -238,6 +248,7 @@ class ThreadSummaryService {
         modelName: model,
         webSearchEnabled: webSearchEnabled,
       );
+      final toolOverrides = await prompts.loadOverrideMap();
       final tools =
           DejavuAgentToolset(
             forum: agentForum!,
@@ -246,6 +257,8 @@ class ThreadSummaryService {
             webSearchConfig: webSearchConfig,
             webSearchEngine: webSearchEngine,
             urlFetcher: urlFetcher,
+            prompts: prompts,
+            promptOverrides: toolOverrides,
           ).forThreadSummary(
             webEnabled: webSearchEnabled,
             includeForumCache: mode == SummaryMode.trade,
@@ -260,6 +273,13 @@ class ThreadSummaryService {
         ),
       );
       onStageChange?.call(canIncremental ? '正在增量更新总结…' : '正在生成总结…');
+      final agentSystemPrompt = await resolveAgentToolSystemPrompt(
+        prompts: prompts,
+        basePrompt: singleMessages.first.content,
+        webSearchEnabled: webSearchEnabled,
+        useNativeWebSearch: useNativeSearch,
+        isThreadScope: true,
+      );
       final agentResult =
           await GenkitAgentRunner(
             provider: provider,
@@ -268,15 +288,11 @@ class ThreadSummaryService {
             budget: budget,
             clock: _clock,
             webSearchConfig: webSearchConfig,
+            prompts: prompts,
           ).run(
             siteId: siteId,
             feature: AiFeature.threadSummary,
-            systemPrompt: buildAgentToolSystemPrompt(
-              basePrompt: singleMessages.first.content,
-              webSearchEnabled: webSearchEnabled,
-              useNativeWebSearch: useNativeSearch,
-              isThreadScope: true,
-            ),
+            systemPrompt: agentSystemPrompt,
             messages: singleMessages.skip(1).toList(),
             tools: tools,
             maxTurns: 5,
@@ -450,6 +466,15 @@ class ThreadSummaryService {
       partials.add(res.text.trim());
     }
 
+    final finalMergeHeader = await prompts.resolveInstruction(
+      AiPromptKey.summaryChunkMergeInstruction,
+      variables: <String, String>{'title': title, 'merge_stage': '合并最终总结'},
+    );
+    final midMergeHeader = await prompts.resolveInstruction(
+      AiPromptKey.summaryChunkMergeInstruction,
+      variables: <String, String>{'title': title, 'merge_stage': '压缩中间摘要'},
+    );
+
     // Hierarchical merge up to maxMergeDepth.
     var level = partials;
     var depth = 0;
@@ -473,6 +498,7 @@ class ThreadSummaryService {
         partialsBody: combined,
         system: system,
         isFinal: true,
+        mergeHeader: finalMergeHeader,
       );
       final est = estimator.estimateMessages(finalMessages);
       if (est <= inputBudget) {
@@ -498,6 +524,7 @@ class ThreadSummaryService {
           partialsBody: candidate.join('\n\n---\n\n'),
           system: system,
           isFinal: false,
+          mergeHeader: midMergeHeader,
         );
         if (currentGroup.isNotEmpty &&
             estimator.estimateMessages(testMsg) > inputBudget) {
@@ -516,6 +543,7 @@ class ThreadSummaryService {
             partialsBody: currentGroup.join('\n\n---\n\n'),
             system: system,
             isFinal: false,
+            mergeHeader: midMergeHeader,
           );
           final res = await _runStreamed(
             groupMsg,
@@ -538,6 +566,7 @@ class ThreadSummaryService {
           partialsBody: currentGroup.join('\n\n---\n\n'),
           system: system,
           isFinal: false,
+          mergeHeader: midMergeHeader,
         );
         final res = await _runStreamed(
           groupMsg,
@@ -569,6 +598,7 @@ class ThreadSummaryService {
       partialsBody: level.single,
       system: system,
       isFinal: true,
+      mergeHeader: finalMergeHeader,
     );
     final res = await _runStreamed(
       finalMsg,
@@ -731,15 +761,21 @@ class ThreadSummaryService {
     required String system,
     String? previousSummary,
     int previousCount = 0,
+    String? incrementalInstruction,
   }) {
     if (previousSummary != null && previousSummary.isNotEmpty) {
+      final tail =
+          (incrementalInstruction != null &&
+              incrementalInstruction.trim().isNotEmpty)
+          ? incrementalInstruction.trim()
+          : '请在已有总结基础上融合新增楼层，严格按既定小节输出完整的新总结，并保留准确的 [n] 来源编号。';
       return <LlmMessage>[
         LlmMessage.system(system),
         LlmMessage.user(
           '帖子标题：$title\n\n'
           '已有总结（已覆盖前 $previousCount 楼）：\n$previousSummary\n\n'
           '新增楼层：\n$body\n\n'
-          '请在已有总结基础上融合新增楼层，严格按既定小节输出完整的新总结，并保留准确的 [n] 来源编号。',
+          '$tail',
         ),
       ];
     }
@@ -767,12 +803,14 @@ class ThreadSummaryService {
     required String partialsBody,
     required String system,
     required bool isFinal,
+    String? mergeHeader,
   }) {
+    final header = (mergeHeader != null && mergeHeader.trim().isNotEmpty)
+        ? mergeHeader.trim()
+        : '${isFinal ? "合并最终总结" : "压缩中间摘要"}\n以下是各段要点：';
     return <LlmMessage>[
       LlmMessage.system(system),
-      LlmMessage.user(
-        '帖子标题：$title\n${isFinal ? "合并最终总结" : "压缩中间摘要"}\n以下是各段要点：\n\n$partialsBody',
-      ),
+      LlmMessage.user('帖子标题：$title\n$header\n\n$partialsBody'),
     ];
   }
 

@@ -842,11 +842,22 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(prefs.getString('aiUserInterests'), 'NAS 与摄影');
-      final workshop = find.text('提示词工坊 · 已自定义 0/8 项');
+      final workshop = find.text('提示词工坊 · 已自定义 0/30 项');
       await tester.ensureVisible(workshop);
       await tester.pumpAndSettle();
       await tester.tap(workshop);
       await tester.pumpAndSettle();
+      expect(find.text('工具与联网策略'), findsOneWidget);
+      expect(find.text('版块扩展'), findsOneWidget);
+      expect(find.text('内部控制语 · 高级'), findsOneWidget);
+      expect(find.text('工具定义与 Schema · 高级'), findsOneWidget);
+      expect(find.text('推荐追问刷新'), findsOneWidget);
+      expect(find.text('单楼快捷解读'), findsOneWidget);
+      expect(find.text('单帖联网策略'), findsOneWidget);
+      expect(find.text('情报联网策略'), findsOneWidget);
+      expect(find.text('交易比价补充'), findsOneWidget);
+      expect(find.text('交易市场切面'), findsOneWidget);
+      expect(find.text('工具 · peek_thread'), findsOneWidget);
       final core = find.widgetWithText(TextField, '核心编辑指令');
       await tester.ensureVisible(core);
       await tester.enterText(core, '优先关注 ');
@@ -870,6 +881,13 @@ void main() {
       await tester.tap(find.text('预览最终拼装'));
       await tester.pumpAndSettle();
       expect(find.textContaining('优先关注 NAS 与摄影'), findsOneWidget);
+      expect(find.text('对比出厂默认'), findsOneWidget);
+      await tester.tap(find.text('对比出厂默认'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SelectableText>(find.byType(SelectableText).last).data,
+        contains('提炼主题背景、核心结论与主要分歧'),
+      );
       Navigator.of(tester.element(find.byType(SelectableText).last)).pop();
       await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
@@ -886,6 +904,89 @@ void main() {
       await tester.tap(find.text('确认恢复默认？'));
       await tester.pumpAndSettle();
       expect(await DriftPromptOverrideStore(db).list(), isEmpty);
+
+      // Verify unknown-variable warning & policy-only editor without fullOverride toggle.
+      final webPolicyBtn = find.widgetWithText(EditorialButton, '单帖联网策略');
+      await tester.ensureVisible(webPolicyBtn);
+      await tester.tap(webPolicyBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('自定义完整系统提示词'), findsNothing);
+      await tester.ensureVisible(core);
+      await tester.enterText(core, '优先查证官方参数 {{invalid_placeholder}}');
+      await tester.pump();
+      expect(find.textContaining('{{invalid_placeholder}}'), findsWidgets);
+      expect(find.textContaining('包含当前场景未提供的占位符'), findsOneWidget);
+      await tester.ensureVisible(find.text('保存'));
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(
+        (await DriftPromptOverrideStore(
+          db,
+        ).load(AiPromptKey.agentWebThreadPolicy))!.customInstruction,
+        '优先查证官方参数 {{invalid_placeholder}}',
+      );
+      await tester.tap(find.text('恢复默认'));
+      await tester.pump();
+      await tester.tap(find.text('确认恢复默认？'));
+      await tester.pumpAndSettle();
+      expect(await DriftPromptOverrideStore(db).list(), isEmpty);
+
+      // Verify search filter, tool schema warning, JSON validation, and save/resetAll.
+      final searchField = find.byKey(const Key('prompt_workshop_search'));
+      await tester.ensureVisible(searchField);
+      await tester.enterText(searchField, 'peek_thread');
+      await tester.pumpAndSettle();
+      final toolBtn = find.widgetWithText(EditorialButton, '工具 · peek_thread');
+      expect(toolBtn, findsOneWidget);
+      await tester.tap(toolBtn);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('高级工具定义'), findsOneWidget);
+      final schemaSwitch = find.byKey(
+        const Key('prompt_workshop_schema_switch'),
+      );
+      await tester.ensureVisible(schemaSwitch);
+      await tester.tap(schemaSwitch);
+      await tester.pumpAndSettle();
+      expect(find.text('解锁编辑参数 JSON Schema？'), findsOneWidget);
+      await tester.tap(find.text('确认解锁'));
+      await tester.pumpAndSettle();
+      final schemaEditor = find.byKey(
+        const Key('prompt_workshop_schema_editor'),
+      );
+      await tester.ensureVisible(schemaEditor);
+      await tester.enterText(schemaEditor, '{bad json');
+      await tester.pump();
+      expect(find.textContaining('JSON Schema 校验失败'), findsOneWidget);
+      expect(
+        tester
+            .widget<EditorialButton>(find.widgetWithText(EditorialButton, '保存'))
+            .onPressed,
+        isNull,
+      );
+      await tester.enterText(
+        schemaEditor,
+        '{"type":"object","properties":{"thread_id":{"type":"string","description":"帖子ID"}},"required":["thread_id"]}',
+      );
+      await tester.pump();
+      expect(find.textContaining('JSON Schema 校验失败'), findsNothing);
+      await tester.ensureVisible(find.text('保存'));
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(
+        (await DriftPromptOverrideStore(
+          db,
+        ).load(AiPromptKey.toolPeekThread))?.fullOverride,
+        isTrue,
+      );
+      final resetAllBtn = find.text('全部恢复默认');
+      await tester.ensureVisible(resetAllBtn);
+      await tester.tap(resetAllBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认全部恢复'));
+      await tester.pumpAndSettle();
+      expect(await DriftPromptOverrideStore(db).list(), isEmpty);
+      await tester.enterText(searchField, '');
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('返回 AI 引擎'));
       await tester.tap(find.text('返回 AI 引擎'));
       await tester.pumpAndSettle();
@@ -2614,6 +2715,239 @@ void main() {
       expect(state.readerMinimapEnabled, isFalse);
       expect(state.readerMinimapDesktopMode, ReaderMinimapDesktopMode.hover);
       expect(state.readerMinimapDwellPrefetch, isFalse);
+    },
+  );
+
+  testWidgets(
+    'PromptWorkshop passes dual-platform narrow 320px/1.5x mobile push & desktop 3-theme walkthrough with zero overflow',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final adapter = _SettingsStubAdapter();
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(null),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      addTearDown(scheduler.close);
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+
+      // 1. Mobile Compact 320px @ 1.5x text scale push-page walkthrough across SongYan dark theme
+      await tester.binding.setSurfaceSize(const Size(320, 680));
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.songYan),
+            home: const AiEngineSettingsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final openWorkshop = find.text('提示词工坊 · 已自定义 0/30 项');
+      await tester.ensureVisible(openWorkshop);
+      await tester.tap(openWorkshop);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('AI 提示词工坊'), findsWidgets);
+
+      // Search for tool_list_board_threads on 320px narrow screen & verify zero overflow
+      final search = find.byKey(const Key('prompt_workshop_search'));
+      await tester.ensureVisible(search);
+      await tester.enterText(search, 'list_board_threads');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('不在筛选结果中'), findsOneWidget);
+      final listToolBtn = find.widgetWithText(
+        EditorialButton,
+        '工具 · list_board_threads',
+      );
+      await tester.ensureVisible(listToolBtn);
+      await tester.tap(listToolBtn);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('高级工具定义'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Unlock schema, verify invalid schema blocks both Save and Preview, then valid schema saves
+      final schemaSwitch = find.byKey(
+        const Key('prompt_workshop_schema_switch'),
+      );
+      await tester.ensureVisible(schemaSwitch);
+      await tester.tap(schemaSwitch);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认解锁'));
+      await tester.pumpAndSettle();
+
+      final schemaEditor = find.byKey(
+        const Key('prompt_workshop_schema_editor'),
+      );
+      await tester.ensureVisible(schemaEditor);
+      await tester.enterText(schemaEditor, '{"type":"array"}');
+      await tester.pump();
+      expect(
+        tester
+            .widget<EditorialButton>(find.widgetWithText(EditorialButton, '保存'))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester
+            .widget<EditorialButton>(
+              find.widgetWithText(EditorialButton, '预览最终拼装'),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      // Insert {{board_list}} into focused schema editor, then fix to valid JSON & preview
+      await tester.enterText(
+        schemaEditor,
+        '{"type":"object","properties":{"board_id":{"type":"string","description":"可用：{{board_list}}"}},"required":["board_id"]}',
+      );
+      await tester.pump();
+      expect(find.textContaining('JSON Schema 校验失败'), findsNothing);
+      final previewBtn = find.widgetWithText(EditorialButton, '预览最终拼装');
+      await tester.ensureVisible(previewBtn);
+      await tester.tap(previewBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('工具定义预览'), findsOneWidget);
+      expect(find.textContaining('2 (Discovery)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      Navigator.of(tester.element(find.byType(SelectableText).last)).pop();
+      await tester.pumpAndSettle();
+
+      // Save and verify back navigation updates mobile AI Engine count
+      final saveBtn = find.widgetWithText(EditorialButton, '保存');
+      await tester.ensureVisible(saveBtn);
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text('提示词工坊 · 已自定义 1/30 项'), findsOneWidget);
+
+      // 2. Desktop Expanded 1280x820 walkthrough on XuanQi dark theme + trade extension toggle
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.binding.setSurfaceSize(const Size(1280, 820));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
+            home: Scaffold(
+              body: SettingsPage(
+                onLoggedOut: () {},
+                providerBuilder: (_) => _SettingsStubLlm(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('me_menu_ai')));
+      await tester.pumpAndSettle();
+      final desktopWorkshop = find.text('提示词工坊 · 已自定义 1/30 项');
+      await tester.ensureVisible(desktopWorkshop);
+      await tester.pumpAndSettle();
+      await tester.tap(desktopWorkshop);
+      await tester.pumpAndSettle();
+
+      // Filter "仅看已自定义 (1)" should surface the saved tool override
+      final onlyCustom = find.text('仅看已自定义 (1)');
+      await tester.ensureVisible(onlyCustom);
+      await tester.tap(onlyCustom);
+      await tester.pumpAndSettle();
+      expect(
+        find.widgetWithText(EditorialButton, '工具 · list_board_threads · 已自定义'),
+        findsOneWidget,
+      );
+
+      // Disable trade extension live -> count drops from 30 to 27 cleanly
+      await container
+          .read(appSettingsProvider.notifier)
+          .setTradeExtensionEnabled(false);
+      await tester.pumpAndSettle();
+      expect(find.text('已自定义 1/27 项'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Verify full assembled system prompt overview sheet (scenarios + web modes + tool schemas)
+      final fullPreviewBtn = find.byKey(
+        const Key('prompt_workshop_full_preview_btn'),
+      );
+      await tester.ensureVisible(fullPreviewBtn);
+      await tester.tap(fullPreviewBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('全量系统提示词总览'), findsOneWidget);
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.byKey(const Key('full_assembly_preview_text')),
+            )
+            .data,
+        contains('【联网检索已开启 · 证据优先级】'),
+      );
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.byKey(const Key('full_assembly_preview_text')),
+            )
+            .data,
+        isNot(contains('3. ')),
+      );
+      await tester.tap(find.byKey(const Key('full_preview_toggle_tools')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.byKey(const Key('full_assembly_preview_text')),
+            )
+            .data,
+        contains('附加 Agent 工具清单'),
+      );
+      Navigator.of(tester.element(find.byType(SelectableText).last)).pop();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(db.close);
+      container.dispose();
     },
   );
 }

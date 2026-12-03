@@ -32,7 +32,7 @@
 
 [单帖面板](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) 恢复每帖独立的问答、动态追问和楼层映射，采用非对称问题气泡、Studio Indigo 左侧回答发丝线与桌面悬浮箭头微动效，支持编辑重问横幅、重试、带瞬态「已复制」反馈的复制与自适应确认新对话。页码、分段与生成状态可见，流式正文合批显示。点按 AI 动态追问卡直接生成，长按填入输入框微调。
 
-[提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 提供八种场景分组、未保存更改提示、变量芯片点击插入及说明图例、自动保护的输出格式约束折叠卡、完整自定义双按钮确认、变量替换预览（支持带反馈复制）及单项二次确认恢复默认。阅读偏好与提示词入口以独立分组卡片呈现在设置页，预窥默认开启。[设置入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart) · [情报与问答回归](../../apps/dejavu/test/ai_studio_test.dart)
+[提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 按六类功能域（单帖阅读 / AI 情报中心 / 工具与联网策略 / 版块扩展 / 内部控制语 · 高级 / 工具定义与 Schema · 高级，默认开启交易扩展时共 30 项）呈现全部生产提示词、内部控制语与 9 个 Agent 工具描述/JSON Schema，内置搜索框与「仅看已自定义」筛选、顶栏「查看全量拼装」总览面板（支持按运行场景与离线/端侧联网/原生联网模式拼装全部系统提示词、查看本次拼装模块链路、可选附带工具 Schema 并与出厂默认对比）、高级分组风险警示横幅、场景作用说明、未保存更改提示、变量芯片点击插入及说明图例、未知占位符实时警告、自动保护的输出格式约束折叠卡、工具 JSON Schema 二次确认解锁与实时语法/结构校验（校验失败禁用保存与预览）、变量替换预览（支持「当前草稿 / 对比出厂默认」切换与带反馈复制）、单项二次确认恢复默认及全局弹窗确认「全部恢复默认」。阅读偏好与提示词入口以独立分组卡片呈现在设置页，预窥默认开启。[设置入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart) · [情报与问答回归](../../apps/dejavu/test/ai_studio_test.dart)
 
 - 2026-11-27 使用已登录的 4D4Y 会话和配置的模型端点实际验证了预窥与跳过、跨帖比价、从专题引用打开原帖以及跨帖恢复动态追问。[联调记录](../validation.md#三核情报与持久追问的真实联调)
 

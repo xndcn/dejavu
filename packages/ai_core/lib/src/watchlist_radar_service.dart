@@ -147,12 +147,13 @@ class WatchlistRadarService {
     final date = localDateKey(request.clock().toLocal());
     final prompt = await request.prompts.resolve(
       AiPromptKey.watchlistRadar,
-      variables: editionVariables(
+      variables: await resolveEditionVariables(
         date,
         topics,
         extension: source.intelligence,
         key: AiPromptKey.watchlistRadar,
         sources: sources,
+        prompts: request.prompts,
       ),
     );
     onProgress?.call(twoStage(2, 'AI 提炼关注主题简报', '已匹配 ${sources.length} 篇', .5));
@@ -182,6 +183,9 @@ class WatchlistRadarService {
         modelName: request.model,
         webSearchEnabled: webSearchEnabled,
       );
+      final toolOverrides = agentForum != null
+          ? await request.prompts.loadOverrideMap()
+          : const <AiPromptKey, PromptOverride>{};
       final tools = agentForum != null
           ? DejavuAgentToolset(
               forum: agentForum,
@@ -189,17 +193,21 @@ class WatchlistRadarService {
               cancelToken: cancelToken,
               webSearchConfig: request.webSearchConfig,
               threadAliases: threadAliases,
+              prompts: request.prompts,
+              promptOverrides: toolOverrides,
             ).forIntelligence(webEnabled: webSearchEnabled)
           : const <Never>[];
+      final agentSystemPrompt = await resolveAgentToolSystemPrompt(
+        prompts: request.prompts,
+        basePrompt: prompt.text,
+        webSearchEnabled: webSearchEnabled,
+        useNativeWebSearch: useNativeSearch,
+        isThreadScope: false,
+      );
       final agentRes = await request.runAgent(
         source.siteId,
         AiFeature.watchlistRadar,
-        systemPrompt: buildAgentToolSystemPrompt(
-          basePrompt: prompt.text,
-          webSearchEnabled: webSearchEnabled,
-          useNativeWebSearch: useNativeSearch,
-          isThreadScope: false,
-        ),
+        systemPrompt: agentSystemPrompt,
         messages: <LlmMessage>[LlmMessage.user(lines.join(nl))],
         tools: tools,
         maxTurns: 5,

@@ -423,12 +423,13 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
       };
       final prompt = await registry.resolve(
         key,
-        variables: editionVariables(
+        variables: await resolveEditionVariables(
           loaded?.dateKey ?? _date,
           _topics,
           extension: _source.intelligence,
           key: key,
           sources: loaded?.sources ?? [],
+          prompts: registry,
         ),
       );
       var matches = <WatchlistHit>[];

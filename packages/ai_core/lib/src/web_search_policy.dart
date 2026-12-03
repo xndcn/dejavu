@@ -1,4 +1,5 @@
 import 'citations.dart';
+import 'prompt_registry.dart';
 
 /// Unified hybrid web-search mode persisted in user preferences.
 enum AiWebSearchMode {
@@ -128,45 +129,341 @@ String buildAgentToolSystemPrompt({
   required bool webSearchEnabled,
   required bool useNativeWebSearch,
   bool isThreadScope = true,
+  String? customWebPolicy,
+  String? customEditionToolGuide,
+  String? customWebCitationNative,
+  String? customWebCitationClient,
+  String? customOfflineCitationHint,
 }) {
   final lines = <String>[basePrompt.trimRight(), ''];
   if (!isThreadScope) {
-    lines.addAll(const <String>[
-      '【论坛工具调用规范】',
-      '- 材料中的帖子已标注真实 `thread_id` 与 `board_id`；如需补看某篇候选帖正文或最新进展，请直接传该 `thread_id`（或材料编号如 `T4`）调用 `peek_thread`，不要用长标题去 `search_forum_cache` 反查。',
-      '- `search_forum_cache` 仅用于 1–2 个核心关键词的历史跨帖检索；上下文已提供的目标日期阅读足迹与候选目录无需重复调用 `get_reading_footprint` 或 `list_board_threads`。',
-    ]);
-  }
-  if (webSearchEnabled) {
-    if (isThreadScope) {
-      lines.addAll(const <String>[
-        '【联网检索已开启 · 证据优先级】',
-        '1. 优先依据本帖内容回答，帖内事实或观点须用对应楼层 [n] 标注；若通过工具查阅了关联帖子请用 [T#] 标注。',
-        '2. 当本帖未提及、帖内价格/参数/状态可能已过时，或用户询问帖外事实、最新行情或明确要求联网查证时，上述「严格依据本帖 / 未提及仅说明」限制自动放宽：请主动使用联网搜索工具核实，并将检索到的最新事实写入回答，明确区分「帖内信息」与「联网核实结果」（若存在时间差或冲突请如实披露）。',
-      ]);
+    final guide = customEditionToolGuide?.trim() ?? '';
+    lines.add('【论坛工具调用规范】');
+    if (guide.isNotEmpty) {
+      lines.add(guide);
     } else {
       lines.addAll(const <String>[
-        '【联网检索已开启】',
-        '以论坛材料 [T#] 为主；当涉及外部事件、最新行情、官方发布或需核验背景事实时，请主动使用联网搜索补充核实并标注时间口径。',
+        '- 材料中的帖子已标注真实 `thread_id` 与 `board_id`；如需补看某篇候选帖正文或最新进展，请直接传该 `thread_id`（或材料编号如 `T4`）调用 `peek_thread`，不要用长标题去 `search_forum_cache` 反查。',
+        '- `search_forum_cache` 仅用于 1–2 个核心关键词的历史跨帖检索；上下文已提供的目标日期阅读足迹与候选目录无需重复调用 `get_reading_footprint` 或 `list_board_threads`。',
       ]);
     }
-    if (useNativeWebSearch) {
+  }
+  if (webSearchEnabled) {
+    final trimmedPolicy = customWebPolicy?.trim() ?? '';
+    if (isThreadScope) {
+      lines.add('【联网检索已开启 · 证据优先级】');
+      if (trimmedPolicy.isNotEmpty) {
+        lines.add(trimmedPolicy);
+      } else {
+        lines.addAll(const <String>[
+          '- 优先依据本帖内容回答，帖内事实或观点须用对应楼层 [n] 标注；若通过工具查阅了关联帖子请用 [T#] 标注。',
+          '- 当本帖未提及、帖内价格/参数/状态可能已过时，或用户询问帖外事实、最新行情或明确要求联网查证时，上述「严格依据本帖 / 未提及仅说明」限制自动放宽：请主动使用联网搜索工具核实，并将检索到的最新事实写入回答，明确区分「帖内信息」与「联网核实结果」（若存在时间差或冲突请如实披露）。',
+        ]);
+      }
+    } else {
+      lines.add('【联网检索已开启】');
       lines.add(
-        '3. 联网核实的外部结论请附带可验证的来源链接（如 Markdown 链接）；仅当调用端侧 `fetch_url` 工具拿到 `[W#]` 编号时才使用 `[W#]` 标注，不要凭空编造未返回的 `[W#]` 编号。',
+        trimmedPolicy.isNotEmpty
+            ? trimmedPolicy
+            : '- 以论坛材料 [T#] 为主；当涉及外部事件、最新行情、官方发布或需核验背景事实时，请主动使用联网搜索补充核实并标注时间口径。',
+      );
+    }
+    if (useNativeWebSearch) {
+      final nativeRule = customWebCitationNative?.trim() ?? '';
+      lines.add(
+        nativeRule.isNotEmpty
+            ? nativeRule
+            : '- 联网核实的外部结论请附带可验证的来源链接（如 Markdown 链接）；仅当调用端侧 `fetch_url` 工具拿到 `[W#]` 编号时才使用 `[W#]` 标注，不要凭空编造未返回的 `[W#]` 编号。',
       );
     } else {
+      final clientRule = customWebCitationClient?.trim() ?? '';
       lines.add(
-        '3. 调用 `web_search` 或 `fetch_url` 查阅到的联网与外链证据请使用工具返回的 [W#] 标注。',
+        clientRule.isNotEmpty
+            ? clientRule
+            : '- 调用 `web_search` 或 `fetch_url` 查阅到的联网与外链证据请使用工具返回的 [W#] 标注。',
       );
     }
   } else {
+    final offlineHint = customOfflineCitationHint?.trim() ?? '';
     lines.add(
-      isThreadScope
-          ? '若你调用工具查阅了关联帖子请使用 [T#] 标注。'
-          : '若你调用工具查阅了关联历史帖请使用 [T#] 标注。',
+      offlineHint.isNotEmpty
+          ? offlineHint
+          : (isThreadScope
+                ? '若你调用工具查阅了关联帖子请使用 [T#] 标注。'
+                : '若你调用工具查阅了关联历史帖请使用 [T#] 标注。'),
     );
   }
   return lines.join(String.fromCharCode(10));
+}
+
+/// Resolves all internal agent & web policy prompt overrides from [prompts]
+/// and assembles the full system prompt for an agent run.
+Future<String> resolveAgentToolSystemPrompt({
+  required PromptRegistry prompts,
+  required String basePrompt,
+  required bool webSearchEnabled,
+  required bool useNativeWebSearch,
+  bool isThreadScope = true,
+}) async {
+  final customWebPolicy = webSearchEnabled
+      ? await prompts.resolveInstruction(
+          isThreadScope
+              ? AiPromptKey.agentWebThreadPolicy
+              : AiPromptKey.agentWebEditionPolicy,
+        )
+      : null;
+  final customEditionToolGuide = !isThreadScope
+      ? await prompts.resolveInstruction(AiPromptKey.agentEditionToolGuide)
+      : null;
+  final customWebCitationNative = webSearchEnabled && useNativeWebSearch
+      ? await prompts.resolveInstruction(AiPromptKey.agentWebCitationNative)
+      : null;
+  final customWebCitationClient = webSearchEnabled && !useNativeWebSearch
+      ? await prompts.resolveInstruction(AiPromptKey.agentWebCitationClient)
+      : null;
+  final customOfflineCitationHint = !webSearchEnabled
+      ? await prompts.resolveInstruction(AiPromptKey.agentOfflineCitationHint)
+      : null;
+  return buildAgentToolSystemPrompt(
+    basePrompt: basePrompt,
+    webSearchEnabled: webSearchEnabled,
+    useNativeWebSearch: useNativeWebSearch,
+    isThreadScope: isThreadScope,
+    customWebPolicy: customWebPolicy,
+    customEditionToolGuide: customEditionToolGuide,
+    customWebCitationNative: customWebCitationNative,
+    customWebCitationClient: customWebCitationClient,
+    customOfflineCitationHint: customOfflineCitationHint,
+  );
+}
+
+/// Runtime web/tool mode for full system-prompt composition preview.
+enum FullPromptPreviewWebMode {
+  /// No web search; forum/local tools only.
+  offline('关闭联网（仅站内工具）'),
+
+  /// Client-side keyless waterfall (`web_search` + `fetch_url`).
+  clientWeb('端侧联网（[W#] 工具）'),
+
+  /// Vendor native web search (Markdown links + `fetch_url`).
+  nativeWeb('原生联网（厂商引擎）');
+
+  const FullPromptPreviewWebMode(this.label);
+  final String label;
+}
+
+/// Complete assembled runtime system prompt + attached tool specs for a
+/// production AI workflow scenario.
+final class FullSystemPromptPreview {
+  const FullSystemPromptPreview({
+    required this.scenarioKey,
+    required this.scenarioTitle,
+    required this.systemPrompt,
+    required this.includedPromptKeys,
+    required this.tools,
+  });
+
+  final AiPromptKey scenarioKey;
+  final String scenarioTitle;
+  final String systemPrompt;
+  final List<AiPromptKey> includedPromptKeys;
+  final List<({String name, String description, Map<String, Object?> schema})>
+  tools;
+}
+
+/// Composes the exact end-to-end runtime System Prompt and attached Agent tool
+/// declarations for a main production scenario, combining every relevant prompt
+/// piece (base instruction, protocol guard, trade extension addendum, forum
+/// tool guide, web policy, citation rule, and tool descriptions/schemas).
+FullSystemPromptPreview composeFullSystemPromptPreview({
+  required PromptRegistry registry,
+  required AiPromptKey scenarioKey,
+  Map<AiPromptKey, PromptOverride> overrides =
+      const <AiPromptKey, PromptOverride>{},
+  FullPromptPreviewWebMode webMode = FullPromptPreviewWebMode.clientWeb,
+  Map<String, String> variables = const <String, String>{},
+  bool includeTradeExtension = true,
+}) {
+  final def = registry.forKey(scenarioKey);
+  if (def == null) {
+    throw ArgumentError('未注册场景提示词 ${scenarioKey.name}');
+  }
+
+  final included = <AiPromptKey>[scenarioKey];
+  String resolvePart(AiPromptKey key) {
+    final partDef = registry.forKey(key);
+    if (partDef == null) return '';
+    final override = overrides[key];
+    final template = override?.customInstruction.trim().isNotEmpty == true
+        ? override!.customInstruction
+        : partDef.defaultInstruction;
+    return registry
+        .assemble(key, PromptOverride(key, template), variables: variables)
+        .text;
+  }
+
+  String resolveInstructionOnly(AiPromptKey key) {
+    final partDef = registry.forKey(key);
+    if (partDef == null) return '';
+    final override = overrides[key];
+    final template = override?.customInstruction.trim().isNotEmpty == true
+        ? override!.customInstruction
+        : partDef.defaultInstruction;
+    final values = <String, String>{
+      'user_interests': registry.userInterests,
+      ...variables,
+    };
+    return template
+        .split('\n')
+        .map((line) {
+          final variable = RegExp(r'\{\{(\w+)\}\}');
+          final placeholders = variable.allMatches(line);
+          if (placeholders.isNotEmpty &&
+              placeholders.every((m) => (values[m[1]] ?? '').trim().isEmpty)) {
+            final label = line.replaceAll(variable, '').trim();
+            if (label.isEmpty || label.endsWith('：') || label.endsWith(':')) {
+              return '';
+            }
+          }
+          return line
+              .replaceAllMapped(variable, (m) => values[m[1]]?.trim() ?? '')
+              .trimRight();
+        })
+        .join('\n')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
+  }
+
+  final effectiveVars = Map<String, String>.of(variables);
+  if (includeTradeExtension) {
+    if (scenarioKey == AiPromptKey.watchlistRadar &&
+        registry.forKey(AiPromptKey.tradeWatchlistAddendum) != null) {
+      included.add(AiPromptKey.tradeWatchlistAddendum);
+      effectiveVars['extension_instruction'] = resolveInstructionOnly(
+        AiPromptKey.tradeWatchlistAddendum,
+      );
+    } else if (scenarioKey == AiPromptKey.topicBroadsheet &&
+        registry.forKey(AiPromptKey.tradeBroadsheetAddendum) != null) {
+      included.add(AiPromptKey.tradeBroadsheetAddendum);
+      effectiveVars['extension_instruction'] = resolveInstructionOnly(
+        AiPromptKey.tradeBroadsheetAddendum,
+      );
+    }
+  }
+
+  final base = registry
+      .assemble(scenarioKey, overrides[scenarioKey], variables: effectiveVars)
+      .text;
+
+  // Standalone non-agent prompts (followup refresh / floor explain) do not wrap
+  // with buildAgentToolSystemPrompt.
+  if (scenarioKey == AiPromptKey.threadQaFollowups ||
+      scenarioKey == AiPromptKey.floorExplainQuestion) {
+    return FullSystemPromptPreview(
+      scenarioKey: scenarioKey,
+      scenarioTitle: def.title,
+      systemPrompt: base,
+      includedPromptKeys: included,
+      tools: const [],
+    );
+  }
+
+  final isThreadScope = !def.isEdition;
+  final webEnabled = webMode != FullPromptPreviewWebMode.offline;
+  final useNative = webMode == FullPromptPreviewWebMode.nativeWeb;
+
+  String? customEditionGuide;
+  if (!isThreadScope) {
+    included.add(AiPromptKey.agentEditionToolGuide);
+    customEditionGuide = resolvePart(AiPromptKey.agentEditionToolGuide);
+  }
+
+  String? customWebPolicy;
+  String? customNativeCite;
+  String? customClientCite;
+  String? customOfflineHint;
+  if (webEnabled) {
+    final policyKey = isThreadScope
+        ? AiPromptKey.agentWebThreadPolicy
+        : AiPromptKey.agentWebEditionPolicy;
+    included.add(policyKey);
+    customWebPolicy = resolveInstructionOnly(policyKey);
+    if (useNative) {
+      included.add(AiPromptKey.agentWebCitationNative);
+      customNativeCite = resolveInstructionOnly(
+        AiPromptKey.agentWebCitationNative,
+      );
+    } else {
+      included.add(AiPromptKey.agentWebCitationClient);
+      customClientCite = resolveInstructionOnly(
+        AiPromptKey.agentWebCitationClient,
+      );
+    }
+  } else {
+    included.add(AiPromptKey.agentOfflineCitationHint);
+    customOfflineHint = resolveInstructionOnly(
+      AiPromptKey.agentOfflineCitationHint,
+    );
+  }
+
+  final systemPrompt = buildAgentToolSystemPrompt(
+    basePrompt: base,
+    webSearchEnabled: webEnabled,
+    useNativeWebSearch: useNative,
+    isThreadScope: isThreadScope,
+    customWebPolicy: customWebPolicy,
+    customEditionToolGuide: customEditionGuide,
+    customWebCitationNative: customNativeCite,
+    customWebCitationClient: customClientCite,
+    customOfflineCitationHint: customOfflineHint,
+  );
+
+  final toolEntries = <(String, AiPromptKey)>[
+    if (scenarioKey == AiPromptKey.threadQa) ...[
+      ('read_thread_floors', AiPromptKey.toolReadThreadFloors),
+      ('search_thread_floors', AiPromptKey.toolSearchThreadFloors),
+      ('get_thread_links', AiPromptKey.toolGetThreadLinks),
+      ('search_forum_cache', AiPromptKey.toolSearchForumCache),
+      ('peek_thread', AiPromptKey.toolPeekThread),
+      if (webEnabled) ('fetch_url', AiPromptKey.toolFetchUrl),
+      if (webEnabled && !useNative) ('web_search', AiPromptKey.toolWebSearch),
+    ] else if (isThreadScope) ...[
+      ('get_thread_links', AiPromptKey.toolGetThreadLinks),
+      if (scenarioKey == AiPromptKey.summaryTrade)
+        ('search_forum_cache', AiPromptKey.toolSearchForumCache),
+      if (webEnabled) ('fetch_url', AiPromptKey.toolFetchUrl),
+      if (webEnabled && !useNative) ('web_search', AiPromptKey.toolWebSearch),
+    ] else ...[
+      ('list_board_threads', AiPromptKey.toolListBoardThreads),
+      ('get_reading_footprint', AiPromptKey.toolGetReadingFootprint),
+      ('search_forum_cache', AiPromptKey.toolSearchForumCache),
+      ('peek_thread', AiPromptKey.toolPeekThread),
+      if (webEnabled && !useNative) ('web_search', AiPromptKey.toolWebSearch),
+      if (webEnabled) ('fetch_url', AiPromptKey.toolFetchUrl),
+    ],
+  ];
+
+  final tools =
+      <({String name, String description, Map<String, Object?> schema})>[];
+  for (final (name, key) in toolEntries) {
+    final toolDef = registry.forKey(key);
+    if (toolDef == null) continue;
+    included.add(key);
+    final spec = registry.assembleToolSpec(
+      toolDef,
+      overrides[key],
+      variables: effectiveVars,
+    );
+    tools.add((name: name, description: spec.description, schema: spec.schema));
+  }
+
+  return FullSystemPromptPreview(
+    scenarioKey: scenarioKey,
+    scenarioTitle: def.title,
+    systemPrompt: systemPrompt,
+    includedPromptKeys: included,
+    tools: tools,
+  );
 }
 
 /// Decorates the outgoing Chat Completions JSON body with vendor-specific

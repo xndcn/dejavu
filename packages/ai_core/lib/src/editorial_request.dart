@@ -50,6 +50,7 @@ class EditorialRequest {
       budget: budget,
       clock: clock,
       webSearchConfig: webSearchConfig,
+      prompts: prompts,
     ).run(
       siteId: siteId,
       feature: feature,

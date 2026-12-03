@@ -200,6 +200,9 @@ class ThreadQaService {
         modelName: model,
         webSearchEnabled: webSearchEnabled,
       );
+      final toolOverrides = agentForum != null
+          ? await prompts.loadOverrideMap()
+          : const <AiPromptKey, PromptOverride>{};
       final tools = agentForum != null
           ? DejavuAgentToolset(
               forum: agentForum!,
@@ -208,12 +211,15 @@ class ThreadQaService {
               webSearchConfig: webSearchConfig,
               webSearchEngine: webSearchEngine,
               urlFetcher: urlFetcher,
+              prompts: prompts,
+              promptOverrides: toolOverrides,
               onFloorSequencesUpdated: (updated) {
                 postIdsBySeq = <int, String>{...postIdsBySeq, ...updated};
               },
             ).forThreadQa(webEnabled: webSearchEnabled)
           : const <Never>[];
-      final agentPrompt = buildAgentToolSystemPrompt(
+      final agentPrompt = await resolveAgentToolSystemPrompt(
+        prompts: prompts,
         basePrompt: prompt.text,
         webSearchEnabled: webSearchEnabled,
         useNativeWebSearch: useNativeSearch,
@@ -364,21 +370,24 @@ class ThreadQaService {
     String threadId, {
     required String title,
     String summary = '',
+    String boardName = '',
     LlmCancelToken? cancelToken,
   }) async {
     final old = await loadSession(siteId, threadId);
     if (old == null) throw StateError('尚无追问会话');
     final recent = old.turns.reversed.take(2).toList().reversed;
     String clip(String s) => String.fromCharCodes(s.runes.take(800));
+    final followupPrompt = await prompts.resolve(
+      AiPromptKey.threadQaFollowups,
+      variables: {'board_name': boardName},
+    );
     final ({String text, LlmUsage usage}) response;
     try {
       response = await _request.stream(
         siteId,
         AiFeature.threadQa,
         [
-          const LlmMessage.system(
-            '根据材料拟三条不同的简短追问，每行一问，每问最多16字。只给问题，省略答案、编号和引用。',
-          ),
+          LlmMessage.system(followupPrompt.text),
           LlmMessage.user(
             [
               title,

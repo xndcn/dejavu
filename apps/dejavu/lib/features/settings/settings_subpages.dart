@@ -1412,13 +1412,21 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                         setState(() => _showWorkshop = true);
                         return;
                       }
-                      final child = workshop();
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
                           builder: (_) => EditorialSettingsSubpageScaffold(
                             title: 'AI 提示词工坊',
                             kicker: '高级选项',
-                            child: child,
+                            child: Consumer(
+                              builder: (context, ref, _) => PromptWorkshop(
+                                definitions: ref
+                                    .watch(boardIntelligenceProvider)
+                                    .availablePrompts,
+                                store: ref.read(promptOverrideStoreProvider),
+                                interests: _interests.text.trim(),
+                                onSaved: _refreshCount,
+                              ),
+                            ),
                           ),
                         ),
                       );
