@@ -49,7 +49,14 @@ class DriftSummaryStore implements SummaryStore {
             citationsJson: Value<String>(
               jsonEncode(summary.citations.map((c) => c.toJson()).toList()),
             ),
+            suggestedFollowupsJson: Value<String>(
+              jsonEncode(summary.suggestedFollowups),
+            ),
             auditSummary: Value<String>(summary.auditSummary),
+            stepsJson: Value<String>(
+              jsonEncode(summary.steps.map((s) => s.toJson()).toList()),
+            ),
+            elapsedMs: Value<int>(summary.elapsedMs),
             mode: Value<String>(summary.mode.name),
             model: summary.model,
             promptHash: Value(summary.promptHash),
@@ -84,7 +91,10 @@ class DriftSummaryStore implements SummaryStore {
       summaryMd: row.summaryMd,
       postIdsBySequence: seqMap,
       citations: _decodeCitations(row.citationsJson),
+      suggestedFollowups: _decodeStringList(row.suggestedFollowupsJson),
       auditSummary: row.auditSummary,
+      steps: _decodeStepEntries(row.stepsJson),
+      elapsedMs: row.elapsedMs,
       mode: SummaryMode(row.mode),
       model: row.model,
       promptHash: row.promptHash,
@@ -661,6 +671,29 @@ List<AiCitationSource> _decodeCitations(Object? raw) {
   }
 }
 
+List<String> _decodeStringList(Object? raw) {
+  try {
+    final decoded = raw is String ? jsonDecode(raw) : raw;
+    if (decoded is! List) return const <String>[];
+    return normalizeFollowups(decoded.whereType<String>());
+  } catch (_) {
+    return const <String>[];
+  }
+}
+
+List<AiStepEntry> _decodeStepEntries(Object? raw) {
+  try {
+    final decoded = raw is String ? jsonDecode(raw) : raw;
+    if (decoded is! List) return const <AiStepEntry>[];
+    return <AiStepEntry>[
+      for (final item in decoded)
+        if (item is Map) AiStepEntry.fromJson(item.cast<String, dynamic>()),
+    ];
+  } catch (_) {
+    return const <AiStepEntry>[];
+  }
+}
+
 class DriftWatchlistStore implements WatchlistStore {
   DriftWatchlistStore(this.db, {this.siteId = '4d4y'});
   final String siteId;
@@ -739,6 +772,8 @@ class DriftDailyRecapStore implements DailyRecapStore {
       stats: (jsonDecode(r.statsJson) as Map).cast<String, int>(),
       webCitations: _decodeCitations(r.webCitationsJson),
       auditSummary: r.auditSummary,
+      steps: _decodeStepEntries(r.stepsJson),
+      elapsedMs: r.elapsedMs,
     );
   }
 
@@ -762,6 +797,10 @@ class DriftDailyRecapStore implements DailyRecapStore {
               jsonEncode(e.webCitations.map((c) => c.toJson()).toList()),
             ),
             auditSummary: Value<String>(e.auditSummary),
+            stepsJson: Value<String>(
+              jsonEncode(e.steps.map((s) => s.toJson()).toList()),
+            ),
+            elapsedMs: Value<int>(e.elapsedMs),
           ),
         );
   }
@@ -796,6 +835,8 @@ class DriftTopicBroadsheetStore implements TopicBroadsheetStore {
           .toList(),
       webCitations: _decodeCitations(sections['webCitations']),
       auditSummary: sections['auditSummary'] as String? ?? '',
+      steps: _decodeStepEntries(sections['steps']),
+      elapsedMs: (sections['elapsedMs'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -817,6 +858,9 @@ class DriftTopicBroadsheetStore implements TopicBroadsheetStore {
               if (e.webCitations.isNotEmpty)
                 'webCitations': e.webCitations.map((c) => c.toJson()).toList(),
               if (e.auditSummary.isNotEmpty) 'auditSummary': e.auditSummary,
+              if (e.steps.isNotEmpty)
+                'steps': e.steps.map((s) => s.toJson()).toList(),
+              if (e.elapsedMs > 0) 'elapsedMs': e.elapsedMs,
             }),
             coveredThreadCount: e.sources.length,
           ),
@@ -847,6 +891,8 @@ class DriftWatchlistBriefingStore implements WatchlistBriefingStore {
           .toList(),
       webCitations: _decodeCitations(sections['webCitations']),
       auditSummary: sections['auditSummary'] as String? ?? '',
+      steps: _decodeStepEntries(sections['steps']),
+      elapsedMs: (sections['elapsedMs'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -867,6 +913,9 @@ class DriftWatchlistBriefingStore implements WatchlistBriefingStore {
               if (e.webCitations.isNotEmpty)
                 'webCitations': e.webCitations.map((c) => c.toJson()).toList(),
               if (e.auditSummary.isNotEmpty) 'auditSummary': e.auditSummary,
+              if (e.steps.isNotEmpty)
+                'steps': e.steps.map((s) => s.toJson()).toList(),
+              if (e.elapsedMs > 0) 'elapsedMs': e.elapsedMs,
             }),
           ),
         );

@@ -287,6 +287,8 @@ class ThreadQaService {
           focusedFloor: focusedFloor,
           citations: collectedCitations,
           auditSummary: auditSummary,
+          steps: finalLedger.steps,
+          elapsedMs: finalLedger.elapsedMs,
         ),
       ],
       postIdsBySequence: postIdsBySeq,

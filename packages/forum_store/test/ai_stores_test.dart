@@ -28,6 +28,11 @@ void main() {
         coveredPostCount: 12,
         summaryMd: '## 概要\n测试摘要',
         postIdsBySequence: const <int, String>{1: '401', 2: '402'},
+        suggestedFollowups: const <String>[
+          '成色细节如何？',
+          '有没有暗病或维修记录？',
+          '最终成交价是多少？',
+        ],
         mode: SummaryMode.trade,
         model: 'gpt-6.1-terra',
         promptVersion: 2,
@@ -39,6 +44,11 @@ void main() {
       expect(loaded?.summaryMd, '## 概要\n测试摘要');
       expect(loaded?.mode, SummaryMode.trade);
       expect(loaded?.postIdsBySequence[2], '402');
+      expect(loaded?.suggestedFollowups, const <String>[
+        '成色细节如何？',
+        '有没有暗病或维修记录？',
+        '最终成交价是多少？',
+      ]);
 
       final watched = await store.watch('4d4y', '100').first;
       expect(watched?.coveredPostCount, 12);

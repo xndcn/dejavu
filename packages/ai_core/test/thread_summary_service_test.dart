@@ -347,4 +347,104 @@ void main() {
       );
     },
   );
+
+  test(
+    'ThreadSummaryService filters followup marker during streaming, persists parsed followups, and omits followup instruction from intermediate chunks',
+    () async {
+      final store = _InMemorySummaryStore();
+      final ledger = _InMemoryUsageLedger();
+      final seenSystems = <String>[];
+      final streamed = StringBuffer();
+
+      final provider = _StubLlmProvider((messages, opts, cancelToken) async* {
+        seenSystems.add(messages.first.content);
+        yield const LlmChunk(text: '## 概要\n核心脉络 [1]\n<!--DEJA');
+        yield const LlmChunk(
+          text:
+              'VU_FOLLOWUPS-->\n'
+              '- 电池续航真实表现？ [1]\n'
+              '- 有哪些常见翻车点？\n'
+              '- 楼主最终买了哪款？',
+          usage: LlmUsage(promptTokens: 80, completionTokens: 45),
+          finishReason: 'stop',
+        );
+      });
+
+      final service = ThreadSummaryService(
+        provider: provider,
+        summaryStore: store,
+        usageLedger: ledger,
+        model: 'gpt-6.1-terra',
+      );
+      final res = await service.summarize(
+        siteId: '4d4y',
+        threadId: '301',
+        threadTitle: '单帖自动追问测试',
+        posts: <Post>[_post(1, '正文讨论细节')],
+        onTextDelta: streamed.write,
+      );
+
+      expect(seenSystems.single, contains(followupMarker));
+      expect(streamed.toString(), isNot(contains(followupMarker)));
+      expect(streamed.toString(), isNot(contains('电池续航真实表现')));
+      expect(res.summary.summaryMd, '## 概要\n核心脉络 [1]');
+      expect(res.summary.suggestedFollowups, <String>[
+        '电池续航真实表现？',
+        '有哪些常见翻车点？',
+        '楼主最终买了哪款？',
+      ]);
+
+      // Intermediate chunked prompts must NOT ask for followups, only final merge does.
+      final chunkSystems = <({bool isFinal, String system})>[];
+      final chunkProvider = _StubLlmProvider((
+        messages,
+        opts,
+        cancelToken,
+      ) async* {
+        final isFinal = messages.last.content.contains('合并最终总结');
+        chunkSystems.add((isFinal: isFinal, system: messages.first.content));
+        yield LlmChunk(
+          text: isFinal
+              ? '## 概要\n合并完成 [1]\n$followupMarker\n- 关键差异？\n- 后续更新？\n- 备选方案？'
+              : '分段要点 [1]',
+          usage: const LlmUsage(promptTokens: 30, completionTokens: 15),
+          finishReason: 'stop',
+        );
+      });
+      final chunkedService = ThreadSummaryService(
+        provider: chunkProvider,
+        summaryStore: store,
+        usageLedger: ledger,
+        model: 'small-local',
+        budget: const AiBudgetConfig(
+          contextWindow: 1500,
+          maxOutputTokens: 200,
+          dailyTokenLimit: 10000,
+        ),
+      );
+      final manyPosts = List<Post>.generate(
+        10,
+        (i) => _post(i + 1, '这是一段足够长的讨论正文内容用于测试分段摘要 ' * 6),
+      );
+      final chunkRes = await chunkedService.summarize(
+        siteId: '4d4y',
+        threadId: '302',
+        threadTitle: '分段追问测试',
+        posts: manyPosts,
+      );
+      final intermediateCalls = chunkSystems.where((c) => !c.isFinal).toList();
+      final finalCalls = chunkSystems.where((c) => c.isFinal).toList();
+      expect(intermediateCalls, isNotEmpty);
+      expect(finalCalls, hasLength(1));
+      for (final c in intermediateCalls) {
+        expect(c.system, isNot(contains(followupMarker)));
+      }
+      expect(finalCalls.single.system, contains(followupMarker));
+      expect(chunkRes.summary.suggestedFollowups, <String>[
+        '关键差异？',
+        '后续更新？',
+        '备选方案？',
+      ]);
+    },
+  );
 }

@@ -107,6 +107,27 @@ void main() {
             model: 'm',
             focusedFloor: 2,
             usage: const LlmUsage(promptTokens: 2, completionTokens: 1),
+            auditSummary: '已查阅 1 次翻楼 · 0.6s',
+            elapsedMs: 600,
+            steps: const <AiStepEntry>[
+              AiStepEntry(
+                id: 'step_1',
+                phase: AiRunPhase.tooling,
+                title: '检索本帖楼层',
+                status: AiStepStatus.done,
+                toolName: 'search_thread_floors',
+                detail: '命中 2 条楼层',
+                durationMs: 120,
+                artifacts: <String>['#2'],
+              ),
+              AiStepEntry(
+                id: 'step_2',
+                phase: AiRunPhase.streaming,
+                title: '正在撰写回答',
+                status: AiStepStatus.done,
+                detail: '正文输出完成',
+              ),
+            ],
           ),
         ],
         postIdsBySequence: {1: 'pid'},
@@ -129,6 +150,13 @@ void main() {
       expect(await CacheEvictor(db, maxBytes: 0).evictIfNeeded(), 1);
       final qa = DriftThreadQaStore(db), restored = await qa.load('S', 'T');
       expect(restored!.turns.single.usage!.totalTokens, 3);
+      expect(restored.turns.single.elapsedMs, 600);
+      expect(restored.turns.single.steps, hasLength(2));
+      expect(
+        restored.turns.single.steps.first.toolName,
+        'search_thread_floors',
+      );
+      expect(restored.turns.single.steps.first.artifacts, const <String>['#2']);
       expect(restored.postIdsBySequence, {1: 'pid'});
       expect(restored.suggestedFollowups, ['F']);
       await expectLater(qa.save(s, previousUpdate: null), throwsStateError);
@@ -211,6 +239,7 @@ void main() {
       final migratedSummary = await summaryStore.load('4d4y', 't1');
       expect(migratedSummary!.summaryMd, '旧摘要');
       expect(migratedSummary.citations, isEmpty);
+      expect(migratedSummary.suggestedFollowups, isEmpty);
       expect(migratedSummary.auditSummary, isEmpty);
 
       const citation = AiCitationSource(
@@ -277,6 +306,132 @@ void main() {
         (await watchStore.load('4d4y', '2026-11-27'))!.auditSummary,
         contains('2.0s'),
       );
+    },
+  );
+
+  test(
+    'v8 to v9 migrates ai_summary.suggested_followups_json smoothly and normalizes saved followups',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('dejavu_v9_migrate');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/v8.sqlite');
+      final v8 = DejavuDatabase(NativeDatabase(file));
+      await v8.customStatement('DROP TABLE ai_summary');
+      await v8.customStatement(
+        "CREATE TABLE ai_summary (site_id TEXT, thread_id TEXT, covered_until_sort_key INTEGER, covered_post_count INTEGER, summary_md TEXT, post_ids_by_sequence_json TEXT, citations_json TEXT NOT NULL DEFAULT '[]', audit_summary TEXT NOT NULL DEFAULT '', mode TEXT NOT NULL DEFAULT 'standard', model TEXT, prompt_hash TEXT NOT NULL DEFAULT '', prompt_version INTEGER, created_at_ms INTEGER, PRIMARY KEY (site_id, thread_id))",
+      );
+      await v8.customStatement(
+        'INSERT INTO ai_summary VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [
+          '4d4y',
+          't_v8',
+          10,
+          5,
+          'v8 旧摘要',
+          '{"1":"p1"}',
+          '[]',
+          '已校勘',
+          'standard',
+          'gpt',
+          'h',
+          2,
+          1000,
+        ],
+      );
+      await v8.customStatement('PRAGMA user_version=8');
+      await v8.close();
+
+      final db = DejavuDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+      expect(db.schemaVersion, 10);
+
+      final store = DriftSummaryStore(db);
+      final legacy = await store.load('4d4y', 't_v8');
+      expect(legacy, isNotNull);
+      expect(legacy!.summaryMd, 'v8 旧摘要');
+      expect(legacy.suggestedFollowups, isEmpty);
+      expect(legacy.steps, isEmpty);
+      expect(legacy.elapsedMs, 0);
+
+      const sampleSteps = <AiStepEntry>[
+        AiStepEntry(
+          id: 'step_1',
+          phase: AiRunPhase.tooling,
+          title: '核验外链内容',
+          status: AiStepStatus.done,
+          toolName: 'fetch_url',
+          detail: '已提取正文 820 字',
+          durationMs: 310,
+          artifacts: <String>['W1'],
+        ),
+        AiStepEntry(
+          id: 'step_2',
+          phase: AiRunPhase.streaming,
+          title: '正在撰写单帖总结',
+          status: AiStepStatus.done,
+        ),
+      ];
+
+      await store.save(
+        StoredSummary(
+          siteId: '4d4y',
+          threadId: 't_v9',
+          coveredUntilSortKey: 12,
+          coveredPostCount: 6,
+          summaryMd: '## 概要\n带追问摘要 [1]',
+          postIdsBySequence: const {1: 'p1'},
+          suggestedFollowups: const ['电池续航真实表现？ [2]', '有哪些常见翻车点？', '楼主最终买了哪款？'],
+          auditSummary: '已查阅 1 处外链 · 1.4s',
+          steps: sampleSteps,
+          elapsedMs: 1400,
+          mode: SummaryMode.standard,
+          model: 'gpt',
+          promptVersion: 2,
+          createdAt: DateTime.utc(2026, 12, 3),
+        ),
+      );
+      final saved = await store.load('4d4y', 't_v9');
+      expect(saved!.suggestedFollowups, const [
+        '电池续航真实表现？',
+        '有哪些常见翻车点？',
+        '楼主最终买了哪款？',
+      ]);
+      expect(saved.steps, hasLength(2));
+      expect(saved.steps.first.toolName, 'fetch_url');
+      expect(saved.elapsedMs, 1400);
+
+      final edition = IntelligenceEdition(
+        siteId: '4d4y',
+        dateKey: '2026-12-03',
+        markdown: '## 专题',
+        model: 'gpt',
+        promptHash: 'h',
+        createdAt: DateTime.utc(2026, 12, 3),
+        sources: const [EditionSource('1', '2', '测试帖')],
+        auditSummary: '已完成生成 · 1.2s',
+        steps: sampleSteps,
+        elapsedMs: 1200,
+      );
+      await DriftDailyRecapStore(db).save(edition);
+      final recapLoaded = await DriftDailyRecapStore(
+        db,
+      ).load('4d4y', '2026-12-03');
+      expect(recapLoaded!.steps, hasLength(2));
+      expect(recapLoaded.elapsedMs, 1200);
+
+      await DriftTopicBroadsheetStore(db).save(edition);
+      final broadsheetLoaded = await DriftTopicBroadsheetStore(
+        db,
+      ).load('4d4y', '2026-12-03');
+      expect(broadsheetLoaded!.steps, hasLength(2));
+      expect(broadsheetLoaded.elapsedMs, 1200);
+
+      await DriftWatchlistBriefingStore(db).save(edition);
+      final watchLoaded = await DriftWatchlistBriefingStore(
+        db,
+      ).load('4d4y', '2026-12-03');
+      expect(watchLoaded!.steps, hasLength(2));
+      expect(watchLoaded.elapsedMs, 1200);
     },
   );
 }

@@ -133,7 +133,11 @@ class AiSummaryTable extends Table {
   TextColumn get summaryMd => text()();
   TextColumn get postIdsBySequenceJson => text()();
   TextColumn get citationsJson => text().withDefault(const Constant('[]'))();
+  TextColumn get suggestedFollowupsJson =>
+      text().withDefault(const Constant('[]'))();
   TextColumn get auditSummary => text().withDefault(const Constant(''))();
+  TextColumn get stepsJson => text().withDefault(const Constant('[]'))();
+  IntColumn get elapsedMs => integer().withDefault(const Constant(0))();
   TextColumn get mode => text().withDefault(const Constant('standard'))();
   TextColumn get model => text()();
   TextColumn get promptHash => text().withDefault(const Constant(''))();
@@ -323,6 +327,8 @@ class AiDailyRecapTable extends Table {
   TextColumn get statsJson => text()();
   TextColumn get webCitationsJson => text().withDefault(const Constant('[]'))();
   TextColumn get auditSummary => text().withDefault(const Constant(''))();
+  TextColumn get stepsJson => text().withDefault(const Constant('[]'))();
+  IntColumn get elapsedMs => integer().withDefault(const Constant(0))();
   TextColumn get model => text()();
   TextColumn get promptHash => text()();
   IntColumn get createdAtMs => integer()();

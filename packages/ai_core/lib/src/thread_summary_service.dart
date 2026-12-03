@@ -3,6 +3,7 @@ import 'package:forum_core/forum_core.dart';
 import 'agent_tools.dart';
 import 'citations.dart';
 import 'editorial_request.dart';
+import 'followup_stream_filter.dart';
 import 'genkit_agent.dart';
 import 'llm_provider.dart';
 import 'openai_compatible_provider.dart';
@@ -225,10 +226,17 @@ class ThreadSummaryService {
       notices.add(SummaryNotice.largeInputWarning);
     }
 
-    late final String finalMarkdown;
+    late final String rawFinalOutput;
     List<AiCitationSource> collectedCitations = const <AiCitationSource>[];
     String auditSummary = '';
+    List<AiStepEntry> ledgerSteps = const <AiStepEntry>[];
+    int ledgerElapsedMs = 0;
     final ledgerController = AiStepLedgerController(onSnapshot: onStepLedger);
+    var followupFilter = FollowupStreamFilter();
+    void emitFilteredDelta(String delta) {
+      final clean = followupFilter.add(delta);
+      if (clean.isNotEmpty) onTextDelta?.call(clean);
+    }
 
     final hasLinks = extractThreadLinks(posts).isNotEmpty;
     final useSummaryTools =
@@ -301,12 +309,14 @@ class ThreadSummaryService {
             ledgerController: ledgerController,
             cancelToken: token,
             onToolSkipRequested: onToolSkipRequested,
-            onTextDelta: onTextDelta,
+            onTextDelta: emitFilteredDelta,
           );
       aggregatedUsage = aggregatedUsage + agentResult.usage;
-      finalMarkdown = agentResult.text.trim();
+      rawFinalOutput = agentResult.text;
       collectedCitations = agentResult.citations;
       auditSummary = agentResult.ledger.buildReceiptSummary();
+      ledgerSteps = agentResult.ledger.steps;
+      ledgerElapsedMs = agentResult.ledger.elapsedMs;
     } else if (estimatedSingle <= inputBudget) {
       final stepId = ledgerController.startStep(
         phase: AiRunPhase.streaming,
@@ -327,17 +337,30 @@ class ThreadSummaryService {
         final res = await _runStreamed(
           singleMessages,
           estimatedPrompt: estimatedSingle,
-          onDelta: onTextDelta,
+          onDelta: emitFilteredDelta,
           cancelToken: cancelToken,
           notices: notices,
         );
         aggregatedUsage = aggregatedUsage + res.usage;
-        finalMarkdown = res.text.trim();
+        rawFinalOutput = res.text;
         ledgerController.updateStep(stepId, status: AiStepStatus.done);
         ledgerController.complete();
         auditSummary = ledgerController.snapshot.buildReceiptSummary();
+        ledgerSteps = ledgerController.snapshot.steps;
+        ledgerElapsedMs = ledgerController.snapshot.elapsedMs;
       } on LlmContextOverflow {
         notices.add(SummaryNotice.suggestSmallerContext);
+        followupFilter = FollowupStreamFilter();
+        ledgerController.updateStep(
+          stepId,
+          status: AiStepStatus.skipped,
+          detail: '超出单次上下文，自动切换分段归纳',
+        );
+        final chunkStepId = ledgerController.startStep(
+          phase: AiRunPhase.tooling,
+          title: '超长帖分段归纳与合并',
+          detail: '共 ${posts.length} 楼',
+        );
         final chunked = await _runChunked(
           title: threadTitle,
           units: compressed.units,
@@ -345,16 +368,26 @@ class ThreadSummaryService {
           previousSummary: previousSummaryMd,
           estimator: estimator,
           inputBudget: (inputBudget * 0.75).floor(),
-          onDelta: onTextDelta,
+          onDelta: emitFilteredDelta,
           onStageChange: onStageChange,
           onProgress: onProgress,
           cancelToken: cancelToken,
           notices: notices,
         );
+        ledgerController.updateStep(chunkStepId, status: AiStepStatus.done);
+        ledgerController.complete();
         aggregatedUsage = aggregatedUsage + chunked.usage;
-        finalMarkdown = chunked.text.trim();
+        rawFinalOutput = chunked.text;
+        auditSummary = ledgerController.snapshot.buildReceiptSummary();
+        ledgerSteps = ledgerController.snapshot.steps;
+        ledgerElapsedMs = ledgerController.snapshot.elapsedMs;
       }
     } else {
+      final chunkStepId = ledgerController.startStep(
+        phase: AiRunPhase.tooling,
+        title: '超长帖分段归纳与合并',
+        detail: '共 ${posts.length} 楼',
+      );
       final chunked = await _runChunked(
         title: threadTitle,
         units: compressed.units,
@@ -362,16 +395,24 @@ class ThreadSummaryService {
         previousSummary: previousSummaryMd,
         estimator: estimator,
         inputBudget: inputBudget,
-        onDelta: onTextDelta,
+        onDelta: emitFilteredDelta,
         onStageChange: onStageChange,
         onProgress: onProgress,
         cancelToken: cancelToken,
         notices: notices,
       );
+      ledgerController.updateStep(chunkStepId, status: AiStepStatus.done);
+      ledgerController.complete();
       aggregatedUsage = aggregatedUsage + chunked.usage;
-      finalMarkdown = chunked.text.trim();
+      rawFinalOutput = chunked.text;
+      auditSummary = ledgerController.snapshot.buildReceiptSummary();
+      ledgerSteps = ledgerController.snapshot.steps;
+      ledgerElapsedMs = ledgerController.snapshot.elapsedMs;
     }
 
+    followupFilter.finish();
+    final parsedFinal = parseAnswerAndFollowups(rawFinalOutput);
+    final finalMarkdown = parsedFinal.answer;
     if (finalMarkdown.isEmpty) throw const LlmOtherException('模型返回空正文，请重试');
     final stored = StoredSummary(
       siteId: siteId,
@@ -381,7 +422,10 @@ class ThreadSummaryService {
       summaryMd: finalMarkdown,
       postIdsBySequence: compressed.postIdsBySequence,
       citations: collectedCitations,
+      suggestedFollowups: parsedFinal.followups,
       auditSummary: auditSummary,
+      steps: ledgerSteps,
+      elapsedMs: ledgerElapsedMs,
       mode: mode,
       model: model,
       promptVersion: currentPromptVersion,
@@ -715,7 +759,9 @@ class ThreadSummaryService {
     if (finishReason == 'length') {
       throw LlmOutputLimitException(
         budget.maxOutputTokens,
-        partialSummary: intermediate ? '' : buffer.toString().trim(),
+        partialSummary: intermediate
+            ? ''
+            : parseAnswerAndFollowups(buffer.toString()).answer,
       );
     }
     final finalUsage =
@@ -785,6 +831,12 @@ class ThreadSummaryService {
     ];
   }
 
+  static String _stripFollowupInstruction(String system) {
+    final idx = system.indexOf(followupProtocolSuffix);
+    if (idx < 0) return system;
+    return system.replaceFirst(followupProtocolSuffix, '').trim();
+  }
+
   List<LlmMessage> _buildChunkMessages({
     required String title,
     required String chunkBody,
@@ -793,7 +845,7 @@ class ThreadSummaryService {
     required String system,
   }) {
     return <LlmMessage>[
-      LlmMessage.system(system),
+      LlmMessage.system(_stripFollowupInstruction(system)),
       LlmMessage.user('帖子标题：$title（第 $chunkIndex/$chunkCount 段）\n\n$chunkBody'),
     ];
   }
@@ -809,7 +861,7 @@ class ThreadSummaryService {
         ? mergeHeader.trim()
         : '${isFinal ? "合并最终总结" : "压缩中间摘要"}\n以下是各段要点：';
     return <LlmMessage>[
-      LlmMessage.system(system),
+      LlmMessage.system(isFinal ? system : _stripFollowupInstruction(system)),
       LlmMessage.user('帖子标题：$title\n$header\n\n$partialsBody'),
     ];
   }

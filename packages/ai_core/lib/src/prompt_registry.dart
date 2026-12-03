@@ -79,6 +79,17 @@ class PromptOverride {
 const followupMarker = '<!--DEJAVU_FOLLOWUPS-->';
 const _floorGuard = '每个事实或观点须用对应楼层 [n] 标注。帖子未提及时请明确说明。';
 
+/// Shared protocol suffix appended to final thread summary & Q&A responses so
+/// the model emits 3 grounded follow-up questions in a single pass without an
+/// extra round-trip. Stream consumers strip everything from [followupMarker]
+/// onward via [FollowupStreamFilter].
+const followupProtocolSuffix =
+    '正文结束后严格按以下格式追加三条帖内可查的追问（优先覆盖正文中未展开的细节、反方质疑/避坑或后续进展）。问题末尾省略楼层引用，每条最多22字，尖括号内换成具体问题：\n'
+    '$followupMarker\n'
+    '- <细节深挖>\n'
+    '- <反方质疑或避坑>\n'
+    '- <后续进展或实操结论>';
+
 const _internalControlCaution =
     '高级内部控制语：修改不当可能导致引用芯片无法跳转、Agent 工具循环异常或分段合并失真。建议仅在充分了解协议后调整，异常时点击「恢复默认」。';
 const _toolSchemaCaution =
@@ -168,7 +179,7 @@ class PromptRegistry {
       AiPromptKey.summaryStandard,
       '综合脉络',
       '提炼主题背景、核心结论与主要分歧。$_interests',
-      '按 ## 概要、## 要点、## 分歧 输出。$_floorGuard',
+      '按 ## 概要、## 要点、## 分歧 输出。$_floorGuard\n$followupProtocolSuffix',
       summaryMode: SummaryMode.standard,
       summary: '提炼主题背景、核心结论与主要分歧。',
     ),
@@ -176,7 +187,7 @@ class PromptRegistry {
       AiPromptKey.summaryDebate,
       '争议与正反方',
       '还原真实争议，保留有价值的少数派反例。$_interests',
-      '按 ## 核心争议焦点、## 正方 / 主流观点、## 反方 / 少数派质疑、## 未决问题 输出。$_floorGuard',
+      '按 ## 核心争议焦点、## 正方 / 主流观点、## 反方 / 少数派质疑、## 未决问题 输出。$_floorGuard\n$followupProtocolSuffix',
       summaryMode: SummaryMode.debate,
       summary: '还原真实争议，保留有价值的少数派反例。',
     ),
@@ -184,7 +195,7 @@ class PromptRegistry {
       AiPromptKey.summaryTakeaways,
       '干货清单',
       '提取可复用方案、具体型号、参数和实操经验。$_interests',
-      '按 ## 一句话结论、## 实用推荐与具体方案、## 避坑与注意事项 输出。$_floorGuard',
+      '按 ## 一句话结论、## 实用推荐与具体方案、## 避坑与注意事项 输出。$_floorGuard\n$followupProtocolSuffix',
       summaryMode: SummaryMode.takeaways,
       summary: '提取可复用方案、具体型号、参数和实操经验。',
     ),
@@ -192,7 +203,7 @@ class PromptRegistry {
       AiPromptKey.threadQa,
       '追问本帖',
       '用简体中文严格依据本帖回答。$_interests',
-      '$_floorGuard\n正文结束后严格按以下格式追加三条帖内可查的追问。问题末尾省略楼层引用，每条最多22字，尖括号内换成具体问题：\n$followupMarker\n- <细节深挖>\n- <反方质疑或避坑>\n- <后续进展或实操结论>',
+      '$_floorGuard\n$followupProtocolSuffix',
       summary: '单帖多轮交互式溯源问答的系统核心指令。',
     ),
     AiPromptDefinition(

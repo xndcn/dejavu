@@ -331,6 +331,101 @@ void main() {
       expect(generate.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
 
+      // Switch to Q&A at 320dp + 1.5x with soft keyboard viewInsets active:
+      // verify two-row composer & followups hide with zero overflow.
+      await DriftThreadQaStore(deps.database).save(
+        StoredThreadQaSession(
+          siteId: '4d4y',
+          threadId: 'edge_1',
+          model: 'gpt-6.1-terra',
+          promptHash: 'test-hash',
+          turns: const <ThreadQaTurn>[
+            ThreadQaTurn(question: '窄屏大字号追问测试', answer: '窄屏大字号下回复保持清晰可读。'),
+          ],
+          suggestedFollowups: const <String>['后续追问一？', '后续追问二？'],
+          postIdsBySequence: const <int, String>{1: 'ep1'},
+          coveredUntilSortKey: 1,
+          updatedAt: DateTime.utc(2026, 12, 1),
+        ),
+        previousUpdate: null,
+      );
+      await tester.pumpWidget(
+        wrap(
+          ThreadSummaryPanel(
+            selection: const ThreadSelection(
+              threadId: 'edge_1',
+              locator: PageNumber(1),
+              boardId: '2',
+            ),
+            initialTab: AiStudioTab.qa,
+            onLocatePost: (_) {},
+            onOpenSettings: () {},
+            providerBuilder: (_) => null,
+          ),
+        ),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('qa_followups_strip')), findsOneWidget);
+      expect(find.byKey(const Key('ai_qa_input')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Simulate soft keyboard opening in 320dp + 1.5x viewport
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: deps.prefs,
+                initialSecretStore: deps.secretStore,
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 720),
+                textScaler: TextScaler.linear(1.5),
+                viewInsets: EdgeInsets.only(bottom: 240),
+              ),
+              child: Scaffold(
+                body: ThreadSummaryPanel(
+                  selection: const ThreadSelection(
+                    threadId: 'edge_1',
+                    locator: PageNumber(1),
+                    boardId: '2',
+                  ),
+                  initialTab: AiStudioTab.qa,
+                  onLocatePost: (_) {},
+                  onOpenSettings: () {},
+                  providerBuilder: (_) => null,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('qa_followups_strip')), findsNothing);
+      expect(
+        find.byKey(const Key('ai_qa_input')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+
       // 3. Settings at 320px / 1.5x
       await tester.pumpWidget(wrap(SettingsPage(onLoggedOut: () {})));
       await tester.pump(const Duration(milliseconds: 50));

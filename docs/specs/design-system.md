@@ -36,8 +36,10 @@
 
 - [图片覆层](../../packages/dejavu_ui/lib/src/tokens.dart)以玄漆 `xuanQi` 为暗房基准统一提供暗底、柔白字与发丝轨底色；实心按钮统一采用 `inkOnAccent`。正文图片沿当前主题选择 `accentPrimary`，暗房沿玄漆主题选择主色进度和 `semanticPositive` 完成态。[分段控制](../../packages/dejavu_ui/lib/src/interaction_primitives.dart)支持设置页在窄宽度下按系统字号把网络策略标签分两行。
 
-## AI 进度与三声道语义引用原语（v4.1 收拢至 15-Token）
+## AI 进度与三声道语义引用原语（v4.2 收拢至 15-Token · 光学 B 发丝线 & 无框步骤轨迹）
 
 - **三声道语义引文收拢**：[resolveCitationColors](../../packages/dejavu_ui/lib/src/citation_primitives.dart) 统一将楼层引用 `[#n]` 映射至 `accentAi`、相关帖引用 `[¶ T#]` 映射至 `accentPrimary`、网页来源 `[↗ domain]` 映射至 `semanticPositive`，轻底与细框由 `softTint`/`softBorder` 统一派生，彻底移除独立 `accentWeb`/`accentWebSoft` 字段，三套主题均通过 WCAG AA（`>= 4.5:1`）自动化校验。
-- **[EditorialAiHairline & EditorialLiveStepLedger](../../packages/dejavu_ui/lib/src/ai_progress_primitives.dart)**：2px 流光/呼吸顶栏发丝线与内联可折叠步骤轨迹账本；在 `MediaQuery.disableAnimationsOf(context)` 下自动退化为静态色条；在 `320dp + 1.5x` 字号窄屏自动将元数据与停止胶囊折行，零溢出。
-- **[AiCitationChip / EditorialCitationPopover / EditorialCitationEvidenceSheet](../../packages/dejavu_ui/lib/src/citation_primitives.dart)**：支持结构化语义语境胶囊（向后兼容纯 `[n]`/`[T#]` 文本调用）、桌面端 `150ms` 悬停触发与 `160ms` 延迟关闭的边缘防裁切悬浮引文卡，以及移动端 `‹ 1 / N ›` 翻页证据抽屉。[三主题与大字号回归](../../packages/dejavu_ui/test/dejavu_ui_test.dart)
+- **[EditorialAiHairline（光学 B）& EditorialLiveStepLedger（方案 A + A1）](../../packages/dejavu_ui/lib/src/ai_progress_primitives.dart)**：
+  - `EditorialAiHairline` 通过 `Stack` + `Positioned(left: 0, right: 0, bottom: 0, height: 2)` 零占位叠印于报头 `1px borderSubtle` 底线，彻底抛弃假百分比进度条：`tooling` 渲染 `1px softTint` 轨与 `32%` 宽两端羽化 `LinearGradient` 流光游丝（`1650ms` `Cubic(0.42, 0.0, 0.22, 1.0)`）；`streaming` 平滑过渡为全宽实线低频呼吸（`2200ms`, `0.42 ↔ 1.0`）；从运行态收笔进入 `completed` / `failed` / `cancelled` 时分别以 `semanticPositive`（`320ms`）/ `semanticDanger`（`420ms`）/ `inkMuted`（`360ms`）短促反馈后经 `260ms` `easeOutQuart` 淡隐（初次挂载已缓存内容绝不闪烁）；减少动效模式下退化为静态 `accentAi` 实线。
+  - `EditorialLiveStepLedger` 彻底去卡片化：运行态以左侧 `2px accentAi` 竖向导轨线融入报刊正文，完成态收敛为 `1px borderSubtle` 单行纯排版校勘眉注，异常/中止态分别切换为 `semanticDanger` / `inkMuted`；遵循 A1 节奏（`tooling` 自动展开，首字到达 `streaming` / `completed` 时经 `AnimatedSize(240ms)` + `AnimatedOpacity` 丝滑收拢，减少动效即时切换）；内部采用 `1px borderSubtle` 建筑纵轴时间线与几何状态圆点，并在运行期以 `200ms` 柔和秒表实时走秒（停用或销毁即释放定时器）；在 `320dp + 1.5x` 字号窄屏自动折行零溢出。
+- **[AiCitationChip / EditorialCitationPopover / EditorialCitationEvidenceSheet](../../packages/dejavu_ui/lib/src/citation_primitives.dart)**：支持结构化语义语境胶囊（向后兼容纯 `[n]`/`[T#]` 文本调用）、宽幅页面桌面端 `150ms` 悬停触发与 `160ms` 延迟关闭的边缘防裁切悬浮引文卡、单帖窄栏点击锁定停靠证据坞，以及移动端 `‹ 1 / N ›` 翻页证据抽屉。[三主题与大字号回归](../../packages/dejavu_ui/test/dejavu_ui_test.dart)

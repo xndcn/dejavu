@@ -20,6 +20,8 @@ class AiEditorialMarkdownView extends StatefulWidget {
     this.onTapWebCitation,
     this.citationsByKey = const <String, EditorialCitationData>{},
     this.isStreaming = false,
+    this.enableHoverPopover = true,
+    this.onSelectCitation,
   });
 
   final String markdown;
@@ -31,9 +33,13 @@ class AiEditorialMarkdownView extends StatefulWidget {
 
   /// Optional structured citation map keyed by `'14'`, `'T3'`, `'W1'`.
   /// When present, renders semantic inline context pills with desktop rich
-  /// hover popovers and mobile bottom-sheet evidence pager (`‹ 1 / N ›`).
+  /// hover popovers (when [enableHoverPopover] is true) and mobile bottom-sheet
+  /// evidence pager (`‹ 1 / N ›`), or invokes [onSelectCitation] when provided
+  /// (e.g., for docked click-to-lock evidence bars inside narrow sidebars).
   final Map<String, EditorialCitationData> citationsByKey;
   final bool isStreaming;
+  final bool enableHoverPopover;
+  final ValueChanged<EditorialCitationData>? onSelectCitation;
 
   @override
   State<AiEditorialMarkdownView> createState() =>
@@ -50,6 +56,7 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
       widget.onTapThreadTag == null &&
       widget.onTapWebCitation == null &&
       widget.citationPreviewBuilder == null &&
+      widget.onSelectCitation == null &&
       widget.citationsByKey.isEmpty;
 
   void _clearLines() {
@@ -116,7 +123,8 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     final type = DejavuTypography.of(context);
     final markdown = widget.markdown;
     final orderedCitations = _collectOrderedCitations();
-    final useDesktopPopover = shouldUseDesktopCitationPopover(context);
+    final useDesktopPopover =
+        widget.enableHoverPopover && shouldUseDesktopCitationPopover(context);
     final widgets = <Widget>[];
     if (_canReuseLines) {
       var newline = markdown.indexOf('\n', _tailStart);
@@ -336,6 +344,10 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     }
 
     void handleTap() {
+      if (widget.onSelectCitation != null) {
+        widget.onSelectCitation!(data);
+        return;
+      }
       if (useDesktopPopover) {
         if (data.onPrimaryAction != null) {
           data.onPrimaryAction!.call();
@@ -406,6 +418,10 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
                   unawaited(launchExternalCitationUrl(linkUrl)),
             );
         void handleTap() {
+          if (widget.onSelectCitation != null) {
+            widget.onSelectCitation!(chipData);
+            return;
+          }
           if (useDesktopPopover) {
             if (widget.onTapWebCitation != null) {
               widget.onTapWebCitation!(chipData.key, chipData);

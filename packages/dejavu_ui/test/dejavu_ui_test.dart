@@ -755,6 +755,167 @@ void main() {
     }
 
     testWidgets(
+      'EditorialAiHairline Optical B handles all 4 states, finishing glow only after active run, reduced motion, and cleans up timers',
+      (tester) async {
+        var phase = EditorialAiProgressPhase.completed;
+
+        Widget buildHairline({required bool disableAnimations}) => MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
+          home: MediaQuery(
+            data: MediaQueryData(disableAnimations: disableAnimations),
+            child: Scaffold(
+              body: SizedBox(
+                width: 360,
+                height: 48,
+                child: Stack(
+                  children: <Widget>[
+                    const Positioned.fill(
+                      child: ColoredBox(color: Colors.transparent),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: 2,
+                      child: EditorialAiHairline(phase: phase),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+
+        // Initial mount with already-completed cached content must NOT flash.
+        await tester.pumpWidget(buildHairline(disableAnimations: false));
+        expect(
+          tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+          0.0,
+        );
+
+        // Enter tooling -> visible feather filament.
+        phase = EditorialAiProgressPhase.tooling;
+        await tester.pumpWidget(buildHairline(disableAnimations: false));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+          1.0,
+        );
+
+        // Transition to streaming -> remains visible with breathing line.
+        phase = EditorialAiProgressPhase.streaming;
+        await tester.pumpWidget(buildHairline(disableAnimations: false));
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(
+          tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+          1.0,
+        );
+
+        // Transition to completed -> brief semanticPositive hold then fade out.
+        phase = EditorialAiProgressPhase.completed;
+        await tester.pumpWidget(buildHairline(disableAnimations: false));
+        expect(
+          tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+          1.0,
+        );
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(
+          tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+          0.0,
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // Transition active -> failed / cancelled hold & fade without timer leak.
+        phase = EditorialAiProgressPhase.tooling;
+        await tester.pumpWidget(buildHairline(disableAnimations: false));
+        await tester.pump(const Duration(milliseconds: 40));
+        phase = EditorialAiProgressPhase.failed;
+        await tester.pumpWidget(buildHairline(disableAnimations: false));
+        expect(
+          tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+          1.0,
+        );
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(
+          tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+          0.0,
+        );
+
+        phase = EditorialAiProgressPhase.tooling;
+        await tester.pumpWidget(buildHairline(disableAnimations: false));
+        await tester.pump(const Duration(milliseconds: 40));
+        phase = EditorialAiProgressPhase.cancelled;
+        await tester.pumpWidget(buildHairline(disableAnimations: false));
+        expect(
+          tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+          1.0,
+        );
+        // Unmount before timer fires -> dispose must cancel timer cleanly.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'EditorialLiveStepLedger ticks live stopwatch while running and cleans up timer on completion & dispose',
+      (tester) async {
+        var phase = EditorialAiProgressPhase.tooling;
+
+        Widget buildLedger() => MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.songYan),
+          home: Scaffold(
+            body: SizedBox(
+              width: 340,
+              child: EditorialLiveStepLedger(
+                phase: phase,
+                headline: '正在检索相关楼层',
+                elapsedMs: 100,
+                receiptSummary: '已查阅 2 处楼层 · 1.2s',
+                steps: const <EditorialLiveStep>[
+                  EditorialLiveStep(
+                    id: 's1',
+                    title: '检索关键楼层',
+                    status: EditorialStepStatus.running,
+                    toolName: 'read_thread_floors',
+                    detail: '扫描 #1–#40 楼',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        await tester.pumpWidget(buildLedger());
+        expect(
+          find.byKey(const Key('editorial_step_ledger_elapsed')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('editorial_step_ledger_timeline')),
+          findsOneWidget,
+        );
+
+        // Let the 200ms periodic timer tick several times.
+        await tester.pump(const Duration(milliseconds: 650));
+
+        // Streaming triggers A1 smooth collapse.
+        phase = EditorialAiProgressPhase.streaming;
+        await tester.pumpWidget(buildLedger());
+        await tester.pump(const Duration(milliseconds: 280));
+        expect(
+          find.byKey(const Key('editorial_step_ledger_timeline')),
+          findsNothing,
+        );
+
+        // Disposing while still running must cancel the stopwatch with zero pending timers.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'Semantic AiCitationChip, desktop EditorialCitationPopover hover, and mobile EditorialCitationEvidenceSheet pager',
       (tester) async {
         var primaryTapped = false;

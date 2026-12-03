@@ -21,10 +21,13 @@ import 'streaming_markdown.dart';
 enum AiStudioTab { summary, qa }
 
 /// Dockable 3rd-pane (desktop) & architectural 3-detent sheet (mobile) AI Studio:
-/// - Mode 1: **脉络总结** with 4 editorial lenses (综合脉络 / 争议与正反方 / 干货清单 / 买卖验机估价),
-///   40ms frame-coalesced streaming, mid-stream cancel preserving prior cache, and `+X 新楼更新`.
-/// - Mode 2: **追问本帖** interactive multi-turn grounded Q&A with context-aware starter chips,
-///   floor-focus context pill, and claim-level verifiable `[n]` citation chips (hover preview + jump).
+/// - Mode 1: **脉络总结** with compact underline lens rail, optical-B hairline,
+///   frameless live step ledger, summary-generated vertical followups, and
+///   bottom single-line Bridge α direct-ask bar.
+/// - Mode 2: **追问本帖** interactive multi-turn grounded Q&A with turn-top
+///   pinning, intent-aware live-edge scroll, docked click-to-lock citation bar,
+///   vertical followup list (keyboard-aware), and docked two-row auto-grow
+///   composer with morphing action slot.
 class ThreadSummaryPanel extends ConsumerStatefulWidget {
   const ThreadSummaryPanel({
     required this.selection,
@@ -55,7 +58,8 @@ class ThreadSummaryPanel extends ConsumerStatefulWidget {
   ConsumerState<ThreadSummaryPanel> createState() => _ThreadSummaryPanelState();
 }
 
-class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
+class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
+    with WidgetsBindingObserver {
   AiStudioTab _activeTab = AiStudioTab.summary;
 
   // Summary state
@@ -86,6 +90,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
   bool _loadingCache = true;
   bool _generating = false;
+  EditorialAiProgressPhase _summaryHairlinePhase =
+      EditorialAiProgressPhase.idle;
+  EditorialAiProgressPhase _qaHairlinePhase = EditorialAiProgressPhase.idle;
+
   AiStageProgress _progress = const AiStageProgress(
     stepIndex: 1,
     totalSteps: 2,
@@ -104,6 +112,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   StreamSubscription<Object?>? _updates;
   int _loadVersion = 0;
   int _newQaFloors = 0;
+
   Future<void> _inspectNewFloors() async {
     final id = widget.selection.threadId;
     final session = _session;
@@ -145,6 +154,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         userInterests: ref.read(appSettingsProvider).aiUserInterests,
       );
   String get _boardName => ref.read(boardCatalogProvider).label(_boardId);
+
   void _applySession(StoredThreadQaSession? session) {
     _session = session;
     _newQaFloors = 0;
@@ -155,12 +165,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     _editing = null;
   }
 
-  Widget _buildLedgerCard({
+  Widget _buildLedger({
     required AiStepLedgerSnapshot? ledger,
     required AiStageProgress fallbackProgress,
     required bool running,
     required VoidCallback onStop,
     required Set<String> skippedTools,
+    Key? key,
   }) {
     final phase = ledger != null
         ? mapAiRunPhase(ledger.phase)
@@ -185,6 +196,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         : fallbackProgress.title;
     final receipt = ledger?.buildReceiptSummary() ?? '';
     return EditorialLiveStepLedger(
+      key: key,
       phase: phase,
       headline: headline,
       steps: steps,
@@ -212,7 +224,6 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     if (!on) {
       return settings.toWebSearchConfig(sessionEnabled: false);
     }
-    // If global preference was off and user flipped session toggle ON, use auto.
     final mode = settings.webSearchMode == AiWebSearchMode.off
         ? AiWebSearchMode.auto
         : settings.webSearchMode;
@@ -256,12 +267,34 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   int _loadedPostsCount = 0;
   int _highestKnownSortKey = 0;
 
+  // Bridge α (Summary bottom direct-ask input)
+  final TextEditingController _bridgeController = TextEditingController();
+  bool _bridgeHasText = false;
+
   // Grounded Q&A ("追问本帖") state
   final TextEditingController _qaController = TextEditingController();
+  final FocusNode _qaInputFocusNode = FocusNode();
+  bool _qaInputFocused = false;
+  bool _qaHasText = false;
+  final ScrollController _internalQaScrollController = ScrollController();
+  final ScrollController _internalSummaryScrollController = ScrollController();
+  ScrollController get _summaryScrollController =>
+      widget.scrollController ?? _internalSummaryScrollController;
+  ScrollController get _qaScrollController =>
+      widget.scrollController ?? _internalQaScrollController;
+  final GlobalKey _activeTurnKey = GlobalKey(debugLabel: 'qa_active_turn');
+  bool _qaUserDetached = false;
+  bool _qaPinnedToActiveTurn = false;
+  double _lastKeyboardBottom = 0;
+
+  // Docked Click-to-Lock Citation Bar (zero hover interference inside sidebar)
+  EditorialCitationData? _lockedCitation;
+
   final List<ThreadQaTurn> _qaTurns = <ThreadQaTurn>[];
   Map<int, String> _qaPostIdsBySeq = const <int, String>{};
   Map<String, Post> _postIndexById = const <String, Post>{};
   bool _qaGenerating = false;
+  bool _qaRefreshingFollowups = false;
   String _qaActiveQuestion = '';
   final _qaStreamDisplay = AiTextBuffer();
   LlmCancelToken? _qaCancelToken;
@@ -286,9 +319,146 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     });
   }
 
+  void _onQaTextChanged() {
+    final has = _qaController.text.trim().isNotEmpty;
+    if (has != _qaHasText && mounted) {
+      setState(() => _qaHasText = has);
+    }
+  }
+
+  void _onQaFocusChanged() {
+    final focused = _qaInputFocusNode.hasFocus;
+    if (focused != _qaInputFocused && mounted) {
+      setState(() => _qaInputFocused = focused);
+    }
+  }
+
+  /// Ensures the compact single-row header fits cleanly even at narrow widths
+  /// with large text scale, while keeping the switcher and actions single-line
+  /// on normal desktop/phone widths.
+  Widget _buildHeaderWrap({
+    required Widget switcher,
+    required Widget trailingActions,
+  }) => Wrap(
+    alignment: WrapAlignment.spaceBetween,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: 6,
+    runSpacing: 4,
+    children: <Widget>[switcher, trailingActions],
+  );
+
+  void _onBridgeTextChanged() {
+    final has = _bridgeController.text.trim().isNotEmpty;
+    if (has != _bridgeHasText && mounted) {
+      setState(() => _bridgeHasText = has);
+    }
+  }
+
+  void _onQaStreamChunk() {
+    if (!mounted || !_qaGenerating || _qaUserDetached) return;
+    // Once streaming overflows the active turn viewport, gently keep live edge
+    // in view without yanking text away while it still fits on screen.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_qaGenerating || _qaUserDetached) return;
+      final ctrl = _qaScrollController;
+      if (!ctrl.hasClients) return;
+      final turnCtx = _activeTurnKey.currentContext;
+      if (turnCtx == null) return;
+      final turnBox = turnCtx.findRenderObject() as RenderBox?;
+      if (turnBox == null || !turnBox.hasSize) return;
+      final viewport = ctrl.position.viewportDimension;
+      // Only start live-edge bottom following once the active turn itself
+      // approaches the viewport height.
+      if (turnBox.size.height > viewport - 36) {
+        final max = ctrl.position.maxScrollExtent;
+        if (max - ctrl.offset > 8) {
+          ctrl.jumpTo(max);
+        }
+      }
+    });
+  }
+
+  void _pinActiveTurnToTop() {
+    _qaUserDetached = false;
+    _qaPinnedToActiveTurn = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctrl = _qaScrollController;
+      if (!ctrl.hasClients) return;
+      final turnCtx = _activeTurnKey.currentContext;
+      if (turnCtx == null) return;
+      final reduce = MediaQuery.disableAnimationsOf(context);
+      unawaited(
+        Scrollable.ensureVisible(
+          turnCtx,
+          alignment: 0.0,
+          duration: reduce ? Duration.zero : const Duration(milliseconds: 240),
+          curve: DejavuMotion.standardCurve,
+        ),
+      );
+    });
+  }
+
+  void _scrollQaToBottom({bool animated = true}) {
+    final ctrl = _qaScrollController;
+    if (!ctrl.hasClients) return;
+    final target = ctrl.position.maxScrollExtent;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    if (!animated || reduce) {
+      ctrl.jumpTo(target);
+    } else {
+      unawaited(
+        ctrl.animateTo(
+          target,
+          duration: const Duration(milliseconds: 220),
+          curve: DejavuMotion.standardCurve,
+        ),
+      );
+    }
+    if (_qaUserDetached && mounted) {
+      setState(() => _qaUserDetached = false);
+    }
+  }
+
+  bool _handleQaScrollNotification(ScrollNotification notification) {
+    final metrics = notification.metrics;
+    if (metrics.axis != Axis.vertical) return false;
+    final distanceFromBottom = metrics.maxScrollExtent - metrics.pixels;
+
+    if (notification is UserScrollNotification) {
+      // User manually dragged upward to inspect history -> detach auto-follow.
+      if (distanceFromBottom > 48 && !_qaUserDetached) {
+        setState(() {
+          _qaUserDetached = true;
+          _qaPinnedToActiveTurn = false;
+        });
+      }
+    } else if (notification is ScrollUpdateNotification) {
+      final isUserScroll =
+          notification.dragDetails != null ||
+          (notification.scrollDelta != null && notification.scrollDelta! < -2);
+      if (isUserScroll && distanceFromBottom > 48) {
+        if (!_qaUserDetached) {
+          setState(() {
+            _qaUserDetached = true;
+            _qaPinnedToActiveTurn = false;
+          });
+        }
+      } else if (_qaUserDetached && distanceFromBottom <= 24) {
+        setState(() => _qaUserDetached = false);
+      }
+    }
+    return false;
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _qaController.addListener(_onQaTextChanged);
+    _qaInputFocusNode.addListener(_onQaFocusChanged);
+    _bridgeController.addListener(_onBridgeTextChanged);
+    _qaStreamDisplay.addListener(_onQaStreamChunk);
     _updates = ref.read(forumRepositoryProvider).db.tableUpdates().listen((
       events,
     ) {
@@ -308,6 +478,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     _focusedFloor = widget.initialFocusedFloor;
     if (widget.initialQuestion != null && widget.initialQuestion!.isNotEmpty) {
       _qaController.text = widget.initialQuestion!;
+      _qaHasText = _qaController.text.trim().isNotEmpty;
     }
     _mode = _defaultModeForBoard(_boardId);
     unawaited(_loadCachedAndInspectPosts());
@@ -323,8 +494,14 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       _qaCancelToken = null;
       _generating = false;
       _qaGenerating = false;
+      _qaRefreshingFollowups = false;
+      _summaryHairlinePhase = EditorialAiProgressPhase.idle;
+      _qaHairlinePhase = EditorialAiProgressPhase.idle;
       _summaryLedger = null;
       _qaLedger = null;
+      _lockedCitation = null;
+      _qaUserDetached = false;
+      _qaPinnedToActiveTurn = false;
       _summarySkippedTools.clear();
       _qaSkippedTools.clear();
       _resolvedBoard = null;
@@ -340,6 +517,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       _focusedPostId = widget.initialFocusedPostId;
       _focusedFloor = widget.initialFocusedFloor;
       _qaController.text = widget.initialQuestion ?? '';
+      _qaHasText = _qaController.text.trim().isNotEmpty;
+      _bridgeController.clear();
+      _bridgeHasText = false;
       unawaited(_loadCachedAndInspectPosts());
     } else if (oldWidget.selection.boardId != widget.selection.boardId) {
       _resolvedBoard = null;
@@ -349,14 +529,28 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   }
 
   @override
+  void didChangeMetrics() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _copyFeedbackTimer?.cancel();
     _updates?.cancel();
     _streamDisplay.dispose();
     _cancelToken?.cancel();
+    _qaStreamDisplay.removeListener(_onQaStreamChunk);
     _qaStreamDisplay.dispose();
     _qaCancelToken?.cancel();
+    _qaController.removeListener(_onQaTextChanged);
     _qaController.dispose();
+    _qaInputFocusNode.removeListener(_onQaFocusChanged);
+    _qaInputFocusNode.dispose();
+    _bridgeController.removeListener(_onBridgeTextChanged);
+    _bridgeController.dispose();
+    _internalSummaryScrollController.dispose();
+    _internalQaScrollController.dispose();
     super.dispose();
   }
 
@@ -495,6 +689,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
     setState(() {
       _generating = true;
+      _summaryHairlinePhase = EditorialAiProgressPhase.tooling;
       _summaryLedger = const AiStepLedgerSnapshot(
         phase: AiRunPhase.tooling,
         steps: <AiStepEntry>[],
@@ -522,7 +717,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
 
       if (token.isCancelled) {
         if (mounted && _cancelToken == token) {
-          setState(() => _generating = false);
+          setState(() {
+            _generating = false;
+            _summaryHairlinePhase = EditorialAiProgressPhase.cancelled;
+          });
         }
         return;
       }
@@ -559,21 +757,25 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         },
         onStepLedger: (snapshot) {
           if (mounted && _cancelToken == token) {
-            setState(() => _summaryLedger = snapshot);
+            setState(() {
+              _summaryLedger = snapshot;
+              _summaryHairlinePhase = mapAiRunPhase(snapshot.phase);
+            });
           }
         },
         onToolSkipRequested: _summarySkippedTools.contains,
         onTextDelta: (delta) {
           if (mounted && !token.isCancelled) {
             if (_summaryLedger?.phase == AiRunPhase.tooling) {
-              setState(
-                () => _summaryLedger = AiStepLedgerSnapshot(
+              setState(() {
+                _summaryHairlinePhase = EditorialAiProgressPhase.streaming;
+                _summaryLedger = AiStepLedgerSnapshot(
                   phase: AiRunPhase.streaming,
                   headline: '正在撰写脉络总结…',
                   steps: _summaryLedger?.steps ?? const <AiStepEntry>[],
                   elapsedMs: _summaryLedger?.elapsedMs ?? 0,
-                ),
-              );
+                );
+              });
             }
             _streamDisplay.append(delta);
           }
@@ -584,7 +786,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       unawaited(HapticFeedback.lightImpact());
       setState(() {
         _generating = false;
-
+        _summaryHairlinePhase = EditorialAiProgressPhase.completed;
         _cached = result.summary;
         _currentHash = result.summary.promptHash;
         _lastUsage = result.usage;
@@ -595,11 +797,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       if (!mounted || _cancelToken != token) return;
       setState(() {
         _generating = false;
+        _summaryHairlinePhase = EditorialAiProgressPhase.cancelled;
       });
     } on LlmOutputLimitException catch (error) {
       if (!mounted || _cancelToken != token) return;
       setState(() {
         _generating = false;
+        _summaryHairlinePhase = EditorialAiProgressPhase.failed;
         _summaryLimit = error;
         _retryFullSummary = forceRegenerate;
       });
@@ -607,7 +811,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       if (!mounted || _cancelToken != token) return;
       setState(() {
         _generating = false;
-
+        _summaryHairlinePhase = EditorialAiProgressPhase.failed;
         _budgetExceeded = true;
         _errorMessage = error.message;
       });
@@ -615,7 +819,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       if (!mounted || _cancelToken != token) return;
       setState(() {
         _generating = false;
-
+        _summaryHairlinePhase = token.isCancelled
+            ? EditorialAiProgressPhase.cancelled
+            : EditorialAiProgressPhase.failed;
         _errorMessage = token.isCancelled
             ? null
             : error is LlmException
@@ -677,7 +883,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     setState(() {
       _activeTab = AiStudioTab.qa;
       _qaGenerating = true;
+      _qaRefreshingFollowups = refresh;
+      _qaHairlinePhase = EditorialAiProgressPhase.tooling;
       _qaLimit = null;
+      _lockedCitation = null;
       _qaLedger = AiStepLedgerSnapshot(
         phase: AiRunPhase.tooling,
         steps: const <AiStepEntry>[],
@@ -691,10 +900,14 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         title: refresh ? '生成新一批追问' : '加载追问上下文',
         detail: refresh ? '最近 ${_qaTurns.length.clamp(0, 2)} 轮' : '读取本地缓存',
       );
-      _qaActiveQuestion = question;
+      _qaActiveQuestion = refresh ? '' : question;
       _errorMessage = null;
       _budgetExceeded = false;
     });
+
+    if (!refresh) {
+      _pinActiveTurnToTop();
+    }
 
     try {
       final repo = ref.read(forumRepositoryProvider);
@@ -722,6 +935,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
           setState(() {
             _applySession(session);
             _qaGenerating = false;
+            _qaRefreshingFollowups = false;
+            _qaHairlinePhase = EditorialAiProgressPhase.completed;
           });
         }
         return;
@@ -732,7 +947,12 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       );
       if (token.isCancelled) {
         if (mounted && _qaCancelToken == token) {
-          setState(() => _qaGenerating = false);
+          setState(() {
+            _qaGenerating = false;
+            _qaRefreshingFollowups = false;
+            _qaPinnedToActiveTurn = false;
+            _qaHairlinePhase = EditorialAiProgressPhase.cancelled;
+          });
         }
         return;
       }
@@ -777,21 +997,25 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         webSearchEnabled: webConfig.isEnabled,
         onStepLedger: (snapshot) {
           if (mounted && _qaCancelToken == token) {
-            setState(() => _qaLedger = snapshot);
+            setState(() {
+              _qaLedger = snapshot;
+              _qaHairlinePhase = mapAiRunPhase(snapshot.phase);
+            });
           }
         },
         onToolSkipRequested: _qaSkippedTools.contains,
         onTextDelta: (delta) {
           if (mounted && !token.isCancelled) {
             if (_qaLedger?.phase == AiRunPhase.tooling) {
-              setState(
-                () => _qaLedger = AiStepLedgerSnapshot(
+              setState(() {
+                _qaHairlinePhase = EditorialAiProgressPhase.streaming;
+                _qaLedger = AiStepLedgerSnapshot(
                   phase: AiRunPhase.streaming,
                   headline: '正在撰写回答…',
                   steps: _qaLedger?.steps ?? const <AiStepEntry>[],
                   elapsedMs: _qaLedger?.elapsedMs ?? 0,
-                ),
-              );
+                );
+              });
             }
             _qaStreamDisplay.append(delta);
           }
@@ -803,6 +1027,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       unawaited(HapticFeedback.lightImpact());
       setState(() {
         _qaGenerating = false;
+        _qaRefreshingFollowups = false;
+        _qaPinnedToActiveTurn = false;
+        _qaHairlinePhase = EditorialAiProgressPhase.completed;
         _qaActiveQuestion = '';
         _qaPostIdsBySeq = result.postIdsBySequence;
         _lastUsage = result.usage;
@@ -814,12 +1041,18 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       if (!mounted || _qaCancelToken != token) return;
       setState(() {
         _qaGenerating = false;
+        _qaRefreshingFollowups = false;
+        _qaPinnedToActiveTurn = false;
+        _qaHairlinePhase = EditorialAiProgressPhase.cancelled;
         _qaActiveQuestion = '';
       });
     } on LlmOutputLimitException catch (error) {
       if (!mounted || _qaCancelToken != token) return;
       setState(() {
         _qaGenerating = false;
+        _qaRefreshingFollowups = false;
+        _qaPinnedToActiveTurn = false;
+        _qaHairlinePhase = EditorialAiProgressPhase.failed;
         _qaActiveQuestion = '';
         _qaLimit = error;
         _followupLimit = refresh;
@@ -835,6 +1068,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       if (!mounted || _qaCancelToken != token) return;
       setState(() {
         _qaGenerating = false;
+        _qaRefreshingFollowups = false;
+        _qaPinnedToActiveTurn = false;
+        _qaHairlinePhase = EditorialAiProgressPhase.failed;
         _qaActiveQuestion = '';
         _budgetExceeded = true;
         _errorMessage = error.message;
@@ -843,6 +1079,11 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       if (!mounted || _qaCancelToken != token) return;
       setState(() {
         _qaGenerating = false;
+        _qaRefreshingFollowups = false;
+        _qaPinnedToActiveTurn = false;
+        _qaHairlinePhase = token.isCancelled
+            ? EditorialAiProgressPhase.cancelled
+            : EditorialAiProgressPhase.failed;
         _qaActiveQuestion = '';
         _errorMessage = token.isCancelled
             ? null
@@ -857,6 +1098,17 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       }
       provider.close();
     }
+  }
+
+  void _submitBridgeQuestion() {
+    final text = _bridgeController.text.trim();
+    if (text.isEmpty) return;
+    _bridgeController.clear();
+    setState(() {
+      _activeTab = AiStudioTab.qa;
+      _lockedCitation = null;
+    });
+    unawaited(_askQuestion(text));
   }
 
   Future<void> _clearQa() async {
@@ -909,6 +1161,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     if (mounted && id == widget.selection.threadId) {
       setState(() {
         _qaLimit = null;
+        _lockedCitation = null;
         _applySession(null);
       });
     }
@@ -923,24 +1176,22 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     return map[seq];
   }
 
-  String? _buildCitationPreview(int seq, {required bool fromQa}) {
-    final postId = _resolvePostId(seq, fromQa: fromQa);
-    if (postId == null) return null;
-    final post = _postIndexById[postId];
-    if (post == null) return '跳转至引用楼层 [$seq]';
-    final plain = post.content
-        .plainText()
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-    final excerpt = plain.length > 72 ? '${plain.substring(0, 71)}…' : plain;
-    final floorTag = post.floor != null ? '#${post.floor}' : '[$seq]';
-    return '$floorTag ${post.authorName}：$excerpt';
-  }
-
   void _handleCitationTap(int seq, {required bool fromQa}) {
     final postId = _resolvePostId(seq, fromQa: fromQa);
     if (postId == null || postId.isEmpty) return;
     widget.onLocatePost(postId);
+  }
+
+  void _lockCitation(EditorialCitationData citation) {
+    unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      if (_lockedCitation?.key == citation.key &&
+          _lockedCitation?.voice == citation.voice) {
+        _lockedCitation = null;
+      } else {
+        _lockedCitation = citation;
+      }
+    });
   }
 
   Map<String, EditorialCitationData> _buildCitationsMap({
@@ -976,10 +1227,11 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         meta: post == null
             ? ''
             : '${post.postedAt.toLocal().month}/${post.postedAt.toLocal().day} ${post.postedAt.toLocal().hour.toString().padLeft(2, '0')}:${post.postedAt.toLocal().minute.toString().padLeft(2, '0')}',
-        primaryActionLabel: '定位到 #$floorNum 楼',
+        primaryActionLabel: '定位原楼 →',
         secondaryActionLabel: '追问此楼',
         onPrimaryAction: () => _handleCitationTap(seq, fromQa: fromQa),
         onSecondaryAction: () => setState(() {
+          _lockedCitation = null;
           _activeTab = AiStudioTab.qa;
           _focusedPostId = postId;
           _focusedFloor = floorNum;
@@ -1001,7 +1253,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
           title: src.title.isNotEmpty ? src.title : url,
           excerpt: src.excerpt,
           meta: url,
-          primaryActionLabel: '在浏览器打开 ↗',
+          primaryActionLabel: '浏览器打开 ↗',
           onPrimaryAction: url.isEmpty
               ? null
               : () => unawaited(launchExternalCitationUrl(url)),
@@ -1029,6 +1281,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       ref.read(aiStudioLaunchIntentProvider.notifier).set(null);
       setState(() {
         _activeTab = intent.startInQa ? AiStudioTab.qa : AiStudioTab.summary;
+        _lockedCitation = null;
         if (intent.focusedPostId != null) {
           _focusedPostId = intent.focusedPostId;
           _focusedFloor = intent.focusedFloor;
@@ -1036,6 +1289,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         if (intent.prefilledQuestion != null &&
             intent.prefilledQuestion!.isNotEmpty) {
           _qaController.text = intent.prefilledQuestion!;
+          _qaHasText = _qaController.text.trim().isNotEmpty;
         }
       });
     });
@@ -1046,6 +1300,32 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final settings = ref.watch(appSettingsProvider);
+    final localViewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final view = View.maybeOf(context);
+    final rootViewInsetsBottom = view == null
+        ? 0.0
+        : view.viewInsets.bottom / view.devicePixelRatio;
+    // Also subscribe to MediaQueryData.size / viewInsets via WidgetsBinding
+    // metric changes when Scaffold consumes viewInsets above us.
+    final keyboardBottom = localViewInsetsBottom > rootViewInsetsBottom
+        ? localViewInsetsBottom
+        : rootViewInsetsBottom;
+    final keyboardOpen = keyboardBottom > 0;
+
+    if (keyboardBottom > _lastKeyboardBottom &&
+        _activeTab == AiStudioTab.qa &&
+        !_qaUserDetached) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _qaUserDetached) return;
+        if (_qaGenerating && _qaPinnedToActiveTurn) {
+          _pinActiveTurnToTop();
+        } else if (_qaTurns.isNotEmpty) {
+          _scrollQaToBottom(animated: false);
+        }
+      });
+    }
+    _lastKeyboardBottom = keyboardBottom;
+
     ref.listen(
       appSettingsProvider.select((s) => s.aiUserInterests),
       (_, _) => unawaited(_inspectPrompt()),
@@ -1065,155 +1345,28 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
         : 0;
     final lensDiffersFromCache = _cached != null && _cached!.mode != _mode;
 
+    final activeHairlinePhase = _activeTab == AiStudioTab.summary
+        ? _summaryHairlinePhase
+        : _qaHairlinePhase;
+
     return ColoredBox(
       color: tokens.bgSurface,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          // Feather-light Studio Indigo AI Header + 2-Mode Switcher
-          Container(
-            padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
-            decoration: BoxDecoration(
-              color: tokens.accentAi.withValues(
-                alpha: tokens.isDark ? 0.12 : 0.055,
-              ),
-              border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  runSpacing: 4,
-                  children: <Widget>[
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          FLucideIcons.sparkles,
-                          size: 15,
-                          color: tokens.accentAi,
-                        ),
-                        const SizedBox(width: 7),
-                        Text(
-                          'AI STUDIO',
-                          style: type.microCaps.copyWith(
-                            color: tokens.accentAi,
-                          ),
-                        ),
-                      ],
-                    ),
-                    Wrap(
-                      alignment: WrapAlignment.end,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        if (_activeTab == AiStudioTab.summary &&
-                            _summaryLimit == null &&
-                            !_generating &&
-                            _cached != null)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 4),
-                            child: EditorialButton(
-                              key: const Key('ai_summary_refresh'),
-                              label: lensDiffersFromCache
-                                  ? '按此视角重析'
-                                  : newFloorDelta > 0
-                                  ? '+$newFloorDelta 新楼更新'
-                                  : '重新生成',
-                              icon: FLucideIcons.refreshCw,
-                              compact: true,
-                              variant:
-                                  (lensDiffersFromCache || newFloorDelta > 0)
-                                  ? EditorialButtonVariant.ai
-                                  : EditorialButtonVariant.subtle,
-                              onPressed: () => unawaited(
-                                _generate(
-                                  forceRegenerate:
-                                      lensDiffersFromCache ||
-                                      newFloorDelta == 0,
-                                ),
-                              ),
-                            ),
-                          ),
-                        if (widget.onClose != null)
-                          IconButton(
-                            tooltip: '收起 AI 侧栏 (S / Esc)',
-                            onPressed: widget.onClose,
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(
-                              FLucideIcons.x,
-                              size: 16,
-                              color: tokens.inkSecondary,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                EditorialSegmentedControl<AiStudioTab>(
-                  compact: true,
-                  selected: _activeTab,
-                  segments: const <EditorialSegment<AiStudioTab>>[
-                    EditorialSegment<AiStudioTab>(
-                      value: AiStudioTab.summary,
-                      label: '脉络总结',
-                      icon: FLucideIcons.bookOpen,
-                    ),
-                    EditorialSegment<AiStudioTab>(
-                      value: AiStudioTab.qa,
-                      label: '追问本帖',
-                      icon: FLucideIcons.messageSquare,
-                    ),
-                  ],
-                  onChanged: (next) => setState(() => _activeTab = next),
-                ),
-                if (_activeTab == AiStudioTab.summary) ...<Widget>[
-                  const SizedBox(height: 10),
-                  // 4 Editorial Analysis Lenses (prevents consensus bias)
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: <Widget>[
-                        for (final mode
-                            in ref
-                                .watch(boardIntelligenceProvider)
-                                .lenses(_boardId)) ...<Widget>[
-                          _ModeChip(
-                            label: _prompts.labelFor(mode),
-                            selected: _mode == mode,
-                            onTap: _generating
-                                ? null
-                                : () => setState(() => _mode = mode),
-                          ),
-                          const SizedBox(width: 6),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            ),
+          // Compact single-row editorial header (~46px) with zero-layout-space
+          // overlaid Optical-B hairline on the 1px borderSubtle bottom edge.
+          _buildCompactHeader(
+            tokens: tokens,
+            type: type,
+            newFloorDelta: newFloorDelta,
+            lensDiffersFromCache: lensDiffersFromCache,
+            hairlinePhase: activeHairlinePhase,
           ),
 
-          // 2px AI progress hairline attached to the bottom edge of the header
-          EditorialAiHairline(
-            phase: _activeTab == AiStudioTab.summary
-                ? (_generating
-                      ? (_summaryLedger != null
-                            ? mapAiRunPhase(_summaryLedger!.phase)
-                            : EditorialAiProgressPhase.tooling)
-                      : EditorialAiProgressPhase.idle)
-                : (_qaGenerating
-                      ? (_qaLedger != null
-                            ? mapAiRunPhase(_qaLedger!.phase)
-                            : EditorialAiProgressPhase.tooling)
-                      : EditorialAiProgressPhase.idle),
-            progress: _activeTab == AiStudioTab.summary
-                ? _progress.fraction
-                : _qaProgress.fraction,
-          ),
+          // Summary underline lens bar (lightweight, borderless pills replaced)
+          if (_activeTab == AiStudioTab.summary)
+            _buildSummaryLensBar(tokens, type, settings),
 
           if (_activeTab == AiStudioTab.qa && _qaLimit != null)
             EditorialStatusBanner(
@@ -1252,14 +1405,221 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
           Expanded(
             child: _activeTab == AiStudioTab.summary
                 ? _buildSummaryBody(tokens, type, settings)
-                : _buildQaBody(tokens, type, settings),
+                : _buildQaBody(
+                    tokens,
+                    type,
+                    settings,
+                    keyboardOpen: keyboardOpen,
+                  ),
           ),
 
-          // Footer: Summary Telemetry/Cancel OR Grounded Q&A Input Composer
+          // Docked Click-to-Lock Citation Bar (above composer / summary bridge)
+          if (_lockedCitation != null)
+            _DockedCitationBar(
+              citation: _lockedCitation!,
+              onClose: () => setState(() => _lockedCitation = null),
+            ),
+
+          // Footer: Summary Bridge α OR Docked Two-Row Auto-Grow Q&A Composer
           if (_activeTab == AiStudioTab.summary)
-            _buildSummaryFooter(tokens, type, settings)
+            _buildSummaryBridgeFooter(tokens, type, settings)
           else
-            _buildQaComposerFooter(tokens, type, settings),
+            _buildQaComposerFooter(
+              tokens,
+              type,
+              settings,
+              keyboardOpen: keyboardOpen,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCompactHeader({
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required int newFloorDelta,
+    required bool lensDiffersFromCache,
+    required EditorialAiProgressPhase hairlinePhase,
+  }) {
+    return Stack(
+      children: <Widget>[
+        Container(
+          constraints: const BoxConstraints(minHeight: 46),
+          padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+          decoration: BoxDecoration(
+            color: tokens.bgSurface,
+            border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final trailingActions = Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (_activeTab == AiStudioTab.summary &&
+                      _summaryLimit == null &&
+                      !_generating &&
+                      _cached != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 2),
+                      child: EditorialButton(
+                        key: const Key('ai_summary_refresh'),
+                        label: lensDiffersFromCache
+                            ? '按此视角重析'
+                            : newFloorDelta > 0
+                            ? '+$newFloorDelta 新楼更新'
+                            : '重新生成',
+                        icon: FLucideIcons.refreshCw,
+                        compact: true,
+                        variant: (lensDiffersFromCache || newFloorDelta > 0)
+                            ? EditorialButtonVariant.ai
+                            : EditorialButtonVariant.subtle,
+                        onPressed: () => unawaited(
+                          _generate(
+                            forceRegenerate:
+                                lensDiffersFromCache || newFloorDelta == 0,
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (_activeTab == AiStudioTab.qa &&
+                      _qaTurns.isNotEmpty &&
+                      !_qaGenerating)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 2),
+                      child: EditorialButton(
+                        key: const Key('ai_qa_new_chat'),
+                        label: '新对话',
+                        icon: FLucideIcons.rotateCcw,
+                        compact: true,
+                        variant: EditorialButtonVariant.ghost,
+                        onPressed: _clearQa,
+                      ),
+                    ),
+                  if (widget.onClose != null)
+                    IconButton(
+                      tooltip: '收起 AI 侧栏 (S / Esc)',
+                      onPressed: widget.onClose,
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      padding: EdgeInsets.zero,
+                      icon: Icon(
+                        FLucideIcons.x,
+                        size: 16,
+                        color: tokens.inkSecondary,
+                      ),
+                    ),
+                ],
+              );
+
+              final switcher = _CompactModeSwitcher(
+                activeTab: _activeTab,
+                qaTurnCount: _qaTurns.length,
+                onChanged: (next) {
+                  if (next == _activeTab) return;
+                  unawaited(HapticFeedback.selectionClick());
+                  setState(() {
+                    _activeTab = next;
+                    _lockedCitation = null;
+                  });
+                },
+              );
+
+              return _buildHeaderWrap(
+                switcher: switcher,
+                trailingActions: trailingActions,
+              );
+            },
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: 2,
+          child: EditorialAiHairline(phase: hairlinePhase),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSummaryLensBar(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    AppSettings settings,
+  ) {
+    final lenses = ref.watch(boardIntelligenceProvider).lenses(_boardId);
+    final metaLabel = _cached != null
+        ? '覆盖 ${_cached!.coveredPostCount} 楼'
+        : (_loadedPostsCount > 0 ? '共 $_loadedPostsCount 楼' : '');
+
+    return Container(
+      decoration: BoxDecoration(
+        color: tokens.bgCanvas,
+        border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: <Widget>[
+                  for (final mode in lenses)
+                    _UnderlineLensTab(
+                      label: _prompts.labelFor(mode),
+                      selected: _mode == mode,
+                      onTap: _generating
+                          ? null
+                          : () => setState(() => _mode = mode),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (metaLabel.isNotEmpty) ...<Widget>[
+            const SizedBox(width: 8),
+            Text(
+              metaLabel,
+              style: type.metaMono.copyWith(
+                fontSize: 10.5,
+                color: tokens.inkMuted,
+              ),
+            ),
+          ],
+          if (_summaryLimit == null &&
+              _cached != null &&
+              !_generating) ...<Widget>[
+            const SizedBox(width: 2),
+            Tooltip(
+              message: _copiedSummary ? '已复制摘要' : '复制摘要 Markdown',
+              child: InkWell(
+                key: const Key('ai_summary_copy'),
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                onTap: () {
+                  unawaited(
+                    Clipboard.setData(ClipboardData(text: _cached!.summaryMd)),
+                  );
+                  unawaited(HapticFeedback.lightImpact());
+                  _markCopied(summary: true);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.all(5),
+                  child: Icon(
+                    _copiedSummary ? FLucideIcons.check : FLucideIcons.copy,
+                    size: 13.5,
+                    color: _copiedSummary
+                        ? tokens.semanticPositive
+                        : tokens.inkMuted,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1287,10 +1647,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     }
     if (_generating) {
       return ListView(
-        controller: widget.scrollController,
+        controller: _summaryScrollController,
         padding: const EdgeInsets.all(16),
         children: <Widget>[
-          _buildLedgerCard(
+          _buildLedger(
             ledger: _summaryLedger,
             fallbackProgress: _progress,
             running: true,
@@ -1317,7 +1677,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     final limit = _summaryLimit;
     if (limit != null) {
       return ListView(
-        controller: widget.scrollController,
+        controller: _summaryScrollController,
         padding: const EdgeInsets.all(16),
         children: [
           EditorialStatusBanner(
@@ -1356,19 +1716,32 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
               style: type.microCaps.copyWith(color: tokens.accentAi),
             ),
             const SizedBox(height: 8),
-            AiEditorialMarkdownView(markdown: limit.partialSummary),
+            AiEditorialMarkdownView(
+              markdown: limit.partialSummary,
+              enableHoverPopover: false,
+            ),
           ],
         ],
       );
     }
     if (_cached != null) {
+      final tokenInfo = _lastUsage != null && _lastUsage!.totalTokens > 0
+          ? ' · ${_lastUsage!.totalTokens} tok'
+          : '';
+      final summaryFollowups = (_cached!.suggestedFollowups.isNotEmpty)
+          ? _cached!.suggestedFollowups
+          : ThreadQaService.suggestedQuestions(
+              contributed: ref
+                  .watch(boardIntelligenceProvider)
+                  .starterQuestions(_boardId),
+            );
       return ListView(
-        controller: widget.scrollController,
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+        controller: _summaryScrollController,
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
         children: <Widget>[
           if (_currentHash != null && _currentHash != _cached!.promptHash)
             Padding(
-              padding: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.only(bottom: 10),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
                 child: EditorialStatusBanner(
@@ -1380,11 +1753,15 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
               ),
             ),
           if (_cached!.auditSummary.isNotEmpty ||
+              _cached!.steps.isNotEmpty ||
               (_summaryLedger != null &&
                   _summaryLedger!.steps.isNotEmpty)) ...<Widget>[
             Padding(
-              padding: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.only(bottom: 10),
               child: EditorialLiveStepLedger(
+                key: ValueKey<String>(
+                  'summary_ledger_${_cached!.threadId}_${_cached!.createdAt.millisecondsSinceEpoch}',
+                ),
                 phase: EditorialAiProgressPhase.completed,
                 headline: _cached!.auditSummary.isNotEmpty
                     ? _cached!.auditSummary
@@ -1392,10 +1769,14 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                 receiptSummary: _cached!.auditSummary.isNotEmpty
                     ? _cached!.auditSummary
                     : (_summaryLedger?.buildReceiptSummary() ?? ''),
-                steps: _summaryLedger == null
-                    ? const <EditorialLiveStep>[]
-                    : mapAiStepEntries(_summaryLedger!.steps),
-                elapsedMs: _summaryLedger?.elapsedMs ?? 0,
+                steps: _cached!.steps.isNotEmpty
+                    ? mapAiStepEntries(_cached!.steps)
+                    : (_summaryLedger == null
+                          ? const <EditorialLiveStep>[]
+                          : mapAiStepEntries(_summaryLedger!.steps)),
+                elapsedMs: _cached!.elapsedMs > 0
+                    ? _cached!.elapsedMs
+                    : (_summaryLedger?.elapsedMs ?? 0),
                 initiallyExpanded: false,
               ),
             ),
@@ -1406,43 +1787,47 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
               fromQa: false,
               extraCitations: _cached!.citations,
             ),
+            enableHoverPopover: false,
+            onSelectCitation: _lockCitation,
             onTapFloorCitation: (seq) => _handleCitationTap(seq, fromQa: false),
-            citationPreviewBuilder: (seq) =>
-                _buildCitationPreview(seq, fromQa: false),
             onTapWebCitation: (_, citation) =>
                 citation?.onPrimaryAction?.call(),
           ),
-          const SizedBox(height: 16),
-          // Gentle bridge into grounded Q&A right at the end of summary
-          DejavuSurface(
-            color: tokens.bgCanvas,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(
-              children: <Widget>[
-                Icon(
-                  FLucideIcons.messageSquare,
-                  size: 14,
-                  color: tokens.accentAi,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '还有细节想核对？直接追问本帖楼层',
-                    style: type.uiLabel.copyWith(
-                      fontSize: 12,
-                      color: tokens.inkSecondary,
-                    ),
-                  ),
-                ),
-                EditorialButton(
-                  label: '追问',
-                  compact: true,
-                  variant: EditorialButtonVariant.subtle,
-                  onPressed: () => setState(() => _activeTab = AiStudioTab.qa),
-                ),
-              ],
+          const SizedBox(height: 12),
+          Text(
+            '${_cached!.model} · 覆盖 ${_cached!.coveredPostCount} 楼$tokenInfo',
+            style: type.metaMono.copyWith(
+              fontSize: 10.5,
+              color: tokens.inkMuted,
             ),
           ),
+          if (summaryFollowups.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 16),
+            Divider(height: 1, color: tokens.borderSubtle),
+            const SizedBox(height: 12),
+            _VerticalFollowupsSection(
+              key: const Key('summary_followups_section'),
+              heading: '继续追问本帖',
+              questions: summaryFollowups,
+              onTapQuestion: (q) {
+                _editing = null;
+                setState(() {
+                  _activeTab = AiStudioTab.qa;
+                  _lockedCitation = null;
+                });
+                unawaited(_askQuestion(q));
+              },
+              onLongPressQuestion: (q) {
+                unawaited(HapticFeedback.selectionClick());
+                setState(() {
+                  _editing = null;
+                  _activeTab = AiStudioTab.qa;
+                  _lockedCitation = null;
+                  _qaController.text = q;
+                });
+              },
+            ),
+          ],
         ],
       );
     }
@@ -1459,28 +1844,26 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 340),
         child: SingleChildScrollView(
-          controller: widget.scrollController,
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+          controller: _summaryScrollController,
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               Container(
-                width: 46,
-                height: 46,
+                width: 44,
+                height: 44,
                 decoration: BoxDecoration(
                   color: tokens.accentAiSoft,
                   borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-                  border: Border.all(
-                    color: tokens.accentAi.withValues(alpha: 0.25),
-                  ),
+                  border: Border.all(color: tokens.accentAiBorder),
                 ),
                 child: Icon(
                   FLucideIcons.sparkles,
-                  size: 20,
+                  size: 19,
                   color: tokens.accentAi,
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               Text(
                 '提炼全帖核心脉络',
                 style: type.sectionHeading,
@@ -1492,7 +1875,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                 style: type.quoteBody.copyWith(color: tokens.inkMuted),
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
               EditorialButton(
                 label: '开始 AI 总结',
                 icon: FLucideIcons.sparkles,
@@ -1509,9 +1892,11 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   Widget _buildQaBody(
     DejavuThemeTokens tokens,
     DejavuTypography type,
-    AppSettings settings,
-  ) {
+    AppSettings settings, {
+    required bool keyboardOpen,
+  }) {
     if (_qaTurns.isEmpty &&
+        !_qaGenerating &&
         !settings.isLlmConfigured &&
         widget.providerBuilder == null) {
       return EditorialEmptyState(
@@ -1523,362 +1908,369 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
       );
     }
 
-    final suggestions = ThreadQaService.suggestedQuestions(
-      contributed: ref
-          .watch(boardIntelligenceProvider)
-          .starterQuestions(_boardId),
-    );
+    final summaryQuestions = _cached?.suggestedFollowups ?? const <String>[];
+    final suggestions = summaryQuestions.isNotEmpty
+        ? summaryQuestions
+        : ThreadQaService.suggestedQuestions(
+            contributed: ref
+                .watch(boardIntelligenceProvider)
+                .starterQuestions(_boardId),
+          );
+    final followups = _session?.suggestedFollowups ?? const <String>[];
 
-    return ListView(
-      controller: widget.scrollController,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
-      children: <Widget>[
-        if (_qaGenerating) ...<Widget>[
-          _buildLedgerCard(
-            ledger: _qaLedger,
-            fallbackProgress: _qaProgress,
-            running: true,
-            onStop: _cancelQaGeneration,
-            skippedTools: _qaSkippedTools,
-          ),
-          const SizedBox(height: 14),
-        ],
-        if (_qaTurns.isEmpty && !_qaGenerating) ...<Widget>[
-          Text('基于本帖内容推荐追问', style: type.microCaps),
-          const SizedBox(height: 10),
-          for (final q in suggestions) ...<Widget>[
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: TactilePress(
-                child: DejavuSurface(
-                  color: tokens.bgCanvas,
-                  child: InkWell(
-                    onTap: () => unawaited(_askQuestion(q)),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 13,
-                        vertical: 11,
-                      ),
-                      child: Row(
-                        children: <Widget>[
-                          Icon(
-                            FLucideIcons.sparkles,
-                            size: 13.5,
-                            color: tokens.accentAi,
-                          ),
-                          const SizedBox(width: 9),
-                          Expanded(
-                            child: Text(
-                              q,
-                              style: type.uiLabel.copyWith(fontSize: 13),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final viewportHeight = constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : 360.0;
+        final activeTurnMinHeight = (_qaGenerating && !_qaRefreshingFollowups)
+            ? (viewportHeight - 24).clamp(160.0, 900.0)
+            : 0.0;
+
+        return Stack(
+          children: <Widget>[
+            NotificationListener<ScrollNotification>(
+              onNotification: _handleQaScrollNotification,
+              child: ListView(
+                controller: _qaScrollController,
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 26),
+                children: <Widget>[
+                  if (_qaTurns.isEmpty && !_qaGenerating) ...<Widget>[
+                    Text('基于本帖内容推荐追问', style: type.microCaps),
+                    const SizedBox(height: 10),
+                    for (final q in suggestions) ...<Widget>[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: TactilePress(
+                          child: DejavuSurface(
+                            color: tokens.bgCanvas,
+                            child: InkWell(
+                              onTap: () => unawaited(_askQuestion(q)),
+                              onLongPress: () {
+                                unawaited(HapticFeedback.selectionClick());
+                                setState(() {
+                                  _editing = null;
+                                  _qaController.text = q;
+                                });
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 13,
+                                  vertical: 11,
+                                ),
+                                child: Row(
+                                  children: <Widget>[
+                                    Icon(
+                                      FLucideIcons.sparkles,
+                                      size: 13.5,
+                                      color: tokens.accentAi,
+                                    ),
+                                    const SizedBox(width: 9),
+                                    Expanded(
+                                      child: Text(
+                                        q,
+                                        style: type.uiLabel.copyWith(
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ),
+                                    Icon(
+                                      FLucideIcons.arrowUpRight,
+                                      size: 14,
+                                      color: tokens.inkMuted,
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
-                          Icon(
-                            FLucideIcons.arrowUpRight,
-                            size: 14,
-                            color: tokens.inkMuted,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ],
-        if (_session != null && _newQaFloors > 0)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              child: EditorialStatusBanner(
-                tone: EditorialBannerTone.ai,
-                message: '帖子新增 +$_newQaFloors 楼，新追问将自动纳入最新楼层',
-              ),
-            ),
-          ),
-        if (_qaTurns.isNotEmpty && !_qaGenerating)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: <Widget>[
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.semanticPositive.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(
-                      DejavuThemeTokens.rPill,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Icon(
-                        FLucideIcons.database,
-                        size: 11,
-                        color: tokens.semanticPositive,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        '已缓存 · ${_qaTurns.length} 轮追问',
-                        style: type.metaMono.copyWith(
-                          fontSize: 10.5,
-                          color: tokens.semanticPositive,
-                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ],
-                  ),
-                ),
-                EditorialButton(
-                  label: '新对话',
-                  icon: FLucideIcons.rotateCcw,
-                  variant: EditorialButtonVariant.subtle,
-                  compact: true,
-                  onPressed: _clearQa,
-                ),
-              ],
-            ),
-          ),
-        for (final (index, turn) in _qaTurns.indexed) ...<Widget>[
-          _QaQuestionBubble(
-            question: turn.question,
-            focusedFloor: turn.focusedFloor,
-          ),
-          const SizedBox(height: 8),
-          DejavuSurface(
-            color: tokens.bgCanvas,
-            child: Container(
-              decoration: BoxDecoration(
-                border: Border(
-                  left: BorderSide(
-                    width: 2.5,
-                    color: tokens.accentAi.withValues(
-                      alpha: tokens.isDark ? 0.55 : 0.42,
-                    ),
-                  ),
-                ),
-              ),
-              padding: const EdgeInsets.fromLTRB(13, 14, 14, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  if (turn.auditSummary.isNotEmpty) ...<Widget>[
+                  ],
+                  if (_session != null && _newQaFloors > 0)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: EditorialLiveStepLedger(
-                        phase: EditorialAiProgressPhase.completed,
-                        headline: turn.auditSummary,
-                        receiptSummary: turn.auditSummary,
-                        steps: const <EditorialLiveStep>[],
-                        initiallyExpanded: false,
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(
+                          DejavuThemeTokens.rSm,
+                        ),
+                        child: EditorialStatusBanner(
+                          tone: EditorialBannerTone.ai,
+                          message: '帖子新增 +$_newQaFloors 楼，新追问将自动纳入最新楼层',
+                        ),
                       ),
                     ),
-                  ],
-                  AiEditorialMarkdownView(
-                    markdown: turn.answer,
-                    citationsByKey: _buildCitationsMap(
-                      fromQa: true,
-                      extraCitations: turn.citations,
+                  for (final (index, turn) in _qaTurns.indexed) ...<Widget>[
+                    _QaQuestionBubble(
+                      question: turn.question,
+                      focusedFloor: turn.focusedFloor,
                     ),
-                    onTapFloorCitation: (seq) =>
-                        _handleCitationTap(seq, fromQa: true),
-                    citationPreviewBuilder: (seq) =>
-                        _buildCitationPreview(seq, fromQa: true),
-                    onTapWebCitation: (_, citation) =>
-                        citation?.onPrimaryAction?.call(),
-                  ),
-                  if (!_qaGenerating) ...<Widget>[
-                    const SizedBox(height: 10),
-                    Divider(height: 1, color: tokens.borderSubtle),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 4,
-                      runSpacing: 4,
-                      alignment: WrapAlignment.end,
-                      children: <Widget>[
-                        EditorialButton(
-                          label: '编辑重问',
-                          icon: FLucideIcons.pencil,
-                          compact: true,
-                          variant: EditorialButtonVariant.ghost,
-                          onPressed: () {
-                            unawaited(HapticFeedback.selectionClick());
-                            setState(() {
-                              _editing = index;
-                              _qaController.text = turn.question;
-                            });
-                          },
-                        ),
-                        EditorialButton(
-                          label: _copiedTurnIndex == index ? '已复制' : '复制',
-                          icon: _copiedTurnIndex == index
-                              ? FLucideIcons.check
-                              : FLucideIcons.copy,
-                          compact: true,
-                          variant: EditorialButtonVariant.ghost,
-                          onPressed: () {
-                            unawaited(
-                              Clipboard.setData(
-                                ClipboardData(text: turn.answer),
+                    const SizedBox(height: 8),
+                    DejavuSurface(
+                      color: tokens.bgCanvas,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          border: Border(
+                            left: BorderSide(
+                              width: 2.5,
+                              color: tokens.accentAi.withValues(
+                                alpha: tokens.isDark ? 0.55 : 0.42,
                               ),
-                            );
-                            unawaited(HapticFeedback.lightImpact());
-                            _markCopied(turnIndex: index);
-                          },
-                        ),
-                        EditorialButton(
-                          label: '重新生成',
-                          icon: FLucideIcons.refreshCw,
-                          compact: true,
-                          variant: EditorialButtonVariant.ghost,
-                          onPressed: () =>
-                              _askQuestion(turn.question, index: index),
-                        ),
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-        ],
-        if (_qaTurns.isNotEmpty && !_qaGenerating)
-          TweenAnimationBuilder<double>(
-            key: ValueKey(_session?.updatedAt),
-            tween: Tween(begin: 0, end: 1),
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 220),
-            curve: DejavuMotion.standardCurve,
-            builder: (_, opacity, child) =>
-                Opacity(opacity: opacity, child: child),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: <Widget>[
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Icon(
-                          FLucideIcons.sparkles,
-                          size: 12.5,
-                          color: tokens.accentAi,
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          'AI 动态后续追问',
-                          style: type.microCaps.copyWith(
-                            color: tokens.accentAi,
+                            ),
                           ),
                         ),
-                      ],
+                        padding: const EdgeInsets.fromLTRB(13, 12, 13, 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            if (turn.auditSummary.isNotEmpty ||
+                                turn.steps.isNotEmpty) ...<Widget>[
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: EditorialLiveStepLedger(
+                                  key: ValueKey<String>(
+                                    'qa_turn_ledger_${turn.id.isNotEmpty ? turn.id : index}',
+                                  ),
+                                  phase: EditorialAiProgressPhase.completed,
+                                  headline: turn.auditSummary.isNotEmpty
+                                      ? turn.auditSummary
+                                      : '已完成回答',
+                                  receiptSummary: turn.auditSummary,
+                                  steps: mapAiStepEntries(turn.steps),
+                                  elapsedMs: turn.elapsedMs,
+                                  initiallyExpanded: false,
+                                ),
+                              ),
+                            ],
+                            AiEditorialMarkdownView(
+                              markdown: turn.answer,
+                              citationsByKey: _buildCitationsMap(
+                                fromQa: true,
+                                extraCitations: turn.citations,
+                              ),
+                              enableHoverPopover: false,
+                              onSelectCitation: _lockCitation,
+                              onTapFloorCitation: (seq) =>
+                                  _handleCitationTap(seq, fromQa: true),
+                              onTapWebCitation: (_, citation) =>
+                                  citation?.onPrimaryAction?.call(),
+                            ),
+                            if (!_qaGenerating) ...<Widget>[
+                              const SizedBox(height: 8),
+                              Divider(height: 1, color: tokens.borderSubtle),
+                              const SizedBox(height: 4),
+                              Wrap(
+                                spacing: 4,
+                                runSpacing: 4,
+                                alignment: WrapAlignment.end,
+                                children: <Widget>[
+                                  EditorialButton(
+                                    label: '编辑重问',
+                                    icon: FLucideIcons.pencil,
+                                    compact: true,
+                                    variant: EditorialButtonVariant.ghost,
+                                    onPressed: () {
+                                      unawaited(
+                                        HapticFeedback.selectionClick(),
+                                      );
+                                      setState(() {
+                                        _editing = index;
+                                        _qaController.text = turn.question;
+                                      });
+                                    },
+                                  ),
+                                  EditorialButton(
+                                    label: _copiedTurnIndex == index
+                                        ? '已复制'
+                                        : '复制',
+                                    icon: _copiedTurnIndex == index
+                                        ? FLucideIcons.check
+                                        : FLucideIcons.copy,
+                                    compact: true,
+                                    variant: EditorialButtonVariant.ghost,
+                                    onPressed: () {
+                                      unawaited(
+                                        Clipboard.setData(
+                                          ClipboardData(text: turn.answer),
+                                        ),
+                                      );
+                                      unawaited(HapticFeedback.lightImpact());
+                                      _markCopied(turnIndex: index);
+                                    },
+                                  ),
+                                  EditorialButton(
+                                    label: '重新生成',
+                                    icon: FLucideIcons.refreshCw,
+                                    compact: true,
+                                    variant: EditorialButtonVariant.ghost,
+                                    onPressed: () => _askQuestion(
+                                      turn.question,
+                                      index: index,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
-                    EditorialButton(
-                      label: '换一批',
-                      variant: EditorialButtonVariant.subtle,
-                      icon: FLucideIcons.refreshCw,
-                      compact: true,
-                      onPressed: () => _askQuestion('换一批', refresh: true),
-                    ),
+                    const SizedBox(height: 14),
                   ],
-                ),
-                const SizedBox(height: 8),
-                for (final q
-                    in _session?.suggestedFollowups ??
-                        const <String>[]) ...<Widget>[
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 7),
-                    child: _HoverFollowupCard(
-                      question: q,
-                      onTap: () {
+
+                  // Active generating turn: Question bubble -> Frameless Ledger
+                  // -> Streaming answer, all in one coherent visual unit with
+                  // Turn-Top Pinning clearance.
+                  if (_qaGenerating && !_qaRefreshingFollowups)
+                    ConstrainedBox(
+                      key: _activeTurnKey,
+                      constraints: BoxConstraints(
+                        minHeight: activeTurnMinHeight,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          _QaQuestionBubble(
+                            key: const Key('qa_active_question_bubble'),
+                            question: _qaActiveQuestion,
+                            focusedFloor: _focusedFloor,
+                          ),
+                          const SizedBox(height: 10),
+                          _buildLedger(
+                            key: const Key('qa_active_step_ledger'),
+                            ledger: _qaLedger,
+                            fallbackProgress: _qaProgress,
+                            running: true,
+                            onStop: _cancelQaGeneration,
+                            skippedTools: _qaSkippedTools,
+                          ),
+                          const SizedBox(height: 10),
+                          DejavuSurface(
+                            color: tokens.bgCanvas,
+                            padding: const EdgeInsets.all(13),
+                            child: StreamingAiMarkdown(
+                              buffer: _qaStreamDisplay,
+                              placeholder: const Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  EditorialPulseSkeleton(
+                                    width: 140,
+                                    height: 12,
+                                  ),
+                                  SizedBox(height: 8),
+                                  EditorialPulseSkeleton(height: 12),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (_qaGenerating && _qaRefreshingFollowups) ...<Widget>[
+                    _buildLedger(
+                      key: const Key('qa_active_step_ledger'),
+                      ledger: _qaLedger,
+                      fallbackProgress: _qaProgress,
+                      running: true,
+                      onStop: _cancelQaGeneration,
+                      skippedTools: _qaSkippedTools,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
+                  // Vertical one-question-per-row followups (hidden when soft keyboard is up)
+                  if (_qaTurns.isNotEmpty &&
+                      !_qaGenerating &&
+                      !keyboardOpen) ...<Widget>[
+                    _VerticalFollowupsSection(
+                      key: const Key('qa_followups_strip'),
+                      heading: '继续追问',
+                      questions: followups,
+                      onTapQuestion: (q) {
                         _editing = null;
                         unawaited(_askQuestion(q));
                       },
-                      onLongPress: () {
+                      onLongPressQuestion: (q) {
                         unawaited(HapticFeedback.selectionClick());
                         setState(() {
                           _editing = null;
                           _qaController.text = q;
                         });
                       },
+                      onRefresh: () => _askQuestion('换一批', refresh: true),
                     ),
-                  ),
-                ],
-                if ((_session?.suggestedFollowups ?? const <String>[])
-                    .isNotEmpty)
-                  Text(
-                    '轻点直接追问 · 长按填入输入框微调',
-                    style: type.metaMono.copyWith(
-                      fontSize: 10.5,
-                      color: tokens.inkMuted,
-                    ),
-                  )
-                else
-                  Text(
-                    '可点击右侧「换一批」获取新的追问角度',
-                    style: type.metaMono.copyWith(
-                      fontSize: 10.5,
-                      color: tokens.inkMuted,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        if (_qaGenerating) ...<Widget>[
-          _QaQuestionBubble(
-            question: _qaActiveQuestion,
-            focusedFloor: _focusedFloor,
-          ),
-          const SizedBox(height: 8),
-          DejavuSurface(
-            color: tokens.bgCanvas,
-            padding: const EdgeInsets.all(14),
-            child: StreamingAiMarkdown(
-              buffer: _qaStreamDisplay,
-              placeholder: const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  EditorialPulseSkeleton(width: 140, height: 12),
-                  SizedBox(height: 8),
-                  EditorialPulseSkeleton(height: 12),
+                  ],
                 ],
               ),
             ),
-          ),
-        ],
-      ],
+
+            // Soft 20px linear bottom fade scrim to avoid hard clipping above composer
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 20,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: <Color>[
+                        tokens.bgSurface.withValues(alpha: 0.0),
+                        tokens.bgSurface,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            // Restrained "↓ 回到最新回复" floating pill when user detached to read history
+            if (_qaUserDetached && (_qaTurns.isNotEmpty || _qaGenerating))
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 10,
+                child: Center(
+                  child: EditorialFloatingPill(
+                    key: const Key('qa_back_to_latest_pill'),
+                    label: '回到最新回复',
+                    icon: FLucideIcons.arrowDown,
+                    accentColor: tokens.accentAi,
+                    onTap: () => _scrollQaToBottom(animated: true),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
-  Widget _buildSummaryFooter(
+  /// Bridge α: permanent single-line direct-ask bar anchored at the bottom of
+  /// the Summary tab (or compact cancel bar while generating summary).
+  Widget _buildSummaryBridgeFooter(
     DejavuThemeTokens tokens,
     DejavuTypography type,
     AppSettings settings,
   ) {
+    final canAsk =
+        !_generating &&
+        !_loadingCache &&
+        (settings.isLlmConfigured || widget.providerBuilder != null);
+
     return Container(
       decoration: BoxDecoration(
-        color: tokens.bgSubtle.withValues(alpha: 0.6),
+        color: tokens.bgSurface,
         border: Border(top: BorderSide(color: tokens.borderSubtle)),
       ),
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
           child: _generating
               ? Row(
                   children: <Widget>[
@@ -1903,43 +2295,61 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
               : Row(
                   children: <Widget>[
                     Expanded(
-                      child: Text(
-                        _summaryLimit != null
-                            ? settings.llmModel
-                            : _cached == null
-                            ? (settings.llmModel.isEmpty
-                                  ? '未配置模型'
-                                  : settings.llmModel)
-                            : '${_cached!.model} · 覆盖 ${_cached!.coveredPostCount} 楼'
-                                  '${_lastUsage != null && _lastUsage!.totalTokens > 0 ? ' · ${_lastUsage!.totalTokens} tok' : ''}',
-                        style: type.metaMono.copyWith(fontSize: 11),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (_summaryLimit == null && _cached != null)
-                      IconButton(
-                        tooltip: _copiedSummary ? '已复制摘要' : '复制摘要 Markdown',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () {
-                          unawaited(
-                            Clipboard.setData(
-                              ClipboardData(text: _cached!.summaryMd),
+                      child: TextField(
+                        key: const Key('ai_summary_bridge_input'),
+                        controller: _bridgeController,
+                        enabled: canAsk,
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: (_) => _submitBridgeQuestion(),
+                        style: type.uiLabel.copyWith(fontSize: 13),
+                        decoration: InputDecoration(
+                          hintText: '看完总结有细节想核对？直接追问本帖…',
+                          hintStyle: TextStyle(
+                            color: tokens.inkMuted,
+                            fontSize: 12.5,
+                          ),
+                          filled: true,
+                          fillColor: tokens.bgSubtle.withValues(
+                            alpha: tokens.isDark ? 0.85 : 0.72,
+                          ),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8.5,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rPill,
                             ),
-                          );
-                          unawaited(HapticFeedback.lightImpact());
-                          _markCopied(summary: true);
-                        },
-                        icon: Icon(
-                          _copiedSummary
-                              ? FLucideIcons.check
-                              : FLucideIcons.copy,
-                          size: 14,
-                          color: _copiedSummary
-                              ? tokens.semanticPositive
-                              : tokens.inkSecondary,
+                            borderSide: BorderSide(color: tokens.borderSubtle),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rPill,
+                            ),
+                            borderSide: BorderSide(color: tokens.borderSubtle),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rPill,
+                            ),
+                            borderSide: BorderSide(
+                              color: tokens.accentAi,
+                              width: 1.25,
+                            ),
+                          ),
                         ),
                       ),
+                    ),
+                    const SizedBox(width: 8),
+                    _MorphingActionButton(
+                      key: const Key('ai_summary_bridge_send'),
+                      generating: false,
+                      active: canAsk && _bridgeHasText,
+                      enabled: canAsk && _bridgeHasText,
+                      onSend: _submitBridgeQuestion,
+                      onStop: () {},
+                    ),
                   ],
                 ),
         ),
@@ -1947,28 +2357,31 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
     );
   }
 
+  /// Docked Two-Row Auto-Grow Composer with morphing action slot.
   Widget _buildQaComposerFooter(
     DejavuThemeTokens tokens,
     DejavuTypography type,
-    AppSettings settings,
-  ) {
+    AppSettings settings, {
+    required bool keyboardOpen,
+  }) {
     final canAsk =
         !_qaGenerating &&
         !_loadingCache &&
         (settings.isLlmConfigured || widget.providerBuilder != null);
+    final isDesktop = DejavuMotion.isDesktopPlatform();
 
     return Container(
       decoration: BoxDecoration(
-        color: tokens.bgSubtle.withValues(alpha: 0.6),
+        color: tokens.bgSurface,
         border: Border(top: BorderSide(color: tokens.borderSubtle)),
       ),
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+          padding: EdgeInsets.fromLTRB(12, 8, 12, keyboardOpen ? 6 : 10),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               if (_editing != null && !_qaGenerating) ...<Widget>[
                 Container(
@@ -1980,9 +2393,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                   decoration: BoxDecoration(
                     color: tokens.accentAiSoft,
                     borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                    border: Border.all(
-                      color: tokens.accentAi.withValues(alpha: 0.28),
-                    ),
+                    border: Border.all(color: tokens.accentAiBorder),
                   ),
                   child: Wrap(
                     spacing: 8,
@@ -2025,162 +2436,179 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
                 ),
                 const SizedBox(height: 6),
               ],
-              if (_focusedPostId != null) ...<Widget>[
-                Row(
+              // Two-row docked composer container
+              AnimatedContainer(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : DejavuMotion.micro(context),
+                curve: DejavuMotion.microCurve,
+                decoration: BoxDecoration(
+                  color: tokens.bgCanvas,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+                  border: Border.all(
+                    color: _qaInputFocused
+                        ? tokens.accentAi
+                        : _qaHasText
+                        ? tokens.borderStrong
+                        : tokens.borderSubtle,
+                    width: _qaInputFocused ? 1.25 : 1.0,
+                  ),
+                ),
+                child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.accentAiSoft,
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rPill,
+                    // Row 1: Full-width auto-grow multiline TextField (1–4 lines)
+                    Focus(
+                      onKeyEvent: isDesktop
+                          ? (node, event) {
+                              if (event is KeyDownEvent &&
+                                  (event.logicalKey ==
+                                          LogicalKeyboardKey.enter ||
+                                      event.logicalKey ==
+                                          LogicalKeyboardKey.numpadEnter) &&
+                                  !HardwareKeyboard.instance.isShiftPressed &&
+                                  !_qaController.value.composing.isValid) {
+                                if (canAsk && _qaHasText) {
+                                  unawaited(_askQuestion(_qaController.text));
+                                }
+                                return KeyEventResult.handled;
+                              }
+                              return KeyEventResult.ignored;
+                            }
+                          : null,
+                      child: TextField(
+                        key: const Key('ai_qa_input'),
+                        focusNode: _qaInputFocusNode,
+                        controller: _qaController,
+                        enabled: canAsk,
+                        minLines: 1,
+                        maxLines: 4,
+                        keyboardType: TextInputType.multiline,
+                        textInputAction: isDesktop
+                            ? TextInputAction.newline
+                            : TextInputAction.send,
+                        onSubmitted: isDesktop
+                            ? null
+                            : (value) => unawaited(_askQuestion(value)),
+                        style: type.uiLabel.copyWith(
+                          fontSize: 13.5,
+                          height: 1.45,
+                        ),
+                        decoration: InputDecoration(
+                          hintText: _editing == null
+                              ? '追问本帖任意细节（附 [n] 溯源）…'
+                              : '编辑第 ${_editing! + 1} 轮问题',
+                          hintStyle: TextStyle(
+                            color: tokens.inkMuted,
+                            fontSize: 12.5,
+                          ),
+                          filled: false,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.fromLTRB(
+                            12,
+                            10,
+                            12,
+                            9,
+                          ),
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          disabledBorder: InputBorder.none,
                         ),
                       ),
+                    ),
+                    Divider(height: 1, color: tokens.borderSubtle),
+                    // Row 2: Compact tool footer (web search + focus pill + morphing action slot)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
                       child: Row(
-                        mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          Text(
-                            _focusedFloor != null
-                                ? '聚焦 #$_focusedFloor 楼'
-                                : '聚焦选中楼层',
-                            style: type.metaMono.copyWith(
-                              fontSize: 10.5,
-                              color: tokens.accentAi,
-                              fontWeight: FontWeight.w600,
+                          Expanded(
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: <Widget>[
+                                EditorialWebSearchTogglePill(
+                                  key: const Key('ai_qa_web_search_toggle'),
+                                  enabled: _isSessionWebSearchOn(settings),
+                                  compact: true,
+                                  tooltip: describeActiveWebSearchEngine(
+                                    baseUrl: settings.llmBaseUrl,
+                                    config: _effectiveWebSearchConfig(settings),
+                                  ),
+                                  onToggle: () {
+                                    unawaited(HapticFeedback.selectionClick());
+                                    setState(() {
+                                      _sessionWebSearchOverride =
+                                          !_isSessionWebSearchOn(settings);
+                                    });
+                                  },
+                                ),
+                                if (_focusedPostId != null)
+                                  Container(
+                                    key: const Key('ai_qa_focused_floor_pill'),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: tokens.accentAiSoft,
+                                      borderRadius: BorderRadius.circular(
+                                        DejavuThemeTokens.rPill,
+                                      ),
+                                      border: Border.all(
+                                        color: tokens.accentAiBorder,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        Text(
+                                          _focusedFloor != null
+                                              ? '聚焦 #$_focusedFloor 楼'
+                                              : '聚焦选中楼层',
+                                          style: type.metaMono.copyWith(
+                                            fontSize: 10.5,
+                                            color: tokens.accentAi,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        GestureDetector(
+                                          onTap: () => setState(() {
+                                            _focusedPostId = null;
+                                            _focusedFloor = null;
+                                          }),
+                                          child: Icon(
+                                            FLucideIcons.x,
+                                            size: 12,
+                                            color: tokens.accentAi,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          GestureDetector(
-                            onTap: () => setState(() {
-                              _focusedPostId = null;
-                              _focusedFloor = null;
-                            }),
-                            child: Icon(
-                              FLucideIcons.x,
-                              size: 12,
-                              color: tokens.accentAi,
-                            ),
+                          const SizedBox(width: 8),
+                          _MorphingActionButton(
+                            generating: _qaGenerating,
+                            active: canAsk && _qaHasText,
+                            enabled: canAsk && _qaHasText,
+                            sendKey: const Key('ai_qa_send'),
+                            stopKey: const Key('ai_qa_cancel'),
+                            onSend: () =>
+                                unawaited(_askQuestion(_qaController.text)),
+                            onStop: _cancelQaGeneration,
                           ),
                         ],
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
-              ],
-              Row(
-                children: <Widget>[
-                  EditorialWebSearchTogglePill(
-                    key: const Key('ai_qa_web_search_toggle'),
-                    enabled: _isSessionWebSearchOn(settings),
-                    compact: true,
-                    tooltip: describeActiveWebSearchEngine(
-                      baseUrl: settings.llmBaseUrl,
-                      config: _effectiveWebSearchConfig(settings),
-                    ),
-                    onToggle: () {
-                      unawaited(HapticFeedback.selectionClick());
-                      setState(() {
-                        _sessionWebSearchOverride = !_isSessionWebSearchOn(
-                          settings,
-                        );
-                      });
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: TextField(
-                      key: const Key('ai_qa_input'),
-                      controller: _qaController,
-                      enabled: canAsk,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (value) => unawaited(_askQuestion(value)),
-                      style: type.uiLabel.copyWith(fontSize: 13.5),
-                      decoration: InputDecoration(
-                        hintText: _editing == null
-                            ? '追问本帖任意细节（附 [n] 溯源）…'
-                            : '编辑第 ${_editing! + 1} 轮问题',
-                        hintStyle: TextStyle(
-                          color: tokens.inkMuted,
-                          fontSize: 12.5,
-                        ),
-                        filled: true,
-                        fillColor: tokens.bgSurface,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 9,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rPill,
-                          ),
-                          borderSide: BorderSide(color: tokens.borderSubtle),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rPill,
-                          ),
-                          borderSide: BorderSide(color: tokens.borderSubtle),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rPill,
-                          ),
-                          borderSide: BorderSide(
-                            color: tokens.accentAi,
-                            width: 1.3,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (_qaGenerating)
-                    EditorialButton(
-                      key: const Key('ai_qa_cancel'),
-                      label: '停止',
-                      icon: FLucideIcons.square,
-                      compact: true,
-                      variant: EditorialButtonVariant.subtle,
-                      onPressed: _cancelQaGeneration,
-                    )
-                  else
-                    TactilePress(
-                      enabled: canAsk,
-                      child: Material(
-                        color: canAsk ? tokens.accentAi : tokens.bgSubtle,
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rPill,
-                        ),
-                        child: InkWell(
-                          key: const Key('ai_qa_send'),
-                          onTap: canAsk
-                              ? () =>
-                                    unawaited(_askQuestion(_qaController.text))
-                              : null,
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rPill,
-                          ),
-                          child: SizedBox(
-                            width: 34,
-                            height: 34,
-                            child: Icon(
-                              FLucideIcons.arrowUp,
-                              size: 16,
-                              color: canAsk
-                                  ? tokens.inkOnAccent
-                                  : tokens.inkMuted,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
               ),
             ],
           ),
@@ -2190,8 +2618,519 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel> {
   }
 }
 
+/// Compact two-mode switcher in the single-row AI Studio header (`脉络总结` / `追问本帖 N`).
+class _CompactModeSwitcher extends StatelessWidget {
+  const _CompactModeSwitcher({
+    required this.activeTab,
+    required this.qaTurnCount,
+    required this.onChanged,
+  });
+
+  final AiStudioTab activeTab;
+  final int qaTurnCount;
+  final ValueChanged<AiStudioTab> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final reduce = MediaQuery.disableAnimationsOf(context);
+
+    Widget buildTab({
+      required AiStudioTab tab,
+      required String label,
+      int badgeCount = 0,
+    }) {
+      final selected = activeTab == tab;
+      return InkWell(
+        onTap: () => onChanged(tab),
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        child: AnimatedContainer(
+          duration: reduce ? Duration.zero : DejavuMotion.micro(context),
+          curve: DejavuMotion.microCurve,
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: selected ? tokens.bgSurface : Colors.transparent,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            border: Border.all(
+              color: selected ? tokens.accentAiBorder : Colors.transparent,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                label,
+                style: type.uiLabel.copyWith(
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? tokens.accentAi : tokens.inkSecondary,
+                ),
+              ),
+              if (badgeCount > 0) ...<Widget>[
+                const SizedBox(width: 4),
+                Text(
+                  '$badgeCount',
+                  style: type.metaMono.copyWith(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: selected ? tokens.accentAi : tokens.inkMuted,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: tokens.bgSubtle,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm + 2),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          buildTab(tab: AiStudioTab.summary, label: '脉络总结'),
+          const SizedBox(width: 2),
+          buildTab(tab: AiStudioTab.qa, label: '追问本帖', badgeCount: qaTurnCount),
+        ],
+      ),
+    );
+  }
+}
+
+/// Borderless editorial underline lens tab for Summary mode.
+class _UnderlineLensTab extends StatelessWidget {
+  const _UnderlineLensTab({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final reduce = MediaQuery.disableAnimationsOf(context);
+
+    return InkWell(
+      onTap: onTap == null
+          ? null
+          : () {
+              unawaited(HapticFeedback.selectionClick());
+              onTap!();
+            },
+      child: AnimatedContainer(
+        duration: reduce ? Duration.zero : DejavuMotion.micro(context),
+        curve: DejavuMotion.microCurve,
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: selected ? tokens.accentAi : Colors.transparent,
+              width: 2,
+            ),
+          ),
+        ),
+        child: Text(
+          label,
+          style: type.uiLabel.copyWith(
+            fontSize: 12,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            color: selected ? tokens.accentAi : tokens.inkSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Same-slot morphing composer action control:
+/// - Empty idle: quiet muted circle with up arrow
+/// - Has text: 140ms lit `accentAi` solid circle with `inkOnAccent` arrow
+/// - Generating: morphs in-place into compact rounded-rect `■ 停止`
+class _MorphingActionButton extends StatelessWidget {
+  const _MorphingActionButton({
+    required this.generating,
+    required this.active,
+    required this.enabled,
+    required this.onSend,
+    required this.onStop,
+    this.sendKey,
+    this.stopKey,
+    super.key,
+  });
+
+  final bool generating;
+  final bool active;
+  final bool enabled;
+  final VoidCallback onSend;
+  final VoidCallback onStop;
+  final Key? sendKey;
+  final Key? stopKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final dur = reduce ? Duration.zero : const Duration(milliseconds: 140);
+
+    if (generating) {
+      return TactilePress(
+        child: Material(
+          color: tokens.bgSubtle,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            side: BorderSide(color: tokens.borderStrong),
+          ),
+          child: InkWell(
+            key: stopKey,
+            onTap: onStop,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(FLucideIcons.square, size: 11, color: tokens.inkPrimary),
+                  const SizedBox(width: 5),
+                  Text(
+                    '停止',
+                    style: type.uiLabel.copyWith(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.inkPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return TactilePress(
+      enabled: enabled && active,
+      child: AnimatedContainer(
+        duration: dur,
+        curve: DejavuMotion.microCurve,
+        width: 32,
+        height: 32,
+        decoration: BoxDecoration(
+          color: active ? tokens.accentAi : tokens.bgSubtle,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+          border: Border.all(
+            color: active ? tokens.accentAi : tokens.borderSubtle,
+          ),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: sendKey,
+            onTap: enabled ? onSend : null,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+            child: Center(
+              child: Icon(
+                FLucideIcons.arrowUp,
+                size: 15.5,
+                color: active ? tokens.inkOnAccent : tokens.inkMuted,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Docked click-to-lock citation bar anchored above the composer / bridge bar
+/// inside the narrow AI sidebar, avoiding hover popover flicker and prose reflow.
+class _DockedCitationBar extends StatelessWidget {
+  const _DockedCitationBar({required this.citation, required this.onClose});
+
+  final EditorialCitationData citation;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final (fg, soft, border) = resolveCitationColors(tokens, citation.voice);
+    final primaryLabel = citation.primaryActionLabel.isNotEmpty
+        ? citation.primaryActionLabel
+        : citation.defaultPrimaryLabel;
+
+    return Container(
+      key: Key('docked_citation_bar_${citation.key}'),
+      decoration: BoxDecoration(
+        color: tokens.bgCanvas,
+        border: Border(
+          top: BorderSide(
+            color: tokens.isDark ? tokens.floatingTopHighlight : border,
+          ),
+          left: BorderSide(color: fg, width: 2.5),
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 1.5,
+                ),
+                decoration: BoxDecoration(
+                  color: soft,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                  border: Border.all(color: border),
+                ),
+                child: Text(
+                  citation.kickerLabel,
+                  style: type.metaMono.copyWith(
+                    fontSize: 10.5,
+                    color: fg,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (citation.meta.isNotEmpty) ...<Widget>[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    citation.meta,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: type.metaMono.copyWith(
+                      fontSize: 10.5,
+                      color: tokens.inkMuted,
+                    ),
+                  ),
+                ),
+              ] else
+                const Spacer(),
+              InkWell(
+                key: const Key('docked_citation_close'),
+                onTap: onClose,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(FLucideIcons.x, size: 14, color: tokens.inkMuted),
+                ),
+              ),
+            ],
+          ),
+          if (citation.title.trim().isNotEmpty) ...<Widget>[
+            const SizedBox(height: 4),
+            Text(
+              citation.title.trim(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.uiLabel.copyWith(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: tokens.inkPrimary,
+              ),
+            ),
+          ],
+          if (citation.excerpt.trim().isNotEmpty) ...<Widget>[
+            const SizedBox(height: 4),
+            Text(
+              citation.excerpt.trim(),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: type.quoteBody.copyWith(
+                fontSize: 12,
+                color: tokens.inkSecondary,
+                height: 1.45,
+              ),
+            ),
+          ],
+          if (citation.onPrimaryAction != null ||
+              citation.onSecondaryAction != null) ...<Widget>[
+            const SizedBox(height: 7),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              alignment: WrapAlignment.end,
+              children: <Widget>[
+                if (citation.onSecondaryAction != null &&
+                    citation.secondaryActionLabel != null)
+                  EditorialButton(
+                    key: const Key('docked_citation_secondary'),
+                    label: citation.secondaryActionLabel!,
+                    compact: true,
+                    variant: EditorialButtonVariant.subtle,
+                    onPressed: citation.onSecondaryAction,
+                  ),
+                if (citation.onPrimaryAction != null)
+                  EditorialButton(
+                    key: const Key('docked_citation_primary'),
+                    label: primaryLabel,
+                    compact: true,
+                    variant: citation.voice == EditorialCitationVoice.thread
+                        ? EditorialButtonVariant.primary
+                        : EditorialButtonVariant.ai,
+                    onPressed: () {
+                      onClose();
+                      citation.onPrimaryAction!.call();
+                    },
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact editorial one-question-per-row followup list (with optional
+/// refresh action for Q&A sessions; hidden automatically when keyboard opens).
+class _VerticalFollowupsSection extends StatelessWidget {
+  const _VerticalFollowupsSection({
+    required this.heading,
+    required this.questions,
+    required this.onTapQuestion,
+    required this.onLongPressQuestion,
+    this.onRefresh,
+    super.key,
+  });
+
+  final String heading;
+  final List<String> questions;
+  final ValueChanged<String> onTapQuestion;
+  final ValueChanged<String> onLongPressQuestion;
+  final VoidCallback? onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Icon(FLucideIcons.sparkles, size: 12, color: tokens.accentAi),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                heading,
+                style: type.microCaps.copyWith(color: tokens.accentAi),
+              ),
+            ),
+            if (onRefresh != null)
+              Tooltip(
+                message: '换一批',
+                child: InkWell(
+                  key: const Key('qa_followups_refresh'),
+                  onTap: onRefresh,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 3,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(
+                          FLucideIcons.refreshCw,
+                          size: 11.5,
+                          color: tokens.inkSecondary,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '换一批',
+                          style: type.metaMono.copyWith(
+                            fontSize: 10.5,
+                            color: tokens.inkSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (questions.isEmpty)
+          Text(
+            '点击右侧「换一批」获取新的追问角度',
+            style: type.metaMono.copyWith(fontSize: 11, color: tokens.inkMuted),
+          )
+        else
+          for (var i = 0; i < questions.length; i++) ...<Widget>[
+            TactilePress(
+              child: Material(
+                color: tokens.bgCanvas,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                  side: BorderSide(color: tokens.borderSubtle),
+                ),
+                child: InkWell(
+                  onTap: () => onTapQuestion(questions[i]),
+                  onLongPress: () => onLongPressQuestion(questions[i]),
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 8.5,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            questions[i],
+                            style: type.uiLabel.copyWith(
+                              fontSize: 12.5,
+                              height: 1.38,
+                              color: tokens.inkPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(
+                          FLucideIcons.arrowUpRight,
+                          size: 13.5,
+                          color: tokens.accentAi,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (i < questions.length - 1) const SizedBox(height: 6),
+          ],
+      ],
+    );
+  }
+}
+
 class _QaQuestionBubble extends StatelessWidget {
-  const _QaQuestionBubble({required this.question, this.focusedFloor});
+  const _QaQuestionBubble({
+    required this.question,
+    this.focusedFloor,
+    super.key,
+  });
 
   final String question;
   final int? focusedFloor;
@@ -2213,7 +3152,7 @@ class _QaQuestionBubble extends StatelessWidget {
             bottomLeft: Radius.circular(DejavuThemeTokens.rMd),
             bottomRight: Radius.circular(DejavuThemeTokens.rXs),
           ),
-          border: Border.all(color: tokens.accentAi.withValues(alpha: 0.28)),
+          border: Border.all(color: tokens.accentAiBorder),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2239,139 +3178,6 @@ class _QaQuestionBubble extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ModeChip extends StatelessWidget {
-  const _ModeChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    return TactilePress(
-      enabled: onTap != null,
-      child: InkWell(
-        onTap: onTap == null
-            ? null
-            : () {
-                unawaited(HapticFeedback.selectionClick());
-                onTap!();
-              },
-        borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-        child: AnimatedContainer(
-          duration: DejavuMotion.micro(context),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            color: selected
-                ? tokens.accentAi.withValues(alpha: 0.14)
-                : tokens.bgSurface,
-            borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-            border: Border.all(
-              color: selected
-                  ? tokens.accentAi.withValues(alpha: 0.35)
-                  : tokens.borderSubtle,
-            ),
-          ),
-          child: Text(
-            label,
-            style: type.uiLabel.copyWith(
-              fontSize: 11.5,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              color: selected ? tokens.accentAi : tokens.inkSecondary,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _HoverFollowupCard extends StatefulWidget {
-  const _HoverFollowupCard({
-    required this.question,
-    required this.onTap,
-    required this.onLongPress,
-  });
-
-  final String question;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
-
-  @override
-  State<_HoverFollowupCard> createState() => _HoverFollowupCardState();
-}
-
-class _HoverFollowupCardState extends State<_HoverFollowupCard> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    final reduce = MediaQuery.disableAnimationsOf(context);
-
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: TactilePress(
-        child: DejavuSurface(
-          color: _hovered
-              ? Color.alphaBlend(
-                  tokens.accentAi.withValues(
-                    alpha: tokens.isDark ? 0.10 : 0.04,
-                  ),
-                  tokens.bgCanvas,
-                )
-              : tokens.bgCanvas,
-          borderColor: _hovered
-              ? tokens.accentAi.withValues(alpha: 0.48)
-              : tokens.accentAi.withValues(alpha: 0.22),
-          child: InkWell(
-            hoverColor: Colors.transparent,
-            splashColor: tokens.accentAi.withValues(alpha: 0.12),
-            onLongPress: widget.onLongPress,
-            onTap: widget.onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                children: <Widget>[
-                  Icon(FLucideIcons.sparkles, size: 13, color: tokens.accentAi),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      widget.question,
-                      style: type.uiLabel.copyWith(fontSize: 12.5, height: 1.4),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  AnimatedSlide(
-                    offset: _hovered && !reduce
-                        ? const Offset(0.14, -0.14)
-                        : Offset.zero,
-                    duration: DejavuMotion.micro(context),
-                    curve: DejavuMotion.microCurve,
-                    child: Icon(
-                      FLucideIcons.arrowUpRight,
-                      size: 13.5,
-                      color: _hovered ? tokens.accentAi : tokens.inkMuted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
         ),
       ),
     );

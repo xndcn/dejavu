@@ -31,7 +31,7 @@ class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -116,6 +116,45 @@ class DejavuDatabase extends _$DejavuDatabase {
           aiDailyRecapTable,
           aiDailyRecapTable.auditSummary,
           'audit_summary',
+        );
+      }
+      if (from < 9) {
+        await _addColumnIfMissing(
+          m,
+          'ai_summary',
+          aiSummaryTable,
+          aiSummaryTable.suggestedFollowupsJson,
+          'suggested_followups_json',
+        );
+      }
+      if (from < 10) {
+        await _addColumnIfMissing(
+          m,
+          'ai_summary',
+          aiSummaryTable,
+          aiSummaryTable.stepsJson,
+          'steps_json',
+        );
+        await _addColumnIfMissing(
+          m,
+          'ai_summary',
+          aiSummaryTable,
+          aiSummaryTable.elapsedMs,
+          'elapsed_ms',
+        );
+        await _addColumnIfMissing(
+          m,
+          'ai_daily_recap',
+          aiDailyRecapTable,
+          aiDailyRecapTable.stepsJson,
+          'steps_json',
+        );
+        await _addColumnIfMissing(
+          m,
+          'ai_daily_recap',
+          aiDailyRecapTable,
+          aiDailyRecapTable.elapsedMs,
+          'elapsed_ms',
         );
       }
     },

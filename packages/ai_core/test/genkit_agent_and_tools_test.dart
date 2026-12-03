@@ -2522,6 +2522,46 @@ void main() {
         );
       },
     );
+
+    test(
+      'AiStepLedgerController fraction is strictly monotonic non-decreasing as steps grow',
+      () {
+        final fractions = <double>[];
+        final ctrl = AiStepLedgerController(
+          onSnapshot: (s) => fractions.add(s.fraction),
+        );
+        final s1 = ctrl.startStep(
+          phase: AiRunPhase.tooling,
+          title: '查阅第 1 组楼层',
+          toolName: 'read_thread_floors',
+        );
+        ctrl.updateStep(s1, status: AiStepStatus.done, durationMs: 120);
+        final s2 = ctrl.startStep(
+          phase: AiRunPhase.tooling,
+          title: '联网核实参数',
+          toolName: 'web_search',
+        );
+        final s3 = ctrl.startStep(
+          phase: AiRunPhase.tooling,
+          title: '抓取网页正文',
+          toolName: 'fetch_url',
+        );
+        ctrl.updateStep(s2, status: AiStepStatus.done, durationMs: 250);
+        ctrl.updateStep(s3, status: AiStepStatus.done, durationMs: 310);
+        ctrl.setPhase(AiRunPhase.streaming, headline: '撰写回答', fraction: 0.4);
+        ctrl.complete();
+
+        expect(fractions.length, greaterThanOrEqualTo(6));
+        for (var i = 1; i < fractions.length; i++) {
+          expect(
+            fractions[i],
+            greaterThanOrEqualTo(fractions[i - 1]),
+            reason: 'fraction regressed at index $i: $fractions',
+          );
+        }
+        expect(fractions.last, 1.0);
+      },
+    );
   });
 }
 

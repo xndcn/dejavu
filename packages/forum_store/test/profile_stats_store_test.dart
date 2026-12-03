@@ -307,7 +307,7 @@ void main() {
         await old.customStatement('PRAGMA user_version = $version');
         await old.close();
         final upgraded = DejavuDatabase(NativeDatabase(file));
-        expect(upgraded.schemaVersion, 8);
+        expect(upgraded.schemaVersion, 10);
         expect(
           (await upgraded.select(upgraded.dailyReadLogTable).get()).length,
           8,

@@ -246,7 +246,10 @@ class AiStepLedgerController {
   void setPhase(AiRunPhase phase, {String? headline, double? fraction}) {
     _phase = phase;
     if (headline != null) _headline = headline;
-    if (fraction != null) _fraction = fraction.clamp(0.0, 1.0);
+    if (fraction != null) {
+      final clamped = fraction.clamp(0.0, 1.0);
+      if (clamped > _fraction) _fraction = clamped;
+    }
     if (phase == AiRunPhase.completed ||
         phase == AiRunPhase.cancelled ||
         phase == AiRunPhase.failed) {
@@ -265,7 +268,7 @@ class AiStepLedgerController {
 
   void _recomputeFraction() {
     if (_phase == AiRunPhase.streaming) {
-      _fraction = 0.85;
+      if (_fraction < 0.85) _fraction = 0.85;
       return;
     }
     if (_steps.isEmpty) return;
@@ -275,7 +278,10 @@ class AiStepLedgerController {
               s.status == AiStepStatus.done || s.status == AiStepStatus.skipped,
         )
         .length;
-    _fraction = ((done + 0.35) / (_steps.length + 1)).clamp(0.08, 0.82);
+    final candidate = ((done + 0.35) / (_steps.length + 1)).clamp(0.08, 0.82);
+    if (candidate > _fraction) {
+      _fraction = candidate;
+    }
   }
 
   void _emit() {

@@ -422,10 +422,16 @@ void main() {
       expect(find.text('核心结论'), findsOneWidget);
       expect(find.text('#2'), findsOneWidget);
 
-      // Tap #2 semantic citation pill -> maps to pid_20!
+      // Tap #2 semantic citation pill -> locks docked citation bar (no hover flicker),
+      // then tapping primary action locates pid_20!
       await tester.tap(find.text('#2'));
       await tester.pump();
+      expect(find.byKey(const Key('docked_citation_bar_2')), findsOneWidget);
+      expect(find.textContaining('续航实测两周无压力'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('docked_citation_primary')));
+      await tester.pump();
       expect(locatedPostId, 'pid_20');
+      expect(find.byKey(const Key('docked_citation_bar_2')), findsNothing);
 
       // Start regeneration, cancel mid-stream -> original cached summary preserved!
       holdSecondRun = true;
@@ -538,6 +544,9 @@ void main() {
       locatedPostId = null;
       await tester.tap(find.text('#2'));
       await tester.pump();
+      expect(find.byKey(const Key('docked_citation_bar_2')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('docked_citation_primary')));
+      await tester.pump();
       expect(locatedPostId, 'pid_20');
 
       Future<void> finishQa() async {
@@ -646,7 +655,7 @@ void main() {
         (await DriftThreadQaStore(db).load(repo.siteId, 't_500'))!.turns.length,
         2,
       );
-      await tester.tap(find.text('换一批'));
+      await tester.tap(find.byKey(const Key('qa_followups_refresh')));
       await finishQa();
       expect(find.text('验证方法3？'), findsOneWidget);
       await tester.tap(find.text('重新生成').last);
@@ -868,13 +877,26 @@ void main() {
         find.byKey(const Key('editorial_step_skip_peek_thread')),
       );
       await settleStore();
-      expect(
-        (await DriftDailyRecapStore(
-          db,
-        ).load(repo.siteId, localDateKey(previousDay)))!.read.single.threadId,
-        't_hot_1',
-      );
+      final savedRecap = (await DriftDailyRecapStore(
+        db,
+      ).load(repo.siteId, localDateKey(previousDay)))!;
+      expect(savedRecap.read.single.threadId, 't_hot_1');
+      expect(savedRecap.steps, isNotEmpty);
       expect(adapter.peekCancelled, isTrue);
+      // Completed Daily Recap exposes expandable step ledger ("轨迹") inside the prose card.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('editorial_step_ledger_header')),
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('轨迹'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('editorial_step_ledger_header')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('editorial_step_ledger_timeline')),
+        findsOneWidget,
+      );
       await tester.tap(find.text('社区专题').first);
       await settleStore();
       expect(find.text('此刻实时增速榜'), findsNothing);
@@ -1049,6 +1071,531 @@ void main() {
       expect(clickedThread, 'T1');
       expect(clickedWeb, 'W1');
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'ThreadSummaryPanel: Bridge α submits directly to Q&A, live ledger sits below active question bubble, morphing composer stop works, and click-to-lock docked citation never hovers',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'llmModel': 'gpt-6.1-terra',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_studio_v5_test_');
+      final adapter = _StubAdapter();
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      addTearDown(() {
+        scheduler.close();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      final posts = <Post>[
+        Post(
+          id: 'p1',
+          sortKey: 1,
+          floor: 1,
+          authorName: 'op_user',
+          authorId: '1',
+          postedAt: DateTime.utc(2026, 12, 1, 9, 0),
+          rawHtml: '<p>op</p>',
+          contentHash: 'h1',
+          content: Content(<Block>[
+            TextBlock(const <Inline>[TextRun('首楼讨论设备续航与重量')]),
+          ]),
+        ),
+        Post(
+          id: 'p2',
+          sortKey: 2,
+          floor: 2,
+          authorName: 'tester_b',
+          authorId: '2',
+          postedAt: DateTime.utc(2026, 12, 1, 9, 10),
+          rawHtml: '<p>reply</p>',
+          contentHash: 'h2',
+          content: Content(<Block>[
+            TextBlock(const <Inline>[TextRun('实测充电 45 分钟可满电')]),
+          ]),
+        ),
+      ];
+
+      await deps.summaryStore.save(
+        StoredSummary(
+          siteId: repo.siteId,
+          threadId: 't_bridge',
+          coveredUntilSortKey: 2,
+          coveredPostCount: 2,
+          summaryMd: '## 概要\n- 续航表现稳定 [2]',
+          postIdsBySequence: const <int, String>{1: 'p1', 2: 'p2'},
+          mode: SummaryMode.standard,
+          model: 'gpt-6.1-terra',
+          promptVersion: 2,
+          createdAt: DateTime.utc(2026, 12, 1),
+        ),
+      );
+
+      final readerHandle = ReaderKeyboardHandle()
+        ..loadAllPosts = ({cancelToken, onPage}) async =>
+            (title: '续航实测讨论', boardId: '2', posts: posts);
+
+      var holdQa = true;
+      final qaRelease = Completer<void>();
+
+      LlmProvider buildProvider(AppSettings _) => _StubLlmProvider(
+        onStream: (cancel) async* {
+          if (holdQa) {
+            yield const LlmChunk(text: '正在检索并分析充电速度');
+            final cancelled = Completer<void>();
+            if (cancel?.isCancelled == true) {
+              cancelled.complete();
+            } else {
+              cancel?.addListener(() {
+                if (!cancelled.isCompleted) cancelled.complete();
+              });
+            }
+            await Future.any<void>(<Future<void>>[
+              cancelled.future,
+              qaRelease.future,
+            ]);
+            if (cancel?.isCancelled == true) {
+              throw const LlmCancelledException();
+            }
+            yield const LlmChunk(
+              text:
+                  ' [2]。\n<!--DEJAVU_FOLLOWUPS-->\n- 充电器功率？\n- 发热明显吗？\n- 价格如何？',
+              finishReason: 'stop',
+            );
+            return;
+          }
+          yield const LlmChunk(
+            text:
+                '充电 45 分钟可满电 [2]。\n<!--DEJAVU_FOLLOWUPS-->\n- 充电器功率？\n- 发热明显吗？\n- 价格如何？',
+            finishReason: 'stop',
+          );
+        },
+      );
+
+      String? locatedPostId;
+      await tester.binding.setSurfaceSize(const Size(420, 760));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: deps.secretStore,
+              ),
+            ),
+            readerKeyboardHandleProvider.overrideWithValue(readerHandle),
+          ],
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.songYan),
+            home: Scaffold(
+              body: ThreadSummaryPanel(
+                selection: const ThreadSelection(
+                  threadId: 't_bridge',
+                  locator: PageNumber(1),
+                  initialTitle: '续航实测讨论',
+                  boardId: '2',
+                ),
+                onClose: () {},
+                onLocatePost: (pid) => locatedPostId = pid,
+                onOpenSettings: () {},
+                providerBuilder: buildProvider,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pump();
+
+      // 1. Summary tab: clicking semantic chip opens docked citation bar (no EditorialCitationPopover)
+      // and displays one-question-per-row followups under the summary.
+      expect(find.byType(EditorialCitationPopover), findsNothing);
+      expect(
+        find.byKey(const Key('summary_followups_section')),
+        findsOneWidget,
+      );
+      expect(find.text('继续追问本帖'), findsOneWidget);
+      await tester.tap(find.text('#2'));
+      await tester.pump();
+      expect(find.byKey(const Key('docked_citation_bar_2')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('docked_citation_close')));
+      await tester.pump();
+      expect(find.byKey(const Key('docked_citation_bar_2')), findsNothing);
+
+      // 2. Bridge α: enter text at bottom of Summary tab and submit -> switches directly to Q&A and starts streaming!
+      await tester.enterText(
+        find.byKey(const Key('ai_summary_bridge_input')),
+        '充电要多久？',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('ai_summary_bridge_send')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+
+      // Verify live ledger is positioned BELOW the active question bubble (never stuck at top of ListView).
+      final qBubble = find.byKey(const Key('qa_active_question_bubble'));
+      final ledger = find.byKey(const Key('qa_active_step_ledger'));
+      expect(qBubble, findsOneWidget);
+      expect(ledger, findsOneWidget);
+      expect(
+        tester.getTopLeft(ledger).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(qBubble).dy),
+      );
+
+      // Verify same-slot morphing composer shows Stop button (ai_qa_cancel) while generating and hides Send.
+      expect(find.byKey(const Key('ai_qa_cancel')), findsOneWidget);
+      expect(find.byKey(const Key('ai_qa_send')), findsNothing);
+
+      // Tap Stop -> cleanly cancels and morphs back to Send slot.
+      await tester.tap(find.byKey(const Key('ai_qa_cancel')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(find.byKey(const Key('ai_qa_send')), findsOneWidget);
+      expect(find.byKey(const Key('ai_qa_cancel')), findsNothing);
+
+      // 3. Complete a full Q&A turn, verify followup strip hides when keyboard viewInsets > 0, and verify docked citation jump.
+      holdQa = false;
+      await tester.enterText(find.byKey(const Key('ai_qa_input')), '多久满电？');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('ai_qa_send')));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('qa_followups_strip')), findsOneWidget);
+      expect(find.text('充电器功率？'), findsOneWidget);
+      expect(find.text('发热明显吗？'), findsOneWidget);
+      // Verify completed Q&A turn retains expandable step ledger ("轨迹").
+      expect(
+        find.byKey(const Key('editorial_step_ledger_header')),
+        findsOneWidget,
+      );
+      expect(find.text('轨迹'), findsOneWidget);
+      expect(
+        find.byKey(const Key('editorial_step_ledger_timeline')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const Key('editorial_step_ledger_header')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('editorial_step_ledger_timeline')),
+        findsOneWidget,
+      );
+      expect(find.text('正在撰写追问回答'), findsOneWidget);
+      // Collapse back so subsequent viewport assertions remain uncluttered.
+      await tester.tap(find.byKey(const Key('editorial_step_ledger_header')));
+      await tester.pumpAndSettle();
+      // Verify followups are stacked vertically (one question per row).
+      expect(
+        tester.getTopLeft(find.text('发热明显吗？')).dy,
+        greaterThan(tester.getTopLeft(find.text('充电器功率？')).dy),
+      );
+
+      // Click citation inside Q&A -> docked bar -> locate post.
+      await tester.tap(find.text('#2'));
+      await tester.pump();
+      expect(find.byKey(const Key('docked_citation_bar_2')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('docked_citation_primary')));
+      await tester.pump();
+      expect(locatedPostId, 'p2');
+
+      // Soft keyboard appears -> followup strip automatically hides to preserve reading space.
+      tester.view.viewInsets = FakeViewPadding(
+        bottom: 240 * tester.view.devicePixelRatio,
+      );
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pump();
+      expect(find.byKey(const Key('qa_followups_strip')), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      tester.view.resetViewInsets();
+      await tester.pump();
+
+      // Verify all three traditional themes (素宣 / 松烟 / 玄漆) render cleanly on mobile sheet & desktop pane sizes.
+      for (final themeTokens in DejavuThemeTokens.builtInThemes) {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDependenciesProvider.overrideWithValue(deps),
+              appSettingsProvider.overrideWith(
+                () => AppSettingsController(
+                  prefs: prefs,
+                  initialSecretStore: deps.secretStore,
+                ),
+              ),
+              readerKeyboardHandleProvider.overrideWithValue(readerHandle),
+            ],
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(themeTokens),
+              home: Scaffold(
+                body: ThreadSummaryPanel(
+                  selection: const ThreadSelection(
+                    threadId: 't_bridge',
+                    locator: PageNumber(1),
+                    initialTitle: '续航实测讨论',
+                    boardId: '2',
+                  ),
+                  initialTab: AiStudioTab.qa,
+                  onClose: () {},
+                  onLocatePost: (_) {},
+                  onOpenSettings: () {},
+                  providerBuilder: buildProvider,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pump();
+        expect(find.byKey(const Key('ai_qa_input')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(db.close);
+    },
+  );
+
+  testWidgets(
+    'ThreadSummaryPanel displays summary-generated followups without refresh button and reuses them in Q&A zero-turn empty state (with board fallback when empty)',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'llmModel': 'gpt-6.1-terra',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_sum_followups_');
+      final adapter = _StubAdapter();
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      addTearDown(() {
+        scheduler.close();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      final posts = <Post>[
+        Post(
+          id: 'p1',
+          sortKey: 1,
+          floor: 1,
+          authorName: 'op_user',
+          authorId: '1',
+          postedAt: DateTime.utc(2026, 12, 1, 9, 0),
+          rawHtml: '<p>op</p>',
+          contentHash: 'h1',
+          content: Content(<Block>[
+            TextBlock(const <Inline>[TextRun('开箱评测某型号咖啡机')]),
+          ]),
+        ),
+      ];
+      await deps.summaryStore.save(
+        StoredSummary(
+          siteId: repo.siteId,
+          threadId: 't_custom_followups',
+          coveredUntilSortKey: 1,
+          coveredPostCount: 1,
+          summaryMd: '## 概要\n本帖评测咖啡机控温与蒸汽表现 [1]',
+          postIdsBySequence: const <int, String>{1: 'p1'},
+          suggestedFollowups: const <String>[
+            '连续出杯温度稳不稳？',
+            '原厂蒸汽棒好打奶泡吗？',
+            '售后配件贵不贵？',
+          ],
+          auditSummary: '已完成生成 · 0.9s',
+          elapsedMs: 900,
+          steps: const <AiStepEntry>[
+            AiStepEntry(
+              id: 'step_1',
+              phase: AiRunPhase.streaming,
+              title: '正在撰写单帖总结',
+              status: AiStepStatus.done,
+              detail: '单次高速流式总结 (1 楼)',
+            ),
+          ],
+          mode: SummaryMode.standard,
+          model: 'gpt-6.1-terra',
+          promptVersion: 2,
+          createdAt: DateTime.utc(2026, 12, 3),
+        ),
+      );
+
+      final readerHandle = ReaderKeyboardHandle()
+        ..loadAllPosts = ({cancelToken, onPage}) async =>
+            (title: '某型号咖啡机实测', boardId: '2', posts: posts);
+
+      Widget buildApp(
+        String threadId, {
+        AiStudioTab tab = AiStudioTab.summary,
+      }) {
+        return ProviderScope(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: deps.secretStore,
+              ),
+            ),
+            readerKeyboardHandleProvider.overrideWithValue(readerHandle),
+          ],
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: ThreadSummaryPanel(
+                selection: ThreadSelection(
+                  threadId: threadId,
+                  locator: const PageNumber(1),
+                  initialTitle: '某型号咖啡机实测',
+                  boardId: '2',
+                ),
+                initialTab: tab,
+                onClose: () {},
+                onLocatePost: (_) {},
+                onOpenSettings: () {},
+                providerBuilder: (_) => _StubLlmProvider(
+                  onStream: (_) => Stream<LlmChunk>.value(
+                    const LlmChunk(text: '回答 [1]', finishReason: 'stop'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      // 1) Summary tab shows summary-specific followups and NO refresh button.
+      await tester.pumpWidget(buildApp('t_custom_followups'));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('summary_followups_section')),
+        findsOneWidget,
+      );
+      expect(find.text('连续出杯温度稳不稳？'), findsOneWidget);
+      expect(find.text('原厂蒸汽棒好打奶泡吗？'), findsOneWidget);
+      expect(find.text('售后配件贵不贵？'), findsOneWidget);
+      expect(find.byKey(const Key('qa_followups_refresh')), findsNothing);
+      // Persisted summary loaded from cache also allows expanding step ledger ("轨迹").
+      expect(find.text('轨迹'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('editorial_step_ledger_header')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('editorial_step_ledger_timeline')),
+        findsOneWidget,
+      );
+      expect(find.text('正在撰写单帖总结'), findsOneWidget);
+
+      // 2) Switching to Q&A zero-turn empty state reuses the same 3 summary followups.
+      await tester.tap(find.text('追问本帖'));
+      await tester.pumpAndSettle();
+      expect(find.text('连续出杯温度稳不稳？'), findsOneWidget);
+      expect(find.text('原厂蒸汽棒好打奶泡吗？'), findsOneWidget);
+      expect(find.text('售后配件贵不贵？'), findsOneWidget);
+
+      // 3) Legacy summary without suggestedFollowups degrades cleanly to board defaults.
+      await deps.summaryStore.save(
+        StoredSummary(
+          siteId: repo.siteId,
+          threadId: 't_legacy_empty_followups',
+          coveredUntilSortKey: 1,
+          coveredPostCount: 1,
+          summaryMd: '## 概要\n旧缓存摘要 [1]',
+          postIdsBySequence: const <int, String>{1: 'p1'},
+          mode: SummaryMode.standard,
+          model: 'gpt-6.1-terra',
+          promptVersion: 2,
+          createdAt: DateTime.utc(2026, 12, 1),
+        ),
+      );
+      await tester.pumpWidget(buildApp('t_legacy_empty_followups'));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('谁提出了最有价值的反对意见或反例？'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(db.close);
     },
   );
 }

@@ -138,6 +138,8 @@ class TopicBroadsheetService {
     String finalText;
     List<AiCitationSource> webCitations = const <AiCitationSource>[];
     String auditSummary;
+    List<AiStepEntry> ledgerSteps;
+    int ledgerElapsedMs;
 
     if (request.provider is GenkitCapableProvider &&
         (agentForum != null || webSearchEnabled)) {
@@ -192,6 +194,8 @@ class TopicBroadsheetService {
           .where((c) => c.kind == AiCitationKind.web)
           .toList();
       auditSummary = agentRes.ledger.buildReceiptSummary();
+      ledgerSteps = agentRes.ledger.steps;
+      ledgerElapsedMs = agentRes.ledger.elapsedMs;
     } else {
       final writeStep = ledger.startStep(
         phase: AiRunPhase.streaming,
@@ -208,6 +212,8 @@ class TopicBroadsheetService {
       ledger.complete();
       finalText = result.text;
       auditSummary = ledger.snapshot.buildReceiptSummary();
+      ledgerSteps = ledger.snapshot.steps;
+      ledgerElapsedMs = ledger.snapshot.elapsedMs;
     }
 
     final edition = IntelligenceEdition(
@@ -225,6 +231,8 @@ class TopicBroadsheetService {
       ),
       webCitations: webCitations,
       auditSummary: auditSummary,
+      steps: ledgerSteps,
+      elapsedMs: ledgerElapsedMs,
     );
     await store.save(edition);
     onProgress?.call(twoStage(2, '专题已归档', '已完成 1/1 份', 1));

@@ -1,14 +1,14 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v8（AI 证据表、审计摘要与本地缓存检索）
-> 核对日期：2026-12-02
+> 状态：Schema v10（AI 证据表、审计摘要、步骤轨迹持久化、总结推荐追问与本地缓存检索）
+> 核对日期：2026-12-03
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
 ## 实现锚点
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 19 表定义与数据库（Schema v7，支持 v1–v6 升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart` |
+| Drift 19 表定义与数据库（Schema v10，支持 v1–v9 升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | `ForumRepository.resolveReplyLanding` 按已存打开时间跨页找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
 | 按楼层 ID 批量读取缓存及按版本重解析 | [`ForumRepository.loadCachedPostsByIds`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart`、`apps/dejavu/test/reader_test.dart` |
@@ -68,8 +68,10 @@
 
 [摘要存储](../../packages/forum_store/lib/src/ai_stores.dart)按原始字符串往返视角 ID。打开或订阅归档时保留自定义 ID；当前安装列表缺少定义时，归档仍展示正文和保存的 ID。[读写回归](../../packages/forum_store/test/extension_summary_test.dart)
 
-## Schema v8 与 Agent 证据持久化
+## Schema v8–v10 与 Agent 证据 / 总结追问 / 步骤轨迹持久化
 
-- Schema v8 为 `ai_summary` 增加默认 `'[]'` 的 `citations_json` 与默认 `''` 的 `audit_summary`，为 `ai_daily_recap` 增加默认 `'[]'` 的 `web_citations_json` 与默认 `''` 的 `audit_summary`；`ai_topic_broadsheet.topics_json`、`ai_watchlist_briefing.hits_json` 及 `ai_thread_qa_session.turns_json` 向后兼容地扩展序列化 `citations`/`webCitations` 与 `auditSummary`，确保 v1–v7 旧数据库平滑升级且不丢失既有用户资产。[迁移](../../packages/forum_store/lib/src/database.dart) · [Store 实现](../../packages/forum_store/lib/src/ai_stores.dart) · [v7→v8 迁移回归](../../packages/forum_store/test/intelligence_stores_test.dart)
+- Schema v8 为 `ai_summary` 增加默认 `'[]'` 的 `citations_json` 与默认 `''` 的 `audit_summary`，为 `ai_daily_recap` 增加默认 `'[]'` 的 `web_citations_json` 与默认 `''` 的 `audit_summary`；`ai_topic_broadsheet.topics_json`、`ai_watchlist_briefing.hits_json` 及 `ai_thread_qa_session.turns_json` 向后兼容地扩展序列化 `citations`/`webCitations`、`auditSummary` 及执行步骤 `steps`/`elapsedMs`，确保 v1–v7 旧数据库平滑升级且不丢失既有用户资产。[迁移](../../packages/forum_store/lib/src/database.dart) · [Store 实现](../../packages/forum_store/lib/src/ai_stores.dart) · [迁移回归](../../packages/forum_store/test/intelligence_stores_test.dart)
+- Schema v9 通过 `_addColumnIfMissing` 为 `ai_summary` 无损新增默认 `'[]'` 的 `suggested_followups_json`，随 [StoredSummary](../../packages/ai_core/lib/src/stores.dart) 持久化单帖总结同流生成的推荐追问；读取时经 `normalizeFollowups` 统一清洗末尾楼层引用与去重，旧缓存平滑返回空列表并由 UI 降级至版块默认问题。
+- Schema v10 通过 `_addColumnIfMissing` 为 `ai_summary` 与 `ai_daily_recap` 无损新增 `steps_json`（默认 `'[]'`）与 `elapsed_ms`（默认 `0`），配合 `ai_topic_broadsheet.topics_json`、`ai_watchlist_briefing.hits_json` 与 `ai_thread_qa_session.turns_json` 中的 `steps`/`elapsedMs`，使全部五大 AI 场景（单帖总结、追问本帖、昨日回顾、关注雷达、社区专题）在生成完成及冷重启加载归档后均完整保留可展开的步骤轨迹。[迁移](../../packages/forum_store/lib/src/database.dart) · [Store 实现](../../packages/forum_store/lib/src/ai_stores.dart) · [v8→v10 迁移回归](../../packages/forum_store/test/intelligence_stores_test.dart)
 - [ForumRepository.searchCachedThreads](../../packages/forum_store/lib/src/forum_repository.dart) 提供纯本地缓存帖标题与作者检索（先在 SQLite 层下推大小写不敏感字面子串过滤，不受近期 N 条扫描窗口截断；支持按版块及 `soldOnly` 筛选），支撑 Agent `search_forum_cache` 工具零网络查询历史行情与相关讨论。
 - [ForumRepository.loadCachedThreadPages](../../packages/forum_store/lib/src/forum_repository.dart) 零网络一次性读取主题全部已缓存页（按页号升序分组、默认排除已删除楼层，跨页重叠边界与 `_readCachedThreadPage` 一致按更新的 `thread_page.fetched_at_ms` 归属），供阅读器微图导航初始化渲染全帖稀疏拓扑与跨日界线。

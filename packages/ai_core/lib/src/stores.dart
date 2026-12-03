@@ -2,6 +2,7 @@ import 'package:forum_core/forum_core.dart';
 import 'citations.dart';
 import 'llm_provider.dart';
 import 'prompt_registry.dart';
+import 'step_ledger.dart';
 
 /// Stable archive identity. The installed extension supplies its prompt and label.
 extension type const SummaryMode(String name) {
@@ -62,14 +63,19 @@ final class StoredSummary {
     required this.summaryMd,
     required Map<int, String> postIdsBySequence,
     List<AiCitationSource> citations = const <AiCitationSource>[],
+    List<String> suggestedFollowups = const <String>[],
     this.auditSummary = '',
+    List<AiStepEntry> steps = const <AiStepEntry>[],
+    this.elapsedMs = 0,
     required this.mode,
     required this.model,
     required this.promptVersion,
     this.promptHash = '',
     required this.createdAt,
   }) : postIdsBySequence = Map<int, String>.unmodifiable(postIdsBySequence),
-       citations = List<AiCitationSource>.unmodifiable(citations);
+       citations = List<AiCitationSource>.unmodifiable(citations),
+       suggestedFollowups = List<String>.unmodifiable(suggestedFollowups),
+       steps = List<AiStepEntry>.unmodifiable(steps);
 
   final String siteId;
   final String threadId;
@@ -78,7 +84,10 @@ final class StoredSummary {
   final String summaryMd;
   final Map<int, String> postIdsBySequence;
   final List<AiCitationSource> citations;
+  final List<String> suggestedFollowups;
   final String auditSummary;
+  final List<AiStepEntry> steps;
+  final int elapsedMs;
   final SummaryMode mode;
   final String model;
   final int promptVersion;
@@ -313,6 +322,8 @@ class ThreadQaTurn {
     this.focusedFloor,
     this.citations = const <AiCitationSource>[],
     this.auditSummary = '',
+    this.steps = const <AiStepEntry>[],
+    this.elapsedMs = 0,
     this.id = '',
     this.model = '',
     this.createdAt,
@@ -322,6 +333,8 @@ class ThreadQaTurn {
   final LlmUsage? usage;
   final int? focusedFloor;
   final List<AiCitationSource> citations;
+  final List<AiStepEntry> steps;
+  final int elapsedMs;
   Map<String, Object?> toJson() => {
     'id': id,
     'question': question,
@@ -335,6 +348,8 @@ class ThreadQaTurn {
     if (citations.isNotEmpty)
       'citations': citations.map((c) => c.toJson()).toList(),
     if (auditSummary.isNotEmpty) 'audit': auditSummary,
+    if (steps.isNotEmpty) 'steps': steps.map((s) => s.toJson()).toList(),
+    if (elapsedMs > 0) 'elapsedMs': elapsedMs,
   };
   factory ThreadQaTurn.fromJson(Map<String, dynamic> j) => ThreadQaTurn(
     id: j['id'] as String,
@@ -359,6 +374,13 @@ class ThreadQaTurn {
               .toList()
         : const <AiCitationSource>[],
     auditSummary: j['audit'] as String? ?? '',
+    steps: j['steps'] is List
+        ? (j['steps'] as List)
+              .whereType<Map<dynamic, dynamic>>()
+              .map((m) => AiStepEntry.fromJson(m.cast<String, dynamic>()))
+              .toList()
+        : const <AiStepEntry>[],
+    elapsedMs: (j['elapsedMs'] as num?)?.toInt() ?? 0,
   );
 }
 
@@ -456,6 +478,8 @@ class IntelligenceEdition {
     this.cards = const [],
     this.webCitations = const <AiCitationSource>[],
     this.auditSummary = '',
+    this.steps = const <AiStepEntry>[],
+    this.elapsedMs = 0,
   });
   final String siteId, dateKey, markdown, model, promptHash, auditSummary;
   final DateTime createdAt;
@@ -463,6 +487,8 @@ class IntelligenceEdition {
   final List<TopicClusterCard> cards;
   final Map<String, int> stats;
   final List<AiCitationSource> webCitations;
+  final List<AiStepEntry> steps;
+  final int elapsedMs;
   List<EditionSource> get missedHighlights {
     final section = RegExp(
       r'^##[ \t]+昨日可能错过的遗珠[^\n]*',

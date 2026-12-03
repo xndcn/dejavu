@@ -14,7 +14,7 @@ class TradeIntelligence implements BoardAiExtension {
     AiPromptKey.summaryTrade,
     '买卖验机估价',
     '核对物品、价格、成色配件、交易方式和最新状态。\n{{user_interests}}',
-    '按 ## 交易概况、## 价格与成色评估、## 关键补充、## 风险与避坑提示 输出。每个事实或观点须用对应楼层 [n] 标注。帖子未提及时请明确说明。',
+    '按 ## 交易概况、## 价格与成色评估、## 关键补充、## 风险与避坑提示 输出。每个事实或观点须用对应楼层 [n] 标注。帖子未提及时请明确说明。\n$followupProtocolSuffix',
     summaryMode: SummaryMode.trade,
     summary: '核对交易物品、价格、成色配件、交易方式与避坑风险。',
   );
