@@ -378,6 +378,7 @@ void main() {
         final insights = await store.loadReadingInsights(
           'site',
           now: DateTime(2026, 3, 10),
+          heatmapDays: 56,
         );
         expect(
           insights.dailyHeatmap.map((d) => d.dateKey).toSet(),
@@ -389,6 +390,66 @@ void main() {
               .activeSeconds,
           60,
         );
+      },
+    );
+
+    test(
+      'Monday-aligned heatmap weeks compute currentStreakDays and activeDaysInWindow accurately',
+      () async {
+        // 2026-12-03 is Thursday (weekday == 4)
+        final thursday = DateTime(2026, 12, 3, 21, 0);
+        // Active on Tue, Wed, Thu -> 3-day streak ending today; plus an older day -> 4 active days
+        for (final day in [
+          DateTime(2026, 11, 25, 10, 0),
+          DateTime(2026, 12, 1, 9, 0),
+          DateTime(2026, 12, 2, 18, 0),
+          DateTime(2026, 12, 3, 20, 0),
+        ]) {
+          await store.recordReadingActivity(
+            siteId: 'site',
+            at: day,
+            openedDelta: 1,
+            activeSecondsDelta: 120,
+          );
+        }
+
+        final w12 = await store.loadReadingInsights(
+          'site',
+          now: thursday,
+          heatmapWeeks: 12,
+        );
+        // 11 full weeks (77 days) + Mon..Thu (4 days) = 81 days
+        expect(w12.dailyHeatmap.length, 81);
+        final firstDate = DateTime.parse(w12.dailyHeatmap.first.dateKey);
+        expect(firstDate.weekday, DateTime.monday);
+        expect(w12.dailyHeatmap.last.dateKey, '2026-12-03');
+        expect(w12.currentStreakDays, 3);
+        expect(w12.activeDaysInWindow, 4);
+
+        // 16 weeks on desktop: 15 full weeks (105) + 4 = 109 days
+        final w16 = await store.loadReadingInsights(
+          'site',
+          now: thursday,
+          heatmapWeeks: 16,
+        );
+        expect(w16.dailyHeatmap.length, 109);
+        expect(
+          DateTime.parse(w16.dailyHeatmap.first.dateKey).weekday,
+          DateTime.monday,
+        );
+
+        // Streak also counts if user read yesterday (Dec 3) when checking on Friday (Dec 4) with no activity today yet
+        final friday = DateTime(2026, 12, 4, 9, 0);
+        final onFriday = await store.loadReadingInsights('site', now: friday);
+        expect(onFriday.currentStreakDays, 3);
+
+        // Streak resets to 0 on Saturday (Dec 5) when neither Fri nor Sat had activity
+        final saturday = DateTime(2026, 12, 5, 9, 0);
+        final onSaturday = await store.loadReadingInsights(
+          'site',
+          now: saturday,
+        );
+        expect(onSaturday.currentStreakDays, 0);
       },
     );
     test(
@@ -539,8 +600,15 @@ void main() {
         expect(insights.hourlyOpens[22], 3);
         expect(insights.peakHour, 22);
         expect(insights.rhythmPersona, '深夜读者');
-        expect(insights.dailyHeatmap.length, 56);
+        // 2026-11-27 is Friday -> 11 full weeks (77) + Mon..Fri (5) = 82 days
+        expect(insights.dailyHeatmap.length, 82);
+        expect(
+          DateTime.parse(insights.dailyHeatmap.first.dateKey).weekday,
+          DateTime.monday,
+        );
         expect(insights.dailyHeatmap.last.activeSeconds, 600);
+        expect(insights.currentStreakDays, 1);
+        expect(insights.activeDaysInWindow, 2);
 
         // Footprint filtering & deletion
         final allFootprint = await store.loadFootprint('4d4y');

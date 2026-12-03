@@ -17,6 +17,7 @@
 | 增速算法与旧热帖雷达兼容 | [`hot_radar_service.dart`](../../packages/ai_core/lib/src/hot_radar_service.dart) | `hot_radar_service_test.dart` |
 | 历史每日简报兼容 | [`daily_digest_service.dart`](../../packages/ai_core/lib/src/daily_digest_service.dart) | `daily_digest_service_test.dart` |
 | Drift AI 存储与用量账本 / CSV 导出 | [`ai_stores.dart`](../../packages/forum_store/lib/src/ai_stores.dart) | `packages/forum_store/test/ai_stores_test.dart` |
+| 纯 Dart AI 用量统计聚合引擎（`UsageAnalyticsAggregator` / `UsageAnalyticsSnapshot`：今日/近 7 天/本月分桶、14 日堆叠序列、Prompt Cache 命中率与估值节省、按功能与按模型分组） | [`usage_analytics.dart`](../../packages/ai_core/lib/src/usage_analytics.dart) | `packages/ai_core/test/usage_analytics_test.dart` |
 
 ## 关键契约
 - 所有流式与非流式调用支持 `LlmCancelToken`，取消时立即关闭底层 HTTP 连接并抛出 `LlmCancelledException`。

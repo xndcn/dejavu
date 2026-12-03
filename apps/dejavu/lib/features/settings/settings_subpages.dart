@@ -9,13 +9,13 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/forum_image_store.dart';
-import '../../core/network_policy_monitor.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
-import '../reader/reader_sheets.dart' show ReaderMinimapSettingsSection;
-import 'prompt_workshop.dart';
-import 'output_limit_field.dart';
 import '../debug/debug_widgets.dart' show confirmDebug;
+import '../profile/profile_widgets.dart' show formatGroupedInt;
+import 'output_limit_field.dart';
+import 'prompt_workshop.dart';
+import 'typography_studio_panel.dart';
 import 'usage_ledger_page.dart';
 
 String formatStorageBytes(int bytes) {
@@ -30,12 +30,16 @@ class EditorialSettingsSubpageScaffold extends StatelessWidget {
     required this.title,
     required this.kicker,
     required this.child,
+    this.scrollable = true,
+    this.maxWidth = 720,
     super.key,
   });
 
   final String title;
   final String kicker;
   final Widget child;
+  final bool scrollable;
+  final double maxWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -70,361 +74,43 @@ class EditorialSettingsSubpageScaffold extends StatelessWidget {
           ],
         ),
       ),
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 48),
-            child: child,
-          ),
-        ),
-      ),
+      body: scrollable
+          ? Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: maxWidth),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 48),
+                  child: child,
+                ),
+              ),
+            )
+          : Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: maxWidth),
+                child: child,
+              ),
+            ),
     );
   }
 }
 
-/// Secondary panel 1: Appearance & live editorial typography controls.
-class AppearanceSettingsPanel extends ConsumerWidget {
-  const AppearanceSettingsPanel({super.key});
+/// Secondary panel 1: Appearance Typography Studio (Mode 3) & Reading Behavior tabs.
+class AppearanceSettingsPanel extends StatelessWidget {
+  const AppearanceSettingsPanel({
+    super.key,
+    this.fillViewport = false,
+    this.initialTab,
+  });
+
+  final bool fillViewport;
+  final AppearanceSettingsTab? initialTab;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    final settings = ref.watch(appSettingsProvider);
-    final dimImages = tokens.isDark && settings.dimImagesInDarkMode;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Text('外观与阅读排印', style: type.microCaps),
-        const SizedBox(height: 8),
-        DejavuSurface(
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              EditorialThemeSwatchRow(
-                selected: settings.themePreference,
-                onSelected: (pref) => ref
-                    .read(appSettingsProvider.notifier)
-                    .updateAppearance(themePreference: pref),
-              ),
-              const SizedBox(height: 18),
-              Row(
-                children: <Widget>[
-                  Text('正文字号', style: type.uiLabel),
-                  const Spacer(),
-                  Text(
-                    '${settings.bodyFontSize.toStringAsFixed(1)} px',
-                    style: type.metaMono.copyWith(
-                      color: tokens.accentPrimary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: <Widget>[
-                  _CompactFontStep(
-                    label: 'A-',
-                    enabled: settings.bodyFontSize > 14.0,
-                    onTap: () {
-                      final next =
-                          ((settings.bodyFontSize - 0.5) * 2).round() / 2.0;
-                      ref
-                          .read(appSettingsProvider.notifier)
-                          .updateAppearance(
-                            bodyFontSize: next.clamp(14.0, 19.0),
-                          );
-                    },
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: EditorialRulerSlider(
-                      value: (settings.bodyFontSize - 14.0) / 5.0,
-                      steps: 10,
-                      onChanged: (fraction) {
-                        final raw = 14.0 + fraction * 5.0;
-                        final snapped = ((raw * 2).round() / 2.0).clamp(
-                          14.0,
-                          19.0,
-                        );
-                        if (snapped != settings.bodyFontSize) {
-                          unawaited(HapticFeedback.selectionClick());
-                          ref
-                              .read(appSettingsProvider.notifier)
-                              .updateAppearance(bodyFontSize: snapped);
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  _CompactFontStep(
-                    label: 'A+',
-                    enabled: settings.bodyFontSize < 19.0,
-                    onTap: () {
-                      final next =
-                          ((settings.bodyFontSize + 0.5) * 2).round() / 2.0;
-                      ref
-                          .read(appSettingsProvider.notifier)
-                          .updateAppearance(
-                            bodyFontSize: next.clamp(14.0, 19.0),
-                          );
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              EditorialReadingRhythmControl(
-                selected: settings.readingRhythm,
-                onChanged: (value) => ref
-                    .read(appSettingsProvider.notifier)
-                    .updateAppearance(readingRhythm: value),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text('主标题使用衬线体（杂志排印风格）', style: type.uiLabel),
-                  ),
-                  const SizedBox(width: 12),
-                  EditorialSwitch(
-                    value: settings.useSerifHeadings,
-                    activeColor: tokens.accentPrimary,
-                    onChanged: (v) => ref
-                        .read(appSettingsProvider.notifier)
-                        .updateAppearance(useSerifHeadings: v),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              MergeSemantics(
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('交易扩展', style: type.uiLabel),
-                          const SizedBox(height: 4),
-                          Text(
-                            '在交易版显示价格标记、验机估价和行情简报',
-                            style: type.metaMono.copyWith(
-                              color: tokens.inkSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    EditorialSwitch(
-                      key: const ValueKey('trade_extension_switch'),
-                      value: settings.tradeExtensionEnabled,
-                      activeColor: tokens.accentPrimary,
-                      onChanged: ref
-                          .read(appSettingsProvider.notifier)
-                          .setTradeExtensionEnabled,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              MergeSemantics(
-                child: Row(
-                  children: [
-                    Expanded(child: Text('打开帖子时回到上次阅读位置', style: type.uiLabel)),
-                    const SizedBox(width: 12),
-                    EditorialSwitch(
-                      key: const ValueKey('resume_reading_switch'),
-                      value: settings.resumeReadingPosition,
-                      activeColor: tokens.accentPrimary,
-                      onChanged: ref
-                          .read(appSettingsProvider.notifier)
-                          .setResumeReadingPosition,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              MergeSemantics(
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('暗色模式柔和降低图片亮度', style: type.uiLabel),
-                          const SizedBox(height: 4),
-                          Text(
-                            tokens.isDark ? '仅作用于正文配图，点开画廊还原原色' : '切换到暗色主题后可调节',
-                            style: type.metaMono.copyWith(
-                              color: tokens.inkSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    EditorialSwitch(
-                      key: const ValueKey('dim_images_switch'),
-                      value: dimImages,
-                      activeColor: tokens.accentPrimary,
-                      onChanged: tokens.isDark
-                          ? (value) => ref
-                                .read(appSettingsProvider.notifier)
-                                .updateAppearance(dimImagesInDarkMode: value)
-                          : null,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              MergeSemantics(
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('连续多图默认合并排布', style: type.uiLabel),
-                          const SizedBox(height: 4),
-                          Text(
-                            '连续附图自动按比例拼版合并，超长与超宽图独立保留，随时可在图组顶部展开',
-                            style: type.metaMono.copyWith(
-                              color: tokens.inkSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    EditorialSwitch(
-                      key: const ValueKey('merge_consecutive_images_switch'),
-                      value: settings.mergeConsecutiveImages,
-                      activeColor: tokens.accentPrimary,
-                      onChanged: (value) => ref
-                          .read(appSettingsProvider.notifier)
-                          .updateAppearance(mergeConsecutiveImages: value),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-              _ReadingSpecimen(dimImages: dimImages),
-            ],
-          ),
-        ),
-        const SizedBox(height: 18),
-        Text('图片与流量', style: type.microCaps),
-        const SizedBox(height: 8),
-        DejavuSurface(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('正文自动加载原图', style: type.uiLabel),
-              const SizedBox(height: 8),
-              EditorialSegmentedControl<AutoFullImageMode>(
-                key: const Key('auto_full_image_mode'),
-                maxLabelLines: 2,
-                segments: const [
-                  EditorialSegment(value: AutoFullImageMode.off, label: '关闭'),
-                  EditorialSegment(
-                    value: AutoFullImageMode.wifiOrEthernet,
-                    label: '仅 Wi-Fi 或有线',
-                  ),
-                  EditorialSegment(
-                    value: AutoFullImageMode.always,
-                    label: '始终开启',
-                  ),
-                ],
-                selected: settings.autoFullImageMode,
-                onChanged: (mode) => ref
-                    .read(appSettingsProvider.notifier)
-                    .updateAppearance(autoFullImageMode: mode),
-              ),
-              const SizedBox(height: 8),
-              Text(switch (settings.autoFullImageMode) {
-                AutoFullImageMode.off => '有缩略图时优先显示缩略图。点击「加载原图」、打开画廊或保存时加载原图。',
-                AutoFullImageMode.wifiOrEthernet =>
-                  '连接 Wi-Fi 或有线网络时，自动升级视口内图片。使用移动流量时可点击「加载原图」。',
-                AutoFullImageMode.always => '在所有网络下自动升级视口内图片，包括移动数据网络。',
-              }, style: type.uiLabel.copyWith(color: tokens.inkSecondary)),
-            ],
-          ),
-        ),
-        const SizedBox(height: 18),
-        Text('长帖微图导航', style: type.microCaps),
-        const SizedBox(height: 8),
-        const DejavuSurface(
-          padding: EdgeInsets.all(16),
-          child: ReaderMinimapSettingsSection(keyPrefix: 'settings_minimap'),
-        ),
-      ],
-    );
-  }
-}
-
-class _ReadingSpecimen extends StatelessWidget {
-  const _ReadingSpecimen({required this.dimImages});
-
-  final bool dimImages;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    final image = Image.asset(
-      'assets/images/print_sample.png',
-      semanticLabel: '白纸上的五色色样',
-      fit: BoxFit.contain,
-    );
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: tokens.bgCanvas,
-        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'DISCOVERY · 实时排印标本',
-            style: type.microCaps.copyWith(
-              fontSize: 10,
-              color: tokens.accentPrimary,
-            ),
-          ),
-          const SizedBox(height: 5),
-          Text(
-            '克制的字距与留白，让长帖拥有精装书的呼吸感',
-            style: type.threadHeroTitle.copyWith(fontSize: 18),
-          ),
-          const SizedBox(height: 6),
-          Text('窗边的光落在书页上。我把这张色卡夹在页间，给朋友留了个记号。', style: type.readingBody),
-          SizedBox(height: type.blockSpacing),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 320),
-            child: AspectRatio(
-              aspectRatio: 860 / 440,
-              child: dimImages
-                  ? ColorFiltered(
-                      colorFilter: DejavuThemeTokens.darkPhotoFilter,
-                      child: image,
-                    )
-                  : image,
-            ),
-          ),
-          SizedBox(height: type.blockSpacing),
-          Text('隔了几天再翻开，色卡还在原处。页边多了一行铅笔字，是朋友接着写下的回答。', style: type.readingBody),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => TypographyAndBehaviorPanel(
+    fillViewport: fillViewport,
+    initialTab: initialTab,
+  );
 }
 
 class AiEngineSettingsPage extends StatelessWidget {
@@ -432,33 +118,43 @@ class AiEngineSettingsPage extends StatelessWidget {
     this.providerBuilder,
     this.csvExportDirectoryOverride,
     this.revealOutputLimit = false,
+    this.initialTab,
+    this.onBudgetChanged,
     super.key,
   });
 
   final LlmProviderBuilder? providerBuilder;
   final Directory? csvExportDirectoryOverride;
   final bool revealOutputLimit;
+  final AiSettingsTab? initialTab;
+  final VoidCallback? onBudgetChanged;
 
   @override
   Widget build(BuildContext context) => EditorialSettingsSubpageScaffold(
     kicker: 'BYO AI STUDIO & LEDGER',
-    title: 'AI 引擎与预算账本',
+    title: 'AI 引擎、工坊与账本',
     child: AiEngineSettingsPanel(
       providerBuilder: providerBuilder,
       csvExportDirectoryOverride: csvExportDirectoryOverride,
       revealOutputLimit: revealOutputLimit,
+      initialTab: initialTab,
+      onBudgetChanged: onBudgetChanged,
     ),
   );
 
   static Future<void> openAtOutputLimit(BuildContext context) =>
       Navigator.of(context, rootNavigator: true).push<void>(
         MaterialPageRoute<void>(
-          builder: (_) => const AiEngineSettingsPage(revealOutputLimit: true),
+          builder: (_) => const AiEngineSettingsPage(
+            revealOutputLimit: true,
+            initialTab: AiSettingsTab.connection,
+          ),
         ),
       );
 }
 
-/// Secondary panel 2: BYO OpenAI-compatible LLM configuration & Token Usage Ledger.
+/// Secondary panel 2: 3-Tab BYO OpenAI-compatible LLM Engine, Web & Prompts,
+/// and Upgraded Usage & Budget Analytics Ledger.
 class AiEngineSettingsPanel extends ConsumerStatefulWidget {
   const AiEngineSettingsPanel({
     super.key,
@@ -466,12 +162,16 @@ class AiEngineSettingsPanel extends ConsumerStatefulWidget {
     this.csvExportDirectoryOverride,
     this.desktopSplit = false,
     this.revealOutputLimit = false,
+    this.initialTab,
+    this.onBudgetChanged,
   });
 
   final bool desktopSplit;
   final bool revealOutputLimit;
+  final AiSettingsTab? initialTab;
   final LlmProviderBuilder? providerBuilder;
   final Directory? csvExportDirectoryOverride;
+  final VoidCallback? onBudgetChanged;
 
   @override
   ConsumerState<AiEngineSettingsPanel> createState() =>
@@ -487,24 +187,23 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
   int? get _draftOutputLimit =>
       OutputLimitField.parse(_maxOutCtrl.text, _contextWindow);
   late final TextEditingController _maxOutCtrl;
-  late final TextEditingController _dailyLimitCtrl;
-  late final TextEditingController _monthlyLimitCtrl;
-  late final TextEditingController _inPriceCtrl;
-  late final TextEditingController _outPriceCtrl;
   late final TextEditingController _searxngUrlCtrl;
 
   String _presetId = 'openai';
-  bool _aiEnabled = true;
   bool _threadSummaryEnabled = true;
   LlmApiMode _apiMode = LlmApiMode.auto;
   LlmReasoningEffort _reasoningEffort = LlmReasoningEffort.auto;
   AiWebSearchMode _webSearchMode = AiWebSearchMode.auto;
   bool _allowJinaReader = false;
   late final TextEditingController _interests;
+  final FocusNode _interestsFocus = FocusNode();
   bool _obscureApiKey = true;
+  bool _advancedExpanded = false;
+  String? _interestsNotice;
 
   bool _showWorkshop = false;
-  Set<AiPromptKey> _customKeys = {};
+  Set<AiPromptKey> _customKeys = <AiPromptKey>{};
+
   Future<void> _refreshCount() async {
     final list = await ref.read(promptOverrideStoreProvider).list();
     if (!mounted) return;
@@ -524,22 +223,35 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     super.initState();
     final s = ref.read(appSettingsProvider);
     unawaited(_refreshCount());
-    if (widget.revealOutputLimit) {
+    _advancedExpanded = widget.revealOutputLimit;
+    if (widget.revealOutputLimit || widget.initialTab != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final target = _outputLimitAnchor.currentContext;
-        if (target != null) {
-          unawaited(Scrollable.ensureVisible(target, alignment: 0.24));
+        if (!mounted) return;
+        final desiredTab = widget.revealOutputLimit
+            ? AiSettingsTab.connection
+            : widget.initialTab;
+        if (desiredTab != null) {
+          ref.read(aiSettingsTabProvider.notifier).set(desiredTab);
+        }
+        if (widget.revealOutputLimit) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            final target = _outputLimitAnchor.currentContext;
+            if (target != null) {
+              unawaited(Scrollable.ensureVisible(target, alignment: 0.28));
+            }
+          });
         }
       });
     }
     _presetId = s.llmPresetId;
-    _aiEnabled = s.aiEnabled;
     _threadSummaryEnabled = s.threadSummaryEnabled;
     _apiMode = s.llmApiMode;
     _reasoningEffort = s.llmReasoningEffort;
     _webSearchMode = s.webSearchMode;
     _allowJinaReader = s.allowJinaReader;
     _interests = TextEditingController(text: s.aiUserInterests);
+    _interestsFocus.addListener(_onInterestsFocusChange);
     _searxngUrlCtrl = TextEditingController(text: s.searxngUrl);
 
     _baseUrlCtrl = TextEditingController(text: s.llmBaseUrl);
@@ -547,27 +259,26 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     _apiKeyCtrl = TextEditingController(text: s.apiKey);
     _contextWindow = s.contextWindow;
     _maxOutCtrl = TextEditingController(text: '${s.maxOutputTokens}');
-    _dailyLimitCtrl = TextEditingController(text: '${s.dailyTokenLimit}');
-    _monthlyLimitCtrl = TextEditingController(text: '${s.monthlyTokenLimit}');
-    _inPriceCtrl = TextEditingController(
-      text: s.inputPricePerMillion?.toString() ?? '',
-    );
-    _outPriceCtrl = TextEditingController(
-      text: s.outputPricePerMillion?.toString() ?? '',
-    );
+  }
+
+  void _onInterestsFocusChange() {
+    if (!_interestsFocus.hasFocus && mounted) {
+      final trimmed = _interests.text.trim();
+      if (trimmed != ref.read(appSettingsProvider).aiUserInterests) {
+        unawaited(_saveInterestsOnly(showNotice: false));
+      }
+    }
   }
 
   @override
   void dispose() {
+    _interestsFocus.removeListener(_onInterestsFocusChange);
+    _interestsFocus.dispose();
     _interests.dispose();
     _baseUrlCtrl.dispose();
     _modelCtrl.dispose();
     _apiKeyCtrl.dispose();
     _maxOutCtrl.dispose();
-    _dailyLimitCtrl.dispose();
-    _monthlyLimitCtrl.dispose();
-    _inPriceCtrl.dispose();
-    _outPriceCtrl.dispose();
     _searxngUrlCtrl.dispose();
     super.dispose();
   }
@@ -575,7 +286,6 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
   AppSettings _draftSettings() {
     final current = ref.read(appSettingsProvider);
     return current.copyWith(
-      aiEnabled: _aiEnabled,
       threadSummaryEnabled: _threadSummaryEnabled,
       aiUserInterests: _interests.text.trim(),
       llmPresetId: _presetId,
@@ -584,12 +294,6 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
       apiKey: _apiKeyCtrl.text.trim(),
       contextWindow: _contextWindow,
       maxOutputTokens: _draftOutputLimit ?? current.maxOutputTokens,
-      dailyTokenLimit: int.tryParse(_dailyLimitCtrl.text.trim()) ?? 300000,
-      monthlyTokenLimit: int.tryParse(_monthlyLimitCtrl.text.trim()) ?? 5000000,
-      inputPricePerMillion: double.tryParse(_inPriceCtrl.text.trim()),
-      clearInputPrice: _inPriceCtrl.text.trim().isEmpty,
-      outputPricePerMillion: double.tryParse(_outPriceCtrl.text.trim()),
-      clearOutputPrice: _outPriceCtrl.text.trim().isEmpty,
       llmApiMode: _apiMode,
       llmReasoningEffort: _reasoningEffort,
       webSearchMode: _webSearchMode,
@@ -598,12 +302,23 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     );
   }
 
+  Future<void> _saveInterestsOnly({bool showNotice = true}) async {
+    final trimmed = _interests.text.trim();
+    await ref.read(appSettingsProvider.notifier).setAiUserInterests(trimmed);
+    if (!mounted) return;
+    if (showNotice) {
+      unawaited(HapticFeedback.lightImpact());
+      setState(() => _interestsNotice = '阅读偏好已保存');
+    }
+  }
+
   Future<void> _saveLlmSettings() async {
     final maxOut = _draftOutputLimit;
     if (maxOut == null) return;
+    final current = ref.read(appSettingsProvider);
     final ctrl = ref.read(appSettingsProvider.notifier);
     final ok = await ctrl.saveLlmConfig(
-      aiEnabled: _aiEnabled,
+      aiEnabled: current.aiEnabled,
       threadSummaryEnabled: _threadSummaryEnabled,
       aiUserInterests: _interests.text.trim(),
       presetId: _presetId,
@@ -611,10 +326,10 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
       model: _modelCtrl.text,
       contextWindow: _contextWindow,
       maxOutputTokens: maxOut,
-      dailyTokenLimit: int.tryParse(_dailyLimitCtrl.text.trim()) ?? 300000,
-      monthlyTokenLimit: int.tryParse(_monthlyLimitCtrl.text.trim()) ?? 5000000,
-      inputPricePerMillion: double.tryParse(_inPriceCtrl.text.trim()),
-      outputPricePerMillion: double.tryParse(_outPriceCtrl.text.trim()),
+      dailyTokenLimit: current.dailyTokenLimit,
+      monthlyTokenLimit: current.monthlyTokenLimit,
+      inputPricePerMillion: current.inputPricePerMillion,
+      outputPricePerMillion: current.outputPricePerMillion,
       llmApiMode: _apiMode,
       llmReasoningEffort: _reasoningEffort,
       webSearchMode: _webSearchMode,
@@ -778,11 +493,37 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     }
   }
 
+  String _advancedSummaryLine(AppSettings settings) {
+    final apiPart = switch (_apiMode) {
+      LlmApiMode.auto => () {
+        final cached = settings.negotiatedProtocolFor(
+          _baseUrlCtrl.text,
+          _modelCtrl.text,
+        );
+        return cached == null
+            ? '自动(Responses 优先)'
+            : '自动(${cached == LlmResolvedProtocol.responses ? 'Responses' : 'Chat'})';
+      }(),
+      LlmApiMode.chatCompletions => 'Chat',
+      LlmApiMode.responses => 'Responses',
+    };
+    final effortPart = switch (_reasoningEffort) {
+      LlmReasoningEffort.auto => '推理默认',
+      LlmReasoningEffort.none => '推理关闭',
+      LlmReasoningEffort.low => '推理低',
+      LlmReasoningEffort.medium => '推理中',
+      LlmReasoningEffort.high => '推理高',
+    };
+    final outTok = _draftOutputLimit ?? settings.maxOutputTokens;
+    return '$apiPart · $effortPart · 输出 ${formatGroupedInt(outTok)} tok';
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final settings = ref.watch(appSettingsProvider);
+    final activeTab = ref.watch(aiSettingsTabProvider);
 
     final definitions = ref.watch(boardIntelligenceProvider).availablePrompts;
     final customCount = definitions
@@ -797,7 +538,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     if (_showWorkshop) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+        children: <Widget>[
           Align(
             alignment: Alignment.centerLeft,
             child: EditorialButton(
@@ -812,6 +553,57 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
         ],
       );
     }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        EditorialSegmentedControl<AiSettingsTab>(
+          key: const Key('ai_settings_subtab_control'),
+          maxLabelLines: 2,
+          segments: const <EditorialSegment<AiSettingsTab>>[
+            EditorialSegment(value: AiSettingsTab.connection, label: '引擎连接'),
+            EditorialSegment(
+              value: AiSettingsTab.webAndPrompts,
+              label: '联网与提示词',
+            ),
+            EditorialSegment(
+              value: AiSettingsTab.usageAndBudget,
+              label: '用量与预算',
+            ),
+          ],
+          selected: activeTab,
+          onChanged: (tab) => ref.read(aiSettingsTabProvider.notifier).set(tab),
+        ),
+        const SizedBox(height: 14),
+        switch (activeTab) {
+          AiSettingsTab.connection => _buildConnectionTab(
+            context,
+            tokens: tokens,
+            type: type,
+            settings: settings,
+          ),
+          AiSettingsTab.webAndPrompts => _buildWebAndPromptsTab(
+            context,
+            tokens: tokens,
+            type: type,
+            customCount: customCount,
+            totalPromptCount: definitions.length,
+          ),
+          AiSettingsTab.usageAndBudget => UsageLedgerCard(
+            exportDirectoryOverride: widget.csvExportDirectoryOverride,
+            onBudgetChanged: widget.onBudgetChanged,
+          ),
+        },
+      ],
+    );
+  }
+
+  Widget _buildConnectionTab(
+    BuildContext context, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required AppSettings settings,
+  }) {
     final fallbackLabel = switch (settings.secretFallbackMode) {
       SecretFallbackMode.secure => '系统密钥环',
       SecretFallbackMode.memoryOnly => '仅本次内存',
@@ -838,9 +630,11 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                   ),
                   const SizedBox(width: 12),
                   EditorialSwitch(
-                    value: _aiEnabled,
+                    key: const Key('settings_ai_enabled_switch'),
+                    value: settings.aiEnabled,
                     activeColor: tokens.accentAi,
-                    onChanged: (v) => setState(() => _aiEnabled = v),
+                    onChanged: (v) =>
+                        ref.read(appSettingsProvider.notifier).setAiEnabled(v),
                   ),
                 ],
               ),
@@ -879,7 +673,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                           ),
                           border: Border.all(
                             color: _presetId == preset.id
-                                ? tokens.accentAi.withValues(alpha: 0.4)
+                                ? tokens.accentAiBorder
                                 : tokens.borderSubtle,
                           ),
                         ),
@@ -968,56 +762,228 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                   ],
                 ),
               ],
-              const SizedBox(height: 18),
-              OutputLimitField(
-                key: _outputLimitAnchor,
-                controller: _maxOutCtrl,
-                contextWindow: _contextWindow,
-                onChanged: () => setState(() => _saveNotice = null),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: _LabeledInput(
-                      label: '日预算上限 (tok)',
-                      controller: _dailyLimitCtrl,
-                      hint: '300000',
-                      keyboardType: TextInputType.number,
+              const SizedBox(height: 16),
+              // Progressive disclosure accordion for Protocol · Reasoning · Output Limit
+              Container(
+                decoration: BoxDecoration(
+                  color: tokens.bgCanvas,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                  border: Border.all(color: tokens.borderSubtle),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    InkWell(
+                      key: const Key('settings_ai_advanced_toggle'),
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rSm,
+                      ),
+                      onTap: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        setState(() => _advancedExpanded = !_advancedExpanded);
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    '高级参数（协议 · 推理强度 · 输出上限）',
+                                    style: type.uiLabel.copyWith(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  ListenableBuilder(
+                                    listenable: Listenable.merge(<Listenable>[
+                                      _baseUrlCtrl,
+                                      _modelCtrl,
+                                      _maxOutCtrl,
+                                    ]),
+                                    builder: (context, _) => Text(
+                                      _advancedSummaryLine(settings),
+                                      key: const Key(
+                                        'settings_ai_advanced_summary',
+                                      ),
+                                      style: type.metaMono.copyWith(
+                                        fontSize: 11,
+                                        color: tokens.inkMuted,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Icon(
+                              _advancedExpanded
+                                  ? FLucideIcons.chevronUp
+                                  : FLucideIcons.chevronDown,
+                              size: 15,
+                              color: tokens.inkMuted,
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _LabeledInput(
-                      label: '月预算上限 (tok)',
-                      controller: _monthlyLimitCtrl,
-                      hint: '5000000',
-                      keyboardType: TextInputType.number,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: _LabeledInput(
-                      label: '输入单价 (\$/1M，可选)',
-                      controller: _inPriceCtrl,
-                      hint: '例如 2.5',
-                      keyboardType: TextInputType.number,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _LabeledInput(
-                      label: '输出单价 (\$/1M，可选)',
-                      controller: _outPriceCtrl,
-                      hint: '例如 10.0',
-                      keyboardType: TextInputType.number,
-                    ),
-                  ),
-                ],
+                    if (_advancedExpanded) ...<Widget>[
+                      Divider(height: 1, color: tokens.borderSubtle),
+                      Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Text(
+                              '接口协议（API 模式）',
+                              style: type.uiLabel.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '自动模式优先尝试 /v1/responses，不支持时回落至 /v1/chat/completions 并本地缓存 14 天。',
+                              style: type.metaMono.copyWith(
+                                fontSize: 11,
+                                color: tokens.inkMuted,
+                                height: 1.45,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            EditorialSegmentedControl<LlmApiMode>(
+                              key: const Key('settings_llm_api_mode'),
+                              maxLabelLines: 2,
+                              segments: const <EditorialSegment<LlmApiMode>>[
+                                EditorialSegment(
+                                  value: LlmApiMode.auto,
+                                  label: '自动(推荐)',
+                                ),
+                                EditorialSegment(
+                                  value: LlmApiMode.chatCompletions,
+                                  label: 'Chat',
+                                ),
+                                EditorialSegment(
+                                  value: LlmApiMode.responses,
+                                  label: 'Responses',
+                                ),
+                              ],
+                              selected: _apiMode,
+                              onChanged: (mode) {
+                                setState(() {
+                                  _apiMode = mode;
+                                  _saveNotice = null;
+                                });
+                                unawaited(_saveLlmSettings());
+                              },
+                            ),
+                            if (_apiMode == LlmApiMode.auto) ...<Widget>[
+                              const SizedBox(height: 8),
+                              ListenableBuilder(
+                                listenable: Listenable.merge(<Listenable>[
+                                  _baseUrlCtrl,
+                                  _modelCtrl,
+                                ]),
+                                builder: (context, _) {
+                                  final cached = settings.negotiatedProtocolFor(
+                                    _baseUrlCtrl.text,
+                                    _modelCtrl.text,
+                                  );
+                                  final text = cached != null
+                                      ? '已缓存自动协商：${cached.displayLabel}（点击「测试连接」可重新探测）'
+                                      : '尚未探测当前模型协议，点击「测试连接」或首次请求将优先尝试 Responses API';
+                                  return Text(
+                                    text,
+                                    key: const Key(
+                                      'settings_negotiated_protocol_status',
+                                    ),
+                                    style: type.metaMono.copyWith(
+                                      fontSize: 11,
+                                      color: cached != null
+                                          ? tokens.semanticPositive
+                                          : tokens.inkMuted,
+                                      height: 1.4,
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                            const SizedBox(height: 14),
+                            Divider(height: 1, color: tokens.borderSubtle),
+                            const SizedBox(height: 12),
+                            Text(
+                              '推理强度（Reasoning Effort）',
+                              style: type.uiLabel.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '选「默认」时不发送该参数，兼容所有非推理模型；选「关闭」提速省 Token，选「低/中/高」控制思考力度。',
+                              style: type.metaMono.copyWith(
+                                fontSize: 11,
+                                color: tokens.inkMuted,
+                                height: 1.45,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            EditorialSegmentedControl<LlmReasoningEffort>(
+                              key: const Key('settings_llm_reasoning_effort'),
+                              compact: true,
+                              maxLabelLines: 2,
+                              segments:
+                                  const <EditorialSegment<LlmReasoningEffort>>[
+                                    EditorialSegment(
+                                      value: LlmReasoningEffort.auto,
+                                      label: '默认',
+                                    ),
+                                    EditorialSegment(
+                                      value: LlmReasoningEffort.none,
+                                      label: '关闭',
+                                    ),
+                                    EditorialSegment(
+                                      value: LlmReasoningEffort.low,
+                                      label: '低',
+                                    ),
+                                    EditorialSegment(
+                                      value: LlmReasoningEffort.medium,
+                                      label: '中',
+                                    ),
+                                    EditorialSegment(
+                                      value: LlmReasoningEffort.high,
+                                      label: '高',
+                                    ),
+                                  ],
+                              selected: _reasoningEffort,
+                              onChanged: (effort) {
+                                setState(() {
+                                  _reasoningEffort = effort;
+                                  _saveNotice = null;
+                                });
+                                unawaited(_saveLlmSettings());
+                              },
+                            ),
+                            const SizedBox(height: 14),
+                            Divider(height: 1, color: tokens.borderSubtle),
+                            const SizedBox(height: 14),
+                            OutputLimitField(
+                              key: _outputLimitAnchor,
+                              controller: _maxOutCtrl,
+                              contextWindow: _contextWindow,
+                              onChanged: () =>
+                                  setState(() => _saveNotice = null),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
               const SizedBox(height: 16),
               Wrap(
@@ -1063,124 +1029,20 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
             ],
           ),
         ),
-        const SizedBox(height: 24),
-        Text('接口协议与推理强度', style: type.microCaps),
-        const SizedBox(height: 8),
-        DejavuSurface(
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Text(
-                '接口协议（API 模式）',
-                style: type.uiLabel.copyWith(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '自动模式优先尝试新一代 /v1/responses 接口，若网关不支持则自动回落至 /v1/chat/completions 并在本地缓存协商结果（14 天有效）。',
-                style: type.metaMono.copyWith(
-                  fontSize: 11,
-                  color: tokens.inkMuted,
-                  height: 1.45,
-                ),
-              ),
-              const SizedBox(height: 10),
-              EditorialSegmentedControl<LlmApiMode>(
-                key: const Key('settings_llm_api_mode'),
-                maxLabelLines: 2,
-                segments: const <EditorialSegment<LlmApiMode>>[
-                  EditorialSegment(value: LlmApiMode.auto, label: '自动(推荐)'),
-                  EditorialSegment(
-                    value: LlmApiMode.chatCompletions,
-                    label: 'Chat',
-                  ),
-                  EditorialSegment(
-                    value: LlmApiMode.responses,
-                    label: 'Responses',
-                  ),
-                ],
-                selected: _apiMode,
-                onChanged: (mode) {
-                  setState(() {
-                    _apiMode = mode;
-                    _saveNotice = null;
-                  });
-                  unawaited(_saveLlmSettings());
-                },
-              ),
-              if (_apiMode == LlmApiMode.auto) ...<Widget>[
-                const SizedBox(height: 8),
-                ListenableBuilder(
-                  listenable: Listenable.merge(<Listenable>[
-                    _baseUrlCtrl,
-                    _modelCtrl,
-                  ]),
-                  builder: (context, _) {
-                    final cached = settings.negotiatedProtocolFor(
-                      _baseUrlCtrl.text,
-                      _modelCtrl.text,
-                    );
-                    final text = cached != null
-                        ? '已缓存自动协商：${cached.displayLabel}（点击「测试连接」可重新探测）'
-                        : '尚未探测当前模型协议，点击「测试连接」或首次请求将优先尝试 Responses API';
-                    return Text(
-                      text,
-                      key: const Key('settings_negotiated_protocol_status'),
-                      style: type.metaMono.copyWith(
-                        fontSize: 11,
-                        color: cached != null
-                            ? tokens.semanticPositive
-                            : tokens.inkMuted,
-                        height: 1.4,
-                      ),
-                    );
-                  },
-                ),
-              ],
-              const SizedBox(height: 16),
-              Divider(height: 1, color: tokens.borderSubtle),
-              const SizedBox(height: 14),
-              Text(
-                '推理强度（Reasoning Effort）',
-                style: type.uiLabel.copyWith(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '选「默认」时不主动发送该参数，兼容所有非推理模型；选「关闭」可提速省 Token，选「低/中/高」控制深度思考力度。',
-                style: type.metaMono.copyWith(
-                  fontSize: 11,
-                  color: tokens.inkMuted,
-                  height: 1.45,
-                ),
-              ),
-              const SizedBox(height: 10),
-              EditorialSegmentedControl<LlmReasoningEffort>(
-                key: const Key('settings_llm_reasoning_effort'),
-                compact: true,
-                maxLabelLines: 2,
-                segments: const <EditorialSegment<LlmReasoningEffort>>[
-                  EditorialSegment(value: LlmReasoningEffort.auto, label: '默认'),
-                  EditorialSegment(value: LlmReasoningEffort.none, label: '关闭'),
-                  EditorialSegment(value: LlmReasoningEffort.low, label: '低'),
-                  EditorialSegment(
-                    value: LlmReasoningEffort.medium,
-                    label: '中',
-                  ),
-                  EditorialSegment(value: LlmReasoningEffort.high, label: '高'),
-                ],
-                selected: _reasoningEffort,
-                onChanged: (effort) {
-                  setState(() {
-                    _reasoningEffort = effort;
-                    _saveNotice = null;
-                  });
-                  unawaited(_saveLlmSettings());
-                },
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 24),
+      ],
+    );
+  }
+
+  Widget _buildWebAndPromptsTab(
+    BuildContext context, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required int customCount,
+    required int totalPromptCount,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
         Text('联网检索与外链直读', style: type.microCaps),
         const SizedBox(height: 8),
         DejavuSurface(
@@ -1201,14 +1063,20 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                 ],
               ),
               const SizedBox(height: 6),
-              Text(
-                '当前引擎：${describeActiveWebSearchEngine(
-                  baseUrl: _baseUrlCtrl.text.trim(),
-                  config: AiWebSearchConfig(mode: _webSearchMode, searxngUrl: _searxngUrlCtrl.text.trim(), allowJinaReader: _allowJinaReader),
-                )}',
-                style: type.metaMono.copyWith(
-                  fontSize: 11,
-                  color: tokens.inkSecondary,
+              ListenableBuilder(
+                listenable: Listenable.merge(<Listenable>[
+                  _baseUrlCtrl,
+                  _searxngUrlCtrl,
+                ]),
+                builder: (context, _) => Text(
+                  '当前引擎：${describeActiveWebSearchEngine(
+                    baseUrl: _baseUrlCtrl.text.trim(),
+                    config: AiWebSearchConfig(mode: _webSearchMode, searxngUrl: _searxngUrlCtrl.text.trim(), allowJinaReader: _allowJinaReader),
+                  )}',
+                  style: type.metaMono.copyWith(
+                    fontSize: 11,
+                    color: tokens.inkSecondary,
+                  ),
                 ),
               ),
               const SizedBox(height: 10),
@@ -1241,6 +1109,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                 controller: _searxngUrlCtrl,
                 hint: 'https://search.example.com',
                 fieldKey: const Key('settings_searxng_url'),
+                onChanged: (_) => unawaited(_saveLlmSettings()),
               ),
               const SizedBox(height: 12),
               MergeSemantics(
@@ -1281,7 +1150,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
             ],
           ),
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 20),
         Text('阅读偏好与提示词', style: type.microCaps),
         const SizedBox(height: 8),
         DejavuSurface(
@@ -1333,9 +1202,16 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
               Theme(
                 data: DejavuThemeFactory.studioEditorTheme(context),
                 child: TextField(
+                  key: const Key('settings_user_interests'),
                   controller: _interests,
+                  focusNode: _interestsFocus,
                   minLines: 2,
                   maxLines: 4,
+                  onChanged: (_) {
+                    if (_interestsNotice != null) {
+                      setState(() => _interestsNotice = null);
+                    }
+                  },
                   style: type.uiLabel.copyWith(fontSize: 13.5, height: 1.5),
                   decoration: InputDecoration(
                     labelText: '个人阅读偏好 / 兴趣画像',
@@ -1375,6 +1251,30 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                   ),
                 ),
               ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 10,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  EditorialButton(
+                    key: const Key('settings_save_interests'),
+                    label: '保存偏好',
+                    icon: FLucideIcons.check,
+                    compact: true,
+                    variant: EditorialButtonVariant.ai,
+                    onPressed: () => unawaited(_saveInterestsOnly()),
+                  ),
+                  if (_interestsNotice != null)
+                    Text(
+                      _interestsNotice!,
+                      style: type.metaMono.copyWith(
+                        fontSize: 11,
+                        color: tokens.semanticPositive,
+                      ),
+                    ),
+                ],
+              ),
               const SizedBox(height: 16),
               Divider(height: 1, color: tokens.borderSubtle),
               const SizedBox(height: 14),
@@ -1404,7 +1304,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                     ],
                   ),
                   EditorialButton(
-                    label: '提示词工坊 · 已自定义 $customCount/${definitions.length} 项',
+                    label: '提示词工坊 · 已自定义 $customCount/$totalPromptCount 项',
                     icon: FLucideIcons.slidersHorizontal,
                     variant: EditorialButtonVariant.subtle,
                     onPressed: () {
@@ -1412,19 +1312,21 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                         setState(() => _showWorkshop = true);
                         return;
                       }
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => EditorialSettingsSubpageScaffold(
-                            title: 'AI 提示词工坊',
-                            kicker: '高级选项',
-                            child: Consumer(
-                              builder: (context, ref, _) => PromptWorkshop(
-                                definitions: ref
-                                    .watch(boardIntelligenceProvider)
-                                    .availablePrompts,
-                                store: ref.read(promptOverrideStoreProvider),
-                                interests: _interests.text.trim(),
-                                onSaved: _refreshCount,
+                      unawaited(
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => EditorialSettingsSubpageScaffold(
+                              title: 'AI 提示词工坊',
+                              kicker: '高级选项',
+                              child: Consumer(
+                                builder: (context, ref, _) => PromptWorkshop(
+                                  definitions: ref
+                                      .watch(boardIntelligenceProvider)
+                                      .availablePrompts,
+                                  store: ref.read(promptOverrideStoreProvider),
+                                  interests: _interests.text.trim(),
+                                  onSaved: _refreshCount,
+                                ),
                               ),
                             ),
                           ),
@@ -1436,10 +1338,6 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 24),
-        UsageLedgerCard(
-          exportDirectoryOverride: widget.csvExportDirectoryOverride,
         ),
       ],
     );
@@ -1464,6 +1362,8 @@ class StorageAccountSettingsPanel extends ConsumerStatefulWidget {
 
 class _StorageAccountSettingsPanelState
     extends ConsumerState<StorageAccountSettingsPanel> {
+  static const int _postCacheLimitBytes = 200 * 1024 * 1024;
+
   int? _logicalCacheBytes;
   ImageCacheStats? _imageStats;
   bool _clearingImages = false;
@@ -1554,6 +1454,10 @@ class _StorageAccountSettingsPanelState
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    final postRatio = ((_logicalCacheBytes ?? 0) / _postCacheLimitBytes).clamp(
+      0.0,
+      1.0,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1567,7 +1471,7 @@ class _StorageAccountSettingsPanelState
             children: <Widget>[
               _StorageActionRow(
                 description: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
                     Text('帖子缓存占用（200 MiB 自动淘汰上限）', style: type.uiLabel),
                     const SizedBox(height: 3),
@@ -1577,7 +1481,21 @@ class _StorageAccountSettingsPanelState
                           : formatStorageBytes(_logicalCacheBytes!),
                       style: type.metaMono,
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 7),
+                    ColoredBox(
+                      color: tokens.borderSubtle,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor: postRatio,
+                          child: SizedBox(
+                            height: 2,
+                            child: ColoredBox(color: tokens.accentPrimary),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
                     Text(
                       '永不淘汰：阅读进度、足迹与时长统计、AI 摘要、每日简报、Token 账本',
                       style: type.metaMono.copyWith(
@@ -1609,7 +1527,7 @@ class _StorageAccountSettingsPanelState
               _StorageActionRow(
                 description: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+                  children: <Widget>[
                     Text('图片缓存占用', style: type.uiLabel),
                     Text(
                       '300 MiB 自动淘汰上限',
@@ -1656,7 +1574,7 @@ class _StorageAccountSettingsPanelState
               _StorageActionRow(
                 description: Text(
                   '退出当前 4D4Y 账号并清除本地 Cookie',
-                  style: type.uiLabel.copyWith(color: tokens.inkSecondary),
+                  style: type.uiLabel.copyWith(color: tokens.semanticDanger),
                 ),
                 action: EditorialButton(
                   key: const Key('settings_logout'),
@@ -1783,11 +1701,11 @@ class _StorageActionRow extends StatelessWidget {
           340 * MediaQuery.textScalerOf(context).scale(14) / 14) {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: [description, const SizedBox(height: 8), action],
+          children: <Widget>[description, const SizedBox(height: 8), action],
         );
       }
       return Row(
-        children: [
+        children: <Widget>[
           Expanded(child: description),
           const SizedBox(width: 10),
           action,
@@ -1797,57 +1715,6 @@ class _StorageActionRow extends StatelessWidget {
   );
 }
 
-class _CompactFontStep extends StatelessWidget {
-  const _CompactFontStep({
-    required this.label,
-    required this.enabled,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    return TactilePress(
-      enabled: enabled,
-      child: Opacity(
-        opacity: enabled ? 1.0 : 0.4,
-        child: InkWell(
-          onTap: enabled
-              ? () {
-                  unawaited(HapticFeedback.selectionClick());
-                  onTap();
-                }
-              : null,
-          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-          child: Container(
-            width: 38,
-            height: 32,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: tokens.bgSubtle,
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
-            child: Text(
-              label,
-              style: type.uiLabel.copyWith(
-                fontFamily: DejavuFonts.serif,
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _LabeledInput extends StatelessWidget {
   const _LabeledInput({
     required this.label,
@@ -1855,8 +1722,8 @@ class _LabeledInput extends StatelessWidget {
     required this.hint,
     this.fieldKey,
     this.obscureText = false,
-    this.keyboardType,
     this.suffix,
+    this.onChanged,
   });
 
   final String label;
@@ -1864,8 +1731,8 @@ class _LabeledInput extends StatelessWidget {
   final String hint;
   final Key? fieldKey;
   final bool obscureText;
-  final TextInputType? keyboardType;
   final Widget? suffix;
+  final ValueChanged<String>? onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -1886,7 +1753,7 @@ class _LabeledInput extends StatelessWidget {
           key: fieldKey,
           controller: controller,
           obscureText: obscureText,
-          keyboardType: keyboardType,
+          onChanged: onChanged,
           style: type.uiLabel.copyWith(fontSize: 13.5),
           decoration: InputDecoration(
             hintText: hint,

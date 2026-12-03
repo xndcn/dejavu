@@ -503,7 +503,7 @@ void main() {
       await tester.tap(find.text('调整输出上限'));
       await tester.pumpAndSettle();
       final field = find.byKey(const Key('settings_max_output_tokens'));
-      expect(find.text('AI 引擎与预算账本'), findsOneWidget);
+      expect(find.text('AI 引擎、工坊与账本'), findsOneWidget);
       expect(field.hitTestable(), findsOneWidget);
       expect(find.byType(BottomSheet), findsNothing);
       await tester.enterText(field, '1800');
@@ -570,7 +570,7 @@ void main() {
       final callsBeforeOpening = requested.length;
       await tester.tap(find.text('调整输出上限'));
       await tester.pumpAndSettle();
-      expect(find.text('AI 引擎与预算账本'), findsOneWidget);
+      expect(find.text('AI 引擎、工坊与账本'), findsOneWidget);
       final tokenField = find.byKey(const Key('settings_max_output_tokens'));
       expect(tokenField.hitTestable(), findsOneWidget);
       await tester.enterText(tokenField, '2200');
@@ -908,7 +908,7 @@ void main() {
       await tester.tap(find.text('调整输出上限'));
       await tester.pumpAndSettle();
       expect(find.byType(Dialog), findsNothing);
-      expect(find.text('AI 引擎与预算账本'), findsOneWidget);
+      expect(find.text('AI 引擎、工坊与账本'), findsOneWidget);
       expect(
         find.byKey(const Key('settings_max_output_tokens')).hitTestable(),
         findsOneWidget,

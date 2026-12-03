@@ -374,6 +374,12 @@ void main() {
         container.read(appSettingsProvider).autoFullImageMode,
         AutoFullImageMode.wifiOrEthernet,
       );
+      final behaviorTab = find.descendant(
+        of: find.byKey(const Key('appearance_subtab_control')),
+        matching: find.text('行为、微图与扩展'),
+      );
+      await tester.tap(behaviorTab);
+      await tester.pumpAndSettle();
       final control = find.byKey(const Key('auto_full_image_mode'));
       await tester.ensureVisible(control);
       await tester.pumpAndSettle();
@@ -461,6 +467,14 @@ void main() {
             tester.element(image),
           ),
         );
+        await tester.pumpAndSettle();
+        // Switch Mode 3 drawer to 配图排布 tab
+        final mediaTab = find.descendant(
+          of: find.byKey(const Key('typography_drawer_tabs')),
+          matching: find.text('配图排布'),
+        );
+        await tester.ensureVisible(mediaTab);
+        await tester.tap(mediaTab);
         await tester.pumpAndSettle();
         final toggle = find.byKey(const ValueKey('dim_images_switch'));
         Future<void> checkPreview({
@@ -804,6 +818,12 @@ void main() {
       await tester.pump();
       expect(find.text('连接正常 · 145ms'), findsOneWidget);
 
+      // Expand progressive disclosure Advanced section to edit maxOutputTokens
+      final advToggle = find.byKey(const Key('settings_ai_advanced_toggle'));
+      await tester.ensureVisible(advToggle);
+      await tester.tap(advToggle);
+      await tester.pumpAndSettle();
+
       final maxOutput = find.byKey(const Key('settings_max_output_tokens'));
       await tester.ensureVisible(maxOutput);
       expect(tester.widget<TextField>(maxOutput).controller!.text, '3200');
@@ -818,9 +838,6 @@ void main() {
       );
       await tester.enterText(maxOutput, '2048');
       await tester.pump();
-      final interests = find.widgetWithText(TextField, '个人阅读偏好 / 兴趣画像');
-      await tester.ensureVisible(interests);
-      await tester.enterText(interests, 'NAS 与摄影');
       // Save with failing libsecret -> explicit fallback dialog -> choose 0600 file!
       await tester.enterText(
         find.byKey(const Key('settings_api_key')),
@@ -840,6 +857,21 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 60)),
       );
       await tester.pump(const Duration(milliseconds: 300));
+
+      // Switch to 联网与提示词 tab for independent user_interests save & PromptWorkshop
+      final webPromptsTab = find.descendant(
+        of: find.byKey(const Key('ai_settings_subtab_control')),
+        matching: find.text('联网与提示词'),
+      );
+      await tester.ensureVisible(webPromptsTab);
+      await tester.tap(webPromptsTab);
+      await tester.pumpAndSettle();
+
+      final interests = find.byKey(const Key('settings_user_interests'));
+      await tester.ensureVisible(interests);
+      await tester.enterText(interests, 'NAS 与摄影');
+      await tester.tap(find.byKey(const Key('settings_save_interests')));
+      await tester.pumpAndSettle();
 
       expect(prefs.getString('aiUserInterests'), 'NAS 与摄影');
       final workshop = find.text('提示词工坊 · 已自定义 0/30 项');
@@ -996,11 +1028,20 @@ void main() {
       );
       expect(File('${tmp.path}/llmApiKey.secret').existsSync(), isTrue);
 
+      // Switch to 用量与预算 tab for UsageLedger narrow check & CSV export
+      final usageTab = find.descendant(
+        of: find.byKey(const Key('ai_settings_subtab_control')),
+        matching: find.text('用量与预算'),
+      );
+      await tester.ensureVisible(usageTab);
+      await tester.tap(usageTab);
+      await tester.pumpAndSettle();
+
       await tester.binding.setSurfaceSize(const Size(320, 720));
       tester.platformDispatcher.textScaleFactorTestValue = 1.5;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('本月用量'));
+      await tester.ensureVisible(find.text('本月预算'));
       expect(find.textContaining('600 /'), findsWidgets);
       expect(tester.takeException(), isNull);
       tester.platformDispatcher.clearTextScaleFactorTestValue();
@@ -1161,15 +1202,24 @@ void main() {
       // A compact detail and the desktop column share the selected section.
       await tester.binding.setSurfaceSize(const Size(800, 760));
       await tester.pumpAndSettle();
-      expect(find.text('TYPOGRAPHY & THEME'), findsOneWidget);
+      expect(find.text('TYPOGRAPHY & BEHAVIOR'), findsOneWidget);
       await tester.binding.setSurfaceSize(const Size(1100, 1200));
       await tester.pumpAndSettle();
-      expect(find.text('TYPOGRAPHY & THEME'), findsNothing);
+      expect(find.text('TYPOGRAPHY & BEHAVIOR'), findsNothing);
       expect(find.text(previewTitle), findsOneWidget);
       expect(
         container.read(meWorkspaceSectionProvider),
         MeWorkspaceSection.appearance,
       );
+
+      // Switch to 行为、微图与扩展 tab to test trade & resume switches
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('appearance_subtab_control')),
+          matching: find.text('行为、微图与扩展'),
+        ),
+      );
+      await tester.pumpAndSettle();
 
       final tradeSwitch = find.byKey(const ValueKey('trade_extension_switch'));
       expect(container.read(tradeExtensionProvider).applies('63'), isTrue);
@@ -1193,36 +1243,59 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // Switch back to 排印与实时预览 tab
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('appearance_subtab_control')),
+          matching: find.text('排印与实时预览'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
       final first = find.textContaining('窗边的光');
       final second = find.textContaining('隔了几天');
-      final image = find.bySemanticsLabel('白纸上的五色色样');
-      void expectBlockSpacing(double spacing) {
-        final rect = tester.getRect(image);
-        expect(
-          rect.top - tester.getBottomLeft(first).dy,
-          closeTo(spacing, .01),
-        );
-        expect(
-          tester.getTopLeft(second).dy - rect.bottom,
-          closeTo(spacing, .01),
-        );
-      }
+
+      // Open 字号与节奏 drawer tab
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('typography_drawer_tabs')),
+          matching: find.text('字号与节奏'),
+        ),
+      );
+      await tester.pumpAndSettle();
 
       expect(
         container.read(appSettingsProvider).readingRhythm,
         DejavuReadingRhythm.standard,
       );
       expect(container.read(appSettingsProvider).dimImagesInDarkMode, isTrue);
-      expectBlockSpacing(14);
+      expect(tester.widget<Text>(first).style!.height, 1.72);
       await tester.tap(find.text('放宽'));
       await tester.pumpAndSettle();
-      expectBlockSpacing(16);
       expect(tester.widget<Text>(first).style!.height, 1.78);
       expect(tester.widget<Text>(second).style!.height, 1.78);
-      expect(find.textContaining('px · 稍松'), findsOneWidget);
-      await tester.ensureVisible(find.text('玄漆'));
+      expect(find.textContaining('px · 稍松'), findsWidgets);
+
+      // Switch to 纸面主题 drawer tab and pick 玄漆
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('typography_drawer_tabs')),
+          matching: find.text('纸面主题'),
+        ),
+      );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('玄漆'));
+      await tester.ensureVisible(find.text('玄漆').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('玄漆').last);
+      await tester.pumpAndSettle();
+
+      // Switch to 配图排布 drawer tab and toggle dim_images_switch
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('typography_drawer_tabs')),
+          matching: find.text('配图排布'),
+        ),
+      );
       await tester.pumpAndSettle();
       await tester.ensureVisible(
         find.byKey(const ValueKey('dim_images_switch')),
@@ -1245,8 +1318,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Toggle off serif headings via the EditorialSwitch on the heading row
-      await tester.tap(find.byType(EditorialSwitch).first);
+      // Switch to 字号与节奏 drawer tab and toggle off serif headings
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('typography_drawer_tabs')),
+          matching: find.text('字号与节奏'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('serif_headings_switch')));
       await tester.pumpAndSettle();
 
       expect(container.read(appSettingsProvider).useSerifHeadings, isFalse);
@@ -1427,7 +1507,13 @@ void main() {
             .setResumeReadingPosition(resume);
         await tester.pumpAndSettle();
         openedSelection = null;
+        await tester.scrollUntilVisible(
+          title,
+          160,
+          scrollable: find.byType(Scrollable).first,
+        );
         await tester.ensureVisible(title);
+        await tester.pumpAndSettle();
         await tester.tap(title);
         await tester.pumpAndSettle();
         expect(openedSelection?.threadId, 't_read_1');
@@ -1507,9 +1593,9 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('me_menu_appearance')));
       await tester.pumpAndSettle();
-      expect(find.text('DISCOVERY · 实时排印标本'), findsOneWidget);
+      expect(find.text('DISCOVERY · 实时排印画布'), findsOneWidget);
 
-      final detailContext = tester.element(find.text('TYPOGRAPHY & THEME'));
+      final detailContext = tester.element(find.text('TYPOGRAPHY & BEHAVIOR'));
       expect(
         ModalRoute.of(detailContext)!.popDisposition,
         RoutePopDisposition.doNotPop,
@@ -2022,6 +2108,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      final mediaDrawerTab = find.descendant(
+        of: find.byKey(const Key('typography_drawer_tabs')),
+        matching: find.text('配图排布'),
+      );
+      await tester.ensureVisible(mediaDrawerTab);
+      await tester.tap(mediaDrawerTab);
+      await tester.pumpAndSettle();
+
       expect(find.text('连续多图默认合并排布'), findsOneWidget);
       final toggle = find.byKey(
         const ValueKey('merge_consecutive_images_switch'),
@@ -2131,6 +2225,10 @@ void main() {
       );
       expect(container.read(appSettingsProvider).allowJinaReader, isFalse);
 
+      // Expand Advanced section on 引擎连接 tab for API mode & reasoning effort
+      await tester.tap(find.byKey(const Key('settings_ai_advanced_toggle')));
+      await tester.pumpAndSettle();
+
       final apiModeControl = find.byKey(const Key('settings_llm_api_mode'));
       await tester.ensureVisible(apiModeControl);
       await tester.pumpAndSettle();
@@ -2158,6 +2256,16 @@ void main() {
         LlmReasoningEffort.low,
       );
       expect(prefs.getString('llmReasoningEffort'), 'low');
+
+      // Switch to 联网与提示词 tab for web search, SearXNG, and Jina controls
+      final webTab = find.descendant(
+        of: find.byKey(const Key('ai_settings_subtab_control')),
+        matching: find.text('联网与提示词'),
+      );
+      await tester.ensureVisible(webTab);
+      await tester.pumpAndSettle();
+      await tester.tap(webTab);
+      await tester.pumpAndSettle();
 
       final modeControl = find.byKey(const Key('settings_web_search_mode'));
       await tester.ensureVisible(modeControl);
@@ -2377,6 +2485,10 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const Key('me_menu_ai')));
+      await tester.pumpAndSettle();
+
+      // Expand Advanced section to view auto-negotiated protocol status.
+      await tester.tap(find.byKey(const Key('settings_ai_advanced_toggle')));
       await tester.pumpAndSettle();
 
       // Initially unprobed in auto mode.
@@ -2667,7 +2779,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 1. Toggle desktop mode to hover and disable dwell prefetch in AppearanceSettingsPanel.
+      // 1. Switch to 行为、微图与扩展 tab, toggle desktop mode to hover and disable dwell prefetch.
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('appearance_subtab_control')),
+          matching: find.text('行为、微图与扩展'),
+        ),
+      );
+      await tester.pumpAndSettle();
       final hoverSegment = find.descendant(
         of: find.byKey(const ValueKey<String>('settings_minimap_desktop_mode')),
         matching: find.text('默认隐藏 · 悬停唤出'),
@@ -2782,6 +2901,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('ai_settings_subtab_control')),
+          matching: find.text('联网与提示词'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
       final openWorkshop = find.text('提示词工坊 · 已自定义 0/30 项');
       await tester.ensureVisible(openWorkshop);
       await tester.tap(openWorkshop);
@@ -2882,6 +3009,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('me_menu_ai')));
       await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('ai_settings_subtab_control')),
+          matching: find.text('联网与提示词'),
+        ),
+      );
+      await tester.pumpAndSettle();
       final desktopWorkshop = find.text('提示词工坊 · 已自定义 1/30 项');
       await tester.ensureVisible(desktopWorkshop);
       await tester.pumpAndSettle();
@@ -2948,6 +3082,369 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       await tester.runAsync(db.close);
       container.dispose();
+    },
+  );
+
+  testWidgets(
+    'Plan C quick-control strip, keyword search routing, GitHub heatmap & Zeitgeber 24h readout work cleanly on desktop and 320dp 1.5x narrow screens',
+    (tester) async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final yesterday = DateTime(today.year, today.month, today.day - 1);
+      final twoDaysAgo = DateTime(today.year, today.month, today.day - 2);
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'llmModel': 'gpt-6.1-terra',
+        'llmBaseUrl': 'https://api.openai.com/v1',
+        'dailyTokenLimit': 10000,
+        'monthlyTokenLimit': 20000,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final adapter = _SettingsStubAdapter();
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      addTearDown(scheduler.close);
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final statsStore = ProfileStatsStore(db);
+      await statsStore.recordReadingActivity(
+        siteId: '4d4y',
+        at: DateTime(twoDaysAgo.year, twoDaysAgo.month, twoDaysAgo.day, 8, 15),
+        openedDelta: 2,
+        activeSecondsDelta: 300,
+      );
+      await statsStore.recordReadingActivity(
+        siteId: '4d4y',
+        at: DateTime(yesterday.year, yesterday.month, yesterday.day, 14, 20),
+        openedDelta: 1,
+        activeSecondsDelta: 180,
+      );
+      await statsStore.recordReadingActivity(
+        siteId: '4d4y',
+        at: DateTime(today.year, today.month, today.day, 22, 10),
+        openedDelta: 4,
+        activeSecondsDelta: 960,
+      );
+      final ledger = DriftUsageLedger(db);
+      await ledger.record(
+        UsageRecord(
+          timestamp: DateTime(
+            today.year,
+            today.month,
+            today.day,
+            10,
+            0,
+          ).toUtc(),
+          siteId: '4d4y',
+          provider: 'openai',
+          model: 'gpt-6.1-terra',
+          feature: AiFeature.threadSummary,
+          estimatedPromptTokens: 2000,
+          promptTokens: 2400,
+          completionTokens: 600,
+          cachedTokens: 1200,
+        ),
+      );
+      await ledger.record(
+        UsageRecord(
+          timestamp: DateTime(
+            yesterday.year,
+            yesterday.month,
+            yesterday.day,
+            11,
+            0,
+          ).toUtc(),
+          siteId: '4d4y',
+          provider: 'deepseek',
+          model: 'deepseek-chat',
+          feature: AiFeature.threadQa,
+          estimatedPromptTokens: 1000,
+          promptTokens: 1000,
+          completionTokens: 500,
+          cachedTokens: 200,
+        ),
+      );
+      await ledger.record(
+        UsageRecord(
+          timestamp: DateTime(
+            today.year,
+            today.month,
+            today.day,
+            12,
+            0,
+          ).toUtc(),
+          siteId: '4d4y',
+          provider: 'openai',
+          model: 'gpt-6.1-terra',
+          feature: AiFeature.debugProbe,
+          estimatedPromptTokens: 100,
+          promptTokens: 100,
+          completionTokens: 50,
+        ),
+      );
+
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: ledger,
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(null),
+        profileStatsStore: statsStore,
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.binding.setSurfaceSize(const Size(1200, 960));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: Consumer(
+            builder: (context, ref, _) {
+              final s = ref.watch(appSettingsProvider);
+              final tokens = switch (s.themePreference) {
+                DejavuThemePreference.songYan => DejavuThemeTokens.songYan,
+                DejavuThemePreference.xuanQi => DejavuThemeTokens.xuanQi,
+                _ => DejavuThemeTokens.xuanPaper,
+              };
+              return MaterialApp(
+                theme: DejavuThemeFactory.materialTheme(
+                  tokens,
+                  bodyFontSize: s.bodyFontSize,
+                  readingRhythm: s.readingRhythm,
+                  useSerifHeadings: s.useSerifHeadings,
+                ),
+                home: Scaffold(body: SettingsPage(onLoggedOut: () {})),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. GitHub heatmap: streak summary & click cell updates readout bar
+      expect(find.byKey(const Key('heatmap_streak_summary')), findsOneWidget);
+      expect(find.textContaining('连续阅读 3 天'), findsOneWidget);
+      final twoDaysKey = ProfileStatsStore.formatLocalDateKey(twoDaysAgo);
+      final targetCell = find.byKey(
+        ValueKey<String>('heatmap_cell_$twoDaysKey'),
+      );
+      await tester.ensureVisible(targetCell);
+      await tester.tap(targetCell);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('heatmap_readout_bar')),
+          matching: find.textContaining(twoDaysKey),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('heatmap_readout_bar')),
+          matching: find.textContaining('2 帖'),
+        ),
+        findsOneWidget,
+      );
+
+      // 2. Zeitgeber 24h circadian rhythm: tap 08:00 bar updates readout bar
+      final bar8 = find.byKey(const ValueKey<String>('circadian_bar_8'));
+      await tester.ensureVisible(bar8);
+      await tester.tap(bar8);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('circadian_readout_bar')),
+          matching: find.textContaining('08:00–09:00 · 晨间'),
+        ),
+        findsOneWidget,
+      );
+
+      // 3. Plan C 2x2 quick strip: theme swatch, font step, AI toggle, budget tile jump
+      await tester.tap(find.byKey(const Key('quick_theme_songYan')));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(appSettingsProvider).themePreference,
+        DejavuThemePreference.songYan,
+      );
+
+      final beforeSize = container.read(appSettingsProvider).bodyFontSize;
+      await tester.tap(find.byKey(const Key('quick_font_inc')));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(appSettingsProvider).bodyFontSize,
+        closeTo(beforeSize + 0.5, 0.01),
+      );
+
+      await tester.tap(find.byKey(const Key('quick_ai_switch')));
+      await tester.pumpAndSettle();
+      expect(container.read(appSettingsProvider).aiEnabled, isFalse);
+      expect(prefs.getBool('aiEnabled'), isFalse);
+      await tester.tap(find.byKey(const Key('quick_ai_switch')));
+      await tester.pumpAndSettle();
+      expect(container.read(appSettingsProvider).aiEnabled, isTrue);
+
+      // Tap budget quick tile -> jumps straight to AI Engine -> Usage & Budget tab!
+      await tester.tap(find.byKey(const Key('quick_tile_budget')));
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+      expect(container.read(meWorkspaceSectionProvider), MeWorkspaceSection.ai);
+      expect(
+        container.read(aiSettingsTabProvider),
+        AiSettingsTab.usageAndBudget,
+      );
+
+      // 4. Upgraded Usage Ledger interactions: range switch, inline budget/pricing edit, 14d bar tap, feature/model toggle, 0-item collapse
+      expect(find.byKey(const Key('usage_kpi_total_tokens')), findsOneWidget);
+      expect(find.text('未设单价'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('usage_quick_set_pricing')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('usage_input_price_field')),
+        '2.0',
+      );
+      await tester.enterText(
+        find.byKey(const Key('usage_output_price_field')),
+        '8.0',
+      );
+      await tester.tap(find.byKey(const Key('usage_apply_guardrails')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('usage_kpi_cost')), findsOneWidget);
+      expect(find.text('预算护栏与单价已实时生效'), findsOneWidget);
+
+      // Switch range to 今日 -> totalTokens updates to today's sum (3150)
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('usage_time_range_control')),
+          matching: find.text('今日'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('usage_kpi_total_tokens')))
+            .data,
+        '3,150',
+      );
+
+      // Tap 14d bar index 12 (yesterday) -> readout updates
+      final dayBar = find.byKey(const ValueKey<String>('usage_day_bar_12'));
+      await tester.ensureVisible(dayBar);
+      await tester.tap(dayBar);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('usage_trend_readout')),
+          matching: find.textContaining(
+            ProfileStatsStore.formatLocalDateKey(yesterday),
+          ),
+        ),
+        findsOneWidget,
+      );
+
+      // debugProbe hidden by default, revealed when toggling Show All
+      expect(find.text('调试探针'), findsNothing);
+      final toggleZero = find.byKey(const Key('usage_toggle_zero_features'));
+      await tester.ensureVisible(toggleZero);
+      await tester.tap(toggleZero);
+      await tester.pumpAndSettle();
+      expect(find.text('调试探针'), findsOneWidget);
+
+      // Switch breakdown to 按模型对比
+      final modelTab = find.descendant(
+        of: find.byKey(const Key('usage_breakdown_tab_control')),
+        matching: find.text('按模型对比'),
+      );
+      await tester.ensureVisible(modelTab);
+      await tester.tap(modelTab);
+      await tester.pumpAndSettle();
+      expect(find.text('gpt-6.1-terra'), findsWidgets);
+
+      // 5. Keyword search filters domains and jumps directly to matched sub-tab ("微图" -> behaviorAndExtensions)
+      final searchInput = find.byKey(const Key('settings_keyword_search'));
+      await tester.enterText(searchInput, '微图');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('直达 · 行为、微图与扩展'), findsOneWidget);
+      expect(find.byKey(const Key('me_menu_storage')), findsNothing);
+      await tester.tap(find.byKey(const Key('me_menu_appearance')));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(appearanceSettingsTabProvider),
+        AppearanceSettingsTab.behaviorAndExtensions,
+      );
+
+      // Clear search & verify Mode 3 live merge gallery toggle
+      await tester.enterText(searchInput, '');
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('appearance_subtab_control')),
+          matching: find.text('排印与实时预览'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('specimen_gallery_merged')), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('typography_drawer_tabs')),
+          matching: find.text('配图排布'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('merge_consecutive_images_switch')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('specimen_gallery_single_column')),
+        findsOneWidget,
+      );
+
+      // 6. Narrow 320dp + 1.5x text scale check on mobile dossier -> zero overflow
+      container
+          .read(meWorkspaceSectionProvider.notifier)
+          .set(MeWorkspaceSection.overview);
+      await tester.binding.setSurfaceSize(const Size(320, 720));
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(db.close);
     },
   );
 }

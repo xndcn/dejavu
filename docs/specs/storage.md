@@ -25,7 +25,7 @@
 - `watchReadStates` 与 `watchSummarizedThreadIds` 基于 Drift 持续响应式流，支持桌面 Master-Detail 跨栏实时联动。
 - `resolveReplyLanding` 复用正文页 SWR 和同一取消信号。按时间顺序从末页向前核对，遇到新回复边界或到第一页时返回目标页与楼层 ID。回复时间必须严格晚于打开快照，排除首楼和删除标记。刷新遇到论坛错误时继续核对已有连续缓存页，缺少末页缓存时从最近的本地页开始。缓存结果携带原错误，没有可用缓存时上报该错误。解析落点只读阅读进度，正文确认后由阅读器保存断点。
 - `CacheEvictor` 默认阈值 200 MiB，按 UTF-8 逻辑字节估算并按最久未读整帖淘汰，**永不淘汰 `read_state`、`reading_activity`、`ai_summary`、`ai_daily_digest`、`llm_usage_log`**。
-- `reading_activity` 按本地 `dateKey + hourBucket (0..23)` 聚合打开帖数与有效阅读秒数（90 秒闲置暂停防挂机），支撑 8 周热力图与 24h 阅读节律。版块占比使用阅读断点关联主题元数据，按帖子实际版块 ID 分组，缺失版块信息单列为未知。
+- `reading_activity` 按本地 `dateKey + hourBucket (0..23)` 聚合打开帖数与有效阅读秒数（90 秒闲置暂停防挂机），支撑星期一对齐的近 12/16 周 GitHub 风格热力图、`currentStreakDays`（截至今日或昨日的连续阅读天数）、`activeDaysInWindow`（窗口活跃天数）与昼夜光带 24h 阅读节律。版块占比使用阅读断点关联主题元数据，按帖子实际版块 ID 分组，缺失版块信息单列为未知。
 
 - Schema v3 升级时按站点、本地日期和小时把已有阅读断点回填为打开次数。同一桶取实测次数和历史断点数的较大值，保留有效秒数。数据库版本保证回填只执行一次。热力图和七日窗口按本地日历日取值，跨夏令时仍有连续的 56 个日期。[迁移与时区测试](../../packages/forum_store/test/profile_stats_store_test.dart)
 - 楼层作者预览随正文写入可空的 `post_cache.author_preview_json`。旧缓存可直接读取，收到新预览后补全。足迹在尚无版块列表元数据时使用阅读断点记录的已知回复数。成员档案的已读总数按完整集合统计，交易主题按原版 ID 分别计数，预览仍限量读取。[缓存读写](../../packages/forum_store/lib/src/forum_repository.dart)、[足迹查询](../../packages/forum_store/lib/src/profile_stats_store.dart)

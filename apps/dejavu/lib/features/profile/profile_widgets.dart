@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
@@ -456,22 +458,180 @@ class _SmallEditorialBadge extends StatelessWidget {
   }
 }
 
-/// Compact 8-week editorial reading heatmap in muted Editorial Vermilion sequential steps.
-class ReadingHeatmapView extends StatelessWidget {
-  const ReadingHeatmapView({required this.buckets, super.key});
+const List<String> _kWeekdayChars = <String>['一', '二', '三', '四', '五', '六', '日'];
+
+DateTime? _parseDateKey(String key) {
+  final parts = key.split('-');
+  if (parts.length != 3) return null;
+  final y = int.tryParse(parts[0]);
+  final m = int.tryParse(parts[1]);
+  final d = int.tryParse(parts[2]);
+  if (y == null || m == null || d == null) return null;
+  return DateTime(y, m, d);
+}
+
+String _circadianBandLabel(int hour) {
+  if (hour < 6) return '深夜';
+  if (hour < 12) return '晨间';
+  if (hour < 18) return '午后';
+  return '夜间';
+}
+
+/// GitHub-style Monday-aligned 7-row reading heatmap with interactive readout bar,
+/// horizontal scroll defaulting to the latest week, month/weekday rulers, and streak summary.
+class ReadingHeatmapView extends StatefulWidget {
+  const ReadingHeatmapView({
+    required this.buckets,
+    this.currentStreakDays,
+    this.activeDaysInWindow,
+    super.key,
+  });
 
   final List<DailyReadingBucket> buckets;
+  final int? currentStreakDays;
+  final int? activeDaysInWindow;
+
+  @override
+  State<ReadingHeatmapView> createState() => _ReadingHeatmapViewState();
+}
+
+class _ReadingHeatmapViewState extends State<ReadingHeatmapView> {
+  final ScrollController _scrollController = ScrollController();
+  String? _selectedDateKey;
+  bool _scrolledToEndOnce = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedDateKey = _pickDefaultDateKey(widget.buckets);
+    _scheduleScrollToLatest();
+  }
+
+  @override
+  void didUpdateWidget(ReadingHeatmapView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final keys = widget.buckets.map((b) => b.dateKey).toSet();
+    if (_selectedDateKey == null || !keys.contains(_selectedDateKey)) {
+      _selectedDateKey = _pickDefaultDateKey(widget.buckets);
+    }
+    if (oldWidget.buckets.length != widget.buckets.length) {
+      _scrolledToEndOnce = false;
+      _scheduleScrollToLatest();
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scheduleScrollToLatest() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _scrolledToEndOnce || !_scrollController.hasClients) {
+        return;
+      }
+      final maxExtent = _scrollController.position.maxScrollExtent;
+      if (maxExtent > 0) {
+        _scrollController.jumpTo(maxExtent);
+      }
+      _scrolledToEndOnce = true;
+    });
+  }
+
+  String? _pickDefaultDateKey(List<DailyReadingBucket> buckets) {
+    if (buckets.isEmpty) return null;
+    if (buckets.last.intensityScore > 0) return buckets.last.dateKey;
+    for (var i = buckets.length - 1; i >= 0; i--) {
+      if (buckets[i].intensityScore > 0) return buckets[i].dateKey;
+    }
+    return buckets.last.dateKey;
+  }
+
+  int _computeFallbackStreak(List<DailyReadingBucket> buckets) {
+    if (buckets.isEmpty) return 0;
+    var end = buckets.length - 1;
+    if (buckets[end].intensityScore <= 0 && end > 0) {
+      end -= 1;
+    }
+    var streak = 0;
+    for (var i = end; i >= 0; i--) {
+      if (buckets[i].intensityScore > 0) {
+        streak++;
+      } else {
+        break;
+      }
+    }
+    return streak;
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    final buckets = widget.buckets;
     if (buckets.isEmpty) return const SizedBox.shrink();
 
     final maxScore = buckets.fold<int>(
       0,
       (prev, b) => math.max(prev, b.intensityScore),
     );
+
+    // Organize buckets into Monday-aligned week columns (7 rows per column).
+    final firstDate = _parseDateKey(buckets.first.dateKey);
+    final leadingPad = firstDate == null
+        ? 0
+        : (firstDate.weekday - DateTime.monday).clamp(0, 6);
+    final totalSlots = leadingPad + buckets.length;
+    final weekCols = (totalSlots / 7).ceil();
+    final grid = List<List<DailyReadingBucket?>>.generate(
+      weekCols,
+      (col) => List<DailyReadingBucket?>.generate(7, (row) {
+        final idx = col * 7 + row - leadingPad;
+        if (idx < 0 || idx >= buckets.length) return null;
+        return buckets[idx];
+      }),
+    );
+
+    // Month labels above week columns, avoiding adjacent collisions (< 2 cols apart).
+    final monthLabels = <int, String>{};
+    int? lastMonth;
+    var lastLabelCol = -10;
+    for (var col = 0; col < weekCols; col++) {
+      DateTime? colDate;
+      for (var row = 0; row < 7; row++) {
+        final b = grid[col][row];
+        if (b != null) {
+          colDate = _parseDateKey(b.dateKey);
+          break;
+        }
+      }
+      if (colDate == null) continue;
+      if (lastMonth == null || colDate.month != lastMonth) {
+        if (col - lastLabelCol >= 2) {
+          monthLabels[col] = '${colDate.month}月';
+          lastLabelCol = col;
+        }
+        lastMonth = colDate.month;
+      }
+    }
+
+    final selectedBucket = buckets.firstWhere(
+      (b) => b.dateKey == _selectedDateKey,
+      orElse: () => buckets.last,
+    );
+    final selectedDate = _parseDateKey(selectedBucket.dateKey);
+    final weekdayText = selectedDate == null
+        ? ''
+        : '（周${_kWeekdayChars[(selectedDate.weekday - 1).clamp(0, 6)]}）';
+    final selectedHasActivity =
+        selectedBucket.openedCount > 0 || selectedBucket.activeSeconds > 0;
+
+    final streakDays =
+        widget.currentStreakDays ?? _computeFallbackStreak(buckets);
+    final activeDays =
+        widget.activeDaysInWindow ??
+        buckets.where((b) => b.openedCount > 0 || b.activeSeconds > 0).length;
 
     Color cellColor(int score) {
       if (score <= 0 || maxScore <= 0) return tokens.bgSubtle;
@@ -488,62 +648,268 @@ class ReadingHeatmapView extends StatelessWidget {
       return tokens.accentPrimary;
     }
 
-    // 4 rows x 14 columns = 56 days (clean, scannable on both mobile & desktop)
-    const columns = 14;
-    final rows = (buckets.length / columns).ceil();
+    const cellGap = 3.0;
+    final textScale = MediaQuery.textScalerOf(context).scale(10) / 10.0;
+    final monthHeaderHeight = (15.0 * textScale).clamp(15.0, 26.0);
+    final weekdayAxisWidth = (15.0 * textScale).clamp(15.0, 24.0);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        for (var r = 0; r < rows; r++) ...<Widget>[
-          if (r > 0) const SizedBox(height: 4),
-          Row(
+        // Zero-long-press top editorial readout bar
+        Container(
+          key: const Key('heatmap_readout_bar'),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: tokens.bgSubtle,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 2,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              for (var c = 0; c < columns; c++) ...<Widget>[
-                if (c > 0) const SizedBox(width: 4),
-                Expanded(
-                  child: AspectRatio(
-                    aspectRatio: 1,
-                    child: Builder(
-                      builder: (_) {
-                        final idx = r * columns + c;
-                        if (idx >= buckets.length) {
-                          return const SizedBox.shrink();
-                        }
-                        final b = buckets[idx];
-                        return Tooltip(
-                          message:
-                              '${b.dateKey} · ${b.openedCount} 帖 · ${formatReadingDuration(b.activeSeconds)}',
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: cellColor(b.intensityScore),
-                              borderRadius: BorderRadius.circular(3),
+              Text(
+                '${selectedBucket.dateKey}$weekdayText',
+                style: type.metaMono.copyWith(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.inkPrimary,
+                ),
+              ),
+              Text(
+                selectedHasActivity
+                    ? '${selectedBucket.openedCount} 帖 · ${formatReadingDuration(selectedBucket.activeSeconds)}'
+                    : '无阅读记录',
+                style: type.metaMono.copyWith(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: selectedHasActivity
+                      ? tokens.accentPrimary
+                      : tokens.inkMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        // Fixed weekday axis + responsive / horizontally scrollable week matrix
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final availGridWidth = math.max(
+              0.0,
+              constraints.maxWidth - weekdayAxisWidth - 6,
+            );
+            final fittedCell = weekCols > 0
+                ? (availGridWidth - (weekCols - 1) * cellGap) / weekCols
+                : 13.0;
+            final cellSize = fittedCell.clamp(13.0, 22.0);
+            final colStride = cellSize + cellGap;
+
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                // Weekday axis aligned with the 7 rows (top offset matches month header)
+                Padding(
+                  padding: EdgeInsets.only(
+                    top: monthHeaderHeight + 3,
+                    right: 6,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      for (var r = 0; r < 7; r++) ...<Widget>[
+                        if (r > 0) const SizedBox(height: cellGap),
+                        SizedBox(
+                          height: cellSize,
+                          width: weekdayAxisWidth,
+                          child: Center(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                (r == 0 || r == 2 || r == 4 || r == 6)
+                                    ? _kWeekdayChars[r]
+                                    : '',
+                                style: type.metaMono.copyWith(
+                                  fontSize: 9.5,
+                                  color: tokens.inkMuted,
+                                  height: 1.0,
+                                ),
+                              ),
                             ),
                           ),
-                        );
-                      },
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    key: const Key('heatmap_horizontal_scroll'),
+                    controller: _scrollController,
+                    scrollDirection: Axis.horizontal,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        // Month ruler aligned to week columns
+                        SizedBox(
+                          height: monthHeaderHeight,
+                          width: weekCols * colStride - cellGap,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: <Widget>[
+                              for (final entry in monthLabels.entries)
+                                Positioned(
+                                  left: entry.key * colStride,
+                                  top: 0,
+                                  child: Text(
+                                    entry.value,
+                                    style: type.metaMono.copyWith(
+                                      fontSize: 9.5,
+                                      color: tokens.inkMuted,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            for (var c = 0; c < weekCols; c++) ...<Widget>[
+                              if (c > 0) const SizedBox(width: cellGap),
+                              Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  for (var r = 0; r < 7; r++) ...<Widget>[
+                                    if (r > 0) const SizedBox(height: cellGap),
+                                    Builder(
+                                      builder: (_) {
+                                        final b = grid[c][r];
+                                        if (b == null) {
+                                          return SizedBox(
+                                            width: cellSize,
+                                            height: cellSize,
+                                          );
+                                        }
+                                        final isSelected =
+                                            b.dateKey == selectedBucket.dateKey;
+                                        final isEmpty = b.intensityScore <= 0;
+                                        return MouseRegion(
+                                          cursor: SystemMouseCursors.click,
+                                          onEnter: (_) {
+                                            if (_selectedDateKey != b.dateKey) {
+                                              setState(
+                                                () => _selectedDateKey =
+                                                    b.dateKey,
+                                              );
+                                            }
+                                          },
+                                          child: GestureDetector(
+                                            key: ValueKey<String>(
+                                              'heatmap_cell_${b.dateKey}',
+                                            ),
+                                            onTap: () {
+                                              unawaited(
+                                                HapticFeedback.selectionClick(),
+                                              );
+                                              setState(
+                                                () => _selectedDateKey =
+                                                    b.dateKey,
+                                              );
+                                            },
+                                            child: Semantics(
+                                              button: true,
+                                              label:
+                                                  '${b.dateKey}，${b.openedCount} 帖，${formatReadingDuration(b.activeSeconds)}',
+                                              child: Container(
+                                                width: cellSize,
+                                                height: cellSize,
+                                                decoration: BoxDecoration(
+                                                  color: cellColor(
+                                                    b.intensityScore,
+                                                  ),
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                        2.5,
+                                                      ),
+                                                  border: isSelected
+                                                      ? Border.all(
+                                                          color:
+                                                              tokens.inkPrimary,
+                                                          width: 1.5,
+                                                        )
+                                                      : isEmpty
+                                                      ? Border.all(
+                                                          color: tokens
+                                                              .borderSubtle,
+                                                          width: 1,
+                                                        )
+                                                      : null,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ],
-            ],
-          ),
-        ],
-        const SizedBox(height: 8),
+            );
+          },
+        ),
+        const SizedBox(height: 10),
+        // Bottom streak summary + 5-level legend (auto-wraps on narrow screens)
         Wrap(
-          spacing: 8,
-          runSpacing: 4,
+          spacing: 10,
+          runSpacing: 6,
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
-            Text(
-              buckets.first.dateKey.substring(5),
-              style: type.metaMono.copyWith(fontSize: 10),
+            Text.rich(
+              key: const Key('heatmap_streak_summary'),
+              TextSpan(
+                style: type.metaMono.copyWith(
+                  fontSize: 10.5,
+                  color: tokens.inkSecondary,
+                ),
+                children: <InlineSpan>[
+                  const TextSpan(text: '连续阅读 '),
+                  TextSpan(
+                    text: '$streakDays',
+                    style: type.metaMono.copyWith(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.accentPrimary,
+                    ),
+                  ),
+                  TextSpan(text: ' 天 · 近 $weekCols 周活跃 $activeDays 天'),
+                ],
+              ),
             ),
             Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Text('少', style: type.metaMono.copyWith(fontSize: 10)),
+                Text(
+                  '少',
+                  style: type.metaMono.copyWith(
+                    fontSize: 10,
+                    color: tokens.inkMuted,
+                  ),
+                ),
                 const SizedBox(width: 4),
                 for (final step in const <double>[
                   0,
@@ -565,15 +931,20 @@ class ReadingHeatmapView extends StatelessWidget {
                               step,
                             ),
                       borderRadius: BorderRadius.circular(2),
+                      border: step == 0
+                          ? Border.all(color: tokens.borderSubtle, width: 0.8)
+                          : null,
                     ),
                   ),
                 ],
-                Text('多', style: type.metaMono.copyWith(fontSize: 10)),
+                Text(
+                  '多',
+                  style: type.metaMono.copyWith(
+                    fontSize: 10,
+                    color: tokens.inkMuted,
+                  ),
+                ),
               ],
-            ),
-            Text(
-              buckets.last.dateKey.substring(5),
-              style: type.metaMono.copyWith(fontSize: 10),
             ),
           ],
         ),
@@ -582,16 +953,40 @@ class ReadingHeatmapView extends StatelessWidget {
   }
 }
 
-/// 24-hour reading circadian rhythm bar chart + Discovery / Buy & Sell board share bar.
-class CircadianRhythmChart extends StatelessWidget {
+/// 24-hour reading circadian rhythm precision histogram with Zeitgeber daylight bands,
+/// interactive click/hover readout bar, and balanced integer board share strip.
+class CircadianRhythmChart extends StatefulWidget {
   const CircadianRhythmChart({required this.insights, super.key});
 
   final ReadingInsightsSnapshot insights;
 
   @override
+  State<CircadianRhythmChart> createState() => _CircadianRhythmChartState();
+}
+
+class _CircadianRhythmChartState extends State<CircadianRhythmChart> {
+  int? _selectedHour;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedHour = widget.insights.peakHour ?? 22;
+  }
+
+  @override
+  void didUpdateWidget(CircadianRhythmChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.insights.peakHour != widget.insights.peakHour &&
+        _selectedHour == (oldWidget.insights.peakHour ?? 22)) {
+      _selectedHour = widget.insights.peakHour ?? 22;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    final insights = widget.insights;
 
     final scores = List<int>.generate(
       24,
@@ -599,20 +994,62 @@ class CircadianRhythmChart extends StatelessWidget {
     );
     final maxScore = scores.fold<int>(0, math.max);
     final peak = insights.peakHour;
+    final activeHour = (_selectedHour ?? peak ?? 22).clamp(0, 23);
+    final nextHour = (activeHour + 1) % 24;
+    final activeOpens = insights.hourlyOpens[activeHour];
+    final activeSecs = insights.hourlySeconds[activeHour];
+    final activeHasData = activeOpens > 0 || activeSecs > 0;
+
     final shares = insights.boardShares;
     final total = shares.fold(0, (sum, s) => sum + s.readCount);
-    final percents = {for (final s in shares) s: s.readCount * 100 ~/ total};
-    final byRemainder = shares.toList()
-      ..sort((a, b) {
-        final result = (b.readCount * 100 % total).compareTo(
-          a.readCount * 100 % total,
-        );
-        return result != 0 ? result : a.boardId.compareTo(b.boardId);
-      });
-    final remaining =
-        100 - percents.values.fold<int>(0, (sum, value) => sum + value);
-    for (final s in byRemainder.take(remaining)) {
-      percents[s] = percents[s]! + 1;
+    final percents = <BoardReadingShare, int>{};
+    if (total > 0) {
+      for (final s in shares) {
+        percents[s] = s.readCount * 100 ~/ total;
+      }
+      final byRemainder = shares.toList()
+        ..sort((a, b) {
+          final result = (b.readCount * 100 % total).compareTo(
+            a.readCount * 100 % total,
+          );
+          return result != 0 ? result : a.boardId.compareTo(b.boardId);
+        });
+      final remaining =
+          100 - percents.values.fold<int>(0, (sum, value) => sum + value);
+      for (final s in byRemainder.take(remaining)) {
+        percents[s] = percents[s]! + 1;
+      }
+    }
+
+    final bands = <(String, Color)>[
+      (
+        '深夜 0-6',
+        tokens.accentAi.withValues(alpha: tokens.isDark ? 0.09 : 0.06),
+      ),
+      (
+        '晨间 6-12',
+        tokens.accentPrimary.withValues(alpha: tokens.isDark ? 0.08 : 0.05),
+      ),
+      (
+        '午后 12-18',
+        tokens.semanticWarning.withValues(alpha: tokens.isDark ? 0.08 : 0.06),
+      ),
+      (
+        '夜间 18-24',
+        tokens.accentAi.withValues(alpha: tokens.isDark ? 0.13 : 0.09),
+      ),
+    ];
+
+    Color barColor(int h) {
+      if (maxScore <= 0 || scores[h] <= 0) {
+        return tokens.inkMuted.withValues(alpha: 0.25);
+      }
+      final ratio = scores[h] / maxScore;
+      if (ratio >= 0.7) return tokens.accentPrimary;
+      if (ratio >= 0.35) {
+        return Color.lerp(tokens.bgSubtle, tokens.accentPrimary, 0.58)!;
+      }
+      return tokens.inkMuted.withValues(alpha: 0.35);
     }
 
     return Column(
@@ -634,44 +1071,153 @@ class CircadianRhythmChart extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 54,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
+        const SizedBox(height: 8),
+        // Interactive hour readout bar
+        Container(
+          key: const Key('circadian_readout_bar'),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: tokens.bgSubtle,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 2,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              for (var h = 0; h < 24; h++) ...<Widget>[
-                if (h > 0) const SizedBox(width: 2.5),
-                Expanded(
-                  child: Tooltip(
-                    message:
-                        '${h.toString().padLeft(2, '0')}:00 · ${insights.hourlyOpens[h]} 帖 · ${formatReadingDuration(insights.hourlySeconds[h])}',
-                    child: Align(
-                      alignment: Alignment.bottomCenter,
-                      child: FractionallySizedBox(
-                        heightFactor: maxScore <= 0
-                            ? 0.08
-                            : (0.08 + 0.92 * (scores[h] / maxScore)).clamp(
-                                0.08,
-                                1.0,
+              Text(
+                '${activeHour.toString().padLeft(2, '0')}:00–${nextHour.toString().padLeft(2, '0')}:00 · ${_circadianBandLabel(activeHour)}',
+                style: type.metaMono.copyWith(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.inkPrimary,
+                ),
+              ),
+              Text(
+                activeHasData
+                    ? '$activeOpens 帖 · ${formatReadingDuration(activeSecs)}'
+                    : '无阅读记录',
+                style: type.metaMono.copyWith(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: activeHasData ? tokens.accentPrimary : tokens.inkMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        // Zeitgeber daylight-band container + 24-hour precision bars
+        ClipRRect(
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+          child: Container(
+            height: 78,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: Stack(
+              children: <Widget>[
+                // 4 daylight bands behind bars
+                Positioned.fill(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      for (var i = 0; i < bands.length; i++)
+                        Expanded(
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: bands[i].$2,
+                              border: i > 0
+                                  ? Border(
+                                      left: BorderSide(
+                                        color: tokens.borderSubtle.withValues(
+                                          alpha: 0.65,
+                                        ),
+                                      ),
+                                    )
+                                  : null,
+                            ),
+                            padding: const EdgeInsets.only(top: 4, left: 4),
+                            alignment: Alignment.topLeft,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.topLeft,
+                              child: Text(
+                                bands[i].$1,
+                                style: type.metaMono.copyWith(
+                                  fontSize: 9,
+                                  color: tokens.inkMuted,
+                                ),
                               ),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: (maxScore > 0 && scores[h] >= maxScore * 0.7)
-                                ? tokens.accentPrimary
-                                : tokens.inkMuted.withValues(alpha: 0.35),
-                            borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(2.5),
                             ),
                           ),
-                          child: const SizedBox.expand(),
                         ),
-                      ),
+                    ],
+                  ),
+                ),
+                // 24 interactive vertical bars
+                Positioned.fill(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 20, 4, 0),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: <Widget>[
+                        for (var h = 0; h < 24; h++) ...<Widget>[
+                          if (h > 0) const SizedBox(width: 2),
+                          Expanded(
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              onEnter: (_) {
+                                if (_selectedHour != h) {
+                                  setState(() => _selectedHour = h);
+                                }
+                              },
+                              child: GestureDetector(
+                                key: ValueKey<String>('circadian_bar_$h'),
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  unawaited(HapticFeedback.selectionClick());
+                                  setState(() => _selectedHour = h);
+                                },
+                                child: Align(
+                                  alignment: Alignment.bottomCenter,
+                                  child: FractionallySizedBox(
+                                    heightFactor: maxScore <= 0
+                                        ? 0.10
+                                        : (0.10 + 0.90 * (scores[h] / maxScore))
+                                              .clamp(0.10, 1.0),
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        color: activeHour == h
+                                            ? tokens.accentPrimary
+                                            : barColor(h),
+                                        borderRadius:
+                                            const BorderRadius.vertical(
+                                              top: Radius.circular(2),
+                                            ),
+                                        border: activeHour == h
+                                            ? Border.all(
+                                                color: tokens.inkPrimary,
+                                                width: 1,
+                                              )
+                                            : null,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ),
               ],
-            ],
+            ),
           ),
         ),
         const SizedBox(height: 5),
@@ -720,7 +1266,7 @@ class CircadianRhythmChart extends StatelessWidget {
                     ),
                     const SizedBox(width: 5),
                     Text(
-                      '${share.label} ${percents[share]}%',
+                      '${share.label} ${percents[share] ?? 0}%',
                       style: type.metaMono.copyWith(fontSize: 11),
                     ),
                   ],

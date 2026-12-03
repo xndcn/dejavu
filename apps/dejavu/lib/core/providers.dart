@@ -79,6 +79,12 @@ final class AiStudioLaunchIntent {
 /// Active section inside the "我的" Editorial Dossier & Secondary Settings hub.
 enum MeWorkspaceSection { overview, appearance, ai, storage, debug }
 
+/// Sub-tabs inside "排印预览与阅读行为".
+enum AppearanceSettingsTab { typographyPreview, behaviorAndExtensions }
+
+/// Sub-tabs inside "AI 引擎、工坊与账本".
+enum AiSettingsTab { connection, webAndPrompts, usageAndBudget }
+
 /// Application-layer board sort modes. Keeps protocol-layer [ThreadListMode]
 /// strictly scoped to remote `forumdisplay.php` modes while adding local
 /// zero-token velocity ranking.
@@ -413,6 +419,30 @@ final meWorkspaceSectionProvider =
     NotifierProvider<_MeSectionNotifier, MeWorkspaceSection>(
       _MeSectionNotifier.new,
       name: 'meWorkspaceSectionProvider',
+    );
+
+class _AppearanceTabNotifier extends Notifier<AppearanceSettingsTab> {
+  @override
+  AppearanceSettingsTab build() => AppearanceSettingsTab.typographyPreview;
+  void set(AppearanceSettingsTab value) => state = value;
+}
+
+final appearanceSettingsTabProvider =
+    NotifierProvider<_AppearanceTabNotifier, AppearanceSettingsTab>(
+      _AppearanceTabNotifier.new,
+      name: 'appearanceSettingsTabProvider',
+    );
+
+class _AiSettingsTabNotifier extends Notifier<AiSettingsTab> {
+  @override
+  AiSettingsTab build() => AiSettingsTab.connection;
+  void set(AiSettingsTab value) => state = value;
+}
+
+final aiSettingsTabProvider =
+    NotifierProvider<_AiSettingsTabNotifier, AiSettingsTab>(
+      _AiSettingsTabNotifier.new,
+      name: 'aiSettingsTabProvider',
     );
 
 /// Active navigation destination index (0=Feed, 1=AI Intelligence, 2=Settings).

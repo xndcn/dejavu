@@ -710,6 +710,47 @@ class AppSettingsController extends Notifier<AppSettings> {
     await prefs.setBool('resumeReadingPosition', enabled);
   }
 
+  Future<void> setAiEnabled(bool enabled) async {
+    state = state.copyWith(aiEnabled: enabled);
+    await prefs.setBool('aiEnabled', enabled);
+  }
+
+  Future<void> setAiUserInterests(String interests) async {
+    final trimmed = interests.trim();
+    state = state.copyWith(aiUserInterests: trimmed);
+    await prefs.setString('aiUserInterests', trimmed);
+  }
+
+  Future<void> updateBudgetAndPricing({
+    required int dailyTokenLimit,
+    required int monthlyTokenLimit,
+    double? inputPricePerMillion,
+    double? outputPricePerMillion,
+  }) async {
+    final safeDaily = dailyTokenLimit < 0 ? 0 : dailyTokenLimit;
+    final safeMonthly = monthlyTokenLimit < 0 ? 0 : monthlyTokenLimit;
+    state = state.copyWith(
+      dailyTokenLimit: safeDaily,
+      monthlyTokenLimit: safeMonthly,
+      inputPricePerMillion: inputPricePerMillion,
+      clearInputPrice: inputPricePerMillion == null,
+      outputPricePerMillion: outputPricePerMillion,
+      clearOutputPrice: outputPricePerMillion == null,
+    );
+    await prefs.setInt('dailyTokenLimit', safeDaily);
+    await prefs.setInt('monthlyTokenLimit', safeMonthly);
+    if (inputPricePerMillion != null) {
+      await prefs.setDouble('inputPricePerMillion', inputPricePerMillion);
+    } else {
+      await prefs.remove('inputPricePerMillion');
+    }
+    if (outputPricePerMillion != null) {
+      await prefs.setDouble('outputPricePerMillion', outputPricePerMillion);
+    } else {
+      await prefs.remove('outputPricePerMillion');
+    }
+  }
+
   Future<void> toggleThemeQuick({bool? currentlyDark}) async {
     final next = switch (state.themePreference) {
       DejavuThemePreference.xuanPaper => DejavuThemePreference.songYan,

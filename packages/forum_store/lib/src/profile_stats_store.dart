@@ -70,6 +70,8 @@ final class ReadingInsightsSnapshot {
     required this.boardShares,
     required this.aiSummaryCount,
     required this.aiDigestCount,
+    this.currentStreakDays = 0,
+    this.activeDaysInWindow = 0,
   });
 
   final int totalThreadsRead;
@@ -82,6 +84,8 @@ final class ReadingInsightsSnapshot {
   final List<BoardReadingShare> boardShares;
   final int aiSummaryCount;
   final int aiDigestCount;
+  final int currentStreakDays;
+  final int activeDaysInWindow;
 
   /// Hour (0..23) with highest combined reading signal, or null if no activity yet.
   int? get peakHour {
@@ -194,10 +198,14 @@ class ProfileStatsStore {
   }
 
   /// Computes complete local reading insights (heatmap, 24h distribution, board share, AI counts).
+  ///
+  /// When [heatmapDays] is omitted, returns a Monday-aligned window spanning
+  /// [heatmapWeeks] weeks ending on today (default 12 weeks; desktop may pass 16).
   Future<ReadingInsightsSnapshot> loadReadingInsights(
     String siteId, {
     DateTime? now,
-    int heatmapDays = 56,
+    int? heatmapDays,
+    int heatmapWeeks = 12,
   }) async {
     final localNow = (now ?? _clock()).toLocal();
     final today = DateTime(localNow.year, localNow.month, localNow.day);
@@ -260,21 +268,54 @@ class ProfileStatsStore {
       }
     }
 
+    bool hasReadingOn(String dateKey) =>
+        (dailyOpens[dateKey] ?? 0) > 0 || (dailySeconds[dateKey] ?? 0) > 0;
+
+    final int effectiveDays;
+    if (heatmapDays != null) {
+      effectiveDays = heatmapDays < 1 ? 1 : heatmapDays;
+    } else {
+      final clampedWeeks = heatmapWeeks < 1 ? 1 : heatmapWeeks;
+      final daysSinceMonday = today.weekday - DateTime.monday;
+      effectiveDays = (clampedWeeks - 1) * 7 + daysSinceMonday + 1;
+    }
+
     final heatmap = <DailyReadingBucket>[];
-    for (var i = 0; i < heatmapDays; i++) {
+    var activeDaysInWindow = 0;
+    for (var i = 0; i < effectiveDays; i++) {
       final day = DateTime(
         today.year,
         today.month,
-        today.day - heatmapDays + 1 + i,
+        today.day - effectiveDays + 1 + i,
       );
       final key = formatLocalDateKey(day);
+      final opens = dailyOpens[key] ?? 0;
+      final seconds = dailySeconds[key] ?? 0;
+      if (opens > 0 || seconds > 0) {
+        activeDaysInWindow++;
+      }
       heatmap.add(
         DailyReadingBucket(
           dateKey: key,
-          openedCount: dailyOpens[key] ?? 0,
-          activeSeconds: dailySeconds[key] ?? 0,
+          openedCount: opens,
+          activeSeconds: seconds,
         ),
       );
+    }
+
+    var currentStreakDays = 0;
+    final todayKey = formatLocalDateKey(today);
+    final yesterday = DateTime(today.year, today.month, today.day - 1);
+    final yesterdayKey = formatLocalDateKey(yesterday);
+    DateTime? cursor;
+    if (hasReadingOn(todayKey)) {
+      cursor = today;
+    } else if (hasReadingOn(yesterdayKey)) {
+      cursor = yesterday;
+    }
+    while (cursor != null && hasReadingOn(formatLocalDateKey(cursor))) {
+      currentStreakDays++;
+      cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
     }
 
     // Board reading share from read_state joined with thread_meta
@@ -332,6 +373,8 @@ class ProfileStatsStore {
       boardShares: boardShares,
       aiSummaryCount: aiSummaryCount,
       aiDigestCount: aiDigestCount,
+      currentStreakDays: currentStreakDays,
+      activeDaysInWindow: activeDaysInWindow,
     );
   }
 
