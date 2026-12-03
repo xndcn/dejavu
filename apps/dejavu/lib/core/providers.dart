@@ -598,6 +598,22 @@ final watchlistBriefingStoreProvider = Provider<WatchlistBriefingStore>(
   (ref) => DriftWatchlistBriefingStore(ref.watch(forumRepositoryProvider).db),
 );
 
+final livingArtifactStoreProvider = Provider<LivingArtifactStore>(
+  (ref) => DriftLivingArtifactStore(ref.watch(forumRepositoryProvider).db),
+);
+
+/// Keyboard/Escape callback handle registered by the active Intelligence Hub
+/// so global `Esc` strictly peels back modals -> evidence/drawer -> source focus -> unfocus.
+final class IntelligenceHubKeyboardHandle {
+  bool Function()? handleEscape;
+  VoidCallback? openAskOrNewSheet;
+}
+
+final intelligenceHubKeyboardHandleProvider =
+    Provider<IntelligenceHubKeyboardHandle>(
+      (ref) => IntelligenceHubKeyboardHandle(),
+    );
+
 final debugBuildProvider = Provider<bool>((ref) => kDebugMode);
 final debugVisibleProvider = Provider<bool>(
   (ref) =>

@@ -108,6 +108,14 @@ class _DejavuKeyboardShortcutsLayerState
         FocusManager.instance.primaryFocus?.unfocus();
         return false;
       }
+      if (ref.read(activeNavTabProvider) == 1 &&
+          (ref
+                  .read(intelligenceHubKeyboardHandleProvider)
+                  .handleEscape
+                  ?.call() ??
+              false)) {
+        return true;
+      }
       if (ref.read(aiSidePaneOpenProvider)) {
         ref.read(aiSidePaneOpenProvider.notifier).set(false);
         return true;

@@ -21,6 +21,9 @@ enum AiFeature {
   dailyRecap,
   watchlistRadar,
   topicBroadsheet,
+  dailyChronicle,
+  livingDossier,
+  forumGlobalQa,
   debugProbe,
 }
 

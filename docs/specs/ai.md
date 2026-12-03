@@ -1,7 +1,7 @@
 # AI 核心引擎（`ai_core`）
 
-> 状态：M2 & v3.0 AI-Native 升级（4 视角分析 + 追问本帖 Grounded Q&A + 总结同流推荐追问）已规格化并实现  
-> 核对日期：2026-12-03  
+> 状态：M2 & v3.0 & v5.0 统一 AI-Native 情报研究内核（`ForumResearchAgent` + `LivingArtifact` + 全量正交工具集）已规格化并实现  
+> 核对日期：2026-12-04  
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 7 节、[`docs/interaction-spec.md`](../interaction-spec.md)
 
 ## 实现锚点
@@ -18,6 +18,7 @@
 | 历史每日简报兼容 | [`daily_digest_service.dart`](../../packages/ai_core/lib/src/daily_digest_service.dart) | `daily_digest_service_test.dart` |
 | Drift AI 存储与用量账本 / CSV 导出 | [`ai_stores.dart`](../../packages/forum_store/lib/src/ai_stores.dart) | `packages/forum_store/test/ai_stores_test.dart` |
 | 纯 Dart AI 用量统计聚合引擎（`UsageAnalyticsAggregator` / `UsageAnalyticsSnapshot`：今日/近 7 天/本月分桶、14 日堆叠序列、Prompt Cache 命中率与估值节省、按功能与按模型分组） | [`usage_analytics.dart`](../../packages/ai_core/lib/src/usage_analytics.dart) | `packages/ai_core/test/usage_analytics_test.dart` |
+| 统一 AI-Native 情报研究引擎与活档案模型（`ForumResearchAgent`、`LivingArtifact`、今日多期独立轨迹增量、历史日条件个人回顾、深度专题与持续追踪刷新、档案/全站追问、Obsidian Markdown 导出） | [`forum_research_agent.dart`](../../packages/ai_core/lib/src/forum_research_agent.dart)、[`living_artifact.dart`](../../packages/ai_core/lib/src/living_artifact.dart) | `packages/ai_core/test/forum_research_agent_test.dart` |
 | 外部 AI 接力打包与剪贴板回流识别（`ExternalHandoffBuilder` / `ExternalReplyDetector` / `normalizeFloorCitations`：10,000 字自动双轨分流、单帖/单楼打包、15 分钟窗口识别与 `[#n]`/`#n`/`n楼`/`第n楼` 归一化为 `[n]`） | [`external_handoff.dart`](../../packages/ai_core/lib/src/external_handoff.dart) | `packages/ai_core/test/external_handoff_test.dart` |
 
 ## 关键契约
@@ -29,7 +30,7 @@
 
 ## 个人情报与提示词
 
-- [PromptRegistry](../../packages/ai_core/lib/src/prompt_registry.dart) 按六类功能域（`单帖工作室`、`AI 情报局`、`工具与联网`、`版块扩展`、`内部控制语`、`工具 Schema`）统一管理全部 30 项生产提示词与工具契约：包含四种单帖摘要视角、单帖追问、`推荐追问刷新`（`threadQaFollowups`）、`单楼快捷解读`（`floorExplainQuestion`）、三种情报刊物、`单帖联网策略`、`情报联网策略`、由[交易扩展](../../packages/ai_core/lib/src/trade_intelligence.dart)贡献的`交易比价补充`与`交易市场切面`、7 项内部控制语（`agentEditionToolGuide` / `agentWebCitationNative` / `agentWebCitationClient` / `agentOfflineCitationHint` / `agentMaxTurnsSynthesis` / `summaryIncrementalInstruction` / `summaryChunkMergeInstruction`），以及全部 9 个 Agent 工具的描述与 JSON Schema（`toolPeekThread` / `toolReadThreadFloors` / `toolSearchThreadFloors` / `toolGetThreadLinks` / `toolListBoardThreads` / `toolSearchForumCache` / `toolGetReadingFootprint` / `toolWebSearch` / `toolFetchUrl`）。支持未声明占位符校验（`findUnknownVariables`）、工具 JSON Schema 语法与结构校验（`parseToolSchemaJson` / `assembleToolSpec`，非法自定义 JSON 自动回退默认 Schema）、仅解析指令片段（`resolveInstruction`）及按定义控制风险提醒与完整覆写。最终文本的 SHA-256 前 12 位用于缓存判别。新账本分类与历史 `hotRadar/dailyDigest` 共存。
+- [PromptRegistry](../../packages/ai_core/lib/src/prompt_registry.dart) 按六类功能域（`单帖工作室`、`AI 情报局`、`工具与联网`、`版块扩展`、`内部控制语`、`工具 Schema`）统一管理全部 40 项生产提示词与工具契约（开启交易扩展时；关闭为 37 项）：包含四种单帖摘要视角、单帖追问、`推荐追问刷新`（`threadQaFollowups`）、`单楼快捷解读`（`floorExplainQuestion`）、五大统一活档案场景提示词（`dailyDelta` / `dailyPersonalRecap` / `dossierResearch` / `dossierRefresh` / `forumGlobalQa`）与旧版三种情报兼容提示词、`单帖联网策略`、`情报联网策略`、交易扩展补充与市场切面、7 项内部控制语，以及全部 14 个工具定义与 JSON Schema（涵盖 11 组正交原子工具：`get_board_delta` / `search_forum_remote` / `read_thread_delta` / 跨帖 `read_thread_floors`（支持 `page`/`op_only`/`last`/`highlights`） / 跨帖 `search_thread_floors` / `search_local_memory` / `get_author_threads` / `get_reading_footprint` / `search_forum_cache` / `list_board_threads` & `peek_thread` / `get_thread_links` & `web_search` & `fetch_url`）。支持未声明占位符校验、工具 JSON Schema 语法与结构校验及按定义控制风险提醒与完整覆写。`AiFeature` 扩展 `dailyChronicle` / `livingDossier` / `forumGlobalQa`，并保留旧枚举值反序列化兼容保障历史 `llm_usage_log` 不断裂。
 - [追问服务](../../packages/ai_core/lib/src/thread_qa_service.dart)与[单帖总结](../../packages/ai_core/lib/src/thread_summary_service.dart)共享 [followupProtocolSuffix](../../packages/ai_core/lib/src/prompt_registry.dart)（`<!--DEJAVU_FOLLOWUPS-->`）同流尾标协议：在单次请求中同时返回正文与 3 条帖内可查的互补追问（超长帖 Map-Reduce 仅在终稿合并阶段注入，中间分段与中间合并自动剥离以节省 Token）。[流过滤器](../../packages/ai_core/lib/src/followup_stream_filter.dart) 实时隐藏分隔符及其后内容（发生溢出回退分段时重置过滤器），正文、引用映射与规范化追问随成功摘要/问答原子写入；模型漏写尾标或读取老缓存时静默降级为版块默认问题。续问沿用已有楼层编号，重问成功后替换所选轮次及其后续分支。「换一批」使用标题、摘要和最近两轮的限长摘录。零轮优先复用当前总结生成的 3 条专属追问，缺省再退回本地版块推荐问题。
 - [昨日回顾](../../packages/ai_core/lib/src/daily_recap_service.dart) 依次整理阅读记录、按站点配置的情报范围同步回复与发表排序、双并发预窥六篇候选、流式写作。近两天使用 172800 秒，三至七天使用 604800 秒，更早的日期使用本地历史。足迹可关联旧摘要或[去引用摘录](../../packages/ai_core/lib/src/post_excerpt_builder.dart)。已读回复增量至少 5 条进入追更卡。跳过预窥保留已取得的摘录，停止整次生成则保留旧版。
 - [关注雷达](../../packages/ai_core/lib/src/watchlist_radar_service.dart) 在本地按主题范围、关键词、分类和增速衰减分组匹配，按需生成关注主题简报。交易扩展可根据候选材料贡献比价指令。[社区专题](../../packages/ai_core/lib/src/topic_broadsheet_service.dart) 根据刊期时间范围选取至多 100 帖，用二级标题解析专题，保留有效引用。启用交易扩展且刊期有交易材料时生成独立市场切面。
@@ -64,7 +65,7 @@
 |---|---|---|
 | Genkit 核心编排、逐轮用量累计与预算守卫中间件、Live Step Ledger 遥测中间件、400 工具不支持自动平滑降级 | [`genkit_agent.dart`](../../packages/ai_core/lib/src/genkit_agent.dart)、[`step_ledger.dart`](../../packages/ai_core/lib/src/step_ledger.dart) | `packages/ai_core/test/genkit_agent_and_tools_test.dart` |
 | 自研 `OpenAiCompatibleProvider` Genkit `Model` 适配（流式/非流式 Tool Calling、DeepSeek `reasoning_content` 重放、毫秒级合作取消、Tier 1 原生联网透传与引用抽取） | [`openai_compatible_provider.dart`](../../packages/ai_core/lib/src/openai_compatible_provider.dart)、[`web_search_policy.dart`](../../packages/ai_core/lib/src/web_search_policy.dart) | `packages/ai_core/test/genkit_agent_and_tools_test.dart` |
-| 9 个纯 Dart Agent 工具与证据表（`peek_thread` / `read_thread_floors` / `search_thread_floors` / `get_thread_links` / `list_board_threads` / `search_forum_cache` / `get_reading_footprint` / `web_search` / `fetch_url`） | [`agent_tools.dart`](../../packages/ai_core/lib/src/agent_tools.dart)、[`citations.dart`](../../packages/ai_core/lib/src/citations.dart) | `packages/ai_core/test/genkit_agent_and_tools_test.dart` |
+| 11 组正交纯 Dart Agent 工具（14 个注册工具，覆盖 `get_board_delta` / `search_forum_remote`（单轮上限 3 次 + 冷却退化） / `read_thread_delta` / 跨帖 `read_thread_floors` & `search_thread_floors` / `search_local_memory` / `get_author_threads` / `get_reading_footprint` / `search_forum_cache` / `list_board_threads` / `peek_thread` / `get_thread_links` / `web_search` / `fetch_url`）与证据表 | [`agent_tools.dart`](../../packages/ai_core/lib/src/agent_tools.dart)、[`citations.dart`](../../packages/ai_core/lib/src/citations.dart) | `packages/ai_core/test/genkit_agent_and_tools_test.dart`、`packages/ai_core/test/forum_research_agent_test.dart` |
 | 端侧免 Key 检索瀑布流（SearXNG → Bing → DuckDuckGo Lite → Wikipedia）与 SSRF 安全外链直读（本地 Readability / GBK 自动解码 / GitHub API 快路径 / 默认关闭的可选 `r.jina.ai`） | [`web_tools.dart`](../../packages/ai_core/lib/src/web_tools.dart) | `packages/ai_core/test/genkit_agent_and_tools_test.dart` |
 
 - `packages/ai_core` 引入 `genkit: ^1.0.3`（纯 Dart `package:genkit/lite.dart`，不启动服务端反射服务）与 `schemantic: ^1.0.0`，不引入 `genkit_openai` 或 `genkit_google_genai`，继续基于 `openai_dart: ^13.0.0` 自研适配器。

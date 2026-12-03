@@ -318,6 +318,31 @@ class StepLedgerMiddleware extends gk_core.GenerateMiddleware {
 defaultToolStartMeta(String toolName, Object? input) {
   final map = input is Map ? input : const <Object?, Object?>{};
   return switch (toolName) {
+    'get_board_delta' => (
+      runningTitle: '正在获取版块增量动态',
+      runningDetail: '比对新帖、飙升速率与已读追更',
+      canSkip: false,
+    ),
+    'search_forum_remote' => (
+      runningTitle: '正在全站远端检索「${map['query'] ?? ''}」',
+      runningDetail: 'search.php 远端检索并合并本地缓存',
+      canSkip: true,
+    ),
+    'read_thread_delta' => (
+      runningTitle: '正在读取帖子 #${map['thread_id'] ?? ''} 新增回复',
+      runningDetail: '定位上次读后新增楼层',
+      canSkip: true,
+    ),
+    'search_local_memory' => (
+      runningTitle: '正在检索本地历史记忆「${map['query'] ?? ''}」',
+      runningDetail: '纯本地检索摘要、档案与足迹',
+      canSkip: false,
+    ),
+    'get_author_threads' => (
+      runningTitle: '正在查阅作者 #${map['user_id'] ?? ''} 历史发帖',
+      runningDetail: '核验历史发帖与交易信誉',
+      canSkip: true,
+    ),
     'peek_thread' => (
       runningTitle: '正在预窥关联帖子 #${map['thread_id'] ?? ''}',
       runningDetail: '优先读取本地缓存',

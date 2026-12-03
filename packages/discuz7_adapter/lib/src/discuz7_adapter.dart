@@ -13,13 +13,15 @@ import 'package:forum_core/forum_core.dart';
 import 'gbk.dart';
 import 'http_client_factory.dart';
 import 'page_guard.dart';
+import 'search_parser.dart';
 import 'thread_list_parser.dart';
 import 'thread_page_parser.dart';
 import 'user_profile_parser.dart';
 import 'user_threads_parser.dart';
 
 /// Discuz! 7.2 adapter for 4D4Y (Discovery `fid=2` & Buy & Sell `fid=6`).
-class Discuz7Adapter implements UserProfileAdapter, BoardCatalogSource {
+class Discuz7Adapter
+    implements UserProfileAdapter, SearchForumAdapter, BoardCatalogSource {
   Discuz7Adapter({
     BoardCatalog? catalog,
     this.tradeEnabled,
@@ -52,6 +54,7 @@ class Discuz7Adapter implements UserProfileAdapter, BoardCatalogSource {
   final StreamController<SessionState> _sessionController =
       StreamController<SessionState>.broadcast();
   bool _expiredNotified = false;
+  String? _cachedFormhash;
 
   @override
   final BoardCatalog catalog;
@@ -72,6 +75,7 @@ class Discuz7Adapter implements UserProfileAdapter, BoardCatalogSource {
     ForumCapability.hot,
     ForumCapability.digest,
     ForumCapability.userProfile,
+    ForumCapability.search,
   };
 
   @override
@@ -159,6 +163,7 @@ class Discuz7Adapter implements UserProfileAdapter, BoardCatalogSource {
 
   @override
   Future<void> logout() async {
+    _cachedFormhash = null;
     await _cookieJar.deleteAll();
   }
 
@@ -345,6 +350,112 @@ class Discuz7Adapter implements UserProfileAdapter, BoardCatalogSource {
   }
 
   @override
+  Future<ForumSearchPage> searchThreads(
+    ForumSearchQuery query, {
+    ForumCancellation? cancellation,
+  }) async {
+    final keyword = query.keyword.trim();
+    if ((query.pagePath == null || query.pagePath!.trim().isEmpty) &&
+        keyword.isEmpty) {
+      return const ForumSearchPage(items: <ThreadSummary>[], totalCount: 0);
+    }
+
+    final buySellIds = <String>{
+      for (final b in catalog.boards)
+        if (_trade.applies(b.id)) b.id,
+    };
+
+    _RawResponse response;
+    final pagePath = query.pagePath?.trim();
+    if (pagePath != null && pagePath.isNotEmpty) {
+      response = await _sendRequest(pagePath, cancellation: cancellation);
+    } else {
+      var formhash = _cachedFormhash;
+      if (formhash == null || formhash.isEmpty) {
+        final searchFormResp = await _sendRequest(
+          'search.php',
+          cancellation: cancellation,
+        );
+        formhash = await _parse(searchFormResp, (document, _, _) {
+          final input = document.querySelector('input[name="formhash"]');
+          final value = input?.attributes['value']?.trim();
+          if (value != null && value.isNotEmpty) return value;
+          return DiscuzSearchParser.extractFormhash(document.outerHtml);
+        });
+        if (formhash != null && formhash.isNotEmpty) {
+          _cachedFormhash = formhash;
+        }
+      }
+      if (cancellation?.isCancelled == true) {
+        throw const NetworkException('搜索请求已取消');
+      }
+      final orderby = switch (query.sort) {
+        ThreadListSort.lastPost => 'lastpost',
+        ThreadListSort.dateline => 'dateline',
+        ThreadListSort.replies => 'replies',
+        ThreadListSort.views => 'views',
+      };
+      final srchfrom = query.days > 0 ? '${query.days * 86400}' : '0';
+      final srchfid =
+          (query.boardId != null &&
+              query.boardId!.trim().isNotEmpty &&
+              query.boardId!.trim().toLowerCase() != 'all')
+          ? query.boardId!.trim()
+          : 'all';
+      final body = encodeGbkFormBody(<String, String>{
+        if (formhash != null && formhash.isNotEmpty) 'formhash': formhash,
+        'srchtxt': keyword,
+        'srchtype': 'title',
+        'searchsubmit': 'true',
+        'srchfid': srchfid,
+        'srchfrom': srchfrom,
+        'before': '',
+        'orderby': orderby,
+        'ascdesc': 'desc',
+      });
+      response = await _sendRequest(
+        'search.php',
+        method: 'POST',
+        data: body,
+        contentType: 'application/x-www-form-urlencoded',
+        cancellation: cancellation,
+      );
+    }
+
+    final firstPass = await _parse(response, (document, _, _) {
+      final refresh = DiscuzSearchParser.extractRefreshTarget(document);
+      if (refresh != null && refresh.isNotEmpty) {
+        return (refresh: refresh, page: null as ForumSearchPage?);
+      }
+      return (
+        refresh: null as String?,
+        page: DiscuzSearchParser.parse(document, buySellBoardIds: buySellIds),
+      );
+    });
+
+    if (firstPass.refresh != null) {
+      if (cancellation?.isCancelled == true) {
+        throw const NetworkException('搜索请求已取消');
+      }
+      final followed = await _sendRequest(
+        firstPass.refresh!,
+        cancellation: cancellation,
+      );
+      final page = await _parse(
+        followed,
+        (document, _, _) =>
+            DiscuzSearchParser.parse(document, buySellBoardIds: buySellIds),
+      );
+      _expiredNotified = false;
+      return page;
+    }
+
+    _expiredNotified = false;
+    return firstPass.page ??
+        const ForumSearchPage(items: <ThreadSummary>[], totalCount: 0);
+  }
+
+  @override
   Uri userProfileWebUri(String userId) {
     return baseUri.resolve('space.php?uid=$userId');
   }
@@ -422,6 +533,9 @@ class Discuz7Adapter implements UserProfileAdapter, BoardCatalogSource {
     );
     try {
       final parsed = _useIsolate ? await Isolate.run(job.run) : job.run();
+      if (parsed.formhash != null && parsed.formhash!.isNotEmpty) {
+        _cachedFormhash = parsed.formhash;
+      }
       _report(
         response,
         parseMs: watch.elapsedMilliseconds,
@@ -724,10 +838,12 @@ final class _ParseJob<T> {
   final List<int> bytes;
   final bool requireAuth, observe;
   final T Function(Document, String, int) parse;
-  ({T value, String guard, String snippet, int decoded}) run() {
+  ({T value, String guard, String snippet, int decoded, String? formhash})
+  run() {
     final payload = isGzipBytes(bytes) ? gzip.decode(bytes) : bytes;
     final html = gbkCodec.decode(payload);
     final sample = observe ? _htmlSample(html) : '';
+    final formhash = DiscuzSearchParser.extractFormhash(html);
     var guard = 'skipped';
     try {
       final inspected = PageGuard.inspect(html, requireAuth: requireAuth);
@@ -739,6 +855,7 @@ final class _ParseJob<T> {
         guard: guard,
         snippet: sample,
         decoded: payload.length,
+        formhash: formhash,
       );
     } catch (e, stack) {
       throw _ParseFailure(e, stack, guard, sample, payload.length);

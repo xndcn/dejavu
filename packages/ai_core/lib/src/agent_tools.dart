@@ -13,10 +13,73 @@ import 'prompt_registry.dart';
 import 'web_search_policy.dart';
 import 'web_tools.dart';
 
-/// Pure-Dart data provider interface backing all 9 agent tools.
+/// Pure-Dart data provider interface backing all 11 orthogonal agent tool groups.
 /// Implemented in the app layer over `ForumRepository` / `IntelligenceSource`,
 /// and easily mocked in unit tests.
-abstract interface class AgentForumContext {
+///
+/// New v5 methods (`getBoardDelta`, `searchForumRemote`, `readThreadDelta`,
+/// `loadCachedThreadPosts`, `readThreadLastPage`, `searchLocalMemory`,
+/// `getAuthorThreads`) have sensible defaults or are implemented by
+/// `ForumAgentContext`.
+final class AgentBoardDeltaResult {
+  const AgentBoardDeltaResult({
+    this.newThreads = const <ThreadSummary>[],
+    this.surgingThreads =
+        const <
+          ({ThreadSummary thread, double repliesPerHour, bool measured})
+        >[],
+    this.updatedReadThreads =
+        const <
+          ({ThreadSummary thread, int deltaReplies, String? lastReadPostId})
+        >[],
+    this.offlineDegraded = false,
+  });
+
+  final List<ThreadSummary> newThreads;
+  final List<({ThreadSummary thread, double repliesPerHour, bool measured})>
+  surgingThreads;
+  final List<({ThreadSummary thread, int deltaReplies, String? lastReadPostId})>
+  updatedReadThreads;
+  final bool offlineDegraded;
+}
+
+final class AgentRemoteSearchResult {
+  const AgentRemoteSearchResult({
+    this.items = const <ThreadSummary>[],
+    this.totalCount = 0,
+    this.nextPagePath,
+    this.remoteUsed = false,
+    this.cooldownSeconds,
+    this.note,
+  });
+
+  final List<ThreadSummary> items;
+  final int totalCount;
+  final String? nextPagePath;
+  final bool remoteUsed;
+  final int? cooldownSeconds;
+  final String? note;
+}
+
+final class AgentMemoryEntry {
+  const AgentMemoryEntry({
+    required this.sourceType,
+    required this.title,
+    required this.dateKey,
+    required this.snippet,
+    this.threadId,
+    this.artifactId,
+  });
+
+  final String sourceType;
+  final String title;
+  final String dateKey;
+  final String snippet;
+  final String? threadId;
+  final String? artifactId;
+}
+
+abstract class AgentForumContext {
   String get siteId;
   BoardCatalog get catalog;
 
@@ -39,6 +102,37 @@ abstract interface class AgentForumContext {
     LlmCancelToken? cancelToken,
   });
 
+  /// Reads the last page of [threadId] (defaults to page 1 fallback for legacy stubs).
+  Future<({List<Post> posts, int page, int totalPages})> readThreadLastPage(
+    String threadId, {
+    LlmCancelToken? cancelToken,
+  }) async {
+    final posts = await readThreadPage(threadId, 1, cancelToken: cancelToken);
+    return (posts: posts, page: 1, totalPages: 1);
+  }
+
+  /// Pure-local load of all cached posts for any [threadId].
+  Future<List<Post>> loadCachedThreadPosts(String threadId) async {
+    if (threadId == currentThreadId) return currentThreadPosts;
+    final peeked = await peekThread(threadId, includeTail: true);
+    return peeked.posts;
+  }
+
+  /// Reads incremental new replies after [sincePostId] (or local read_state).
+  Future<({ThreadSummary? meta, List<Post> posts, String? sincePostId})>
+  readThreadDelta(
+    String threadId, {
+    String? sincePostId,
+    LlmCancelToken? cancelToken,
+  }) async {
+    final res = await peekThread(
+      threadId,
+      includeTail: true,
+      cancelToken: cancelToken,
+    );
+    return (meta: res.meta, posts: res.posts, sincePostId: sincePostId);
+  }
+
   /// Lists board thread metadata (no post body) within [hours].
   Future<List<ThreadSummary>> listBoardThreads({
     required String boardId,
@@ -48,6 +142,42 @@ abstract interface class AgentForumContext {
     LlmCancelToken? cancelToken,
   });
 
+  /// Computes board delta since [since] (new, surging, updated read threads).
+  Future<AgentBoardDeltaResult> getBoardDelta({
+    String? boardId,
+    required DateTime since,
+    double minVelocity = 0.5,
+    bool unreadOnly = false,
+    LlmCancelToken? cancelToken,
+  }) async {
+    final threads = await listBoardThreads(
+      boardId: boardId ?? 'all',
+      sort: ThreadListSort.lastPost,
+      hours: 24,
+      unreadOnly: unreadOnly,
+      cancelToken: cancelToken,
+    );
+    return AgentBoardDeltaResult(newThreads: threads, offlineDegraded: true);
+  }
+
+  /// Searches remote forum `search.php` merged with local cache.
+  Future<AgentRemoteSearchResult> searchForumRemote({
+    required String query,
+    String? boardId,
+    int days = 90,
+    ThreadListSort sort = ThreadListSort.lastPost,
+    String? pagePath,
+    LlmCancelToken? cancelToken,
+  }) async {
+    final local = await searchForumCache(query: query, boardId: boardId);
+    return AgentRemoteSearchResult(
+      items: local,
+      totalCount: local.length,
+      remoteUsed: false,
+      note: '远端检索未配置，已返回本地缓存结果。',
+    );
+  }
+
   /// Pure-local Drift cache search over historical threads.
   Future<List<ThreadSummary>> searchForumCache({
     required String query,
@@ -55,6 +185,21 @@ abstract interface class AgentForumContext {
     bool soldOnly = false,
     int limit = 15,
   });
+
+  /// Pure-local cross-time memory search (AI summaries, artifacts, footprints).
+  Future<List<AgentMemoryEntry>> searchLocalMemory({
+    required String query,
+    String scope = 'all',
+    int days = 60,
+    int limit = 15,
+  }) async => const <AgentMemoryEntry>[];
+
+  /// Fetches authored threads for [userId] via `UserProfileAdapter` SWR cache.
+  Future<List<UserThreadItem>> getAuthorThreads(
+    String userId, {
+    int limit = 10,
+    LlmCancelToken? cancelToken,
+  }) async => const <UserThreadItem>[];
 
   /// Pure-local reading footprint & reply-delta alerts for [dateKey].
   Future<
@@ -260,8 +405,10 @@ class DejavuAgentToolset {
 
   int _activePeeks = 0;
   int _webSearchCalls = 0;
+  int _remoteSearchCalls = 0;
   static const int _maxConcurrentPeeks = 2;
   static const int _maxWebSearchCallsPerSession = 3;
+  static const int _maxRemoteSearchCallsPerSession = 3;
 
   final Map<int, String> _seqToPostId = <int, String>{};
   final Map<String, int> _postIdToSeq = <String, int>{};
@@ -276,11 +423,15 @@ class DejavuAgentToolset {
   }
 
   /// Tools assembled for Single-Thread Q&A (`ThreadQaService`).
+  /// Also benefits from cross-thread `read_thread_floors`, `search_thread_floors`,
+  /// `get_author_threads`, and `search_local_memory`.
   List<gk.Tool<dynamic, dynamic>> forThreadQa({required bool webEnabled}) => [
     readThreadFloorsTool(),
     searchThreadFloorsTool(),
     getThreadLinksTool(),
     searchForumCacheTool(),
+    searchLocalMemoryTool(),
+    getAuthorThreadsTool(),
     peekThreadTool(),
     if (webEnabled) fetchUrlTool(),
     if (webEnabled) webSearchTool(),
@@ -294,30 +445,45 @@ class DejavuAgentToolset {
   }) => [
     getThreadLinksTool(),
     if (includeForumCache) searchForumCacheTool(),
+    if (includeForumCache) searchLocalMemoryTool(),
     if (webEnabled) fetchUrlTool(),
     if (webEnabled) webSearchTool(),
   ];
 
-  /// Tools assembled for Intelligence Hub (Daily Recap / Watchlist / Broadsheet).
+  /// Full 11-group orthogonal toolset assembled for unified `ForumResearchAgent`
+  /// (Daily Chronicle, Historical Recap, Living Dossiers, Global Forum Q&A).
   List<gk.Tool<dynamic, dynamic>> forIntelligence({required bool webEnabled}) =>
       [
-        listBoardThreadsTool(),
+        getBoardDeltaTool(),
+        searchForumRemoteTool(),
+        readThreadDeltaTool(),
+        readThreadFloorsTool(),
+        searchThreadFloorsTool(),
+        searchLocalMemoryTool(),
+        getAuthorThreadsTool(),
         getReadingFootprintTool(),
         searchForumCacheTool(),
+        listBoardThreadsTool(),
         peekThreadTool(),
+        getThreadLinksTool(),
         if (webEnabled) webSearchTool(),
         if (webEnabled) fetchUrlTool(),
       ];
 
-  /// All 9 registered tools (useful for testing & inspection).
+  /// All registered orthogonal tools (useful for testing & inspection).
   List<gk.Tool<dynamic, dynamic>> allTools() => [
-    peekThreadTool(),
+    getBoardDeltaTool(),
+    searchForumRemoteTool(),
+    readThreadDeltaTool(),
     readThreadFloorsTool(),
     searchThreadFloorsTool(),
-    getThreadLinksTool(),
-    listBoardThreadsTool(),
-    searchForumCacheTool(),
+    searchLocalMemoryTool(),
+    getAuthorThreadsTool(),
     getReadingFootprintTool(),
+    searchForumCacheTool(),
+    listBoardThreadsTool(),
+    peekThreadTool(),
+    getThreadLinksTool(),
     webSearchTool(),
     fetchUrlTool(),
   ];
@@ -483,17 +649,20 @@ class DejavuAgentToolset {
     );
   }
 
-  // 2. read_thread_floors(thread_id, page, author_only?)
+  // 2. read_thread_floors(thread_id?, page?, mode?, author_only?)
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> readThreadFloorsTool() {
     final spec = _toolSpec(
       AiPromptKey.toolReadThreadFloors,
-      '按页码（支持只看楼主）读取压缩后的帖子楼层，单次上限 30 楼，复用稳定楼层编号，产出 [#n] 证据。',
+      '支持任意 thread_id 读取压缩楼层（mode 支持 page / op_only / last / highlights，单次上限 30 楼），复用稳定楼层编号，产出 [#n] 证据。',
       <String, Object?>{
         'thread_id': <String, Object?>{'type': 'string'},
         'page': <String, Object?>{'type': 'integer', 'minimum': 1},
+        'mode': <String, Object?>{
+          'type': 'string',
+          'enum': ['page', 'op_only', 'last', 'highlights'],
+        },
         'author_only': <String, Object?>{'type': 'boolean'},
       },
-      required: const <String>['page'],
     );
     return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
       name: 'read_thread_floors',
@@ -503,72 +672,132 @@ class DejavuAgentToolset {
         cancelToken.throwIfCancelled();
         _syncSequenceMap();
         final rawThreadId = input['thread_id']?.toString() ?? '';
-        final threadId = rawThreadId.trim().isNotEmpty
-            ? (_resolveThreadId(rawThreadId).threadId ?? '')
-            : (forum.currentThreadId ?? '');
+        String threadId;
+        if (rawThreadId.trim().isNotEmpty) {
+          final resolved = _resolveThreadId(rawThreadId);
+          if (resolved.error != null || resolved.threadId == null) {
+            return gk.ToolResult.response(<String, dynamic>{
+              'ok': false,
+              'error': resolved.error ?? '缺少 thread_id',
+            });
+          }
+          threadId = resolved.threadId!;
+        } else {
+          threadId = forum.currentThreadId ?? '';
+        }
         if (threadId.isEmpty) {
           return gk.ToolResult.response(<String, dynamic>{
             'ok': false,
-            'error': '缺少 thread_id',
+            'error': '缺少 thread_id，请指定目标帖子 ID 或材料编号（如 T1）。',
           });
         }
+        final mode = (input['mode']?.toString().trim().toLowerCase() ?? '');
         final page = ((input['page'] as num?)?.toInt() ?? 1).clamp(1, 500);
-        final authorOnly = input['author_only'] == true;
-        var posts = await forum.readThreadPage(
-          threadId,
-          page,
-          cancelToken: cancelToken,
-        );
-        if (authorOnly && posts.isNotEmpty) {
-          final opId =
-              forum.currentThreadPosts.firstOrNull?.authorId ??
-              posts.first.authorId;
-          posts = posts.where((p) => p.authorId == opId).toList();
+        final authorOnly = input['author_only'] == true || mode == 'op_only';
+
+        while (_activePeeks >= _maxConcurrentPeeks) {
+          cancelToken.throwIfCancelled();
+          await Future<void>.delayed(const Duration(milliseconds: 30));
         }
-        final capped = posts.take(30).toList();
-        final compressed = PostCompressor.compress(
-          capped,
-          existingSeqByPostId: _postIdToSeq,
-          reuseSequences: true,
-        );
-        _seqToPostId.addAll(compressed.postIdsBySequence);
-        for (final e in compressed.postIdsBySequence.entries) {
-          _postIdToSeq[e.value] = e.key;
-        }
-        onFloorSequencesUpdated?.call(
-          Map<int, String>.unmodifiable(_seqToPostId),
-        );
-        for (var i = 0; i < capped.length; i++) {
-          final p = capped[i];
-          final seq = _postIdToSeq[p.id];
-          if (seq != null) {
+        _activePeeks++;
+        try {
+          List<Post> posts;
+          var effectivePage = page;
+          if (mode == 'last') {
+            final last = await forum.readThreadLastPage(
+              threadId,
+              cancelToken: cancelToken,
+            );
+            posts = last.posts;
+            effectivePage = last.page;
+          } else if (mode == 'highlights') {
+            final p1 = await forum.readThreadPage(
+              threadId,
+              1,
+              cancelToken: cancelToken,
+            );
+            final cached = await forum.loadCachedThreadPosts(threadId);
+            final pool = cached.length > p1.length ? cached : p1;
+            posts = _sampleHighlightPosts(pool, maxFloors: 30);
+          } else {
+            posts = await forum.readThreadPage(
+              threadId,
+              page,
+              cancelToken: cancelToken,
+            );
+          }
+          posts = posts.where((p) => !p.isDeleted).toList();
+          if (authorOnly && posts.isNotEmpty) {
+            final opId =
+                (threadId == forum.currentThreadId
+                    ? forum.currentThreadPosts.firstOrNull?.authorId
+                    : null) ??
+                posts.first.authorId;
+            posts = posts.where((p) => p.authorId == opId).toList();
+          }
+          final capped = posts.take(30).toList();
+          final isCurrentThread = threadId == forum.currentThreadId;
+          final compressed = PostCompressor.compress(
+            capped,
+            existingSeqByPostId: isCurrentThread ? _postIdToSeq : const {},
+            reuseSequences: isCurrentThread,
+          );
+          if (isCurrentThread) {
+            _seqToPostId.addAll(compressed.postIdsBySequence);
+            for (final e in compressed.postIdsBySequence.entries) {
+              _postIdToSeq[e.value] = e.key;
+            }
+            onFloorSequencesUpdated?.call(
+              Map<int, String>.unmodifiable(_seqToPostId),
+            );
+          }
+          for (var i = 0; i < capped.length; i++) {
+            final p = capped[i];
+            final seq = isCurrentThread
+                ? (_postIdToSeq[p.id] ?? p.floor ?? (i + 1))
+                : (p.floor ?? (i + 1));
             citations.registerFloor(
               sequence: seq,
               postId: p.id,
               authorName: p.authorName,
               excerpt: _clipRunes(p.content.plainText(), 160),
-              meta: '第 $page 页 · #${p.floor ?? seq} 楼',
+              meta: '第 $effectivePage 页 · #${p.floor ?? seq} 楼',
               threadId: threadId,
             );
           }
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': true,
+            'thread_id': threadId,
+            'page': effectivePage,
+            'mode': mode.isEmpty ? 'page' : mode,
+            'floor_count': capped.length,
+            'content': compressed.joinUnits(),
+            'summary':
+                '已读取帖子 #$threadId 第 $effectivePage 页共 ${capped.length} 楼',
+            'artifacts': <String>[
+              '#$threadId P$effectivePage (${capped.length} 楼)',
+            ],
+          });
+        } catch (e) {
+          if (e is LlmCancelledException) rethrow;
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'thread_id': threadId,
+            'error': '读取帖子 #$threadId 楼层失败（$e）。',
+            'summary': '读取帖子 #$threadId 失败',
+          });
+        } finally {
+          _activePeeks--;
         }
-        return gk.ToolResult.response(<String, dynamic>{
-          'thread_id': threadId,
-          'page': page,
-          'floor_count': capped.length,
-          'content': compressed.joinUnits(),
-          'summary': '已读取第 $page 页共 ${capped.length} 楼',
-          'artifacts': <String>['第 $page 页 (${capped.length} 楼)'],
-        });
       },
     );
   }
 
-  // 3. search_thread_floors(thread_id, query, limit?)
+  // 3. search_thread_floors(thread_id?, query, limit?)
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> searchThreadFloorsTool() {
     final spec = _toolSpec(
       AiPromptKey.toolSearchThreadFloors,
-      '在当前帖已缓存楼层中纯本地关键词或作者检索（上限 12 条），解决超长帖截断漏楼问题，产出 [#n] 证据。',
+      '在指定 thread_id（或当前帖）已缓存/已加载楼层中纯本地关键词或作者检索（上限 12 条），精准定位观点并产出 [#n] 证据。',
       <String, Object?>{
         'thread_id': <String, Object?>{'type': 'string'},
         'query': <String, Object?>{'type': 'string'},
@@ -590,8 +819,23 @@ class DejavuAgentToolset {
         final query = input['query']?.toString().trim() ?? '';
         if (query.isEmpty) {
           return gk.ToolResult.response(<String, dynamic>{
+            'ok': true,
             'matches': const <Object?>[],
           });
+        }
+        final rawTid = input['thread_id']?.toString() ?? '';
+        String? targetThreadId;
+        if (rawTid.trim().isNotEmpty) {
+          final resolved = _resolveThreadId(rawTid);
+          if (resolved.error != null || resolved.threadId == null) {
+            return gk.ToolResult.response(<String, dynamic>{
+              'ok': false,
+              'error': resolved.error ?? '无效 thread_id',
+            });
+          }
+          targetThreadId = resolved.threadId;
+        } else {
+          targetThreadId = forum.currentThreadId;
         }
         final limit = ((input['limit'] as num?)?.toInt() ?? 12).clamp(1, 12);
         final terms = query
@@ -599,7 +843,11 @@ class DejavuAgentToolset {
             .split(RegExp(r'\s+'))
             .where((t) => t.isNotEmpty)
             .toList();
-        final posts = forum.currentThreadPosts;
+        final isCurrent =
+            targetThreadId == null || targetThreadId == forum.currentThreadId;
+        final posts = isCurrent
+            ? forum.currentThreadPosts
+            : await forum.loadCachedThreadPosts(targetThreadId);
         final hits = <Post>[];
         for (final p in posts) {
           if (p.isDeleted) continue;
@@ -611,36 +859,41 @@ class DejavuAgentToolset {
         }
         final compressed = PostCompressor.compress(
           hits,
-          existingSeqByPostId: _postIdToSeq,
-          reuseSequences: true,
+          existingSeqByPostId: isCurrent ? _postIdToSeq : const {},
+          reuseSequences: isCurrent,
         );
-        _seqToPostId.addAll(compressed.postIdsBySequence);
-        for (final e in compressed.postIdsBySequence.entries) {
-          _postIdToSeq[e.value] = e.key;
-        }
-        onFloorSequencesUpdated?.call(
-          Map<int, String>.unmodifiable(_seqToPostId),
-        );
-        final floorTags = <String>[];
-        for (final p in hits) {
-          final seq = _postIdToSeq[p.id];
-          if (seq != null) {
-            floorTags.add('#$seq ${p.authorName}');
-            citations.registerFloor(
-              sequence: seq,
-              postId: p.id,
-              authorName: p.authorName,
-              excerpt: _clipRunes(p.content.plainText(), 160),
-              meta: '本帖缓存检索命中 · #${p.floor ?? seq} 楼',
-              threadId: forum.currentThreadId,
-            );
+        if (isCurrent) {
+          _seqToPostId.addAll(compressed.postIdsBySequence);
+          for (final e in compressed.postIdsBySequence.entries) {
+            _postIdToSeq[e.value] = e.key;
           }
+          onFloorSequencesUpdated?.call(
+            Map<int, String>.unmodifiable(_seqToPostId),
+          );
+        }
+        final floorTags = <String>[];
+        for (var i = 0; i < hits.length; i++) {
+          final p = hits[i];
+          final seq = isCurrent
+              ? (_postIdToSeq[p.id] ?? p.floor ?? (i + 1))
+              : (p.floor ?? (i + 1));
+          floorTags.add('#$seq ${p.authorName}');
+          citations.registerFloor(
+            sequence: seq,
+            postId: p.id,
+            authorName: p.authorName,
+            excerpt: _clipRunes(p.content.plainText(), 160),
+            meta: '楼层缓存检索命中 · #${p.floor ?? seq} 楼',
+            threadId: targetThreadId,
+          );
         }
         return gk.ToolResult.response(<String, dynamic>{
+          'ok': true,
+          'thread_id': ?targetThreadId,
           'query': query,
           'hit_count': hits.length,
           'content': compressed.joinUnits(),
-          'summary': hits.isEmpty ? '本帖缓存未命中「$query」' : '命中 ${hits.length} 条楼层',
+          'summary': hits.isEmpty ? '缓存楼层未命中「$query」' : '命中 ${hits.length} 条楼层',
           'artifacts': floorTags.take(4).toList(),
         });
       },
@@ -1097,6 +1350,575 @@ class DejavuAgentToolset {
         });
       },
     );
+  }
+
+  // 10. get_board_delta(board_id?, since_ts, min_velocity?, unread_only?)
+  gk.Tool<Map<String, dynamic>, Map<String, dynamic>> getBoardDeltaTool() {
+    final spec = _toolSpec(
+      AiPromptKey.toolGetBoardDelta,
+      '按水位时间戳获取版块增量变化（新帖、飙升帖与已读异动追更帖），离线自动退化为本地快照对比。',
+      <String, Object?>{
+        'board_id': <String, Object?>{'type': 'string'},
+        'since_ts': <String, Object?>{'type': 'integer'},
+        'min_velocity': <String, Object?>{'type': 'number'},
+        'unread_only': <String, Object?>{'type': 'boolean'},
+      },
+      required: const <String>['since_ts'],
+    );
+    return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
+      name: 'get_board_delta',
+      description: spec.description,
+      inputSchema: spec.schema,
+      fn: (input, ctx) async {
+        cancelToken.throwIfCancelled();
+        final rawBoard = input['board_id']?.toString() ?? 'all';
+        final resolvedBoard = _resolveBoardId(
+          rawBoard,
+          allowEmpty: true,
+          allowAll: true,
+        );
+        if (resolvedBoard.error != null) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': resolvedBoard.error,
+          });
+        }
+        final sinceTs = (input['since_ts'] as num?)?.toInt();
+        final since = sinceTs != null && sinceTs > 0
+            ? DateTime.fromMillisecondsSinceEpoch(sinceTs * 1000, isUtc: true)
+            : DateTime.now().toUtc().subtract(const Duration(hours: 12));
+        final minVelocity = ((input['min_velocity'] as num?)?.toDouble() ?? 0.5)
+            .clamp(0.0, 500.0);
+        final unreadOnly = input['unread_only'] == true;
+        final delta = await forum.getBoardDelta(
+          boardId: resolvedBoard.boardId == 'all'
+              ? null
+              : resolvedBoard.boardId,
+          since: since,
+          minVelocity: minVelocity,
+          unreadOnly: unreadOnly,
+          cancelToken: cancelToken,
+        );
+
+        Map<String, dynamic> encodeThread(
+          ThreadSummary t, {
+          double? rph,
+          int? deltaReplies,
+        }) {
+          final bLabel = forum.catalog.label(t.boardId);
+          final cite = citations.registerThread(
+            threadId: t.id,
+            title: t.title,
+            excerpt: [
+              '作者 ${t.authorName}',
+              '${t.replyCount} 回复',
+              if (rph != null) '${rph.toStringAsFixed(1)} 回/时',
+              if (deltaReplies != null) '+$deltaReplies 新回',
+              if (t.tradeSignal?.priceText != null)
+                '标价 ${t.tradeSignal!.priceText}',
+            ].join(' · '),
+            meta: bLabel,
+          );
+          return <String, dynamic>{
+            'citation_key': '[${cite.key}]',
+            'thread_id': t.id,
+            'board_id': t.boardId,
+            'board': bLabel,
+            'title': t.title,
+            'author': t.authorName,
+            'replies': t.replyCount,
+            if (rph != null)
+              'replies_per_hour': double.parse(rph.toStringAsFixed(1)),
+            'delta_replies': ?deltaReplies,
+            if (t.tradeSignal?.priceText != null)
+              'price': t.tradeSignal!.priceText,
+          };
+        }
+
+        final newList = [
+          for (final t in delta.newThreads.take(15)) encodeThread(t),
+        ];
+        final surgingList = [
+          for (final s in delta.surgingThreads.take(12))
+            encodeThread(s.thread, rph: s.repliesPerHour),
+        ];
+        final updatedList = [
+          for (final u in delta.updatedReadThreads.take(12))
+            encodeThread(u.thread, deltaReplies: u.deltaReplies),
+        ];
+
+        return gk.ToolResult.response(<String, dynamic>{
+          'ok': true,
+          'offline_degraded': delta.offlineDegraded,
+          'new_threads': newList,
+          'surging_threads': surgingList,
+          'updated_read_threads': updatedList,
+          'summary':
+              '新帖 ${newList.length} · 飙升 ${surgingList.length} · 已读追更 ${updatedList.length}${delta.offlineDegraded ? '（离线快照）' : ''}',
+          'artifacts': <String>[
+            '新帖 ${newList.length}',
+            '飙升 ${surgingList.length}',
+            '追更 ${updatedList.length}',
+          ],
+        });
+      },
+    );
+  }
+
+  // 11. search_forum_remote(query, board_id?, days?, sort?, page_path?)
+  gk.Tool<Map<String, dynamic>, Map<String, dynamic>> searchForumRemoteTool() {
+    final spec = _toolSpec(
+      AiPromptKey.toolSearchForumRemote,
+      '调用论坛远端 search.php 检索并与本地缓存合并去重，单轮会话上限 3 次，触发冷却自动降级返回本地结果。',
+      <String, Object?>{
+        'query': <String, Object?>{'type': 'string'},
+        'board_id': <String, Object?>{'type': 'string'},
+        'days': <String, Object?>{
+          'type': 'integer',
+          'minimum': 1,
+          'maximum': 3650,
+        },
+        'sort': <String, Object?>{
+          'type': 'string',
+          'enum': ['lastpost', 'replies', 'dateline', 'views'],
+        },
+        'page_path': <String, Object?>{'type': 'string'},
+      },
+      required: const <String>['query'],
+    );
+    return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
+      name: 'search_forum_remote',
+      description: spec.description,
+      inputSchema: spec.schema,
+      fn: (input, ctx) async {
+        cancelToken.throwIfCancelled();
+        final query = input['query']?.toString().trim() ?? '';
+        final pagePath = input['page_path']?.toString().trim();
+        if (query.isEmpty && (pagePath == null || pagePath.isEmpty)) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': '缺少 query 检索关键词，请提供 1–2 个核心词。',
+          });
+        }
+        final rawBoard = input['board_id']?.toString() ?? '';
+        final resolvedBoard = _resolveBoardId(
+          rawBoard,
+          allowEmpty: true,
+          allowAll: true,
+        );
+        if (resolvedBoard.error != null) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': resolvedBoard.error,
+          });
+        }
+        final boardId = resolvedBoard.boardId == 'all'
+            ? null
+            : resolvedBoard.boardId;
+
+        if (_remoteSearchCalls >= _maxRemoteSearchCallsPerSession) {
+          final local = await forum.searchForumCache(
+            query: query,
+            boardId: boardId,
+          );
+          final items = _registerSearchThreads(local, '本地缓存（远端限次）');
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': true,
+            'remote_used': false,
+            'warning':
+                '本轮会话远端搜索已达 $_maxRemoteSearchCallsPerSession 次上限，已返回本地缓存结果。',
+            'count': items.length,
+            'results': items,
+            'summary': '已达远端搜索上限，本地命中 ${items.length} 篇',
+          });
+        }
+        _remoteSearchCalls++;
+
+        final days = ((input['days'] as num?)?.toInt() ?? 90).clamp(1, 3650);
+        final sortRaw = input['sort']?.toString().toLowerCase() ?? 'lastpost';
+        final sort = switch (sortRaw) {
+          'replies' => ThreadListSort.replies,
+          'dateline' => ThreadListSort.dateline,
+          'views' => ThreadListSort.views,
+          _ => ThreadListSort.lastPost,
+        };
+
+        final res = await forum.searchForumRemote(
+          query: query,
+          boardId: boardId,
+          days: days,
+          sort: sort,
+          pagePath: pagePath?.isNotEmpty == true ? pagePath : null,
+          cancelToken: cancelToken,
+        );
+        final items = _registerSearchThreads(
+          res.items,
+          res.remoteUsed ? '论坛远端检索' : '本地缓存降级',
+        );
+        return gk.ToolResult.response(<String, dynamic>{
+          'ok': true,
+          'query': query,
+          'remote_used': res.remoteUsed,
+          'total_count': res.totalCount,
+          'count': items.length,
+          if (res.nextPagePath != null) 'next_page_path': res.nextPagePath,
+          if (res.cooldownSeconds != null)
+            'cooldown_seconds': res.cooldownSeconds,
+          if (res.note != null && res.note!.isNotEmpty) 'note': res.note,
+          'results': items,
+          'summary': res.cooldownSeconds != null
+              ? '触发搜索冷却 ${res.cooldownSeconds}s，已合并本地 ${items.length} 篇'
+              : '${res.remoteUsed ? "远端+本地" : "本地缓存"}命中 ${items.length} 篇',
+          'artifacts': items
+              .take(3)
+              .map((e) => e['title']?.toString() ?? '')
+              .where((s) => s.isNotEmpty)
+              .toList(),
+        });
+      },
+    );
+  }
+
+  List<Map<String, dynamic>> _registerSearchThreads(
+    List<ThreadSummary> threads,
+    String sourceLabel,
+  ) {
+    final results = <Map<String, dynamic>>[];
+    for (final t in threads.take(15)) {
+      final bLabel = forum.catalog.label(t.boardId);
+      final price = t.tradeSignal?.priceText;
+      final cite = citations.registerThread(
+        threadId: t.id,
+        title: t.title,
+        excerpt: [
+          if (price != null) '标价 $price',
+          '作者 ${t.authorName}',
+          '${t.replyCount} 回复',
+        ].join(' · '),
+        meta: '$bLabel · $sourceLabel',
+      );
+      results.add(<String, dynamic>{
+        'citation_key': '[${cite.key}]',
+        'thread_id': t.id,
+        'board_id': t.boardId,
+        'board': bLabel,
+        'title': t.title,
+        'author': t.authorName,
+        'author_id': t.authorId,
+        'replies': t.replyCount,
+        'price': ?price,
+      });
+    }
+    return results;
+  }
+
+  // 12. read_thread_delta(thread_id, since_post_id?, max_floors?)
+  gk.Tool<Map<String, dynamic>, Map<String, dynamic>> readThreadDeltaTool() {
+    final spec = _toolSpec(
+      AiPromptKey.toolReadThreadDelta,
+      '读取帖子自上次阅读位置之后的新增回复楼层，超出上限自动抽样高引用楼层 + 楼主追更 + 最新 8 楼。',
+      <String, Object?>{
+        'thread_id': <String, Object?>{'type': 'string'},
+        'since_post_id': <String, Object?>{'type': 'string'},
+        'max_floors': <String, Object?>{
+          'type': 'integer',
+          'minimum': 1,
+          'maximum': 50,
+        },
+      },
+      required: const <String>['thread_id'],
+    );
+    return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
+      name: 'read_thread_delta',
+      description: spec.description,
+      inputSchema: spec.schema,
+      fn: (input, ctx) async {
+        cancelToken.throwIfCancelled();
+        final rawTid = input['thread_id']?.toString() ?? '';
+        final resolved = _resolveThreadId(rawTid);
+        if (resolved.error != null || resolved.threadId == null) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': resolved.error ?? '缺少 thread_id',
+          });
+        }
+        final threadId = resolved.threadId!;
+        final sincePostId = input['since_post_id']?.toString().trim();
+        final maxFloors = ((input['max_floors'] as num?)?.toInt() ?? 30).clamp(
+          1,
+          50,
+        );
+
+        while (_activePeeks >= _maxConcurrentPeeks) {
+          cancelToken.throwIfCancelled();
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+        }
+        _activePeeks++;
+        try {
+          final res = await forum.readThreadDelta(
+            threadId,
+            sincePostId: sincePostId?.isNotEmpty == true ? sincePostId : null,
+            cancelToken: cancelToken,
+          );
+          final live = res.posts.where((p) => !p.isDeleted).toList();
+          if (live.isEmpty) {
+            return gk.ToolResult.response(<String, dynamic>{
+              'ok': true,
+              'thread_id': threadId,
+              'new_floor_count': 0,
+              'content': '',
+              'summary': '帖子 #$threadId 暂无新增回复',
+            });
+          }
+          final sampled = live.length <= maxFloors
+              ? live
+              : _sampleHighlightPosts(live, maxFloors: maxFloors);
+          final compressed = PostCompressor.compress(sampled);
+          final title = res.meta?.title ?? '帖子 #$threadId';
+          final threadCite = citations.registerThread(
+            threadId: threadId,
+            title: title,
+            excerpt: _clipRunes(sampled.last.content.plainText(), 160),
+            meta: '新增 ${live.length} 楼',
+          );
+          for (final p in sampled) {
+            final floorNum = p.floor ?? 0;
+            if (floorNum > 0) {
+              citations.registerFloor(
+                sequence: floorNum,
+                postId: p.id,
+                authorName: p.authorName,
+                excerpt: _clipRunes(p.content.plainText(), 160),
+                meta: '[${threadCite.key}] · #$floorNum 楼',
+                threadId: threadId,
+              );
+            }
+          }
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': true,
+            'citation_key': '[${threadCite.key}]',
+            'thread_id': threadId,
+            'title': title,
+            'since_post_id': ?res.sincePostId,
+            'new_floor_count': live.length,
+            'returned_floors': sampled.length,
+            'content': compressed.joinUnits(),
+            'summary':
+                '读取帖子 #$threadId 新增 ${live.length} 楼（取样 ${sampled.length} 楼）',
+            'artifacts': <String>['[${threadCite.key}] +${live.length}楼'],
+          });
+        } catch (e) {
+          if (e is LlmCancelledException) rethrow;
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'thread_id': threadId,
+            'error': '读取帖子 #$threadId 增量回复失败（$e）。',
+          });
+        } finally {
+          _activePeeks--;
+        }
+      },
+    );
+  }
+
+  // 13. search_local_memory(query, scope?, days?)
+  gk.Tool<Map<String, dynamic>, Map<String, dynamic>> searchLocalMemoryTool() {
+    final spec = _toolSpec(
+      AiPromptKey.toolSearchLocalMemory,
+      '纯本地零网络检索历史 AI 摘要、既有活档案与阅读足迹。',
+      <String, Object?>{
+        'query': <String, Object?>{'type': 'string'},
+        'scope': <String, Object?>{
+          'type': 'string',
+          'enum': ['all', 'summaries', 'editions', 'footprint'],
+        },
+        'days': <String, Object?>{
+          'type': 'integer',
+          'minimum': 1,
+          'maximum': 3650,
+        },
+      },
+      required: const <String>['query'],
+    );
+    return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
+      name: 'search_local_memory',
+      description: spec.description,
+      inputSchema: spec.schema,
+      fn: (input, ctx) async {
+        cancelToken.throwIfCancelled();
+        final query = input['query']?.toString().trim() ?? '';
+        if (query.isEmpty) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': '缺少 query 检索关键词。',
+          });
+        }
+        final scope = input['scope']?.toString().trim() ?? 'all';
+        final days = ((input['days'] as num?)?.toInt() ?? 60).clamp(1, 3650);
+        final hits = await forum.searchLocalMemory(
+          query: query,
+          scope: scope,
+          days: days,
+        );
+        final items = <Map<String, dynamic>>[];
+        for (final h in hits.take(15)) {
+          String? citeKey;
+          if (h.threadId != null && h.threadId!.isNotEmpty) {
+            final c = citations.registerThread(
+              threadId: h.threadId!,
+              title: h.title,
+              excerpt: h.snippet,
+              meta: '本地记忆 · ${h.dateKey}',
+            );
+            citeKey = '[${c.key}]';
+          }
+          items.add(<String, dynamic>{
+            'source_type': h.sourceType,
+            'title': h.title,
+            'date': h.dateKey,
+            'snippet': h.snippet,
+            'thread_id': ?h.threadId,
+            'artifact_id': ?h.artifactId,
+            'citation_key': ?citeKey,
+          });
+        }
+        return gk.ToolResult.response(<String, dynamic>{
+          'ok': true,
+          'query': query,
+          'scope': scope,
+          'count': items.length,
+          'results': items,
+          'summary': items.isEmpty
+              ? '本地历史记忆未命中「$query」'
+              : '命中 ${items.length} 条本地历史记忆',
+          'artifacts': items
+              .take(3)
+              .map((e) => e['title']?.toString() ?? '')
+              .where((s) => s.isNotEmpty)
+              .toList(),
+        });
+      },
+    );
+  }
+
+  // 14. get_author_threads(user_id, limit?)
+  gk.Tool<Map<String, dynamic>, Map<String, dynamic>> getAuthorThreadsTool() {
+    final spec = _toolSpec(
+      AiPromptKey.toolGetAuthorThreads,
+      '读取指定用户的历史发帖列表（复用 SWR 缓存），用于核验交易信誉或追溯连续剧作者。',
+      <String, Object?>{
+        'user_id': <String, Object?>{'type': 'string'},
+        'limit': <String, Object?>{
+          'type': 'integer',
+          'minimum': 1,
+          'maximum': 30,
+        },
+      },
+      required: const <String>['user_id'],
+    );
+    return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
+      name: 'get_author_threads',
+      description: spec.description,
+      inputSchema: spec.schema,
+      fn: (input, ctx) async {
+        cancelToken.throwIfCancelled();
+        final userId = input['user_id']?.toString().trim() ?? '';
+        if (userId.isEmpty || int.tryParse(userId) == null) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': '无效 user_id，请传入坛友数字 UID。',
+          });
+        }
+        final limit = ((input['limit'] as num?)?.toInt() ?? 10).clamp(1, 30);
+        try {
+          final threads = await forum.getAuthorThreads(
+            userId,
+            limit: limit,
+            cancelToken: cancelToken,
+          );
+          final items = <Map<String, dynamic>>[];
+          for (final t in threads.take(limit)) {
+            final cite = citations.registerThread(
+              threadId: t.threadId,
+              title: t.title,
+              excerpt: [
+                t.boardName,
+                '${t.replyCount} 回复',
+                if (t.tradeSignal?.priceText != null)
+                  '标价 ${t.tradeSignal!.priceText}',
+              ].join(' · '),
+              meta: '作者 ${t.authorName} 历史主题',
+            );
+            items.add(<String, dynamic>{
+              'citation_key': '[${cite.key}]',
+              'thread_id': t.threadId,
+              'board_id': t.boardId,
+              'board': t.boardName,
+              'title': t.title,
+              'replies': t.replyCount,
+              'views': t.viewCount,
+              if (t.tradeSignal?.priceText != null)
+                'price': t.tradeSignal!.priceText,
+              if (t.tradeSignal?.kind == TradeKind.sold) 'sold': true,
+            });
+          }
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': true,
+            'user_id': userId,
+            'count': items.length,
+            'threads': items,
+            'summary': '已读取作者 #$userId 共 ${items.length} 篇历史主题',
+            'artifacts': <String>['UID $userId (${items.length} 帖)'],
+          });
+        } catch (e) {
+          if (e is LlmCancelledException) rethrow;
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'user_id': userId,
+            'error': '获取作者 #$userId 发帖历史失败（$e）。',
+          });
+        }
+      },
+    );
+  }
+
+  /// Smart floor sampling for long threads / large deltas:
+  /// keeps OP + author updates + high-quote replies + latest 8 floors.
+  static List<Post> _sampleHighlightPosts(
+    List<Post> posts, {
+    int maxFloors = 30,
+  }) {
+    if (posts.length <= maxFloors) return posts;
+    final picked = <String, Post>{};
+    final opAuthorId = posts.first.authorId;
+    picked[posts.first.id] = posts.first;
+
+    // Latest 8 floors
+    for (final p in posts.skip(posts.length - 8)) {
+      picked[p.id] = p;
+    }
+    // Author follow-ups
+    for (final p in posts) {
+      if (picked.length >= maxFloors) break;
+      if (p.authorId == opAuthorId) picked[p.id] = p;
+    }
+    // Quote-heavy / substantial replies
+    final remaining = posts.where((p) => !picked.containsKey(p.id)).toList()
+      ..sort((a, b) {
+        final aQuotes = a.content.blocks.whereType<QuoteBlock>().length;
+        final bQuotes = b.content.blocks.whereType<QuoteBlock>().length;
+        if (aQuotes != bQuotes) return bQuotes.compareTo(aQuotes);
+        return b.content.plainText().length.compareTo(
+          a.content.plainText().length,
+        );
+      });
+    for (final p in remaining) {
+      if (picked.length >= maxFloors) break;
+      picked[p.id] = p;
+    }
+    final ordered = picked.values.toList()
+      ..sort((a, b) => a.sortKey.compareTo(b.sortKey));
+    return ordered;
   }
 }
 

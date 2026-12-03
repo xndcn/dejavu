@@ -7,7 +7,7 @@ import 'forum_intelligence_source.dart';
 /// App-layer adapter implementing [AgentForumContext] over [ForumRepository]
 /// and [ForumIntelligenceSource], keeping `ai_core` purely Dart and decoupled
 /// from Drift/Flutter.
-class ForumAgentContext implements AgentForumContext {
+class ForumAgentContext extends AgentForumContext {
   ForumAgentContext({
     required this.repository,
     required this.intelligenceSource,
@@ -194,5 +194,253 @@ class ForumAgentContext implements AgentForumContext {
     }
     alerts.sort((a, b) => b.delta.compareTo(a.delta));
     return (reads: reads, activeSeconds: activeSeconds, alerts: alerts);
+  }
+
+  @override
+  Future<({List<Post> posts, int page, int totalPages})> readThreadLastPage(
+    String threadId, {
+    LlmCancelToken? cancelToken,
+  }) async {
+    cancelToken?.check();
+    ThreadPage? result;
+    await for (final tp in repository.watchThreadPage(
+      threadId,
+      const LastPage(),
+      cancellation: cancelToken,
+    )) {
+      result = tp;
+      if (tp.posts.isNotEmpty) break;
+    }
+    result ??= await repository.refreshThreadPage(
+      threadId,
+      const LastPage(),
+      cancellation: cancelToken,
+    );
+    return (
+      posts: result.posts.where((p) => !p.isDeleted).toList(),
+      page: result.page,
+      totalPages: result.totalPages,
+    );
+  }
+
+  @override
+  Future<List<Post>> loadCachedThreadPosts(String threadId) async {
+    if (threadId == currentThreadId && currentThreadPosts.isNotEmpty) {
+      return currentThreadPosts;
+    }
+    return repository.loadCachedThreadPosts(threadId);
+  }
+
+  @override
+  Future<({ThreadSummary? meta, List<Post> posts, String? sincePostId})>
+  readThreadDelta(
+    String threadId, {
+    String? sincePostId,
+    LlmCancelToken? cancelToken,
+  }) async {
+    cancelToken?.check();
+    final progress = await repository.loadReadProgress(threadId);
+    final effectiveSince = sincePostId ?? progress?.lastReadPostId;
+    final meta = await repository.cachedThread(threadId);
+
+    try {
+      final landing = await repository.resolveReplyLanding(
+        threadId,
+        entry: progress,
+        cancellation: cancelToken,
+      );
+      final cached = await repository.loadCachedThreadPosts(threadId);
+      final all = cached.length >= landing.page.posts.length
+          ? cached
+          : landing.page.posts.where((p) => !p.isDeleted).toList();
+      if (effectiveSince != null && effectiveSince.isNotEmpty) {
+        final idx = all.indexWhere((p) => p.id == effectiveSince);
+        if (idx >= 0 && idx + 1 < all.length) {
+          return (
+            meta: meta,
+            posts: all.sublist(idx + 1),
+            sincePostId: effectiveSince,
+          );
+        }
+      }
+      final newOnes = progress != null
+          ? all.where(progress.isNewReply).toList()
+          : all;
+      return (
+        meta: meta,
+        posts: newOnes.isNotEmpty ? newOnes : landing.page.posts,
+        sincePostId: effectiveSince,
+      );
+    } catch (e) {
+      if (e is LlmCancelledException) rethrow;
+      final cached = await repository.loadCachedThreadPosts(threadId);
+      return (meta: meta, posts: cached, sincePostId: effectiveSince);
+    }
+  }
+
+  @override
+  Future<AgentBoardDeltaResult> getBoardDelta({
+    String? boardId,
+    required DateTime since,
+    double minVelocity = 0.5,
+    bool unreadOnly = false,
+    LlmCancelToken? cancelToken,
+  }) async {
+    cancelToken?.check();
+    final allowedBoards = catalog.intelligenceBoardIds;
+    final trimmed = boardId?.trim() ?? '';
+    final targetBoards = trimmed.isEmpty || trimmed.toLowerCase() == 'all'
+        ? allowedBoards
+        : <String>[catalog.resolveBoardId(trimmed) ?? trimmed];
+
+    var offlineDegraded = false;
+    for (final b in targetBoards.take(2)) {
+      cancelToken?.check();
+      try {
+        await repository.refreshThreadList(b, page: 1);
+      } catch (e) {
+        if (e is LlmCancelledException) rethrow;
+        offlineDegraded = true;
+      }
+    }
+
+    final snapshot = await repository.loadBoardDelta(
+      boardIds: targetBoards.isEmpty ? null : targetBoards,
+      since: since,
+      unreadOnly: unreadOnly,
+      minVelocity: minVelocity,
+    );
+    return AgentBoardDeltaResult(
+      newThreads: snapshot.newThreads,
+      surgingThreads:
+          <({ThreadSummary thread, double repliesPerHour, bool measured})>[
+            for (final s in snapshot.surgingThreads)
+              (
+                thread: s.thread,
+                repliesPerHour: s.repliesPerHour,
+                measured: s.measured,
+              ),
+          ],
+      updatedReadThreads:
+          <({ThreadSummary thread, int deltaReplies, String? lastReadPostId})>[
+            for (final u in snapshot.updatedReadThreads)
+              (
+                thread: u.thread,
+                deltaReplies: u.deltaReplies,
+                lastReadPostId: u.lastReadPostId,
+              ),
+          ],
+      offlineDegraded: offlineDegraded,
+    );
+  }
+
+  @override
+  Future<AgentRemoteSearchResult> searchForumRemote({
+    required String query,
+    String? boardId,
+    int days = 90,
+    ThreadListSort sort = ThreadListSort.lastPost,
+    String? pagePath,
+    LlmCancelToken? cancelToken,
+  }) async {
+    cancelToken?.check();
+    final trimmed = boardId?.trim();
+    final resolvedBoard = trimmed == null || trimmed.isEmpty
+        ? null
+        : (catalog.resolveBoardId(trimmed) ?? trimmed);
+    try {
+      final res = await repository.searchRemoteThreads(
+        ForumSearchQuery(
+          keyword: query,
+          boardId: resolvedBoard,
+          days: days,
+          sort: sort,
+          pagePath: pagePath,
+        ),
+        cancellation: cancelToken,
+      );
+      return AgentRemoteSearchResult(
+        items: res.page.items,
+        totalCount: res.page.totalCount,
+        nextPagePath: res.page.nextPagePath,
+        remoteUsed: res.remoteUsed,
+        note: res.fallbackNote,
+      );
+    } on RateLimitedException catch (e) {
+      final local = await repository.searchCachedThreads(
+        query: query,
+        boardId: resolvedBoard,
+        limit: 15,
+      );
+      final secs = e.retryAfter?.inSeconds ?? 30;
+      return AgentRemoteSearchResult(
+        items: local,
+        totalCount: local.length,
+        remoteUsed: false,
+        cooldownSeconds: secs,
+        note: '触发论坛搜索冷却（需等待 $secs 秒），已自动回退并返回本地缓存匹配结果。',
+      );
+    } on ForumException catch (e) {
+      final local = await repository.searchCachedThreads(
+        query: query,
+        boardId: resolvedBoard,
+        limit: 15,
+      );
+      return AgentRemoteSearchResult(
+        items: local,
+        totalCount: local.length,
+        remoteUsed: false,
+        note: '远端搜索受限（${e.message}），已退回本地缓存结果。',
+      );
+    }
+  }
+
+  @override
+  Future<List<AgentMemoryEntry>> searchLocalMemory({
+    required String query,
+    String scope = 'all',
+    int days = 60,
+    int limit = 15,
+  }) async {
+    final hits = await repository.searchLocalMemory(
+      query: query,
+      scope: scope,
+      days: days,
+      limit: limit,
+    );
+    return <AgentMemoryEntry>[
+      for (final h in hits)
+        AgentMemoryEntry(
+          sourceType: h.sourceType,
+          title: h.title,
+          dateKey: h.dateKey,
+          snippet: h.snippet,
+          threadId: h.threadId,
+          artifactId: h.artifactId,
+        ),
+    ];
+  }
+
+  @override
+  Future<List<UserThreadItem>> getAuthorThreads(
+    String userId, {
+    int limit = 10,
+    LlmCancelToken? cancelToken,
+  }) async {
+    cancelToken?.check();
+    final cached = await repository.cachedMemberTopics(userId);
+    if (cached.pages.isNotEmpty && cached.fresh) {
+      return cached.pages.expand((p) => p.items).take(limit).toList();
+    }
+    try {
+      final page = await repository.refreshMemberTopics(userId, page: 1);
+      return page.items.take(limit).toList();
+    } catch (e) {
+      if (e is LlmCancelledException) rethrow;
+      if (cached.pages.isNotEmpty) {
+        return cached.pages.expand((p) => p.items).take(limit).toList();
+      }
+      rethrow;
+    }
   }
 }

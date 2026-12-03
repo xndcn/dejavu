@@ -11018,6 +11018,868 @@ class AiWatchlistBriefingTableCompanion
   }
 }
 
+class $AiLivingArtifactTableTable extends AiLivingArtifactTable
+    with TableInfo<$AiLivingArtifactTableTable, AiLivingArtifactRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiLivingArtifactTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _dateKeyMeta = const VerificationMeta(
+    'dateKey',
+  );
+  @override
+  late final GeneratedColumn<String> dateKey = GeneratedColumn<String>(
+    'date_key',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _briefMeta = const VerificationMeta('brief');
+  @override
+  late final GeneratedColumn<String> brief = GeneratedColumn<String>(
+    'brief',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _boardScopeMeta = const VerificationMeta(
+    'boardScope',
+  );
+  @override
+  late final GeneratedColumn<String> boardScope = GeneratedColumn<String>(
+    'board_scope',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('all'),
+  );
+  static const VerificationMeta _pinnedMeta = const VerificationMeta('pinned');
+  @override
+  late final GeneratedColumn<bool> pinned = GeneratedColumn<bool>(
+    'pinned',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("pinned" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _watermarkMsMeta = const VerificationMeta(
+    'watermarkMs',
+  );
+  @override
+  late final GeneratedColumn<int> watermarkMs = GeneratedColumn<int>(
+    'watermark_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _unreadDeltaCountMeta = const VerificationMeta(
+    'unreadDeltaCount',
+  );
+  @override
+  late final GeneratedColumn<int> unreadDeltaCount = GeneratedColumn<int>(
+    'unread_delta_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _payloadJsonMeta = const VerificationMeta(
+    'payloadJson',
+  );
+  @override
+  late final GeneratedColumn<String> payloadJson = GeneratedColumn<String>(
+    'payload_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _qaTurnsJsonMeta = const VerificationMeta(
+    'qaTurnsJson',
+  );
+  @override
+  late final GeneratedColumn<String> qaTurnsJson = GeneratedColumn<String>(
+    'qa_turns_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _promptHashMeta = const VerificationMeta(
+    'promptHash',
+  );
+  @override
+  late final GeneratedColumn<String> promptHash = GeneratedColumn<String>(
+    'prompt_hash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _createdAtMsMeta = const VerificationMeta(
+    'createdAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> createdAtMs = GeneratedColumn<int>(
+    'created_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMsMeta = const VerificationMeta(
+    'updatedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtMs = GeneratedColumn<int>(
+    'updated_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    id,
+    kind,
+    dateKey,
+    title,
+    brief,
+    boardScope,
+    pinned,
+    watermarkMs,
+    unreadDeltaCount,
+    payloadJson,
+    qaTurnsJson,
+    promptHash,
+    createdAtMs,
+    updatedAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_living_artifact';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AiLivingArtifactRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('date_key')) {
+      context.handle(
+        _dateKeyMeta,
+        dateKey.isAcceptableOrUnknown(data['date_key']!, _dateKeyMeta),
+      );
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('brief')) {
+      context.handle(
+        _briefMeta,
+        brief.isAcceptableOrUnknown(data['brief']!, _briefMeta),
+      );
+    }
+    if (data.containsKey('board_scope')) {
+      context.handle(
+        _boardScopeMeta,
+        boardScope.isAcceptableOrUnknown(data['board_scope']!, _boardScopeMeta),
+      );
+    }
+    if (data.containsKey('pinned')) {
+      context.handle(
+        _pinnedMeta,
+        pinned.isAcceptableOrUnknown(data['pinned']!, _pinnedMeta),
+      );
+    }
+    if (data.containsKey('watermark_ms')) {
+      context.handle(
+        _watermarkMsMeta,
+        watermarkMs.isAcceptableOrUnknown(
+          data['watermark_ms']!,
+          _watermarkMsMeta,
+        ),
+      );
+    }
+    if (data.containsKey('unread_delta_count')) {
+      context.handle(
+        _unreadDeltaCountMeta,
+        unreadDeltaCount.isAcceptableOrUnknown(
+          data['unread_delta_count']!,
+          _unreadDeltaCountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('payload_json')) {
+      context.handle(
+        _payloadJsonMeta,
+        payloadJson.isAcceptableOrUnknown(
+          data['payload_json']!,
+          _payloadJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('qa_turns_json')) {
+      context.handle(
+        _qaTurnsJsonMeta,
+        qaTurnsJson.isAcceptableOrUnknown(
+          data['qa_turns_json']!,
+          _qaTurnsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('prompt_hash')) {
+      context.handle(
+        _promptHashMeta,
+        promptHash.isAcceptableOrUnknown(data['prompt_hash']!, _promptHashMeta),
+      );
+    }
+    if (data.containsKey('created_at_ms')) {
+      context.handle(
+        _createdAtMsMeta,
+        createdAtMs.isAcceptableOrUnknown(
+          data['created_at_ms']!,
+          _createdAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMsMeta);
+    }
+    if (data.containsKey('updated_at_ms')) {
+      context.handle(
+        _updatedAtMsMeta,
+        updatedAtMs.isAcceptableOrUnknown(
+          data['updated_at_ms']!,
+          _updatedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, id};
+  @override
+  AiLivingArtifactRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiLivingArtifactRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      dateKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}date_key'],
+      ),
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      brief: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}brief'],
+      )!,
+      boardScope: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}board_scope'],
+      )!,
+      pinned: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}pinned'],
+      )!,
+      watermarkMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}watermark_ms'],
+      )!,
+      unreadDeltaCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}unread_delta_count'],
+      )!,
+      payloadJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload_json'],
+      )!,
+      qaTurnsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}qa_turns_json'],
+      )!,
+      promptHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}prompt_hash'],
+      )!,
+      createdAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at_ms'],
+      )!,
+      updatedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $AiLivingArtifactTableTable createAlias(String alias) {
+    return $AiLivingArtifactTableTable(attachedDatabase, alias);
+  }
+}
+
+class AiLivingArtifactRow extends DataClass
+    implements Insertable<AiLivingArtifactRow> {
+  final String siteId;
+  final String id;
+  final String kind;
+  final String? dateKey;
+  final String title;
+  final String brief;
+  final String boardScope;
+  final bool pinned;
+  final int watermarkMs;
+  final int unreadDeltaCount;
+  final String payloadJson;
+  final String qaTurnsJson;
+  final String promptHash;
+  final int createdAtMs;
+  final int updatedAtMs;
+  const AiLivingArtifactRow({
+    required this.siteId,
+    required this.id,
+    required this.kind,
+    this.dateKey,
+    required this.title,
+    required this.brief,
+    required this.boardScope,
+    required this.pinned,
+    required this.watermarkMs,
+    required this.unreadDeltaCount,
+    required this.payloadJson,
+    required this.qaTurnsJson,
+    required this.promptHash,
+    required this.createdAtMs,
+    required this.updatedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['id'] = Variable<String>(id);
+    map['kind'] = Variable<String>(kind);
+    if (!nullToAbsent || dateKey != null) {
+      map['date_key'] = Variable<String>(dateKey);
+    }
+    map['title'] = Variable<String>(title);
+    map['brief'] = Variable<String>(brief);
+    map['board_scope'] = Variable<String>(boardScope);
+    map['pinned'] = Variable<bool>(pinned);
+    map['watermark_ms'] = Variable<int>(watermarkMs);
+    map['unread_delta_count'] = Variable<int>(unreadDeltaCount);
+    map['payload_json'] = Variable<String>(payloadJson);
+    map['qa_turns_json'] = Variable<String>(qaTurnsJson);
+    map['prompt_hash'] = Variable<String>(promptHash);
+    map['created_at_ms'] = Variable<int>(createdAtMs);
+    map['updated_at_ms'] = Variable<int>(updatedAtMs);
+    return map;
+  }
+
+  AiLivingArtifactTableCompanion toCompanion(bool nullToAbsent) {
+    return AiLivingArtifactTableCompanion(
+      siteId: Value(siteId),
+      id: Value(id),
+      kind: Value(kind),
+      dateKey: dateKey == null && nullToAbsent
+          ? const Value.absent()
+          : Value(dateKey),
+      title: Value(title),
+      brief: Value(brief),
+      boardScope: Value(boardScope),
+      pinned: Value(pinned),
+      watermarkMs: Value(watermarkMs),
+      unreadDeltaCount: Value(unreadDeltaCount),
+      payloadJson: Value(payloadJson),
+      qaTurnsJson: Value(qaTurnsJson),
+      promptHash: Value(promptHash),
+      createdAtMs: Value(createdAtMs),
+      updatedAtMs: Value(updatedAtMs),
+    );
+  }
+
+  factory AiLivingArtifactRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiLivingArtifactRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      id: serializer.fromJson<String>(json['id']),
+      kind: serializer.fromJson<String>(json['kind']),
+      dateKey: serializer.fromJson<String?>(json['dateKey']),
+      title: serializer.fromJson<String>(json['title']),
+      brief: serializer.fromJson<String>(json['brief']),
+      boardScope: serializer.fromJson<String>(json['boardScope']),
+      pinned: serializer.fromJson<bool>(json['pinned']),
+      watermarkMs: serializer.fromJson<int>(json['watermarkMs']),
+      unreadDeltaCount: serializer.fromJson<int>(json['unreadDeltaCount']),
+      payloadJson: serializer.fromJson<String>(json['payloadJson']),
+      qaTurnsJson: serializer.fromJson<String>(json['qaTurnsJson']),
+      promptHash: serializer.fromJson<String>(json['promptHash']),
+      createdAtMs: serializer.fromJson<int>(json['createdAtMs']),
+      updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'id': serializer.toJson<String>(id),
+      'kind': serializer.toJson<String>(kind),
+      'dateKey': serializer.toJson<String?>(dateKey),
+      'title': serializer.toJson<String>(title),
+      'brief': serializer.toJson<String>(brief),
+      'boardScope': serializer.toJson<String>(boardScope),
+      'pinned': serializer.toJson<bool>(pinned),
+      'watermarkMs': serializer.toJson<int>(watermarkMs),
+      'unreadDeltaCount': serializer.toJson<int>(unreadDeltaCount),
+      'payloadJson': serializer.toJson<String>(payloadJson),
+      'qaTurnsJson': serializer.toJson<String>(qaTurnsJson),
+      'promptHash': serializer.toJson<String>(promptHash),
+      'createdAtMs': serializer.toJson<int>(createdAtMs),
+      'updatedAtMs': serializer.toJson<int>(updatedAtMs),
+    };
+  }
+
+  AiLivingArtifactRow copyWith({
+    String? siteId,
+    String? id,
+    String? kind,
+    Value<String?> dateKey = const Value.absent(),
+    String? title,
+    String? brief,
+    String? boardScope,
+    bool? pinned,
+    int? watermarkMs,
+    int? unreadDeltaCount,
+    String? payloadJson,
+    String? qaTurnsJson,
+    String? promptHash,
+    int? createdAtMs,
+    int? updatedAtMs,
+  }) => AiLivingArtifactRow(
+    siteId: siteId ?? this.siteId,
+    id: id ?? this.id,
+    kind: kind ?? this.kind,
+    dateKey: dateKey.present ? dateKey.value : this.dateKey,
+    title: title ?? this.title,
+    brief: brief ?? this.brief,
+    boardScope: boardScope ?? this.boardScope,
+    pinned: pinned ?? this.pinned,
+    watermarkMs: watermarkMs ?? this.watermarkMs,
+    unreadDeltaCount: unreadDeltaCount ?? this.unreadDeltaCount,
+    payloadJson: payloadJson ?? this.payloadJson,
+    qaTurnsJson: qaTurnsJson ?? this.qaTurnsJson,
+    promptHash: promptHash ?? this.promptHash,
+    createdAtMs: createdAtMs ?? this.createdAtMs,
+    updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+  );
+  AiLivingArtifactRow copyWithCompanion(AiLivingArtifactTableCompanion data) {
+    return AiLivingArtifactRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      id: data.id.present ? data.id.value : this.id,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      dateKey: data.dateKey.present ? data.dateKey.value : this.dateKey,
+      title: data.title.present ? data.title.value : this.title,
+      brief: data.brief.present ? data.brief.value : this.brief,
+      boardScope: data.boardScope.present
+          ? data.boardScope.value
+          : this.boardScope,
+      pinned: data.pinned.present ? data.pinned.value : this.pinned,
+      watermarkMs: data.watermarkMs.present
+          ? data.watermarkMs.value
+          : this.watermarkMs,
+      unreadDeltaCount: data.unreadDeltaCount.present
+          ? data.unreadDeltaCount.value
+          : this.unreadDeltaCount,
+      payloadJson: data.payloadJson.present
+          ? data.payloadJson.value
+          : this.payloadJson,
+      qaTurnsJson: data.qaTurnsJson.present
+          ? data.qaTurnsJson.value
+          : this.qaTurnsJson,
+      promptHash: data.promptHash.present
+          ? data.promptHash.value
+          : this.promptHash,
+      createdAtMs: data.createdAtMs.present
+          ? data.createdAtMs.value
+          : this.createdAtMs,
+      updatedAtMs: data.updatedAtMs.present
+          ? data.updatedAtMs.value
+          : this.updatedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiLivingArtifactRow(')
+          ..write('siteId: $siteId, ')
+          ..write('id: $id, ')
+          ..write('kind: $kind, ')
+          ..write('dateKey: $dateKey, ')
+          ..write('title: $title, ')
+          ..write('brief: $brief, ')
+          ..write('boardScope: $boardScope, ')
+          ..write('pinned: $pinned, ')
+          ..write('watermarkMs: $watermarkMs, ')
+          ..write('unreadDeltaCount: $unreadDeltaCount, ')
+          ..write('payloadJson: $payloadJson, ')
+          ..write('qaTurnsJson: $qaTurnsJson, ')
+          ..write('promptHash: $promptHash, ')
+          ..write('createdAtMs: $createdAtMs, ')
+          ..write('updatedAtMs: $updatedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    siteId,
+    id,
+    kind,
+    dateKey,
+    title,
+    brief,
+    boardScope,
+    pinned,
+    watermarkMs,
+    unreadDeltaCount,
+    payloadJson,
+    qaTurnsJson,
+    promptHash,
+    createdAtMs,
+    updatedAtMs,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiLivingArtifactRow &&
+          other.siteId == this.siteId &&
+          other.id == this.id &&
+          other.kind == this.kind &&
+          other.dateKey == this.dateKey &&
+          other.title == this.title &&
+          other.brief == this.brief &&
+          other.boardScope == this.boardScope &&
+          other.pinned == this.pinned &&
+          other.watermarkMs == this.watermarkMs &&
+          other.unreadDeltaCount == this.unreadDeltaCount &&
+          other.payloadJson == this.payloadJson &&
+          other.qaTurnsJson == this.qaTurnsJson &&
+          other.promptHash == this.promptHash &&
+          other.createdAtMs == this.createdAtMs &&
+          other.updatedAtMs == this.updatedAtMs);
+}
+
+class AiLivingArtifactTableCompanion
+    extends UpdateCompanion<AiLivingArtifactRow> {
+  final Value<String> siteId;
+  final Value<String> id;
+  final Value<String> kind;
+  final Value<String?> dateKey;
+  final Value<String> title;
+  final Value<String> brief;
+  final Value<String> boardScope;
+  final Value<bool> pinned;
+  final Value<int> watermarkMs;
+  final Value<int> unreadDeltaCount;
+  final Value<String> payloadJson;
+  final Value<String> qaTurnsJson;
+  final Value<String> promptHash;
+  final Value<int> createdAtMs;
+  final Value<int> updatedAtMs;
+  final Value<int> rowid;
+  const AiLivingArtifactTableCompanion({
+    this.siteId = const Value.absent(),
+    this.id = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.dateKey = const Value.absent(),
+    this.title = const Value.absent(),
+    this.brief = const Value.absent(),
+    this.boardScope = const Value.absent(),
+    this.pinned = const Value.absent(),
+    this.watermarkMs = const Value.absent(),
+    this.unreadDeltaCount = const Value.absent(),
+    this.payloadJson = const Value.absent(),
+    this.qaTurnsJson = const Value.absent(),
+    this.promptHash = const Value.absent(),
+    this.createdAtMs = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AiLivingArtifactTableCompanion.insert({
+    required String siteId,
+    required String id,
+    required String kind,
+    this.dateKey = const Value.absent(),
+    required String title,
+    this.brief = const Value.absent(),
+    this.boardScope = const Value.absent(),
+    this.pinned = const Value.absent(),
+    this.watermarkMs = const Value.absent(),
+    this.unreadDeltaCount = const Value.absent(),
+    this.payloadJson = const Value.absent(),
+    this.qaTurnsJson = const Value.absent(),
+    this.promptHash = const Value.absent(),
+    required int createdAtMs,
+    required int updatedAtMs,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       id = Value(id),
+       kind = Value(kind),
+       title = Value(title),
+       createdAtMs = Value(createdAtMs),
+       updatedAtMs = Value(updatedAtMs);
+  static Insertable<AiLivingArtifactRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? id,
+    Expression<String>? kind,
+    Expression<String>? dateKey,
+    Expression<String>? title,
+    Expression<String>? brief,
+    Expression<String>? boardScope,
+    Expression<bool>? pinned,
+    Expression<int>? watermarkMs,
+    Expression<int>? unreadDeltaCount,
+    Expression<String>? payloadJson,
+    Expression<String>? qaTurnsJson,
+    Expression<String>? promptHash,
+    Expression<int>? createdAtMs,
+    Expression<int>? updatedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (id != null) 'id': id,
+      if (kind != null) 'kind': kind,
+      if (dateKey != null) 'date_key': dateKey,
+      if (title != null) 'title': title,
+      if (brief != null) 'brief': brief,
+      if (boardScope != null) 'board_scope': boardScope,
+      if (pinned != null) 'pinned': pinned,
+      if (watermarkMs != null) 'watermark_ms': watermarkMs,
+      if (unreadDeltaCount != null) 'unread_delta_count': unreadDeltaCount,
+      if (payloadJson != null) 'payload_json': payloadJson,
+      if (qaTurnsJson != null) 'qa_turns_json': qaTurnsJson,
+      if (promptHash != null) 'prompt_hash': promptHash,
+      if (createdAtMs != null) 'created_at_ms': createdAtMs,
+      if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AiLivingArtifactTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? id,
+    Value<String>? kind,
+    Value<String?>? dateKey,
+    Value<String>? title,
+    Value<String>? brief,
+    Value<String>? boardScope,
+    Value<bool>? pinned,
+    Value<int>? watermarkMs,
+    Value<int>? unreadDeltaCount,
+    Value<String>? payloadJson,
+    Value<String>? qaTurnsJson,
+    Value<String>? promptHash,
+    Value<int>? createdAtMs,
+    Value<int>? updatedAtMs,
+    Value<int>? rowid,
+  }) {
+    return AiLivingArtifactTableCompanion(
+      siteId: siteId ?? this.siteId,
+      id: id ?? this.id,
+      kind: kind ?? this.kind,
+      dateKey: dateKey ?? this.dateKey,
+      title: title ?? this.title,
+      brief: brief ?? this.brief,
+      boardScope: boardScope ?? this.boardScope,
+      pinned: pinned ?? this.pinned,
+      watermarkMs: watermarkMs ?? this.watermarkMs,
+      unreadDeltaCount: unreadDeltaCount ?? this.unreadDeltaCount,
+      payloadJson: payloadJson ?? this.payloadJson,
+      qaTurnsJson: qaTurnsJson ?? this.qaTurnsJson,
+      promptHash: promptHash ?? this.promptHash,
+      createdAtMs: createdAtMs ?? this.createdAtMs,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (dateKey.present) {
+      map['date_key'] = Variable<String>(dateKey.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (brief.present) {
+      map['brief'] = Variable<String>(brief.value);
+    }
+    if (boardScope.present) {
+      map['board_scope'] = Variable<String>(boardScope.value);
+    }
+    if (pinned.present) {
+      map['pinned'] = Variable<bool>(pinned.value);
+    }
+    if (watermarkMs.present) {
+      map['watermark_ms'] = Variable<int>(watermarkMs.value);
+    }
+    if (unreadDeltaCount.present) {
+      map['unread_delta_count'] = Variable<int>(unreadDeltaCount.value);
+    }
+    if (payloadJson.present) {
+      map['payload_json'] = Variable<String>(payloadJson.value);
+    }
+    if (qaTurnsJson.present) {
+      map['qa_turns_json'] = Variable<String>(qaTurnsJson.value);
+    }
+    if (promptHash.present) {
+      map['prompt_hash'] = Variable<String>(promptHash.value);
+    }
+    if (createdAtMs.present) {
+      map['created_at_ms'] = Variable<int>(createdAtMs.value);
+    }
+    if (updatedAtMs.present) {
+      map['updated_at_ms'] = Variable<int>(updatedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiLivingArtifactTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('id: $id, ')
+          ..write('kind: $kind, ')
+          ..write('dateKey: $dateKey, ')
+          ..write('title: $title, ')
+          ..write('brief: $brief, ')
+          ..write('boardScope: $boardScope, ')
+          ..write('pinned: $pinned, ')
+          ..write('watermarkMs: $watermarkMs, ')
+          ..write('unreadDeltaCount: $unreadDeltaCount, ')
+          ..write('payloadJson: $payloadJson, ')
+          ..write('qaTurnsJson: $qaTurnsJson, ')
+          ..write('promptHash: $promptHash, ')
+          ..write('createdAtMs: $createdAtMs, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$DejavuDatabase extends GeneratedDatabase {
   _$DejavuDatabase(QueryExecutor e) : super(e);
   $DejavuDatabaseManager get managers => $DejavuDatabaseManager(this);
@@ -11060,6 +11922,8 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
       $AiTopicBroadsheetTableTable(this);
   late final $AiWatchlistBriefingTableTable aiWatchlistBriefingTable =
       $AiWatchlistBriefingTableTable(this);
+  late final $AiLivingArtifactTableTable aiLivingArtifactTable =
+      $AiLivingArtifactTableTable(this);
   late final Index postCacheThreadIdx = Index(
     'post_cache_thread_idx',
     'CREATE INDEX post_cache_thread_idx ON post_cache (site_id, thread_id, sort_key)',
@@ -11075,6 +11939,10 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
   late final Index dailyReadLogDateIdx = Index(
     'daily_read_log_date_idx',
     'CREATE INDEX daily_read_log_date_idx ON daily_read_log (site_id, date_key)',
+  );
+  late final Index aiLivingArtifactKindIdx = Index(
+    'ai_living_artifact_kind_idx',
+    'CREATE INDEX ai_living_artifact_kind_idx ON ai_living_artifact (site_id, kind, updated_at_ms)',
   );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
@@ -11100,10 +11968,12 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     aiDailyRecapTable,
     aiTopicBroadsheetTable,
     aiWatchlistBriefingTable,
+    aiLivingArtifactTable,
     postCacheThreadIdx,
     aiHotRadarLookupIdx,
     llmUsageLogTsIdx,
     dailyReadLogDateIdx,
+    aiLivingArtifactKindIdx,
   ];
 }
 
@@ -16935,6 +17805,442 @@ typedef $$AiWatchlistBriefingTableTableProcessedTableManager =
       AiWatchlistBriefingRow,
       PrefetchHooks Function()
     >;
+typedef $$AiLivingArtifactTableTableCreateCompanionBuilder =
+    AiLivingArtifactTableCompanion Function({
+      required String siteId,
+      required String id,
+      required String kind,
+      Value<String?> dateKey,
+      required String title,
+      Value<String> brief,
+      Value<String> boardScope,
+      Value<bool> pinned,
+      Value<int> watermarkMs,
+      Value<int> unreadDeltaCount,
+      Value<String> payloadJson,
+      Value<String> qaTurnsJson,
+      Value<String> promptHash,
+      required int createdAtMs,
+      required int updatedAtMs,
+      Value<int> rowid,
+    });
+typedef $$AiLivingArtifactTableTableUpdateCompanionBuilder =
+    AiLivingArtifactTableCompanion Function({
+      Value<String> siteId,
+      Value<String> id,
+      Value<String> kind,
+      Value<String?> dateKey,
+      Value<String> title,
+      Value<String> brief,
+      Value<String> boardScope,
+      Value<bool> pinned,
+      Value<int> watermarkMs,
+      Value<int> unreadDeltaCount,
+      Value<String> payloadJson,
+      Value<String> qaTurnsJson,
+      Value<String> promptHash,
+      Value<int> createdAtMs,
+      Value<int> updatedAtMs,
+      Value<int> rowid,
+    });
+
+class $$AiLivingArtifactTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $AiLivingArtifactTableTable> {
+  $$AiLivingArtifactTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get dateKey => $composableBuilder(
+    column: $table.dateKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get brief => $composableBuilder(
+    column: $table.brief,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get boardScope => $composableBuilder(
+    column: $table.boardScope,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get pinned => $composableBuilder(
+    column: $table.pinned,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get watermarkMs => $composableBuilder(
+    column: $table.watermarkMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get unreadDeltaCount => $composableBuilder(
+    column: $table.unreadDeltaCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payloadJson => $composableBuilder(
+    column: $table.payloadJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get qaTurnsJson => $composableBuilder(
+    column: $table.qaTurnsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get promptHash => $composableBuilder(
+    column: $table.promptHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AiLivingArtifactTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $AiLivingArtifactTableTable> {
+  $$AiLivingArtifactTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get dateKey => $composableBuilder(
+    column: $table.dateKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get brief => $composableBuilder(
+    column: $table.brief,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get boardScope => $composableBuilder(
+    column: $table.boardScope,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get pinned => $composableBuilder(
+    column: $table.pinned,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get watermarkMs => $composableBuilder(
+    column: $table.watermarkMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get unreadDeltaCount => $composableBuilder(
+    column: $table.unreadDeltaCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payloadJson => $composableBuilder(
+    column: $table.payloadJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get qaTurnsJson => $composableBuilder(
+    column: $table.qaTurnsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get promptHash => $composableBuilder(
+    column: $table.promptHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AiLivingArtifactTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $AiLivingArtifactTableTable> {
+  $$AiLivingArtifactTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get dateKey =>
+      $composableBuilder(column: $table.dateKey, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get brief =>
+      $composableBuilder(column: $table.brief, builder: (column) => column);
+
+  GeneratedColumn<String> get boardScope => $composableBuilder(
+    column: $table.boardScope,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get pinned =>
+      $composableBuilder(column: $table.pinned, builder: (column) => column);
+
+  GeneratedColumn<int> get watermarkMs => $composableBuilder(
+    column: $table.watermarkMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get unreadDeltaCount => $composableBuilder(
+    column: $table.unreadDeltaCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get payloadJson => $composableBuilder(
+    column: $table.payloadJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get qaTurnsJson => $composableBuilder(
+    column: $table.qaTurnsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get promptHash => $composableBuilder(
+    column: $table.promptHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$AiLivingArtifactTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $AiLivingArtifactTableTable,
+          AiLivingArtifactRow,
+          $$AiLivingArtifactTableTableFilterComposer,
+          $$AiLivingArtifactTableTableOrderingComposer,
+          $$AiLivingArtifactTableTableAnnotationComposer,
+          $$AiLivingArtifactTableTableCreateCompanionBuilder,
+          $$AiLivingArtifactTableTableUpdateCompanionBuilder,
+          (
+            AiLivingArtifactRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $AiLivingArtifactTableTable,
+              AiLivingArtifactRow
+            >,
+          ),
+          AiLivingArtifactRow,
+          PrefetchHooks Function()
+        > {
+  $$AiLivingArtifactTableTableTableManager(
+    _$DejavuDatabase db,
+    $AiLivingArtifactTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiLivingArtifactTableTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$AiLivingArtifactTableTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$AiLivingArtifactTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> id = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<String?> dateKey = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String> brief = const Value.absent(),
+                Value<String> boardScope = const Value.absent(),
+                Value<bool> pinned = const Value.absent(),
+                Value<int> watermarkMs = const Value.absent(),
+                Value<int> unreadDeltaCount = const Value.absent(),
+                Value<String> payloadJson = const Value.absent(),
+                Value<String> qaTurnsJson = const Value.absent(),
+                Value<String> promptHash = const Value.absent(),
+                Value<int> createdAtMs = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AiLivingArtifactTableCompanion(
+                siteId: siteId,
+                id: id,
+                kind: kind,
+                dateKey: dateKey,
+                title: title,
+                brief: brief,
+                boardScope: boardScope,
+                pinned: pinned,
+                watermarkMs: watermarkMs,
+                unreadDeltaCount: unreadDeltaCount,
+                payloadJson: payloadJson,
+                qaTurnsJson: qaTurnsJson,
+                promptHash: promptHash,
+                createdAtMs: createdAtMs,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String id,
+                required String kind,
+                Value<String?> dateKey = const Value.absent(),
+                required String title,
+                Value<String> brief = const Value.absent(),
+                Value<String> boardScope = const Value.absent(),
+                Value<bool> pinned = const Value.absent(),
+                Value<int> watermarkMs = const Value.absent(),
+                Value<int> unreadDeltaCount = const Value.absent(),
+                Value<String> payloadJson = const Value.absent(),
+                Value<String> qaTurnsJson = const Value.absent(),
+                Value<String> promptHash = const Value.absent(),
+                required int createdAtMs,
+                required int updatedAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => AiLivingArtifactTableCompanion.insert(
+                siteId: siteId,
+                id: id,
+                kind: kind,
+                dateKey: dateKey,
+                title: title,
+                brief: brief,
+                boardScope: boardScope,
+                pinned: pinned,
+                watermarkMs: watermarkMs,
+                unreadDeltaCount: unreadDeltaCount,
+                payloadJson: payloadJson,
+                qaTurnsJson: qaTurnsJson,
+                promptHash: promptHash,
+                createdAtMs: createdAtMs,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AiLivingArtifactTableTable, AiLivingArtifactRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $AiLivingArtifactTableTable,
+                    AiLivingArtifactRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AiLivingArtifactTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $AiLivingArtifactTableTable,
+      AiLivingArtifactRow,
+      $$AiLivingArtifactTableTableFilterComposer,
+      $$AiLivingArtifactTableTableOrderingComposer,
+      $$AiLivingArtifactTableTableAnnotationComposer,
+      $$AiLivingArtifactTableTableCreateCompanionBuilder,
+      $$AiLivingArtifactTableTableUpdateCompanionBuilder,
+      (
+        AiLivingArtifactRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $AiLivingArtifactTableTable,
+          AiLivingArtifactRow
+        >,
+      ),
+      AiLivingArtifactRow,
+      PrefetchHooks Function()
+    >;
 
 class $DejavuDatabaseManager {
   final _$DejavuDatabase _db;
@@ -16989,4 +18295,6 @@ class $DejavuDatabaseManager {
         _db,
         _db.aiWatchlistBriefingTable,
       );
+  $$AiLivingArtifactTableTableTableManager get aiLivingArtifactTable =>
+      $$AiLivingArtifactTableTableTableManager(_db, _db.aiLivingArtifactTable);
 }

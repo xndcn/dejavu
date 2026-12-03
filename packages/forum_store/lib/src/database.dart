@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import 'tables.dart';
@@ -25,13 +27,14 @@ part 'database.g.dart';
     AiDailyRecapTable,
     AiTopicBroadsheetTable,
     AiWatchlistBriefingTable,
+    AiLivingArtifactTable,
   ],
 )
 class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 11;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -157,8 +160,79 @@ class DejavuDatabase extends _$DejavuDatabase {
           'elapsed_ms',
         );
       }
+      if (from < 11) {
+        final exists = await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ai_living_artifact'",
+        ).get();
+        if (exists.isEmpty) {
+          await m.createTable(aiLivingArtifactTable);
+          await m.createIndex(aiLivingArtifactKindIdx);
+        }
+        await _migrateWatchlistTopicsToDossiers();
+      }
     },
   );
+
+  Future<void> _migrateWatchlistTopicsToDossiers() async {
+    final tableCheck = await customSelect(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ai_watchlist_topic'",
+    ).get();
+    if (tableCheck.isEmpty) return;
+    final cols = await customSelect(
+      'PRAGMA table_info(ai_watchlist_topic)',
+    ).get();
+    final hasSiteId = cols.any((row) => row.read<String>('name') == 'site_id');
+    final rows = await customSelect(
+      hasSiteId
+          ? 'SELECT site_id, id, title, keywords_json, board_scope, created_at_ms '
+                'FROM ai_watchlist_topic WHERE enabled = 1 '
+                'ORDER BY sort_order ASC, created_at_ms ASC'
+          : "SELECT '4d4y' AS site_id, id, title, keywords_json, board_scope, created_at_ms "
+                'FROM ai_watchlist_topic WHERE enabled = 1 '
+                'ORDER BY sort_order ASC, created_at_ms ASC',
+    ).get();
+    for (final row in rows) {
+      final siteId = row.read<String>('site_id');
+      final rawId = row.read<String>('id');
+      final title = row.read<String>('title');
+      final keywordsJson = row.read<String>('keywords_json');
+      final boardScope = row.read<String>('board_scope');
+      final createdAtMs = row.read<int>('created_at_ms');
+      var keywords = const <String>[];
+      try {
+        final decoded = jsonDecode(keywordsJson);
+        if (decoded is List) {
+          keywords = decoded
+              .map((e) => e.toString().trim())
+              .where((s) => s.isNotEmpty)
+              .toList();
+        }
+      } catch (_) {}
+      final brief = keywords.isEmpty
+          ? '持续追踪社区关于「$title」的新讨论、关键评测与行情动态。'
+          : '持续追踪社区关于「$title」的讨论与动态，重点关注关键词：${keywords.join('、')}。';
+      final artifactId = 'dossier:wl_$rawId';
+      await into(aiLivingArtifactTable).insert(
+        AiLivingArtifactTableCompanion.insert(
+          siteId: siteId,
+          id: artifactId,
+          kind: 'dossier',
+          title: title,
+          brief: Value<String>(brief),
+          boardScope: Value<String>(boardScope.isEmpty ? 'all' : boardScope),
+          pinned: const Value<bool>(true),
+          watermarkMs: const Value<int>(0),
+          unreadDeltaCount: const Value<int>(0),
+          payloadJson: const Value<String>('{}'),
+          qaTurnsJson: const Value<String>('[]'),
+          promptHash: const Value<String>(''),
+          createdAtMs: createdAtMs,
+          updatedAtMs: createdAtMs,
+        ),
+        mode: InsertMode.insertOrIgnore,
+      );
+    }
+  }
 
   Future<void> _addColumnIfMissing(
     Migrator m,

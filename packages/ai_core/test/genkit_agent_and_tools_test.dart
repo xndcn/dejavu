@@ -57,7 +57,7 @@ class _MemUsageLedger implements UsageLedger {
   }) async => records;
 }
 
-class _FakeAgentForum implements AgentForumContext {
+class _FakeAgentForum extends AgentForumContext {
   @override
   String get siteId => '4d4y';
 
@@ -863,7 +863,7 @@ void main() {
         );
 
         final all = toolset.allTools();
-        expect(all.length, 9);
+        expect(all.length, 14);
 
         final peekOut = (await toolset.peekThreadTool()({
           'thread_id': 't1',

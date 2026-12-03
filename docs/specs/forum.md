@@ -1,7 +1,7 @@
 # 论坛契约与 Discuz7 适配器
 
-> 状态：M1.1 & M1.2 已实现  
-> 核对日期：2026-11-26  
+> 状态：M1.1 & M1.2 & 远端关键词搜索（`SearchForumAdapter`）已实现  
+> 核对日期：2026-12-04  
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 4–5 节
 
 ## 实现锚点
@@ -15,7 +15,7 @@
 | 买卖区轻量信号提取 | [`trade_signal.dart`](../../packages/forum_core/lib/src/trade_signal.dart) | `packages/forum_core/test/forum_core_test.dart` |
 | Discuz7 适配器与传输层 | [`discuz7_adapter.dart`](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart)、[`http_client_factory.dart`](../../packages/discuz7_adapter/lib/src/http_client_factory.dart)、[`page_guard.dart`](../../packages/discuz7_adapter/lib/src/page_guard.dart) | `packages/discuz7_adapter/test/discuz7_adapter_test.dart` |
 | GBK / 日期 / 内容哈希 | [`gbk.dart`](../../packages/discuz7_adapter/lib/src/gbk.dart)、[`dates.dart`](../../packages/discuz7_adapter/lib/src/dates.dart)、[`content_hash.dart`](../../packages/discuz7_adapter/lib/src/content_hash.dart) | `packages/discuz7_adapter/test/discuz7_adapter_test.dart` |
-| 列表、正文、成员空间与外链视频解析 | [`thread_list_parser.dart`](../../packages/discuz7_adapter/lib/src/thread_list_parser.dart)、[`thread_page_parser.dart`](../../packages/discuz7_adapter/lib/src/thread_page_parser.dart)、[`user_profile_parser.dart`](../../packages/discuz7_adapter/lib/src/user_profile_parser.dart)、[`user_threads_parser.dart`](../../packages/discuz7_adapter/lib/src/user_threads_parser.dart)、[`content_parser.dart`](../../packages/discuz7_adapter/lib/src/content_parser.dart)、[`video_link_recognizer.dart`](../../packages/discuz7_adapter/lib/src/video_link_recognizer.dart) | `discuz7_adapter_test.dart` + 23 份真实 GBK Fixtures |
+| 列表、正文、成员空间、远端关键词搜索与外链视频解析 | [`thread_list_parser.dart`](../../packages/discuz7_adapter/lib/src/thread_list_parser.dart)、[`thread_page_parser.dart`](../../packages/discuz7_adapter/lib/src/thread_page_parser.dart)、[`user_profile_parser.dart`](../../packages/discuz7_adapter/lib/src/user_profile_parser.dart)、[`user_threads_parser.dart`](../../packages/discuz7_adapter/lib/src/user_threads_parser.dart)、[`search_parser.dart`](../../packages/discuz7_adapter/lib/src/search_parser.dart)、[`content_parser.dart`](../../packages/discuz7_adapter/lib/src/content_parser.dart)、[`video_link_recognizer.dart`](../../packages/discuz7_adapter/lib/src/video_link_recognizer.dart) | `discuz7_adapter_test.dart` + 23 份真实 GBK Fixtures |
 | Discuz 回复头、行内楼层链接与引用来源 | [`content_parser.dart`](../../packages/discuz7_adapter/lib/src/content_parser.dart)、[`content_codec.dart`](../../packages/forum_core/lib/src/content_codec.dart) | `discuz7_adapter_test.dart` 中 29 处真实回复头及其 `rawHtml` 重解析 |
 
 ## 关键契约与边界
@@ -48,3 +48,9 @@
 [BoardCatalog](../../packages/forum_core/lib/src/board_catalog.dart)以站点内的版块 ID 和父 ID 表达归属。子版继承已绑定扩展与默认视角，未知版使用原 ID 作为标签。Discuz7 在列表响应中登记发现的子版，作者主题搜索使用同一目录。
 
 [BoardScope](../../packages/forum_core/lib/src/board_scope.dart)表示本站全部版块或显式选择的 ID 集合，选择一个根版或子版时仅匹配其自身。目录层级负责导航和已声明的扩展配置继承。
+
+## 远端关键词搜索（`SearchForumAdapter`）
+
+- [forum_adapter.dart](../../packages/forum_core/lib/src/forum_adapter.dart) 定义 `ForumSearchQuery`、`ForumSearchPage` 与可选契约 `SearchForumAdapter`（并补充 `ForumCapability.search`）。
+- [Discuz7Adapter.searchThreads](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 与 [DiscuzSearchParser](../../packages/discuz7_adapter/lib/src/search_parser.dart) 复用 `search.php`：首次检索拉取/复用会话 `formhash`，将 `srchtxt` / `srchfid` / `srchfrom` / `orderby` 按 GBK 表单编码提交，自动跟随服务端 `meta[http-equiv="refresh"]` / `searchid` 跳转，后续分页直接沿用 `pagePath`，并在 Isolate 中解析标题、版块、作者、回复/查看、末回时间与买卖区交易信号。
+- 遇到 Discuz! 7.2 典型冷却提示（如“您在 X 秒内只能进行一次搜索”）时解析冷却秒数并抛出类型化 `RateLimitedException(retryAfter)`，遇到无匹配结果返回空 `ForumSearchPage`；绝不绕过反爬/CAPTCHA，全链路支持 `ForumCancellation` 取消。[回归测试](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart)

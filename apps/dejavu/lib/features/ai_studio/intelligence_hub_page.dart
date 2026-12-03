@@ -9,20 +9,21 @@ import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
-import '../../core/board_scope_picker.dart';
+import '../../core/settings_state.dart';
+import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 import 'ai_studio_ui_bridge.dart';
 import 'forum_agent_context.dart';
 import 'forum_intelligence_source.dart';
-import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
+import 'intelligence_hub_widgets.dart';
 import 'markdown_editorial_view.dart';
 import 'streaming_markdown.dart';
-import '../../core/settings_state.dart';
-import 'watchlist_editor.dart';
 
+/// Top-level two-pillar navigation inside the unified AI Intelligence Hub:
+/// - `daily`  (日报：今日活版时间轴 + 历史日双 Tab「活版时间轴 / 个人回顾」)
+/// - `dossiers` (专题：持续追踪专题 + 一次性深度调研)
 enum IntelligenceHubTab {
-  dailyRecap('昨日回顾', FLucideIcons.clock),
-  watchlistRadar('关注雷达', FLucideIcons.radar),
-  topicBroadsheet('社区专题', FLucideIcons.layoutGrid);
+  daily('日报', FLucideIcons.newspaper),
+  dossiers('专题', FLucideIcons.layers);
 
   const IntelligenceHubTab(this.title, this.icon);
   final String title;
@@ -31,7 +32,7 @@ enum IntelligenceHubTab {
 
 class _IntelligenceTabNotifier extends Notifier<IntelligenceHubTab> {
   @override
-  IntelligenceHubTab build() => IntelligenceHubTab.dailyRecap;
+  IntelligenceHubTab build() => IntelligenceHubTab.daily;
   void set(IntelligenceHubTab tab) => state = tab;
 }
 
@@ -40,18 +41,9 @@ final activeIntelligenceTabProvider =
       _IntelligenceTabNotifier.new,
     );
 
-class _HubHairlinePhaseNotifier extends Notifier<EditorialAiProgressPhase> {
-  @override
-  EditorialAiProgressPhase build() => EditorialAiProgressPhase.idle;
-  void set(EditorialAiProgressPhase phase) => state = phase;
-}
+enum _HistoricalSubTab { timeline, recap }
 
-final _hubHairlinePhaseProvider =
-    NotifierProvider<_HubHairlinePhaseNotifier, EditorialAiProgressPhase>(
-      _HubHairlinePhaseNotifier.new,
-    );
-
-class IntelligenceHubPage extends ConsumerWidget {
+class IntelligenceHubPage extends ConsumerStatefulWidget {
   const IntelligenceHubPage({
     required this.onOpenThread,
     required this.onOpenSettings,
@@ -64,271 +56,86 @@ class IntelligenceHubPage extends ConsumerWidget {
   final LlmProviderBuilder? providerBuilder;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    final tab = ref.watch(activeIntelligenceTabProvider);
-
-    return ColoredBox(
-      color: tokens.bgCanvas,
-      child: Column(
-        children: <Widget>[
-          SafeArea(
-            bottom: false,
-            child: Stack(
-              children: <Widget>[
-                Container(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 11),
-                  decoration: BoxDecoration(
-                    color: tokens.bgSurface,
-                    border: Border(
-                      bottom: BorderSide(color: tokens.borderSubtle),
-                    ),
-                  ),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 760),
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: Wrap(
-                          spacing: 12,
-                          runSpacing: 9,
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: <Widget>[
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Container(
-                                  width: 26,
-                                  height: 26,
-                                  decoration: BoxDecoration(
-                                    color: tokens.accentAiSoft,
-                                    borderRadius: BorderRadius.circular(
-                                      DejavuThemeTokens.rSm,
-                                    ),
-                                    border: Border.all(
-                                      color: tokens.accentAiBorder,
-                                    ),
-                                  ),
-                                  child: Icon(
-                                    FLucideIcons.sparkles,
-                                    size: 13.5,
-                                    color: tokens.accentAi,
-                                  ),
-                                ),
-                                const SizedBox(width: 9),
-                                Text(
-                                  'AI 情报中心',
-                                  style: type.sectionHeading.copyWith(
-                                    fontSize: 16,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            _HubTabSwitch(
-                              active: tab,
-                              onChange: (next) {
-                                if (next == tab) return;
-                                unawaited(HapticFeedback.selectionClick());
-                                ref
-                                    .read(_hubHairlinePhaseProvider.notifier)
-                                    .set(EditorialAiProgressPhase.idle);
-                                ref
-                                    .read(
-                                      activeIntelligenceTabProvider.notifier,
-                                    )
-                                    .set(next);
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: 2,
-                  child: EditorialAiHairline(
-                    phase: ref.watch(_hubHairlinePhaseProvider),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: AnimatedSwitcher(
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : DejavuMotion.micro(context),
-              switchInCurve: DejavuMotion.microCurve,
-              switchOutCurve: Curves.easeOut,
-              transitionBuilder: (child, animation) =>
-                  FadeTransition(opacity: animation, child: child),
-              child: _EditionPage(key: ValueKey(tab), tab: tab, hub: this),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  ConsumerState<IntelligenceHubPage> createState() =>
+      _IntelligenceHubPageState();
 }
 
-class _HubTabSwitch extends StatelessWidget {
-  const _HubTabSwitch({required this.active, required this.onChange});
-
-  final IntelligenceHubTab active;
-  final ValueChanged<IntelligenceHubTab> onChange;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: tokens.bgSubtle,
-        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm + 2),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Wrap(
-        spacing: 2,
-        runSpacing: 2,
-        children: <Widget>[
-          for (final choice in IntelligenceHubTab.values)
-            TactilePress(
-              child: InkWell(
-                onTap: () => onChange(choice),
-                hoverColor: tokens.accentAi.withValues(alpha: 0.06),
-                splashColor: tokens.accentAi.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                child: AnimatedContainer(
-                  duration: DejavuMotion.micro(context),
-                  curve: DejavuMotion.microCurve,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: active == choice
-                        ? tokens.bgSurface
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                    border: Border.all(
-                      color: active == choice
-                          ? tokens.accentAi.withValues(alpha: 0.28)
-                          : Colors.transparent,
-                    ),
-                    boxShadow: active == choice
-                        ? <BoxShadow>[
-                            BoxShadow(
-                              color: tokens.floatingShadowColor,
-                              blurRadius: 6,
-                              offset: const Offset(0, 1),
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Icon(
-                        choice.icon,
-                        size: 13,
-                        color: active == choice
-                            ? tokens.accentAi
-                            : tokens.inkMuted,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        choice.title,
-                        style: type.uiLabel.copyWith(
-                          fontSize: 12,
-                          fontWeight: active == choice
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: active == choice
-                              ? tokens.accentAi
-                              : tokens.inkSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _EditionPage extends ConsumerStatefulWidget {
-  const _EditionPage({required this.tab, required this.hub, super.key});
-
-  final IntelligenceHubPage hub;
-  final IntelligenceHubTab tab;
-
-  @override
-  ConsumerState<_EditionPage> createState() => _EditionPageState();
-}
-
-class _EditionPageState extends ConsumerState<_EditionPage> {
-  late final ForumIntelligenceSource _source = ForumIntelligenceSource(
+class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
+  late final ForumIntelligenceSource _intelSource = ForumIntelligenceSource(
     ref.read(forumRepositoryProvider),
     ref.read(summaryStoreProvider),
     ref.read(hotRadarStoreProvider),
     () => ref.read(boardIntelligenceProvider),
   );
-  late final WatchlistRadarService _radar = WatchlistRadarService(_source);
-
-  bool get _recap => widget.tab == IntelligenceHubTab.dailyRecap;
-  bool get _watch => widget.tab == IntelligenceHubTab.watchlistRadar;
 
   late final DateTime _now = DateTime.now();
   late final List<String> _dates = <String>[
     for (var i = 0; i < 14; i++)
-      localDateKey(
-        DateTime(_now.year, _now.month, _now.day - i - (_recap ? 1 : 0)),
-      ),
+      localDateKey(DateTime(_now.year, _now.month, _now.day - i)),
   ];
-  late String _date = _dates.first;
-  final AiTextBuffer _buffer = AiTextBuffer();
+  late String _selectedDate = _dates.first;
+  _HistoricalSubTab _historicalTab = _HistoricalSubTab.timeline;
 
-  List<WatchlistTopic> _topics = <WatchlistTopic>[];
-  List<WatchlistHit> _hits = <WatchlistHit>[];
-  List<EditionSource> _alerts = <EditionSource>[];
-  Map<String, int> _stats = <String, int>{};
-  Set<String> _cachedFirstPages = <String>{};
-  BoardScope _scope = const BoardScope.all();
-  bool _onlyUnread = false;
-  bool _stale = false;
-  Object?
-  _error; // Either display text or a model error with a recovery action.
-  IntelligenceEdition? _edition;
-  StoredDailyDigest? _legacy;
-  AiStageProgress? _progress;
-  AiStepLedgerSnapshot? _stepLedger;
+  final Set<String> _datesWithFootprint = <String>{};
+  LivingArtifact? _dailyArtifact;
+  List<LivingArtifact> _dossiers = const <LivingArtifact>[];
+  String? _selectedDossierId;
+
+  // Per-turn independent trajectory expansion state (`turn.id` -> expanded).
+  final Map<String, bool> _qaTurnLedgerExpanded = <String, bool>{};
+
+  // Per-node independent trajectory expansion state (`entry.id` -> expanded).
+  final Map<String, bool> _nodeLedgerExpanded = <String, bool>{};
+  bool _recapLedgerExpanded = false;
+  bool _dossierLedgerExpanded = false;
+  bool _footprintLedgerExpanded = true; // Default expanded per spec!
+
+  // Sources drawer (default collapsed on desktop!) + bidirectional focus state.
+  bool _sourcesDrawerOpen = false;
+  String? _focusedSourceKey;
+  EditorialCitationData? _dockedCitation;
+
+  // Composer dock & runtime streaming state.
+  final TextEditingController _composerCtrl = TextEditingController();
+  final FocusNode _composerFocus = FocusNode();
+  bool _globalAskMode = false;
+  bool? _sessionWebSearchOverride;
+
+  final AiTextBuffer _streamBuffer = AiTextBuffer();
+  bool _running = false;
+  String _runningTarget = ''; // 'daily' | 'dossier' | 'qa'
+  EditorialAiProgressPhase _hairlinePhase = EditorialAiProgressPhase.idle;
+  AiStepLedgerSnapshot? _liveLedger;
+  LlmCancelToken? _cancelToken;
   final Set<String> _skippedTools = <String>{};
+  Object? _error;
+  String? _toastNotice;
 
-  void _setHubHairlinePhase(EditorialAiProgressPhase phase) {
-    if (!mounted) return;
-    ref.read(_hubHairlinePhaseProvider.notifier).set(phase);
+  StreamSubscription<List<LivingArtifact>>? _dossiersSub;
+  IntelligenceHubKeyboardHandle? _hubHandle;
+
+  bool get _isToday => _selectedDate == _dates.first;
+  String get _siteId => ref.read(forumRepositoryProvider).siteId;
+
+  LivingArtifact? get _selectedDossier {
+    if (_dossiers.isEmpty) return null;
+    if (_selectedDossierId != null) {
+      final hit = _dossiers
+          .where((d) => d.id == _selectedDossierId)
+          .firstOrNull;
+      if (hit != null) return hit;
+    }
+    return _dossiers.first;
   }
 
-  bool? _sessionWebSearchOverride;
-  LlmCancelToken? _running;
-  LlmCancelToken? _skip;
+  LivingArtifact? _activeArtifact(IntelligenceHubTab tab) =>
+      tab == IntelligenceHubTab.daily ? _dailyArtifact : _selectedDossier;
 
   bool _isWebSearchOn(AppSettings settings) =>
       _sessionWebSearchOverride ??
       (settings.webSearchMode != AiWebSearchMode.off);
 
-  AiWebSearchConfig _effectiveWebSearchConfig(AppSettings settings) {
+  AiWebSearchConfig _effectiveWebConfig(AppSettings settings) {
     if (!_isWebSearchOn(settings)) {
       return settings.toWebSearchConfig(sessionEnabled: false);
     }
@@ -342,1003 +149,1990 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
     );
   }
 
-  Map<String, EditorialCitationData> _buildEditionCitations(
-    IntelligenceEdition edition,
-  ) {
-    final map = <String, EditorialCitationData>{};
-    final refs = edition.citations;
-    for (var i = 0; i < refs.length; i++) {
-      final src = refs[i];
-      final key = 'T${i + 1}';
-      final board = src.boardId.isNotEmpty
-          ? _source.repo.catalog.label(src.boardId)
-          : '';
-      final shortLabel = src.title.length > 14
-          ? '${src.title.substring(0, 13)}…'
-          : src.title;
-      map[key] = EditorialCitationData(
-        key: key,
-        voice: EditorialCitationVoice.thread,
-        code: '¶ $key',
-        contextLabel: shortLabel,
-        title: src.title,
-        excerpt: src.excerpt.isNotEmpty
-            ? ThreadSummaryService.extractLeadBrief(src.excerpt, maxChars: 200)
-            : '',
-        meta: board,
-        primaryActionLabel: '打开原帖',
-        onPrimaryAction: () => _open(src),
-      );
-    }
-    for (final web in edition.webCitations) {
-      if (web.key.isEmpty) continue;
-      final url = web.url ?? '';
-      map[web.key] = EditorialCitationData(
-        key: web.key,
-        voice: EditorialCitationVoice.web,
-        code: '↗',
-        contextLabel: web.label.isNotEmpty ? web.label : extractWebDomain(url),
-        title: web.title.isNotEmpty ? web.title : url,
-        excerpt: web.excerpt,
-        meta: url,
-        primaryActionLabel: '在浏览器打开 ↗',
-        onPrimaryAction: url.isEmpty
-            ? null
-            : () => unawaited(launchExternalCitationUrl(url)),
-      );
-    }
-    return map;
-  }
-
-  late final StreamSubscription<List<WatchlistTopic>> _subscription;
-  StreamSubscription<Object?>? _localChanges;
-  int _revision = 0;
-
   @override
   void initState() {
     super.initState();
-    _subscription = ref.read(watchlistStoreProvider).watch().listen((value) {
-      _topics = value;
-      unawaited(_load());
-    });
-    final db = _source.repo.db;
-    _localChanges = db
-        .tableUpdates()
-        .where(
-          (events) => events.any(
-            (e) => const <String>{
-              'ai_prompt_override',
-              'thread_page',
-              'thread_meta',
-              'read_state',
-              'daily_read_log',
-              'reading_activity',
-            }.contains(e.table),
-          ),
-        )
-        .listen((_) {
-          if (_running == null) unawaited(_load());
+    _composerFocus.addListener(_onComposerFocusChanged);
+    final handle = ref.read(intelligenceHubKeyboardHandleProvider);
+    _hubHandle = handle;
+    handle.handleEscape = _handleEscapeKey;
+    handle.openAskOrNewSheet = () => unawaited(_openNewDossierOrAskSheet());
+
+    final store = ref.read(livingArtifactStoreProvider);
+    _dossiersSub = store
+        .watchByKind(_siteId, LivingArtifactKind.dossier)
+        .listen((list) {
+          if (!mounted) return;
+          setState(() {
+            _dossiers = list;
+            if (_selectedDossierId == null && list.isNotEmpty) {
+              _selectedDossierId = list.first.id;
+            }
+          });
         });
+    unawaited(_loadInitialData());
+  }
+
+  void _onComposerFocusChanged() {
+    if (!mounted) return;
+    // Hide the floating mobile bottom nav while the composer is focused so it
+    // never sits on top of the composer dock or soft keyboard.
+    ref.read(mobileChromeHiddenProvider.notifier).set(_composerFocus.hasFocus);
+    setState(() {});
   }
 
   @override
   void dispose() {
-    unawaited(_subscription.cancel());
-    unawaited(_localChanges?.cancel());
-    _running?.cancel();
-    _buffer.dispose();
+    _composerFocus.removeListener(_onComposerFocusChanged);
+    _cancelToken?.cancel();
+    _dossiersSub?.cancel();
+    _streamBuffer.dispose();
+    _composerCtrl.dispose();
+    _composerFocus.dispose();
+    final handle = _hubHandle;
+    if (handle != null && handle.handleEscape == _handleEscapeKey) {
+      handle.handleEscape = null;
+      handle.openAskOrNewSheet = null;
+    }
     super.dispose();
   }
 
-  EditionStore get _store => switch (widget.tab) {
-    IntelligenceHubTab.dailyRecap => ref.read(dailyRecapStoreProvider),
-    IntelligenceHubTab.watchlistRadar => ref.read(
-      watchlistBriefingStoreProvider,
-    ),
-    IntelligenceHubTab.topicBroadsheet => ref.read(
-      topicBroadsheetStoreProvider,
-    ),
-  };
+  /// Strict Esc peel-back order inside Intelligence Hub:
+  /// docked evidence bar -> sources drawer -> bidirectional source focus -> unfocus.
+  bool _handleEscapeKey() {
+    if (_dockedCitation != null) {
+      setState(() => _dockedCitation = null);
+      return true;
+    }
+    if (_sourcesDrawerOpen) {
+      setState(() => _sourcesDrawerOpen = false);
+      return true;
+    }
+    if (_focusedSourceKey != null) {
+      setState(() => _focusedSourceKey = null);
+      return true;
+    }
+    return false;
+  }
 
-  PromptRegistry get _prompts => ref
-      .read(boardIntelligenceProvider)
-      .prompts(
-        store: ref.read(promptOverrideStoreProvider),
-        userInterests: ref.read(appSettingsProvider).aiUserInterests,
-      );
+  Future<void> _loadInitialData() async {
+    final repo = ref.read(forumRepositoryProvider);
+    final store = ref.read(livingArtifactStoreProvider);
+    final footprintDates = <String>{};
+    for (final d in _dates.skip(1)) {
+      final reads = await repo.loadDailyReads(d);
+      if (reads.isNotEmpty) footprintDates.add(d);
+    }
+    final daily = await store.loadDaily(_siteId, _selectedDate);
+    final dossiers = await store.listByKind(
+      _siteId,
+      LivingArtifactKind.dossier,
+    );
+    if (!mounted) return;
+    setState(() {
+      _datesWithFootprint
+        ..clear()
+        ..addAll(footprintDates);
+      _dailyArtifact = daily;
+      _dossiers = dossiers;
+      if (_selectedDossierId == null && dossiers.isNotEmpty) {
+        _selectedDossierId = dossiers.first.id;
+      }
+    });
+  }
 
-  Future<void> _load() async {
-    final rev = ++_revision;
-    final registry = _prompts;
-    final legacyStore = ref.read(dailyDigestStoreProvider);
-    try {
-      final loaded = await _store.load(_source.siteId, _date);
-      final key = switch (widget.tab) {
-        IntelligenceHubTab.dailyRecap => AiPromptKey.dailyRecap,
-        IntelligenceHubTab.watchlistRadar => AiPromptKey.watchlistRadar,
-        IntelligenceHubTab.topicBroadsheet => AiPromptKey.topicBroadsheet,
-      };
-      final prompt = await registry.resolve(
-        key,
-        variables: await resolveEditionVariables(
-          loaded?.dateKey ?? _date,
-          _topics,
-          extension: _source.intelligence,
-          key: key,
-          sources: loaded?.sources ?? [],
-          prompts: registry,
-        ),
-      );
-      var matches = <WatchlistHit>[];
-      if (_watch) {
-        final pool = await _source.cachedCandidates(
-          boardIds: _radar.candidateBoardIds(_topics, _scope),
-        );
-        final cutoff = DateTime.now().subtract(const Duration(hours: 24));
-        pool.removeWhere((t) => t.lastPostAt.isBefore(cutoff));
-        matches = await _radar.match(_topics, pool);
-      }
-      final read = _recap ? await _source.reads(_date) : <DailyFootprint>[];
-      final updates = await DailyRecapService.followupAlerts(_source, read);
-      final seconds = _recap ? await _source.activeSeconds(_date) : 0;
-      final archive = !_recap && !_watch && loaded == null
-          ? await legacyStore.load(_source.siteId, _date, 'all')
-          : null;
-      final available = <String>{};
-      if (_recap && loaded != null) {
-        for (final s in loaded.missedHighlights) {
-          if (await _source.repo.cachedFirstPage(s.threadId) != null) {
-            available.add(s.threadId);
-          }
-        }
-      }
-      if (!mounted || rev != _revision) return;
-      setState(() {
-        _edition = loaded;
-        _legacy = archive;
-        _stale = loaded != null && loaded.promptHash != prompt.promptHash;
-        _hits = matches;
-        _alerts = updates;
-        _cachedFirstPages = available;
-        _stats = DailyRecapService.readingStats(
-          read.map((r) => r.source).toList(),
-          seconds,
-        );
-      });
-    } catch (_) {
-      if (mounted && rev == _revision) setState(() => _error = '读取本地情报失败');
+  Future<void> _selectDate(String dateKey) async {
+    if (dateKey == _selectedDate) return;
+    unawaited(HapticFeedback.selectionClick());
+    final store = ref.read(livingArtifactStoreProvider);
+    final loaded = await store.loadDaily(_siteId, dateKey);
+    if (!mounted) return;
+    setState(() {
+      _selectedDate = dateKey;
+      _dailyArtifact = loaded;
+      _historicalTab = _HistoricalSubTab.timeline;
+      _focusedSourceKey = null;
+      _dockedCitation = null;
+      _error = null;
+    });
+  }
+
+  Future<void> _selectDossier(LivingArtifact dossier) async {
+    unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      _selectedDossierId = dossier.id;
+      _focusedSourceKey = null;
+      _dockedCitation = null;
+      _error = null;
+    });
+    if (dossier.unreadDeltaCount > 0) {
+      await ref
+          .read(livingArtifactStoreProvider)
+          .clearUnreadDelta(_siteId, dossier.id);
     }
   }
 
-  Future<void> _run({bool syncOnly = false}) async {
-    if (_running != null) return;
+  ForumResearchAgent? _buildAgent(
+    AppSettings settings, {
+    required String featureTag,
+    required LlmProvider provider,
+  }) {
+    final repo = ref.read(forumRepositoryProvider);
+    final store = ref.read(livingArtifactStoreProvider);
+    final promptRegistry = PromptRegistry(
+      store: ref.read(promptOverrideStoreProvider),
+      userInterests: settings.aiUserInterests,
+      definitions: ref.read(boardIntelligenceProvider).availablePrompts,
+    );
+    final forumCtx = ForumAgentContext(
+      repository: repo,
+      intelligenceSource: _intelSource,
+    );
+    return ForumResearchAgent(
+      request: EditorialRequest(
+        provider: provider,
+        usageLedger: ref.read(usageLedgerProvider),
+        model: settings.llmModel,
+        prompts: promptRegistry,
+        budget: settings.toBudgetConfig(),
+        webSearchConfig: _effectiveWebConfig(settings),
+      ),
+      store: store,
+      forum: forumCtx,
+      prompts: promptRegistry,
+    );
+  }
+
+  LlmProvider? _createProvider(AppSettings settings, String featureTag) {
+    final builder = widget.providerBuilder;
+    if (builder != null) return builder(settings);
+    return ref
+        .read(appDependenciesProvider)
+        .createLlmProvider(
+          settings,
+          featureTag: featureTag,
+          webSearchConfigOverride: _effectiveWebConfig(settings),
+        );
+  }
+
+  void _stopGeneration() {
+    _cancelToken?.cancel();
+  }
+
+  Future<void> _runWithLifecycle({
+    required String target,
+    required String featureTag,
+    required Future<void> Function(
+      ForumResearchAgent agent,
+      LlmCancelToken token,
+      bool webOn,
+    )
+    action,
+  }) async {
+    if (_running) return;
     final settings = ref.read(appSettingsProvider);
-    final deps = ref.read(appDependenciesProvider);
-    final webConfig = _effectiveWebSearchConfig(settings);
-    final provider = syncOnly
-        ? null
-        : (widget.hub.providerBuilder == null
-              ? deps.createLlmProvider(
-                  settings,
-                  featureTag: _recap
-                      ? 'daily_recap'
-                      : _watch
-                      ? 'watchlist_radar'
-                      : 'topic_broadsheet',
-                  webSearchConfigOverride: webConfig,
-                  onProtocolNegotiated: (baseUrl, model, protocol) {
-                    if (!mounted) return;
-                    unawaited(
-                      ref
-                          .read(appSettingsProvider.notifier)
-                          .recordNegotiatedProtocol(baseUrl, model, protocol),
-                    );
-                  },
-                )
-              : widget.hub.providerBuilder!(settings));
-    if (!syncOnly && provider == null) {
-      setState(() => _error = '请先在设置中配置 AI 模型端点');
+    final provider = _createProvider(settings, featureTag);
+    if (provider == null) {
+      setState(() {
+        _error = '尚未配置 AI 模型密钥，请前往「设置 → AI 引擎」完成配置。';
+      });
       return;
     }
-
+    final agent = _buildAgent(
+      settings,
+      featureTag: featureTag,
+      provider: provider,
+    );
+    if (agent == null) {
+      provider.close();
+      return;
+    }
     final token = LlmCancelToken();
-    final peek = LlmCancelToken();
-    _revision++;
     _skippedTools.clear();
-    _setHubHairlinePhase(EditorialAiProgressPhase.tooling);
+    _streamBuffer.clear();
     setState(() {
-      _running = token;
-      _skip = peek;
+      _running = true;
+      _runningTarget = target;
       _error = null;
-      _stepLedger = const AiStepLedgerSnapshot(
-        phase: AiRunPhase.tooling,
+      _toastNotice = null;
+      _cancelToken = token;
+      _hairlinePhase = EditorialAiProgressPhase.tooling;
+      _liveLedger = const AiStepLedgerSnapshot(
+        phase: AiRunPhase.preparing,
         steps: <AiStepEntry>[],
         elapsedMs: 0,
-        headline: '整理本地素材',
-      );
-      _progress = AiStageProgress(
-        stepIndex: 1,
-        totalSteps: _recap
-            ? 4
-            : syncOnly
-            ? 1
-            : 2,
-        fraction: 0,
-        title: '整理本地素材',
-        detail: '读取 $_date 的帖子',
+        headline: '正在规划查阅路径…',
       );
     });
 
-    void report(AiStageProgress p) {
-      if (mounted && !token.isCancelled) setState(() => _progress = p);
-    }
-
-    void reportLedger(AiStepLedgerSnapshot snapshot) {
-      if (mounted && !token.isCancelled) {
-        _setHubHairlinePhase(mapAiRunPhase(snapshot.phase));
-        setState(() => _stepLedger = snapshot);
-      }
-    }
-
-    void delta(String s) {
-      if (mounted && !token.isCancelled) {
-        if (_stepLedger?.phase == AiRunPhase.tooling) {
-          _setHubHairlinePhase(EditorialAiProgressPhase.streaming);
-          setState(
-            () => _stepLedger = AiStepLedgerSnapshot(
-              phase: AiRunPhase.streaming,
-              headline: '正在撰写简报正文…',
-              steps: _stepLedger?.steps ?? const <AiStepEntry>[],
-              elapsedMs: _stepLedger?.elapsedMs ?? 0,
-            ),
-          );
-        }
-        _buffer.append(s);
-      }
-    }
-
     try {
-      if (syncOnly) {
-        await _radar.sync(
-          token,
-          topics: _topics,
-          filter: _scope,
-          onProgress: (p) => report(
-            AiStageProgress(
-              stepIndex: 1,
-              totalSteps: 1,
-              fraction: p.fraction * 2,
-              title: p.title,
-              detail: p.detail,
-            ),
-          ),
-        );
-      } else {
-        final agentForum = ForumAgentContext(
-          repository: _source.repo,
-          intelligenceSource: _source,
-        );
-        final request = EditorialRequest(
-          provider: provider!,
-          usageLedger: ref.read(usageLedgerProvider),
-          model: settings.llmModel,
-          budget: settings.toBudgetConfig(),
-          prompts: _prompts,
-          webSearchConfig: webConfig,
-        );
-        switch (widget.tab) {
-          case IntelligenceHubTab.dailyRecap:
-            await DailyRecapService(
-              _source,
-              request,
-              ref.read(dailyRecapStoreProvider),
-            ).generate(
-              dateKey: _date,
-              cancelToken: token,
-              skipPeek: peek,
-              topics: _topics,
-              agentForum: agentForum,
-              webSearchEnabled: webConfig.isEnabled,
-              onProgress: report,
-              onStepLedger: reportLedger,
-              onTextDelta: delta,
-            );
-          case IntelligenceHubTab.watchlistRadar:
-            await _radar.generate(
-              request,
-              ref.read(watchlistBriefingStoreProvider),
-              _topics,
-              filter: _scope,
-              cancelToken: token,
-              agentForum: agentForum,
-              webSearchEnabled: webConfig.isEnabled,
-              onProgress: report,
-              onStepLedger: reportLedger,
-              onTextDelta: delta,
-            );
-          case IntelligenceHubTab.topicBroadsheet:
-            await TopicBroadsheetService(
-              _source,
-              request,
-              ref.read(topicBroadsheetStoreProvider),
-            ).generate(
-              _date,
-              topics: _topics,
-              cancelToken: token,
-              agentForum: agentForum,
-              webSearchEnabled: webConfig.isEnabled,
-              onProgress: report,
-              onStepLedger: reportLedger,
-              onTextDelta: delta,
-            );
-        }
-      }
-      if (mounted && !token.isCancelled) {
-        unawaited(HapticFeedback.lightImpact());
-        _setHubHairlinePhase(EditorialAiProgressPhase.completed);
-      } else if (mounted && token.isCancelled) {
-        _setHubHairlinePhase(EditorialAiProgressPhase.cancelled);
-      }
+      await action(agent, token, _isWebSearchOn(settings));
+      if (!mounted) return;
+      setState(() {
+        _hairlinePhase = EditorialAiProgressPhase.completed;
+      });
+    } on LlmCancelledException {
+      if (!mounted) return;
+      setState(() {
+        _hairlinePhase = EditorialAiProgressPhase.cancelled;
+      });
     } catch (e) {
-      if (mounted && !token.isCancelled) {
-        _setHubHairlinePhase(EditorialAiProgressPhase.failed);
-        setState(
-          () => _error = e is LlmException
-              ? e
-              : e is StateError
-              ? e.message
-              : '同步失败，请检查论坛连接后重试',
-        );
-      } else if (mounted && token.isCancelled) {
-        _setHubHairlinePhase(EditorialAiProgressPhase.cancelled);
-      }
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _hairlinePhase = EditorialAiProgressPhase.failed;
+      });
     } finally {
-      provider?.close();
+      provider.close();
       if (mounted) {
         setState(() {
-          _running = null;
-          _progress = null;
-          _buffer.clear();
+          _running = false;
+          _runningTarget = '';
+          _cancelToken = null;
         });
-        await _load();
       }
     }
   }
 
-  void _open(EditionSource s) => widget.hub.onOpenThread(
-    ThreadSelection(
-      threadId: s.threadId,
-      boardId: s.boardId,
-      initialTitle: s.title,
-      locator: s.lastReadPostId == null
-          ? const PageNumber(1)
-          : ContainingPost(s.lastReadPostId!),
-    ),
-  );
-
-  void _cite(String tag) {
-    final n = int.tryParse(tag.replaceFirst('T', '')) ?? 0;
-    final refs = _edition?.citations ?? const <EditionSource>[];
-    if (n > 0 && n <= refs.length) _open(refs[n - 1]);
+  Future<void> _triggerDailyRun() async {
+    final targetDate = _selectedDate;
+    final isToday = _isToday;
+    await _runWithLifecycle(
+      target: 'daily',
+      featureTag: isToday ? 'dailyChronicle' : 'dailyRecap',
+      action: (agent, token, webOn) async {
+        final result = isToday
+            ? await agent.runDailyDelta(
+                dateKey: targetDate,
+                webSearchEnabled: webOn,
+                cancelToken: token,
+                onLedger: _handleLedgerUpdate,
+                onDelta: _handleStreamDelta,
+                onToolSkipRequested: _skippedTools.contains,
+              )
+            : await agent.runHistoricalDaily(
+                dateKey: targetDate,
+                webSearchEnabled: webOn,
+                cancelToken: token,
+                onLedger: _handleLedgerUpdate,
+                onDelta: _handleStreamDelta,
+                onToolSkipRequested: _skippedTools.contains,
+              );
+        if (!mounted) return;
+        setState(() {
+          if (_selectedDate == targetDate) {
+            _dailyArtifact = result;
+          }
+        });
+      },
+    );
   }
 
-  Map<String, List<WatchlistHit>> get _groupedHits {
-    final groups = <String, List<WatchlistHit>>{};
-    for (final hit in _hits) {
-      if ((_onlyUnread && !hit.isUnread) ||
-          !_scope.includes(hit.thread.boardId)) {
-        continue;
-      }
-      for (final topic in hit.topics) {
-        (groups[topic] ??= <WatchlistHit>[]).add(hit);
-      }
+  Future<void> _triggerNewDossierResearch(
+    NewDossierSheetRequest req, {
+    String? existingId,
+  }) async {
+    if (req.isGlobalQuestion) {
+      await _submitQuestion(req.brief, forceGlobal: true);
+      return;
     }
-    return groups;
+    ref
+        .read(activeIntelligenceTabProvider.notifier)
+        .set(IntelligenceHubTab.dossiers);
+    await _runWithLifecycle(
+      target: 'dossier',
+      featureTag: 'livingDossier',
+      action: (agent, token, webOn) async {
+        final created = await agent.runDossierResearch(
+          title: req.title,
+          brief: req.brief,
+          pinned: req.pinned,
+          boardScope: req.boardScope,
+          webSearchEnabled: req.webSearchEnabled,
+          existingId: existingId,
+          cancelToken: token,
+          onLedger: _handleLedgerUpdate,
+          onDelta: _handleStreamDelta,
+          onToolSkipRequested: _skippedTools.contains,
+        );
+        if (!mounted) return;
+        setState(() {
+          _selectedDossierId = created.id;
+        });
+      },
+    );
   }
 
-  String get _primaryCtaLabel => _recap
-      ? '生成昨日回顾'
-      : _watch
-      ? '生成定向简报'
-      : '生成专题简报';
+  Future<void> _refreshSelectedDossier(LivingArtifact dossier) async {
+    await _runWithLifecycle(
+      target: 'dossier',
+      featureTag: 'livingDossier',
+      action: (agent, token, webOn) async {
+        final updated = await agent.refreshLivingDossier(
+          dossier,
+          webSearchEnabled: webOn,
+          cancelToken: token,
+          onLedger: _handleLedgerUpdate,
+          onDelta: _handleStreamDelta,
+          onToolSkipRequested: _skippedTools.contains,
+        );
+        if (!mounted) return;
+        setState(() {
+          _selectedDossierId = updated.id;
+        });
+      },
+    );
+  }
 
-  void _openWatchlistSheet() {
-    unawaited(
-      showEditorialAdaptiveSheet<void>(
-        context: context,
-        desktopMaxWidth: 500,
-        builder: (ctx, isDialog) {
-          final editor = WatchlistEditor(
-            ref.read(watchlistStoreProvider),
-            extension: ref.read(tradeExtensionProvider),
-            isDialog: isDialog,
-          );
-          if (isDialog) return editor;
-          return Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+  Future<void> _togglePinDossier(LivingArtifact dossier) async {
+    final updated = dossier.copyWith(
+      pinned: !dossier.pinned,
+      updatedAtMs: DateTime.now().toUtc().millisecondsSinceEpoch,
+    );
+    await ref.read(livingArtifactStoreProvider).save(updated);
+    unawaited(HapticFeedback.selectionClick());
+  }
+
+  Future<void> _exportArtifact(LivingArtifact artifact) async {
+    final adapter = ref.read(forumAdapterProvider);
+    final md = exportArtifactToMarkdown(artifact, adapter);
+    await Clipboard.setData(ClipboardData(text: md));
+    unawaited(HapticFeedback.lightImpact());
+    if (!mounted) return;
+    setState(() {
+      _toastNotice = '已复制 Obsidian 兼容 Markdown（含 YAML Frontmatter 与 4D4Y 链接）';
+    });
+  }
+
+  Future<void> _submitQuestion(String rawQuestion, {bool? forceGlobal}) async {
+    final q = rawQuestion.trim();
+    if (q.isEmpty) return;
+    _composerCtrl.clear();
+    final tab = ref.read(activeIntelligenceTabProvider);
+    final current = _activeArtifact(tab);
+    final useGlobal = forceGlobal ?? (_globalAskMode || current == null);
+
+    await _runWithLifecycle(
+      target: 'qa',
+      featureTag: 'forumGlobalQa',
+      action: (agent, token, webOn) async {
+        final updated = (useGlobal || current == null)
+            ? await agent.askForumGlobal(
+                question: q,
+                attachToArtifact: current,
+                webSearchEnabled: webOn,
+                cancelToken: token,
+                onLedger: _handleLedgerUpdate,
+                onDelta: _handleStreamDelta,
+                onToolSkipRequested: _skippedTools.contains,
+              )
+            : await agent.askArtifact(
+                artifact: current,
+                question: q,
+                webSearchEnabled: webOn,
+                cancelToken: token,
+                onLedger: _handleLedgerUpdate,
+                onDelta: _handleStreamDelta,
+                onToolSkipRequested: _skippedTools.contains,
+              );
+        if (!mounted) return;
+        setState(() {
+          if (tab == IntelligenceHubTab.daily &&
+              updated.kind == LivingArtifactKind.daily) {
+            _dailyArtifact = updated;
+          } else if (updated.kind == LivingArtifactKind.dossier) {
+            _selectedDossierId = updated.id;
+          } else if (updated.kind == LivingArtifactKind.adHocQa &&
+              current == null) {
+            _dailyArtifact = updated;
+          }
+        });
+      },
+    );
+  }
+
+  Future<void> _promoteTurnToDossier(
+    ArtifactQaTurn turn,
+    List<ArtifactSourceEntry> sources,
+  ) async {
+    final store = ref.read(livingArtifactStoreProvider);
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final sections = ForumResearchAgent.parseDossierSections(turn.answerMd);
+    final dossier = LivingArtifact(
+      siteId: _siteId,
+      id: 'dossier:$nowMs',
+      kind: LivingArtifactKind.dossier,
+      title: turn.question.length > 20
+          ? '${turn.question.substring(0, 20)}…'
+          : turn.question,
+      brief: turn.question,
+      watermarkMs: nowMs,
+      payload: LivingArtifactPayload(
+        summaryMd: sections.core,
+        consensusMd: sections.consensus,
+        minorityMd: sections.minority,
+        sources: sources,
+        steps: turn.steps,
+        elapsedMs: turn.elapsedMs,
+        auditSummary: turn.auditSummary,
+        model: turn.model,
+      ),
+      qaTurns: <ArtifactQaTurn>[turn],
+      createdAtMs: nowMs,
+      updatedAtMs: nowMs,
+    );
+    await store.save(dossier);
+    if (!mounted) return;
+    ref
+        .read(activeIntelligenceTabProvider.notifier)
+        .set(IntelligenceHubTab.dossiers);
+    setState(() {
+      _selectedDossierId = dossier.id;
+      _toastNotice = '已升格为专题档案，完整保留正文、来源与轨迹';
+    });
+  }
+
+  Future<void> _openNewDossierOrAskSheet({
+    String initialTitle = '',
+    String initialBrief = '',
+    bool startAsGlobalQuestion = false,
+  }) async {
+    final settings = ref.read(appSettingsProvider);
+    final repo = ref.read(forumRepositoryProvider);
+    final cached = await repo.loadRecentCachedThreads(limit: 12);
+    final ideas = <String>[
+      for (final t in cached.take(3)) '调研「${t.title}」相关的社区真实口碑与最新进展',
+    ];
+    if (!mounted) return;
+    final req = await showNewDossierResearchSheet(
+      context,
+      catalog: repo.catalog,
+      initialWebSearch: _isWebSearchOn(settings),
+      webSearchTooltip: describeActiveWebSearchEngine(
+        config: _effectiveWebConfig(settings),
+        baseUrl: settings.llmBaseUrl,
+        sessionEnabled: _isWebSearchOn(settings),
+      ),
+      inspirationPrompts: ideas,
+      initialTitle: initialTitle,
+      initialBrief: initialBrief,
+      startAsGlobalQuestion: startAsGlobalQuestion,
+    );
+    if (req == null || !mounted) return;
+    await _triggerNewDossierResearch(req);
+  }
+
+  void _handleLedgerUpdate(AiStepLedgerSnapshot snapshot) {
+    if (!mounted) return;
+    setState(() {
+      _liveLedger = snapshot;
+      _hairlinePhase = mapAiRunPhase(snapshot.phase);
+    });
+  }
+
+  void _handleStreamDelta(String delta) {
+    _streamBuffer.append(delta);
+  }
+
+  void _openThreadById(
+    String threadId, {
+    String? title,
+    String? boardId,
+    String? postId,
+  }) {
+    final locator = postId != null && postId.isNotEmpty
+        ? ContainingPost(postId)
+        : threadTitleLocator(ref, null);
+    widget.onOpenThread(
+      ThreadSelection(
+        threadId: threadId,
+        locator: locator,
+        initialTitle: title,
+        boardId: boardId,
+      ),
+    );
+  }
+
+  void _openSource(ArtifactSourceEntry src) {
+    if (src.origin == ArtifactSourceOrigin.web &&
+        src.url != null &&
+        src.url!.isNotEmpty) {
+      unawaited(launchExternalCitationUrl(src.url!));
+      return;
+    }
+    if (src.threadId != null && src.threadId!.isNotEmpty) {
+      _openThreadById(
+        src.threadId!,
+        title: src.title,
+        boardId: src.boardId,
+        postId: src.postId,
+      );
+    }
+  }
+
+  EditorialCitationData _citationDataForSource(ArtifactSourceEntry src) {
+    final isWeb = src.origin == ArtifactSourceOrigin.web;
+    return EditorialCitationData(
+      key: src.key,
+      voice: isWeb ? EditorialCitationVoice.web : EditorialCitationVoice.thread,
+      code: isWeb ? '↗' : '¶ ${src.key}',
+      contextLabel: src.title.length > 12
+          ? '${src.title.substring(0, 11)}…'
+          : src.title,
+      title: src.title,
+      excerpt: src.excerpt,
+      meta: src.meta.isNotEmpty ? src.meta : (src.url ?? ''),
+      primaryActionLabel: isWeb ? '浏览器打开 ↗' : '定位原帖 ↗',
+      onPrimaryAction: () => _openSource(src),
+    );
+  }
+
+  Map<String, EditorialCitationData> _citationsMapFor(
+    LivingArtifact? artifact,
+  ) {
+    if (artifact == null) return const <String, EditorialCitationData>{};
+    final map = <String, EditorialCitationData>{};
+    for (final src in artifact.payload.sources) {
+      if (src.key.isEmpty) continue;
+      map[src.key] = _citationDataForSource(src);
+    }
+    return map;
+  }
+
+  bool _matchesFocus(Iterable<String> keys, String rawText) {
+    final focus = _focusedSourceKey;
+    if (focus == null || focus.isEmpty) return true;
+    if (keys.contains(focus)) return true;
+    return rawText.contains('[$focus]') || rawText.contains(focus);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final tab = ref.watch(activeIntelligenceTabProvider);
+    final settings = ref.watch(appSettingsProvider);
+    final activeArtifact = _activeArtifact(tab);
+    final sources =
+        activeArtifact?.payload.sources ?? const <ArtifactSourceEntry>[];
+    final width = MediaQuery.sizeOf(context).width;
+    final isWide = width >= DejavuThemeTokens.mediumBreakpoint;
+    final webTooltip = describeActiveWebSearchEngine(
+      config: _effectiveWebConfig(settings),
+      baseUrl: settings.llmBaseUrl,
+      sessionEnabled: _isWebSearchOn(settings),
+    );
+
+    final focusedSource = _focusedSourceKey == null
+        ? null
+        : sources.where((s) => s.key == _focusedSourceKey).firstOrNull;
+
+    return ColoredBox(
+      color: tokens.bgCanvas,
+      child: Column(
+        children: <Widget>[
+          _buildTopMasthead(
+            context,
+            tokens: tokens,
+            type: type,
+            tab: tab,
+            sourceCount: sources.length,
+            isWide: isWide,
+            sources: sources,
+          ),
+          if (tab == IntelligenceHubTab.daily) _buildDateRuler(tokens, type),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (tab == IntelligenceHubTab.dossiers && isWide)
+                  _buildDossierDirectoryRail(tokens, type),
+                Expanded(
+                  child: Column(
+                    children: <Widget>[
+                      Expanded(
+                        child: tab == IntelligenceHubTab.daily
+                            ? _buildDailyBody(
+                                context,
+                                tokens: tokens,
+                                type: type,
+                                focusedSource: focusedSource,
+                                citationsMap: _citationsMapFor(activeArtifact),
+                              )
+                            : _buildDossierBody(
+                                context,
+                                tokens: tokens,
+                                type: type,
+                                isWide: isWide,
+                                focusedSource: focusedSource,
+                                citationsMap: _citationsMapFor(activeArtifact),
+                              ),
+                      ),
+                      if (_dockedCitation != null)
+                        DockedEvidenceBar(
+                          citation: _dockedCitation!,
+                          onClose: () => setState(() => _dockedCitation = null),
+                        ),
+                      IntelligenceComposerDock(
+                        controller: _composerCtrl,
+                        focusNode: _composerFocus,
+                        globalAskMode: _globalAskMode,
+                        canAskCurrent: activeArtifact != null,
+                        reserveMobileNavClearance:
+                            !isWide &&
+                            !_composerFocus.hasFocus &&
+                            MediaQuery.viewInsetsOf(context).bottom == 0,
+                        onToggleGlobalMode: (v) =>
+                            setState(() => _globalAskMode = v),
+                        webSearchEnabled: _isWebSearchOn(settings),
+                        webSearchTooltip: webTooltip,
+                        onToggleWebSearch: () => setState(() {
+                          _sessionWebSearchOverride = !_isWebSearchOn(settings);
+                        }),
+                        isRunning: _running && _runningTarget == 'qa',
+                        suggestedFollowups:
+                            activeArtifact?.payload.suggestedFollowups ??
+                            const <String>[],
+                        onTapFollowup: (q) => unawaited(_submitQuestion(q)),
+                        onSubmit: () =>
+                            unawaited(_submitQuestion(_composerCtrl.text)),
+                        onStop: _stopGeneration,
+                      ),
+                    ],
+                  ),
+                ),
+                if (isWide && _sourcesDrawerOpen)
+                  IntelligenceSourcesDrawer(
+                    sources: sources,
+                    focusedSourceKey: _focusedSourceKey,
+                    onToggleFocus: _toggleFocusSource,
+                    onOpenSource: _openSource,
+                    onClose: () => setState(() => _sourcesDrawerOpen = false),
+                  ),
+              ],
             ),
-            child: editor,
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _toggleFocusSource(String key) {
+    unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      _focusedSourceKey = _focusedSourceKey == key ? null : key;
+    });
+  }
+
+  Widget _buildTopMasthead(
+    BuildContext context, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required IntelligenceHubTab tab,
+    required int sourceCount,
+    required bool isWide,
+    required List<ArtifactSourceEntry> sources,
+  }) {
+    final hasFocus = _focusedSourceKey != null;
+    return SafeArea(
+      bottom: false,
+      child: Stack(
+        children: <Widget>[
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+            decoration: BoxDecoration(
+              color: tokens.bgSurface,
+              border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+            ),
+            child: SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Container(
+                            width: 24,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              color: tokens.accentAiSoft,
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rSm,
+                              ),
+                              border: Border.all(color: tokens.accentAiBorder),
+                            ),
+                            child: Icon(
+                              FLucideIcons.sparkles,
+                              size: 13,
+                              color: tokens.accentAi,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'AI 情报',
+                            style: type.sectionHeading.copyWith(fontSize: 15.5),
+                          ),
+                        ],
+                      ),
+                      _TwoCorePillSwitch(
+                        active: tab,
+                        dossierCount: _dossiers.length,
+                        onChange: (next) {
+                          if (next == tab) return;
+                          unawaited(HapticFeedback.selectionClick());
+                          setState(() {
+                            _focusedSourceKey = null;
+                            _dockedCitation = null;
+                            _error = null;
+                          });
+                          ref
+                              .read(activeIntelligenceTabProvider.notifier)
+                              .set(next);
+                        },
+                      ),
+                    ],
+                  ),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      EditorialButton(
+                        key: const Key('hub_ask_or_new_btn'),
+                        label: '问社区 / 建专题',
+                        icon: FLucideIcons.plus,
+                        compact: true,
+                        variant: EditorialButtonVariant.subtle,
+                        onPressed: () => unawaited(_openNewDossierOrAskSheet()),
+                      ),
+                      EditorialButton(
+                        key: const Key('hub_sources_toggle_btn'),
+                        label: hasFocus
+                            ? '来源 ($sourceCount) · 已聚焦'
+                            : '来源 ($sourceCount)',
+                        icon: FLucideIcons.bookOpen,
+                        compact: true,
+                        variant: (_sourcesDrawerOpen || hasFocus)
+                            ? EditorialButtonVariant.ai
+                            : EditorialButtonVariant.subtle,
+                        onPressed: () {
+                          if (isWide) {
+                            setState(
+                              () => _sourcesDrawerOpen = !_sourcesDrawerOpen,
+                            );
+                          } else {
+                            unawaited(
+                              showEditorialAdaptiveSheet<void>(
+                                context: context,
+                                builder: (ctx, _) => IntelligenceSourcesDrawer(
+                                  sources: sources,
+                                  focusedSourceKey: _focusedSourceKey,
+                                  onToggleFocus: (k) {
+                                    _toggleFocusSource(k);
+                                    Navigator.of(ctx).pop();
+                                  },
+                                  onOpenSource: (s) {
+                                    Navigator.of(ctx).pop();
+                                    _openSource(s);
+                                  },
+                                  onClose: () => Navigator.of(ctx).pop(),
+                                  isSheet: true,
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 2,
+            child: EditorialAiHairline(phase: _hairlinePhase),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDateRuler(DejavuThemeTokens tokens, DejavuTypography type) {
+    return Container(
+      height: 40,
+      decoration: BoxDecoration(
+        color: tokens.bgSurface,
+        border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+      ),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        itemCount: _dates.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
+        itemBuilder: (context, index) {
+          final dateKey = _dates[index];
+          final isToday = index == 0;
+          final active = dateKey == _selectedDate;
+          final hasFp = !isToday && _datesWithFootprint.contains(dateKey);
+          final label = isToday
+              ? '今日 · 增量'
+              : dateKey.substring(5).replaceFirst('-', '/');
+          return InkWell(
+            key: Key('date_ruler_$dateKey'),
+            onTap: () => unawaited(_selectDate(dateKey)),
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: active ? tokens.accentAiSoft : Colors.transparent,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+                border: Border.all(
+                  color: active ? tokens.accentAiBorder : tokens.borderSubtle,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (isToday) ...<Widget>[
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: tokens.semanticPositive,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ] else if (hasFp) ...<Widget>[
+                    Container(
+                      key: Key('footprint_dot_$dateKey'),
+                      width: 5,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: tokens.accentPrimary,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                  ],
+                  Text(
+                    label,
+                    style: type.metaMono.copyWith(
+                      fontSize: 11.5,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      color: active ? tokens.accentAi : tokens.inkSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           );
         },
       ),
     );
   }
 
-  Widget _buildThreadCard(
-    EditionSource s, {
-    String? detail,
-    String? badgeText,
-    Color? badgeColor,
-    IconData? badgeIcon,
-    int? citation,
-    bool showUnreadDot = false,
-    bool insetCanvas = false,
+  Widget _buildDailyBody(
+    BuildContext context, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required ArtifactSourceEntry? focusedSource,
+    required Map<String, EditorialCitationData> citationsMap,
   }) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    final bLabel = s.boardId.isNotEmpty
-        ? _source.repo.catalog.label(s.boardId)
-        : '';
-    final isTrade = ref.read(tradeExtensionProvider).applies(s.boardId);
+    final artifact = _dailyArtifact;
+    final entries =
+        artifact?.payload.timelineEntries ?? const <TimelineDeltaEntry>[];
+    final recap = artifact?.payload.recap;
+    final hasFootprint =
+        !_isToday &&
+        (_datesWithFootprint.contains(_selectedDate) || recap != null);
+    final pinnedWithDelta = _dossiers.where((d) => d.pinned).toList();
 
-    return _HoverThreadSurface(
-      insetCanvas: insetCanvas,
-      onTap: () => _open(s),
-      childBuilder: (hovered) => Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            if (citation != null) ...<Widget>[
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: tokens.accentAiSoft,
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-                  border: Border.all(
-                    color: tokens.accentAi.withValues(alpha: 0.28),
-                  ),
-                ),
-                child: Text(
-                  '[T$citation]',
-                  style: type.metaMono.copyWith(
-                    color: tokens.accentAi,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 9),
-            ],
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  if (badgeText != null ||
-                      bLabel.isNotEmpty ||
-                      showUnreadDot) ...<Widget>[
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
-                        if (showUnreadDot)
-                          Container(
-                            width: 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              color: tokens.accentPrimary,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                        if (badgeText != null)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: (badgeColor ?? tokens.accentAi).withValues(
-                                alpha: 0.12,
-                              ),
-                              borderRadius: BorderRadius.circular(
-                                DejavuThemeTokens.rPill,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                if (badgeIcon != null) ...<Widget>[
-                                  Icon(
-                                    badgeIcon,
-                                    size: 10.5,
-                                    color: badgeColor ?? tokens.accentAi,
-                                  ),
-                                  const SizedBox(width: 4),
-                                ],
-                                Text(
-                                  badgeText,
-                                  style: type.metaMono.copyWith(
-                                    fontSize: 10.5,
-                                    color: badgeColor ?? tokens.accentAi,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        if (bLabel.isNotEmpty)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: isTrade
-                                  ? tokens.semanticPositive.withValues(
-                                      alpha: 0.10,
-                                    )
-                                  : tokens.bgSubtle,
-                              borderRadius: BorderRadius.circular(
-                                DejavuThemeTokens.rPill,
-                              ),
-                            ),
-                            child: Text(
-                              bLabel,
-                              style: type.metaMono.copyWith(
-                                fontSize: 10,
-                                color: isTrade
-                                    ? tokens.semanticPositive
-                                    : tokens.inkSecondary,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                  ],
-                  Text(
-                    s.title,
-                    style: type.uiLabel.copyWith(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      height: 1.4,
-                    ),
-                  ),
-                  if (detail != null && detail.trim().isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 5),
-                    Text(
-                      detail,
-                      style: type.metaMono.copyWith(
-                        fontSize: 11.5,
-                        color: tokens.inkSecondary,
-                        height: 1.45,
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: AnimatedSlide(
-                offset: hovered && !MediaQuery.disableAnimationsOf(context)
-                    ? const Offset(0.14, -0.14)
-                    : Offset.zero,
-                duration: DejavuMotion.micro(context),
-                curve: DejavuMotion.microCurve,
-                child: Icon(
-                  FLucideIcons.arrowUpRight,
-                  size: 14,
-                  color: hovered ? tokens.accentAi : tokens.inkMuted,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+    final watermarkTime = artifact != null && artifact.watermarkMs > 0
+        ? _formatHm(
+            DateTime.fromMillisecondsSinceEpoch(
+              artifact.watermarkMs,
+              isUtc: true,
+            ).toLocal(),
+          )
+        : '尚未同步';
 
-  Widget _buildUnreadSwitchRow(
-    DejavuThemeTokens tokens,
-    DejavuTypography type,
-  ) {
-    return Row(
-      children: <Widget>[
-        Icon(FLucideIcons.eyeOff, size: 13.5, color: tokens.inkMuted),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            '仅看未读',
-            style: type.uiLabel.copyWith(
-              fontSize: 12.5,
-              color: tokens.inkSecondary,
-            ),
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: DejavuThemeTokens.maxReadingWidth,
           ),
-        ),
-        EditorialSwitch(
-          value: _onlyUnread,
-          activeColor: tokens.accentAi,
-          onChanged: (v) {
-            unawaited(HapticFeedback.selectionClick());
-            setState(() => _onlyUnread = v);
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _buildReadingImprintCard(
-    DejavuThemeTokens tokens,
-    DejavuTypography type,
-  ) {
-    final count = _stats['count'] ?? 0;
-    final minutes = (_stats['seconds'] ?? 0) ~/ 60;
-    final shares = _stats.entries
-        .where((e) => e.key.startsWith('board:'))
-        .toList();
-    final breakdown = [
-      for (final e in shares)
-        '${_source.repo.catalog.label(e.key.substring(6))} ${(100 * e.value / count).round()}%',
-    ].join(' / ');
-
-    return DejavuSurface(
-      padding: const EdgeInsets.fromLTRB(16, 13, 16, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Icon(
-                    FLucideIcons.bookOpen,
-                    size: 13,
-                    color: tokens.accentPrimary,
-                  ),
-                  const SizedBox(width: 6),
-                  Text('昨日阅读印记', style: type.microCaps),
-                ],
-              ),
-              Text(
-                '$count 篇 · $minutes 分钟${breakdown.isEmpty ? '' : ' · $breakdown'}',
-                style: type.metaMono.copyWith(color: tokens.inkSecondary),
-              ),
-            ],
-          ),
-          if (count > 0) ...<Widget>[
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-              child: SizedBox(
-                height: 4,
-                child: Row(
-                  children: <Widget>[
-                    for (final (i, e) in shares.indexed)
-                      Expanded(
-                        flex: e.value,
-                        child: ColoredBox(
-                          color: [
-                            tokens.accentPrimary,
-                            tokens.inkSecondary,
-                            tokens.inkMuted,
-                          ][i % 3],
-                        ),
-                      ),
-                  ],
+              if (_toastNotice != null) ...<Widget>[
+                EditorialStatusBanner(
+                  message: _toastNotice!,
+                  tone: EditorialBannerTone.ai,
+                  actionLabel: '知道了',
+                  onAction: () => setState(() => _toastNotice = null),
                 ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildEditionLeadNote(
-    DejavuThemeTokens tokens,
-    DejavuTypography type,
-  ) {
-    final (
-      IconData icon,
-      String heading,
-      String subtitle,
-    ) = switch (widget.tab) {
-      IntelligenceHubTab.dailyRecap => (
-        FLucideIcons.clock,
-        '$_date 回顾尚未生成',
-        '汇总昨日读过的帖子与后续新回复，并精选可能错过的热门讨论。',
-      ),
-      IntelligenceHubTab.watchlistRadar => (
-        FLucideIcons.radar,
-        '主题动态简报',
-        '基于已订阅的主题，汇总相关讨论进展与买卖区价格参考。',
-      ),
-      IntelligenceHubTab.topicBroadsheet => (
-        FLucideIcons.layoutGrid,
-        '$_date 专题尚未生成',
-        '将过去 24 小时的活跃讨论归拢为数个主题脉络，兼顾主流共识与不同声音。',
-      ),
-    };
-
-    return DejavuSurface(
-      color: Color.alphaBlend(
-        tokens.accentAi.withValues(alpha: tokens.isDark ? 0.07 : 0.03),
-        tokens.bgSurface,
-      ),
-      borderColor: tokens.accentAi.withValues(alpha: 0.24),
-      padding: const EdgeInsets.all(16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: tokens.accentAiSoft,
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              border: Border.all(
-                color: tokens.accentAi.withValues(alpha: 0.26),
-              ),
-            ),
-            child: Icon(icon, size: 17, color: tokens.accentAi),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  heading,
-                  style: type.uiLabel.copyWith(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  subtitle,
-                  style: type.quoteBody.copyWith(
-                    fontSize: 12.5,
-                    color: tokens.inkSecondary,
-                  ),
-                ),
+                const SizedBox(height: 12),
               ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSectionHeader(
-    String title, {
-    String? trailing,
-    Color? accent,
-    IconData? icon,
-  }) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: 18, bottom: 9),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 4,
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: <Widget>[
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              if (icon != null) ...<Widget>[
-                Icon(icon, size: 14, color: accent ?? tokens.accentAi),
-                const SizedBox(width: 6),
+              if (_error != null) ...<Widget>[
+                _buildErrorBanner(tokens, type),
+                const SizedBox(height: 12),
               ],
-              Text(title, style: type.sectionHeading.copyWith(fontSize: 16)),
-            ],
-          ),
-          if (trailing != null)
-            Text(
-              trailing,
-              style: type.metaMono.copyWith(
-                fontSize: 11,
-                color: tokens.inkMuted,
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    ref.listen(tradeExtensionProvider, (_, _) {
-      _running?.cancel();
-      unawaited(_load());
-    });
-    ref.listen(
-      appSettingsProvider.select((s) => s.aiUserInterests),
-      (_, _) => unawaited(_load()),
-    );
-    final type = DejavuTypography.of(context);
-    final tokens = DejavuThemeTokens.of(context);
-    final settings = ref.watch(appSettingsProvider);
-    final error = _error;
-    final errorMessage = error is LlmException
-        ? error.message
-        : error.toString();
-    final (errorAction, onErrorAction) = switch (error) {
-      LlmOutputLimitException() => (
-        '调整输出上限',
-        () => AiEngineSettingsPage.openAtOutputLimit(context),
-      ),
-      _ when errorMessage.contains('端点') => ('配置模型', widget.hub.onOpenSettings),
-      _ => ('重试', () => _run()),
-    };
-    final edition = _edition;
-    final result =
-        !_watch ||
-            _scope.isAll ||
-            (edition != null &&
-                edition.sources.isNotEmpty &&
-                edition.sources.every((s) => _scope.includes(s.boardId)))
-        ? edition
-        : null;
-    final p = _progress;
-    final enabledTopics = _topics.where((t) => t.enabled).toList();
-    final grouped = _groupedHits;
-
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 760),
-        child: Material(
-          type: MaterialType.transparency,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(18, 18, 18, 92),
-            children: <Widget>[
-              // Broadsheet Masthead
+              if (focusedSource != null) ...<Widget>[
+                SourceFocusBanner(
+                  source: focusedSource,
+                  onPreview: () => setState(
+                    () =>
+                        _dockedCitation = _citationDataForSource(focusedSource),
+                  ),
+                  onClear: () => setState(() => _focusedSourceKey = null),
+                ),
+                const SizedBox(height: 12),
+              ],
+              // Masthead for Daily Chronicle
               Wrap(
                 spacing: 12,
-                runSpacing: 10,
+                runSpacing: 8,
                 alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: <Widget>[
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        _recap
-                            ? "YESTERDAY'S RECAP · ${_source.repo.adapter.displayName}"
-                            : _watch
-                            ? 'WATCHLIST RADAR · ${_source.repo.adapter.displayName}'
-                            : 'COMMUNITY EDITION · ${_source.repo.adapter.displayName}',
+                        _isToday
+                            ? 'TODAY LIVE CHRONICLE'
+                            : 'HISTORICAL CHRONICLE · $_selectedDate',
                         style: type.microCaps.copyWith(color: tokens.accentAi),
                       ),
-                      const SizedBox(height: 5),
+                      const SizedBox(height: 3),
                       Text(
-                        _watch
-                            ? widget.tab.title
-                            : '${widget.tab.title} · $_date',
-                        style: type.masthead.copyWith(fontSize: 23),
+                        _isToday ? '今日活版时间轴' : '$_selectedDate 社区日报',
+                        style: type.masthead.copyWith(fontSize: 22),
                       ),
                     ],
                   ),
-                  if (p == null)
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
-                        EditorialWebSearchTogglePill(
-                          key: const Key('hub_web_search_toggle'),
-                          enabled: _isWebSearchOn(settings),
-                          tooltip: describeActiveWebSearchEngine(
-                            baseUrl: settings.llmBaseUrl,
-                            config: _effectiveWebSearchConfig(settings),
-                          ),
-                          onToggle: () {
-                            unawaited(HapticFeedback.selectionClick());
-                            setState(() {
-                              _sessionWebSearchOverride = !_isWebSearchOn(
-                                settings,
-                              );
-                            });
-                          },
-                        ),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: <Widget>[
+                      if (artifact != null)
                         EditorialButton(
-                          label: result == null ? _primaryCtaLabel : '重新生成',
-                          icon: result == null
-                              ? FLucideIcons.sparkles
-                              : FLucideIcons.refreshCw,
+                          key: const Key('daily_export_md_btn'),
+                          label: '导出 .md',
+                          icon: FLucideIcons.download,
                           compact: true,
-                          variant: EditorialButtonVariant.ai,
-                          onPressed: _run,
+                          variant: EditorialButtonVariant.subtle,
+                          onPressed: () => unawaited(_exportArtifact(artifact)),
                         ),
-                      ],
+                      EditorialButton(
+                        key: const Key('daily_check_delta_btn'),
+                        label: _isToday
+                            ? '✦ 检查此刻新增量'
+                            : (artifact == null ? '✦ 生成该日日报' : '↻ 重新编撰'),
+                        compact: true,
+                        variant: EditorialButtonVariant.ai,
+                        onPressed: _running
+                            ? null
+                            : () => unawaited(_triggerDailyRun()),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              EditorialDatelineRule(
+                leading: _isToday
+                    ? '最新水位 $watermarkTime'
+                    : '归档刊期 $_selectedDate',
+                trailing: '累计 ${entries.length} 期增量',
+              ),
+              // Historical underline sub-tab bar (ONLY when date has footprint!)
+              if (hasFootprint) ...<Widget>[
+                const SizedBox(height: 10),
+                _HistoricalUnderlineRibbon(
+                  active: _historicalTab,
+                  readCount: recap?.readCount ?? 0,
+                  followupCount: recap?.followups.length ?? 0,
+                  onSelect: (next) => setState(() => _historicalTab = next),
+                ),
+              ],
+              const SizedBox(height: 16),
+
+              if (hasFootprint && _historicalTab == _HistoricalSubTab.recap)
+                _buildPersonalRecapView(
+                  tokens: tokens,
+                  type: type,
+                  recap: recap,
+                  citationsMap: citationsMap,
+                )
+              else
+                _buildLiveTimelineView(
+                  tokens: tokens,
+                  type: type,
+                  entries: entries,
+                  citationsMap: citationsMap,
+                  watermarkTime: watermarkTime,
+                ),
+
+              // Today bottom exclusive Pinned Dossiers section
+              if (_isToday && pinnedWithDelta.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 22),
+                _buildPinnedTrackersShelf(
+                  tokens: tokens,
+                  type: type,
+                  pinnedDossiers: pinnedWithDelta,
+                ),
+              ],
+
+              // Artifact grounded Q&A turns
+              if (artifact != null && artifact.qaTurns.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 22),
+                _buildQaTurnsSection(
+                  tokens: tokens,
+                  type: type,
+                  artifact: artifact,
+                  citationsMap: citationsMap,
+                ),
+              ],
+              if (_running && _runningTarget == 'qa') ...<Widget>[
+                const SizedBox(height: 18),
+                _buildRunningQaPlaceholder(tokens, type),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRunningQaPlaceholder(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+  ) {
+    final snap = _liveLedger;
+    return Container(
+      key: const Key('qa_running_placeholder'),
+      padding: const EdgeInsets.only(left: 12),
+      decoration: BoxDecoration(
+        border: Border(
+          left: BorderSide(color: tokens.accentAiBorder, width: 2),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (snap != null)
+            EditorialLiveStepLedger(
+              phase: mapAiRunPhase(snap.phase),
+              headline: snap.headline ?? '正在检索论坛与核验回答…',
+              steps: mapAiStepEntries(snap.steps),
+              elapsedMs: snap.elapsedMs,
+              initiallyExpanded: true,
+              onStop: _stopGeneration,
+              onSkipTool: (tool) => setState(() => _skippedTools.add(tool)),
+            ),
+          StreamingAiMarkdown(
+            buffer: _streamBuffer,
+            placeholder: const SizedBox.shrink(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLiveTimelineView({
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<TimelineDeltaEntry> entries,
+    required Map<String, EditorialCitationData> citationsMap,
+    required String watermarkTime,
+  }) {
+    final showRunningNode = _running && _runningTarget == 'daily';
+    if (!showRunningNode && entries.isEmpty) {
+      return DejavuSurface(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              _isToday ? '今日尚无增量节点' : '该日尚未生成归档时间轴',
+              style: type.sectionHeading.copyWith(fontSize: 16),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '点击上方「${_isToday ? '✦ 检查此刻新增量' : '✦ 生成该日日报'}」，AI 将自动比对版块增量与热帖动态，在本地持久化可独立复查轨迹的活版时间轴。',
+              style: type.quoteBody.copyWith(color: tokens.inkSecondary),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (showRunningNode) _buildRunningTimelinePlaceholder(tokens, type),
+        for (var i = 0; i < entries.length; i++)
+          _TimelineDeltaNodeCard(
+            entry: entries[i],
+            isLatest: i == 0 && !showRunningNode,
+            isLast: i == entries.length - 1,
+            ledgerExpanded: _nodeLedgerExpanded[entries[i].id] ?? false,
+            onToggleLedger: () => setState(() {
+              _nodeLedgerExpanded[entries[i].id] =
+                  !(_nodeLedgerExpanded[entries[i].id] ?? false);
+            }),
+            focusedSourceKey: _focusedSourceKey,
+            matchesFocus: _matchesFocus,
+            citationsMap: citationsMap,
+            onSelectCitation: (c) => setState(() => _dockedCitation = c),
+            onPromoteTopic: (hint) => unawaited(
+              _openNewDossierOrAskSheet(
+                initialTitle: hint,
+                initialBrief: '深挖社区关于「$hint」的前因后果、主流观点与反方亲历。',
+              ),
+            ),
+          ),
+        if (entries.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 16),
+          Row(
+            children: <Widget>[
+              Expanded(child: Divider(color: tokens.borderSubtle)),
+              Flexible(
+                flex: 6,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Text(
+                    '— 截至 $watermarkTime 已追平今日全部高信噪比增量 —',
+                    textAlign: TextAlign.center,
+                    style: type.metaMono.copyWith(
+                      fontSize: 11,
+                      color: tokens.inkMuted,
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(child: Divider(color: tokens.borderSubtle)),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildRunningTimelinePlaceholder(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+  ) {
+    final snap = _liveLedger;
+    return Stack(
+      key: const Key('timeline_running_node'),
+      children: <Widget>[
+        Positioned(
+          left: 8.5,
+          top: 15,
+          bottom: 0,
+          child: Container(width: 1, color: tokens.borderStrong),
+        ),
+        Positioned(
+          left: 4,
+          top: 5,
+          child: Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              color: tokens.accentAi,
+              shape: BoxShape.circle,
+              border: Border.all(color: tokens.accentAiSoft, width: 3),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(26, 0, 0, 18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                '正在采集此刻新增量…',
+                style: type.metaMono.copyWith(
+                  fontSize: 11.5,
+                  color: tokens.accentAi,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              if (snap != null)
+                EditorialLiveStepLedger(
+                  phase: mapAiRunPhase(snap.phase),
+                  headline: snap.headline ?? '正在规划查阅路径…',
+                  steps: mapAiStepEntries(snap.steps),
+                  elapsedMs: snap.elapsedMs,
+                  initiallyExpanded: true,
+                  onStop: _stopGeneration,
+                  onSkipTool: (tool) => setState(() => _skippedTools.add(tool)),
+                ),
+              StreamingAiMarkdown(
+                buffer: _streamBuffer,
+                placeholder: const SizedBox.shrink(),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPersonalRecapView({
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required PersonalRecapPayload? recap,
+    required Map<String, EditorialCitationData> citationsMap,
+  }) {
+    if (recap == null) {
+      return DejavuSurface(
+        padding: const EdgeInsets.all(18),
+        child: Text(
+          '该日存在本地阅读足迹。点击上方「生成该日日报」即可生成个人脉络复盘、已读剧情续报与未读遗珠精选。',
+          style: type.quoteBody.copyWith(color: tokens.inkSecondary),
+        ),
+      );
+    }
+
+    final totalBoards = recap.boardDistribution.values.fold<int>(
+      0,
+      (a, b) => a + b,
+    );
+    final boardColors = <Color>[
+      tokens.accentPrimary,
+      tokens.accentAi,
+      tokens.semanticPositive,
+      tokens.inkMuted,
+    ];
+
+    return Column(
+      key: const Key('personal_recap_view'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        // Optional collapsible recap trajectory
+        if (recap.steps.isNotEmpty) ...<Widget>[
+          Align(
+            alignment: Alignment.centerRight,
+            child: _TrajectoryToggleChip(
+              key: const Key('recap_trajectory_toggle'),
+              stepCount: recap.steps.length,
+              elapsedMs: recap.elapsedMs,
+              expanded: _recapLedgerExpanded,
+              onTap: () =>
+                  setState(() => _recapLedgerExpanded = !_recapLedgerExpanded),
+            ),
+          ),
+          if (_recapLedgerExpanded) ...<Widget>[
+            const SizedBox(height: 8),
+            EditorialLiveStepLedger(
+              phase: EditorialAiProgressPhase.completed,
+              headline: recap.auditSummary,
+              receiptSummary: recap.auditSummary,
+              steps: mapAiStepEntries(recap.steps),
+              elapsedMs: recap.elapsedMs,
+              initiallyExpanded: true,
+            ),
+          ],
+          const SizedBox(height: 10),
+        ],
+        // 1. Single-line typographic reading imprint strip
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: tokens.bgSurface,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  Text(
+                    '阅读印记 · ${recap.readCount} 篇 · ${(recap.activeSeconds / 60).round()} 分钟',
+                    style: type.metaMono.copyWith(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.inkPrimary,
+                    ),
+                  ),
+                  if (totalBoards > 0)
+                    SizedBox(
+                      width: 110,
+                      height: 6,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(3),
+                        child: Row(
+                          children: <Widget>[
+                            for (
+                              var i = 0;
+                              i < recap.boardDistribution.entries.length;
+                              i++
+                            )
+                              Expanded(
+                                flex: recap.boardDistribution.entries
+                                    .elementAt(i)
+                                    .value
+                                    .clamp(1, 999),
+                                child: ColoredBox(
+                                  color: boardColors[i % boardColors.length],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
                 ],
               ),
-              const SizedBox(height: 11),
-              EditorialDatelineRule(
-                leading: _recap
-                    ? 'DAILY RECAP · 48H ARCHIVE'
-                    : _watch
-                    ? 'WATCHLIST · LIVE SIGNALS'
-                    : '24H EDITION · COMMUNITY TOPICS',
-                trailing: _source.repo.adapter.displayName,
+            ],
+          ),
+        ),
+        if (recap.summaryMd.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 14),
+          AiEditorialMarkdownView(
+            markdown: recap.summaryMd,
+            citationsByKey: citationsMap,
+            enableHoverPopover: false,
+            onSelectCitation: (c) => setState(() => _dockedCitation = c),
+          ),
+        ],
+        // 2. Followup plot continuation cards (3px accentPrimary left bar)
+        if (recap.followups.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 16),
+          Text('已读更新 · 看完后的剧情续报', style: type.microCaps),
+          const SizedBox(height: 8),
+          for (final card in recap.followups)
+            _FocusableCardWrapper(
+              matched: _matchesFocus(
+                card.citationKey != null
+                    ? <String>[card.citationKey!]
+                    : const [],
+                '${card.title} ${card.summary}',
               ),
-              const SizedBox(height: 12),
-
-              // 14-Day History Date Capsule Strip
-              if (!_watch) ...<Widget>[
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
+              hasActiveFocus: _focusedSourceKey != null,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  decoration: BoxDecoration(
+                    color: tokens.bgSurface,
+                    border: Border(
+                      left: BorderSide(color: tokens.accentPrimary, width: 3),
+                      top: BorderSide(color: tokens.borderSubtle),
+                      right: BorderSide(color: tokens.borderSubtle),
+                      bottom: BorderSide(color: tokens.borderSubtle),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      for (final (i, key) in _dates.indexed) ...<Widget>[
-                        TactilePress(
-                          enabled: _running == null,
-                          child: InkWell(
-                            onTap: _running != null
-                                ? null
-                                : () {
-                                    unawaited(HapticFeedback.selectionClick());
-                                    setState(() {
-                                      _date = key;
-                                      _edition = null;
-                                      _legacy = null;
-                                      _alerts = <EditionSource>[];
-                                      _stats = <String, int>{};
-                                      _error = null;
-                                    });
-                                    unawaited(_load());
-                                  },
-                            borderRadius: BorderRadius.circular(
-                              DejavuThemeTokens.rPill,
-                            ),
-                            hoverColor: tokens.accentAi.withValues(alpha: 0.06),
-                            splashColor: tokens.accentAi.withValues(
-                              alpha: 0.12,
-                            ),
-                            child: AnimatedContainer(
-                              duration: DejavuMotion.micro(context),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 11,
-                                vertical: 5,
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              card.title,
+                              style: type.uiLabel.copyWith(
+                                fontWeight: FontWeight.w700,
                               ),
-                              decoration: BoxDecoration(
-                                color: key == _date
-                                    ? tokens.accentAiSoft
-                                    : tokens.bgSurface,
-                                borderRadius: BorderRadius.circular(
-                                  DejavuThemeTokens.rPill,
-                                ),
-                                border: Border.all(
-                                  color: key == _date
-                                      ? tokens.accentAi.withValues(alpha: 0.42)
-                                      : tokens.borderSubtle,
+                            ),
+                          ),
+                          Text(
+                            '+${card.deltaReplies} 新回',
+                            style: type.metaMono.copyWith(
+                              fontSize: 11,
+                              color: tokens.accentPrimary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        card.summary,
+                        style: type.quoteBody.copyWith(
+                          fontSize: 12.5,
+                          color: tokens.inkSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: <Widget>[
+                          if (card.keyFloor != null)
+                            EditorialButton(
+                              label: '直达 #${card.keyFloor} 关键楼 ↗',
+                              compact: true,
+                              variant: EditorialButtonVariant.ai,
+                              onPressed: () => _openThreadById(
+                                card.threadId,
+                                title: card.title,
+                                boardId: card.boardId,
+                                postId: card.keyPostId,
+                              ),
+                            ),
+                          EditorialButton(
+                            label: '从上次位置续读 ↗',
+                            compact: true,
+                            variant: EditorialButtonVariant.subtle,
+                            onPressed: () => _openThreadById(
+                              card.threadId,
+                              title: card.title,
+                              boardId: card.boardId,
+                              postId: card.lastReadPostId,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+        // 3. Missed gems cards (3px accentAi left bar)
+        if (recap.missedGems.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 14),
+          Text('未读补看 · 昨日遗珠精选', style: type.microCaps),
+          const SizedBox(height: 8),
+          for (final gem in recap.missedGems)
+            _FocusableCardWrapper(
+              matched: _matchesFocus(
+                gem.citationKey != null ? <String>[gem.citationKey!] : const [],
+                '${gem.title} ${gem.reason}',
+              ),
+              hasActiveFocus: _focusedSourceKey != null,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  decoration: BoxDecoration(
+                    color: tokens.bgSurface,
+                    border: Border(
+                      left: BorderSide(color: tokens.accentAi, width: 3),
+                      top: BorderSide(color: tokens.borderSubtle),
+                      right: BorderSide(color: tokens.borderSubtle),
+                      bottom: BorderSide(color: tokens.borderSubtle),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        gem.title,
+                        style: type.uiLabel.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        gem.reason,
+                        style: type.quoteBody.copyWith(
+                          fontSize: 12.5,
+                          color: tokens.inkSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      EditorialButton(
+                        label: '打开补看 ↗',
+                        compact: true,
+                        variant: EditorialButtonVariant.subtle,
+                        onPressed: () => _openThreadById(
+                          gem.threadId,
+                          title: gem.title,
+                          boardId: gem.boardId,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+        // 4. Raw daily reading footprint ledger (DEFAULT EXPANDED!)
+        if (recap.rawFootprints.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 16),
+          DejavuSurface(
+            key: const Key('recap_raw_footprint_ledger'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                InkWell(
+                  key: const Key('recap_raw_footprint_header'),
+                  onTap: () => setState(
+                    () => _footprintLedgerExpanded = !_footprintLedgerExpanded,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          FLucideIcons.footprints,
+                          size: 14,
+                          color: tokens.accentPrimary,
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            '当日原始浏览足迹清单（${recap.rawFootprints.length}）',
+                            style: type.uiLabel.copyWith(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          _footprintLedgerExpanded
+                              ? FLucideIcons.chevronUp
+                              : FLucideIcons.chevronDown,
+                          size: 15,
+                          color: tokens.inkMuted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (_footprintLedgerExpanded) ...<Widget>[
+                  Divider(height: 1, color: tokens.borderSubtle),
+                  for (
+                    var i = 0;
+                    i < recap.rawFootprints.length;
+                    i++
+                  ) ...<Widget>[
+                    if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
+                    _buildRawFootprintRow(
+                      tokens: tokens,
+                      type: type,
+                      fp: recap.rawFootprints[i],
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildRawFootprintRow({
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required RecapFootprintEntry fp,
+  }) {
+    final catalog = ref.read(boardCatalogProvider);
+    final boardLabel = fp.boardId.isNotEmpty ? catalog.label(fp.boardId) : '论坛';
+    final matched = _matchesFocus(
+      fp.citationKey != null ? <String>[fp.citationKey!] : const [],
+      fp.title,
+    );
+    return _FocusableCardWrapper(
+      matched: matched,
+      hasActiveFocus: _focusedSourceKey != null,
+      child: InkWell(
+        key: Key('raw_footprint_row_${fp.threadId}'),
+        onTap: () {
+          final locator = threadTitleLocator(ref, fp.lastReadPostId);
+          widget.onOpenThread(
+            ThreadSelection(
+              threadId: fp.threadId,
+              locator: locator,
+              initialTitle: fp.title,
+              boardId: fp.boardId,
+            ),
+          );
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: tokens.bgSubtle,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                  border: Border.all(color: tokens.borderSubtle),
+                ),
+                child: Text(
+                  boardLabel,
+                  style: type.metaMono.copyWith(
+                    fontSize: 10,
+                    color: tokens.inkSecondary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  fp.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.uiLabel.copyWith(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              if (fp.staySeconds > 0) ...<Widget>[
+                const SizedBox(width: 8),
+                Text(
+                  '${(fp.staySeconds / 60).ceil()}m',
+                  style: type.metaMono.copyWith(
+                    fontSize: 11,
+                    color: tokens.inkMuted,
+                  ),
+                ),
+              ],
+              const SizedBox(width: 6),
+              Icon(FLucideIcons.arrowRight, size: 13, color: tokens.inkMuted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPinnedTrackersShelf({
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<LivingArtifact> pinnedDossiers,
+  }) {
+    final withDelta = pinnedDossiers
+        .where(
+          (d) =>
+              d.unreadDeltaCount > 0 || d.payload.deltaNote.trim().isNotEmpty,
+        )
+        .toList();
+    if (withDelta.isEmpty) {
+      return InkWell(
+        key: const Key('pinned_shelf_empty_link'),
+        onTap: () => ref
+            .read(activeIntelligenceTabProvider.notifier)
+            .set(IntelligenceHubTab.dossiers),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: tokens.bgSurface,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          child: Row(
+            children: <Widget>[
+              Icon(FLucideIcons.star, size: 13.5, color: tokens.accentAi),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  '已钉选 ${pinnedDossiers.length} 个持续追踪专题，今日暂无新异动 · 前往管理 ↗',
+                  style: type.metaMono.copyWith(
+                    fontSize: 11.5,
+                    color: tokens.inkMuted,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+      child: Container(
+        key: const Key('daily_pinned_trackers_shelf'),
+        decoration: BoxDecoration(
+          color: tokens.bgSurface,
+          border: Border(
+            top: BorderSide(color: tokens.accentAi, width: 2),
+            left: BorderSide(color: tokens.borderSubtle),
+            right: BorderSide(color: tokens.borderSubtle),
+            bottom: BorderSide(color: tokens.borderSubtle),
+          ),
+        ),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(FLucideIcons.star, size: 14, color: tokens.accentAi),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '你的持续追踪专题 · 今日新进展',
+                    style: type.uiLabel.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: tokens.accentAi,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (final d in withDelta)
+              _FocusableCardWrapper(
+                matched: _matchesFocus(
+                  d.payload.sources.map((s) => s.key),
+                  '${d.title} ${d.payload.deltaNote}',
+                ),
+                hasActiveFocus: _focusedSourceKey != null,
+                child: InkWell(
+                  key: Key('daily_pinned_item_${d.id}'),
+                  onTap: () {
+                    ref
+                        .read(activeIntelligenceTabProvider.notifier)
+                        .set(IntelligenceHubTab.dossiers);
+                    unawaited(_selectDossier(d));
+                  },
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 7),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                d.title,
+                                style: type.uiLabel.copyWith(
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              child: Text(
-                                _recap && i == 0 ? '$key · 昨日' : key,
-                                style: type.metaMono.copyWith(
-                                  color: key == _date
-                                      ? tokens.accentAi
-                                      : tokens.inkSecondary,
-                                  fontWeight: key == _date
-                                      ? FontWeight.w600
-                                      : FontWeight.w400,
+                              if (d.payload.deltaNote.isNotEmpty) ...<Widget>[
+                                const SizedBox(height: 2),
+                                Text(
+                                  d.payload.deltaNote,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: type.quoteBody.copyWith(
+                                    fontSize: 12,
+                                    color: tokens.inkSecondary,
+                                  ),
                                 ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (d.unreadDeltaCount > 0) ...<Widget>[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.accentAiSoft,
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rPill,
+                              ),
+                              border: Border.all(color: tokens.accentAiBorder),
+                            ),
+                            child: Text(
+                              '+${d.unreadDeltaCount}',
+                              style: type.metaMono.copyWith(
+                                fontSize: 10.5,
+                                color: tokens.accentAi,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDossierDirectoryRail(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+  ) {
+    final pinned = _dossiers.where((d) => d.pinned).toList();
+    final oneOff = _dossiers.where((d) => !d.pinned).toList();
+    final selectedId = _selectedDossier?.id;
+
+    return Container(
+      key: const Key('dossier_directory_rail'),
+      width: 236,
+      decoration: BoxDecoration(
+        color: tokens.bgSurface,
+        border: Border(right: BorderSide(color: tokens.borderSubtle)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: EditorialButton(
+              key: const Key('rail_new_dossier_btn'),
+              label: '＋ 新建专题研究',
+              variant: EditorialButtonVariant.ai,
+              onPressed: () => unawaited(_openNewDossierOrAskSheet()),
+            ),
+          ),
+          Divider(height: 1, color: tokens.borderSubtle),
+          Expanded(
+            child: _dossiers.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Text(
+                      '暂无专题档案。点击上方按钮发起一次跨帖深度调研或持续追踪。',
+                      style: type.quoteBody.copyWith(
+                        fontSize: 12,
+                        color: tokens.inkMuted,
+                      ),
+                    ),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 10,
+                    ),
+                    children: <Widget>[
+                      if (pinned.isNotEmpty) ...<Widget>[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+                          child: Text(
+                            '★ 持续追踪（联动日报）',
+                            style: type.microCaps.copyWith(
+                              color: tokens.accentAi,
+                            ),
+                          ),
+                        ),
+                        for (final d in pinned)
+                          _DossierRailRow(
+                            dossier: d,
+                            selected: d.id == selectedId,
+                            onTap: () => unawaited(_selectDossier(d)),
+                          ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (oneOff.isNotEmpty) ...<Widget>[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+                          child: Text(
+                            '一次性深度调研',
+                            style: type.microCaps.copyWith(
+                              color: tokens.inkMuted,
+                            ),
+                          ),
+                        ),
+                        for (final d in oneOff)
+                          _DossierRailRow(
+                            dossier: d,
+                            selected: d.id == selectedId,
+                            onTap: () => unawaited(_selectDossier(d)),
+                          ),
+                      ],
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDossierBody(
+    BuildContext context, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required bool isWide,
+    required ArtifactSourceEntry? focusedSource,
+    required Map<String, EditorialCitationData> citationsMap,
+  }) {
+    final dossier = _selectedDossier;
+    final showRunning = _running && _runningTarget == 'dossier';
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: DejavuThemeTokens.maxReadingWidth,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              // Compact horizontal selector strip on narrow screens
+              if (!isWide) ...<Widget>[
+                SizedBox(
+                  height: 36,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: <Widget>[
+                      EditorialButton(
+                        label: '＋ 新建',
+                        compact: true,
+                        variant: EditorialButtonVariant.ai,
+                        onPressed: () => unawaited(_openNewDossierOrAskSheet()),
+                      ),
+                      const SizedBox(width: 8),
+                      for (final d in _dossiers) ...<Widget>[
+                        InkWell(
+                          onTap: () => unawaited(_selectDossier(d)),
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rPill,
+                          ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: d.id == dossier?.id
+                                  ? tokens.accentAiSoft
+                                  : tokens.bgSurface,
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rPill,
+                              ),
+                              border: Border.all(
+                                color: d.id == dossier?.id
+                                    ? tokens.accentAiBorder
+                                    : tokens.borderSubtle,
+                              ),
+                            ),
+                            child: Text(
+                              '${d.pinned ? '★ ' : ''}${d.title}',
+                              style: type.uiLabel.copyWith(
+                                fontSize: 12,
+                                color: d.id == dossier?.id
+                                    ? tokens.accentAi
+                                    : tokens.inkSecondary,
                               ),
                             ),
                           ),
@@ -1350,694 +2144,1031 @@ class _EditionPageState extends ConsumerState<_EditionPage> {
                 ),
                 const SizedBox(height: 14),
               ],
-
-              // Active Live Step Ledger + Streaming Box
-              if (p != null) ...<Widget>[
+              if (_toastNotice != null) ...<Widget>[
+                EditorialStatusBanner(
+                  message: _toastNotice!,
+                  tone: EditorialBannerTone.ai,
+                  actionLabel: '知道了',
+                  onAction: () => setState(() => _toastNotice = null),
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (_error != null) ...<Widget>[
+                _buildErrorBanner(tokens, type),
+                const SizedBox(height: 12),
+              ],
+              if (focusedSource != null) ...<Widget>[
+                SourceFocusBanner(
+                  source: focusedSource,
+                  onPreview: () => setState(
+                    () =>
+                        _dockedCitation = _citationDataForSource(focusedSource),
+                  ),
+                  onClear: () => setState(() => _focusedSourceKey = null),
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (showRunning && _liveLedger != null) ...<Widget>[
                 EditorialLiveStepLedger(
-                  phase: _stepLedger != null
-                      ? mapAiRunPhase(_stepLedger!.phase)
-                      : EditorialAiProgressPhase.tooling,
-                  headline:
-                      _stepLedger?.headline != null &&
-                          _stepLedger!.headline!.trim().isNotEmpty
-                      ? _stepLedger!.headline!
-                      : p.title,
-                  elapsedMs: _stepLedger?.elapsedMs ?? 0,
-                  steps: _stepLedger != null && _stepLedger!.steps.isNotEmpty
-                      ? mapAiStepEntries(_stepLedger!.steps)
-                      : <EditorialLiveStep>[
-                          EditorialLiveStep(
-                            id: 'stage_${p.stepIndex}',
-                            title: p.title,
-                            detail: p.detail,
-                            toolName: p.canSkip ? 'peek_thread' : null,
-                            status: EditorialStepStatus.running,
-                            canSkip: p.canSkip,
-                          ),
-                        ],
-                  onStop: _running!.cancel,
-                  onSkipTool: (toolName) {
-                    setState(() => _skippedTools.add(toolName));
-                    if (toolName == 'peek_thread') _skip?.cancel();
-                  },
+                  phase: mapAiRunPhase(_liveLedger!.phase),
+                  headline: _liveLedger!.headline ?? '正在自主跨帖调研…',
+                  steps: mapAiStepEntries(_liveLedger!.steps),
+                  elapsedMs: _liveLedger!.elapsedMs,
+                  initiallyExpanded: true,
+                  onStop: _stopGeneration,
+                  onSkipTool: (tool) => setState(() => _skippedTools.add(tool)),
                 ),
-                const SizedBox(height: 12),
-                ValueListenableBuilder<String>(
-                  valueListenable: _buffer,
-                  builder: (_, text, _) {
-                    if (text.isEmpty) return const SizedBox.shrink();
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: DejavuSurface(
-                        padding: const EdgeInsets.all(18),
-                        child: StreamingAiMarkdown(
-                          buffer: _buffer,
-                          placeholder: const SizedBox.shrink(),
-                        ),
-                      ),
-                    );
-                  },
+                StreamingAiMarkdown(
+                  buffer: _streamBuffer,
+                  placeholder: const SizedBox.shrink(),
                 ),
+                const SizedBox(height: 16),
               ],
-
-              // Banners
-              if (_stale && result != null) ...<Widget>[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                  child: EditorialStatusBanner(
-                    tone: EditorialBannerTone.ai,
-                    message: '提示词已更新，可重新生成',
-                    actionLabel: '重新生成',
-                    onAction: _running == null ? _run : null,
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-              if (error != null) ...<Widget>[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                  child: EditorialStatusBanner(
-                    tone: EditorialBannerTone.warn,
-                    message: errorMessage,
-                    actionLabel: errorAction,
-                    wrapActionOnNarrow: error is LlmOutputLimitException,
-                    onAction: onErrorAction,
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-
-              // ==================== TAB 1: RECAP TOP SECTIONS ====================
-              if (_recap) ...<Widget>[
-                _buildReadingImprintCard(tokens, type),
-                if (_alerts.isNotEmpty) ...<Widget>[
-                  _buildSectionHeader(
-                    '看完后的新动态',
-                    trailing: '点击直达上次楼层',
-                    accent: tokens.accentPrimary,
-                    icon: FLucideIcons.trendingUp,
-                  ),
-                  for (final s in _alerts) ...<Widget>[
-                    _buildThreadCard(
-                      s,
-                      badgeText: '+${s.deltaReplies} 新回复',
-                      badgeColor: tokens.accentPrimary,
-                      badgeIcon: FLucideIcons.messageSquare,
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                ],
-                if (p == null && result == null) ...<Widget>[
-                  const SizedBox(height: 12),
-                  _buildEditionLeadNote(tokens, type),
-                ],
-              ],
-
-              // ==================== TAB 2: WATCHLIST CONTROLS & HITS ====================
-              if (_watch) ...<Widget>[
+              if (dossier == null)
                 DejavuSurface(
-                  padding: const EdgeInsets.all(15),
+                  padding: const EdgeInsets.all(20),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: <Widget>[
-                          Text(
-                            '已订阅主题 (${enabledTopics.length})',
-                            style: type.microCaps,
-                          ),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: <Widget>[
-                              EditorialButton(
-                                label: '管理关注主题',
-                                icon: FLucideIcons.slidersHorizontal,
-                                compact: true,
-                                variant: EditorialButtonVariant.subtle,
-                                onPressed: _running != null
-                                    ? null
-                                    : _openWatchlistSheet,
-                              ),
-                              EditorialButton(
-                                label: '同步最新帖',
-                                icon: FLucideIcons.refreshCw,
-                                compact: true,
-                                variant: EditorialButtonVariant.subtle,
-                                onPressed: _running != null
-                                    ? null
-                                    : () => _run(syncOnly: true),
-                              ),
-                            ],
-                          ),
-                        ],
+                      Text(
+                        '尚无专题活档案',
+                        style: type.sectionHeading.copyWith(fontSize: 17),
                       ),
-                      const SizedBox(height: 10),
-                      if (enabledTopics.isEmpty)
-                        Text(
-                          '尚未启用关注主题，点击「管理关注主题」添加关键词或一键导入预设。',
-                          style: type.quoteBody.copyWith(
-                            fontSize: 12.5,
-                            color: tokens.inkMuted,
-                          ),
-                        )
-                      else
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: <Widget>[
-                            for (final t in enabledTopics)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4.5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.accentAiSoft,
-                                  borderRadius: BorderRadius.circular(
-                                    DejavuThemeTokens.rPill,
-                                  ),
-                                  border: Border.all(
-                                    color: tokens.accentAi.withValues(
-                                      alpha: 0.28,
-                                    ),
-                                  ),
-                                ),
-                                child: Text(
-                                  t.title,
-                                  style: type.metaMono.copyWith(
-                                    color: tokens.accentAi,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                // Board filter + unread switch
-                DejavuSurface(
-                  color: tokens.bgSubtle.withValues(alpha: 0.65),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 13,
-                    vertical: 10,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      BoardScopePicker(
-                        catalog: _source.repo.catalog,
-                        scope: _scope,
-                        onChanged: _running != null
-                            ? null
-                            : (next) {
-                                setState(() => _scope = next);
-                                unawaited(_load());
-                              },
-                      ),
-                      const SizedBox(height: 8),
-                      Divider(height: 1, color: tokens.borderSubtle),
-                      const SizedBox(height: 8),
-                      _buildUnreadSwitchRow(tokens, type),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                // Stage 2 Directed Briefing (leads above Stage 1 hits once generated)
-                if (result != null &&
-                    result.markdown.trim().isNotEmpty) ...<Widget>[
-                  Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        maxWidth: DejavuThemeTokens.maxReadingWidth,
-                      ),
-                      child: DejavuSurface(
-                        color: Color.alphaBlend(
-                          tokens.accentAi.withValues(
-                            alpha: tokens.isDark ? 0.07 : 0.025,
-                          ),
-                          tokens.bgSurface,
-                        ),
-                        borderColor: tokens.accentAi.withValues(alpha: 0.30),
-                        padding: const EdgeInsets.all(18),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            Row(
-                              children: <Widget>[
-                                Icon(
-                                  FLucideIcons.sparkles,
-                                  size: 13,
-                                  color: tokens.accentAi,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  '主题动态简报',
-                                  style: type.microCaps.copyWith(
-                                    color: tokens.accentAi,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            if (result.auditSummary.isNotEmpty ||
-                                result.steps.isNotEmpty) ...<Widget>[
-                              EditorialLiveStepLedger(
-                                key: ValueKey<String>(
-                                  'watch_ledger_${result.dateKey}_${result.createdAt.millisecondsSinceEpoch}',
-                                ),
-                                phase: EditorialAiProgressPhase.completed,
-                                headline: result.auditSummary.isNotEmpty
-                                    ? result.auditSummary
-                                    : '已完成简报整理',
-                                receiptSummary: result.auditSummary,
-                                steps: mapAiStepEntries(result.steps),
-                                elapsedMs: result.elapsedMs,
-                                initiallyExpanded: false,
-                              ),
-                              const SizedBox(height: 10),
-                            ],
-                            AiEditorialMarkdownView(
-                              markdown: result.markdown,
-                              citationsByKey: _buildEditionCitations(result),
-                              onTapThreadTag: _cite,
-                              onTapWebCitation: (_, citation) =>
-                                  citation?.onPrimaryAction?.call(),
-                            ),
-                            const SizedBox(height: 14),
-                            Divider(height: 1, color: tokens.borderSubtle),
-                            const SizedBox(height: 8),
-                            Text(
-                              '由 ${result.model} 整理 · 基于 ${result.sources.length} 篇相关讨论',
-                              style: type.metaMono.copyWith(
-                                color: tokens.inkMuted,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                ],
-
-                // Stage 1 Grouped Hits
-                if (grouped.isEmpty && enabledTopics.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: DejavuSurface(
-                      color: tokens.bgCanvas,
-                      padding: const EdgeInsets.all(16),
-                      child: Text(
-                        '当前筛选条件下暂无命中帖子，可尝试点击「同步最新帖」或取消「仅看未读」。',
+                      const SizedBox(height: 6),
+                      Text(
+                        '点击「＋ 新建专题研究」，输入自然语言研究目标（如硬件实测、二手行情或社区长线争议），AI 将自主搜帖翻楼并生成含正反方亲历光谱的活档案。',
                         style: type.quoteBody.copyWith(
-                          fontSize: 12.5,
-                          color: tokens.inkMuted,
+                          color: tokens.inkSecondary,
                         ),
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  )
-                else
-                  for (final group in grouped.entries) ...<Widget>[
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10, bottom: 8),
-                      child: Row(
-                        children: <Widget>[
-                          Container(
-                            width: 3,
-                            height: 14,
-                            decoration: BoxDecoration(
-                              color: tokens.accentAi,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '${group.key} · ${group.value.length} 篇',
-                            style: type.uiLabel.copyWith(
-                              color: tokens.accentAi,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    for (final h in group.value) ...<Widget>[
-                      _buildThreadCard(
-                        EditionSource(
-                          h.thread.id,
-                          h.thread.boardId,
-                          h.thread.title,
-                        ),
-                        detail:
-                            '${_source.repo.catalog.label(h.thread.boardId)} · ${h.velocity.toStringAsFixed(1)} 回复/小时',
-                        showUnreadDot: h.isUnread,
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                  ],
-              ],
-
-              // ==================== TAB 3: EMPTY LEAD NOTE ====================
-              if (!_recap &&
-                  !_watch &&
-                  p == null &&
-                  result == null) ...<Widget>[
-                _buildEditionLeadNote(tokens, type),
-                const SizedBox(height: 14),
-              ],
-
-              // ==================== GENERATED EDITION OUTPUT ====================
-              if (result != null) ...<Widget>[
-                if (_recap) ...<Widget>[
-                  if (result.read.isNotEmpty) ...<Widget>[
-                    _buildSectionHeader(
-                      '昨日已读脉络',
-                      trailing: '${result.read.length} 篇足迹',
-                      icon: FLucideIcons.bookOpen,
-                    ),
-                    for (final s in result.read) ...<Widget>[
-                      _buildThreadCard(
-                        s,
-                        detail: s.excerpt.isEmpty
-                            ? null
-                            : ThreadSummaryService.extractLeadBrief(
-                                s.excerpt,
-                                maxChars: 120,
-                              ),
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                  ],
-                  if (result.missedHighlights.isNotEmpty) ...<Widget>[
-                    _buildSectionHeader(
-                      '昨日遗珠',
-                      trailing: '结合你的阅读偏好精选',
-                      icon: FLucideIcons.sparkles,
-                    ),
-                    for (final s in result.missedHighlights) ...<Widget>[
-                      _buildThreadCard(
-                        s,
-                        badgeText: _cachedFirstPages.contains(s.threadId)
-                            ? '已缓存首页'
-                            : null,
-                        badgeColor: tokens.semanticPositive,
-                        badgeIcon: FLucideIcons.zap,
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                  ],
-                ],
-
-                // Structured Topic Cluster Cards
-                if (result.cards.isNotEmpty) ...<Widget>[
-                  _buildSectionHeader(
-                    '聚合专题',
-                    trailing: '展开查看关联原帖',
-                    icon: FLucideIcons.layoutGrid,
-                  ),
-                  for (final (idx, card) in result.cards.indexed) ...<Widget>[
-                    DejavuSurface(
-                      borderColor: tokens.borderSubtle,
-                      child: ExpansionTile(
-                        shape: const Border(),
-                        collapsedShape: const Border(),
-                        tilePadding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-                        childrenPadding: const EdgeInsets.fromLTRB(
-                          14,
-                          0,
-                          14,
-                          14,
-                        ),
-                        trailing: const Icon(
-                          FLucideIcons.chevronDown,
-                          size: 16,
-                        ),
-                        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-                        iconColor: tokens.accentAi,
-                        collapsedIconColor: tokens.inkSecondary,
-                        leading: Container(
-                          width: 30,
-                          height: 30,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: tokens.accentAiSoft,
-                            borderRadius: BorderRadius.circular(
-                              DejavuThemeTokens.rSm,
-                            ),
-                            border: Border.all(
-                              color: tokens.accentAi.withValues(alpha: 0.28),
-                            ),
-                          ),
-                          child: Text(
-                            '${idx + 1}'.padLeft(2, '0'),
-                            style: type.metaMono.copyWith(
-                              color: tokens.accentAi,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        title: Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: <Widget>[
-                            Text(
-                              card.title,
-                              style: type.sectionHeading.copyWith(
-                                fontSize: 15.5,
-                              ),
-                            ),
-                            if (card.references.isNotEmpty)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 1.5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.bgSubtle,
-                                  borderRadius: BorderRadius.circular(
-                                    DejavuThemeTokens.rPill,
-                                  ),
-                                ),
-                                child: Text(
-                                  '${card.references.length} 篇相关',
-                                  style: type.metaMono.copyWith(
-                                    fontSize: 10,
-                                    color: tokens.inkMuted,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                        subtitle: Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            ThreadSummaryService.extractLeadBrief(
-                              card.body,
-                              maxChars: 100,
-                            ),
-                            style: type.quoteBody.copyWith(
-                              fontSize: 12.5,
-                              color: tokens.inkSecondary,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        children: <Widget>[
-                          Divider(height: 1, color: tokens.borderSubtle),
-                          const SizedBox(height: 12),
-                          AiEditorialMarkdownView(
-                            markdown: card.body,
-                            citationsByKey: _buildEditionCitations(result),
-                            onTapThreadTag: _cite,
-                            onTapWebCitation: (_, citation) =>
-                                citation?.onPrimaryAction?.call(),
-                          ),
-                          if (card.references.isNotEmpty) ...<Widget>[
-                            const SizedBox(height: 12),
-                            Text('专题关联原帖', style: type.microCaps),
-                            const SizedBox(height: 7),
-                            for (final i in card.references) ...<Widget>[
-                              _buildThreadCard(
-                                result.sources[i - 1],
-                                citation: i,
-                                insetCanvas: true,
-                              ),
-                              const SizedBox(height: 6),
-                            ],
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                ],
-
-                // Full Archival Markdown Prose (680px measure; Watchlist renders above hits)
-                if (!_watch && result.markdown.trim().isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 10),
-                  Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        maxWidth: DejavuThemeTokens.maxReadingWidth,
-                      ),
-                      child: DejavuSurface(
-                        borderColor: tokens.borderSubtle,
-                        padding: const EdgeInsets.all(20),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            if (result.cards.isNotEmpty) ...<Widget>[
-                              Text(
-                                '完整版面正文',
-                                style: type.microCaps.copyWith(
-                                  color: tokens.accentAi,
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                            ],
-                            if (result.auditSummary.isNotEmpty ||
-                                result.steps.isNotEmpty) ...<Widget>[
-                              EditorialLiveStepLedger(
-                                key: ValueKey<String>(
-                                  'edition_ledger_${widget.tab.name}_${result.dateKey}_${result.createdAt.millisecondsSinceEpoch}',
-                                ),
-                                phase: EditorialAiProgressPhase.completed,
-                                headline: result.auditSummary.isNotEmpty
-                                    ? result.auditSummary
-                                    : '已完成刊物撰写',
-                                receiptSummary: result.auditSummary,
-                                steps: mapAiStepEntries(result.steps),
-                                elapsedMs: result.elapsedMs,
-                                initiallyExpanded: false,
-                              ),
-                              const SizedBox(height: 12),
-                            ],
-                            AiEditorialMarkdownView(
-                              markdown: result.markdown,
-                              citationsByKey: _buildEditionCitations(result),
-                              onTapThreadTag: _cite,
-                              onTapWebCitation: (_, citation) =>
-                                  citation?.onPrimaryAction?.call(),
-                            ),
-                            const SizedBox(height: 14),
-                            Divider(height: 1, color: tokens.borderSubtle),
-                            const SizedBox(height: 9),
-                            Text(
-                              '由 ${result.model} 撰写 · 涵盖 ${result.sources.length} 篇讨论',
-                              style: type.metaMono.copyWith(
-                                color: tokens.inkMuted,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-
-              // Legacy Digest Archive (Read-only Compatibility)
-              if (_legacy != null) ...<Widget>[
-                const SizedBox(height: 14),
-                DejavuSurface(
-                  child: ExpansionTile(
-                    shape: const Border(),
-                    collapsedShape: const Border(),
-                    tilePadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 4,
-                    ),
-                    childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    trailing: const Icon(FLucideIcons.chevronDown, size: 16),
-                    leading: Icon(
-                      FLucideIcons.archive,
-                      size: 15,
-                      color: tokens.inkSecondary,
-                    ),
-                    title: Text('历史每日简报', style: type.uiLabel),
-                    children: <Widget>[
-                      AiEditorialMarkdownView(
-                        markdown: _legacy!.digestMd,
-                        onTapThreadTag: (tag) {
-                          final i = int.tryParse(tag.substring(1));
-                          for (final h in _legacy!.highlights) {
-                            if (h.index == i) {
-                              _open(
-                                EditionSource(h.threadId, h.boardId, h.title),
-                              );
-                            }
-                          }
-                        },
                       ),
                     ],
                   ),
+                )
+              else
+                _buildDossierDetail(
+                  tokens: tokens,
+                  type: type,
+                  dossier: dossier,
+                  citationsMap: citationsMap,
                 ),
-              ],
             ],
           ),
         ),
       ),
     );
   }
+
+  Widget _buildDossierDetail({
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required LivingArtifact dossier,
+    required Map<String, EditorialCitationData> citationsMap,
+  }) {
+    final p = dossier.payload;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text(
+          dossier.pinned
+              ? 'PINNED LIVING DOSSIER · 持续追踪'
+              : 'LIVING DOSSIER · 深度调研',
+          style: type.microCaps.copyWith(color: tokens.accentAi),
+        ),
+        const SizedBox(height: 4),
+        Text(dossier.title, style: type.masthead.copyWith(fontSize: 22)),
+        if (dossier.brief.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 6),
+          Text(
+            dossier.brief,
+            style: type.quoteBody.copyWith(color: tokens.inkSecondary),
+          ),
+        ],
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            EditorialButton(
+              key: const Key('dossier_pin_toggle_btn'),
+              label: dossier.pinned ? '★ 持续追踪中' : '☆ 开启持续追踪',
+              compact: true,
+              variant: dossier.pinned
+                  ? EditorialButtonVariant.ai
+                  : EditorialButtonVariant.subtle,
+              onPressed: () => unawaited(_togglePinDossier(dossier)),
+            ),
+            EditorialButton(
+              key: const Key('dossier_export_md_btn'),
+              label: '导出 .md',
+              icon: FLucideIcons.download,
+              compact: true,
+              variant: EditorialButtonVariant.subtle,
+              onPressed: () => unawaited(_exportArtifact(dossier)),
+            ),
+            EditorialButton(
+              key: const Key('dossier_refresh_btn'),
+              label: '↻ 检查新进展',
+              compact: true,
+              variant: EditorialButtonVariant.ai,
+              onPressed: _running
+                  ? null
+                  : () => unawaited(_refreshSelectedDossier(dossier)),
+            ),
+            if (p.steps.isNotEmpty)
+              _TrajectoryToggleChip(
+                key: const Key('dossier_trajectory_toggle'),
+                stepCount: p.steps.length,
+                elapsedMs: p.elapsedMs,
+                expanded: _dossierLedgerExpanded,
+                onTap: () => setState(
+                  () => _dossierLedgerExpanded = !_dossierLedgerExpanded,
+                ),
+              ),
+          ],
+        ),
+        if (_dossierLedgerExpanded && p.steps.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          EditorialLiveStepLedger(
+            phase: EditorialAiProgressPhase.completed,
+            headline: p.auditSummary,
+            receiptSummary: p.auditSummary,
+            steps: mapAiStepEntries(p.steps),
+            elapsedMs: p.elapsedMs,
+            initiallyExpanded: true,
+          ),
+        ],
+        if (p.deltaNote.trim().isNotEmpty) ...<Widget>[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: tokens.accentAiSoft,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              border: Border.all(color: tokens.accentAiBorder),
+            ),
+            child: Text(
+              '最新增量动态：${p.deltaNote}',
+              style: type.uiLabel.copyWith(
+                fontSize: 12.5,
+                color: tokens.inkPrimary,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 16),
+        if (p.summaryMd.trim().isEmpty)
+          DejavuSurface(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              '此追踪专题尚未生成首次研判报告，点击上方「↻ 检查新进展」立即开始自主跨帖调研。',
+              style: type.quoteBody.copyWith(color: tokens.inkSecondary),
+            ),
+          )
+        else ...<Widget>[
+          _FocusableCardWrapper(
+            matched: _matchesFocus(const [], p.summaryMd),
+            hasActiveFocus: _focusedSourceKey != null,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text('核心研判', style: type.microCaps),
+                const SizedBox(height: 6),
+                AiEditorialMarkdownView(
+                  markdown: p.summaryMd,
+                  citationsByKey: citationsMap,
+                  enableHoverPopover: false,
+                  onSelectCitation: (c) => setState(() => _dockedCitation = c),
+                ),
+              ],
+            ),
+          ),
+          if (p.consensusMd.isNotEmpty || p.minorityMd.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 16),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final sideBySide = constraints.maxWidth >= 560;
+                final consensusCard = _SpectrumCard(
+                  title: '◉ 主流共识',
+                  accent: tokens.semanticPositive,
+                  markdown: p.consensusMd.isEmpty
+                      ? '暂无明显主流一致结论。'
+                      : p.consensusMd,
+                  citationsMap: citationsMap,
+                  matched: _matchesFocus(const [], p.consensusMd),
+                  hasActiveFocus: _focusedSourceKey != null,
+                  onSelectCitation: (c) => setState(() => _dockedCitation = c),
+                );
+                final minorityCard = _SpectrumCard(
+                  title: '◈ 少数派与反方亲历',
+                  accent: tokens.accentPrimary,
+                  markdown: p.minorityMd.isEmpty ? '暂无显著反方亲历记录。' : p.minorityMd,
+                  citationsMap: citationsMap,
+                  matched: _matchesFocus(const [], p.minorityMd),
+                  hasActiveFocus: _focusedSourceKey != null,
+                  onSelectCitation: (c) => setState(() => _dockedCitation = c),
+                );
+                if (sideBySide) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Expanded(child: consensusCard),
+                      const SizedBox(width: 12),
+                      Expanded(child: minorityCard),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    consensusCard,
+                    const SizedBox(height: 10),
+                    minorityCard,
+                  ],
+                );
+              },
+            ),
+          ],
+        ],
+        if (dossier.qaTurns.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 20),
+          _buildQaTurnsSection(
+            tokens: tokens,
+            type: type,
+            artifact: dossier,
+            citationsMap: citationsMap,
+          ),
+        ],
+        if (_running && _runningTarget == 'qa') ...<Widget>[
+          const SizedBox(height: 18),
+          _buildRunningQaPlaceholder(tokens, type),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildQaTurnsSection({
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required LivingArtifact artifact,
+    required Map<String, EditorialCitationData> citationsMap,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        EditorialDatelineRule(
+          leading: 'GROUNDED FOLLOW-UP',
+          trailing: '${artifact.qaTurns.length} 轮追问',
+        ),
+        const SizedBox(height: 12),
+        for (final turn in artifact.qaTurns) ...<Widget>[
+          Align(
+            alignment: Alignment.centerRight,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: tokens.bgSubtle,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                border: Border.all(color: tokens.borderSubtle),
+              ),
+              child: Text(
+                turn.question,
+                style: type.uiLabel.copyWith(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.only(left: 12),
+            decoration: BoxDecoration(
+              border: Border(
+                left: BorderSide(color: tokens.accentAiBorder, width: 2),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (turn.steps.isNotEmpty || turn.elapsedMs > 0) ...<Widget>[
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: _TrajectoryToggleChip(
+                      key: Key('qa_turn_trajectory_toggle_${turn.id}'),
+                      stepCount: turn.steps.length,
+                      elapsedMs: turn.elapsedMs,
+                      expanded: _qaTurnLedgerExpanded[turn.id] ?? false,
+                      onTap: () => setState(() {
+                        _qaTurnLedgerExpanded[turn.id] =
+                            !(_qaTurnLedgerExpanded[turn.id] ?? false);
+                      }),
+                    ),
+                  ),
+                  if ((_qaTurnLedgerExpanded[turn.id] ?? false) &&
+                      turn.steps.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 6),
+                    EditorialLiveStepLedger(
+                      phase: EditorialAiProgressPhase.completed,
+                      headline: turn.auditSummary,
+                      receiptSummary: turn.auditSummary,
+                      steps: mapAiStepEntries(turn.steps),
+                      elapsedMs: turn.elapsedMs,
+                      initiallyExpanded: true,
+                    ),
+                  ],
+                  const SizedBox(height: 6),
+                ],
+                AiEditorialMarkdownView(
+                  markdown: turn.answerMd,
+                  citationsByKey: citationsMap,
+                  enableHoverPopover: false,
+                  onSelectCitation: (c) => setState(() => _dockedCitation = c),
+                ),
+                if (turn.isGlobalAsk) ...<Widget>[
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: EditorialButton(
+                      key: Key('promote_turn_${turn.id}'),
+                      label: '升格为专题档案 ↗',
+                      compact: true,
+                      variant: EditorialButtonVariant.subtle,
+                      onPressed: () => unawaited(
+                        _promoteTurnToDossier(turn, artifact.payload.sources),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildErrorBanner(DejavuThemeTokens tokens, DejavuTypography type) {
+    final err = _error;
+    if (err is LlmOutputLimitException) {
+      return EditorialStatusBanner(
+        message: '回答触发单次输出上限（${err.limit} Token），已完整保留旧档案。',
+        tone: EditorialBannerTone.warn,
+        actionLabel: '调整输出上限',
+        onAction: () =>
+            unawaited(AiEngineSettingsPage.openAtOutputLimit(context)),
+      );
+    }
+    return EditorialStatusBanner(
+      message: '$err',
+      tone: EditorialBannerTone.danger,
+      actionLabel: '前往设置',
+      onAction: widget.onOpenSettings,
+    );
+  }
+
+  String _formatHm(DateTime dt) =>
+      '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
 }
 
-class _HoverThreadSurface extends StatefulWidget {
-  const _HoverThreadSurface({
-    required this.onTap,
-    required this.childBuilder,
-    this.insetCanvas = false,
+class _TwoCorePillSwitch extends StatelessWidget {
+  const _TwoCorePillSwitch({
+    required this.active,
+    required this.dossierCount,
+    required this.onChange,
   });
 
-  final VoidCallback onTap;
-  final Widget Function(bool hovered) childBuilder;
-  final bool insetCanvas;
+  final IntelligenceHubTab active;
+  final int dossierCount;
+  final ValueChanged<IntelligenceHubTab> onChange;
 
   @override
-  State<_HoverThreadSurface> createState() => _HoverThreadSurfaceState();
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return Container(
+      padding: const EdgeInsets.all(2.5),
+      decoration: BoxDecoration(
+        color: tokens.bgSubtle,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm + 2),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          for (final choice in IntelligenceHubTab.values)
+            InkWell(
+              key: Key('hub_tab_${choice.name}'),
+              onTap: () => onChange(choice),
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              child: AnimatedContainer(
+                duration: DejavuMotion.micro(context),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4.5,
+                ),
+                decoration: BoxDecoration(
+                  color: active == choice
+                      ? tokens.bgSurface
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                  border: Border.all(
+                    color: active == choice
+                        ? tokens.accentAiBorder
+                        : Colors.transparent,
+                  ),
+                ),
+                child: Text(
+                  choice == IntelligenceHubTab.dossiers && dossierCount > 0
+                      ? '${choice.title} $dossierCount'
+                      : choice.title,
+                  style: type.uiLabel.copyWith(
+                    fontSize: 12,
+                    fontWeight: active == choice
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                    color: active == choice
+                        ? tokens.accentAi
+                        : tokens.inkSecondary,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
-class _HoverThreadSurfaceState extends State<_HoverThreadSurface> {
+/// Zero-capsule editorial underline tab ribbon for historical dates with footprint.
+class _HistoricalUnderlineRibbon extends StatelessWidget {
+  const _HistoricalUnderlineRibbon({
+    required this.active,
+    required this.readCount,
+    required this.followupCount,
+    required this.onSelect,
+  });
+
+  final _HistoricalSubTab active;
+  final int readCount;
+  final int followupCount;
+  final ValueChanged<_HistoricalSubTab> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final recapLabel = followupCount > 0
+        ? '个人回顾（$readCount 篇 · $followupCount 追更）'
+        : (readCount > 0 ? '个人回顾（$readCount 篇）' : '个人回顾');
+
+    Widget buildTab({
+      required Key key,
+      required String label,
+      required bool selected,
+      required Color accent,
+      required bool showDot,
+      required VoidCallback onTap,
+    }) {
+      return InkWell(
+        key: key,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: selected ? accent : Colors.transparent,
+                width: 2,
+              ),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (showDot) ...<Widget>[
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: tokens.accentPrimary,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                style: type.uiLabel.copyWith(
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? accent : tokens.inkSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      key: const Key('historical_underline_ribbon'),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+      ),
+      child: Wrap(
+        spacing: 20,
+        children: <Widget>[
+          buildTab(
+            key: const Key('historical_tab_timeline'),
+            label: '活版时间轴',
+            selected: active == _HistoricalSubTab.timeline,
+            accent: tokens.accentAi,
+            showDot: false,
+            onTap: () => onSelect(_HistoricalSubTab.timeline),
+          ),
+          buildTab(
+            key: const Key('historical_tab_recap'),
+            label: recapLabel,
+            selected: active == _HistoricalSubTab.recap,
+            accent: tokens.accentPrimary,
+            showDot: true,
+            onTap: () => onSelect(_HistoricalSubTab.recap),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TrajectoryToggleChip extends StatelessWidget {
+  const _TrajectoryToggleChip({
+    required this.stepCount,
+    required this.elapsedMs,
+    required this.expanded,
+    required this.onTap,
+    super.key,
+  });
+
+  final int stepCount;
+  final int elapsedMs;
+  final bool expanded;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final sec = (elapsedMs / 1000).toStringAsFixed(1);
+    final meta = stepCount > 0 ? '$stepCount步 · ${sec}s' : '${sec}s';
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: expanded ? tokens.accentAiSoft : tokens.bgSubtle,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+          border: Border.all(
+            color: expanded ? tokens.accentAiBorder : tokens.borderSubtle,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              '轨迹 · $meta',
+              style: type.metaMono.copyWith(
+                fontSize: 10.5,
+                color: expanded ? tokens.accentAi : tokens.inkMuted,
+                fontWeight: expanded ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
+            const SizedBox(width: 3),
+            Icon(
+              expanded ? FLucideIcons.chevronUp : FLucideIcons.chevronDown,
+              size: 12,
+              color: expanded ? tokens.accentAi : tokens.inkMuted,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TimelineDeltaNodeCard extends StatefulWidget {
+  const _TimelineDeltaNodeCard({
+    required this.entry,
+    required this.isLatest,
+    required this.isLast,
+    required this.ledgerExpanded,
+    required this.onToggleLedger,
+    required this.focusedSourceKey,
+    required this.matchesFocus,
+    required this.citationsMap,
+    required this.onSelectCitation,
+    required this.onPromoteTopic,
+  });
+
+  final TimelineDeltaEntry entry;
+  final bool isLatest;
+  final bool isLast;
+  final bool ledgerExpanded;
+  final VoidCallback onToggleLedger;
+  final String? focusedSourceKey;
+  final bool Function(Iterable<String> keys, String rawText) matchesFocus;
+  final Map<String, EditorialCitationData> citationsMap;
+  final ValueChanged<EditorialCitationData> onSelectCitation;
+  final ValueChanged<String> onPromoteTopic;
+
+  @override
+  State<_TimelineDeltaNodeCard> createState() => _TimelineDeltaNodeCardState();
+}
+
+class _TimelineDeltaNodeCardState extends State<_TimelineDeltaNodeCard> {
   bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    final baseBg = widget.insetCanvas ? tokens.bgCanvas : tokens.bgSurface;
+    final type = DejavuTypography.of(context);
+    final e = widget.entry;
+    final hasFocus = widget.focusedSourceKey != null;
+    final baseOpacity = (widget.isLatest || _hovered || hasFocus) ? 1.0 : 0.84;
 
+    final dotSize = widget.isLatest ? 10.0 : 8.0;
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: TactilePress(
-        child: DejavuSurface(
-          color: _hovered
-              ? Color.alphaBlend(
-                  tokens.accentAi.withValues(
-                    alpha: tokens.isDark ? 0.07 : 0.025,
+      child: AnimatedOpacity(
+        opacity: baseOpacity,
+        duration: const Duration(milliseconds: 160),
+        child: Stack(
+          children: <Widget>[
+            if (!widget.isLast)
+              Positioned(
+                left: 8.5,
+                top: 5 + dotSize,
+                bottom: 0,
+                child: Container(width: 1, color: tokens.borderStrong),
+              ),
+            Positioned(
+              left: 9 - dotSize / 2,
+              top: 5,
+              child: Container(
+                width: dotSize,
+                height: dotSize,
+                decoration: BoxDecoration(
+                  color: widget.isLatest
+                      ? tokens.accentAi
+                      : tokens.borderStrong,
+                  shape: BoxShape.circle,
+                  border: widget.isLatest
+                      ? Border.all(color: tokens.accentAiSoft, width: 3)
+                      : null,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(26, 0, 0, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  // Header label row with independent node-level trajectory toggle
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      Text(
+                        e.windowLabel,
+                        style: type.metaMono.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: widget.isLatest
+                              ? FontWeight.w700
+                              : FontWeight.w600,
+                          color: widget.isLatest
+                              ? tokens.accentAi
+                              : tokens.inkSecondary,
+                        ),
+                      ),
+                      if (e.steps.isNotEmpty || e.elapsedMs > 0)
+                        _TrajectoryToggleChip(
+                          key: Key('node_trajectory_toggle_${e.id}'),
+                          stepCount: e.steps.length,
+                          elapsedMs: e.elapsedMs,
+                          expanded: widget.ledgerExpanded,
+                          onTap: widget.onToggleLedger,
+                        ),
+                    ],
                   ),
-                  baseBg,
-                )
-              : baseBg,
-          borderColor: _hovered
-              ? tokens.accentAi.withValues(alpha: 0.36)
-              : tokens.borderSubtle,
-          borderRadius: DejavuThemeTokens.rMd,
-          child: InkWell(
-            onTap: widget.onTap,
-            hoverColor: Colors.transparent,
-            splashColor: tokens.accentAi.withValues(alpha: 0.10),
-            child: widget.childBuilder(_hovered),
+                  if (widget.ledgerExpanded && e.steps.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Container(
+                      key: Key('node_trajectory_ledger_${e.id}'),
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: EditorialLiveStepLedger(
+                        phase: EditorialAiProgressPhase.completed,
+                        headline: e.auditSummary,
+                        receiptSummary: e.auditSummary,
+                        steps: mapAiStepEntries(e.steps),
+                        elapsedMs: e.elapsedMs,
+                        initiallyExpanded: true,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  if (e.items.isNotEmpty)
+                    for (final item in e.items)
+                      _buildDeltaItem(tokens, type, item)
+                  else
+                    _FocusableCardWrapper(
+                      matched: widget.matchesFocus(const [], e.markdown),
+                      hasActiveFocus: hasFocus,
+                      child: AiEditorialMarkdownView(
+                        markdown: e.markdown,
+                        citationsByKey: widget.citationsMap,
+                        enableHoverPopover: false,
+                        onSelectCitation: widget.onSelectCitation,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDeltaItem(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    TimelineDeltaItem item,
+  ) {
+    final hasFocus = widget.focusedSourceKey != null;
+    final matched = widget.matchesFocus(
+      item.citationKeys,
+      '${item.headline} ${item.body}',
+    );
+    final tagColor = switch (item.tag) {
+      '剧情反转' || '已读追更' => tokens.accentPrimary,
+      '行情异动' => tokens.semanticPositive,
+      _ => tokens.accentAi,
+    };
+
+    return _FocusableCardWrapper(
+      matched: matched,
+      hasActiveFocus: hasFocus,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        decoration: BoxDecoration(
+          color: (hasFocus && matched) ? tokens.accentAiSoft : tokens.bgSurface,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+          border: Border.all(
+            color: (hasFocus && matched)
+                ? tokens.accentAiBorder
+                : tokens.borderSubtle,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Wrap(
+              spacing: 7,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                if (item.tag.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.softTint(tagColor),
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rXs,
+                      ),
+                      border: Border.all(color: tokens.softBorder(tagColor)),
+                    ),
+                    child: Text(
+                      item.tag,
+                      style: type.metaMono.copyWith(
+                        fontSize: 10,
+                        color: tagColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                Text(
+                  item.headline,
+                  style: type.uiLabel.copyWith(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            if (item.body.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 6),
+              AiEditorialMarkdownView(
+                markdown: item.body,
+                citationsByKey: widget.citationsMap,
+                enableHoverPopover: false,
+                onSelectCitation: widget.onSelectCitation,
+              ),
+            ],
+            if (item.promoteTopicHint != null &&
+                item.promoteTopicHint!.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerRight,
+                child: InkWell(
+                  onTap: () => widget.onPromoteTopic(item.promoteTopicHint!),
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 2,
+                    ),
+                    child: Text(
+                      '深挖成专题 ↗',
+                      style: type.metaMono.copyWith(
+                        fontSize: 11,
+                        color: tokens.accentAi,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FocusableCardWrapper extends StatelessWidget {
+  const _FocusableCardWrapper({
+    required this.matched,
+    required this.hasActiveFocus,
+    required this.child,
+  });
+
+  final bool matched;
+  final bool hasActiveFocus;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    if (!hasActiveFocus) return child;
+    return AnimatedOpacity(
+      opacity: matched ? 1.0 : 0.30,
+      duration: const Duration(milliseconds: 180),
+      child: matched
+          ? Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  left: BorderSide(color: tokens.accentAi, width: 2),
+                ),
+              ),
+              padding: const EdgeInsets.only(left: 6),
+              child: child,
+            )
+          : child,
+    );
+  }
+}
+
+class _DossierRailRow extends StatelessWidget {
+  const _DossierRailRow({
+    required this.dossier,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final LivingArtifact dossier;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return InkWell(
+      key: Key('dossier_rail_row_${dossier.id}'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? tokens.bgActive : Colors.transparent,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        ),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                dossier.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: type.uiLabel.copyWith(
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? tokens.inkPrimary : tokens.inkSecondary,
+                ),
+              ),
+            ),
+            if (dossier.unreadDeltaCount > 0) ...<Widget>[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: tokens.accentAiSoft,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+                  border: Border.all(color: tokens.accentAiBorder),
+                ),
+                child: Text(
+                  '+${dossier.unreadDeltaCount}',
+                  style: type.metaMono.copyWith(
+                    fontSize: 10,
+                    color: tokens.accentAi,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SpectrumCard extends StatelessWidget {
+  const _SpectrumCard({
+    required this.title,
+    required this.accent,
+    required this.markdown,
+    required this.citationsMap,
+    required this.matched,
+    required this.hasActiveFocus,
+    required this.onSelectCitation,
+  });
+
+  final String title;
+  final Color accent;
+  final String markdown;
+  final Map<String, EditorialCitationData> citationsMap;
+  final bool matched;
+  final bool hasActiveFocus;
+  final ValueChanged<EditorialCitationData> onSelectCitation;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return _FocusableCardWrapper(
+      matched: matched,
+      hasActiveFocus: hasActiveFocus,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          decoration: BoxDecoration(
+            color: tokens.bgSurface,
+            border: Border(
+              top: BorderSide(color: accent, width: 2),
+              left: BorderSide(color: tokens.borderSubtle),
+              right: BorderSide(color: tokens.borderSubtle),
+              bottom: BorderSide(color: tokens.borderSubtle),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                title,
+                style: type.uiLabel.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: accent,
+                  fontSize: 12.5,
+                ),
+              ),
+              const SizedBox(height: 6),
+              AiEditorialMarkdownView(
+                markdown: markdown,
+                citationsByKey: citationsMap,
+                enableHoverPopover: false,
+                onSelectCitation: onSelectCitation,
+              ),
+            ],
           ),
         ),
       ),

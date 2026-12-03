@@ -1,7 +1,7 @@
 # 应用外壳、窗口管理与自适应布局（`app-shell`）
 
 > 状态：M3.2–M3.5、M4.3 & v4.0 双端走查精修已全部实现  
-> 核对日期：2026-11-29\
+> 核对日期：2026-12-04  \
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §4–6、[`docs/interaction-spec.md`](../interaction-spec.md) §2–3
 
 ## 实现锚点
@@ -41,7 +41,7 @@
 
 - 工作台的列表 Navigator 在 Compact 与桌面布局间复用，作者栈、未读筛选、分页及列表位置随窗口缩放保留。读帖和列表快捷键只调用当前有效的组件回调；旧阅读器退场不影响新阅读器。[导航](../../apps/dejavu/lib/core/app.dart)、[快捷键](../../apps/dejavu/lib/core/keyboard_shortcuts.dart)、[双端回归](../../apps/dejavu/test/settings_test.dart)
 
-- [命令面板](../../apps/dejavu/lib/features/command_palette/command_palette_dialog.dart) 可直接进入三个情报分区。桌面待机封面优先展示本地昨日回顾导语。[组合根](../../apps/dejavu/lib/core/providers.dart) 装配提示词、会话、关注主题与刊期归档 Store。
+- [命令面板](../../apps/dejavu/lib/features/command_palette/command_palette_dialog.dart) 提供「AI 情报 · 日报（活版时间轴）」「AI 情报 · 专题（活档案与持续追踪）」「向全论坛发问（Ask Forum）」直达项；[桌面待机封面](../../apps/dejavu/lib/core/idle_editorial_cover.dart)优先展示今日最新活版时间轴导语，缺省回退昨日回顾导语；[全局快捷键](../../apps/dejavu/lib/core/keyboard_shortcuts.dart)在情报页执行 `Esc` 逐层关闭（弹窗 → 失焦 → 停靠证据坞 → 来源抽屉 → 清除双向聚焦）；[组合根](../../apps/dejavu/lib/core/providers.dart) 装配 `livingArtifactStoreProvider` 与 `intelligenceHubKeyboardHandleProvider`。
 
 - Linux 启动按已选密钥存储方式恢复 AI 配置。旧版未保存选择时优先读取密钥环，若没有可用密钥，再识别用户先前保存的应用专用 0600 普通文件。显式选择仅在内存保存后，重启保持空密钥。[设置状态](../../apps/dejavu/lib/core/settings_state.dart) · [重启回归](../../apps/dejavu/test/settings_test.dart)
 

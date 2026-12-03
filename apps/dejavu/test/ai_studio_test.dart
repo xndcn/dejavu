@@ -698,7 +698,7 @@ void main() {
   );
 
   testWidgets(
-    'Intelligence hub opens topic citations, imports watchlist topics and saves a directed briefing',
+    'Unified IntelligenceHubPage: live timeline independent node trajectories, pinned dossier shelf, historical footprint underline tabs, collapsible sources drawer with bidirectional focus, new dossier sheet, composer Q&A, 3 themes & 320dp 1.5x zero overflow',
     (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{
         'llmModel': 'gpt-6.1-terra',
@@ -706,10 +706,13 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final db = DejavuDatabase(NativeDatabase.memory());
       final tmp = Directory.systemTemp.createTempSync('dejavu_hub_test_');
-      final now = DateTime.now().subtract(const Duration(hours: 1));
+      final now = DateTime.now();
+      final todayKey = localDateKey(now);
+      final yesterday = DateTime(now.year, now.month, now.day - 1, 12);
+      final yesterdayKey = localDateKey(yesterday);
+      final twoDaysAgo = DateTime(now.year, now.month, now.day - 2, 12);
+      final twoDaysAgoKey = localDateKey(twoDaysAgo);
 
-      final today = DateTime.now();
-      final previousDay = DateTime(today.year, today.month, today.day - 1, 12);
       final adapter = _ListStubAdapter(<String, ThreadListPage>{
         '2': ThreadListPage(
           boardId: '2',
@@ -741,7 +744,7 @@ void main() {
               title: '[出] HHKB Hybrid Type-S ¥1250 包邮',
               authorName: 'seller',
               authorId: '2',
-              createdDate: previousDay,
+              createdDate: yesterday,
               replyCount: 15,
               viewCount: 400,
               lastPostAt: now,
@@ -760,7 +763,7 @@ void main() {
         minSpacing: Duration.zero,
         maxSpacing: Duration.zero,
       );
-      DateTime readClock = previousDay;
+      DateTime readClock = yesterday;
       final repo = ForumRepository(
         adapter: adapter,
         clock: () => readClock,
@@ -768,15 +771,231 @@ void main() {
         scheduler: scheduler,
         reparser: const DiscuzIsolateReparser(useIsolate: false),
       );
-      // Pre-populate cached lists
       await repo.refreshThreadList('2', page: 1);
       await repo.refreshThreadList('6', page: 1);
+      // Seed reading footprint ONLY for yesterday (twoDaysAgo intentionally has NO footprint).
       await repo.saveReadProgress(
         threadId: 't_hot_1',
         lastReadReplyCount: 30,
         lastReadPostId: 'old-floor',
       );
       readClock = now;
+
+      final livingStore = DriftLivingArtifactStore(db);
+      final nowMs = now.toUtc().millisecondsSinceEpoch;
+
+      // 1) Seed today's Daily Chronicle with TWO independent timeline delta nodes + sources.
+      await livingStore.save(
+        LivingArtifact(
+          siteId: repo.siteId,
+          id: LivingArtifact.dailyId(todayKey),
+          kind: LivingArtifactKind.daily,
+          dateKey: todayKey,
+          title: '今日活版时间轴',
+          watermarkMs: nowMs,
+          payload: LivingArtifactPayload(
+            timelineEntries: <TimelineDeltaEntry>[
+              TimelineDeltaEntry(
+                id: 'node_evening',
+                windowLabel: '14:00 → 21:05 · 晚间增量',
+                createdAtMs: nowMs,
+                watermarkFromMs: nowMs - 3600000,
+                watermarkToMs: nowMs,
+                markdown: '### [剧情反转] Linux 桌面工具横评反转\n多楼实测 Wayland 更流畅 [T1]',
+                items: const <TimelineDeltaItem>[
+                  TimelineDeltaItem(
+                    headline: 'Linux 桌面工具横评反转',
+                    body: '多楼实测 Wayland 更流畅 [T1]',
+                    tag: '剧情反转',
+                    citationKeys: <String>['T1'],
+                    promoteTopicHint: 'Linux 桌面工具',
+                  ),
+                ],
+                steps: const <AiStepEntry>[
+                  AiStepEntry(
+                    id: 'ev_s1',
+                    phase: AiRunPhase.tooling,
+                    title: '晚间步骤：get_board_delta',
+                    status: AiStepStatus.done,
+                  ),
+                ],
+                elapsedMs: 2500,
+                auditSummary: '晚间增量完成 · 1步 · 2.5s',
+              ),
+              TimelineDeltaEntry(
+                id: 'node_morning',
+                windowLabel: '08:00 → 14:00 · 午间增量',
+                createdAtMs: nowMs - 7200000,
+                watermarkFromMs: nowMs - 14400000,
+                watermarkToMs: nowMs - 7200000,
+                markdown: '### [行情异动] HHKB 成交下探\n买卖区多笔好价 [T2]',
+                items: const <TimelineDeltaItem>[
+                  TimelineDeltaItem(
+                    headline: 'HHKB 成交下探',
+                    body: '买卖区多笔好价 [T2]',
+                    tag: '行情异动',
+                    citationKeys: <String>['T2'],
+                  ),
+                ],
+                steps: const <AiStepEntry>[
+                  AiStepEntry(
+                    id: 'am_s1',
+                    phase: AiRunPhase.tooling,
+                    title: '午间步骤：search_forum_cache',
+                    status: AiStepStatus.done,
+                  ),
+                ],
+                elapsedMs: 1200,
+                auditSummary: '午间增量完成 · 1步 · 1.2s',
+              ),
+            ],
+            sources: const <ArtifactSourceEntry>[
+              ArtifactSourceEntry(
+                key: 'T1',
+                origin: ArtifactSourceOrigin.userRead,
+                title: '开源 Linux 桌面效率工具年度横评',
+                excerpt: 'Wayland 在高刷屏下表现稳定',
+                meta: 'Discovery',
+                threadId: 't_hot_1',
+                boardId: '2',
+              ),
+              ArtifactSourceEntry(
+                key: 'T2',
+                origin: ArtifactSourceOrigin.agentDiscovered,
+                title: '[出] HHKB Hybrid Type-S ¥1250 包邮',
+                excerpt: '成色 99 新，静电容手感佳',
+                meta: 'Buy & Sell',
+                threadId: 't_trade_1',
+                boardId: '6',
+              ),
+            ],
+            suggestedFollowups: const <String>['Wayland 还有哪些兼容性坑？'],
+          ),
+          createdAtMs: nowMs,
+          updatedAtMs: nowMs,
+        ),
+      );
+
+      // 2) Seed yesterday's Daily Chronicle WITH PersonalRecap & raw footprints.
+      await livingStore.save(
+        LivingArtifact(
+          siteId: repo.siteId,
+          id: LivingArtifact.dailyId(yesterdayKey),
+          kind: LivingArtifactKind.daily,
+          dateKey: yesterdayKey,
+          title: '$yesterdayKey 社区日报',
+          watermarkMs: yesterday.toUtc().millisecondsSinceEpoch,
+          payload: const LivingArtifactPayload(
+            timelineEntries: <TimelineDeltaEntry>[
+              TimelineDeltaEntry(
+                id: 'hist_y1',
+                windowLabel: '昨日 · 全日精编',
+                createdAtMs: 1000,
+                watermarkFromMs: 500,
+                watermarkToMs: 1000,
+                markdown: '### [新爆热帖] 昨日社区讨论\n重点回顾 [T1]',
+                items: <TimelineDeltaItem>[
+                  TimelineDeltaItem(
+                    headline: '昨日社区讨论',
+                    body: '重点回顾 [T1]',
+                    tag: '新爆热帖',
+                    citationKeys: <String>['T1'],
+                  ),
+                ],
+              ),
+            ],
+            recap: PersonalRecapPayload(
+              readCount: 1,
+              activeSeconds: 900,
+              boardDistribution: <String, int>{'2': 1},
+              summaryMd: '昨日主要聚焦 Linux 桌面生态。',
+              followups: <RecapFollowupCard>[
+                RecapFollowupCard(
+                  threadId: 't_hot_1',
+                  boardId: '2',
+                  title: '开源 Linux 桌面效率工具年度横评',
+                  deltaReplies: 38,
+                  summary: '后续新增了 38 条关于输入法的实测结论。',
+                  keyFloor: 45,
+                  keyPostId: 'pid_45',
+                  lastReadPostId: 'old-floor',
+                  citationKey: 'T1',
+                ),
+              ],
+              missedGems: <RecapMissedGemCard>[
+                RecapMissedGemCard(
+                  threadId: 't_trade_1',
+                  boardId: '6',
+                  title: '[出] HHKB Hybrid Type-S ¥1250 包邮',
+                  reason: '近期少见低价包邮成色佳',
+                  citationKey: 'T2',
+                ),
+              ],
+              rawFootprints: <RecapFootprintEntry>[
+                RecapFootprintEntry(
+                  threadId: 't_hot_1',
+                  boardId: '2',
+                  title: '开源 Linux 桌面效率工具年度横评',
+                  lastReadPostId: 'old-floor',
+                  staySeconds: 300,
+                  replyDelta: 38,
+                  citationKey: 'T1',
+                ),
+              ],
+            ),
+            sources: <ArtifactSourceEntry>[
+              ArtifactSourceEntry(
+                key: 'T1',
+                origin: ArtifactSourceOrigin.userRead,
+                title: '开源 Linux 桌面效率工具年度横评',
+                threadId: 't_hot_1',
+                boardId: '2',
+              ),
+            ],
+          ),
+          createdAtMs: 1000,
+          updatedAtMs: 1000,
+        ),
+      );
+
+      // 3) Seed a Pinned Living Dossier with unread delta so it appears in Today's bottom shelf.
+      await livingStore.save(
+        LivingArtifact(
+          siteId: repo.siteId,
+          id: 'dossier:mac_m4',
+          kind: LivingArtifactKind.dossier,
+          title: 'Mac Mini M4 行情追踪',
+          brief: '持续追踪二手行情与静音实测',
+          pinned: true,
+          unreadDeltaCount: 2,
+          payload: const LivingArtifactPayload(
+            summaryMd: '综合研判：性价比突出 [T1]',
+            consensusMd: '多数坛友认可静音表现与能耗比 [T1]',
+            minorityMd: '少数派反馈扩展口偏少且低配内存吃紧 [T2]',
+            deltaNote: '今日新增 2 条低价成交汇报',
+            sources: <ArtifactSourceEntry>[
+              ArtifactSourceEntry(
+                key: 'T1',
+                origin: ArtifactSourceOrigin.agentDiscovered,
+                title: 'Mac Mini M4 实测帖',
+                threadId: 't_hot_1',
+                boardId: '2',
+              ),
+            ],
+            steps: <AiStepEntry>[
+              AiStepEntry(
+                id: 'dos_s1',
+                phase: AiRunPhase.tooling,
+                title: '专题步骤：search_forum_remote',
+                status: AiStepStatus.done,
+              ),
+            ],
+            elapsedMs: 1800,
+          ),
+          createdAtMs: nowMs,
+          updatedAtMs: nowMs,
+        ),
+      );
 
       final deps = AppDependencies(
         adapter: adapter,
@@ -799,32 +1018,35 @@ void main() {
         if (tmp.existsSync()) tmp.deleteSync(recursive: true);
       });
 
-      var truncateEdition = false;
+      var truncateOutput = false;
+      var llmCallCount = 0;
       LlmProvider buildProvider(AppSettings _) => _StubLlmProvider(
         onStream: (_) async* {
-          if (truncateEdition) {
+          llmCallCount++;
+          if (truncateOutput) {
             yield const LlmChunk(finishReason: 'length');
             return;
           }
-          yield const LlmChunk(
+          yield LlmChunk(
             text:
-                '## 今日头条\n'
-                '- **[T1] Linux 桌面工具横评**：社区围绕 Wayland 与快捷键展开热议。\n\n'
-                '## Buy & Sell 行情雷达\n'
-                '- **[T2] HHKB 好价**：成色良好且包邮。\n',
-            usage: LlmUsage(promptTokens: 200, completionTokens: 80),
+                '## 核心研判\n最新追踪结论 #$llmCallCount [T1]\n'
+                '## 主流共识\n社区口碑整体稳定 [T1]\n'
+                '## 少数派与反方亲历\n少数样本反馈噪音问题 [T2]',
+            usage: const LlmUsage(promptTokens: 160, completionTokens: 70),
             finishReason: 'stop',
           );
         },
         onChat: (_, _) async => const LlmResponse(
-          text:
-              '[{"id":"T1","cluster":"桌面效率","pitch":"极客热议年度效率工作流"},{"id":"T2","cluster":"外设好价","pitch":"HHKB 近期低价包邮"}]',
-          usage: LlmUsage(promptTokens: 150, completionTokens: 60),
+          text: '回答正文 [T1]',
+          usage: LlmUsage(promptTokens: 120, completionTokens: 50),
           finishReason: 'stop',
         ),
       );
 
       ThreadSelection? opened;
+      await tester.binding.setSurfaceSize(const Size(1280, 860));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -851,12 +1073,6 @@ void main() {
         ),
       );
 
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 60)),
-      );
-      await tester.pump();
-
       Future<void> settleStore() async {
         for (var i = 0; i < 5; i++) {
           await tester.pump(const Duration(milliseconds: 50));
@@ -864,51 +1080,168 @@ void main() {
             () => Future<void>.delayed(const Duration(milliseconds: 20)),
           );
         }
-        await tester.pump();
+        await tester.pumpAndSettle();
       }
 
       await settleStore();
-      expect(find.text('生成昨日回顾'), findsOneWidget);
-      await tester.tap(find.text('+38 新回复'));
-      expect(opened?.locator, const ContainingPost('old-floor'));
-      await tester.tap(find.text('生成昨日回顾'));
-      await settleStore();
-      expect(find.text('预窥遗珠第 1 页'), findsWidgets);
-      await tester.tap(
-        find.byKey(const Key('editorial_step_skip_peek_thread')),
-      );
-      await settleStore();
-      final savedRecap = (await DriftDailyRecapStore(
-        db,
-      ).load(repo.siteId, localDateKey(previousDay)))!;
-      expect(savedRecap.read.single.threadId, 't_hot_1');
-      expect(savedRecap.steps, isNotEmpty);
-      expect(adapter.peekCancelled, isTrue);
-      // Completed Daily Recap exposes expandable step ledger ("轨迹") inside the prose card.
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('editorial_step_ledger_header')),
-        220,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('轨迹'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('editorial_step_ledger_header')));
-      await tester.pumpAndSettle();
+
+      // A. Top two-core switch ("日报" / "专题") and NO legacy "关注雷达" tab.
+      expect(find.byKey(const Key('hub_tab_daily')), findsOneWidget);
+      expect(find.byKey(const Key('hub_tab_dossiers')), findsOneWidget);
+      expect(find.text('关注雷达'), findsNothing);
+      expect(find.text('今日活版时间轴'), findsOneWidget);
+
+      // B. Independent node-level trajectory expand/collapse on Today's Live Timeline.
       expect(
-        find.byKey(const Key('editorial_step_ledger_timeline')),
+        find.byKey(const Key('node_trajectory_toggle_node_evening')),
         findsOneWidget,
       );
-      await tester.tap(find.text('社区专题').first);
+      expect(
+        find.byKey(const Key('node_trajectory_toggle_node_morning')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('node_trajectory_ledger_node_evening')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('node_trajectory_ledger_node_morning')),
+        findsNothing,
+      );
+      // Expand evening node ONLY -> morning node stays collapsed!
+      await tester.tap(
+        find.byKey(const Key('node_trajectory_toggle_node_evening')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('node_trajectory_ledger_node_evening')),
+        findsOneWidget,
+      );
+      expect(find.text('晚间步骤：get_board_delta'), findsOneWidget);
+      expect(
+        find.byKey(const Key('node_trajectory_ledger_node_morning')),
+        findsNothing,
+      );
+      // Expand morning node independently -> both expanded, then collapse evening.
+      await tester.tap(
+        find.byKey(const Key('node_trajectory_toggle_node_morning')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('午间步骤：search_forum_cache'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const Key('node_trajectory_toggle_node_evening')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('node_trajectory_ledger_node_evening')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('node_trajectory_ledger_node_morning')),
+        findsOneWidget,
+      );
+
+      // C. Sources drawer default collapsed on desktop -> open -> focus source -> close drawer -> anti-disorientation banner persists -> clear focus.
+      expect(
+        find.byKey(const Key('intelligence_sources_drawer')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const Key('hub_sources_toggle_btn')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('intelligence_sources_drawer')),
+        findsOneWidget,
+      );
+      expect(find.text('你已读过的原帖 · 1'), findsOneWidget);
+      expect(find.text('AI 自主翻读与新发现 · 1'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('source_card_T1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('source_focus_banner')), findsOneWidget);
+      expect(find.textContaining('来源 (2) · 已聚焦'), findsOneWidget);
+
+      // Close drawer -> anti-disorientation banner MUST remain visible!
+      await tester.tap(find.byKey(const Key('sources_drawer_close_btn')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('intelligence_sources_drawer')),
+        findsNothing,
+      );
+      expect(find.byKey(const Key('source_focus_banner')), findsOneWidget);
+
+      // Preview excerpt opens docked evidence bar above composer.
+      await tester.tap(find.byKey(const Key('source_focus_preview_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('docked_evidence_bar')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('docked_evidence_close_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('docked_evidence_bar')), findsNothing);
+
+      // Clear focus removes banner.
+      await tester.tap(find.byKey(const Key('source_focus_clear_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('source_focus_banner')), findsNothing);
+
+      // D. Historical date WITH footprint shows underline ribbon + Personal Recap with default-expanded raw footprint ledger.
+      await tester.tap(find.byKey(Key('date_ruler_$yesterdayKey')));
       await settleStore();
-      expect(find.text('此刻实时增速榜'), findsNothing);
-      await tester.tap(find.text('生成专题简报'));
+      expect(
+        find.byKey(const Key('historical_underline_ribbon')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('historical_tab_recap')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('personal_recap_view')), findsOneWidget);
+      expect(find.textContaining('阅读印记 · 1 篇 · 15 分钟'), findsOneWidget);
+      expect(find.text('已读更新 · 看完后的剧情续报'), findsOneWidget);
+      expect(find.text('未读补看 · 昨日遗珠精选'), findsOneWidget);
+      // Raw footprint ledger is DEFAULT EXPANDED!
+      expect(
+        find.byKey(const Key('raw_footprint_row_t_hot_1')),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('raw_footprint_row_t_hot_1')),
+      );
+      await tester.tap(find.byKey(const Key('raw_footprint_row_t_hot_1')));
+      await tester.pumpAndSettle();
+      expect(opened?.threadId, 't_hot_1');
+      expect(opened?.locator, const ContainingPost('old-floor'));
+
+      // Historical date WITHOUT footprint hides Personal Recap underline ribbon!
+      await tester.tap(find.byKey(Key('date_ruler_$twoDaysAgoKey')));
       await settleStore();
-      truncateEdition = true;
-      await tester.tap(find.text('重新生成').first);
+      expect(
+        find.byKey(const Key('historical_underline_ribbon')),
+        findsNothing,
+      );
+
+      // E. Return to Today -> verify Pinned Dossiers shelf at bottom -> click jumps to Dossiers & clears unreadDeltaCount.
+      await tester.tap(find.byKey(Key('date_ruler_$todayKey')));
       await settleStore();
+      final pinnedShelf = find.byKey(const Key('daily_pinned_trackers_shelf'));
+      await tester.ensureVisible(pinnedShelf);
+      expect(pinnedShelf, findsOneWidget);
+      expect(find.text('Mac Mini M4 行情追踪'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const Key('daily_pinned_item_dossier:mac_m4')),
+      );
+      await settleStore();
+
+      // Now on Dossiers tab with desktop directory rail + Core / Consensus / Minority cards.
+      expect(find.byKey(const Key('dossier_directory_rail')), findsOneWidget);
+      expect(find.text('◉ 主流共识'), findsOneWidget);
+      expect(find.text('◈ 少数派与反方亲历'), findsOneWidget);
+      final afterOpen = await livingStore.load(repo.siteId, 'dossier:mac_m4');
+      expect(afterOpen!.unreadDeltaCount, 0);
+
+      // Output limit truncation on dossier refresh preserves old dossier & navigates to output limit setting.
+      truncateOutput = true;
+      await tester.tap(find.byKey(const Key('dossier_refresh_btn')));
+      await settleStore();
+      expect(find.text('调整输出上限'), findsOneWidget);
       await tester.tap(find.text('调整输出上限'));
       await tester.pumpAndSettle();
-      expect(find.byType(Dialog), findsNothing);
       expect(find.text('AI 引擎、工坊与账本'), findsOneWidget);
       expect(
         find.byKey(const Key('settings_max_output_tokens')).hitTestable(),
@@ -916,55 +1249,85 @@ void main() {
       );
       await tester.pageBack();
       await tester.pumpAndSettle();
-      truncateEdition = false;
-      final card = find.widgetWithText(ExpansionTile, '今日头条');
-      expect(card, findsOneWidget);
-      await tester.tap(card);
+      truncateOutput = false;
+
+      // F. New Dossier / Ask Forum adaptive sheet launches & creates a new dossier.
+      await tester.tap(find.byKey(const Key('hub_ask_or_new_btn')));
       await tester.pumpAndSettle();
-      final source = find.text('开源 Linux 桌面效率工具年度横评').first;
-      await tester.ensureVisible(source);
-      await tester.tap(source);
-      expect(opened?.threadId, 't_hot_1');
-      await tester.tap(find.text('关注雷达').first);
-      await settleStore();
-      await tester.tap(find.text('管理关注主题'));
-      await settleStore();
-      await tester.enterText(find.widgetWithText(TextField, '主题名称'), '测试主题');
-      await tester.enterText(find.widgetWithText(TextField, '关键词'), 'HHKB');
-      await tester.tap(find.text('添加主题'));
-      await settleStore();
-      await tester.tap(find.byTooltip('删除 测试主题'));
-      await settleStore();
-      expect(find.text('测试主题'), findsNothing);
-      await tester.tap(find.text('导入推荐预设'));
-      await settleStore();
-      await tester.tap(find.text('完成'));
-      await tester.pumpAndSettle();
-      // This post matches both the hardware and technology subscriptions.
-      expect(find.text('开源 Linux 桌面效率工具年度横评'), findsNWidgets(2));
-      await repo.saveReadProgress(threadId: 't_hot_1', lastReadReplyCount: 68);
-      await settleStore();
-      await tester.tap(find.byType(EditorialSwitch));
-      await settleStore();
-      expect(find.text('开源 Linux 桌面效率工具年度横评'), findsNothing);
-      await tester.tap(find.byType(EditorialSwitch));
-      await settleStore();
-      final generate = find.text('生成定向简报');
-      await tester.ensureVisible(generate);
-      await tester.tap(generate);
-      await settleStore();
-      expect(
-        (await DriftWatchlistBriefingStore(
-          db,
-        ).load(repo.siteId, ''))?.sources.first.threadId,
-        't_hot_1',
+      expect(find.byKey(const Key('new_dossier_brief_input')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('new_dossier_title_input')),
+        'NAS 静音硬盘',
       );
-      await tester.tap(find.text('昨日回顾').first);
-      await settleStore();
-      await tester.binding.setSurfaceSize(const Size(320, 640));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.enterText(
+        find.byKey(const Key('new_dossier_brief_input')),
+        '调研近三个月社区对 NAS 静音硬盘的温度与噪音反馈',
+      );
       await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
+      await tester.tap(find.byKey(const Key('new_dossier_submit_btn')));
+      await settleStore();
+      expect(find.text('NAS 静音硬盘'), findsWidgets);
+
+      // G. Bottom composer dock supports follow-up Q&A on current dossier and Global Ask mode.
+      await tester.enterText(
+        find.byKey(const Key('intelligence_composer_input')),
+        '西数红盘和希捷酷狼哪个更安静？',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('composer_send_btn')));
+      await settleStore();
+      expect(find.text('西数红盘和希捷酷狼哪个更安静？'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('composer_mode_global')));
+      await tester.pump();
+      await tester.enterText(
+        find.byKey(const Key('intelligence_composer_input')),
+        '全站最近讨论最多的路由器型号是什么？',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('composer_send_btn')));
+      await settleStore();
+      expect(find.text('全站最近讨论最多的路由器型号是什么？'), findsOneWidget);
+
+      // H. Verify all 3 traditional themes (素宣 / 松烟 / 玄漆) + 320dp 1.5x narrow screen produce zero overflow!
+      // Set surface size FIRST so the existing desktop tree doesn't re-layout with 1.5x before MediaQuery updates,
+      // and wrap each theme in a fresh MediaQuery(size: 320x640, textScaler: 1.5x).
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      for (final themeTokens in DejavuThemeTokens.builtInThemes) {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDependenciesProvider.overrideWithValue(deps),
+              appSettingsProvider.overrideWith(
+                () => AppSettingsController(
+                  prefs: prefs,
+                  initialSecretStore: deps.secretStore,
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(themeTokens),
+              home: MediaQuery(
+                data: const MediaQueryData(
+                  size: Size(320, 640),
+                  textScaler: TextScaler.linear(1.5),
+                ),
+                child: Scaffold(
+                  body: IntelligenceHubPage(
+                    onOpenThread: (_) {},
+                    onOpenSettings: () {},
+                    providerBuilder: buildProvider,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await settleStore();
+        expect(tester.takeException(), isNull);
+      }
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));

@@ -9,6 +9,7 @@ export 'src/discuz7_adapter.dart';
 export 'src/gbk.dart';
 export 'src/http_client_factory.dart';
 export 'src/page_guard.dart';
+export 'src/search_parser.dart';
 export 'src/thread_list_parser.dart';
 export 'src/thread_page_parser.dart';
 export 'src/user_profile_parser.dart';

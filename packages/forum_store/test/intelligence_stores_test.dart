@@ -343,7 +343,7 @@ void main() {
 
       final db = DejavuDatabase(NativeDatabase(file));
       addTearDown(db.close);
-      expect(db.schemaVersion, 10);
+      expect(db.schemaVersion, 11);
 
       final store = DriftSummaryStore(db);
       final legacy = await store.load('4d4y', 't_v8');
@@ -434,4 +434,321 @@ void main() {
       expect(watchLoaded.elapsedMs, 1200);
     },
   );
+
+  test(
+    'v10 to v11 migrates enabled watchlist topics into pinned living dossiers, survives reopen & eviction, and supports loadBoardDelta & searchLocalMemory',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('dejavu_v11_migrate');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/v10.sqlite');
+
+      // Seed a v10 database (without ai_living_artifact) containing enabled & disabled watchlist topics.
+      final v10 = DejavuDatabase(NativeDatabase(file));
+      await v10.customStatement('DROP TABLE ai_living_artifact');
+      await v10.customStatement(
+        '''INSERT INTO ai_watchlist_topic VALUES ('4d4y','w1','NAS 存储','["NAS","群晖"]','2',1,0,1700000000000)''',
+      );
+      await v10.customStatement(
+        '''INSERT INTO ai_watchlist_topic VALUES ('4d4y','w2','停用主题','["停用"]','all',0,1,1700000001000)''',
+      );
+      await v10.customStatement('PRAGMA user_version=10');
+      await v10.close();
+
+      // Upgrade to v11.
+      var db = DejavuDatabase(NativeDatabase(file));
+      expect(db.schemaVersion, 11);
+      final artifactStore = DriftLivingArtifactStore(db);
+      final migrated = await artifactStore.listPinnedDossiers('4d4y');
+      expect(migrated, hasLength(1));
+      expect(migrated.single.id, 'dossier:wl_w1');
+      expect(migrated.single.title, 'NAS 存储');
+      expect(migrated.single.pinned, isTrue);
+      expect(migrated.single.boardScope.ids, const {'2'});
+      expect(migrated.single.brief, contains('NAS'));
+      expect(migrated.single.brief, contains('群晖'));
+
+      // Persist a LivingArtifact with multiple timeline entries (independent steps) + QA turns.
+      final daily = LivingArtifact(
+        siteId: '4d4y',
+        id: LivingArtifact.dailyId('2026-12-03'),
+        kind: LivingArtifactKind.daily,
+        dateKey: '2026-12-03',
+        title: '今日活版时间轴',
+        watermarkMs: 1796280000000,
+        payload: const LivingArtifactPayload(
+          timelineEntries: <TimelineDeltaEntry>[
+            TimelineDeltaEntry(
+              id: 'delta_2',
+              windowLabel: '14:00 → 21:05 · 晚间增量',
+              createdAtMs: 1796280000000,
+              watermarkFromMs: 1796254800000,
+              watermarkToMs: 1796280000000,
+              markdown: '## 晚间新增\nMac Mini 行情反转 [T1]',
+              items: <TimelineDeltaItem>[
+                TimelineDeltaItem(
+                  headline: 'Mac Mini 行情反转',
+                  body: '价格跌破 3500',
+                  tag: '行情异动',
+                  citationKeys: <String>['T1'],
+                  promoteTopicHint: 'Mac Mini M4 二手行情追踪',
+                ),
+              ],
+              steps: <AiStepEntry>[
+                AiStepEntry(
+                  id: 's1',
+                  phase: AiRunPhase.tooling,
+                  title: '拉取版块增量',
+                  status: AiStepStatus.done,
+                  toolName: 'get_board_delta',
+                  durationMs: 420,
+                ),
+              ],
+              elapsedMs: 1850,
+              auditSummary: '已查阅 1 组增量 · 1.9s',
+              model: 'gpt-test',
+            ),
+            TimelineDeltaEntry(
+              id: 'delta_1',
+              windowLabel: '08:00 → 14:00 · 午间增量',
+              createdAtMs: 1796254800000,
+              watermarkFromMs: 1796233200000,
+              watermarkToMs: 1796254800000,
+              markdown: '## 午间新增\n讨论 NAS 硬盘静音 [T2]',
+              steps: <AiStepEntry>[
+                AiStepEntry(
+                  id: 's0',
+                  phase: AiRunPhase.tooling,
+                  title: '检索本地记忆',
+                  status: AiStepStatus.done,
+                  toolName: 'search_local_memory',
+                  durationMs: 90,
+                ),
+              ],
+              elapsedMs: 900,
+              auditSummary: '已完成生成 · 0.9s',
+              model: 'gpt-test',
+            ),
+          ],
+          sources: <ArtifactSourceEntry>[
+            ArtifactSourceEntry(
+              key: 'T1',
+              origin: ArtifactSourceOrigin.agentDiscovered,
+              title: 'Mac Mini M4 降价讨论',
+              threadId: '1001',
+              boardId: '6',
+            ),
+          ],
+          suggestedFollowups: <String>['Mac Mini 最低成交价是多少？'],
+        ),
+        qaTurns: const <ArtifactQaTurn>[
+          ArtifactQaTurn(
+            id: 'q1',
+            question: '硬盘静音推荐哪款？',
+            answerMd: '西数红盘 Plus [T2]',
+            elapsedMs: 650,
+            model: 'gpt-test',
+          ),
+        ],
+        createdAtMs: 1796254800000,
+        updatedAtMs: 1796280000000,
+      );
+      await artifactStore.save(daily);
+
+      // Add post_cache + run full eviction + reopen DB to verify zero loss.
+      await db.customStatement(
+        "INSERT INTO post_cache(site_id,post_id,thread_id,sort_key,author_name,author_id,posted_at_ms,raw_html,content_json,parser_version,content_hash,fetched_at_ms) VALUES('4d4y','p99','1001',1,'a','1',1,'body','{}',1,'h',1)",
+      );
+      await db.close();
+
+      db = DejavuDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+      expect(await CacheEvictor(db, maxBytes: 0).evictIfNeeded(), 1);
+      await HistoryPruner(db).prune(DateTime.utc(2027, 1, 1));
+
+      final reloadedStore = DriftLivingArtifactStore(db);
+      final restoredDaily = await reloadedStore.loadDaily('4d4y', '2026-12-03');
+      expect(restoredDaily, isNotNull);
+      expect(restoredDaily!.payload.timelineEntries, hasLength(2));
+      expect(
+        restoredDaily.payload.timelineEntries[0].steps.single.toolName,
+        'get_board_delta',
+      );
+      expect(
+        restoredDaily.payload.timelineEntries[1].steps.single.toolName,
+        'search_local_memory',
+      );
+      expect(restoredDaily.qaTurns.single.question, '硬盘静音推荐哪款？');
+      expect(
+        (await reloadedStore
+                .watchByKind('4d4y', LivingArtifactKind.dossier)
+                .first)
+            .single
+            .id,
+        'dossier:wl_w1',
+      );
+      await reloadedStore.save(
+        migrated.single.copyWith(
+          unreadDeltaCount: 3,
+          updatedAtMs: 1796280000000,
+        ),
+      );
+      expect(
+        (await reloadedStore.load('4d4y', 'dossier:wl_w1'))!.unreadDeltaCount,
+        3,
+      );
+      await reloadedStore.clearUnreadDelta('4d4y', 'dossier:wl_w1');
+      expect(
+        (await reloadedStore.load('4d4y', 'dossier:wl_w1'))!.unreadDeltaCount,
+        0,
+      );
+
+      // Verify ForumRepository.loadBoardDelta & searchLocalMemory.
+      final now = DateTime.utc(2026, 12, 3, 12, 0);
+      final repo = ForumRepository(
+        adapter: _StubSearchAdapter(),
+        db: db,
+        scheduler: RequestScheduler(
+          minSpacing: Duration.zero,
+          maxSpacing: Duration.zero,
+        ),
+        clock: () => now,
+      );
+      await db.customStatement(
+        "INSERT INTO thread_meta(site_id,thread_id,board_id,title,author_name,author_id,created_date_ms,reply_count,view_count,last_post_at_ms,last_poster_name,fetched_at_ms) VALUES('4d4y','t_new','2','Mac Mini M4 深度评测','alice','1',?,?,?,?,'bob',?)",
+        [
+          now.subtract(const Duration(hours: 2)).millisecondsSinceEpoch,
+          30,
+          500,
+          now.subtract(const Duration(minutes: 10)).millisecondsSinceEpoch,
+          now.millisecondsSinceEpoch,
+        ],
+      );
+      await db.customStatement(
+        "INSERT INTO thread_stat_snapshot VALUES('4d4y','t_new',?,10,200)",
+        [now.subtract(const Duration(hours: 1)).millisecondsSinceEpoch],
+      );
+      await db.customStatement(
+        "INSERT INTO thread_stat_snapshot VALUES('4d4y','t_new',?,30,500)",
+        [now.millisecondsSinceEpoch],
+      );
+      await db.customStatement(
+        "INSERT INTO read_state(site_id,thread_id,last_read_post_id,last_opened_at_ms,last_read_reply_count) VALUES('4d4y','t_new','p10',?,12)",
+        [now.subtract(const Duration(hours: 1)).millisecondsSinceEpoch],
+      );
+
+      final delta = await repo.loadBoardDelta(
+        boardIds: const <String>['2'],
+        since: now.subtract(const Duration(hours: 4)),
+      );
+      expect(delta.newThreads.map((t) => t.id), contains('t_new'));
+      expect(delta.surgingThreads.first.measured, isTrue);
+      expect(delta.surgingThreads.first.repliesPerHour, closeTo(20.0, 0.5));
+      expect(delta.updatedReadThreads.single.deltaReplies, 18);
+
+      // Seed summary & daily read log and verify searchLocalMemory across all scopes.
+      await DriftSummaryStore(db).save(
+        StoredSummary(
+          siteId: '4d4y',
+          threadId: 't_new',
+          coveredUntilSortKey: 10,
+          coveredPostCount: 5,
+          summaryMd: 'Mac Mini M4 功耗极低适合做静音主机',
+          postIdsBySequence: const <int, String>{1: 'p1'},
+          mode: SummaryMode.standard,
+          model: 'gpt',
+          promptVersion: 2,
+          createdAt: now,
+        ),
+      );
+      await db.customStatement(
+        "INSERT INTO daily_read_log VALUES('4d4y','2026-12-03','t_new',?,?,12,'p10')",
+        [
+          now.subtract(const Duration(hours: 1)).millisecondsSinceEpoch,
+          now.millisecondsSinceEpoch,
+        ],
+      );
+
+      final allHits = await repo.searchLocalMemory(query: 'Mac Mini');
+      expect(allHits.map((h) => h.sourceType).toSet(), {
+        'summary',
+        'artifact',
+        'footprint',
+      });
+
+      final remoteRes = await repo.searchRemoteThreads(
+        const ForumSearchQuery(keyword: 'Mac Mini'),
+      );
+      expect(remoteRes.remoteUsed, isTrue);
+      expect(remoteRes.page.items.map((t) => t.id), contains('remote_1'));
+      expect(remoteRes.page.items.map((t) => t.id), contains('t_new'));
+
+      await reloadedStore.delete('4d4y', 'dossier:wl_w1');
+      expect(await reloadedStore.load('4d4y', 'dossier:wl_w1'), isNull);
+    },
+  );
+}
+
+final class _StubSearchAdapter implements SearchForumAdapter {
+  @override
+  String get siteId => '4d4y';
+  @override
+  String get displayName => '4D4Y';
+  @override
+  Set<ForumCapability> get capabilities => const {ForumCapability.search};
+  @override
+  Stream<SessionState> get sessionChanges => const Stream.empty();
+  @override
+  Future<Session> login(LoginRequest request) => throw UnimplementedError();
+  @override
+  Future<Session?> restoreSession() async => null;
+  @override
+  Future<void> logout() async {}
+  @override
+  Future<List<Board>> fetchBoards() async => const [];
+  @override
+  Future<ThreadListPage> fetchThreadList(
+    String boardId, {
+    int page = 1,
+    ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
+    TransferProgressCallback? onProgress,
+  }) => throw UnimplementedError();
+  @override
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) => throw UnimplementedError();
+  @override
+  Future<ForumSearchPage> searchThreads(
+    ForumSearchQuery query, {
+    ForumCancellation? cancellation,
+  }) async {
+    return ForumSearchPage(
+      items: <ThreadSummary>[
+        ThreadSummary(
+          id: 'remote_1',
+          boardId: '2',
+          title: '远端命中 ${query.keyword}',
+          authorName: 'remote_user',
+          authorId: '99',
+          createdDate: DateTime.utc(2026, 12, 1),
+          replyCount: 15,
+          viewCount: 120,
+          lastPostAt: DateTime.utc(2026, 12, 3),
+          lastPosterName: 'remote_user',
+        ),
+      ],
+      totalCount: 1,
+    );
+  }
+
+  @override
+  Uri threadWebUri(String threadId, {String? postId}) =>
+      Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=$threadId');
+  @override
+  Uri? avatarUri(String userId) => null;
+  @override
+  Future<void> close() async {}
 }

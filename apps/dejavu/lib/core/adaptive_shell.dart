@@ -247,7 +247,8 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
               (activeTab == 2 &&
                   ref.watch(meWorkspaceSectionProvider) !=
                       MeWorkspaceSection.overview) ||
-              (activeTab == 0 && ref.watch(mobileChromeHiddenProvider));
+              ((activeTab == 0 || activeTab == 1) &&
+                  ref.watch(mobileChromeHiddenProvider));
           return Stack(
             children: <Widget>[
               Positioned.fill(child: body!),

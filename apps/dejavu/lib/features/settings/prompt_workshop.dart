@@ -304,9 +304,14 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
     if (_definition.key == AiPromptKey.agentEditionToolGuide ||
         _definition.key == AiPromptKey.agentWebEditionPolicy ||
         _definition.key == AiPromptKey.tradeBroadsheetAddendum ||
+        _definition.key == AiPromptKey.toolGetBoardDelta ||
+        _definition.key == AiPromptKey.toolSearchForumRemote ||
+        _definition.key == AiPromptKey.toolReadThreadDelta ||
+        _definition.key == AiPromptKey.toolSearchLocalMemory ||
+        _definition.key == AiPromptKey.toolGetAuthorThreads ||
         _definition.key == AiPromptKey.toolListBoardThreads ||
         _definition.key == AiPromptKey.toolGetReadingFootprint) {
-      return AiPromptKey.topicBroadsheet;
+      return AiPromptKey.dailyDelta;
     }
     if (_definition.key == AiPromptKey.tradeWatchlistAddendum) {
       return AiPromptKey.watchlistRadar;

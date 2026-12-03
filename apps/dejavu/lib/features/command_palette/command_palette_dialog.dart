@@ -98,43 +98,46 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           onRun: () => openWorkspaceBoard(ref, board.id),
         ),
       PaletteCommand(
-        id: 'nav_digest',
+        id: 'nav_daily',
         group: 'AI 情报',
-        title: '打开 AI 昨日回顾',
-        keywords: 'ai daily recap digest brief 昨日回顾 每日简报 早报',
-        icon: FLucideIcons.clock,
+        title: 'AI 情报 · 日报（活版时间轴）',
+        keywords: 'ai daily chronicle recap digest brief 日报 活版时间轴 昨日回顾 早报',
+        icon: FLucideIcons.newspaper,
         shortcutHint: '3',
         onRun: () {
           ref
               .read(activeIntelligenceTabProvider.notifier)
-              .set(IntelligenceHubTab.dailyRecap);
+              .set(IntelligenceHubTab.daily);
           ref.read(activeNavTabProvider.notifier).set(1);
         },
       ),
       PaletteCommand(
-        id: 'nav_radar',
+        id: 'nav_dossiers',
         group: 'AI 情报',
-        title: '打开 AI 关注雷达',
-        keywords: 'ai watchlist hot radar 关注 雷达 热帖 榜单',
-        icon: FLucideIcons.radar,
+        title: 'AI 情报 · 专题（活档案与持续追踪）',
+        keywords: 'dossier topic watchlist tracking 专题 调研 持续追踪 活档案',
+        icon: FLucideIcons.layers,
         onRun: () {
           ref
               .read(activeIntelligenceTabProvider.notifier)
-              .set(IntelligenceHubTab.watchlistRadar);
+              .set(IntelligenceHubTab.dossiers);
           ref.read(activeNavTabProvider.notifier).set(1);
         },
       ),
       PaletteCommand(
-        id: 'nav_topics',
+        id: 'act_ask_forum',
         group: 'AI 情报',
-        title: '打开 AI 社区专题',
-        keywords: 'topic broadsheet 社区 专题 聚合',
-        icon: FLucideIcons.layoutGrid,
+        title: '向全论坛发问（Ask Forum）',
+        keywords: 'ask forum global qa question 问社区 全站随手问 发问',
+        icon: FLucideIcons.sparkles,
         onRun: () {
-          ref
-              .read(activeIntelligenceTabProvider.notifier)
-              .set(IntelligenceHubTab.topicBroadsheet);
           ref.read(activeNavTabProvider.notifier).set(1);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            ref
+                .read(intelligenceHubKeyboardHandleProvider)
+                .openAskOrNewSheet
+                ?.call();
+          });
         },
       ),
       if (ref.read(debugVisibleProvider)) ...[

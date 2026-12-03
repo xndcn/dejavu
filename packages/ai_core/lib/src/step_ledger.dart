@@ -138,9 +138,14 @@ final class AiStepLedgerSnapshot {
       switch (s.toolName) {
         case 'peek_thread':
         case 'search_forum_cache':
+        case 'search_forum_remote':
         case 'list_board_threads':
+        case 'get_board_delta':
+        case 'get_author_threads':
+        case 'search_local_memory':
           threads++;
         case 'read_thread_floors':
+        case 'read_thread_delta':
         case 'search_thread_floors':
           floors++;
         case 'fetch_url':

@@ -987,5 +987,167 @@ void main() {
         await adapter.close();
       },
     );
+
+    test(
+      'searchThreads encodes GBK query, parses results, handles cooldown, empty results, refresh and cancellation',
+      () async {
+        String? capturedPostBody;
+        var searchFormFetched = 0;
+        var followedRefresh = 0;
+
+        final adapter = makeAdapter((options) async {
+          final uri = options.uri.toString();
+          if (uri.contains('search.php') && options.method == 'GET') {
+            if (uri.contains('searchid=999')) {
+              followedRefresh++;
+              return ResponseBody.fromBytes(
+                _loadFixture('d-user-threads-141634.html'),
+                200,
+              );
+            }
+            if (uri.contains('searchid=415')) {
+              return ResponseBody.fromBytes(
+                _loadFixture('d-user-threads-141634.html'),
+                200,
+              );
+            }
+            searchFormFetched++;
+            const formHtml =
+                '<html><body><div id="umenu"><a href="space.php?uid=1">testuser</a></div>'
+                '<form action="search.php"><input type="hidden" name="formhash" value="00000000" /></form></body></html>';
+            return ResponseBody.fromBytes(gbkCodec.encode(formHtml), 200);
+          }
+          if (uri.contains('search.php') && options.method == 'POST') {
+            capturedPostBody = options.data?.toString();
+            final body = capturedPostBody ?? '';
+            if (body.contains(encodeGbkFormComponent('冷却测试'))) {
+              const cooldownHtml =
+                  '<html><body><div id="umenu"><a href="space.php?uid=1">testuser</a></div>'
+                  '<div class="alert_error"><p>对不起，您在 20 秒内只能进行一次搜索。</p></div></body></html>';
+              return ResponseBody.fromBytes(gbkCodec.encode(cooldownHtml), 200);
+            }
+            if (body.contains(encodeGbkFormComponent('无结果词'))) {
+              const emptyHtml =
+                  '<html><body><div id="umenu"><a href="space.php?uid=1">testuser</a></div>'
+                  '<div class="alert_info"><p>对不起，没有找到匹配结果。</p></div></body></html>';
+              return ResponseBody.fromBytes(gbkCodec.encode(emptyHtml), 200);
+            }
+            if (body.contains(encodeGbkFormComponent('跳转测试'))) {
+              const refreshHtml =
+                  '<html><head><meta http-equiv="refresh" content="0;url=search.php?searchid=999&amp;orderby=lastpost" /></head>'
+                  '<body><div id="umenu"><a href="space.php?uid=1">testuser</a></div>'
+                  '<div class="alert_right"><p>搜索完成</p></div></body></html>';
+              return ResponseBody.fromBytes(gbkCodec.encode(refreshHtml), 200);
+            }
+            return ResponseBody.fromBytes(
+              _loadFixture('d-user-threads-141634.html'),
+              200,
+            );
+          }
+          return ResponseBody.fromBytes(const <int>[], 404);
+        });
+        addTearDown(adapter.close);
+
+        expect(adapter.capabilities.contains(ForumCapability.search), isTrue);
+
+        // Empty query returns empty page with zero requests.
+        final blank = await adapter.searchThreads(
+          const ForumSearchQuery(keyword: '   '),
+        );
+        expect(blank.items, isEmpty);
+        expect(searchFormFetched, 0);
+
+        // Normal GBK keyword search fetches formhash once and submits GBK body.
+        final res = await adapter.searchThreads(
+          const ForumSearchQuery(
+            keyword: '苏州旅游',
+            boardId: '2',
+            days: 30,
+            sort: ThreadListSort.replies,
+          ),
+        );
+        expect(searchFormFetched, 1);
+        expect(capturedPostBody, contains('formhash=00000000'));
+        expect(
+          capturedPostBody,
+          contains('srchtxt=${encodeGbkFormComponent('苏州旅游')}'),
+        );
+        expect(capturedPostBody, contains('srchfid=2'));
+        expect(capturedPostBody, contains('srchfrom=${30 * 86400}'));
+        expect(capturedPostBody, contains('orderby=replies'));
+        expect(res.items, isNotEmpty);
+        expect(res.items.first.id, '3259384');
+        expect(res.items.first.title, '苏州旅游汇总');
+        expect(res.nextPagePath, contains('searchid=415'));
+
+        // Follow-up pagination uses pagePath directly without re-POSTing.
+        final page2 = await adapter.searchThreads(
+          ForumSearchQuery(keyword: '苏州旅游', pagePath: res.nextPagePath),
+        );
+        expect(page2.items, isNotEmpty);
+        expect(searchFormFetched, 1);
+
+        // Meta refresh redirect target is automatically followed.
+        final redirected = await adapter.searchThreads(
+          const ForumSearchQuery(keyword: '跳转测试'),
+        );
+        expect(followedRefresh, 1);
+        expect(redirected.items, isNotEmpty);
+
+        // Cooldown notice maps to typed RateLimitedException with retryAfter.
+        await expectLater(
+          adapter.searchThreads(const ForumSearchQuery(keyword: '冷却测试')),
+          throwsA(
+            isA<RateLimitedException>().having(
+              (e) => e.retryAfter,
+              'retryAfter',
+              const Duration(seconds: 20),
+            ),
+          ),
+        );
+
+        // Empty result notice returns clean empty ForumSearchPage.
+        final empty = await adapter.searchThreads(
+          const ForumSearchQuery(keyword: '无结果词'),
+        );
+        expect(empty.items, isEmpty);
+        expect(empty.totalCount, 0);
+
+        // Pre-cancelled ForumCancellation aborts immediately.
+        final cancelled = _TestCancellation()..cancel();
+        await expectLater(
+          adapter.searchThreads(
+            const ForumSearchQuery(keyword: '苏州旅游'),
+            cancellation: cancelled,
+          ),
+          throwsA(isA<NetworkException>()),
+        );
+      },
+    );
   });
+}
+
+final class _TestCancellation implements ForumCancellation {
+  bool _cancelled = false;
+  final List<void Function()> _listeners = <void Function()>[];
+
+  @override
+  bool get isCancelled => _cancelled;
+
+  void cancel() {
+    _cancelled = true;
+    for (final l in List<void Function()>.of(_listeners)) {
+      l();
+    }
+  }
+
+  @override
+  void Function() addListener(void Function() listener) {
+    if (_cancelled) {
+      listener();
+      return () {};
+    }
+    _listeners.add(listener);
+    return () => _listeners.remove(listener);
+  }
 }

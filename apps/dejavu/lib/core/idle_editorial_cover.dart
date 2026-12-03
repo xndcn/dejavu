@@ -28,6 +28,7 @@ class IdleEditorialCover extends ConsumerStatefulWidget {
 class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
   List<RecentReadEntry> _recent = const <RecentReadEntry>[];
   String? _recapLead;
+  String _coverKicker = 'TODAY LIVE CHRONICLE';
 
   @override
   void initState() {
@@ -37,17 +38,47 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
 
   Future<void> _loadCoverData() async {
     final repo = ref.read(forumRepositoryProvider);
+    final livingStore = ref.read(livingArtifactStoreProvider);
     final recapStore = ref.read(dailyRecapStoreProvider);
     final recent = await repo.loadRecentReadEntries(limit: 3);
     final now = DateTime.now();
-    final key = localDateKey(DateTime(now.year, now.month, now.day - 1));
-    final recap = await recapStore.load(repo.siteId, key);
+    final todayKey = localDateKey(now);
+    final yesterdayKey = localDateKey(
+      DateTime(now.year, now.month, now.day - 1),
+    );
+
+    String? lead;
+    var kicker = 'TODAY LIVE CHRONICLE';
+    final todayDaily = await livingStore.loadDaily(repo.siteId, todayKey);
+    if (todayDaily != null && todayDaily.payload.timelineEntries.isNotEmpty) {
+      lead = ThreadSummaryService.extractLeadBrief(
+        todayDaily.payload.timelineEntries.first.markdown,
+      );
+      kicker = 'TODAY LIVE CHRONICLE';
+    } else {
+      final yDaily = await livingStore.loadDaily(repo.siteId, yesterdayKey);
+      if (yDaily != null &&
+          (yDaily.payload.recap?.summaryMd.isNotEmpty == true ||
+              yDaily.payload.timelineEntries.isNotEmpty)) {
+        lead = ThreadSummaryService.extractLeadBrief(
+          yDaily.payload.recap?.summaryMd.isNotEmpty == true
+              ? yDaily.payload.recap!.summaryMd
+              : yDaily.payload.timelineEntries.first.markdown,
+        );
+        kicker = 'YESTERDAY’S RECAP';
+      } else {
+        final legacyRecap = await recapStore.load(repo.siteId, yesterdayKey);
+        if (legacyRecap != null) {
+          lead = ThreadSummaryService.extractLeadBrief(legacyRecap.markdown);
+          kicker = 'YESTERDAY’S RECAP';
+        }
+      }
+    }
     if (!mounted) return;
     setState(() {
       _recent = recent;
-      _recapLead = recap == null
-          ? null
-          : ThreadSummaryService.extractLeadBrief(recap.markdown);
+      _recapLead = lead;
+      _coverKicker = kicker;
     });
   }
 
@@ -102,14 +133,14 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
                             Text(
-                              'YESTERDAY’S RECAP',
+                              _coverKicker,
                               style: type.microCaps.copyWith(
                                 color: tokens.accentAi,
                               ),
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              _recapLead ?? '回看已读脉络，发现昨日遗珠',
+                              _recapLead ?? '查看今日活版时间轴，或开启专题研究',
                               style: type.uiLabel.copyWith(
                                 fontWeight: FontWeight.w600,
                               ),

@@ -928,3 +928,171 @@ class DriftWatchlistBriefingStore implements WatchlistBriefingStore {
         );
   }
 }
+
+class DriftLivingArtifactStore implements LivingArtifactStore {
+  DriftLivingArtifactStore(this._db);
+
+  final DejavuDatabase _db;
+
+  @override
+  Future<LivingArtifact?> load(String siteId, String id) async {
+    final row =
+        await (_db.select(_db.aiLivingArtifactTable)
+              ..where((t) => t.siteId.equals(siteId) & t.id.equals(id)))
+            .getSingleOrNull();
+    return row == null ? null : _toDomain(row);
+  }
+
+  @override
+  Future<LivingArtifact?> loadDaily(String siteId, String dateKey) =>
+      load(siteId, LivingArtifact.dailyId(dateKey));
+
+  @override
+  Future<List<LivingArtifact>> listByKind(
+    String siteId,
+    LivingArtifactKind kind, {
+    int limit = 50,
+  }) async {
+    final rows =
+        await (_db.select(_db.aiLivingArtifactTable)
+              ..where((t) => t.siteId.equals(siteId) & t.kind.equals(kind.name))
+              ..orderBy([
+                (t) => OrderingTerm.desc(t.pinned),
+                (t) => OrderingTerm.desc(t.updatedAtMs),
+              ])
+              ..limit(limit))
+            .get();
+    return rows.map(_toDomain).toList();
+  }
+
+  @override
+  Stream<List<LivingArtifact>> watchByKind(
+    String siteId,
+    LivingArtifactKind kind, {
+    int limit = 50,
+  }) {
+    final query = _db.select(_db.aiLivingArtifactTable)
+      ..where((t) => t.siteId.equals(siteId) & t.kind.equals(kind.name))
+      ..orderBy([
+        (t) => OrderingTerm.desc(t.pinned),
+        (t) => OrderingTerm.desc(t.updatedAtMs),
+      ])
+      ..limit(limit);
+    return query.watch().map((rows) => rows.map(_toDomain).toList());
+  }
+
+  @override
+  Future<List<LivingArtifact>> listPinnedDossiers(String siteId) async {
+    final rows =
+        await (_db.select(_db.aiLivingArtifactTable)
+              ..where(
+                (t) =>
+                    t.siteId.equals(siteId) &
+                    t.kind.equals(LivingArtifactKind.dossier.name) &
+                    t.pinned.equals(true),
+              )
+              ..orderBy([(t) => OrderingTerm.desc(t.updatedAtMs)]))
+            .get();
+    return rows.map(_toDomain).toList();
+  }
+
+  @override
+  Stream<List<LivingArtifact>> watchPinnedDossiers(String siteId) {
+    final query = _db.select(_db.aiLivingArtifactTable)
+      ..where(
+        (t) =>
+            t.siteId.equals(siteId) &
+            t.kind.equals(LivingArtifactKind.dossier.name) &
+            t.pinned.equals(true),
+      )
+      ..orderBy([(t) => OrderingTerm.desc(t.updatedAtMs)]);
+    return query.watch().map((rows) => rows.map(_toDomain).toList());
+  }
+
+  @override
+  Future<void> save(LivingArtifact artifact) async {
+    await _db
+        .into(_db.aiLivingArtifactTable)
+        .insertOnConflictUpdate(
+          AiLivingArtifactTableCompanion.insert(
+            siteId: artifact.siteId,
+            id: artifact.id,
+            kind: artifact.kind.name,
+            dateKey: Value<String?>(artifact.dateKey),
+            title: artifact.title,
+            brief: Value<String>(artifact.brief),
+            boardScope: Value<String>(artifact.boardScope.encode()),
+            pinned: Value<bool>(artifact.pinned),
+            watermarkMs: Value<int>(artifact.watermarkMs),
+            unreadDeltaCount: Value<int>(artifact.unreadDeltaCount),
+            payloadJson: Value<String>(jsonEncode(artifact.payload.toJson())),
+            qaTurnsJson: Value<String>(
+              jsonEncode(artifact.qaTurns.map((t) => t.toJson()).toList()),
+            ),
+            promptHash: Value<String>(artifact.promptHash),
+            createdAtMs: artifact.createdAtMs,
+            updatedAtMs: artifact.updatedAtMs,
+          ),
+        );
+  }
+
+  @override
+  Future<void> delete(String siteId, String id) async {
+    await (_db.delete(
+      _db.aiLivingArtifactTable,
+    )..where((t) => t.siteId.equals(siteId) & t.id.equals(id))).go();
+  }
+
+  @override
+  Future<void> clearUnreadDelta(String siteId, String id) async {
+    await (_db.update(
+      _db.aiLivingArtifactTable,
+    )..where((t) => t.siteId.equals(siteId) & t.id.equals(id))).write(
+      const AiLivingArtifactTableCompanion(unreadDeltaCount: Value(0)),
+    );
+  }
+
+  LivingArtifact _toDomain(AiLivingArtifactRow row) {
+    final kind = LivingArtifactKind.values.firstWhere(
+      (k) => k.name == row.kind,
+      orElse: () => LivingArtifactKind.dossier,
+    );
+    var payload = const LivingArtifactPayload();
+    try {
+      final decoded = jsonDecode(row.payloadJson);
+      if (decoded is Map) {
+        payload = LivingArtifactPayload.fromJson(
+          decoded.cast<String, dynamic>(),
+        );
+      }
+    } catch (_) {}
+    var qaTurns = const <ArtifactQaTurn>[];
+    try {
+      final decoded = jsonDecode(row.qaTurnsJson);
+      if (decoded is List) {
+        qaTurns = <ArtifactQaTurn>[
+          for (final item in decoded)
+            if (item is Map)
+              ArtifactQaTurn.fromJson(item.cast<String, dynamic>()),
+        ];
+      }
+    } catch (_) {}
+    return LivingArtifact(
+      siteId: row.siteId,
+      id: row.id,
+      kind: kind,
+      dateKey: row.dateKey,
+      title: row.title,
+      brief: row.brief,
+      boardScope: BoardScope.decode(row.boardScope),
+      pinned: row.pinned,
+      watermarkMs: row.watermarkMs,
+      unreadDeltaCount: row.unreadDeltaCount,
+      payload: payload,
+      qaTurns: qaTurns,
+      promptHash: row.promptHash,
+      createdAtMs: row.createdAtMs,
+      updatedAtMs: row.updatedAtMs,
+    );
+  }
+}

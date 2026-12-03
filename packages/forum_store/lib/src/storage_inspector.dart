@@ -10,6 +10,7 @@ const kProtectedTables = {
   'reading_activity',
   'ai_summary',
   'ai_daily_digest',
+  'ai_living_artifact',
   'llm_usage_log',
 };
 const kEvictableTables = {'post_cache', 'thread_page'};
@@ -31,6 +32,7 @@ const _descriptions = {
   'reading_activity': '阅读活动',
   'ai_summary': '已保存摘要',
   'ai_daily_digest': '社区简报',
+  'ai_living_artifact': 'AI 活档案（日报/专题/问答）',
   'llm_usage_log': '模型用量账本',
 };
 

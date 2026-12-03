@@ -13,6 +13,7 @@ enum ForumCapability {
   hot,
   digest,
   userProfile,
+  search,
 }
 
 final class Board {

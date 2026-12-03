@@ -1,14 +1,14 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v10（AI 证据表、审计摘要、步骤轨迹持久化、总结推荐追问与本地缓存检索）
-> 核对日期：2026-12-03
+> 状态：Schema v11（统一活档案 `ai_living_artifact`、v10→v11 关注主题无损迁入、增量变化查询与本地记忆检索）
+> 核对日期：2026-12-04
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
 ## 实现锚点
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 19 表定义与数据库（Schema v10，支持 v1–v9 升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart` |
+| Drift 20 表定义与数据库（Schema v11，支持 v1–v10 升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`packages/forum_store/test/intelligence_stores_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | `ForumRepository.resolveReplyLanding` 按已存打开时间跨页找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
 | 按楼层 ID 批量读取缓存及按版本重解析 | [`ForumRepository.loadCachedPostsByIds`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart`、`apps/dejavu/test/reader_test.dart` |
@@ -75,3 +75,12 @@
 - Schema v10 通过 `_addColumnIfMissing` 为 `ai_summary` 与 `ai_daily_recap` 无损新增 `steps_json`（默认 `'[]'`）与 `elapsed_ms`（默认 `0`），配合 `ai_topic_broadsheet.topics_json`、`ai_watchlist_briefing.hits_json` 与 `ai_thread_qa_session.turns_json` 中的 `steps`/`elapsedMs`，使全部五大 AI 场景（单帖总结、追问本帖、昨日回顾、关注雷达、社区专题）在生成完成及冷重启加载归档后均完整保留可展开的步骤轨迹。[迁移](../../packages/forum_store/lib/src/database.dart) · [Store 实现](../../packages/forum_store/lib/src/ai_stores.dart) · [v8→v10 迁移回归](../../packages/forum_store/test/intelligence_stores_test.dart)
 - [ForumRepository.searchCachedThreads](../../packages/forum_store/lib/src/forum_repository.dart) 提供纯本地缓存帖标题与作者检索（先在 SQLite 层下推大小写不敏感字面子串过滤，不受近期 N 条扫描窗口截断；支持按版块及 `soldOnly` 筛选），支撑 Agent `search_forum_cache` 工具零网络查询历史行情与相关讨论。
 - [ForumRepository.loadCachedThreadPages](../../packages/forum_store/lib/src/forum_repository.dart) 零网络一次性读取主题全部已缓存页（按页号升序分组、默认排除已删除楼层，跨页重叠边界与 `_readCachedThreadPage` 一致按更新的 `thread_page.fetched_at_ms` 归属），供阅读器微图导航初始化渲染全帖稀疏拓扑与跨日界线。
+
+## Schema v11 与统一活档案 / 增量检索
+
+- Schema v11 新增第 20 张表 `ai_living_artifact`（主键 `(site_id, id)`，索引 `ai_living_artifact_kind_idx(site_id, kind, updated_at_ms)`），持久化日报活版时间轴（每期 `TimelineDeltaEntry` 独立保存 `steps`/`elapsedMs`/`auditSummary`）、历史日条件个人回顾、持续追踪/一次性专题活档案与多轮追问会话。[tables.dart](../../packages/forum_store/lib/src/tables.dart) · [DriftLivingArtifactStore](../../packages/forum_store/lib/src/ai_stores.dart)
+- **v10 → v11 无损迁移**：保留历史表（`ai_daily_recap`、`ai_topic_broadsheet`、`ai_watchlist_briefing`、`ai_daily_digest`、`llm_usage_log`），并自动将启用的 `ai_watchlist_topic` 迁入为初始 `ai_living_artifact(kind='dossier', pinned=true)`（关键词拼装为自然语言 `brief`）。`ai_living_artifact` 列入 `kProtectedTables` 永不淘汰白名单（`CacheEvictor` / `HistoryPruner` 严禁清理，`StorageInspector` 仅只读暴露统计）。[迁移](../../packages/forum_store/lib/src/database.dart) · [保护白名单](../../packages/forum_store/lib/src/storage_inspector.dart) · [回归测试](../../packages/forum_store/test/intelligence_stores_test.dart)
+- [ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 新增三大情报查询能力：
+  - `loadBoardDelta({boardIds, since, unreadOnly})`：结合 `thread_meta`、`thread_stat_snapshot`（复用净界标尺速率算法）与 `read_state`，返回 `newThreads`、`surgingThreads`（带实测/估算回复速率 `/h`）及 `updatedReadThreads`（已读帖回复增量 `≥ 5`）。
+  - `searchLocalMemory({query, scope, days, limit})`：零网络检索 `ai_summary`、`ai_living_artifact` 与 `daily_read_log`。
+  - `searchRemoteThreads(ForumSearchQuery, {cancellation})`：若 adapter 实现 `SearchForumAdapter` 则走远端搜索并与本地缓存合并去重，遇冷却或离线透明退化至本地 `searchCachedThreads` 并附带冷却秒数提示。

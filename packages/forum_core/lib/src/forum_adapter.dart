@@ -118,6 +118,44 @@ abstract interface class UserProfileAdapter implements ForumAdapter {
   Uri userProfileWebUri(String userId);
 }
 
+/// Parameters for remote forum keyword search.
+final class ForumSearchQuery {
+  const ForumSearchQuery({
+    required this.keyword,
+    this.boardId,
+    this.days = 90,
+    this.sort = ThreadListSort.lastPost,
+    this.pagePath,
+  });
+
+  final String keyword;
+  final String? boardId;
+  final int days;
+  final ThreadListSort sort;
+  final String? pagePath;
+}
+
+/// Paginated remote keyword search response.
+final class ForumSearchPage {
+  const ForumSearchPage({
+    required this.items,
+    required this.totalCount,
+    this.nextPagePath,
+  });
+
+  final List<ThreadSummary> items;
+  final int totalCount;
+  final String? nextPagePath;
+}
+
+/// Optional remote keyword search contract for adapters supporting forum-side search.
+abstract interface class SearchForumAdapter implements ForumAdapter {
+  Future<ForumSearchPage> searchThreads(
+    ForumSearchQuery query, {
+    ForumCancellation? cancellation,
+  });
+}
+
 abstract interface class ForumCancellation {
   bool get isCancelled;
   void Function() addListener(void Function() listener);

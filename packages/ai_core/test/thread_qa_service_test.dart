@@ -488,7 +488,7 @@ void _editorialTests() {
     'all workshop definitions render isolated overrides, variables, unknown-variable checks, and stable hashes',
     () async {
       const registry = PromptRegistry(userInterests: 'NAS');
-      expect(registry.definitions.length, 30);
+      expect(registry.definitions.length, 40);
       for (final definition in registry.definitions) {
         expect(definition.description, isNotEmpty);
         expect(definition.group, isNotEmpty);

@@ -1,7 +1,7 @@
 # AI Studio、情报中心与偏好设置（`ai-studio`）
 
-> 状态：M4.1–M4.2、M4.4 & v3.0 AI-Native 工作室全面升级已实现（已移除社区专题底部旧增速榜附录，统一收敛至版块「增速」Tab）  
-> 核对日期：2026-12-03  
+> 状态：M4.1–M4.2、M4.4、v3.0–v4.2 & v5.0 统一 AI-Native 情报双核工作台（活版时间轴 + 深度活档案）已实现  
+> 核对日期：2026-12-04  
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.4–6.5、[`docs/interaction-spec.md`](../interaction-spec.md) §1.2、§3–4
 
 ## 实现锚点
@@ -10,7 +10,7 @@
 |---|---|---|
 | Studio Indigo 出版级 Markdown 渲染器（支持 `[n]` 跳楼芯片 + 悬浮原文摘录预览与 `[T#]` 简报芯片） | [`markdown_editorial_view.dart`](../../apps/dejavu/lib/features/ai_studio/markdown_editorial_view.dart) | `apps/dejavu/test/ai_studio_test.dart` |
 | 单帖 AI 工作室（`脉络总结` 通用与扩展视角 + `追问本帖` 多轮带 `[n]` 溯源问答 + 语境推荐问题 + 单楼聚焦解读 + 40ms 防抖流式与取消保旧） | [`thread_summary_panel.dart`](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) | `apps/dejavu/test/ai_studio_test.dart` |
-| 个人情报局（昨日回顾 / 关注雷达 / 社区专题） | [`intelligence_hub_page.dart`](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart) | `apps/dejavu/test/ai_studio_test.dart` |
+| 统一 AI-Native 情报工作台（双核切换「日报 / 专题」、FT Live Blog 活版时间轴与节点级独立「轨迹 ▾」、底部持续追踪专题栏、历史日有足迹报刊下划线眉带切换「活版时间轴 / 个人回顾（原始足迹默认展开）」、桌面默认折叠来源抽屉与双向聚焦防迷失条、停靠证据坞、底部双行自增长输入坞与新建专题/问社区自适应弹层） | [`intelligence_hub_page.dart`](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart)、[`intelligence_hub_widgets.dart`](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_widgets.dart) | `apps/dejavu/test/ai_studio_test.dart`、`apps/dejavu/test/edge_regressions_test.dart` |
 | 「我的」精装个人档案室与方案 C 设置工作台（4D4Y `space.php` 档案、GitHub 星期对齐 12/16 周热力图与零长按读数条、昼夜光带 24h 节律直方图、近期/全部足迹；关键词瞬时检索 + `2×2` 高频快捷控制带 + 三大工作台入口：模式 3 全画布排印预览与阅读行为双 Tab、AI 引擎/联网与提示词/用量预算三 Tab、本地缓存与账号） | [`settings_page.dart`](../../apps/dejavu/lib/features/settings/settings_page.dart)、[`settings_subpages.dart`](../../apps/dejavu/lib/features/settings/settings_subpages.dart)、[`typography_studio_panel.dart`](../../apps/dejavu/lib/features/settings/typography_studio_panel.dart)、[`profile_widgets.dart`](../../apps/dejavu/lib/features/profile/profile_widgets.dart)、[`footprint_page.dart`](../../apps/dejavu/lib/features/profile/footprint_page.dart) | `apps/dejavu/test/settings_test.dart` |
 | 他人成员档案弹层/抽屉（点击楼层头像零等待预览→SWR `space.php` 补齐、本帖只看 TA、本地交集含买卖区历史、跳转至作者主题列表） | [`member_dossier_sheet.dart`](../../apps/dejavu/lib/features/profile/member_dossier_sheet.dart) | `apps/dejavu/test/settings_test.dart` |
 | AI 用量分析与预算账本（原型 3 倒金字塔：`今日`/`近 7 天`/`本月` 切换、条件 80%/100% 警示条、三枚 KPI 卡含估值与 Prompt Cache 命中率、双水位护栏 + 内联预算/单价实时编辑、近 14 日堆叠趋势图、按功能/按模型分布切换与 0 次/探针折叠、RFC 4180 CSV 导出） | [`usage_ledger_page.dart`](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart)、[`usage_analytics.dart`](../../packages/ai_core/lib/src/usage_analytics.dart) | `apps/dejavu/test/settings_test.dart`、`packages/ai_core/test/usage_analytics_test.dart` |
@@ -20,7 +20,8 @@
 - 生成期间底部固定提供「停止生成」按钮，中断后完整保留此前缓存的 `StoredSummary` 不被损坏文本覆盖。
 - 单帖工作室按版块提供通用与扩展视角（`综合脉络` / `争议与正反方` / `干货清单` / `买卖验机估价`）以及双模式切换至「追问本帖」交互式多轮问答；支持从阅读画布任意楼层长按/右键「问 AI 解读本楼」直达聚焦问答。
 - 点击任意 `[n]` 芯片通过持久化 `postIdsBySequence[n]` 定位目标楼层并播放 `650ms` Studio Indigo 柔光脉冲；悬停/长按呈现原楼作者与摘录预览；移动端自动收起 Sheet 并浮现「`返回 #X 楼`」与「`回到 AI 摘要`」双上下文胶囊。
-- 情报局默认打开昨日回顾，最近 14 个自然日按刊期切换。关注雷达可按版块范围与「仅看未读」筛选（原社区专题底部的「此刻实时增速榜」附录已移除，统一收敛至版块页「增速」Tab，详见 [`feed-reader.md`](feed-reader.md)）。
+- 情报工作台废除独立「关注雷达」Tab 与旧三套割裂流水线，收敛为顶栏双核切换（`日报` / `专题 N`）+ 右侧轻量操作区（`问社区 / 建专题`、`来源 (N)` 抽屉开关）。14 日日期标尺首位为「今日 · 增量」（绿点），有本地阅读足迹的历史日期附 `5px accentPrimary` 朱砂微点；选中今日时以 `1px` 左侧垂直活版时间轴串联当日多期增量，每期节点在各自头部独立展开/收起持久化 `轨迹 ▾`（互不覆盖），并在底部专属栏位展示有新进展的持续追踪专题；选中过去日期时，有足迹显示零外框报刊下划线眉带切换「活版时间轴」与「个人回顾（单行阅读印记 + AI 足迹脉络 + 已读剧情续报 + 未读遗珠 + 默认展开的原始足迹清单）」，无足迹则隐藏回顾 Tab。
+- 来源抽屉桌面端默认折叠（`276px` 侧栏，移动端为底部自适应抽屉），按「你已读过的原帖 / AI 自主翻读与新发现 / 联网核实来源」分组；点选任意来源开启双向聚焦（匹配条目保留全对比度并点亮左侧 `2px accentAi` 导引线，其余柔和退墨至 `0.30` 透明度，正文顶常驻防迷失聚焦条，折叠抽屉后仍可见）；点击正文芯片或聚焦条「预览摘录」在底部双行自增长输入坞（支持「续问当前档案 / 全站随手问」、联网开关与全站问一键「升格为专题档案」）上方停靠展示证据坞。
 - 单帖摘要、追问与简报通过 [streaming_markdown.dart](../../apps/dejavu/lib/features/ai_studio/streaming_markdown.dart) 合批显示，文字到达只更新当前输出区。流式 Markdown 复用已换行的内容，每批继续解析尾行。替换文本或切换主题时重新排版，完成后由正式结果渲染可点击的引用。回归见 [ai_studio_test.dart](../../apps/dejavu/test/ai_studio_test.dart)。
 
 - [档案首页](../../apps/dejavu/lib/features/settings/settings_page.dart)订阅读断点和本地阅读活动变更，手动刷新等待空间资料返回；失败时保留已有档案并显示错误。阅读占比的整数标签合计为 100%，汇总项和成员缓存交集在窄屏大字号下换行。
@@ -32,7 +33,7 @@
 
 [单帖面板](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) 恢复每帖独立的问答、动态追问和楼层映射，采用非对称问题气泡、Studio Indigo 左侧回答发丝线与桌面悬浮箭头微动效，支持编辑重问横幅、重试、带瞬态「已复制」反馈的复制与自适应确认新对话。页码、分段与生成状态可见，流式正文合批显示。点按 AI 动态追问卡直接生成，长按填入输入框微调。
 
-[提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 按六类功能域（单帖阅读 / AI 情报中心 / 工具与联网策略 / 版块扩展 / 内部控制语 · 高级 / 工具定义与 Schema · 高级，默认开启交易扩展时共 30 项）呈现全部生产提示词、内部控制语与 9 个 Agent 工具描述/JSON Schema，内置搜索框与「仅看已自定义」筛选、顶栏「查看全量拼装」总览面板（支持按运行场景与离线/端侧联网/原生联网模式拼装全部系统提示词、查看本次拼装模块链路、可选附带工具 Schema 并与出厂默认对比）、高级分组风险警示横幅、场景作用说明、未保存更改提示、变量芯片点击插入及说明图例、未知占位符实时警告、自动保护的输出格式约束折叠卡、工具 JSON Schema 二次确认解锁与实时语法/结构校验（校验失败禁用保存与预览）、变量替换预览（支持「当前草稿 / 对比出厂默认」切换与带反馈复制）、单项二次确认恢复默认及全局弹窗确认「全部恢复默认」。阅读偏好与提示词入口以独立分组卡片呈现在设置页，预窥默认开启。[设置入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart) · [情报与问答回归](../../apps/dejavu/test/ai_studio_test.dart)
+[提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 按六类功能域（单帖阅读 / AI 情报中心 / 工具与联网策略 / 版块扩展 / 内部控制语 · 高级 / 工具定义与 Schema · 高级，默认开启交易扩展时共 40 项，关闭时 37 项）呈现全部生产提示词、内部控制语与全部 14 个 Agent 工具描述/JSON Schema，内置搜索框与「仅看已自定义」筛选、顶栏「查看全量拼装」总览面板（支持按运行场景与离线/端侧联网/原生联网模式拼装全部系统提示词、查看本次拼装模块链路、可选附带工具 Schema 并与出厂默认对比）、高级分组风险警示横幅、场景作用说明、未保存更改提示、变量芯片点击插入及说明图例、未知占位符实时警告、自动保护的输出格式约束折叠卡、工具 JSON Schema 二次确认解锁与实时语法/结构校验（校验失败禁用保存与预览）、变量替换预览（支持「当前草稿 / 对比出厂默认」切换与带反馈复制）、单项二次确认恢复默认及全局弹窗确认「全部恢复默认」。阅读偏好与提示词入口以独立分组卡片呈现在设置页，预窥默认开启。[设置入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart) · [情报与问答回归](../../apps/dejavu/test/ai_studio_test.dart)
 
 - 2026-11-27 使用已登录的 4D4Y 会话和配置的模型端点实际验证了预窥与跳过、跨帖比价、从专题引用打开原帖以及跨帖恢复动态追问。[联调记录](../validation.md#三核情报与持久追问的真实联调)
 

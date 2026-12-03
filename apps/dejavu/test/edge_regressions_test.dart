@@ -254,50 +254,43 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('复杂表格降级内容'), findsOneWidget);
 
-      // 2. Intelligence Hub at 320px / 1.5x
+      // 2. Intelligence Hub at 320px / 1.5x (two-core 日报 | 专题 + adaptive new dossier sheet)
       await tester.pumpWidget(
         wrap(IntelligenceHubPage(onOpenThread: (_) {}, onOpenSettings: () {})),
       );
       await tester.pump(const Duration(milliseconds: 50));
       expect(tester.takeException(), isNull);
 
-      for (final tab in ['关注雷达', '社区专题']) {
-        await tester.tap(find.text(tab).first);
+      await tester.tap(find.byKey(const Key('hub_tab_dossiers')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byKey(const Key('hub_ask_or_new_btn')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      const inset = 200.0;
+      tester.view.viewInsets = FakeViewPadding(
+        bottom: inset * tester.view.devicePixelRatio,
+      );
+      try {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        if (tab == '关注雷达') {
-          await tester.tap(find.text('管理关注主题'));
-          await tester.pumpAndSettle();
-          const inset = 240.0;
-          tester.view.viewInsets = FakeViewPadding(
-            bottom: inset * tester.view.devicePixelRatio,
-          );
-          try {
-            await tester.pumpAndSettle();
-            final add = find.text('添加主题');
-            await tester.ensureVisible(add);
-            await tester.pump();
-            expect(
-              tester.getBottomLeft(add).dy,
-              lessThanOrEqualTo(720 - inset),
-            );
-            expect(add.hitTestable(), findsOneWidget);
-            expect(find.text('完成').hitTestable(), findsOneWidget);
-            expect(
-              find.ancestor(
-                of: add,
-                matching: find.byType(SingleChildScrollView),
-              ),
-              findsNothing,
-            );
-          } finally {
-            tester.view.resetViewInsets();
-          }
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('完成'));
-          await tester.pumpAndSettle();
-        }
+        expect(
+          find.byKey(const Key('new_dossier_brief_input')),
+          findsOneWidget,
+        );
+      } finally {
+        tester.view.resetViewInsets();
       }
+      await tester.pumpAndSettle();
+      Navigator.of(
+        tester.element(find.byKey(const Key('new_dossier_brief_input'))),
+      ).pop();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('hub_tab_daily')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
       // A partially open mobile sheet leaves less height for the summary body.
       await tester.pumpWidget(
         wrap(

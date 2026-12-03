@@ -874,7 +874,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(prefs.getString('aiUserInterests'), 'NAS 与摄影');
-      final workshop = find.text('提示词工坊 · 已自定义 0/30 项');
+      final workshop = find.text('提示词工坊 · 已自定义 0/40 项');
       await tester.ensureVisible(workshop);
       await tester.pumpAndSettle();
       await tester.tap(workshop);
@@ -2909,7 +2909,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final openWorkshop = find.text('提示词工坊 · 已自定义 0/30 项');
+      final openWorkshop = find.text('提示词工坊 · 已自定义 0/40 项');
       await tester.ensureVisible(openWorkshop);
       await tester.tap(openWorkshop);
       await tester.pumpAndSettle();
@@ -2987,7 +2987,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
-      expect(find.text('提示词工坊 · 已自定义 1/30 项'), findsOneWidget);
+      expect(find.text('提示词工坊 · 已自定义 1/40 项'), findsOneWidget);
 
       // 2. Desktop Expanded 1280x820 walkthrough on XuanQi dark theme + trade extension toggle
       tester.platformDispatcher.clearTextScaleFactorTestValue();
@@ -3016,7 +3016,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final desktopWorkshop = find.text('提示词工坊 · 已自定义 1/30 项');
+      final desktopWorkshop = find.text('提示词工坊 · 已自定义 1/40 项');
       await tester.ensureVisible(desktopWorkshop);
       await tester.pumpAndSettle();
       await tester.tap(desktopWorkshop);
@@ -3032,12 +3032,12 @@ void main() {
         findsOneWidget,
       );
 
-      // Disable trade extension live -> count drops from 30 to 27 cleanly
+      // Disable trade extension live -> count drops from 40 to 37 cleanly
       await container
           .read(appSettingsProvider.notifier)
           .setTradeExtensionEnabled(false);
       await tester.pumpAndSettle();
-      expect(find.text('已自定义 1/27 项'), findsOneWidget);
+      expect(find.text('已自定义 1/37 项'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // Verify full assembled system prompt overview sheet (scenarios + web modes + tool schemas)

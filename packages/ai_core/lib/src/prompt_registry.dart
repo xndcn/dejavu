@@ -14,6 +14,11 @@ extension type const AiPromptKey(String name) {
   static const dailyRecap = AiPromptKey('dailyRecap');
   static const watchlistRadar = AiPromptKey('watchlistRadar');
   static const topicBroadsheet = AiPromptKey('topicBroadsheet');
+  static const dailyDelta = AiPromptKey('dailyDelta');
+  static const dailyPersonalRecap = AiPromptKey('dailyPersonalRecap');
+  static const dossierResearch = AiPromptKey('dossierResearch');
+  static const dossierRefresh = AiPromptKey('dossierRefresh');
+  static const forumGlobalQa = AiPromptKey('forumGlobalQa');
   static const tradeWatchlistAddendum = AiPromptKey('tradeWatchlistAddendum');
   static const tradeBroadsheetAddendum = AiPromptKey('tradeBroadsheetAddendum');
   static const agentWebThreadPolicy = AiPromptKey('agentWebThreadPolicy');
@@ -34,7 +39,12 @@ extension type const AiPromptKey(String name) {
     'summaryChunkMergeInstruction',
   );
 
-  // Agent tool descriptions & JSON Schemas (9 tools)
+  // Agent tool descriptions & JSON Schemas (11 orthogonal tool groups / 14 atomic tools)
+  static const toolGetBoardDelta = AiPromptKey('toolGetBoardDelta');
+  static const toolSearchForumRemote = AiPromptKey('toolSearchForumRemote');
+  static const toolReadThreadDelta = AiPromptKey('toolReadThreadDelta');
+  static const toolSearchLocalMemory = AiPromptKey('toolSearchLocalMemory');
+  static const toolGetAuthorThreads = AiPromptKey('toolGetAuthorThreads');
   static const toolPeekThread = AiPromptKey('toolPeekThread');
   static const toolReadThreadFloors = AiPromptKey('toolReadThreadFloors');
   static const toolSearchThreadFloors = AiPromptKey('toolSearchThreadFloors');
@@ -265,6 +275,67 @@ class PromptRegistry {
       },
     ),
     AiPromptDefinition(
+      AiPromptKey.dailyDelta,
+      '今日增量日报',
+      '作为精装报刊主编，聚焦自上次水位线至今的高信噪比增量变化。优先调用 get_board_delta 捕捉新爆帖、增速飙升帖与已读帖异动；对核心变化调用 read_thread_delta 或 read_thread_floors 核实具体观点与价格，并结合 search_local_memory 联动持续追踪专题。$_edition',
+      '按高信噪比条目输出，每条用 `### [标签] 标题` 领衔（标签取自：剧情反转 / 行情异动 / 已读追更 / 新爆热帖 / 追踪进展），正文 1–3 句并附精确 [T#] 或 [#n] 引用。\n$followupProtocolSuffix',
+      isEdition: true,
+      summary: '以 FT Live Blog 活版时间轴方式提炼自上次水位线至今的社区增量。',
+      variables: {
+        'date': '刊期',
+        'user_interests': '个人阅读偏好',
+        'watchlist_topics': '持续追踪专题',
+      },
+    ),
+    AiPromptDefinition(
+      AiPromptKey.dailyPersonalRecap,
+      '历史日个人回顾',
+      '结合指定日期的本地阅读足迹，先用 1–2 句话复盘当日阅读脉络，再对回复增量 ≥ 5 的已读帖调用 read_thread_delta 提炼看完后的剧情续报，并从当日高信噪比未读帖中精选 2–3 篇遗珠。$_edition',
+      '输出 ## 当日阅读脉络、## 已读更新 · 剧情续报、## 未读补看 · 遗珠精选 三个小节，每项附带 [T#] 及代表楼层 [#n]。',
+      isEdition: true,
+      summary: '有足迹的历史日个人复盘：足迹脉络、已读续报与未读遗珠。',
+      variables: {
+        'date': '刊期',
+        'user_interests': '个人阅读偏好',
+        'watchlist_topics': '持续追踪专题',
+      },
+    ),
+    AiPromptDefinition(
+      AiPromptKey.dossierResearch,
+      '深度专题研究',
+      '围绕用户自然语言研究简报开展自主跨帖调研：拆解关键词调用 search_forum_remote 与 search_forum_cache，对高价值长帖调用 read_thread_floors（page/op_only/highlights）和 search_thread_floors 深挖楼内亲历，必要时用 get_author_threads 核验作者信誉、用 search_local_memory 串联历史记录。保留社区一手亲历语气，严禁平庸共识化。$_edition',
+      '必须严格按 ## 核心研判、## 主流共识、## 少数派与反方亲历 三个二级标题输出，每个关键结论均须附带 [T#] 或 [#n] 证据编号。\n$followupProtocolSuffix',
+      isEdition: true,
+      summary: '面向自然语言研究意图的自主跨帖深度调研与正反方光谱研判。',
+      variables: {
+        'date': '研究日期',
+        'user_interests': '个人阅读偏好',
+        'watchlist_topics': '持续追踪专题',
+      },
+    ),
+    AiPromptDefinition(
+      AiPromptKey.dossierRefresh,
+      '持续追踪增量刷新',
+      '围绕既有持续追踪专题，仅基于上次取材水位线之后的最新论坛增量，调用 get_board_delta / search_forum_remote / read_thread_delta 核查实质新动态、行情变化或反转结论。若无实质进展请明确说明，绝不凑字。$_edition',
+      '首段用 `> 增量速报：` 概括本次新变化，随后按 ## 核心研判、## 主流共识、## 少数派与反方亲历 更新完整专题档案并保留 [T#] 引用。\n$followupProtocolSuffix',
+      isEdition: true,
+      summary: '基于水位线增量更新已钉选的持续追踪专题。',
+      variables: {
+        'date': '刷新日期',
+        'user_interests': '个人阅读偏好',
+        'watchlist_topics': '持续追踪专题',
+      },
+    ),
+    AiPromptDefinition(
+      AiPromptKey.forumGlobalQa,
+      '全站随手问',
+      '面向全论坛的自由情报问答助手：先用 search_local_memory 与 search_forum_cache 检索本地知识库，再按需调用 search_forum_remote、read_thread_floors、get_author_threads 或联网核实，给出有理有据、带精确溯源的中文回答。$_interests',
+      '每个事实或观点须标注 [T#]、[#n] 或 [W#] 来源编号；信息不足时如实披露。\n$followupProtocolSuffix',
+      isEdition: true,
+      summary: '跨全站帖子、本地记忆与可选联网的通用情报问答。',
+      variables: {'user_interests': '个人阅读偏好', 'date': '当前日期'},
+    ),
+    AiPromptDefinition(
       AiPromptKey.agentWebThreadPolicy,
       '单帖联网策略',
       '- 优先依据本帖内容回答，帖内事实或观点须用对应楼层 [n] 标注；若通过工具查阅了关联帖子请用 [T#] 标注。\n'
@@ -375,7 +446,120 @@ class PromptRegistry {
       caution: _internalControlCaution,
     ),
 
-    // ---- Agent tool descriptions & JSON Schemas (9 tools) ----
+    // ---- Agent tool descriptions & JSON Schemas (11 orthogonal tool groups) ----
+    AiPromptDefinition(
+      AiPromptKey.toolGetBoardDelta,
+      '工具 · get_board_delta',
+      '按水位时间戳获取版块增量变化：返回新帖（new_threads）、回复速率飙升帖（surging_threads）与已读异动追更帖（updated_read_threads）。离线时自动退化为本地快照对比。可用版块：{{board_list}}。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary:
+          '按水位线拉取版块新增、飙升与已读异动帖（board_id?, since_ts, min_velocity?, unread_only?）。',
+      variables: {'board_list': '当前站点可用版块列表', 'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "board_id": {"type": "string", "description": "版块 ID、版块名或 all（如 {{board_list}}）"},\n'
+          '    "since_ts": {"type": "integer", "description": "水位 Unix 秒级时间戳"},\n'
+          '    "min_velocity": {"type": "number", "description": "最低回复速率阈值（条/小时）"},\n'
+          '    "unread_only": {"type": "boolean", "description": "是否仅返回未读或有新回复的帖子"}\n'
+          '  },\n'
+          '  "required": ["since_ts"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolSearchForumRemote,
+      '工具 · search_forum_remote',
+      '调用论坛远端 search.php 进行全站/分版块关键词检索，并与本地缓存合并去重，产出 [T#] 证据。单轮会话最多调用 3 次；触发论坛冷却时自动返回本地缓存结果并告知冷却秒数。可用版块：{{board_list}}。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '论坛远端关键词检索并合并本地缓存（query, board_id?, days?, sort?, page_path?）。',
+      variables: {'board_list': '当前站点可用版块列表', 'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "query": {"type": "string", "description": "简短核心关键词（1–2 个词）"},\n'
+          '    "board_id": {"type": "string", "description": "可选版块 ID 或版块名（如 {{board_list}}）"},\n'
+          '    "days": {"type": "integer", "minimum": 1, "maximum": 3650, "description": "回溯天数，默认 90"},\n'
+          '    "sort": {"type": "string", "enum": ["lastpost", "replies", "dateline", "views"]},\n'
+          '    "page_path": {"type": "string", "description": "可选翻页路径（沿用上次返回的 next_page_path）"}\n'
+          '  },\n'
+          '  "required": ["query"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolReadThreadDelta,
+      '工具 · read_thread_delta',
+      '精准读取指定帖子自上次阅读位置（或指定 post_id）之后的新增回复楼层，超出上限自动抽样高引用楼层 + 楼主追更 + 最新 8 楼，产出 [¶ T#·#n] 复合溯源证据。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '精准读取帖子新增回复增量楼层（thread_id, since_post_id?, max_floors?）。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "thread_id": {"type": "string", "description": "目标帖子真实 thread_id 或 [T#] 编号"},\n'
+          '    "since_post_id": {"type": "string", "description": "起始楼层 post_id（省略时自动读取本地上次阅读位置）"},\n'
+          '    "max_floors": {"type": "integer", "minimum": 1, "maximum": 50, "description": "最大返回楼层数，默认 30"}\n'
+          '  },\n'
+          '  "required": ["thread_id"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolSearchLocalMemory,
+      '工具 · search_local_memory',
+      '100% 纯本地零网络检索历史 AI 摘要、既有活档案（日报/专题/问答）与阅读足迹，用于跨时间记忆关联与追踪专题历史脉络。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '零网络跨时间本地记忆检索（query, scope?, days?）。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "query": {"type": "string", "description": "检索关键词"},\n'
+          '    "scope": {"type": "string", "enum": ["all", "summaries", "editions", "footprint"]},\n'
+          '    "days": {"type": "integer", "minimum": 1, "maximum": 3650, "description": "回溯天数，默认 60"}\n'
+          '  },\n'
+          '  "required": ["query"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolGetAuthorThreads,
+      '工具 · get_author_threads',
+      '读取指定用户的历史发帖列表（复用 member_topic_page SWR 缓存），用于核验买卖区交易信誉或追溯连续剧作者历史主题。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '查询指定作者的历史发帖（user_id, limit?）。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "user_id": {"type": "string", "description": "坛友数字 UID"},\n'
+          '    "limit": {"type": "integer", "minimum": 1, "maximum": 30, "description": "返回条数上限，默认 10"}\n'
+          '  },\n'
+          '  "required": ["user_id"]\n'
+          '}',
+    ),
     AiPromptDefinition(
       AiPromptKey.toolPeekThread,
       '工具 · peek_thread',
@@ -407,10 +591,10 @@ class PromptRegistry {
     AiPromptDefinition(
       AiPromptKey.toolReadThreadFloors,
       '工具 · read_thread_floors',
-      '按页码（支持只看楼主）读取压缩后的帖子楼层，单次上限 30 楼，复用稳定楼层编号，产出 [#n] 证据。',
+      '支持任意 thread_id 读取压缩楼层（mode 支持 page / op_only / last / highlights，单次上限 30 楼），复用稳定楼层编号，产出 [#n] 证据。',
       '',
       category: AiPromptCategory.toolSchemas,
-      summary: '按页翻阅帖子楼层（thread_id?, page, author_only?）。',
+      summary: '跨帖翻阅帖子楼层（thread_id?, page?, mode?, author_only?）。',
       variables: {'user_interests': '个人阅读偏好'},
       supportsFullOverride: false,
       caution: _toolSchemaCaution,
@@ -419,20 +603,20 @@ class PromptRegistry {
           '{\n'
           '  "type": "object",\n'
           '  "properties": {\n'
-          '    "thread_id": {"type": "string"},\n'
+          '    "thread_id": {"type": "string", "description": "任意目标帖子 thread_id 或 [T#]（单帖内可省略）"},\n'
           '    "page": {"type": "integer", "minimum": 1},\n'
+          '    "mode": {"type": "string", "enum": ["page", "op_only", "last", "highlights"]},\n'
           '    "author_only": {"type": "boolean"}\n'
-          '  },\n'
-          '  "required": ["page"]\n'
+          '  }\n'
           '}',
     ),
     AiPromptDefinition(
       AiPromptKey.toolSearchThreadFloors,
       '工具 · search_thread_floors',
-      '在当前帖已缓存楼层中纯本地关键词或作者检索（上限 12 条），解决超长帖截断漏楼问题，产出 [#n] 证据。',
+      '在指定 thread_id（或当前帖）已缓存/已加载楼层中纯本地关键词或作者检索（上限 12 条），精准定位观点并产出 [#n] 证据。',
       '',
       category: AiPromptCategory.toolSchemas,
-      summary: '在当前帖已缓存楼层中本地检索关键词或作者（thread_id?, query, limit?）。',
+      summary: '跨帖本地检索楼层关键词或作者（thread_id?, query, limit?）。',
       variables: {'user_interests': '个人阅读偏好'},
       supportsFullOverride: false,
       caution: _toolSchemaCaution,
@@ -441,7 +625,7 @@ class PromptRegistry {
           '{\n'
           '  "type": "object",\n'
           '  "properties": {\n'
-          '    "thread_id": {"type": "string"},\n'
+          '    "thread_id": {"type": "string", "description": "目标帖子 thread_id 或 [T#]（省略则检索当前帖）"},\n'
           '    "query": {"type": "string"},\n'
           '    "limit": {"type": "integer", "minimum": 1, "maximum": 12}\n'
           '  },\n'

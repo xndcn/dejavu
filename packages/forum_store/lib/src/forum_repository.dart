@@ -66,6 +66,65 @@ final class ThreadStatPoint {
   final int viewCount;
 }
 
+/// Velocity-annotated thread entry returned by [ForumRepository.loadBoardDelta].
+final class SurgingThreadEntry {
+  const SurgingThreadEntry({
+    required this.thread,
+    required this.repliesPerHour,
+    required this.measured,
+  });
+
+  final ThreadSummary thread;
+  final double repliesPerHour;
+  final bool measured;
+}
+
+/// Previously read thread with significant new replies since last read.
+final class UpdatedReadThreadEntry {
+  const UpdatedReadThreadEntry({
+    required this.thread,
+    required this.deltaReplies,
+    this.lastReadPostId,
+  });
+
+  final ThreadSummary thread;
+  final int deltaReplies;
+  final String? lastReadPostId;
+}
+
+/// Structured board delta computed locally against a watermark timestamp.
+final class BoardDeltaSnapshot {
+  const BoardDeltaSnapshot({
+    required this.newThreads,
+    required this.surgingThreads,
+    required this.updatedReadThreads,
+  });
+
+  final List<ThreadSummary> newThreads;
+  final List<SurgingThreadEntry> surgingThreads;
+  final List<UpdatedReadThreadEntry> updatedReadThreads;
+}
+
+/// Pure-local memory hit across AI summaries, living artifacts, and reading logs.
+final class LocalMemoryHit {
+  const LocalMemoryHit({
+    required this.sourceType,
+    required this.title,
+    required this.dateKey,
+    required this.snippet,
+    this.threadId,
+    this.artifactId,
+  });
+
+  /// One of `'summary'`, `'artifact'`, `'footprint'`.
+  final String sourceType;
+  final String title;
+  final String dateKey;
+  final String snippet;
+  final String? threadId;
+  final String? artifactId;
+}
+
 /// Local-first SWR + Drift-reactive repository for threads, posts, read states, and snapshots.
 class ForumRepository {
   ForumRepository({
@@ -871,6 +930,326 @@ class ForumRepository {
       if (matched.length >= limit) break;
     }
     return matched;
+  }
+
+  /// Computes incremental board changes since [since] by combining `thread_meta`,
+  /// `thread_stat_snapshot` reply velocity, and `read_state`.
+  Future<BoardDeltaSnapshot> loadBoardDelta({
+    List<String>? boardIds,
+    required DateTime since,
+    bool unreadOnly = false,
+    double minVelocity = 0.5,
+    int minReadDelta = 5,
+    int limit = 25,
+  }) async {
+    final sinceUtc = since.toUtc();
+    final sinceMs = sinceUtc.millisecondsSinceEpoch;
+    final nowUtc = _clock().toUtc();
+
+    final rows =
+        await (db.select(db.threadMetaTable)
+              ..where((t) {
+                Expression<bool> expr =
+                    t.siteId.equals(siteId) &
+                    t.lastPostAtMs.isBiggerOrEqualValue(sinceMs);
+                if (boardIds != null && boardIds.isNotEmpty) {
+                  expr = expr & t.boardId.isIn(boardIds);
+                }
+                return expr;
+              })
+              ..orderBy([(t) => OrderingTerm.desc(t.lastPostAtMs)])
+              ..limit(200))
+            .get();
+
+    if (rows.isEmpty) {
+      return const BoardDeltaSnapshot(
+        newThreads: <ThreadSummary>[],
+        surgingThreads: <SurgingThreadEntry>[],
+        updatedReadThreads: <UpdatedReadThreadEntry>[],
+      );
+    }
+
+    final summaries = rows.map(_metaRowToSummary).toList();
+    final ids = summaries.map((t) => t.id).toList();
+    final readRows = await (db.select(
+      db.readStateTable,
+    )..where((t) => t.siteId.equals(siteId) & t.threadId.isIn(ids))).get();
+    final readById = <String, ReadStateRow>{
+      for (final r in readRows) r.threadId: r,
+    };
+    final snapshots = await loadStatSnapshots(
+      ids,
+      lookback: const Duration(hours: 24),
+    );
+
+    final newThreads = <ThreadSummary>[];
+    final surging = <SurgingThreadEntry>[];
+    final updatedRead = <UpdatedReadThreadEntry>[];
+
+    for (final t in summaries) {
+      final read = readById[t.id];
+      final isUnread =
+          read == null ||
+          (read.lastReadReplyCount != null &&
+              t.replyCount > read.lastReadReplyCount!);
+
+      if (!unreadOnly || isUnread) {
+        if (!t.createdDate.isBefore(sinceUtc) ||
+            (read == null && t.lastPostAt.isAfter(sinceUtc))) {
+          newThreads.add(t);
+        }
+      }
+
+      if (read != null && read.lastReadReplyCount != null) {
+        final delta = t.replyCount - read.lastReadReplyCount!;
+        if (delta >= minReadDelta) {
+          updatedRead.add(
+            UpdatedReadThreadEntry(
+              thread: t,
+              deltaReplies: delta,
+              lastReadPostId: read.lastReadPostId,
+            ),
+          );
+        }
+      }
+
+      if (unreadOnly && !isUnread) continue;
+
+      final pts = snapshots[t.id];
+      double rph = 0;
+      var measured = false;
+      if (pts != null && pts.length >= 2) {
+        final first = pts.first;
+        final last = pts.last;
+        final spanHours =
+            last.timestamp.difference(first.timestamp).inSeconds / 3600.0;
+        final delta = last.replyCount - first.replyCount;
+        if (spanHours >= 0.08 && delta > 0) {
+          rph = delta / spanHours;
+          measured = true;
+        }
+      }
+      if (!measured && t.replyCount > 0) {
+        final ageHours =
+            nowUtc.difference(t.createdDate.toUtc()).inMinutes / 60.0;
+        final safeHours = ageHours.clamp(0.5, 168.0);
+        rph = t.replyCount / safeHours;
+      }
+      if (rph >= minVelocity) {
+        surging.add(
+          SurgingThreadEntry(
+            thread: t,
+            repliesPerHour: rph,
+            measured: measured,
+          ),
+        );
+      }
+    }
+
+    newThreads.sort((a, b) => b.lastPostAt.compareTo(a.lastPostAt));
+    surging.sort((a, b) => b.repliesPerHour.compareTo(a.repliesPerHour));
+    updatedRead.sort((a, b) => b.deltaReplies.compareTo(a.deltaReplies));
+
+    return BoardDeltaSnapshot(
+      newThreads: newThreads.take(limit).toList(),
+      surgingThreads: surging.take(limit).toList(),
+      updatedReadThreads: updatedRead.take(limit).toList(),
+    );
+  }
+
+  /// Pure-local cross-time memory search over `ai_summary`, `ai_living_artifact`,
+  /// and `daily_read_log` (zero network I/O).
+  Future<List<LocalMemoryHit>> searchLocalMemory({
+    required String query,
+    String scope = 'all',
+    int days = 60,
+    int limit = 15,
+  }) async {
+    final terms = query
+        .trim()
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    if (terms.isEmpty || limit <= 0) return const <LocalMemoryHit>[];
+    final cutoffMs = _clock()
+        .toUtc()
+        .subtract(Duration(days: days.clamp(1, 3650)))
+        .millisecondsSinceEpoch;
+    final normalizedScope = scope.trim().toLowerCase();
+    final hits = <LocalMemoryHit>[];
+
+    bool matches(String text) {
+      final lower = text.toLowerCase();
+      return terms.every(lower.contains);
+    }
+
+    String snippetFor(String text) {
+      final clean = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final runes = clean.runes.toList();
+      if (runes.length <= 180) return clean;
+      return '${String.fromCharCodes(runes.take(180))}…';
+    }
+
+    String formatDate(int ms) => DateTime.fromMillisecondsSinceEpoch(
+      ms,
+      isUtc: true,
+    ).toLocal().toIso8601String().substring(0, 10);
+
+    if (normalizedScope == 'all' || normalizedScope == 'summaries') {
+      final rows =
+          await (db.select(db.aiSummaryTable)
+                ..where(
+                  (t) =>
+                      t.siteId.equals(siteId) &
+                      t.createdAtMs.isBiggerOrEqualValue(cutoffMs),
+                )
+                ..orderBy([(t) => OrderingTerm.desc(t.createdAtMs)])
+                ..limit(120))
+              .get();
+      for (final row in rows) {
+        final meta = await _readThreadMeta(row.threadId);
+        final title = meta?.title ?? '帖子 #${row.threadId}';
+        if (!matches('$title ${row.summaryMd}')) continue;
+        hits.add(
+          LocalMemoryHit(
+            sourceType: 'summary',
+            title: title,
+            dateKey: formatDate(row.createdAtMs),
+            snippet: snippetFor(row.summaryMd),
+            threadId: row.threadId,
+          ),
+        );
+        if (hits.length >= limit) return hits;
+      }
+    }
+
+    if (normalizedScope == 'all' || normalizedScope == 'editions') {
+      final rows =
+          await (db.select(db.aiLivingArtifactTable)
+                ..where(
+                  (t) =>
+                      t.siteId.equals(siteId) &
+                      t.updatedAtMs.isBiggerOrEqualValue(cutoffMs),
+                )
+                ..orderBy([(t) => OrderingTerm.desc(t.updatedAtMs)])
+                ..limit(120))
+              .get();
+      for (final row in rows) {
+        if (!matches('${row.title} ${row.brief} ${row.payloadJson}')) continue;
+        var snippet = row.brief;
+        try {
+          final decoded = jsonDecode(row.payloadJson);
+          if (decoded is Map) {
+            final summary = decoded['summaryMd']?.toString() ?? '';
+            if (summary.isNotEmpty) {
+              snippet = summary;
+            } else if (decoded['timelineEntries'] is List &&
+                (decoded['timelineEntries'] as List).isNotEmpty) {
+              final first = (decoded['timelineEntries'] as List).first;
+              if (first is Map && first['markdown'] is String) {
+                snippet = first['markdown'] as String;
+              }
+            }
+          }
+        } catch (_) {}
+        hits.add(
+          LocalMemoryHit(
+            sourceType: 'artifact',
+            title: row.title,
+            dateKey: row.dateKey ?? formatDate(row.updatedAtMs),
+            snippet: snippetFor(snippet),
+            artifactId: row.id,
+          ),
+        );
+        if (hits.length >= limit) return hits;
+      }
+    }
+
+    if (normalizedScope == 'all' || normalizedScope == 'footprint') {
+      final rows =
+          await (db.select(db.dailyReadLogTable)
+                ..where(
+                  (t) =>
+                      t.siteId.equals(siteId) &
+                      t.lastOpenedAtMs.isBiggerOrEqualValue(cutoffMs),
+                )
+                ..orderBy([(t) => OrderingTerm.desc(t.lastOpenedAtMs)])
+                ..limit(200))
+              .get();
+      final seenThreads = <String>{};
+      for (final row in rows) {
+        if (!seenThreads.add(row.threadId)) continue;
+        final meta = await _readThreadMeta(row.threadId);
+        if (meta == null) continue;
+        if (!matches('${meta.title} ${meta.authorName}')) continue;
+        hits.add(
+          LocalMemoryHit(
+            sourceType: 'footprint',
+            title: meta.title,
+            dateKey: row.dateKey,
+            snippet: '作者 ${meta.authorName} · ${meta.replyCount} 回复',
+            threadId: row.threadId,
+          ),
+        );
+        if (hits.length >= limit) return hits;
+      }
+    }
+
+    return hits;
+  }
+
+  /// Searches remote forum threads when the adapter implements [SearchForumAdapter],
+  /// merging and deduplicating with local cache; degrades transparently to local
+  /// [searchCachedThreads] when the adapter lacks remote search.
+  Future<({ForumSearchPage page, bool remoteUsed, String? fallbackNote})>
+  searchRemoteThreads(
+    ForumSearchQuery query, {
+    ForumCancellation? cancellation,
+  }) async {
+    final source = adapter;
+    if (source is! SearchForumAdapter) {
+      final local = await searchCachedThreads(
+        query: query.keyword,
+        boardId: query.boardId,
+        limit: 20,
+      );
+      return (
+        page: ForumSearchPage(items: local, totalCount: local.length),
+        remoteUsed: false,
+        fallbackNote: '当前论坛适配器未启用远端搜索，已自动切换本地缓存结果。',
+      );
+    }
+
+    final remotePage = await scheduler.schedule(
+      () => source.searchThreads(query, cancellation: cancellation),
+      cancellation: cancellation,
+    );
+    final local = query.keyword.trim().isEmpty
+        ? const <ThreadSummary>[]
+        : await searchCachedThreads(
+            query: query.keyword,
+            boardId: query.boardId,
+            limit: 15,
+          );
+    final merged = <ThreadSummary>[];
+    final seen = <String>{};
+    for (final t in <ThreadSummary>[...remotePage.items, ...local]) {
+      if (seen.add(t.id)) {
+        merged.add(t);
+      }
+    }
+    return (
+      page: ForumSearchPage(
+        items: List<ThreadSummary>.unmodifiable(merged),
+        totalCount: remotePage.totalCount > merged.length
+            ? remotePage.totalCount
+            : merged.length,
+        nextPagePath: remotePage.nextPagePath,
+      ),
+      remoteUsed: true,
+      fallbackNote: null,
+    );
   }
 
   /// Loads stat snapshots for velocity calculation in Hot Radar.
