@@ -45,7 +45,6 @@ class PostImage extends StatefulWidget {
     this.borderRadius,
     this.fillAvailableWidth = false,
     this.topLeftBadge,
-    this.topRightBadge,
     this.semanticsLabel,
     this.manageReflowAnchor = true,
   });
@@ -63,7 +62,6 @@ class PostImage extends StatefulWidget {
   final BorderRadius? borderRadius;
   final bool fillAvailableWidth;
   final String? topLeftBadge;
-  final String? topRightBadge;
   final String? semanticsLabel;
   final bool manageReflowAnchor;
 
@@ -512,7 +510,6 @@ class _PostImageState extends State<PostImage> {
                   )?.path.toLowerCase().endsWith('.gif') ==
                   true);
       final topLeftBadge = widget.topLeftBadge;
-      final topRightBadge = widget.topRightBadge;
 
       return Align(
         alignment: Alignment.centerLeft,
@@ -627,14 +624,6 @@ class _PostImageState extends State<PostImage> {
                                       if (showGifBadge) const PhotoBadge('GIF'),
                                     ],
                                   ),
-                                ),
-                              ),
-                            if (topRightBadge != null)
-                              Positioned(
-                                right: 8,
-                                top: 8,
-                                child: IgnorePointer(
-                                  child: PhotoBadge(topRightBadge),
                                 ),
                               ),
                             if (showOriginal)

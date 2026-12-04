@@ -3244,7 +3244,7 @@ void main() {
     );
 
     testWidgets(
-      'separates ultra-tall and ultra-wide images standalone in order with panorama badge and 480px tall fold',
+      'separates ultra-tall and ultra-wide images standalone in order with full-width panorama and 480px tall fold',
       (tester) async {
         final blocks = <Block>[
           const ImageBlock(
@@ -3287,7 +3287,7 @@ void main() {
 
         expect(find.text('图组 · 2 张'), findsNWidgets(2));
         expect(find.textContaining('展开长图 ·'), findsOneWidget);
-        expect(find.text('全景 · 3.3:1'), findsOneWidget);
+        expect(find.textContaining('全景'), findsNothing);
 
         // Verify strict vertical ordering: group A -> ultra-tall -> ultra-wide -> group B.
         final groupA = tester
@@ -3300,16 +3300,16 @@ void main() {
               find.byKey(const ValueKey('tile_https://cdn.test/tall.jpg')),
             )
             .dy;
-        final wideY = tester
-            .getTopLeft(
-              find.byKey(const ValueKey('tile_https://cdn.test/wide.jpg')),
-            )
-            .dy;
+        final wideRect = tester.getRect(
+          find.byKey(const ValueKey('tile_https://cdn.test/wide.jpg')),
+        );
+        final wideY = wideRect.top;
         final groupB = tester
             .getTopLeft(
               find.byKey(const ValueKey('image_plate_mg_post_img_mg_post_4')),
             )
             .dy;
+        expect(wideRect.width, closeTo(600, 0.5));
         expect(groupA, lessThan(tallY));
         expect(tallY, lessThan(wideY));
         expect(wideY, lessThan(groupB));

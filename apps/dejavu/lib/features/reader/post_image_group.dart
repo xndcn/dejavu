@@ -331,11 +331,7 @@ class _PostImageRunState extends State<PostImageRun> {
       switch (segment) {
         case StandaloneImageSegment(:final index, :final kind):
           final item = widget.items[index];
-          final ratio = _ratios[index];
           final isUltraWide = kind == StandaloneImageKind.ultraWide;
-          final badge = isUltraWide && ratio != null
-              ? '全景 · ${ratio.toStringAsFixed(1)}:1'
-              : null;
           children.add(
             PostImage(
               key: ValueKey(item.heroTag),
@@ -349,7 +345,6 @@ class _PostImageRunState extends State<PostImageRun> {
               floor: widget.imageFloor,
               fillAvailableWidth: isUltraWide,
               manageReflowAnchor: false,
-              topRightBadge: badge,
               semanticsLabel: isUltraWide
                   ? '超宽全景图 ${index + 1}'
                   : kind == StandaloneImageKind.ultraTall
