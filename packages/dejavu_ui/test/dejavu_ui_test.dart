@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -871,7 +872,8 @@ void main() {
                 phase: phase,
                 headline: '正在检索相关楼层',
                 elapsedMs: 100,
-                receiptSummary: '已查阅 2 处楼层 · 1.2s',
+                effortLabel: '深度',
+                receiptSummary: '已查阅 2 处楼层 · 思考：深度 · 1.2s',
                 steps: const <EditorialLiveStep>[
                   EditorialLiveStep(
                     id: 's1',
@@ -891,6 +893,7 @@ void main() {
           find.byKey(const Key('editorial_step_ledger_elapsed')),
           findsOneWidget,
         );
+        expect(find.textContaining('思考：深度'), findsOneWidget);
         expect(
           find.byKey(const Key('editorial_step_ledger_timeline')),
           findsOneWidget,
@@ -899,10 +902,11 @@ void main() {
         // Let the 200ms periodic timer tick several times.
         await tester.pump(const Duration(milliseconds: 650));
 
-        // Streaming triggers A1 smooth collapse.
+        // Streaming triggers A1 smooth collapse while keeping explicit effort visible.
         phase = EditorialAiProgressPhase.streaming;
         await tester.pumpWidget(buildLedger());
         await tester.pump(const Duration(milliseconds: 280));
+        expect(find.textContaining('思考：深度'), findsOneWidget);
         expect(
           find.byKey(const Key('editorial_step_ledger_timeline')),
           findsNothing,
@@ -1019,6 +1023,190 @@ void main() {
         await tester.tap(find.byKey(const Key('citation_sheet_primary')));
         await tester.pumpAndSettle();
         expect(primaryTapped, isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'EditorialEffortSelector works across all 3 themes, desktop popover + Esc, compact sheet, disabled state, and 320dp 1.5x text scale',
+      (tester) async {
+        const options = <EditorialEffortOption<String>>[
+          EditorialEffortOption(
+            value: 'auto',
+            label: '默认',
+            description: '遵循模型出厂默认，兼容所有非推理端点',
+            speedHint: '模型自定',
+            level: EditorialEffortLevel.auto,
+          ),
+          EditorialEffortOption(
+            value: 'none',
+            label: '极速',
+            description: '关闭深度思考，秒级响应省 Token',
+            speedHint: '最快',
+            level: EditorialEffortLevel.none,
+          ),
+          EditorialEffortOption(
+            value: 'low',
+            label: '轻思',
+            description: '轻度推理，适合常规摘要与快速核对',
+            speedHint: '较快',
+            level: EditorialEffortLevel.low,
+          ),
+          EditorialEffortOption(
+            value: 'medium',
+            label: '均衡',
+            description: '质量与耗时平衡，适合多楼层脉络与追问',
+            speedHint: '适中',
+            level: EditorialEffortLevel.medium,
+          ),
+          EditorialEffortOption(
+            value: 'high',
+            label: '深度',
+            description: '深度推理与交叉验证，适合争议剖析与跨帖专题',
+            speedHint: '较慢',
+            level: EditorialEffortLevel.high,
+          ),
+        ];
+
+        // 1. Desktop popover across all 3 traditional themes + Esc & opaque outside-tap dismissal.
+        for (final theme in DejavuThemeTokens.builtInThemes) {
+          var selected = 'auto';
+          var behindTapped = false;
+          await tester.binding.setSurfaceSize(const Size(1024, 720));
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(theme),
+              home: StatefulBuilder(
+                builder: (ctx, setState) => Scaffold(
+                  body: Stack(
+                    children: <Widget>[
+                      Align(
+                        alignment: Alignment.topLeft,
+                        child: TextButton(
+                          key: const Key('effort_behind_button'),
+                          onPressed: () => behindTapped = true,
+                          child: const Text('背后按钮'),
+                        ),
+                      ),
+                      Center(
+                        child: EditorialEffortSelector<String>(
+                          key: const Key('effort_selector_desktop'),
+                          selected: selected,
+                          options: options,
+                          prefixLabel: '思考',
+                          onChanged: (next) => setState(() => selected = next),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          expect(find.text('思考 · 默认'), findsOneWidget);
+
+          // Open desktop popover and select '深度'.
+          await tester.tap(find.byKey(const Key('effort_selector_desktop')));
+          await tester.pumpAndSettle();
+          expect(find.text('仅作用于当前面板'), findsOneWidget);
+          expect(find.byIcon(FLucideIcons.zap), findsOneWidget);
+          await tester.tap(find.text('深度'));
+          await tester.pumpAndSettle();
+          expect(selected, 'high');
+          expect(find.text('思考 · 深度'), findsOneWidget);
+
+          // Outside tap dismisses popover via opaque barrier without leaking tap to underlying button.
+          await tester.tap(find.byKey(const Key('effort_selector_desktop')));
+          await tester.pumpAndSettle();
+          expect(find.text('仅作用于当前面板'), findsOneWidget);
+          await tester.tap(
+            find.byKey(const Key('effort_behind_button')),
+            warnIfMissed: false,
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('仅作用于当前面板'), findsNothing);
+          expect(behindTapped, isFalse);
+
+          // Re-open and dismiss with Esc key.
+          await tester.tap(find.byKey(const Key('effort_selector_desktop')));
+          await tester.pumpAndSettle();
+          expect(find.text('仅作用于当前面板'), findsOneWidget);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(find.text('仅作用于当前面板'), findsNothing);
+          expect(tester.takeException(), isNull);
+        }
+
+        // 2. Compact 320dp + 1.5x scale -> opens adaptive bottom sheet with zero overflow.
+        var compactSelected = 'medium';
+        await tester.binding.setSurfaceSize(const Size(320, 720));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 720),
+                textScaler: TextScaler.linear(1.5),
+              ),
+              child: StatefulBuilder(
+                builder: (ctx, setState) => Scaffold(
+                  body: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: <Widget>[
+                        EditorialEffortSelector<String>(
+                          key: const Key('effort_selector_compact'),
+                          selected: compactSelected,
+                          options: options,
+                          prefixLabel: '思考',
+                          compact: true,
+                          onChanged: (next) =>
+                              setState(() => compactSelected = next),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('effort_selector_compact')));
+        await tester.pumpAndSettle();
+        expect(find.text('仅影响当前任务面板，不改动全局默认设置'), findsOneWidget);
+        await tester.tap(find.text('极速'));
+        await tester.pumpAndSettle();
+        expect(compactSelected, 'none');
+        expect(tester.takeException(), isNull);
+
+        // 3. Disabled selector ignores taps and does not open sheet/popover.
+        var disabledTapped = false;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.songYan),
+            home: Scaffold(
+              body: Center(
+                child: EditorialEffortSelector<String>(
+                  key: const Key('effort_selector_disabled'),
+                  selected: 'low',
+                  options: options,
+                  enabled: false,
+                  onChanged: (_) => disabledTapped = true,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.byKey(const Key('effort_selector_disabled')));
+        await tester.pumpAndSettle();
+        expect(disabledTapped, isFalse);
+        expect(find.text('仅影响当前任务面板，不改动全局默认设置'), findsNothing);
+        expect(find.text('仅作用于当前面板'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

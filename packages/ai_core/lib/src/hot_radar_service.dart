@@ -182,7 +182,7 @@ class HotRadarService {
     final estimatedPrompt = const TokenEstimator().estimateMessages(messages);
     final response = await provider!.chat(
       messages,
-      opts: LlmOptions(model: model, maxTokens: 1200),
+      opts: LlmOptions(model: model, maxTokens: budget.maxOutputTokens),
       cancelToken: cancelToken,
     );
 

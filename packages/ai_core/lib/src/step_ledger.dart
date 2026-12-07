@@ -94,6 +94,7 @@ final class AiStepLedgerSnapshot {
     required this.elapsedMs,
     this.headline,
     this.receiptSummary,
+    this.effortLabel,
     this.fraction = 0,
   });
 
@@ -108,6 +109,10 @@ final class AiStepLedgerSnapshot {
   final int elapsedMs;
   final String? headline;
   final String? receiptSummary;
+
+  /// Optional explicit reasoning effort label (e.g. `'深度'`, `'均衡'`, `'极速'`)
+  /// attached when the caller requested a non-`auto` reasoning tier.
+  final String? effortLabel;
   final double fraction;
 
   bool get isActive =>
@@ -126,7 +131,13 @@ final class AiStepLedgerSnapshot {
       steps.where((s) => s.status == AiStepStatus.running).lastOrNull;
 
   String buildReceiptSummary() {
+    final effortSuffix = effortLabel != null && effortLabel!.isNotEmpty
+        ? ' · 思考：$effortLabel'
+        : '';
     if (receiptSummary != null && receiptSummary!.isNotEmpty) {
+      if (effortSuffix.isNotEmpty && !receiptSummary!.contains('思考：')) {
+        return '$receiptSummary$effortSuffix';
+      }
       return receiptSummary!;
     }
     var threads = 0;
@@ -163,9 +174,9 @@ final class AiStepLedgerSnapshot {
     ];
     final secs = (elapsedMs / 1000).toStringAsFixed(1);
     if (parts.isEmpty) {
-      return '已完成生成 · ${secs}s';
+      return '已完成生成$effortSuffix · ${secs}s';
     }
-    return '已查阅 ${parts.join('、')} · ${secs}s';
+    return '已查阅 ${parts.join('、')}$effortSuffix · ${secs}s';
   }
 }
 
@@ -173,12 +184,13 @@ typedef StepLedgerCallback = void Function(AiStepLedgerSnapshot snapshot);
 
 /// Mutable ledger controller that emits immutable snapshots to listeners.
 class AiStepLedgerController {
-  AiStepLedgerController({StepLedgerCallback? onSnapshot})
+  AiStepLedgerController({StepLedgerCallback? onSnapshot, this.effortLabel})
     : _onSnapshot = onSnapshot {
     _watch.start();
   }
 
   final StepLedgerCallback? _onSnapshot;
+  final String? effortLabel;
   final Stopwatch _watch = Stopwatch();
   final List<AiStepEntry> _steps = <AiStepEntry>[];
   AiRunPhase _phase = AiRunPhase.preparing;
@@ -193,6 +205,7 @@ class AiStepLedgerController {
     elapsedMs: _watch.elapsedMilliseconds,
     headline: _headline,
     receiptSummary: _receiptSummary,
+    effortLabel: effortLabel,
     fraction: _fraction,
   );
 

@@ -279,6 +279,12 @@ void main() {
           find.byKey(const Key('new_dossier_brief_input')),
           findsOneWidget,
         );
+        expect(
+          find.byKey(const Key('new_dossier_effort_selector')),
+          findsOneWidget,
+        );
+        expect(find.text('联网'), findsNothing);
+        expect(find.text('联网关'), findsNothing);
       } finally {
         tester.view.resetViewInsets();
       }
@@ -290,7 +296,63 @@ void main() {
 
       await tester.tap(find.byKey(const Key('hub_tab_daily')));
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('hub_daily_effort_selector')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('hub_composer_effort_selector')),
+        findsOneWidget,
+      );
+      expect(find.text('联网'), findsNothing);
+      expect(find.text('联网关'), findsNothing);
       expect(tester.takeException(), isNull);
+
+      // Cached summary header with effort selector + refresh button at 320dp + 1.5x -> zero overflow.
+      await deps.summaryStore.save(
+        StoredSummary(
+          siteId: '4d4y',
+          threadId: 'edge_1',
+          coveredUntilSortKey: 1,
+          coveredPostCount: 1,
+          summaryMd: '## 窄屏缓存摘要\n- 正常换行无溢出',
+          postIdsBySequence: const <int, String>{1: 'ep1'},
+          mode: SummaryMode.standard,
+          model: 'gpt-6.1-terra',
+          promptVersion: 2,
+          createdAt: DateTime.utc(2026, 12, 1),
+        ),
+      );
+      await tester.pumpWidget(
+        wrap(
+          ThreadSummaryPanel(
+            selection: const ThreadSelection(
+              threadId: 'edge_1',
+              locator: PageNumber(1),
+              boardId: '2',
+            ),
+            onLocatePost: (_) {},
+            onOpenSettings: () {},
+            onClose: () {},
+            providerBuilder: (_) => null,
+          ),
+        ),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('ai_summary_header_effort_selector')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('ai_summary_refresh')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await deps.summaryStore.delete('4d4y', 'edge_1');
+
       // A partially open mobile sheet leaves less height for the summary body.
       await tester.pumpWidget(
         wrap(
@@ -398,6 +460,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('qa_followups_strip')), findsOneWidget);
       expect(find.byKey(const Key('ai_qa_input')), findsOneWidget);
+      expect(find.byKey(const Key('ai_qa_effort_selector')), findsOneWidget);
+      expect(find.text('联网'), findsNothing);
+      expect(find.text('联网关'), findsNothing);
       expect(tester.takeException(), isNull);
 
       // Simulate soft keyboard opening in 320dp + 1.5x viewport

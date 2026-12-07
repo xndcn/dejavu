@@ -5,6 +5,7 @@ library;
 export 'src/ai_progress_primitives.dart';
 export 'src/citation_primitives.dart';
 export 'src/color_contrast.dart';
+export 'src/effort_selector.dart';
 export 'src/interaction_primitives.dart';
 export 'src/primitives.dart';
 export 'src/theme_bridge.dart';

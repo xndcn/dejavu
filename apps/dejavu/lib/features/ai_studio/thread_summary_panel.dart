@@ -205,6 +205,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       steps: steps,
       elapsedMs: ledger?.elapsedMs ?? 0,
       receiptSummary: receipt,
+      effortLabel: ledger?.effortLabel,
       onStop: running ? onStop : null,
       onSkipTool: running
           ? (toolName) => setState(() => skippedTools.add(toolName))
@@ -216,26 +217,15 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   AiStepLedgerSnapshot? _qaLedger;
   final Set<String> _summarySkippedTools = <String>{};
   final Set<String> _qaSkippedTools = <String>{};
-  bool? _sessionWebSearchOverride;
+  LlmReasoningEffort? _summaryEffortOverride;
+  LlmReasoningEffort? _qaEffortOverride;
+  LlmReasoningEffort? _lastGeneratedSummaryEffort;
 
-  bool _isSessionWebSearchOn(AppSettings settings) =>
-      _sessionWebSearchOverride ??
-      (settings.webSearchMode != AiWebSearchMode.off);
+  LlmReasoningEffort _effectiveSummaryEffort(AppSettings settings) =>
+      _summaryEffortOverride ?? settings.llmReasoningEffort;
 
-  AiWebSearchConfig _effectiveWebSearchConfig(AppSettings settings) {
-    final on = _isSessionWebSearchOn(settings);
-    if (!on) {
-      return settings.toWebSearchConfig(sessionEnabled: false);
-    }
-    final mode = settings.webSearchMode == AiWebSearchMode.off
-        ? AiWebSearchMode.auto
-        : settings.webSearchMode;
-    return AiWebSearchConfig(
-      mode: mode,
-      searxngUrl: settings.searxngUrl.trim(),
-      allowJinaReader: settings.allowJinaReader,
-    );
-  }
+  LlmReasoningEffort _effectiveQaEffort(AppSettings settings) =>
+      _qaEffortOverride ?? settings.llmReasoningEffort;
 
   ForumAgentContext _buildAgentContext(
     List<Post> posts,
@@ -506,6 +496,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       _qaHairlinePhase = EditorialAiProgressPhase.idle;
       _summaryLedger = null;
       _qaLedger = null;
+      _lastGeneratedSummaryEffort = null;
       _lockedCitation = null;
       _qaUserDetached = false;
       _qaPinnedToActiveTurn = false;
@@ -864,13 +855,17 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   Future<void> _generate({required bool forceRegenerate}) async {
     final settings = ref.read(appSettingsProvider);
     final deps = ref.read(appDependenciesProvider);
-    final webConfig = _effectiveWebSearchConfig(settings);
+    final webConfig = settings.toWebSearchConfig();
+    final effectiveEffort = _effectiveSummaryEffort(settings);
+    final effectiveSettings = settings.copyWith(
+      llmReasoningEffort: effectiveEffort,
+    );
     final provider = widget.providerBuilder != null
-        ? widget.providerBuilder!(settings)
+        ? widget.providerBuilder!(effectiveSettings)
         : deps.createLlmProvider(
             settings,
             featureTag: 'thread_summary',
-            webSearchConfigOverride: webConfig,
+            reasoningEffortOverride: effectiveEffort,
             onProtocolNegotiated: (baseUrl, model, protocol) {
               if (!mounted) return;
               unawaited(
@@ -897,18 +892,23 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     setState(() {
       _generating = true;
       _summaryHairlinePhase = EditorialAiProgressPhase.tooling;
-      _summaryLedger = const AiStepLedgerSnapshot(
+      _summaryLedger = AiStepLedgerSnapshot(
         phase: AiRunPhase.tooling,
-        steps: <AiStepEntry>[],
+        steps: const <AiStepEntry>[],
         elapsedMs: 0,
         headline: '整理全帖楼层',
+        effortLabel: effectiveEffort == LlmReasoningEffort.auto
+            ? null
+            : effectiveEffort.shortLabel,
       );
-      _progress = const AiStageProgress(
+      _progress = AiStageProgress(
         stepIndex: 1,
         totalSteps: 2,
         fraction: 0,
         title: '整理全帖楼层',
-        detail: '读取本地缓存',
+        detail: effectiveEffort == LlmReasoningEffort.auto
+            ? '读取本地缓存'
+            : '读取本地缓存 · 思考：${effectiveEffort.shortLabel}',
       );
       _errorMessage = null;
       _budgetExceeded = false;
@@ -964,8 +964,23 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         },
         onStepLedger: (snapshot) {
           if (mounted && _cancelToken == token) {
+            final resolvedEffort =
+                snapshot.effortLabel ??
+                (effectiveEffort == LlmReasoningEffort.auto
+                    ? null
+                    : effectiveEffort.shortLabel);
             setState(() {
-              _summaryLedger = snapshot;
+              _summaryLedger = resolvedEffort == snapshot.effortLabel
+                  ? snapshot
+                  : AiStepLedgerSnapshot(
+                      phase: snapshot.phase,
+                      steps: snapshot.steps,
+                      elapsedMs: snapshot.elapsedMs,
+                      headline: snapshot.headline,
+                      receiptSummary: snapshot.receiptSummary,
+                      effortLabel: resolvedEffort,
+                      fraction: snapshot.fraction,
+                    );
               _summaryHairlinePhase = mapAiRunPhase(snapshot.phase);
             });
           }
@@ -981,6 +996,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                   headline: '正在撰写脉络总结…',
                   steps: _summaryLedger?.steps ?? const <AiStepEntry>[],
                   elapsedMs: _summaryLedger?.elapsedMs ?? 0,
+                  effortLabel: effectiveEffort == LlmReasoningEffort.auto
+                      ? null
+                      : effectiveEffort.shortLabel,
                 );
               });
             }
@@ -997,6 +1015,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         _cached = result.summary;
         _currentHash = result.summary.promptHash;
         _lastUsage = result.usage;
+        _lastGeneratedSummaryEffort = effectiveEffort;
         _loadedPostsCount = posts.length;
         _highestKnownSortKey = posts.last.sortKey;
       });
@@ -1054,13 +1073,17 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
 
     final settings = ref.read(appSettingsProvider);
     final deps = ref.read(appDependenciesProvider);
-    final webConfig = _effectiveWebSearchConfig(settings);
+    final webConfig = settings.toWebSearchConfig();
+    final effectiveEffort = _effectiveQaEffort(settings);
+    final effectiveSettings = settings.copyWith(
+      llmReasoningEffort: effectiveEffort,
+    );
     final provider = widget.providerBuilder != null
-        ? widget.providerBuilder!(settings)
+        ? widget.providerBuilder!(effectiveSettings)
         : deps.createLlmProvider(
             settings,
             featureTag: 'thread_qa',
-            webSearchConfigOverride: webConfig,
+            reasoningEffortOverride: effectiveEffort,
             onProtocolNegotiated: (baseUrl, model, protocol) {
               if (!mounted) return;
               unawaited(
@@ -1099,6 +1122,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         steps: const <AiStepEntry>[],
         elapsedMs: 0,
         headline: refresh ? '生成新一批追问' : '整理追问上下文',
+        effortLabel: !refresh && effectiveEffort != LlmReasoningEffort.auto
+            ? effectiveEffort.shortLabel
+            : null,
       );
       _qaProgress = AiStageProgress(
         stepIndex: 1,
@@ -1204,8 +1230,23 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         webSearchEnabled: webConfig.isEnabled,
         onStepLedger: (snapshot) {
           if (mounted && _qaCancelToken == token) {
+            final resolvedEffort =
+                snapshot.effortLabel ??
+                (!refresh && effectiveEffort != LlmReasoningEffort.auto
+                    ? effectiveEffort.shortLabel
+                    : null);
             setState(() {
-              _qaLedger = snapshot;
+              _qaLedger = resolvedEffort == snapshot.effortLabel
+                  ? snapshot
+                  : AiStepLedgerSnapshot(
+                      phase: snapshot.phase,
+                      steps: snapshot.steps,
+                      elapsedMs: snapshot.elapsedMs,
+                      headline: snapshot.headline,
+                      receiptSummary: snapshot.receiptSummary,
+                      effortLabel: resolvedEffort,
+                      fraction: snapshot.fraction,
+                    );
               _qaHairlinePhase = mapAiRunPhase(snapshot.phase);
             });
           }
@@ -1221,6 +1262,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                   headline: '正在撰写回答…',
                   steps: _qaLedger?.steps ?? const <AiStepEntry>[],
                   elapsedMs: _qaLedger?.elapsedMs ?? 0,
+                  effortLabel: effectiveEffort == LlmReasoningEffort.auto
+                      ? null
+                      : effectiveEffort.shortLabel,
                 );
               });
             }
@@ -1591,6 +1635,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
           _buildCompactHeader(
             tokens: tokens,
             type: type,
+            settings: settings,
             newFloorDelta: newFloorDelta,
             lensDiffersFromCache: lensDiffersFromCache,
             hairlinePhase: activeHairlinePhase,
@@ -1709,10 +1754,23 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   Widget _buildCompactHeader({
     required DejavuThemeTokens tokens,
     required DejavuTypography type,
+    required AppSettings settings,
     required int newFloorDelta,
     required bool lensDiffersFromCache,
     required EditorialAiProgressPhase hairlinePhase,
   }) {
+    final hasInAppLlm =
+        settings.isLlmConfigured || widget.providerBuilder != null;
+    final showSummaryRefresh =
+        _activeTab == AiStudioTab.summary &&
+        _summaryLimit == null &&
+        !_generating &&
+        _cached != null;
+    final showSummaryHeaderEffort =
+        _activeTab == AiStudioTab.summary &&
+        _summaryLimit == null &&
+        _cached != null &&
+        hasInAppLlm;
     return Stack(
       children: <Widget>[
         Container(
@@ -1724,46 +1782,56 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
           ),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final trailingActions = Row(
-                mainAxisSize: MainAxisSize.min,
+              final trailingActions = Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: <Widget>[
-                  if (_activeTab == AiStudioTab.summary &&
-                      _summaryLimit == null &&
-                      !_generating &&
-                      _cached != null)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 2),
-                      child: EditorialButton(
-                        key: const Key('ai_summary_refresh'),
-                        label: lensDiffersFromCache
-                            ? '按此视角重析'
-                            : newFloorDelta > 0
-                            ? '+$newFloorDelta 新楼更新'
-                            : '重新生成',
-                        icon: FLucideIcons.refreshCw,
-                        compact: true,
-                        variant: (lensDiffersFromCache || newFloorDelta > 0)
-                            ? EditorialButtonVariant.ai
-                            : EditorialButtonVariant.subtle,
-                        onPressed: () {
-                          final currentSettings = ref.read(appSettingsProvider);
-                          if (!currentSettings.isLlmConfigured &&
-                              widget.providerBuilder == null) {
-                            unawaited(
-                              _sendToExternalAi(
-                                kind: ExternalHandoffKind.threadSummary,
-                              ),
-                            );
-                            return;
-                          }
+                  if (showSummaryHeaderEffort)
+                    AiEffortSelectorChip(
+                      key: const Key('ai_summary_header_effort_selector'),
+                      selected: _effectiveSummaryEffort(settings),
+                      isLocalOverride: _summaryEffortOverride != null,
+                      compact: true,
+                      enabled: !_generating,
+                      onChanged: (effort) => setState(
+                        () => _summaryEffortOverride =
+                            effort == settings.llmReasoningEffort
+                            ? null
+                            : effort,
+                      ),
+                    ),
+                  if (showSummaryRefresh)
+                    EditorialButton(
+                      key: const Key('ai_summary_refresh'),
+                      label: lensDiffersFromCache
+                          ? '按此视角重析'
+                          : newFloorDelta > 0
+                          ? '+$newFloorDelta 新楼更新'
+                          : '重新生成',
+                      icon: FLucideIcons.refreshCw,
+                      compact: true,
+                      variant: (lensDiffersFromCache || newFloorDelta > 0)
+                          ? EditorialButtonVariant.ai
+                          : EditorialButtonVariant.subtle,
+                      onPressed: () {
+                        final currentSettings = ref.read(appSettingsProvider);
+                        if (!currentSettings.isLlmConfigured &&
+                            widget.providerBuilder == null) {
                           unawaited(
-                            _generate(
-                              forceRegenerate:
-                                  lensDiffersFromCache || newFloorDelta == 0,
+                            _sendToExternalAi(
+                              kind: ExternalHandoffKind.threadSummary,
                             ),
                           );
-                        },
-                      ),
+                          return;
+                        }
+                        unawaited(
+                          _generate(
+                            forceRegenerate:
+                                lensDiffersFromCache || newFloorDelta == 0,
+                          ),
+                        );
+                      },
                     ),
                   if (_activeTab == AiStudioTab.qa &&
                       _qaTurns.isNotEmpty &&
@@ -2033,7 +2101,21 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
           Wrap(
             spacing: 8,
             runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              if (settings.isLlmConfigured || widget.providerBuilder != null)
+                AiEffortSelectorChip(
+                  key: const Key('ai_summary_limit_effort_selector'),
+                  selected: _effectiveSummaryEffort(settings),
+                  isLocalOverride: _summaryEffortOverride != null,
+                  prefixLabel: '思考',
+                  compact: true,
+                  enabled: !_generating,
+                  onChanged: (effort) => setState(
+                    () => _summaryEffortOverride =
+                        effort == settings.llmReasoningEffort ? null : effort,
+                  ),
+                ),
               EditorialButton(
                 label: '重新生成',
                 compact: true,
@@ -2067,6 +2149,11 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     if (_cached != null) {
       final tokenInfo = _lastUsage != null && _lastUsage!.totalTokens > 0
           ? ' · ${_lastUsage!.totalTokens} tok'
+          : '';
+      final effortTag = _lastGeneratedSummaryEffort?.explicitReceiptTag;
+      final effortMeta =
+          effortTag != null && !_cached!.auditSummary.contains('思考：')
+          ? ' · $effortTag'
           : '';
       final summaryFollowups = (_cached!.suggestedFollowups.isNotEmpty)
           ? _cached!.suggestedFollowups
@@ -2140,7 +2227,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
             crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
               Text(
-                '${_cached!.model} · 覆盖 ${_cached!.coveredPostCount} 楼$tokenInfo',
+                '${_cached!.model} · 覆盖 ${_cached!.coveredPostCount} 楼$effortMeta$tokenInfo',
                 style: type.metaMono.copyWith(
                   fontSize: 10.5,
                   color: tokens.inkMuted,
@@ -2359,11 +2446,31 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 16),
-              EditorialButton(
-                label: '开始 AI 总结',
-                icon: FLucideIcons.sparkles,
-                variant: EditorialButtonVariant.ai,
-                onPressed: () => unawaited(_generate(forceRegenerate: false)),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  AiEffortSelectorChip(
+                    key: const Key('ai_summary_empty_effort_selector'),
+                    selected: _effectiveSummaryEffort(settings),
+                    isLocalOverride: _summaryEffortOverride != null,
+                    prefixLabel: '思考',
+                    enabled: !_generating,
+                    onChanged: (effort) => setState(
+                      () => _summaryEffortOverride =
+                          effort == settings.llmReasoningEffort ? null : effort,
+                    ),
+                  ),
+                  EditorialButton(
+                    label: '开始 AI 总结',
+                    icon: FLucideIcons.sparkles,
+                    variant: EditorialButtonVariant.ai,
+                    onPressed: () =>
+                        unawaited(_generate(forceRegenerate: false)),
+                  ),
+                ],
               ),
               const SizedBox(height: 10),
               Wrap(
@@ -3184,7 +3291,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                       ),
                     ),
                     Divider(height: 1, color: tokens.borderSubtle),
-                    // Row 2: Compact tool footer (web search + focus pill + morphing action slot)
+                    // Row 2: Compact tool footer (effort selector + focus pill + morphing action slot)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
                       child: Row(
@@ -3195,21 +3302,19 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                               runSpacing: 4,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: <Widget>[
-                                EditorialWebSearchTogglePill(
-                                  key: const Key('ai_qa_web_search_toggle'),
-                                  enabled: _isSessionWebSearchOn(settings),
+                                AiEffortSelectorChip(
+                                  key: const Key('ai_qa_effort_selector'),
+                                  selected: _effectiveQaEffort(settings),
+                                  isLocalOverride: _qaEffortOverride != null,
+                                  prefixLabel: '思考',
                                   compact: true,
-                                  tooltip: describeActiveWebSearchEngine(
-                                    baseUrl: settings.llmBaseUrl,
-                                    config: _effectiveWebSearchConfig(settings),
+                                  enabled: !_qaGenerating,
+                                  onChanged: (effort) => setState(
+                                    () => _qaEffortOverride =
+                                        effort == settings.llmReasoningEffort
+                                        ? null
+                                        : effort,
                                   ),
-                                  onToggle: () {
-                                    unawaited(HapticFeedback.selectionClick());
-                                    setState(() {
-                                      _sessionWebSearchOverride =
-                                          !_isSessionWebSearchOn(settings);
-                                    });
-                                  },
                                 ),
                                 if (_focusedPostId != null) ...<Widget>[
                                   Container(

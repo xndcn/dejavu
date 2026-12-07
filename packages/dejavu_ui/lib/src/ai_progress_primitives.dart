@@ -293,6 +293,7 @@ class EditorialLiveStepLedger extends StatefulWidget {
     required this.steps,
     this.elapsedMs = 0,
     this.receiptSummary = '',
+    this.effortLabel,
     this.onStop,
     this.onSkipTool,
     this.initiallyExpanded,
@@ -304,6 +305,11 @@ class EditorialLiveStepLedger extends StatefulWidget {
   final List<EditorialLiveStep> steps;
   final int elapsedMs;
   final String receiptSummary;
+
+  /// Optional explicit reasoning effort short label (e.g. `'深度'`, `'均衡'`,
+  /// `'极速'`) surfaced continuously in the live running header so long
+  /// tool/reasoning turns keep the active effort tier visible.
+  final String? effortLabel;
   final VoidCallback? onStop;
   final void Function(String toolName)? onSkipTool;
   final bool? initiallyExpanded;
@@ -455,7 +461,10 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
       return running ? '正在分析整理…' : '已完成分析';
     }();
 
+    final trimmedEffort = widget.effortLabel?.trim();
     final metaParts = <String>[
+      if (running && trimmedEffort != null && trimmedEffort.isNotEmpty)
+        '思考：$trimmedEffort',
       if (running && totalSteps > 0) '$completedSteps/$totalSteps',
       if (running && elapsedText.isNotEmpty) elapsedText,
     ];

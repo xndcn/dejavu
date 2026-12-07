@@ -269,6 +269,7 @@ final class AppDependencies {
   LlmProvider? createLlmProvider(
     AppSettings settings, {
     String? featureTag,
+    LlmReasoningEffort? reasoningEffortOverride,
     AiWebSearchConfig? webSearchConfigOverride,
     void Function(String baseUrl, String model, LlmResolvedProtocol protocol)?
     onProtocolNegotiated,
@@ -282,7 +283,7 @@ final class AppDependencies {
       model: settings.llmModel,
       id: settings.llmPresetId,
       apiMode: settings.llmApiMode,
-      reasoningEffort: settings.llmReasoningEffort,
+      reasoningEffort: reasoningEffortOverride ?? settings.llmReasoningEffort,
       initialResolvedProtocol: settings.negotiatedProtocolFor(
         settings.llmBaseUrl,
         settings.llmModel,

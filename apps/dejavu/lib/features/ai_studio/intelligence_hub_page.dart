@@ -100,10 +100,22 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   final TextEditingController _composerCtrl = TextEditingController();
   final FocusNode _composerFocus = FocusNode();
   bool _globalAskMode = false;
-  bool? _sessionWebSearchOverride;
+  LlmReasoningEffort? _dailyEffortOverride;
+  LlmReasoningEffort? _dossierEffortOverride;
+  LlmReasoningEffort? _composerEffortOverride;
+
+  LlmReasoningEffort _effectiveDailyEffort(AppSettings settings) =>
+      _dailyEffortOverride ?? settings.llmReasoningEffort;
+
+  LlmReasoningEffort _effectiveDossierEffort(AppSettings settings) =>
+      _dossierEffortOverride ?? settings.llmReasoningEffort;
+
+  LlmReasoningEffort _effectiveComposerEffort(AppSettings settings) =>
+      _composerEffortOverride ?? settings.llmReasoningEffort;
 
   final AiTextBuffer _streamBuffer = AiTextBuffer();
   bool _running = false;
+  LlmReasoningEffort? _activeRunEffort;
   String _runningTarget = ''; // 'daily' | 'dossier' | 'qa'
   EditorialAiProgressPhase _hairlinePhase = EditorialAiProgressPhase.idle;
   AiStepLedgerSnapshot? _liveLedger;
@@ -131,24 +143,6 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
 
   LivingArtifact? _activeArtifact(IntelligenceHubTab tab) =>
       tab == IntelligenceHubTab.daily ? _dailyArtifact : _selectedDossier;
-
-  bool _isWebSearchOn(AppSettings settings) =>
-      _sessionWebSearchOverride ??
-      (settings.webSearchMode != AiWebSearchMode.off);
-
-  AiWebSearchConfig _effectiveWebConfig(AppSettings settings) {
-    if (!_isWebSearchOn(settings)) {
-      return settings.toWebSearchConfig(sessionEnabled: false);
-    }
-    final mode = settings.webSearchMode == AiWebSearchMode.off
-        ? AiWebSearchMode.auto
-        : settings.webSearchMode;
-    return AiWebSearchConfig(
-      mode: mode,
-      searxngUrl: settings.searxngUrl.trim(),
-      allowJinaReader: settings.allowJinaReader,
-    );
-  }
 
   @override
   void initState() {
@@ -296,7 +290,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         model: settings.llmModel,
         prompts: promptRegistry,
         budget: settings.toBudgetConfig(),
-        webSearchConfig: _effectiveWebConfig(settings),
+        webSearchConfig: settings.toWebSearchConfig(),
       ),
       store: store,
       forum: forumCtx,
@@ -304,15 +298,21 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     );
   }
 
-  LlmProvider? _createProvider(AppSettings settings, String featureTag) {
+  LlmProvider? _createProvider(
+    AppSettings settings,
+    String featureTag, {
+    required LlmReasoningEffort effort,
+  }) {
     final builder = widget.providerBuilder;
-    if (builder != null) return builder(settings);
+    if (builder != null) {
+      return builder(settings.copyWith(llmReasoningEffort: effort));
+    }
     return ref
         .read(appDependenciesProvider)
         .createLlmProvider(
           settings,
           featureTag: featureTag,
-          webSearchConfigOverride: _effectiveWebConfig(settings),
+          reasoningEffortOverride: effort,
         );
   }
 
@@ -323,6 +323,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   Future<void> _runWithLifecycle({
     required String target,
     required String featureTag,
+    required LlmReasoningEffort effort,
     required Future<void> Function(
       ForumResearchAgent agent,
       LlmCancelToken token,
@@ -332,7 +333,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   }) async {
     if (_running) return;
     final settings = ref.read(appSettingsProvider);
-    final provider = _createProvider(settings, featureTag);
+    final webConfig = settings.toWebSearchConfig();
+    final provider = _createProvider(settings, featureTag, effort: effort);
     if (provider == null) {
       setState(() {
         _error = '尚未配置 AI 模型密钥，请前往「设置 → AI 引擎」完成配置。';
@@ -353,21 +355,25 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     _streamBuffer.clear();
     setState(() {
       _running = true;
+      _activeRunEffort = effort;
       _runningTarget = target;
       _error = null;
       _toastNotice = null;
       _cancelToken = token;
       _hairlinePhase = EditorialAiProgressPhase.tooling;
-      _liveLedger = const AiStepLedgerSnapshot(
+      _liveLedger = AiStepLedgerSnapshot(
         phase: AiRunPhase.preparing,
-        steps: <AiStepEntry>[],
+        steps: const <AiStepEntry>[],
         elapsedMs: 0,
         headline: '正在规划查阅路径…',
+        effortLabel: effort == LlmReasoningEffort.auto
+            ? null
+            : effort.shortLabel,
       );
     });
 
     try {
-      await action(agent, token, _isWebSearchOn(settings));
+      await action(agent, token, webConfig.isEnabled);
       if (!mounted) return;
       setState(() {
         _hairlinePhase = EditorialAiProgressPhase.completed;
@@ -388,6 +394,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       if (mounted) {
         setState(() {
           _running = false;
+          _activeRunEffort = null;
           _runningTarget = '';
           _cancelToken = null;
         });
@@ -398,9 +405,11 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   Future<void> _triggerDailyRun() async {
     final targetDate = _selectedDate;
     final isToday = _isToday;
+    final settings = ref.read(appSettingsProvider);
     await _runWithLifecycle(
       target: 'daily',
       featureTag: isToday ? 'dailyChronicle' : 'dailyRecap',
+      effort: _effectiveDailyEffort(settings),
       action: (agent, token, webOn) async {
         final result = isToday
             ? await agent.runDailyDelta(
@@ -434,7 +443,11 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     String? existingId,
   }) async {
     if (req.isGlobalQuestion) {
-      await _submitQuestion(req.brief, forceGlobal: true);
+      await _submitQuestion(
+        req.brief,
+        forceGlobal: true,
+        effortOverride: req.reasoningEffort,
+      );
       return;
     }
     ref
@@ -443,13 +456,14 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     await _runWithLifecycle(
       target: 'dossier',
       featureTag: 'livingDossier',
+      effort: req.reasoningEffort,
       action: (agent, token, webOn) async {
         final created = await agent.runDossierResearch(
           title: req.title,
           brief: req.brief,
           pinned: req.pinned,
           boardScope: req.boardScope,
-          webSearchEnabled: req.webSearchEnabled,
+          webSearchEnabled: webOn,
           existingId: existingId,
           cancelToken: token,
           onLedger: _handleLedgerUpdate,
@@ -465,9 +479,11 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   }
 
   Future<void> _refreshSelectedDossier(LivingArtifact dossier) async {
+    final settings = ref.read(appSettingsProvider);
     await _runWithLifecycle(
       target: 'dossier',
       featureTag: 'livingDossier',
+      effort: _effectiveDossierEffort(settings),
       action: (agent, token, webOn) async {
         final updated = await agent.refreshLivingDossier(
           dossier,
@@ -505,10 +521,15 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     });
   }
 
-  Future<void> _submitQuestion(String rawQuestion, {bool? forceGlobal}) async {
+  Future<void> _submitQuestion(
+    String rawQuestion, {
+    bool? forceGlobal,
+    LlmReasoningEffort? effortOverride,
+  }) async {
     final q = rawQuestion.trim();
     if (q.isEmpty) return;
     _composerCtrl.clear();
+    final settings = ref.read(appSettingsProvider);
     final tab = ref.read(activeIntelligenceTabProvider);
     final current = _activeArtifact(tab);
     final useGlobal = forceGlobal ?? (_globalAskMode || current == null);
@@ -516,6 +537,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     await _runWithLifecycle(
       target: 'qa',
       featureTag: 'forumGlobalQa',
+      effort: effortOverride ?? _effectiveComposerEffort(settings),
       action: (agent, token, webOn) async {
         final updated = (useGlobal || current == null)
             ? await agent.askForumGlobal(
@@ -608,12 +630,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     final req = await showNewDossierResearchSheet(
       context,
       catalog: repo.catalog,
-      initialWebSearch: _isWebSearchOn(settings),
-      webSearchTooltip: describeActiveWebSearchEngine(
-        config: _effectiveWebConfig(settings),
-        baseUrl: settings.llmBaseUrl,
-        sessionEnabled: _isWebSearchOn(settings),
-      ),
+      initialReasoningEffort: startAsGlobalQuestion
+          ? _effectiveComposerEffort(settings)
+          : _effectiveDossierEffort(settings),
       inspirationPrompts: ideas,
       initialTitle: initialTitle,
       initialBrief: initialBrief,
@@ -625,8 +644,24 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
 
   void _handleLedgerUpdate(AiStepLedgerSnapshot snapshot) {
     if (!mounted) return;
+    final activeEffort = _activeRunEffort;
+    final resolvedEffort =
+        snapshot.effortLabel ??
+        (activeEffort != null && activeEffort != LlmReasoningEffort.auto
+            ? activeEffort.shortLabel
+            : null);
     setState(() {
-      _liveLedger = snapshot;
+      _liveLedger = resolvedEffort == snapshot.effortLabel
+          ? snapshot
+          : AiStepLedgerSnapshot(
+              phase: snapshot.phase,
+              steps: snapshot.steps,
+              elapsedMs: snapshot.elapsedMs,
+              headline: snapshot.headline,
+              receiptSummary: snapshot.receiptSummary,
+              effortLabel: resolvedEffort,
+              fraction: snapshot.fraction,
+            );
       _hairlinePhase = mapAiRunPhase(snapshot.phase);
     });
   }
@@ -718,11 +753,6 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         activeArtifact?.payload.sources ?? const <ArtifactSourceEntry>[];
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= DejavuThemeTokens.mediumBreakpoint;
-    final webTooltip = describeActiveWebSearchEngine(
-      config: _effectiveWebConfig(settings),
-      baseUrl: settings.llmBaseUrl,
-      sessionEnabled: _isWebSearchOn(settings),
-    );
 
     final focusedSource = _focusedSourceKey == null
         ? null
@@ -757,6 +787,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                 context,
                                 tokens: tokens,
                                 type: type,
+                                settings: settings,
                                 focusedSource: focusedSource,
                                 citationsMap: _citationsMapFor(activeArtifact),
                               )
@@ -764,6 +795,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                 context,
                                 tokens: tokens,
                                 type: type,
+                                settings: settings,
                                 isWide: isWide,
                                 focusedSource: focusedSource,
                                 citationsMap: _citationsMapFor(activeArtifact),
@@ -785,11 +817,14 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                             MediaQuery.viewInsetsOf(context).bottom == 0,
                         onToggleGlobalMode: (v) =>
                             setState(() => _globalAskMode = v),
-                        webSearchEnabled: _isWebSearchOn(settings),
-                        webSearchTooltip: webTooltip,
-                        onToggleWebSearch: () => setState(() {
-                          _sessionWebSearchOverride = !_isWebSearchOn(settings);
-                        }),
+                        reasoningEffort: _effectiveComposerEffort(settings),
+                        isEffortLocalOverride: _composerEffortOverride != null,
+                        onReasoningEffortChanged: (effort) => setState(
+                          () => _composerEffortOverride =
+                              effort == settings.llmReasoningEffort
+                              ? null
+                              : effort,
+                        ),
                         isRunning: _running && _runningTarget == 'qa',
                         suggestedFollowups:
                             activeArtifact?.payload.suggestedFollowups ??
@@ -1050,6 +1085,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     BuildContext context, {
     required DejavuThemeTokens tokens,
     required DejavuTypography type,
+    required AppSettings settings,
     required ArtifactSourceEntry? focusedSource,
     required Map<String, EditorialCitationData> citationsMap,
   }) {
@@ -1131,6 +1167,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: <Widget>[
                       if (artifact != null)
                         EditorialButton(
@@ -1141,6 +1178,19 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                           variant: EditorialButtonVariant.subtle,
                           onPressed: () => unawaited(_exportArtifact(artifact)),
                         ),
+                      AiEffortSelectorChip(
+                        key: const Key('hub_daily_effort_selector'),
+                        selected: _effectiveDailyEffort(settings),
+                        isLocalOverride: _dailyEffortOverride != null,
+                        compact: true,
+                        enabled: !_running,
+                        onChanged: (effort) => setState(
+                          () => _dailyEffortOverride =
+                              effort == settings.llmReasoningEffort
+                              ? null
+                              : effort,
+                        ),
+                      ),
                       EditorialButton(
                         key: const Key('daily_check_delta_btn'),
                         label: _isToday
@@ -1244,6 +1294,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
               headline: snap.headline ?? '正在检索论坛与核验回答…',
               steps: mapAiStepEntries(snap.steps),
               elapsedMs: snap.elapsedMs,
+              effortLabel: snap.effortLabel,
               initiallyExpanded: true,
               onStop: _stopGeneration,
               onSkipTool: (tool) => setState(() => _skippedTools.add(tool)),
@@ -1399,6 +1450,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                   headline: snap.headline ?? '正在规划查阅路径…',
                   steps: mapAiStepEntries(snap.steps),
                   elapsedMs: snap.elapsedMs,
+                  effortLabel: snap.effortLabel,
                   initiallyExpanded: true,
                   onStop: _stopGeneration,
                   onSkipTool: (tool) => setState(() => _skippedTools.add(tool)),
@@ -2087,6 +2139,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     BuildContext context, {
     required DejavuThemeTokens tokens,
     required DejavuTypography type,
+    required AppSettings settings,
     required bool isWide,
     required ArtifactSourceEntry? focusedSource,
     required Map<String, EditorialCitationData> citationsMap,
@@ -2190,6 +2243,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                   headline: _liveLedger!.headline ?? '正在自主跨帖调研…',
                   steps: mapAiStepEntries(_liveLedger!.steps),
                   elapsedMs: _liveLedger!.elapsedMs,
+                  effortLabel: _liveLedger!.effortLabel,
                   initiallyExpanded: true,
                   onStop: _stopGeneration,
                   onSkipTool: (tool) => setState(() => _skippedTools.add(tool)),
@@ -2224,6 +2278,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                 _buildDossierDetail(
                   tokens: tokens,
                   type: type,
+                  settings: settings,
                   dossier: dossier,
                   citationsMap: citationsMap,
                 ),
@@ -2237,6 +2292,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   Widget _buildDossierDetail({
     required DejavuThemeTokens tokens,
     required DejavuTypography type,
+    required AppSettings settings,
     required LivingArtifact dossier,
     required Map<String, EditorialCitationData> citationsMap,
   }) {
@@ -2281,6 +2337,17 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
               compact: true,
               variant: EditorialButtonVariant.subtle,
               onPressed: () => unawaited(_exportArtifact(dossier)),
+            ),
+            AiEffortSelectorChip(
+              key: const Key('hub_dossier_effort_selector'),
+              selected: _effectiveDossierEffort(settings),
+              isLocalOverride: _dossierEffortOverride != null,
+              compact: true,
+              enabled: !_running,
+              onChanged: (effort) => setState(
+                () => _dossierEffortOverride =
+                    effort == settings.llmReasoningEffort ? null : effort,
+              ),
             ),
             EditorialButton(
               key: const Key('dossier_refresh_btn'),
@@ -2528,6 +2595,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       return EditorialStatusBanner(
         message: '回答触发单次输出上限（${err.limit} Token），已完整保留旧档案。',
         tone: EditorialBannerTone.warn,
+        wrapActionOnNarrow: true,
         actionLabel: '调整输出上限',
         onAction: () =>
             unawaited(AiEngineSettingsPage.openAtOutputLimit(context)),
@@ -2536,6 +2604,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     return EditorialStatusBanner(
       message: '$err',
       tone: EditorialBannerTone.danger,
+      wrapActionOnNarrow: true,
       actionLabel: '前往设置',
       onAction: widget.onOpenSettings,
     );

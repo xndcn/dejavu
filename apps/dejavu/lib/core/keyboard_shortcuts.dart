@@ -85,8 +85,11 @@ class _DejavuKeyboardShortcutsLayerState
     }
 
     // Esc strict peel-back order:
-    // 1. Any pushed route / Gallery / Dialog / Sheet pops deterministically first.
+    // 1. Floating effort popover -> Minimap scrub -> HUD -> Modal -> Input unfocus -> Hub -> AI Pane -> Thread.
     if (key == LogicalKeyboardKey.escape) {
+      if (EditorialEffortSelector.dismissActivePopover()) {
+        return true;
+      }
       if (ref.read(readerKeyboardHandleProvider).cancelMinimapScrub?.call() ??
           false) {
         return true;
@@ -137,8 +140,9 @@ class _DejavuKeyboardShortcutsLayerState
       return false;
     }
 
-    // `?` toggles the Shortcuts Cheatsheet open or closed when no other modal is open.
+    // `?` toggles the Shortcuts Cheatsheet open or closed when no other modal/popover is open.
     if (onWorkspace &&
+        !EditorialEffortSelector.hasActivePopover &&
         (key == LogicalKeyboardKey.question ||
             (shift && key == LogicalKeyboardKey.slash))) {
       if (!modalOpen || (widget.isCheatsheetOpen?.call() ?? false)) {
@@ -148,8 +152,8 @@ class _DejavuKeyboardShortcutsLayerState
       return false;
     }
 
-    // Never fire background workspace shortcuts while a modal/gallery/login is on top!
-    if (!onWorkspace || modalOpen) {
+    // Never fire background workspace shortcuts while a modal/gallery/popover/login is on top!
+    if (!onWorkspace || modalOpen || EditorialEffortSelector.hasActivePopover) {
       return false;
     }
 

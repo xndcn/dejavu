@@ -579,20 +579,20 @@ class DockedEvidenceBar extends StatelessWidget {
 }
 
 /// Two-row auto-growing editorial composer dock (matching Thread Studio v4.2)
-/// supporting "续问当前档案 / 全站随手问", web-search toggle, suggested followups,
-/// Enter-to-send / Shift+Enter newline, and morphing Send/Stop action button.
+/// supporting "续问当前档案 / 全站随手问", reasoning-effort selector, suggested
+/// followups, Enter-to-send / Shift+Enter newline, and morphing Send/Stop button.
 class IntelligenceComposerDock extends StatefulWidget {
   const IntelligenceComposerDock({
     required this.controller,
     required this.focusNode,
     required this.globalAskMode,
     required this.onToggleGlobalMode,
-    required this.webSearchEnabled,
-    required this.webSearchTooltip,
-    required this.onToggleWebSearch,
+    required this.reasoningEffort,
+    required this.onReasoningEffortChanged,
     required this.isRunning,
     required this.onSubmit,
     required this.onStop,
+    this.isEffortLocalOverride = false,
     this.suggestedFollowups = const <String>[],
     this.onTapFollowup,
     this.canAskCurrent = true,
@@ -604,9 +604,9 @@ class IntelligenceComposerDock extends StatefulWidget {
   final FocusNode focusNode;
   final bool globalAskMode;
   final ValueChanged<bool> onToggleGlobalMode;
-  final bool webSearchEnabled;
-  final String webSearchTooltip;
-  final VoidCallback onToggleWebSearch;
+  final LlmReasoningEffort reasoningEffort;
+  final ValueChanged<LlmReasoningEffort> onReasoningEffortChanged;
+  final bool isEffortLocalOverride;
   final bool isRunning;
   final VoidCallback onSubmit;
   final VoidCallback onStop;
@@ -802,11 +802,14 @@ class _IntelligenceComposerDockState extends State<IntelligenceComposerDock> {
                                 enabled: true,
                                 onTap: () => widget.onToggleGlobalMode(true),
                               ),
-                              EditorialWebSearchTogglePill(
-                                enabled: widget.webSearchEnabled,
-                                tooltip: widget.webSearchTooltip,
+                              AiEffortSelectorChip(
+                                key: const Key('hub_composer_effort_selector'),
+                                selected: widget.reasoningEffort,
+                                isLocalOverride: widget.isEffortLocalOverride,
+                                prefixLabel: '思考',
                                 compact: true,
-                                onToggle: widget.onToggleWebSearch,
+                                enabled: !widget.isRunning,
+                                onChanged: widget.onReasoningEffortChanged,
                               ),
                             ],
                           ),
@@ -952,7 +955,7 @@ final class NewDossierSheetRequest {
     required this.brief,
     required this.pinned,
     required this.boardScope,
-    required this.webSearchEnabled,
+    required this.reasoningEffort,
     this.isGlobalQuestion = false,
   });
 
@@ -960,7 +963,7 @@ final class NewDossierSheetRequest {
   final String brief;
   final bool pinned;
   final BoardScope boardScope;
-  final bool webSearchEnabled;
+  final LlmReasoningEffort reasoningEffort;
   final bool isGlobalQuestion;
 }
 
@@ -969,8 +972,7 @@ final class NewDossierSheetRequest {
 Future<NewDossierSheetRequest?> showNewDossierResearchSheet(
   BuildContext context, {
   required BoardCatalog catalog,
-  required bool initialWebSearch,
-  required String webSearchTooltip,
+  required LlmReasoningEffort initialReasoningEffort,
   List<String> inspirationPrompts = const <String>[],
   String initialTitle = '',
   String initialBrief = '',
@@ -982,8 +984,7 @@ Future<NewDossierSheetRequest?> showNewDossierResearchSheet(
     builder: (ctx, isDialog) => _NewDossierResearchSheetBody(
       catalog: catalog,
       isDialog: isDialog,
-      initialWebSearch: initialWebSearch,
-      webSearchTooltip: webSearchTooltip,
+      initialReasoningEffort: initialReasoningEffort,
       inspirationPrompts: inspirationPrompts,
       initialTitle: initialTitle,
       initialBrief: initialBrief,
@@ -996,8 +997,7 @@ class _NewDossierResearchSheetBody extends StatefulWidget {
   const _NewDossierResearchSheetBody({
     required this.catalog,
     required this.isDialog,
-    required this.initialWebSearch,
-    required this.webSearchTooltip,
+    required this.initialReasoningEffort,
     required this.inspirationPrompts,
     required this.initialTitle,
     required this.initialBrief,
@@ -1006,8 +1006,7 @@ class _NewDossierResearchSheetBody extends StatefulWidget {
 
   final BoardCatalog catalog;
   final bool isDialog;
-  final bool initialWebSearch;
-  final String webSearchTooltip;
+  final LlmReasoningEffort initialReasoningEffort;
   final List<String> inspirationPrompts;
   final String initialTitle;
   final String initialBrief;
@@ -1029,7 +1028,8 @@ class _NewDossierResearchSheetBodyState
   late bool _isGlobal = widget.startAsGlobalQuestion;
   bool _pinned = false;
   BoardScope _scope = const BoardScope.all();
-  late bool _webEnabled = widget.initialWebSearch;
+  late LlmReasoningEffort _effort = widget.initialReasoningEffort;
+  bool _effortModified = false;
 
   @override
   void dispose() {
@@ -1050,7 +1050,7 @@ class _NewDossierResearchSheetBodyState
         brief: brief,
         pinned: !_isGlobal && _pinned,
         boardScope: _scope,
-        webSearchEnabled: _webEnabled,
+        reasoningEffort: _effort,
         isGlobalQuestion: _isGlobal,
       ),
     );
@@ -1266,11 +1266,15 @@ class _NewDossierResearchSheetBodyState
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: <Widget>[
-                    EditorialWebSearchTogglePill(
-                      enabled: _webEnabled,
-                      tooltip: widget.webSearchTooltip,
-                      onToggle: () =>
-                          setState(() => _webEnabled = !_webEnabled),
+                    AiEffortSelectorChip(
+                      key: const Key('new_dossier_effort_selector'),
+                      selected: _effort,
+                      isLocalOverride: _effortModified,
+                      prefixLabel: '思考',
+                      onChanged: (next) => setState(() {
+                        _effort = next;
+                        _effortModified = true;
+                      }),
                     ),
                     EditorialButton(
                       key: const Key('new_dossier_submit_btn'),

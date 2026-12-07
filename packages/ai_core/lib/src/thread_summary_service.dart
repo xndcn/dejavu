@@ -232,7 +232,16 @@ class ThreadSummaryService {
     String auditSummary = '';
     List<AiStepEntry> ledgerSteps = const <AiStepEntry>[];
     int ledgerElapsedMs = 0;
-    final ledgerController = AiStepLedgerController(onSnapshot: onStepLedger);
+    final effortLabel =
+        provider is OpenAiCompatibleProvider &&
+            (provider as OpenAiCompatibleProvider).reasoningEffort !=
+                LlmReasoningEffort.auto
+        ? (provider as OpenAiCompatibleProvider).reasoningEffort.shortLabel
+        : null;
+    final ledgerController = AiStepLedgerController(
+      onSnapshot: onStepLedger,
+      effortLabel: effortLabel,
+    );
     final genkitProvider = provider is GenkitCapableProvider
         ? provider as GenkitCapableProvider
         : null;

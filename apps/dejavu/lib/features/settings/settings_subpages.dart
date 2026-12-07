@@ -507,13 +507,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
       LlmApiMode.chatCompletions => 'Chat',
       LlmApiMode.responses => 'Responses',
     };
-    final effortPart = switch (_reasoningEffort) {
-      LlmReasoningEffort.auto => '推理默认',
-      LlmReasoningEffort.none => '推理关闭',
-      LlmReasoningEffort.low => '推理低',
-      LlmReasoningEffort.medium => '推理中',
-      LlmReasoningEffort.high => '推理高',
-    };
+    final effortPart = '思考${_reasoningEffort.shortLabel}';
     final outTok = _draftOutputLimit ?? settings.maxOutputTokens;
     return '$apiPart · $effortPart · 输出 ${formatGroupedInt(outTok)} tok';
   }
@@ -917,14 +911,14 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                             Divider(height: 1, color: tokens.borderSubtle),
                             const SizedBox(height: 12),
                             Text(
-                              '推理强度（Reasoning Effort）',
+                              '默认思考深度（Reasoning Effort）',
                               style: type.uiLabel.copyWith(
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              '选「默认」时不发送该参数，兼容所有非推理模型；选「关闭」提速省 Token，选「低/中/高」控制思考力度。',
+                              '作为全站各 AI 任务的默认思考深度；在单帖总结、追问、日报与专题入口中也可按需临时调整。选「默认」时不发送该参数，兼容所有非推理模型。',
                               style: type.metaMono.copyWith(
                                 fontSize: 11,
                                 color: tokens.inkMuted,
@@ -936,29 +930,13 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                               key: const Key('settings_llm_reasoning_effort'),
                               compact: true,
                               maxLabelLines: 2,
-                              segments:
-                                  const <EditorialSegment<LlmReasoningEffort>>[
-                                    EditorialSegment(
-                                      value: LlmReasoningEffort.auto,
-                                      label: '默认',
-                                    ),
-                                    EditorialSegment(
-                                      value: LlmReasoningEffort.none,
-                                      label: '关闭',
-                                    ),
-                                    EditorialSegment(
-                                      value: LlmReasoningEffort.low,
-                                      label: '低',
-                                    ),
-                                    EditorialSegment(
-                                      value: LlmReasoningEffort.medium,
-                                      label: '中',
-                                    ),
-                                    EditorialSegment(
-                                      value: LlmReasoningEffort.high,
-                                      label: '高',
-                                    ),
-                                  ],
+                              segments: <EditorialSegment<LlmReasoningEffort>>[
+                                for (final effort in LlmReasoningEffort.values)
+                                  EditorialSegment(
+                                    value: effort,
+                                    label: effort.shortLabel,
+                                  ),
+                              ],
                               selected: _reasoningEffort,
                               onChanged: (effort) {
                                 setState(() {
@@ -1061,6 +1039,15 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '全站 AI 任务（单帖总结、追问、日报、专题与全站问）统一遵循此处联网配置；开启后 AI 将优先依据帖内证据并按需自动联网，生成期间可在步骤轨迹中随时跳过联网。',
+                style: type.metaMono.copyWith(
+                  fontSize: 11,
+                  color: tokens.inkMuted,
+                  height: 1.45,
+                ),
               ),
               const SizedBox(height: 6),
               ListenableBuilder(

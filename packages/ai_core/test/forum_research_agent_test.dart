@@ -1129,7 +1129,127 @@ void main() {
         );
       },
     );
+
+    test(
+      'Daily Stage 1 semantic triage honors configured budget.maxOutputTokens instead of clamping to 900',
+      () async {
+        final store = _InMemoryLivingStore();
+        final ledger = _InMemoryUsageLedger();
+        final seenMaxTokens = <int?>[];
+        final provider = _MaxTokensCapturingProvider(
+          responses: const <({String text, String? finishReason})>[
+            (
+              text:
+                  '{"selected":["20001"],"deep_read_ids":["20001"],"clusters":[]}',
+              finishReason: 'stop',
+            ),
+            (text: '### [新爆热帖] 首篇动态\n测试内容 [T1]。', finishReason: 'stop'),
+          ],
+          onMaxTokens: seenMaxTokens.add,
+        );
+        final agent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: provider,
+            usageLedger: ledger,
+            model: 'stub-reasoning-model',
+            budget: const AiBudgetConfig(maxOutputTokens: 3200),
+          ),
+          store: store,
+          forum: _BulkDeltaForumContext(fid2Count: 3, fid6Count: 0),
+        );
+
+        await agent.runDailyDelta(dateKey: '2026-12-07');
+        expect(seenMaxTokens, isNotEmpty);
+        expect(seenMaxTokens.first, 3200);
+
+        // When Stage 1 itself hits length truncation, the thrown exception must
+        // report the user's actual configured limit (3200), never a hardcoded 900.
+        final truncatingProvider = _MaxTokensCapturingProvider(
+          responses: const <({String text, String? finishReason})>[
+            (text: '{"selected":["20001"', finishReason: 'length'),
+          ],
+          onMaxTokens: (_) {},
+        );
+        final truncatingAgent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: truncatingProvider,
+            usageLedger: ledger,
+            model: 'stub-reasoning-model',
+            budget: const AiBudgetConfig(maxOutputTokens: 3200),
+          ),
+          store: _InMemoryLivingStore(),
+          forum: _BulkDeltaForumContext(fid2Count: 3, fid6Count: 0),
+        );
+        await expectLater(
+          () => truncatingAgent.runDailyDelta(dateKey: '2026-12-07'),
+          throwsA(
+            isA<LlmOutputLimitException>().having(
+              (e) => e.limit,
+              'limit',
+              3200,
+            ),
+          ),
+        );
+      },
+    );
   });
+}
+
+class _MaxTokensCapturingProvider implements LlmProvider {
+  _MaxTokensCapturingProvider({
+    required this.responses,
+    required this.onMaxTokens,
+  });
+
+  final List<({String text, String? finishReason})> responses;
+  final void Function(int? maxTokens) onMaxTokens;
+  int _idx = 0;
+
+  @override
+  String get id => 'max-tokens-stub';
+
+  @override
+  Future<LlmResponse> chat(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async {
+    onMaxTokens(opts?.maxTokens);
+    final next =
+        responses[_idx < responses.length ? _idx++ : responses.length - 1];
+    return LlmResponse(
+      text: next.text,
+      finishReason: next.finishReason,
+      usage: const LlmUsage(promptTokens: 40, completionTokens: 20),
+    );
+  }
+
+  @override
+  Stream<LlmChunk> stream(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async* {
+    onMaxTokens(opts?.maxTokens);
+    final next =
+        responses[_idx < responses.length ? _idx++ : responses.length - 1];
+    yield LlmChunk(
+      text: next.text,
+      finishReason: next.finishReason,
+      usage: const LlmUsage(promptTokens: 40, completionTokens: 20),
+    );
+  }
+
+  @override
+  Future<List<String>> listModels({LlmCancelToken? cancelToken}) async =>
+      const <String>['stub-reasoning-model'];
+
+  @override
+  Future<Duration> testConnection({LlmCancelToken? cancelToken}) async =>
+      const Duration(milliseconds: 5);
+
+  @override
+  void close() {}
 }
 
 class _FixtureDeltaForumContext extends _RichAgentForumContext {

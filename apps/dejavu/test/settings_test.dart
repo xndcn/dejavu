@@ -2248,7 +2248,7 @@ void main() {
       await tester.ensureVisible(reasoningControl);
       await tester.pumpAndSettle();
       await tester.tap(
-        find.descendant(of: reasoningControl, matching: find.text('低')),
+        find.descendant(of: reasoningControl, matching: find.text('轻思')),
       );
       await tester.pumpAndSettle();
       expect(

@@ -943,6 +943,17 @@ void main() {
           ).buildReceiptSummary(),
           contains('1 处外链'),
         );
+        expect(
+          const AiStepLedgerSnapshot(
+            phase: AiRunPhase.completed,
+            steps: <AiStepEntry>[stepEntry],
+            elapsedMs: 2400,
+            effortLabel: '深度',
+          ).buildReceiptSummary(),
+          allOf(contains('1 处外链'), contains('思考：深度')),
+        );
+        expect(LlmReasoningEffort.auto.explicitReceiptTag, isNull);
+        expect(LlmReasoningEffort.high.explicitReceiptTag, '思考：深度');
         for (final name in const <String>[
           'peek_thread',
           'read_thread_floors',

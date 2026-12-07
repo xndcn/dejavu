@@ -182,7 +182,16 @@ class ThreadQaService {
     final filter = FollowupStreamFilter();
     var postIdsBySeq = Map<int, String>.of(compressed.postIdsBySequence);
     final collector = AiCitationCollector();
-    final ledgerController = AiStepLedgerController(onSnapshot: onStepLedger);
+    final effortLabel =
+        provider is OpenAiCompatibleProvider &&
+            (provider as OpenAiCompatibleProvider).reasoningEffort !=
+                LlmReasoningEffort.auto
+        ? (provider as OpenAiCompatibleProvider).reasoningEffort.shortLabel
+        : null;
+    final ledgerController = AiStepLedgerController(
+      onSnapshot: onStepLedger,
+      effortLabel: effortLabel,
+    );
 
     String responseText;
     LlmUsage responseUsage;

@@ -16,6 +16,7 @@
 | Material + Forui 双主题桥接工厂（零硬编码反白字，统一使用 `inkOnAccent`） | [`theme_bridge.dart`](../../packages/dejavu_ui/lib/src/theme_bridge.dart) | `dejavu_ui_test.dart` |
 | 出版级核心原语（Surface/Skeleton/Empty/Banner/Button/Citation[含悬浮引文预览]/KeyCap/主题微混 MonogramAvatar/Hairline） | [`primitives.dart`](../../packages/dejavu_ui/lib/src/primitives.dart) | `dejavu_ui_test.dart` |
 | 触感交互、四卡印章色卡选择器（`EditorialThemeSwatchRow`）、建筑风控件与 `showEditorialAdaptiveSheet`（桌面居中浮层卡 / 移动底部抽屉自适应） | [`interaction_primitives.dart`](../../packages/dejavu_ui/lib/src/interaction_primitives.dart) | `dejavu_ui_test.dart`、`apps/dejavu/test/shell_test.dart` |
+| 统一思考深度刻度胶囊与 3 格建筑刻度微标（`EditorialEffortSelector<T>` / `EditorialEffortOption<T>` / `EditorialEffortBarsIcon`：桌面智能上下锚定浮层 + `Esc` 优先关闭，移动 `showEditorialAdaptiveSheet` 自适应底栏） | [`effort_selector.dart`](../../packages/dejavu_ui/lib/src/effort_selector.dart) | `dejavu_ui_test.dart`、`apps/dejavu/test/ai_studio_test.dart`、`edge_regressions_test.dart` |
 
 ## 关键品质校验
 - 打包 12 份 OFL 字体资产：`DejavuSerif`（`LiberationSerif` 西文）配合内置 `DejavuSerifCJK`（[`NotoSerifSC-SemiBold.otf`](../../apps/dejavu/assets/fonts/NotoSerifSC-SemiBold.otf)，覆盖 GB2312 一二级、应用内中文、常见港台用字与全套中文标点，置于 `serifFallback` 首位），确保 Android 与 Linux 双端离线一致渲染中文衬线主标题，不依赖系统预装宋体；`useSerifHeadings` 同步控制 `masthead`、`threadHeroTitle` 与 `sectionHeading`（`feedTitle` 维持无衬线以保证列表扫读效率）。

@@ -30,7 +30,24 @@ enum LlmResolvedProtocol {
 ///   model default and third-party non-reasoning gateways never reject unknown
 ///   parameters.
 /// - [none], [low], [medium], [high]: explicitly request the chosen effort.
-enum LlmReasoningEffort { auto, none, low, medium, high }
+enum LlmReasoningEffort {
+  auto('默认', '遵循模型出厂默认，兼容所有非推理端点', '模型自定'),
+  none('极速', '关闭深度思考，秒级响应省 Token', '最快'),
+  low('轻思', '轻度推理，适合常规摘要与快速核对', '较快'),
+  medium('均衡', '质量与耗时平衡，适合多楼层脉络与追问', '适中'),
+  high('深度', '深度推理与交叉验证，适合争议剖析与跨帖专题', '较慢');
+
+  const LlmReasoningEffort(this.shortLabel, this.description, this.speedHint);
+
+  final String shortLabel;
+  final String description;
+  final String speedHint;
+
+  /// Non-empty compact receipt tag when an explicit effort level is requested;
+  /// returns `null` for [LlmReasoningEffort.auto].
+  String? get explicitReceiptTag =>
+      this == LlmReasoningEffort.auto ? null : '思考：$shortLabel';
+}
 
 final class LlmMessage {
   const LlmMessage({required this.role, required this.content});

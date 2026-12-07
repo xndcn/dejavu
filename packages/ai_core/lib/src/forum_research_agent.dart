@@ -43,6 +43,15 @@ class ForumResearchAgent {
   final ClientWebSearchEngine? webSearchEngine;
   final ExternalUrlFetcher? urlFetcher;
 
+  String? get _explicitEffortLabel {
+    final p = request.provider;
+    if (p is OpenAiCompatibleProvider &&
+        p.reasoningEffort != LlmReasoningEffort.auto) {
+      return p.reasoningEffort.shortLabel;
+    }
+    return null;
+  }
+
   /// Runs an incremental update for today's Daily Chronicle (`daily:<today>`)
   /// using the 2-stage Triage-to-Editorial Funnel (Plan B):
   /// - Stage 0 (zero-token): syncs all intelligence boards, runs `getBoardDelta`
@@ -94,7 +103,11 @@ class ForumResearchAgent {
     final prevMaxTid = existing?.watermarkMaxTid;
     final prevReportedReplies = _extractPreviouslyReportedReplyCounts(existing);
 
-    final ledger = AiStepLedgerController(onSnapshot: onLedger);
+    final effortLabel = _explicitEffortLabel;
+    final ledger = AiStepLedgerController(
+      onSnapshot: onLedger,
+      effortLabel: effortLabel,
+    );
     final genkitProvider = request.provider is GenkitCapableProvider
         ? request.provider as GenkitCapableProvider
         : null;
@@ -1219,7 +1232,11 @@ class ForumResearchAgent {
     final token = cancelToken ?? LlmCancelToken();
     final collector = initialCollector ?? AiCitationCollector();
     final ledger =
-        ledgerController ?? AiStepLedgerController(onSnapshot: onLedger);
+        ledgerController ??
+        AiStepLedgerController(
+          onSnapshot: onLedger,
+          effortLabel: _explicitEffortLabel,
+        );
     final overrides = await prompts.loadOverrideMap();
     final toolset = DejavuAgentToolset(
       forum: forum,
@@ -1368,7 +1385,6 @@ class ForumResearchAgent {
           messages: <LlmMessage>[LlmMessage.user(userMsg)],
           tools: const [],
           maxTurns: 1,
-          outputLimit: 900,
           temperature: 0.2,
           cancelToken: cancelToken,
           runTraceController: runTrace,

@@ -2591,6 +2591,394 @@ void main() {
       await tester.runAsync(db.close);
     },
   );
+
+  testWidgets(
+    'Plan A unified reasoning effort across all 6 AI entries & removal of frontend web-search buttons',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 860));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'llmModel': 'gpt-6.1-terra',
+        'llmReasoningEffort': 'medium',
+        'aiWebSearchMode': 'off',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_effort_plan_a_');
+      final now = DateTime.now().toUtc();
+      final adapter = _ListStubAdapter(<String, ThreadListPage>{
+        '2': ThreadListPage(
+          boardId: '2',
+          page: 1,
+          totalPages: 1,
+          threads: <ThreadSummary>[
+            ThreadSummary(
+              id: 't_eff_1',
+              boardId: '2',
+              title: '思考深度与统一联网验证帖',
+              authorName: 'alice',
+              authorId: '1',
+              createdDate: now,
+              replyCount: 3,
+              viewCount: 120,
+              lastPostAt: now,
+              lastPosterName: 'bob',
+            ),
+          ],
+        ),
+      });
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+        supportDirPath: tmp.path,
+      );
+      addTearDown(() async {
+        scheduler.close();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      // Seed posts via ReaderKeyboardHandle for ThreadSummaryPanel.
+      final seededPosts = <Post>[
+        Post(
+          id: 'p_eff_1',
+          sortKey: 1,
+          floor: 1,
+          authorName: 'alice',
+          authorId: '1',
+          postedAt: now,
+          rawHtml: '<p>第一楼正文</p>',
+          contentHash: 'h1',
+          content: Content(<Block>[
+            TextBlock(const <Inline>[TextRun('第一楼正文讨论细节。')]),
+          ]),
+        ),
+      ];
+      final readerHandle = ReaderKeyboardHandle()
+        ..loadAllPosts = ({cancelToken, onPage}) async =>
+            (title: '思考深度与统一联网验证帖', boardId: '2', posts: seededPosts);
+
+      // Seed an existing living dossier so refresh button & effort selector are mounted.
+      final artifactStore = DriftLivingArtifactStore(db);
+      final seededDossier = LivingArtifact(
+        siteId: '4d4y',
+        id: 'dossier:eff_1',
+        kind: LivingArtifactKind.dossier,
+        title: '静音 NAS 长期调研',
+        brief: '统计静音 NAS 硬盘温度与故障反馈',
+        pinned: true,
+        watermarkMs: now.millisecondsSinceEpoch,
+        payload: const LivingArtifactPayload(
+          summaryMd: '初步研判完成。',
+          model: 'gpt-6.1-terra',
+        ),
+        createdAtMs: now.millisecondsSinceEpoch,
+        updatedAtMs: now.millisecondsSinceEpoch,
+      );
+      await artifactStore.save(seededDossier);
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          readerKeyboardHandleProvider.overrideWithValue(readerHandle),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final recordedEfforts = <LlmReasoningEffort>[];
+      final recordedWebModes = <AiWebSearchMode>[];
+
+      LlmProvider buildRecordingProvider(AppSettings s) {
+        recordedEfforts.add(s.llmReasoningEffort);
+        recordedWebModes.add(s.webSearchMode);
+        return _StubLlmProvider(
+          onChat: (messages, cancel) async => const LlmResponse(
+            text:
+                '{"featured_ids":["t_eff_1"],"deep_read_ids":[],"clusters":[]}',
+            usage: LlmUsage(promptTokens: 10, completionTokens: 10),
+          ),
+          onStream: (cancel) => Stream<LlmChunk>.fromIterable(const <LlmChunk>[
+            LlmChunk(
+              text: '### [核心结论]\n- 已按所选思考深度完成分析 [1]。',
+              usage: LlmUsage(promptTokens: 12, completionTokens: 18),
+            ),
+          ]),
+        );
+      }
+
+      // ---- Part 1: ThreadSummaryPanel (Entries 1 & 2: Summary empty/header + QA composer) ----
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: ThreadSummaryPanel(
+                selection: const ThreadSelection(
+                  threadId: 't_eff_1',
+                  locator: PageNumber(1),
+                  initialTitle: '思考深度与统一联网验证帖',
+                  boardId: '2',
+                ),
+                onLocatePost: (_) {},
+                onOpenSettings: () {},
+                providerBuilder: buildRecordingProvider,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pumpAndSettle();
+
+      // No frontend web-search toggle button anywhere.
+      expect(find.byKey(const Key('ai_qa_web_search_toggle')), findsNothing);
+      expect(find.text('联网'), findsNothing);
+      expect(find.text('联网关'), findsNothing);
+
+      // Empty summary selector inherits global 'medium' ('均衡'), switch locally to 'high' ('深度').
+      expect(
+        find.byKey(const Key('ai_summary_empty_effort_selector')),
+        findsOneWidget,
+      );
+      expect(find.text('思考 · 均衡'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const Key('ai_summary_empty_effort_selector')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('深度'));
+      await tester.pumpAndSettle();
+      // Local override must NOT pollute global setting.
+      expect(
+        container.read(appSettingsProvider).llmReasoningEffort,
+        LlmReasoningEffort.medium,
+      );
+
+      await tester.tap(find.text('开始 AI 总结'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pumpAndSettle();
+      expect(recordedEfforts.last, LlmReasoningEffort.high);
+      expect(recordedWebModes.last, AiWebSearchMode.off);
+
+      // Cached summary header shows effort selector ('深度') and meta line includes '思考：深度'.
+      expect(
+        find.byKey(const Key('ai_summary_header_effort_selector')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('思考：深度'), findsOneWidget);
+
+      // Change header effort to '极速' ('none') and regenerate.
+      await tester.tap(
+        find.byKey(const Key('ai_summary_header_effort_selector')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('极速'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ai_summary_refresh')));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pumpAndSettle();
+      expect(recordedEfforts.last, LlmReasoningEffort.none);
+
+      // Switch to Q&A tab -> no web toggle, effort selector starts from global 'medium'.
+      await tester.tap(find.text('追问本帖'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ai_qa_web_search_toggle')), findsNothing);
+      expect(find.byKey(const Key('ai_qa_effort_selector')), findsOneWidget);
+      expect(find.text('思考 · 均衡'), findsOneWidget);
+
+      // Updating global default to 'low' ('轻思') syncs panels without local override.
+      await container
+          .read(appSettingsProvider.notifier)
+          .saveLlmConfig(
+            aiEnabled: true,
+            threadSummaryEnabled: true,
+            aiUserInterests: '',
+            presetId: 'openai',
+            baseUrl: 'https://api.openai.com/v1',
+            model: 'gpt-6.1-terra',
+            contextWindow: 128000,
+            maxOutputTokens: 3200,
+            dailyTokenLimit: 300000,
+            monthlyTokenLimit: 5000000,
+            llmReasoningEffort: LlmReasoningEffort.low,
+            webSearchMode: AiWebSearchMode.auto,
+            apiKey: 'sk-test',
+          );
+      await tester.pumpAndSettle();
+      expect(find.text('思考 · 轻思'), findsOneWidget);
+
+      // Override Q&A locally to 'high' ('深度') and ask.
+      await tester.tap(find.byKey(const Key('ai_qa_effort_selector')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('深度'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('ai_qa_input')), '总结要点？');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ai_qa_send')));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pumpAndSettle();
+      expect(recordedEfforts.last, LlmReasoningEffort.high);
+      // Web search mode now follows updated global setting (auto).
+      expect(recordedWebModes.last, AiWebSearchMode.auto);
+      expect(
+        container.read(appSettingsProvider).llmReasoningEffort,
+        LlmReasoningEffort.low,
+      );
+
+      // ---- Part 2: IntelligenceHubPage (Entries 3, 4, 5, 6) ----
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.songYan),
+            home: Scaffold(
+              body: IntelligenceHubPage(
+                onOpenThread: (_) {},
+                onOpenSettings: () {},
+                providerBuilder: buildRecordingProvider,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pumpAndSettle();
+
+      // Zero web-search buttons anywhere in Intelligence Hub.
+      expect(find.text('联网'), findsNothing);
+      expect(find.text('联网关'), findsNothing);
+
+      // Entry 3: Daily Chronicle masthead effort selector -> switch to '深度' ('high') and run.
+      expect(
+        find.byKey(const Key('hub_daily_effort_selector')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('hub_daily_effort_selector')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('深度'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('daily_check_delta_btn')));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 140)),
+      );
+      await tester.pumpAndSettle();
+      expect(recordedEfforts.last, LlmReasoningEffort.high);
+
+      // Entry 5: Composer dock effort selector -> switch to '极速' ('none') and submit.
+      expect(
+        find.byKey(const Key('hub_composer_effort_selector')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('hub_composer_effort_selector')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('极速'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('intelligence_composer_input')),
+        '社区最近热门话题是什么？',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('composer_send_btn')));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 140)),
+      );
+      await tester.pumpAndSettle();
+      expect(recordedEfforts.last, LlmReasoningEffort.none);
+
+      // Entry 4: Dossier detail refresh effort selector -> switch to '均衡' ('medium') and refresh.
+      await tester.tap(find.byKey(const Key('hub_tab_dossiers')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('hub_dossier_effort_selector')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('hub_dossier_effort_selector')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('均衡'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('dossier_refresh_btn')));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 140)),
+      );
+      await tester.pumpAndSettle();
+      expect(recordedEfforts.last, LlmReasoningEffort.medium);
+
+      // Entry 6: New Dossier / Global Ask adaptive sheet -> no web button, switch to '深度' ('high') and submit.
+      await tester.tap(find.byKey(const Key('hub_ask_or_new_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('联网'), findsNothing);
+      expect(find.text('联网关'), findsNothing);
+      expect(
+        find.byKey(const Key('new_dossier_effort_selector')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('new_dossier_effort_selector')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('深度'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('new_dossier_brief_input')),
+        '研究固态硬盘散热方案对比',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('new_dossier_submit_btn')));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 140)),
+      );
+      await tester.pumpAndSettle();
+      expect(recordedEfforts.last, LlmReasoningEffort.high);
+
+      // Global default remained untouched ('low') throughout all 6 local overrides.
+      expect(
+        container.read(appSettingsProvider).llmReasoningEffort,
+        LlmReasoningEffort.low,
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(db.close);
+    },
+  );
 }
 
 class _FakeExternalAiBridge implements ExternalAiHandoffBridge {

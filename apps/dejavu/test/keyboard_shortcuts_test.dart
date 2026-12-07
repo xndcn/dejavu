@@ -1,3 +1,4 @@
+import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/keyboard_shortcuts.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
@@ -251,6 +252,116 @@ void main() {
       expect(container.read(hudExpandedProvider), isFalse);
       expect(container.read(aiSidePaneOpenProvider), isTrue);
       // The following Esc now closes the AI pane.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(container.read(aiSidePaneOpenProvider), isFalse);
+    },
+  );
+
+  testWidgets(
+    'Desktop Esc dismisses open EditorialEffortSelector popover before closing AI side pane and blocks background shortcuts',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'themePreference': 'xuanPaper',
+        'llmModel': 'gpt-6.1-terra',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final container = ProviderContainer(
+        overrides: [
+          boardCatalogProvider.overrideWithValue(
+            BoardCatalog('demo', const [
+              Board(id: 'news', name: 'News'),
+              Board(id: 'trade', name: 'Trade'),
+            ]),
+          ),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(aiSidePaneOpenProvider.notifier).set(true);
+
+      var selectedEffort = LlmReasoningEffort.auto;
+      var cheatsheetOpened = false;
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: StatefulBuilder(
+              builder: (context, setState) => DejavuKeyboardShortcutsLayer(
+                onOpenCommandPalette: () {},
+                onOpenShortcutsCheatsheet: () => cheatsheetOpened = true,
+                child: Scaffold(
+                  body: Center(
+                    child: EditorialEffortSelector<LlmReasoningEffort>(
+                      key: const Key('esc_test_effort_selector'),
+                      selected: selectedEffort,
+                      options:
+                          const <EditorialEffortOption<LlmReasoningEffort>>[
+                            EditorialEffortOption(
+                              value: LlmReasoningEffort.auto,
+                              label: '默认',
+                              description: '遵循模型出厂默认',
+                              speedHint: '模型自定',
+                              level: EditorialEffortLevel.auto,
+                            ),
+                            EditorialEffortOption(
+                              value: LlmReasoningEffort.high,
+                              label: '深度',
+                              description: '深度推理',
+                              speedHint: '较慢',
+                              level: EditorialEffortLevel.high,
+                            ),
+                          ],
+                      onChanged: (next) =>
+                          setState(() => selectedEffort = next),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open desktop popover.
+      await tester.tap(find.byKey(const Key('esc_test_effort_selector')));
+      await tester.pumpAndSettle();
+      expect(find.text('仅作用于当前面板'), findsOneWidget);
+      expect(EditorialEffortSelector.hasActivePopover, isTrue);
+
+      // Single-key shortcuts (e.g. `t` theme toggle & `?` cheatsheet) stay blocked while popover is open.
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump();
+      expect(
+        container.read(appSettingsProvider).themePreference,
+        DejavuThemePreference.xuanPaper,
+      );
+      expect(cheatsheetOpened, isFalse);
+
+      // First Esc closes ONLY the effort popover, keeping the AI side pane open!
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('仅作用于当前面板'), findsNothing);
+      expect(EditorialEffortSelector.hasActivePopover, isFalse);
+      expect(container.read(aiSidePaneOpenProvider), isTrue);
+
+      // Second Esc now closes the AI side pane.
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       expect(container.read(aiSidePaneOpenProvider), isFalse);
