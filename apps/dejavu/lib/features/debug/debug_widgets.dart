@@ -8,6 +8,8 @@ import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../ai_studio/markdown_editorial_view.dart';
+
 enum DebugTone { editorial, ai, trade, warn, danger, neutral }
 
 enum DebugSyntaxKind { plain, json, html }
@@ -288,6 +290,8 @@ class DebugSectionCard extends StatelessWidget {
                           if (kicker != null)
                             Text(
                               kicker!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: type.microCaps.copyWith(
                                 fontSize: 9.5,
                                 color: palette.fg,
@@ -295,6 +299,8 @@ class DebugSectionCard extends StatelessWidget {
                             ),
                           Text(
                             title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: type.uiLabel.copyWith(
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
@@ -1434,7 +1440,7 @@ TextSpan _buildHighlightedSpan(
 }
 
 /// Recessed editorial code / JSON / HTML specimen well with syntax highlighting,
-/// one-click fullscreen expand sheet, and tactile copy feedback.
+/// one-click fullscreen expand sheet, optional Markdown toggle, and tactile copy.
 class DebugCodeWell extends StatelessWidget {
   const DebugCodeWell({
     required this.content,
@@ -1446,6 +1452,7 @@ class DebugCodeWell extends StatelessWidget {
     this.maxHeight = 260,
     this.showCopy = true,
     this.expandable = true,
+    this.allowMarkdown = false,
     this.textColor,
   });
 
@@ -1457,6 +1464,7 @@ class DebugCodeWell extends StatelessWidget {
   final double? maxHeight;
   final bool showCopy;
   final bool expandable;
+  final bool allowMarkdown;
   final Color? textColor;
 
   @override
@@ -1536,9 +1544,9 @@ class DebugCodeWell extends StatelessWidget {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
-                        if (expandable && safe.length > 140) ...<Widget>[
+                        if (expandable && safe.length > 80) ...<Widget>[
                           Tooltip(
-                            message: '放大查看完整内容',
+                            message: '全屏放大检视与全文搜索',
                             child: InkWell(
                               borderRadius: BorderRadius.circular(
                                 DejavuThemeTokens.rXs,
@@ -1548,6 +1556,7 @@ class DebugCodeWell extends StatelessWidget {
                                 title ?? '完整内容预览',
                                 safe,
                                 syntax: syntax,
+                                allowMarkdown: allowMarkdown,
                               ),
                               child: Padding(
                                 padding: const EdgeInsets.all(5),
@@ -1922,15 +1931,21 @@ Future<void> showDebugText(
   String value, {
   Future<String> Function()? save,
   DebugSyntaxKind syntax = DebugSyntaxKind.json,
+  bool allowMarkdown = false,
+  String? secondaryCopyLabel,
+  String? secondaryCopyValue,
 }) => showEditorialAdaptiveSheet<void>(
   context: context,
-  desktopMaxWidth: 780,
+  desktopMaxWidth: 860,
   builder: (c, isDialog) => _DebugTextSheetBody(
     title: title,
     value: value,
     isDialog: isDialog,
     save: save,
     syntax: syntax,
+    allowMarkdown: allowMarkdown,
+    secondaryCopyLabel: secondaryCopyLabel,
+    secondaryCopyValue: secondaryCopyValue,
   ),
 );
 
@@ -1940,14 +1955,20 @@ class _DebugTextSheetBody extends StatefulWidget {
     required this.value,
     required this.isDialog,
     required this.syntax,
+    required this.allowMarkdown,
     this.save,
+    this.secondaryCopyLabel,
+    this.secondaryCopyValue,
   });
 
   final String title;
   final String value;
   final bool isDialog;
   final DebugSyntaxKind syntax;
+  final bool allowMarkdown;
   final Future<String> Function()? save;
+  final String? secondaryCopyLabel;
+  final String? secondaryCopyValue;
 
   @override
   State<_DebugTextSheetBody> createState() => _DebugTextSheetBodyState();
@@ -1957,6 +1978,8 @@ class _DebugTextSheetBodyState extends State<_DebugTextSheetBody> {
   bool _saving = false;
   String? _savedStatus;
   bool _saveFailed = false;
+  bool _renderMarkdown = false;
+  String _search = '';
 
   Future<void> _saveFile() async {
     final fn = widget.save;
@@ -1984,10 +2007,75 @@ class _DebugTextSheetBodyState extends State<_DebugTextSheetBody> {
     }
   }
 
+  TextSpan _buildSearchHighlightedSpan(
+    String source,
+    String query, {
+    required TextStyle baseStyle,
+    required DejavuThemeTokens tokens,
+  }) {
+    final q = query.trim();
+    if (q.isEmpty) {
+      return widget.syntax == DebugSyntaxKind.plain
+          ? TextSpan(text: source, style: baseStyle)
+          : _buildHighlightedSpan(
+              source,
+              syntax: widget.syntax,
+              baseStyle: baseStyle,
+              tokens: tokens,
+            );
+    }
+    final lower = source.toLowerCase();
+    final lowerQ = q.toLowerCase();
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    while (cursor < source.length) {
+      final hit = lower.indexOf(lowerQ, cursor);
+      if (hit < 0) {
+        spans.add(TextSpan(text: source.substring(cursor)));
+        break;
+      }
+      if (hit > cursor) {
+        spans.add(TextSpan(text: source.substring(cursor, hit)));
+      }
+      spans.add(
+        TextSpan(
+          text: source.substring(hit, hit + q.length),
+          style: TextStyle(
+            backgroundColor: tokens.accentAiSoft,
+            color: tokens.accentAi,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      );
+      cursor = hit + q.length;
+    }
+    return TextSpan(style: baseStyle, children: spans);
+  }
+
+  int _countMatches(String source, String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return 0;
+    final lower = source.toLowerCase();
+    var count = 0;
+    var pos = 0;
+    while (true) {
+      final idx = lower.indexOf(q, pos);
+      if (idx < 0) break;
+      count++;
+      pos = idx + q.length;
+    }
+    return count;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
     final screenH = MediaQuery.sizeOf(context).height;
-    final maxCodeH = (screenH * 0.48).clamp(160.0, 440.0);
+    final maxCodeH = (screenH * 0.54).clamp(180.0, 520.0);
+    final safe = DiagnosticText.redact(widget.value);
+    final matches = _countMatches(safe, _search);
+
     return EditorialSheetContainer(
       isDialog: widget.isDialog,
       title: widget.title,
@@ -1996,14 +2084,89 @@ class _DebugTextSheetBodyState extends State<_DebugTextSheetBody> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          DebugCodeWell(
-            content: widget.value,
-            maxHeight: maxCodeH,
-            showCopy: false,
-            expandable: false,
-            syntax: widget.syntax,
-            tone: DebugTone.ai,
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            children: <Widget>[
+              if (widget.allowMarkdown)
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    DebugFilterPill(
+                      label: '纯文本 / 源码',
+                      selected: !_renderMarkdown,
+                      tone: DebugTone.ai,
+                      onTap: () => setState(() => _renderMarkdown = false),
+                    ),
+                    DebugFilterPill(
+                      label: 'Markdown 渲染',
+                      selected: _renderMarkdown,
+                      tone: DebugTone.ai,
+                      onTap: () => setState(() => _renderMarkdown = true),
+                    ),
+                  ],
+                ),
+              if (!_renderMarkdown && _search.trim().isNotEmpty)
+                DebugBadge(
+                  label: '命中 $matches 处',
+                  tone: matches > 0 ? DebugTone.ai : DebugTone.warn,
+                ),
+            ],
           ),
+          if (!_renderMarkdown) ...<Widget>[
+            const SizedBox(height: 8),
+            DebugInputField(
+              label: '全文检索',
+              hint: '输入关键词高亮定位…',
+              icon: FLucideIcons.search,
+              ai: true,
+              onChanged: (v) => setState(() => _search = v),
+            ),
+          ],
+          const SizedBox(height: 10),
+          if (_renderMarkdown)
+            Container(
+              constraints: BoxConstraints(maxHeight: maxCodeH),
+              decoration: BoxDecoration(
+                color: tokens.bgCanvas,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                border: Border.all(color: tokens.accentAiBorder),
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(14),
+                child: AiEditorialMarkdownView(
+                  markdown: safe,
+                  enableHoverPopover: false,
+                ),
+              ),
+            )
+          else
+            Container(
+              constraints: BoxConstraints(maxHeight: maxCodeH),
+              decoration: BoxDecoration(
+                color: tokens.bgCanvas,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                border: Border.all(color: tokens.accentAiBorder),
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(12),
+                child: SelectableText.rich(
+                  _buildSearchHighlightedSpan(
+                    safe,
+                    _search,
+                    baseStyle: type.metaMono.copyWith(
+                      fontSize: 11.5,
+                      height: 1.54,
+                      color: tokens.inkPrimary,
+                    ),
+                    tokens: tokens,
+                  ),
+                ),
+              ),
+            ),
           if (_savedStatus != null) ...<Widget>[
             const SizedBox(height: 10),
             DebugNoticeStrip(
@@ -2017,7 +2180,13 @@ class _DebugTextSheetBodyState extends State<_DebugTextSheetBody> {
             runSpacing: 8,
             alignment: WrapAlignment.end,
             children: <Widget>[
-              DebugCopyButton(value: widget.value, label: '复制'),
+              DebugCopyButton(value: safe, label: '复制原文'),
+              if (widget.secondaryCopyLabel != null &&
+                  widget.secondaryCopyValue != null)
+                DebugCopyButton(
+                  value: widget.secondaryCopyValue!,
+                  label: widget.secondaryCopyLabel!,
+                ),
               if (widget.save != null)
                 EditorialButton(
                   label: _saving ? '保存中…' : '保存 JSON 文件',
@@ -2164,44 +2333,86 @@ class _Disclosure extends State<DebugDisclosure> {
                             horizontal: 11,
                             vertical: 9,
                           ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              if (widget.leading != null) ...<Widget>[
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 1),
-                                  child: widget.leading!,
-                                ),
-                                const SizedBox(width: 8),
-                              ],
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                          child: LayoutBuilder(
+                            builder: (ctx, box) {
+                              final narrowHeader =
+                                  box.maxWidth < 300 && widget.leading != null;
+                              if (narrowHeader) {
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
                                   children: <Widget>[
+                                    Row(
+                                      children: <Widget>[
+                                        Flexible(child: widget.leading!),
+                                        const Spacer(),
+                                        if (widget.trailing !=
+                                            null) ...<Widget>[
+                                          widget.trailing!,
+                                          const SizedBox(width: 6),
+                                        ],
+                                        AnimatedRotation(
+                                          turns: expanded ? 0.5 : 0.0,
+                                          duration: DejavuMotion.micro(context),
+                                          curve: DejavuMotion.microCurve,
+                                          child: Icon(
+                                            FLucideIcons.chevronDown,
+                                            size: 15,
+                                            color: expanded || hovered
+                                                ? tokens.inkPrimary
+                                                : tokens.inkSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
                                     widget.title,
                                     const SizedBox(height: 3),
                                     widget.subtitle,
                                   ],
-                                ),
-                              ),
-                              if (widget.trailing != null) ...<Widget>[
-                                const SizedBox(width: 8),
-                                widget.trailing!,
-                              ],
-                              const SizedBox(width: 6),
-                              AnimatedRotation(
-                                turns: expanded ? 0.5 : 0.0,
-                                duration: DejavuMotion.micro(context),
-                                curve: DejavuMotion.microCurve,
-                                child: Icon(
-                                  FLucideIcons.chevronDown,
-                                  size: 15,
-                                  color: expanded || hovered
-                                      ? tokens.inkPrimary
-                                      : tokens.inkSecondary,
-                                ),
-                              ),
-                            ],
+                                );
+                              }
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  if (widget.leading != null) ...<Widget>[
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 1),
+                                      child: widget.leading!,
+                                    ),
+                                    const SizedBox(width: 8),
+                                  ],
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        widget.title,
+                                        const SizedBox(height: 3),
+                                        widget.subtitle,
+                                      ],
+                                    ),
+                                  ),
+                                  if (widget.trailing != null) ...<Widget>[
+                                    const SizedBox(width: 8),
+                                    widget.trailing!,
+                                  ],
+                                  const SizedBox(width: 6),
+                                  AnimatedRotation(
+                                    turns: expanded ? 0.5 : 0.0,
+                                    duration: DejavuMotion.micro(context),
+                                    curve: DejavuMotion.microCurve,
+                                    child: Icon(
+                                      FLucideIcons.chevronDown,
+                                      size: 15,
+                                      color: expanded || hovered
+                                          ? tokens.inkPrimary
+                                          : tokens.inkSecondary,
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
                           ),
                         ),
                       ),

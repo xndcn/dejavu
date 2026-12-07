@@ -118,8 +118,8 @@ void main() {
     }
     expect(hub.http.length, 100);
     expect(hub.http.last.id, '5');
-    expect(hub.ai.length, 30);
-    expect(hub.ai.last.id, '75');
+    expect(hub.ai.length, 100);
+    expect(hub.ai.last.id, '5');
     expect(jsonEncode(hub.http.first.toJson()), isNot(contains('private')));
     expect(jsonEncode(hub.ai.first.toJson()), isNot(contains('private')));
     hub.recording = false;
@@ -127,7 +127,7 @@ void main() {
     expect(hub.http.first.id, '104');
     hub.clearAll(tag: 'HTTP');
     expect(hub.http, isEmpty);
-    expect(hub.ai.length, 30);
+    expect(hub.ai.length, 100);
     expect(hub.events.every((e) => e.title == 'LLM'), isTrue);
   });
   testWidgets('scroll observer coalesces updates without serializing state', (
@@ -506,6 +506,281 @@ void main() {
       expect(find.text('OUTPUT PREVIEW'), findsOneWidget);
 
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'AI Run Timeline view expands stages, tool inputs/results, reasoning, Markdown preview, filter/search, and renders cleanly across 3 themes at 320px 1.5x',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final adapter = Discuz7Adapter(),
+          db = DejavuDatabase(NativeDatabase.memory()),
+          scheduler = RequestScheduler();
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+      );
+      final d = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(null),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+
+      // Seed a full AiRunTrace with stage, toolCall, and llmTurn (reasoning + toolCalls + Markdown output)
+      final now = DateTime.utc(2026, 12, 4, 8, 0);
+      final llmEvent = LlmTraceEvent(
+        id: 'ev_run_1',
+        timestamp: now,
+        providerId: 'deepseek',
+        model: 'deepseek-reasoner',
+        operation: 'genkitStream',
+        feature: 'dailyChronicle',
+        status: 'completed',
+        ttftMs: 180,
+        totalDurationMs: 1200,
+        chunkCount: 24,
+        tokensPerSecond: 32.5,
+        estimatedPromptTokens: 420,
+        actualUsage: const LlmUsage(
+          promptTokens: 400,
+          completionTokens: 160,
+          cachedTokens: 200,
+        ),
+        parameterNegotiation: 'responses',
+        redactedMessages: '[]',
+        outputPreview: '''### [行情异动] Mac Mini M4 低价成交
+实测 **3200 元** 入手。''',
+        runId: 'run_daily_1',
+        stageLabel: 'Stage 2 · 深读成稿',
+        protocol: 'responses',
+        reasoningPreview: '先核验二手帖价格与楼内反馈，再撰写报刊条目。',
+        toolCalls: <LlmTraceToolCall>[
+          LlmTraceToolCall(
+            id: 'tc_1',
+            name: 'read_thread_delta',
+            arguments: '{"thread_id":"3477894","since_ts":1796342400}',
+          ),
+        ],
+        structuredMessages: <LlmTraceMessage>[
+          LlmTraceMessage(role: 'system', content: '你是精装报刊主编'),
+          LlmTraceMessage(role: 'user', content: '请整理本期增量'),
+        ],
+      );
+      final runTrace = AiRunTrace(
+        runId: 'run_daily_1',
+        feature: 'dailyChronicle',
+        title: '今日活版增量 · 16:00',
+        startedAt: now,
+        durationMs: 1520,
+        status: 'completed',
+        model: 'deepseek-reasoner',
+        protocol: 'responses',
+        totalPromptTokens: 400,
+        totalCompletionTokens: 160,
+        totalCachedTokens: 200,
+        llmTurnCount: 1,
+        toolCallCount: 1,
+        spans: <AiTraceSpan>[
+          AiTraceSpan(
+            id: 'sp_stage0',
+            kind: AiTraceSpanKind.stage,
+            name: 'Stage 0 · 本地增量扫描',
+            startedAt: now,
+            durationMs: 80,
+            status: 'ok',
+            summary: '扫入 142 帖 · 真新 71 · 飙升 19 · 追更 8',
+            metrics: const {'totalScanned': 142, 'totalNew': 71},
+          ),
+          AiTraceSpan(
+            id: 'sp_tool1',
+            kind: AiTraceSpanKind.toolCall,
+            name: 'read_thread_delta',
+            startedAt: now,
+            durationMs: 240,
+            status: 'ok',
+            summary: '读取 12 条新回',
+            inputJson: '{"thread_id":"3477894","since_ts":1796342400}',
+            outputJson: '{"ok":true,"returned_count":12}',
+          ),
+          AiTraceSpan(
+            id: 'sp_llm1',
+            kind: AiTraceSpanKind.llmTurn,
+            name: 'Stage 2 · Turn 1',
+            startedAt: now,
+            durationMs: 1200,
+            status: 'completed',
+            summary: 'TTFT 180ms · 1200ms',
+            llmEvent: llmEvent,
+          ),
+        ],
+        finalOutputPreview: llmEvent.outputPreview,
+      );
+      d.debugHub.onRunStart(runTrace);
+      d.debugHub.onTrace(llmEvent);
+      d.debugHub.onRunFinish(runTrace);
+
+      // Verify diagnostic bundle includes aiRuns and stays valid JSON
+      final bundleJson = d.debugHub.buildDiagnosticBundle();
+      final decoded = jsonDecode(bundleJson) as Map<String, Object?>;
+      expect((decoded['aiRuns'] as List), hasLength(1));
+
+      final c = ProviderContainer(
+        overrides: [
+          debugBuildProvider.overrideWithValue(true),
+          appDependenciesProvider.overrideWithValue(d),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: d.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(() async {
+        c.dispose();
+        scheduler.close();
+        await adapter.close();
+        await db.close();
+        await tester.binding.setSurfaceSize(null);
+      });
+
+      Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f.first);
+        await tester.pumpAndSettle();
+        await tester.tap(f.first);
+        await tester.pumpAndSettle();
+      }
+
+      for (final theme in [
+        DejavuThemeTokens.xuanPaper,
+        DejavuThemeTokens.songYan,
+        DejavuThemeTokens.xuanQi,
+      ]) {
+        await tester.binding.setSurfaceSize(const Size(320, 920));
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: c,
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(theme),
+              home: Builder(
+                builder: (ctx) => MediaQuery(
+                  data: MediaQuery.of(
+                    ctx,
+                  ).copyWith(textScaler: const TextScaler.linear(1.5)),
+                  child: const Scaffold(
+                    body: SingleChildScrollView(child: DebugWorkbenchPage()),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tap(find.text('AI 追踪与沙盒'));
+        expect(find.text('今日活版增量 · 16:00'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+
+      // Expand Run card, Tool span, and LLM Turn span (Reasoning + Markdown toggle)
+      await tap(find.text('今日活版增量 · 16:00'));
+      expect(find.text('Stage 0 · 本地增量扫描'), findsOneWidget);
+      await tap(find.text('read_thread_delta'));
+      expect(find.text('INPUT ARGUMENTS'), findsOneWidget);
+      expect(find.text('TOOL RESULT'), findsOneWidget);
+      await tap(find.text('Stage 2 · Turn 1'));
+      await tap(find.text('思考链 Reasoning'));
+      expect(find.text('MODEL REASONING CHAIN'), findsOneWidget);
+      await tap(find.text('输出预览'));
+      await tap(find.text('Markdown 渲染'));
+      expect(find.textContaining('Mac Mini M4 低价成交'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Desktop Expanded (1440x960) dual-view, side-by-side Tool I/O & fullscreen inspector walkthrough
+      await tester.binding.setSurfaceSize(const Size(1440, 960));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.songYan),
+            home: const Scaffold(
+              body: SingleChildScrollView(child: DebugWorkbenchPage()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tap(find.text('AI 追踪与沙盒'));
+      expect(find.text('今日活版增量 · 16:00'), findsOneWidget);
+      // Feature filter + keyword search
+      await tap(find.text('专题'));
+      expect(find.text('没有匹配的运行链路'), findsOneWidget);
+      await tap(find.text('日报'));
+      expect(find.text('今日活版增量 · 16:00'), findsOneWidget);
+      // Switch to Flat LLM view & back to Runs view
+      await tap(find.byKey(const Key('debug_ai_view_flat')));
+      expect(find.text('deepseek-reasoner'), findsOneWidget);
+      await tap(find.byKey(const Key('debug_ai_view_runs')));
+      await tap(find.text('今日活版增量 · 16:00'));
+      await tap(find.text('全屏检视报告'));
+      expect(find.text('Run 复盘 · 今日活版增量 · 16:00'), findsOneWidget);
+      await tap(find.text('Markdown 渲染'));
+      expect(find.textContaining('AI Run Trace'), findsWidgets);
+      await tap(find.text('关闭'));
+      expect(tester.takeException(), isNull);
+
+      // Verify DebugHub aiRuns ring capacity (30), live span updates, and known-secret scrubbing
+      d.debugHub.configuredSecret = 'custom-secret-xyz';
+      d.debugHub.clearAll(tag: 'LLM');
+      for (var i = 0; i < 35; i++) {
+        d.debugHub.onRunStart(
+          AiRunTrace(
+            runId: 'cap_$i',
+            feature: 'dailyChronicle',
+            title: 'Run $i custom-secret-xyz',
+            startedAt: DateTime.utc(2026, 12, 7, 10, i),
+            status: 'running',
+            model: 'test-model',
+          ),
+        );
+      }
+      expect(d.debugHub.aiRuns.length, 30);
+      expect(d.debugHub.findRun('cap_0'), isNull);
+      expect(d.debugHub.findRun('cap_34'), isNotNull);
+      expect(
+        d.debugHub.findRun('cap_34')!.title,
+        isNot(contains('custom-secret-xyz')),
+      );
+      d.debugHub.onRunSpan(
+        'cap_34',
+        AiTraceSpan(
+          id: 'sp_live',
+          kind: AiTraceSpanKind.toolCall,
+          name: 'get_board_delta',
+          startedAt: DateTime.utc(2026, 12, 7, 10, 35),
+          durationMs: 50,
+          status: 'ok',
+          summary: 'custom-secret-xyz ok',
+        ),
+      );
+      expect(d.debugHub.findRun('cap_34')!.toolCallCount, 1);
+      expect(
+        d.debugHub.findRun('cap_34')!.spans.single.summary,
+        isNot(contains('custom-secret-xyz')),
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

@@ -112,9 +112,90 @@ final class TimelineDeltaItem {
       );
 }
 
+/// Lightweight catalog entry for every thread scanned during a Daily Chronicle
+/// delta window (powers the zero-token collapsible full-scan overview strip).
+final class DeltaCatalogEntry {
+  const DeltaCatalogEntry({
+    required this.threadId,
+    required this.boardId,
+    required this.title,
+    required this.replyCount,
+    required this.viewCount,
+    required this.authorName,
+    required this.createdDateMs,
+    required this.bucket,
+    this.featured = false,
+    this.priceText,
+    this.repliesPerHour,
+    this.deltaReplies,
+  });
+
+  final String threadId;
+  final String boardId;
+  final String title;
+  final int replyCount;
+  final int viewCount;
+  final String authorName;
+  final int createdDateMs;
+
+  /// One of `'newThread'`, `'surging'`, `'updatedRead'`.
+  final String bucket;
+  final bool featured;
+  final String? priceText;
+  final double? repliesPerHour;
+  final int? deltaReplies;
+
+  DeltaCatalogEntry copyWith({bool? featured}) => DeltaCatalogEntry(
+    threadId: threadId,
+    boardId: boardId,
+    title: title,
+    replyCount: replyCount,
+    viewCount: viewCount,
+    authorName: authorName,
+    createdDateMs: createdDateMs,
+    bucket: bucket,
+    featured: featured ?? this.featured,
+    priceText: priceText,
+    repliesPerHour: repliesPerHour,
+    deltaReplies: deltaReplies,
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'threadId': threadId,
+    'boardId': boardId,
+    'title': title,
+    'replyCount': replyCount,
+    'viewCount': viewCount,
+    'authorName': authorName,
+    'createdDateMs': createdDateMs,
+    'bucket': bucket,
+    if (featured) 'featured': true,
+    if (priceText != null && priceText!.isNotEmpty) 'priceText': priceText,
+    if (repliesPerHour != null) 'repliesPerHour': repliesPerHour,
+    if (deltaReplies != null) 'deltaReplies': deltaReplies,
+  };
+
+  factory DeltaCatalogEntry.fromJson(Map<String, dynamic> json) =>
+      DeltaCatalogEntry(
+        threadId: json['threadId']?.toString() ?? '',
+        boardId: json['boardId']?.toString() ?? '',
+        title: json['title']?.toString() ?? '',
+        replyCount: (json['replyCount'] as num?)?.toInt() ?? 0,
+        viewCount: (json['viewCount'] as num?)?.toInt() ?? 0,
+        authorName: json['authorName']?.toString() ?? '',
+        createdDateMs: (json['createdDateMs'] as num?)?.toInt() ?? 0,
+        bucket: json['bucket']?.toString() ?? 'newThread',
+        featured: json['featured'] == true,
+        priceText: json['priceText'] as String?,
+        repliesPerHour: (json['repliesPerHour'] as num?)?.toDouble(),
+        deltaReplies: (json['deltaReplies'] as num?)?.toInt(),
+      );
+}
+
 /// A single FT Live Blog incremental edition node inside a Daily Chronicle.
 /// Persists its OWN independent agent trajectory (`steps`, `elapsedMs`,
-/// `auditSummary`) so earlier nodes never get overwritten by newer deltas.
+/// `auditSummary`), zero-token scanned catalog (`scannedCatalog`), and optional
+/// developer `runId`.
 final class TimelineDeltaEntry {
   const TimelineDeltaEntry({
     required this.id,
@@ -130,6 +211,8 @@ final class TimelineDeltaEntry {
     this.elapsedMs = 0,
     this.auditSummary = '',
     this.model = '',
+    this.scannedCatalog = const <DeltaCatalogEntry>[],
+    this.runId,
   });
 
   final String id;
@@ -145,6 +228,8 @@ final class TimelineDeltaEntry {
   final int elapsedMs;
   final String auditSummary;
   final String model;
+  final List<DeltaCatalogEntry> scannedCatalog;
+  final String? runId;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'id': id,
@@ -162,31 +247,40 @@ final class TimelineDeltaEntry {
     if (elapsedMs > 0) 'elapsedMs': elapsedMs,
     if (auditSummary.isNotEmpty) 'auditSummary': auditSummary,
     if (model.isNotEmpty) 'model': model,
+    if (scannedCatalog.isNotEmpty)
+      'scannedCatalog': scannedCatalog.map((e) => e.toJson()).toList(),
+    if (runId != null && runId!.isNotEmpty) 'runId': runId,
   };
 
-  factory TimelineDeltaEntry.fromJson(Map<String, dynamic> json) =>
-      TimelineDeltaEntry(
-        id: json['id']?.toString() ?? '',
-        windowLabel: json['windowLabel']?.toString() ?? '',
-        createdAtMs: (json['createdAtMs'] as num?)?.toInt() ?? 0,
-        watermarkFromMs: (json['watermarkFromMs'] as num?)?.toInt() ?? 0,
-        watermarkToMs: (json['watermarkToMs'] as num?)?.toInt() ?? 0,
-        markdown: json['markdown']?.toString() ?? '',
-        items:
-            (json['items'] as List?)
-                ?.whereType<Map<dynamic, dynamic>>()
-                .map(
-                  (m) => TimelineDeltaItem.fromJson(m.cast<String, dynamic>()),
-                )
-                .toList() ??
-            const <TimelineDeltaItem>[],
-        citations: _decodeCitationsList(json['citations']),
-        webCitations: _decodeCitationsList(json['webCitations']),
-        steps: _decodeStepsList(json['steps']),
-        elapsedMs: (json['elapsedMs'] as num?)?.toInt() ?? 0,
-        auditSummary: json['auditSummary']?.toString() ?? '',
-        model: json['model']?.toString() ?? '',
-      );
+  factory TimelineDeltaEntry.fromJson(
+    Map<String, dynamic> json,
+  ) => TimelineDeltaEntry(
+    id: json['id']?.toString() ?? '',
+    windowLabel: json['windowLabel']?.toString() ?? '',
+    createdAtMs: (json['createdAtMs'] as num?)?.toInt() ?? 0,
+    watermarkFromMs: (json['watermarkFromMs'] as num?)?.toInt() ?? 0,
+    watermarkToMs: (json['watermarkToMs'] as num?)?.toInt() ?? 0,
+    markdown: json['markdown']?.toString() ?? '',
+    items:
+        (json['items'] as List?)
+            ?.whereType<Map<dynamic, dynamic>>()
+            .map((m) => TimelineDeltaItem.fromJson(m.cast<String, dynamic>()))
+            .toList() ??
+        const <TimelineDeltaItem>[],
+    citations: _decodeCitationsList(json['citations']),
+    webCitations: _decodeCitationsList(json['webCitations']),
+    steps: _decodeStepsList(json['steps']),
+    elapsedMs: (json['elapsedMs'] as num?)?.toInt() ?? 0,
+    auditSummary: json['auditSummary']?.toString() ?? '',
+    model: json['model']?.toString() ?? '',
+    scannedCatalog:
+        (json['scannedCatalog'] as List?)
+            ?.whereType<Map<dynamic, dynamic>>()
+            .map((m) => DeltaCatalogEntry.fromJson(m.cast<String, dynamic>()))
+            .toList() ??
+        const <DeltaCatalogEntry>[],
+    runId: json['runId'] as String?,
+  );
 }
 
 /// Raw reading footprint entry persisted inside [PersonalRecapPayload].
@@ -467,6 +561,7 @@ final class LivingArtifactPayload {
     this.elapsedMs = 0,
     this.auditSummary = '',
     this.model = '',
+    this.watermarkMaxTid,
   });
 
   final List<TimelineDeltaEntry> timelineEntries;
@@ -482,6 +577,10 @@ final class LivingArtifactPayload {
   final String auditSummary;
   final String model;
 
+  /// Monotonically increasing Discuz `tid` high-water mark persisted inside
+  /// `payload_json` (zero Drift schema migration, backwards-compatible).
+  final int? watermarkMaxTid;
+
   LivingArtifactPayload copyWith({
     List<TimelineDeltaEntry>? timelineEntries,
     PersonalRecapPayload? recap,
@@ -496,6 +595,7 @@ final class LivingArtifactPayload {
     int? elapsedMs,
     String? auditSummary,
     String? model,
+    int? watermarkMaxTid,
   }) => LivingArtifactPayload(
     timelineEntries: timelineEntries ?? this.timelineEntries,
     recap: clearRecap ? null : (recap ?? this.recap),
@@ -509,6 +609,7 @@ final class LivingArtifactPayload {
     elapsedMs: elapsedMs ?? this.elapsedMs,
     auditSummary: auditSummary ?? this.auditSummary,
     model: model ?? this.model,
+    watermarkMaxTid: watermarkMaxTid ?? this.watermarkMaxTid,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -525,6 +626,8 @@ final class LivingArtifactPayload {
     if (elapsedMs > 0) 'elapsedMs': elapsedMs,
     if (auditSummary.isNotEmpty) 'auditSummary': auditSummary,
     if (model.isNotEmpty) 'model': model,
+    if (watermarkMaxTid != null && watermarkMaxTid! > 0)
+      'watermarkMaxTid': watermarkMaxTid,
   };
 
   factory LivingArtifactPayload.fromJson(
@@ -561,6 +664,7 @@ final class LivingArtifactPayload {
     elapsedMs: (json['elapsedMs'] as num?)?.toInt() ?? 0,
     auditSummary: json['auditSummary']?.toString() ?? '',
     model: json['model']?.toString() ?? '',
+    watermarkMaxTid: (json['watermarkMaxTid'] as num?)?.toInt(),
   );
 }
 
@@ -601,6 +705,8 @@ final class LivingArtifact {
   final String promptHash;
   final int createdAtMs;
   final int updatedAtMs;
+
+  int? get watermarkMaxTid => payload.watermarkMaxTid;
 
   static String dailyId(String dateKey) => 'daily:$dateKey';
 

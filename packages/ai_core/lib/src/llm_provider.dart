@@ -44,11 +44,21 @@ final class LlmMessage {
 }
 
 final class LlmOptions {
-  const LlmOptions({this.model, this.maxTokens, this.temperature});
+  const LlmOptions({
+    this.model,
+    this.maxTokens,
+    this.temperature,
+    this.runId,
+    this.stageLabel,
+    this.onTraceEvent,
+  });
 
   final String? model;
   final int? maxTokens;
   final double? temperature;
+  final String? runId;
+  final String? stageLabel;
+  final void Function(Object event)? onTraceEvent;
 }
 
 final class LlmUsage {

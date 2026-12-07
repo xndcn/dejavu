@@ -33,7 +33,16 @@ final class AgentBoardDeltaResult {
           ({ThreadSummary thread, int deltaReplies, String? lastReadPostId})
         >[],
     this.offlineDegraded = false,
-  });
+    int? totalScanned,
+    int? totalNew,
+    int? totalSurging,
+    int? totalUpdatedRead,
+    this.maxObservedTid,
+    this.alreadyReportedThreadIds = const <String>{},
+  }) : _totalScanned = totalScanned,
+       _totalNew = totalNew,
+       _totalSurging = totalSurging,
+       _totalUpdatedRead = totalUpdatedRead;
 
   final List<ThreadSummary> newThreads;
   final List<({ThreadSummary thread, double repliesPerHour, bool measured})>
@@ -41,6 +50,52 @@ final class AgentBoardDeltaResult {
   final List<({ThreadSummary thread, int deltaReplies, String? lastReadPostId})>
   updatedReadThreads;
   final bool offlineDegraded;
+  final int? _totalScanned;
+  final int? _totalNew;
+  final int? _totalSurging;
+  final int? _totalUpdatedRead;
+  final int? maxObservedTid;
+  final Set<String> alreadyReportedThreadIds;
+
+  int get totalNew => _totalNew ?? newThreads.length;
+  int get totalSurging => _totalSurging ?? surgingThreads.length;
+  int get totalUpdatedRead => _totalUpdatedRead ?? updatedReadThreads.length;
+  int get totalScanned =>
+      _totalScanned ??
+      <String>{
+        for (final t in newThreads) t.id,
+        for (final s in surgingThreads) s.thread.id,
+        for (final u in updatedReadThreads) u.thread.id,
+      }.length;
+}
+
+/// Formats a single thread into the high-density compact index line (~20-25 tok/thread):
+/// `[T1] fid=2 tid=3477894 12-04 42回/1280阅 6.5/h [新] 标题... (价¥3200)`
+String formatCompactDeltaLine({
+  required String tag,
+  required ThreadSummary thread,
+  required String bucketLabel,
+  double? repliesPerHour,
+  int? deltaReplies,
+  bool alreadyReported = false,
+}) {
+  final d = thread.createdDate.toLocal();
+  final md =
+      '${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  final rate = repliesPerHour != null
+      ? ' ${repliesPerHour.toStringAsFixed(1)}/h'
+      : '';
+  final deltaTag = deltaReplies != null && deltaReplies > 0
+      ? ' +$deltaReplies新回'
+      : '';
+  final price = thread.tradeSignal?.priceText;
+  final sold = thread.tradeSignal?.kind == TradeKind.sold ? ' [已出]' : '';
+  final pricePart = price != null && price.isNotEmpty ? ' (价$price)' : '';
+  final reportedTag = alreadyReported ? ' [已报]' : '';
+  final cleanTitle = thread.title.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return '[$tag] fid=${thread.boardId} tid=${thread.id} $md '
+      '${thread.replyCount}回/${thread.viewCount}阅$rate$deltaTag '
+      '[$bucketLabel]$reportedTag$sold $cleanTitle$pricePart';
 }
 
 final class AgentRemoteSearchResult {
@@ -146,8 +201,11 @@ abstract class AgentForumContext {
   Future<AgentBoardDeltaResult> getBoardDelta({
     String? boardId,
     required DateTime since,
-    double minVelocity = 0.5,
+    double minVelocity = 1.5,
     bool unreadOnly = false,
+    int? prevMaxTid,
+    Map<String, int> previouslyReportedReplyCounts = const <String, int>{},
+    int limit = 250,
     LlmCancelToken? cancelToken,
   }) async {
     final threads = await listBoardThreads(
@@ -157,7 +215,12 @@ abstract class AgentForumContext {
       unreadOnly: unreadOnly,
       cancelToken: cancelToken,
     );
-    return AgentBoardDeltaResult(newThreads: threads, offlineDegraded: true);
+    return AgentBoardDeltaResult(
+      newThreads: threads,
+      totalScanned: threads.length,
+      totalNew: threads.length,
+      offlineDegraded: true,
+    );
   }
 
   /// Searches remote forum `search.php` merged with local cache.
@@ -1352,16 +1415,26 @@ class DejavuAgentToolset {
     );
   }
 
-  // 10. get_board_delta(board_id?, since_ts, min_velocity?, unread_only?)
+  // 10. get_board_delta(board_id?, since_ts, min_velocity?, unread_only?, bucket?, offset?, limit?)
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> getBoardDeltaTool() {
     final spec = _toolSpec(
       AiPromptKey.toolGetBoardDelta,
-      '按水位时间戳获取版块增量变化（新帖、飙升帖与已读异动追更帖），离线自动退化为本地快照对比。',
+      '按水位时间戳获取版块增量变化：返回真实命中总数与高密度紧凑目录（支持按 bucket / offset / limit 钻取），离线自动退化为本地快照对比。',
       <String, Object?>{
         'board_id': <String, Object?>{'type': 'string'},
         'since_ts': <String, Object?>{'type': 'integer'},
         'min_velocity': <String, Object?>{'type': 'number'},
         'unread_only': <String, Object?>{'type': 'boolean'},
+        'bucket': <String, Object?>{
+          'type': 'string',
+          'enum': ['all', 'new', 'surging', 'updated_read'],
+        },
+        'offset': <String, Object?>{'type': 'integer', 'minimum': 0},
+        'limit': <String, Object?>{
+          'type': 'integer',
+          'minimum': 1,
+          'maximum': 120,
+        },
       },
       required: const <String>['since_ts'],
     );
@@ -1387,9 +1460,17 @@ class DejavuAgentToolset {
         final since = sinceTs != null && sinceTs > 0
             ? DateTime.fromMillisecondsSinceEpoch(sinceTs * 1000, isUtc: true)
             : DateTime.now().toUtc().subtract(const Duration(hours: 12));
-        final minVelocity = ((input['min_velocity'] as num?)?.toDouble() ?? 0.5)
+        final minVelocity = ((input['min_velocity'] as num?)?.toDouble() ?? 1.5)
             .clamp(0.0, 500.0);
         final unreadOnly = input['unread_only'] == true;
+        final bucket =
+            (input['bucket']?.toString().trim().toLowerCase() ?? 'all');
+        final offset = ((input['offset'] as num?)?.toInt() ?? 0).clamp(0, 2000);
+        final pageLimit = ((input['limit'] as num?)?.toInt() ?? 60).clamp(
+          1,
+          120,
+        );
+
         final delta = await forum.getBoardDelta(
           boardId: resolvedBoard.boardId == 'all'
               ? null
@@ -1397,10 +1478,16 @@ class DejavuAgentToolset {
           since: since,
           minVelocity: minVelocity,
           unreadOnly: unreadOnly,
+          limit: 250,
           cancelToken: cancelToken,
         );
 
-        Map<String, dynamic> encodeThread(
+        final compactLines = <String>[];
+        final newEntries = <Map<String, dynamic>>[];
+        final surgingEntries = <Map<String, dynamic>>[];
+        final updatedEntries = <Map<String, dynamic>>[];
+
+        ({String citeKey, Map<String, dynamic> meta}) registerAndEncode(
           ThreadSummary t, {
           double? rph,
           int? deltaReplies,
@@ -1419,46 +1506,136 @@ class DejavuAgentToolset {
             ].join(' · '),
             meta: bLabel,
           );
-          return <String, dynamic>{
-            'citation_key': '[${cite.key}]',
-            'thread_id': t.id,
-            'board_id': t.boardId,
-            'board': bLabel,
-            'title': t.title,
-            'author': t.authorName,
-            'replies': t.replyCount,
-            if (rph != null)
-              'replies_per_hour': double.parse(rph.toStringAsFixed(1)),
-            'delta_replies': ?deltaReplies,
-            if (t.tradeSignal?.priceText != null)
-              'price': t.tradeSignal!.priceText,
-          };
+          _threadAliases[_normalizeThreadAlias(cite.key)] = t.id;
+          return (
+            citeKey: cite.key,
+            meta: <String, dynamic>{
+              'citation_key': '[${cite.key}]',
+              'thread_id': t.id,
+              'board_id': t.boardId,
+              'board': bLabel,
+              'title': t.title,
+              'author': t.authorName,
+              'replies': t.replyCount,
+              'views': t.viewCount,
+              if (rph != null)
+                'replies_per_hour': double.parse(rph.toStringAsFixed(1)),
+              'delta_replies': ?deltaReplies,
+              if (t.tradeSignal?.priceText != null)
+                'price': t.tradeSignal!.priceText,
+            },
+          );
         }
 
-        final newList = [
-          for (final t in delta.newThreads.take(15)) encodeThread(t),
-        ];
-        final surgingList = [
-          for (final s in delta.surgingThreads.take(12))
-            encodeThread(s.thread, rph: s.repliesPerHour),
-        ];
-        final updatedList = [
-          for (final u in delta.updatedReadThreads.take(12))
-            encodeThread(u.thread, deltaReplies: u.deltaReplies),
-        ];
+        final combined =
+            <
+              ({
+                String bucketKind,
+                String bucketLabel,
+                ThreadSummary thread,
+                double? rph,
+                int? deltaReplies,
+              })
+            >[];
+
+        final seenIds = <String>{};
+        void addUnique({
+          required String bucketKind,
+          required String bucketLabel,
+          required ThreadSummary thread,
+          double? rph,
+          int? deltaReplies,
+        }) {
+          if (bucket == 'all' && !seenIds.add(thread.id)) return;
+          combined.add((
+            bucketKind: bucketKind,
+            bucketLabel: bucketLabel,
+            thread: thread,
+            rph: rph,
+            deltaReplies: deltaReplies,
+          ));
+        }
+
+        if (bucket == 'all' || bucket == 'updated_read') {
+          for (final u in delta.updatedReadThreads) {
+            addUnique(
+              bucketKind: 'updated_read',
+              bucketLabel: '追更',
+              thread: u.thread,
+              deltaReplies: u.deltaReplies,
+            );
+          }
+        }
+        if (bucket == 'all' || bucket == 'surging') {
+          for (final s in delta.surgingThreads) {
+            addUnique(
+              bucketKind: 'surging',
+              bucketLabel: '飙升',
+              thread: s.thread,
+              rph: s.repliesPerHour,
+            );
+          }
+        }
+        if (bucket == 'all' || bucket == 'new') {
+          for (final t in delta.newThreads) {
+            addUnique(bucketKind: 'new', bucketLabel: '新', thread: t);
+          }
+        }
+
+        final pageSlice = combined.skip(offset).take(pageLimit).toList();
+        for (final item in pageSlice) {
+          final encoded = registerAndEncode(
+            item.thread,
+            rph: item.rph,
+            deltaReplies: item.deltaReplies,
+          );
+          compactLines.add(
+            formatCompactDeltaLine(
+              tag: encoded.citeKey,
+              thread: item.thread,
+              bucketLabel: item.bucketLabel,
+              repliesPerHour: item.rph,
+              deltaReplies: item.deltaReplies,
+              alreadyReported: delta.alreadyReportedThreadIds.contains(
+                item.thread.id,
+              ),
+            ),
+          );
+          switch (item.bucketKind) {
+            case 'new':
+              newEntries.add(encoded.meta);
+            case 'surging':
+              surgingEntries.add(encoded.meta);
+            case 'updated_read':
+              updatedEntries.add(encoded.meta);
+          }
+        }
+
+        final hasMore = offset + pageSlice.length < combined.length;
+        final summaryText =
+            '扫入 ${delta.totalScanned} 帖 · 真新 ${delta.totalNew} · 飙升 ${delta.totalSurging} · 追更 ${delta.totalUpdatedRead}${delta.offlineDegraded ? '（离线快照）' : ''}';
 
         return gk.ToolResult.response(<String, dynamic>{
           'ok': true,
           'offline_degraded': delta.offlineDegraded,
-          'new_threads': newList,
-          'surging_threads': surgingList,
-          'updated_read_threads': updatedList,
-          'summary':
-              '新帖 ${newList.length} · 飙升 ${surgingList.length} · 已读追更 ${updatedList.length}${delta.offlineDegraded ? '（离线快照）' : ''}',
+          'total_scanned': delta.totalScanned,
+          'total_new': delta.totalNew,
+          'total_surging': delta.totalSurging,
+          'total_updated_read': delta.totalUpdatedRead,
+          'bucket': bucket,
+          'offset': offset,
+          'returned_count': pageSlice.length,
+          'has_more': hasMore,
+          'catalog': compactLines.join(String.fromCharCode(10)),
+          'new_threads': newEntries,
+          'surging_threads': surgingEntries,
+          'updated_read_threads': updatedEntries,
+          'summary': summaryText,
           'artifacts': <String>[
-            '新帖 ${newList.length}',
-            '飙升 ${surgingList.length}',
-            '追更 ${updatedList.length}',
+            '扫入 ${delta.totalScanned}',
+            '真新 ${delta.totalNew}',
+            '飙升 ${delta.totalSurging}',
+            '追更 ${delta.totalUpdatedRead}',
           ],
         });
       },

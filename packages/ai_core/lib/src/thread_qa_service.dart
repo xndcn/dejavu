@@ -5,6 +5,7 @@ import 'citations.dart';
 import 'editorial_request.dart';
 import 'followup_stream_filter.dart';
 import 'llm_provider.dart';
+import 'llm_trace.dart';
 import 'openai_compatible_provider.dart';
 import 'post_compressor.dart';
 import 'prompt_registry.dart';
@@ -237,6 +238,7 @@ class ThreadQaService {
         ledgerController: ledgerController,
         cancelToken: token,
         onToolSkipRequested: onToolSkipRequested,
+        runTitle: '追问本帖 #$threadId',
         onDelta: (s) {
           final text = filter.add(s);
           if (text.isNotEmpty) onTextDelta?.call(text);
@@ -247,25 +249,46 @@ class ThreadQaService {
       collectedCitations = agentRes.citations;
       finalLedger = agentRes.ledger;
     } else {
+      final traceObserver = provider is GenkitCapableProvider
+          ? (provider as GenkitCapableProvider).traceObserver
+          : null;
+      final runTrace = AiRunTraceController(
+        observer: traceObserver,
+        runId: generateAiRunId(prefix: 'qa'),
+        feature: AiFeature.threadQa.name,
+        title: '追问本帖 #$threadId',
+        model: model,
+      );
       final stepId = ledgerController.startStep(
         phase: AiRunPhase.streaming,
         title: '正在撰写追问回答',
       );
-      final response = await _request.stream(
-        siteId,
-        AiFeature.threadQa,
-        messages,
-        cancelToken: cancelToken,
-        onDelta: (s) {
-          final text = filter.add(s);
-          if (text.isNotEmpty) onTextDelta?.call(text);
-        },
-      );
-      ledgerController.updateStep(stepId, status: AiStepStatus.done);
-      ledgerController.complete();
-      responseText = response.text;
-      responseUsage = response.usage;
-      finalLedger = ledgerController.snapshot;
+      try {
+        final response = await _request.stream(
+          siteId,
+          AiFeature.threadQa,
+          messages,
+          cancelToken: cancelToken,
+          runTraceController: runTrace,
+          stageLabel: '追问直答',
+          onDelta: (s) {
+            final text = filter.add(s);
+            if (text.isNotEmpty) onTextDelta?.call(text);
+          },
+        );
+        ledgerController.updateStep(stepId, status: AiStepStatus.done);
+        ledgerController.complete();
+        responseText = response.text;
+        responseUsage = response.usage;
+        finalLedger = ledgerController.snapshot;
+        runTrace.finish(status: 'completed', finalOutputPreview: responseText);
+      } catch (e) {
+        runTrace.finish(
+          status: e is LlmCancelledException ? 'cancelled' : 'error',
+          error: e,
+        );
+        rethrow;
+      }
     }
 
     final parsed = parseAnswerAndFollowups(responseText);

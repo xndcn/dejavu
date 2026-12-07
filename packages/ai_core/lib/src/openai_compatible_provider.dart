@@ -173,6 +173,7 @@ abstract interface class GenkitCapableProvider implements LlmProvider {
   String get baseUrl;
   String get defaultModel;
   AiWebSearchConfig get webSearchConfig;
+  LlmTraceObserver? get traceObserver => null;
 
   /// Whether Tier 1 native web search can be used for [modelName] without
   /// tripping known incompatible wire protocols (e.g. OpenAI Chat Completions
@@ -194,6 +195,9 @@ abstract interface class GenkitCapableProvider implements LlmProvider {
     bool enableNativeWebSearch = false,
     LlmCancelToken? cancelToken,
     String? featureTag,
+    String? runId,
+    String? stageLabel,
+    void Function(LlmTraceEvent event)? onTraceEvent,
   });
 }
 
@@ -309,6 +313,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     }
   }
 
+  @override
   final LlmTraceObserver? traceObserver;
   final String? featureTag;
   final LlmApiMode apiMode;
@@ -337,6 +342,11 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     List<LlmMessage> messages,
     LlmOptions? opts, {
     String? featureOverride,
+    String? runId,
+    String? stageLabel,
+    String? protocol,
+    List<LlmTraceMessage>? structuredMessages,
+    void Function(LlmTraceEvent event)? onFinished,
   }) {
     final observer = traceObserver;
     return observer == null || !captureDiagnostics(observer)
@@ -350,6 +360,15 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
             messages,
             opts?.maxTokens == null ? 'default' : _tokenParameter,
             redactSecrets,
+            runId: runId ?? opts?.runId,
+            stageLabel: stageLabel ?? opts?.stageLabel,
+            protocol: protocol,
+            structuredMessages: structuredMessages,
+            onFinished:
+                onFinished ??
+                (opts?.onTraceEvent == null
+                    ? null
+                    : (ev) => opts!.onTraceEvent!(ev)),
           );
   }
 
@@ -491,6 +510,9 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     bool enableNativeWebSearch = false,
     LlmCancelToken? cancelToken,
     String? featureTag,
+    String? runId,
+    String? stageLabel,
+    void Function(LlmTraceEvent event)? onTraceEvent,
   }) {
     final targetModel = (modelOverride != null && modelOverride.isNotEmpty)
         ? modelOverride
@@ -506,6 +528,9 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
         enableNativeWebSearch: enableNativeWebSearch,
         externalCancel: cancelToken,
         featureOverride: featureTag,
+        runId: runId,
+        stageLabel: stageLabel,
+        onTraceEvent: onTraceEvent,
       ),
     );
   }
@@ -519,6 +544,9 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     required bool enableNativeWebSearch,
     LlmCancelToken? externalCancel,
     String? featureOverride,
+    String? runId,
+    String? stageLabel,
+    void Function(LlmTraceEvent event)? onTraceEvent,
   }) async {
     final gk.CancellationToken? genkitCancel =
         ctx.cancel as gk.CancellationToken?;
@@ -535,8 +563,13 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     final maxTokens = (config['maxOutputTokens'] as num?)?.toInt();
     final temperature = (config['temperature'] as num?)?.toDouble();
     final turnIndex = (config['turnIndex'] as num?)?.toInt();
+    final effectiveRunId = (config['runId'] as String?) ?? runId;
+    final effectiveStageLabel = (config['stageLabel'] as String?) ?? stageLabel;
 
     final traceMessages = _toTraceMessages(request.messages);
+    final structuredTraceMessages = _toStructuredTraceMessages(
+      request.messages,
+    );
     final trace = _trace(
       streaming ? 'genkitStream' : 'genkitChat',
       traceMessages,
@@ -546,6 +579,10 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
         temperature: temperature,
       ),
       featureOverride: featureOverride,
+      runId: effectiveRunId,
+      stageLabel: effectiveStageLabel,
+      structuredMessages: structuredTraceMessages,
+      onFinished: onTraceEvent,
     );
     trace?.turnIndex = turnIndex;
 
@@ -591,6 +628,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
       var attemptedOmitReasoningFallback = false;
 
       while (true) {
+        trace?.resetAttempt();
         final activeClients = <http.Client>[];
 
         http.Client buildDecoratedClient() {
@@ -730,6 +768,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
                   final reasoning = delta.reasoningContent;
                   if (reasoning != null && reasoning.isNotEmpty) {
                     reasoningBuf.write(reasoning);
+                    trace?.addReasoning(reasoning);
                   }
                   final text = delta.content;
                   if (text != null && text.isNotEmpty) {
@@ -781,6 +820,9 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
             final reasoningText = reasoningBuf.toString();
             if (reasoningText.isNotEmpty) {
               parts.add(gk.ReasoningPart(reasoning: reasoningText));
+              if (trace != null && !trace.hasReasoning) {
+                trace.addReasoning(reasoningText);
+              }
             }
             final fullText = textBuf.toString();
             if (fullText.isNotEmpty) {
@@ -789,18 +831,22 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
             final sortedCalls = toolAccum.values.toList()
               ..sort((a, b) => a.index.compareTo(b.index));
             for (final tc in sortedCalls) {
+              final callId = tc.id.isNotEmpty ? tc.id : 'call_${tc.index}';
+              final rawArgs = tc.argsBuffer.toString();
+              trace?.addToolCall(id: callId, name: tc.name, arguments: rawArgs);
               parts.add(
                 gk.ToolRequestPart(
                   toolRequest: gk.ToolRequest(
-                    ref: tc.id.isNotEmpty ? tc.id : 'call_${tc.index}',
+                    ref: callId,
                     name: tc.name,
-                    input: _decodeToolArguments(tc.argsBuffer.toString()),
+                    input: _decodeToolArguments(rawArgs),
                   ),
                 ),
               );
             }
             trace
-              ?..toolCallsCount = sortedCalls.length
+              ?..protocol = 'chatCompletions'
+              ..toolCallsCount = sortedCalls.length
               ..usage = usage
               ..reason = finishReason;
 
@@ -841,6 +887,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
             final reasoning = msg?.reasoningContent;
             if (reasoning != null && reasoning.isNotEmpty) {
               parts.add(gk.ReasoningPart(reasoning: reasoning));
+              trace?.addReasoning(reasoning);
             }
             final content = msg?.content;
             if (content != null && content.isNotEmpty) {
@@ -849,6 +896,11 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
             }
             final toolCalls = msg?.toolCalls ?? const <oai.ToolCall>[];
             for (final tc in toolCalls) {
+              trace?.addToolCall(
+                id: tc.id,
+                name: tc.function.name,
+                arguments: tc.function.arguments,
+              );
               parts.add(
                 gk.ToolRequestPart(
                   toolRequest: gk.ToolRequest(
@@ -862,7 +914,8 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
             final usage = _usage(response.usage);
             final finishReason = first?.finishReason?.value;
             trace
-              ?..toolCallsCount = toolCalls.length
+              ?..protocol = 'chatCompletions'
+              ..toolCallsCount = toolCalls.length
               ..usage = usage
               ..reason = finishReason;
 
@@ -1232,8 +1285,30 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
         reasoningItems: reasoningItems,
         functionCalls: functionCalls,
       );
+      final combinedReasoning = _collectResponsesReasoningText(
+        reasoningBuf.toString(),
+        reasoningItems,
+      );
+      if (combinedReasoning.isNotEmpty) {
+        trace?.addReasoning(combinedReasoning);
+      }
+      for (final fc in functionCalls) {
+        trace?.addToolCall(
+          id: fc.callId,
+          name: fc.name,
+          arguments: fc.arguments,
+        );
+      }
+      for (final ws in webSearchCalls) {
+        trace?.addToolCall(
+          id: ws.id,
+          name: 'web_search',
+          arguments: jsonEncode(ws.toJson()),
+        );
+      }
       trace
-        ?..toolCallsCount = functionCalls.length + webSearchCalls.length
+        ?..protocol = 'responses'
+        ..toolCallsCount = functionCalls.length + webSearchCalls.length
         ..usage = usage
         ..reason = finishReason;
 
@@ -1305,8 +1380,26 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
       reasoningItems: reasoningItems,
       functionCalls: functionCalls,
     );
+    final combinedReasoning = _collectResponsesReasoningText(
+      '',
+      reasoningItems,
+    );
+    if (combinedReasoning.isNotEmpty) {
+      trace?.addReasoning(combinedReasoning);
+    }
+    for (final fc in functionCalls) {
+      trace?.addToolCall(id: fc.callId, name: fc.name, arguments: fc.arguments);
+    }
+    for (final ws in webSearchCalls) {
+      trace?.addToolCall(
+        id: ws.id,
+        name: 'web_search',
+        arguments: jsonEncode(ws.toJson()),
+      );
+    }
     trace
-      ?..toolCallsCount = functionCalls.length + webSearchCalls.length
+      ?..protocol = 'responses'
+      ..toolCallsCount = functionCalls.length + webSearchCalls.length
       ..usage = usage
       ..reason = finishReason;
 
@@ -1586,6 +1679,82 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
         text.contains('不支持 tools');
   }
 
+  static String _collectResponsesReasoningText(
+    String streamedReasoning,
+    List<oai.ReasoningItem> reasoningItems,
+  ) {
+    if (streamedReasoning.trim().isNotEmpty) return streamedReasoning;
+    final summaries = <String>[
+      for (final ri in reasoningItems)
+        for (final s in ri.summary)
+          if (s.text.trim().isNotEmpty) s.text.trim(),
+    ];
+    return summaries.join('\n');
+  }
+
+  List<LlmTraceMessage> _toStructuredTraceMessages(List<gk.Message> messages) {
+    final out = <LlmTraceMessage>[];
+    for (final m in messages) {
+      switch (m.role.value) {
+        case 'tool':
+          for (final p in m.content) {
+            if (!p.isToolResponse) continue;
+            final resp = p.toolResponse!;
+            final content = resp.output is String
+                ? resp.output as String
+                : jsonEncode(resp.output);
+            out.add(
+              LlmTraceMessage(
+                role: 'tool',
+                name: resp.name,
+                toolCallId: resp.ref,
+                content: content,
+                scrub: redactSecrets,
+              ),
+            );
+          }
+        case 'model':
+          final buf = StringBuffer();
+          for (final p in m.content) {
+            if (p.isText && (p.text?.isNotEmpty ?? false)) {
+              if (buf.isNotEmpty) buf.writeln();
+              buf.write(p.text);
+            } else if (p.isToolRequest && p.toolRequest != null) {
+              if (buf.isNotEmpty) buf.writeln();
+              final tr = p.toolRequest!;
+              buf.write(
+                '[tool_call:${tr.name}] ${jsonEncode(tr.input ?? const <String, Object?>{})}',
+              );
+            }
+          }
+          out.add(
+            LlmTraceMessage(
+              role: 'assistant',
+              content: buf.toString(),
+              scrub: redactSecrets,
+            ),
+          );
+        case 'system':
+          out.add(
+            LlmTraceMessage(
+              role: 'system',
+              content: m.text,
+              scrub: redactSecrets,
+            ),
+          );
+        default:
+          out.add(
+            LlmTraceMessage(
+              role: 'user',
+              content: m.text,
+              scrub: redactSecrets,
+            ),
+          );
+      }
+    }
+    return out;
+  }
+
   List<LlmMessage> _toTraceMessages(List<gk.Message> messages) {
     return [
       for (final m in messages)
@@ -1789,6 +1958,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     var attemptedOmitReasoning = false;
 
     while (true) {
+      trace?.resetAttempt();
       final reqHttp = cancelToken == null ? null : _clientFactory();
       final client = reqHttp == null
           ? _sharedClient
@@ -1823,6 +1993,14 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
               LlmResolvedProtocol.responses,
             );
           }
+          final respReasoning = _collectResponsesReasoningText(
+            '',
+            response.reasoningItems,
+          );
+          if (respReasoning.isNotEmpty) {
+            trace?.addReasoning(respReasoning);
+          }
+          trace?.protocol = 'responses';
           return LlmResponse(
             text: response.outputText,
             usage: _responseUsage(response.usage),
@@ -1848,6 +2026,11 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
             fellBackFromResponses: true,
           );
         }
+        final chatReasoning = response.firstChoice?.message.reasoningContent;
+        if (chatReasoning != null && chatReasoning.isNotEmpty) {
+          trace?.addReasoning(chatReasoning);
+        }
+        trace?.protocol = 'chatCompletions';
         return LlmResponse(
           text: response.text ?? '',
           usage: _usage(response.usage),
@@ -1940,6 +2123,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     var receivedText = false;
 
     while (true) {
+      trace?.resetAttempt();
       final activeStreamClients = <http.Client>[];
       final reqHttp = _clientFactory();
       final client = _createOpenAiClient(
@@ -1980,11 +2164,22 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
                   receivedText = true;
                   yield LlmChunk(text: delta);
                 }
+              case oai.ReasoningTextDeltaEvent(:final delta):
+                if (delta.isNotEmpty) trace?.addReasoning(delta);
+              case oai.ReasoningSummaryTextDeltaEvent(:final delta):
+                if (delta.isNotEmpty) trace?.addReasoning(delta);
               case oai.ResponseCompletedEvent(:final response):
                 final u = _responseUsage(response.usage);
                 if (u != null) usages.add(u);
                 final r = _responsesFinishReason(response);
                 if (r != null) finishReasons.add(r);
+                if (trace != null && !trace.hasReasoning) {
+                  final rText = _collectResponsesReasoningText(
+                    '',
+                    response.reasoningItems,
+                  );
+                  if (rText.isNotEmpty) trace.addReasoning(rText);
+                }
               case oai.ResponseIncompleteEvent(:final response):
                 final u = _responseUsage(response.usage);
                 if (u != null) usages.add(u);
@@ -2009,6 +2204,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
               LlmResolvedProtocol.responses,
             );
           }
+          trace?.protocol = 'responses';
           yield LlmChunk(
             usage: usages.isEmpty ? null : usages.last,
             finishReason: finishReasons.isEmpty ? null : finishReasons.last,
@@ -2024,9 +2220,14 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
             useCompletionTokens: useCompletionTokens,
             reasoningEffort: effectiveReasoning,
           ),
+          abortTrigger: abortCompleter.future,
         )) {
           if (cancelToken?.isCancelled == true) {
             throw const LlmCancelledException();
+          }
+          final reasoningDelta = event.firstChoice?.delta.reasoningContent;
+          if (reasoningDelta != null && reasoningDelta.isNotEmpty) {
+            trace?.addReasoning(reasoningDelta);
           }
           final delta = event.textDelta;
           if (delta != null && delta.isNotEmpty) {
@@ -2048,6 +2249,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
             fellBackFromResponses: true,
           );
         }
+        trace?.protocol = 'chatCompletions';
         yield LlmChunk(
           usage: usages.isEmpty ? null : usages.last,
           finishReason: finishReasons.isEmpty ? null : finishReasons.last,

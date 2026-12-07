@@ -1,7 +1,7 @@
 # 本地存储与响应式同步（`forum_store`）
 
 > 状态：Schema v11（统一活档案 `ai_living_artifact`、v10→v11 关注主题无损迁入、增量变化查询与本地记忆检索）
-> 核对日期：2026-12-04
+> 核对日期：2026-12-07
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
 ## 实现锚点
@@ -81,6 +81,6 @@
 - Schema v11 新增第 20 张表 `ai_living_artifact`（主键 `(site_id, id)`，索引 `ai_living_artifact_kind_idx(site_id, kind, updated_at_ms)`），持久化日报活版时间轴（每期 `TimelineDeltaEntry` 独立保存 `steps`/`elapsedMs`/`auditSummary`）、历史日条件个人回顾、持续追踪/一次性专题活档案与多轮追问会话。[tables.dart](../../packages/forum_store/lib/src/tables.dart) · [DriftLivingArtifactStore](../../packages/forum_store/lib/src/ai_stores.dart)
 - **v10 → v11 无损迁移**：保留历史表（`ai_daily_recap`、`ai_topic_broadsheet`、`ai_watchlist_briefing`、`ai_daily_digest`、`llm_usage_log`），并自动将启用的 `ai_watchlist_topic` 迁入为初始 `ai_living_artifact(kind='dossier', pinned=true)`（关键词拼装为自然语言 `brief`）。`ai_living_artifact` 列入 `kProtectedTables` 永不淘汰白名单（`CacheEvictor` / `HistoryPruner` 严禁清理，`StorageInspector` 仅只读暴露统计）。[迁移](../../packages/forum_store/lib/src/database.dart) · [保护白名单](../../packages/forum_store/lib/src/storage_inspector.dart) · [回归测试](../../packages/forum_store/test/intelligence_stores_test.dart)
 - [ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 新增三大情报查询能力：
-  - `loadBoardDelta({boardIds, since, unreadOnly})`：结合 `thread_meta`、`thread_stat_snapshot`（复用净界标尺速率算法）与 `read_state`，返回 `newThreads`、`surgingThreads`（带实测/估算回复速率 `/h`）及 `updatedReadThreads`（已读帖回复增量 `≥ 5`）。
+  - `loadBoardDelta({boardIds, since, unreadOnly, minVelocity = 1.5, prevMaxTid, previouslyReportedReplyCounts, limit = 250})`：直接过滤置顶帖；结合 `prevMaxTid`（日内增量）与发帖日（每日首刊）拆清真·新帖，排除“未读老帖被顶”混入；双快照（`spanHours >= 0.08`）无论 `delta == 0` 或 `> 0` 均置 `measured = true` 绝不跌落估算分支，无双快照时移除 168h 上限并采用重力衰减 + `replyCount >= 5` 门槛消除老高楼误报；结合当日已报回复数做跨期增量去重/降权，并返回真实总数（`totalScanned`/`totalNew`/`totalSurging`/`totalUpdatedRead`）与 `maxObservedTid`。[增量回归](../../packages/forum_store/test/intelligence_stores_test.dart)
   - `searchLocalMemory({query, scope, days, limit})`：零网络检索 `ai_summary`、`ai_living_artifact` 与 `daily_read_log`。
   - `searchRemoteThreads(ForumSearchQuery, {cancellation})`：若 adapter 实现 `SearchForumAdapter` 则走远端搜索并与本地缓存合并去重，遇冷却或离线透明退化至本地 `searchCachedThreads` 并附带冷却秒数提示。

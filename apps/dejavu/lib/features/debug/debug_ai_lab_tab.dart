@@ -11,6 +11,8 @@ import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
+import '../ai_studio/markdown_editorial_view.dart';
+import 'debug_ai_run_inspector.dart';
 import 'debug_widgets.dart';
 
 class DebugAiLabTab extends ConsumerStatefulWidget {
@@ -54,6 +56,12 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
   List<LlmMessage>? loadedMessages;
   String? sourceId;
 
+  // Dual-view toggle & filter state for AI Trace Ring Buffer
+  String _traceViewMode = 'runs'; // runs | flat
+  String _featureFilter = 'all'; // all | daily | dossier | summary | qa | probe
+  String _statusFilter = 'all'; // all | running | completed | error | cancelled
+  String _traceSearch = '';
+
   @override
   void initState() {
     super.initState();
@@ -79,14 +87,33 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
 
   Future<void> loadTrace(LlmTraceEvent trace) async {
     try {
-      final data = jsonDecode(trace.redactedMessages) as List<Object?>;
-      final messages = [
-        for (final entry in data.cast<Map<String, Object?>>())
-          LlmMessage(
-            role: LlmRole.values.byName(entry['role']! as String),
-            content: entry['content']! as String,
-          ),
-      ];
+      List<LlmMessage> messages;
+      if (trace.structuredMessages.isNotEmpty) {
+        final hasTruncated = trace.structuredMessages.any((m) => m.truncated);
+        if (hasTruncated) {
+          throw const FormatException('truncated');
+        }
+        messages = <LlmMessage>[
+          for (final m in trace.structuredMessages)
+            if (m.role == 'system' || m.role == 'user' || m.role == 'assistant')
+              LlmMessage(
+                role: LlmRole.values.byName(m.role),
+                content: m.content,
+              ),
+        ];
+      } else {
+        final data = jsonDecode(trace.redactedMessages) as List<Object?>;
+        messages = [
+          for (final entry in data.cast<Map<String, Object?>>())
+            if (entry['role'] == 'system' ||
+                entry['role'] == 'user' ||
+                entry['role'] == 'assistant')
+              LlmMessage(
+                role: LlmRole.values.byName(entry['role']! as String),
+                content: entry['content']! as String,
+              ),
+        ];
+      }
       if (messages.isEmpty) throw const FormatException();
       setState(() {
         loadedMessages = messages;
@@ -98,6 +125,56 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
     } catch (_) {
       await showDebugText(context, '无法载入请求', '输入预览不完整，无法恢复消息角色与内容。');
     }
+  }
+
+  bool _matchesFeatureFilter(String? feature) {
+    if (_featureFilter == 'all') return true;
+    return switch (_featureFilter) {
+      'daily' =>
+        feature == 'dailyChronicle' ||
+            feature == 'dailyRecap' ||
+            feature == 'dailyDigest',
+      'dossier' =>
+        feature == 'livingDossier' ||
+            feature == 'topicBroadsheet' ||
+            feature == 'watchlistRadar',
+      'summary' => feature == 'threadSummary',
+      'qa' => feature == 'threadQa' || feature == 'forumGlobalQa',
+      'probe' => feature == 'debugProbe',
+      _ => true,
+    };
+  }
+
+  bool _matchesStatusFilter(String status) {
+    if (_statusFilter == 'all') return true;
+    return status == _statusFilter;
+  }
+
+  bool _matchesRunSearch(AiRunTrace r) {
+    final q = _traceSearch.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    if (r.title.toLowerCase().contains(q)) return true;
+    if (r.model.toLowerCase().contains(q)) return true;
+    if (r.feature.toLowerCase().contains(q)) return true;
+    if (r.errorSummary?.toLowerCase().contains(q) == true) return true;
+    for (final s in r.spans) {
+      if (s.name.toLowerCase().contains(q)) return true;
+      if (s.summary?.toLowerCase().contains(q) == true) return true;
+    }
+    return false;
+  }
+
+  bool _matchesEventSearch(LlmTraceEvent e) {
+    final q = _traceSearch.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    if (e.model.toLowerCase().contains(q)) return true;
+    if (e.feature?.toLowerCase().contains(q) == true) return true;
+    if (e.stageLabel?.toLowerCase().contains(q) == true) return true;
+    if (e.errorMessage?.toLowerCase().contains(q) == true) return true;
+    for (final tc in e.toolCalls) {
+      if (tc.name.toLowerCase().contains(q)) return true;
+    }
+    return false;
   }
 
   void load() {
@@ -674,55 +751,202 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
           ],
         ),
 
-        // 3. LLM Trace Ring Buffer
+        // 3. AI Run & LLM Trace Ring Buffer
         DebugSectionCard(
-          kicker: 'IN-MEMORY AI RING · MAX 30',
-          title: 'LLM 追踪',
+          kicker: 'IN-MEMORY AI RING · 30 RUNS / 100 LLM',
+          title: 'AI 调用链路与请求追踪',
           icon: FLucideIcons.barChart3,
           tone: DebugTone.ai,
           children: <Widget>[
             StreamBuilder<void>(
               stream: deps.debugHub.changes,
               builder: (c, _) {
-                final items = deps.debugHub.ai.toList();
-                if (items.isEmpty) {
+                final allRuns = deps.debugHub.aiRuns.toList();
+                final allItems = deps.debugHub.ai.toList();
+                if (allRuns.isEmpty && allItems.isEmpty) {
                   return const EditorialEmptyState(
                     icon: FLucideIcons.sparkles,
-                    title: '暂无 AI 请求追踪',
+                    title: '暂无 AI 调用链路与请求追踪',
                     subtitle:
-                        '使用单帖总结、追问本帖、每日简报或在上方发起模型探针后，这里将展示 TTFT、吞吐速率与参数协商记录。',
+                        '使用每日日报、专题调研、单帖总结、追问本帖或在上方发起模型探针后，这里将实时呈现全链路阶段耗时、工具入参/出参、思考链与流式吞吐。',
                   );
                 }
+
+                // Auto-default to flat view only when legacy tests inject plain
+                // LlmTraceEvent records without any Run traces.
+                final effectiveView =
+                    _traceViewMode == 'runs' &&
+                        allRuns.isEmpty &&
+                        allItems.isNotEmpty
+                    ? 'flat'
+                    : _traceViewMode;
+
+                final filteredRuns = allRuns
+                    .where(
+                      (r) =>
+                          _matchesFeatureFilter(r.feature) &&
+                          _matchesStatusFilter(r.status) &&
+                          _matchesRunSearch(r),
+                    )
+                    .toList();
+                final filteredItems = allItems
+                    .where(
+                      (e) =>
+                          _matchesFeatureFilter(e.feature) &&
+                          _matchesStatusFilter(e.status) &&
+                          _matchesEventSearch(e),
+                    )
+                    .toList();
+
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    DebugLatencyWaterfallChart(
-                      samples: <DebugLatencyBarSample>[
-                        for (final e in items)
-                          DebugLatencyBarSample(
-                            primaryMs: e.ttftMs ?? e.totalDurationMs,
-                            secondaryMs: e.ttftMs == null
-                                ? 0
-                                : (e.totalDurationMs - e.ttftMs!).clamp(
-                                    0,
-                                    1 << 30,
-                                  ),
-                            isError: e.status == 'error',
-                          ),
+                    // Dual-view switcher: Run Timeline vs Flat LLM Requests
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            DebugFilterPill(
+                              key: const Key('debug_ai_view_runs'),
+                              label: '运行链路（Run）',
+                              count: allRuns.length,
+                              icon: FLucideIcons.gitBranch,
+                              selected: effectiveView == 'runs',
+                              tone: DebugTone.ai,
+                              onTap: () =>
+                                  setState(() => _traceViewMode = 'runs'),
+                            ),
+                            DebugFilterPill(
+                              key: const Key('debug_ai_view_flat'),
+                              label: '单次请求（LLM）',
+                              count: allItems.length,
+                              icon: FLucideIcons.list,
+                              selected: effectiveView == 'flat',
+                              tone: DebugTone.ai,
+                              onTap: () =>
+                                  setState(() => _traceViewMode = 'flat'),
+                            ),
+                          ],
+                        ),
                       ],
-                      primaryColor: tokens.accentAi,
-                      secondaryColor: tokens.semanticPositive,
-                      primaryLabel: '首字 TTFT',
-                      secondaryLabel: '流式生成',
                     ),
                     const SizedBox(height: 10),
-                    for (final e in items)
-                      _AiTraceTile(
-                        trace: e,
-                        canAct: token == null,
-                        onLoad: () => loadTrace(e),
-                        onReplay: () => run(replay: e),
+
+                    // Feature & status filter pills + keyword search
+                    Wrap(
+                      spacing: 5,
+                      runSpacing: 5,
+                      children: <Widget>[
+                        for (final f in const <(String, String)>[
+                          ('all', '全部功能'),
+                          ('daily', '日报'),
+                          ('dossier', '专题'),
+                          ('summary', '单帖总结'),
+                          ('qa', '追问'),
+                          ('probe', '探针'),
+                        ])
+                          DebugFilterPill(
+                            label: f.$2,
+                            selected: _featureFilter == f.$1,
+                            tone: DebugTone.ai,
+                            onTap: () => setState(() => _featureFilter = f.$1),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 5,
+                      runSpacing: 5,
+                      children: <Widget>[
+                        for (final st in const <(String, String)>[
+                          ('all', '全部状态'),
+                          ('running', '进行中'),
+                          ('completed', '完成'),
+                          ('error', '失败'),
+                          ('cancelled', '取消'),
+                        ])
+                          DebugFilterPill(
+                            label: st.$2,
+                            selected: _statusFilter == st.$1,
+                            tone: st.$1 == 'error'
+                                ? DebugTone.danger
+                                : (st.$1 == 'cancelled'
+                                      ? DebugTone.warn
+                                      : DebugTone.neutral),
+                            onTap: () => setState(() => _statusFilter = st.$1),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    DebugInputField(
+                      label: '检索链路 / 请求',
+                      hint: '按模型名、工具名、标题或报错关键词筛选…',
+                      icon: FLucideIcons.search,
+                      ai: true,
+                      onChanged: (v) => setState(() => _traceSearch = v),
+                    ),
+                    const SizedBox(height: 10),
+
+                    if (allItems.isNotEmpty) ...<Widget>[
+                      DebugLatencyWaterfallChart(
+                        samples: <DebugLatencyBarSample>[
+                          for (final e in allItems)
+                            DebugLatencyBarSample(
+                              primaryMs: e.ttftMs ?? e.totalDurationMs,
+                              secondaryMs: e.ttftMs == null
+                                  ? 0
+                                  : (e.totalDurationMs - e.ttftMs!).clamp(
+                                      0,
+                                      1 << 30,
+                                    ),
+                              isError: e.status == 'error',
+                            ),
+                        ],
+                        primaryColor: tokens.accentAi,
+                        secondaryColor: tokens.semanticPositive,
+                        primaryLabel: '首字 TTFT',
+                        secondaryLabel: '流式生成',
                       ),
+                      const SizedBox(height: 10),
+                    ],
+
+                    if (effectiveView == 'runs') ...<Widget>[
+                      if (filteredRuns.isEmpty)
+                        const EditorialEmptyState(
+                          icon: FLucideIcons.search,
+                          title: '没有匹配的运行链路',
+                          subtitle: '尝试切换功能/状态筛选或清空关键词。',
+                        )
+                      else
+                        for (final r in filteredRuns)
+                          AiRunTraceCard(
+                            run: r,
+                            canAct: token == null,
+                            onLoadLlmEvent: loadTrace,
+                            onReplayLlmEvent: (ev) => run(replay: ev),
+                          ),
+                    ] else ...<Widget>[
+                      if (filteredItems.isEmpty)
+                        const EditorialEmptyState(
+                          icon: FLucideIcons.search,
+                          title: '没有匹配的 LLM 请求',
+                          subtitle: '尝试切换功能/状态筛选或清空关键词。',
+                        )
+                      else
+                        for (final e in filteredItems)
+                          _AiTraceTile(
+                            trace: e,
+                            canAct: token == null,
+                            onLoad: () => loadTrace(e),
+                            onReplay: () => run(replay: e),
+                          ),
+                    ],
                   ],
                 );
               },
@@ -752,7 +976,8 @@ class _AiTraceTile extends StatefulWidget {
 }
 
 class _AiTraceTileState extends State<_AiTraceTile> {
-  String detailTab = 'dialogue'; // dialogue | json
+  String detailTab = 'dialogue'; // dialogue | reasoning | tools | json
+  bool markdownOutput = false;
 
   DebugTone _statusTone(String status) => switch (status) {
     'completed' => DebugTone.trade,
@@ -760,22 +985,26 @@ class _AiTraceTileState extends State<_AiTraceTile> {
     _ => DebugTone.danger,
   };
 
-  List<({String role, String content})>? _parseMessages(String raw) {
+  List<LlmTraceMessage> _resolveStructuredMessages(LlmTraceEvent e) {
+    if (e.structuredMessages.isNotEmpty) return e.structuredMessages;
     try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) return null;
-      return [
+      final decoded = jsonDecode(e.redactedMessages);
+      if (decoded is! List) return const <LlmTraceMessage>[];
+      return <LlmTraceMessage>[
         for (final item in decoded)
-          if (item is Map<String, Object?> &&
-              item['role'] is String &&
-              item['content'] is String)
-            (
-              role: item['role']! as String,
-              content: item['content']! as String,
-            ),
+          if (item is Map)
+            LlmTraceMessage.fromJson(item.cast<String, dynamic>()),
       ];
     } catch (_) {
-      return null;
+      return const <LlmTraceMessage>[];
+    }
+  }
+
+  String _prettyArgs(String raw) {
+    try {
+      return pretty(jsonDecode(raw));
+    } catch (_) {
+      return raw;
     }
   }
 
@@ -789,6 +1018,9 @@ class _AiTraceTileState extends State<_AiTraceTile> {
     final deviation = actualPrompt > 0
         ? (e.estimatedPromptTokens - actualPrompt) * 100 / actualPrompt
         : null;
+    final hasReasoning =
+        e.reasoningPreview != null && e.reasoningPreview!.isNotEmpty;
+    final hasTools = e.toolCalls.isNotEmpty;
 
     return DebugDisclosure(
       key: ValueKey(e.id),
@@ -807,11 +1039,25 @@ class _AiTraceTileState extends State<_AiTraceTile> {
             ),
           ),
           if (e.feature != null && e.feature!.isNotEmpty)
-            DebugBadge(label: e.feature!, tone: DebugTone.ai),
+            DebugBadge(label: debugFeatureLabel(e.feature), tone: DebugTone.ai),
+          if (e.protocol != null && e.protocol!.isNotEmpty)
+            DebugBadge(label: e.protocol!, tone: DebugTone.neutral),
+          if (hasReasoning)
+            const DebugBadge(
+              label: 'Reasoning',
+              icon: FLucideIcons.brain,
+              tone: DebugTone.ai,
+            ),
+          if (hasTools)
+            DebugBadge(
+              label: '${e.toolCalls.length} Tools',
+              icon: FLucideIcons.wrench,
+              tone: DebugTone.editorial,
+            ),
         ],
       ),
       subtitle: Text(
-        '${e.operation} · TTFT ${e.ttftMs ?? '—'} ms · ${e.tokensPerSecond.toStringAsFixed(1)} tok/s · ${e.chunkCount} chunks',
+        '${e.operation}${e.stageLabel != null ? ' · ${e.stageLabel}' : ''} · TTFT ${e.ttftMs ?? '—'} ms · ${e.tokensPerSecond.toStringAsFixed(1)} tok/s · ${e.chunkCount} chunks',
         style: type.metaMono.copyWith(fontSize: 11, color: tokens.inkMuted),
       ),
       trailing: Text(
@@ -823,7 +1069,7 @@ class _AiTraceTileState extends State<_AiTraceTile> {
           ...e.toJson(),
           'promptDeviationPercent': deviation,
         });
-        final parsedMessages = _parseMessages(e.redactedMessages);
+        final parsedMessages = _resolveStructuredMessages(e);
 
         return <Widget>[
           DebugMetricGrid(
@@ -883,6 +1129,21 @@ class _AiTraceTileState extends State<_AiTraceTile> {
                 tone: DebugTone.ai,
                 onTap: () => setState(() => detailTab = 'dialogue'),
               ),
+              if (hasReasoning)
+                DebugFilterPill(
+                  label: '思考链 Reasoning',
+                  selected: detailTab == 'reasoning',
+                  tone: DebugTone.ai,
+                  onTap: () => setState(() => detailTab = 'reasoning'),
+                ),
+              if (hasTools)
+                DebugFilterPill(
+                  label: '工具请求',
+                  count: e.toolCalls.length,
+                  selected: detailTab == 'tools',
+                  tone: DebugTone.editorial,
+                  onTap: () => setState(() => detailTab = 'tools'),
+                ),
               DebugFilterPill(
                 label: '原始 JSON',
                 selected: detailTab == 'json',
@@ -893,13 +1154,20 @@ class _AiTraceTileState extends State<_AiTraceTile> {
           ),
           const SizedBox(height: 8),
           if (detailTab == 'dialogue') ...<Widget>[
-            if (parsedMessages != null && parsedMessages.isNotEmpty)
+            if (parsedMessages.isNotEmpty)
               for (final msg in parsedMessages) ...<Widget>[
                 DebugCodeWell(
-                  title: 'INPUT · ${msg.role.toUpperCase()}',
-                  tone: msg.role == 'system' ? DebugTone.ai : DebugTone.neutral,
+                  title:
+                      'INPUT · ${msg.role.toUpperCase()}${msg.name != null ? ' (${msg.name})' : ''}',
+                  badge:
+                      '≈ ${msg.estimatedTokens} tok${msg.truncated ? ' · TRUNC' : ''}',
+                  tone: msg.role == 'system'
+                      ? DebugTone.ai
+                      : (msg.role == 'tool'
+                            ? DebugTone.editorial
+                            : DebugTone.neutral),
                   content: msg.content,
-                  maxHeight: 160,
+                  maxHeight: 180,
                 ),
                 const SizedBox(height: 8),
               ]
@@ -907,24 +1175,87 @@ class _AiTraceTileState extends State<_AiTraceTile> {
               DebugCodeWell(
                 title: 'INPUT MESSAGES',
                 content: e.redactedMessages,
-                maxHeight: 160,
+                maxHeight: 180,
               ),
               const SizedBox(height: 8),
             ],
+            if (e.outputPreview.isNotEmpty) ...<Widget>[
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: <Widget>[
+                  DebugFilterPill(
+                    label: '纯文本',
+                    selected: !markdownOutput,
+                    tone: DebugTone.ai,
+                    onTap: () => setState(() => markdownOutput = false),
+                  ),
+                  DebugFilterPill(
+                    label: 'Markdown 渲染',
+                    selected: markdownOutput,
+                    tone: DebugTone.ai,
+                    onTap: () => setState(() => markdownOutput = true),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+            ],
+            if (markdownOutput && e.outputPreview.isNotEmpty)
+              Container(
+                constraints: const BoxConstraints(maxHeight: 280),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: tokens.bgCanvas,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                  border: Border.all(color: tokens.accentAiBorder),
+                ),
+                child: SingleChildScrollView(
+                  child: AiEditorialMarkdownView(
+                    markdown: DiagnosticText.redact(e.outputPreview),
+                    enableHoverPopover: false,
+                  ),
+                ),
+              )
+            else
+              DebugCodeWell(
+                title: 'OUTPUT PREVIEW',
+                badge: '${e.chunkCount} chunks',
+                tone: DebugTone.ai,
+                content: e.outputPreview.isEmpty
+                    ? (hasTools
+                          ? '本轮仅调用工具：${e.toolCalls.map((t) => t.name).join(', ')}'
+                          : '（无文本输出）')
+                    : e.outputPreview,
+                maxHeight: 240,
+                allowMarkdown: e.outputPreview.isNotEmpty,
+              ),
+          ] else if (detailTab == 'reasoning') ...<Widget>[
             DebugCodeWell(
-              title: 'OUTPUT PREVIEW',
-              badge: '${e.chunkCount} chunks',
+              title: 'REASONING CHAIN',
               tone: DebugTone.ai,
-              content: e.outputPreview.isEmpty ? '（无文本输出）' : e.outputPreview,
-              maxHeight: 200,
+              content: e.reasoningPreview ?? '',
+              maxHeight: 260,
+              allowMarkdown: true,
             ),
+          ] else if (detailTab == 'tools') ...<Widget>[
+            for (final tc in e.toolCalls) ...<Widget>[
+              DebugCodeWell(
+                title: 'TOOL CALL · ${tc.name}',
+                badge: tc.id.isNotEmpty ? tc.id : null,
+                tone: DebugTone.editorial,
+                syntax: DebugSyntaxKind.json,
+                content: _prettyArgs(tc.arguments),
+                maxHeight: 220,
+              ),
+              const SizedBox(height: 8),
+            ],
           ] else
             DebugCodeWell(
               title: 'TRACE PAYLOAD · REDACTED JSON',
               tone: DebugTone.ai,
               syntax: DebugSyntaxKind.json,
               content: payload,
-              maxHeight: 220,
+              maxHeight: 260,
             ),
           const SizedBox(height: 8),
           group([

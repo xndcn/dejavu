@@ -6,6 +6,7 @@ import 'editorial_request.dart';
 import 'followup_stream_filter.dart';
 import 'genkit_agent.dart';
 import 'llm_provider.dart';
+import 'llm_trace.dart';
 import 'openai_compatible_provider.dart';
 import 'post_compressor.dart';
 import 'progress.dart';
@@ -232,6 +233,19 @@ class ThreadSummaryService {
     List<AiStepEntry> ledgerSteps = const <AiStepEntry>[];
     int ledgerElapsedMs = 0;
     final ledgerController = AiStepLedgerController(onSnapshot: onStepLedger);
+    final genkitProvider = provider is GenkitCapableProvider
+        ? provider as GenkitCapableProvider
+        : null;
+    final runTrace = AiRunTraceController(
+      observer: genkitProvider?.traceObserver,
+      runId: generateAiRunId(prefix: AiFeature.threadSummary.name),
+      feature: AiFeature.threadSummary.name,
+      title: '单帖总结 #$threadId',
+      model: model,
+      scrub: provider is OpenAiCompatibleProvider
+          ? (provider as OpenAiCompatibleProvider).redactSecrets
+          : null,
+    );
     var followupFilter = FollowupStreamFilter();
     void emitFilteredDelta(String delta) {
       final clean = followupFilter.add(delta);
@@ -247,115 +261,159 @@ class ThreadSummaryService {
             mode == SummaryMode.trade ||
             (posts.length >= 25 && hasLinks));
 
-    if (useSummaryTools) {
-      final collector = AiCitationCollector();
-      final token = cancelToken ?? LlmCancelToken();
-      final genkitProvider = provider as GenkitCapableProvider;
-      final useNativeSearch = genkitProvider.supportsNativeWebSearchFor(
-        config: webSearchConfig,
-        modelName: model,
-        webSearchEnabled: webSearchEnabled,
-      );
-      final toolOverrides = await prompts.loadOverrideMap();
-      final tools =
-          DejavuAgentToolset(
-            forum: agentForum!,
-            citations: collector,
-            cancelToken: token,
-            webSearchConfig: webSearchConfig,
-            webSearchEngine: webSearchEngine,
-            urlFetcher: urlFetcher,
-            prompts: prompts,
-            promptOverrides: toolOverrides,
-          ).forThreadSummary(
-            webEnabled: webSearchEnabled,
-            includeForumCache: mode == SummaryMode.trade,
-          );
-      onProgress?.call(
-        const AiStageProgress(
-          stepIndex: 2,
-          totalSteps: 2,
-          fraction: .5,
-          title: '正在生成总结',
-          detail: '按需核验外链与本地参考',
-        ),
-      );
-      onStageChange?.call(canIncremental ? '正在增量更新总结…' : '正在生成总结…');
-      final agentSystemPrompt = await resolveAgentToolSystemPrompt(
-        prompts: prompts,
-        basePrompt: singleMessages.first.content,
-        webSearchEnabled: webSearchEnabled,
-        useNativeWebSearch: useNativeSearch,
-        isThreadScope: true,
-      );
-      final agentResult =
-          await GenkitAgentRunner(
-            provider: provider,
-            usageLedger: usageLedger,
-            modelName: model,
-            budget: budget,
-            clock: _clock,
-            webSearchConfig: webSearchConfig,
-            prompts: prompts,
-          ).run(
-            siteId: siteId,
-            feature: AiFeature.threadSummary,
-            systemPrompt: agentSystemPrompt,
-            messages: singleMessages.skip(1).toList(),
-            tools: tools,
-            maxTurns: 5,
-            webSearchEnabled: webSearchEnabled,
-            citationCollector: collector,
-            ledgerController: ledgerController,
-            cancelToken: token,
-            onToolSkipRequested: onToolSkipRequested,
-            onTextDelta: emitFilteredDelta,
-          );
-      aggregatedUsage = aggregatedUsage + agentResult.usage;
-      rawFinalOutput = agentResult.text;
-      collectedCitations = agentResult.citations;
-      auditSummary = agentResult.ledger.buildReceiptSummary();
-      ledgerSteps = agentResult.ledger.steps;
-      ledgerElapsedMs = agentResult.ledger.elapsedMs;
-    } else if (estimatedSingle <= inputBudget) {
-      final stepId = ledgerController.startStep(
-        phase: AiRunPhase.streaming,
-        title: canIncremental ? '正在增量更新总结' : '正在撰写单帖总结',
-        detail: '单次高速流式总结 (${posts.length} 楼)',
-      );
-      try {
+    try {
+      if (useSummaryTools) {
+        final collector = AiCitationCollector();
+        final token = cancelToken ?? LlmCancelToken();
+        final useNativeSearch = genkitProvider!.supportsNativeWebSearchFor(
+          config: webSearchConfig,
+          modelName: model,
+          webSearchEnabled: webSearchEnabled,
+        );
+        final toolOverrides = await prompts.loadOverrideMap();
+        final tools =
+            DejavuAgentToolset(
+              forum: agentForum!,
+              citations: collector,
+              cancelToken: token,
+              webSearchConfig: webSearchConfig,
+              webSearchEngine: webSearchEngine,
+              urlFetcher: urlFetcher,
+              prompts: prompts,
+              promptOverrides: toolOverrides,
+            ).forThreadSummary(
+              webEnabled: webSearchEnabled,
+              includeForumCache: mode == SummaryMode.trade,
+            );
         onProgress?.call(
           const AiStageProgress(
             stepIndex: 2,
             totalSteps: 2,
             fraction: .5,
             title: '正在生成总结',
-            detail: '正在处理第 1/1 段',
+            detail: '按需核验外链与本地参考',
           ),
         );
         onStageChange?.call(canIncremental ? '正在增量更新总结…' : '正在生成总结…');
-        final res = await _runStreamed(
-          singleMessages,
-          estimatedPrompt: estimatedSingle,
-          onDelta: emitFilteredDelta,
-          cancelToken: cancelToken,
-          notices: notices,
+        final agentSystemPrompt = await resolveAgentToolSystemPrompt(
+          prompts: prompts,
+          basePrompt: singleMessages.first.content,
+          webSearchEnabled: webSearchEnabled,
+          useNativeWebSearch: useNativeSearch,
+          isThreadScope: true,
         );
-        aggregatedUsage = aggregatedUsage + res.usage;
-        rawFinalOutput = res.text;
-        ledgerController.updateStep(stepId, status: AiStepStatus.done);
-        ledgerController.complete();
-        auditSummary = ledgerController.snapshot.buildReceiptSummary();
-        ledgerSteps = ledgerController.snapshot.steps;
-        ledgerElapsedMs = ledgerController.snapshot.elapsedMs;
-      } on LlmContextOverflow {
-        notices.add(SummaryNotice.suggestSmallerContext);
-        followupFilter = FollowupStreamFilter();
-        ledgerController.updateStep(
-          stepId,
-          status: AiStepStatus.skipped,
-          detail: '超出单次上下文，自动切换分段归纳',
+        final agentResult =
+            await GenkitAgentRunner(
+              provider: provider,
+              usageLedger: usageLedger,
+              modelName: model,
+              budget: budget,
+              clock: _clock,
+              webSearchConfig: webSearchConfig,
+              prompts: prompts,
+            ).run(
+              siteId: siteId,
+              feature: AiFeature.threadSummary,
+              systemPrompt: agentSystemPrompt,
+              messages: singleMessages.skip(1).toList(),
+              tools: tools,
+              maxTurns: 5,
+              webSearchEnabled: webSearchEnabled,
+              citationCollector: collector,
+              ledgerController: ledgerController,
+              cancelToken: token,
+              onToolSkipRequested: onToolSkipRequested,
+              onTextDelta: emitFilteredDelta,
+              runTraceController: runTrace,
+              runTitle: '单帖总结 #$threadId',
+            );
+        aggregatedUsage = aggregatedUsage + agentResult.usage;
+        rawFinalOutput = agentResult.text;
+        collectedCitations = agentResult.citations;
+        auditSummary = agentResult.ledger.buildReceiptSummary();
+        ledgerSteps = agentResult.ledger.steps;
+        ledgerElapsedMs = agentResult.ledger.elapsedMs;
+      } else if (estimatedSingle <= inputBudget) {
+        final stepId = ledgerController.startStep(
+          phase: AiRunPhase.streaming,
+          title: canIncremental ? '正在增量更新总结' : '正在撰写单帖总结',
+          detail: '单次高速流式总结 (${posts.length} 楼)',
         );
+        try {
+          onProgress?.call(
+            const AiStageProgress(
+              stepIndex: 2,
+              totalSteps: 2,
+              fraction: .5,
+              title: '正在生成总结',
+              detail: '正在处理第 1/1 段',
+            ),
+          );
+          onStageChange?.call(canIncremental ? '正在增量更新总结…' : '正在生成总结…');
+          final res = await _runStreamed(
+            singleMessages,
+            estimatedPrompt: estimatedSingle,
+            onDelta: emitFilteredDelta,
+            cancelToken: cancelToken,
+            notices: notices,
+            runTrace: runTrace,
+            stageLabel: canIncremental ? '增量单次流式总结' : '单次流式总结',
+          );
+          aggregatedUsage = aggregatedUsage + res.usage;
+          rawFinalOutput = res.text;
+          ledgerController.updateStep(stepId, status: AiStepStatus.done);
+          ledgerController.complete();
+          auditSummary = ledgerController.snapshot.buildReceiptSummary();
+          ledgerSteps = ledgerController.snapshot.steps;
+          ledgerElapsedMs = ledgerController.snapshot.elapsedMs;
+          runTrace.recordStage(
+            name: canIncremental ? '增量单次流式总结' : '单次流式总结',
+            durationMs: ledgerElapsedMs,
+            status: 'ok',
+            summary: '${posts.length} 楼 · ${res.usage.totalTokens} tok',
+          );
+        } on LlmContextOverflow {
+          notices.add(SummaryNotice.suggestSmallerContext);
+          followupFilter = FollowupStreamFilter();
+          ledgerController.updateStep(
+            stepId,
+            status: AiStepStatus.skipped,
+            detail: '超出单次上下文，自动切换分段归纳',
+          );
+          final chunkStepId = ledgerController.startStep(
+            phase: AiRunPhase.tooling,
+            title: '超长帖分段归纳与合并',
+            detail: '共 ${posts.length} 楼',
+          );
+          final chunked = await _runChunked(
+            title: threadTitle,
+            units: compressed.units,
+            system: prompt.text,
+            previousSummary: previousSummaryMd,
+            estimator: estimator,
+            inputBudget: (inputBudget * 0.75).floor(),
+            onDelta: emitFilteredDelta,
+            onStageChange: onStageChange,
+            onProgress: onProgress,
+            cancelToken: cancelToken,
+            notices: notices,
+            runTrace: runTrace,
+          );
+          ledgerController.updateStep(chunkStepId, status: AiStepStatus.done);
+          ledgerController.complete();
+          aggregatedUsage = aggregatedUsage + chunked.usage;
+          rawFinalOutput = chunked.text;
+          auditSummary = ledgerController.snapshot.buildReceiptSummary();
+          ledgerSteps = ledgerController.snapshot.steps;
+          ledgerElapsedMs = ledgerController.snapshot.elapsedMs;
+          runTrace.recordStage(
+            name: '超长帖分段归纳与合并',
+            durationMs: ledgerElapsedMs,
+            status: 'ok',
+            summary: '${posts.length} 楼 · ${chunked.usage.totalTokens} tok',
+          );
+        }
+      } else {
         final chunkStepId = ledgerController.startStep(
           phase: AiRunPhase.tooling,
           title: '超长帖分段归纳与合并',
@@ -367,12 +425,13 @@ class ThreadSummaryService {
           system: prompt.text,
           previousSummary: previousSummaryMd,
           estimator: estimator,
-          inputBudget: (inputBudget * 0.75).floor(),
+          inputBudget: inputBudget,
           onDelta: emitFilteredDelta,
           onStageChange: onStageChange,
           onProgress: onProgress,
           cancelToken: cancelToken,
           notices: notices,
+          runTrace: runTrace,
         );
         ledgerController.updateStep(chunkStepId, status: AiStepStatus.done);
         ledgerController.complete();
@@ -381,33 +440,20 @@ class ThreadSummaryService {
         auditSummary = ledgerController.snapshot.buildReceiptSummary();
         ledgerSteps = ledgerController.snapshot.steps;
         ledgerElapsedMs = ledgerController.snapshot.elapsedMs;
+        runTrace.recordStage(
+          name: '超长帖分段归纳与合并',
+          durationMs: ledgerElapsedMs,
+          status: 'ok',
+          summary: '${posts.length} 楼 · ${chunked.usage.totalTokens} tok',
+        );
       }
-    } else {
-      final chunkStepId = ledgerController.startStep(
-        phase: AiRunPhase.tooling,
-        title: '超长帖分段归纳与合并',
-        detail: '共 ${posts.length} 楼',
+      runTrace.finish(status: 'completed', finalOutputPreview: rawFinalOutput);
+    } catch (e) {
+      runTrace.finish(
+        status: e is LlmCancelledException ? 'cancelled' : 'error',
+        error: e,
       );
-      final chunked = await _runChunked(
-        title: threadTitle,
-        units: compressed.units,
-        system: prompt.text,
-        previousSummary: previousSummaryMd,
-        estimator: estimator,
-        inputBudget: inputBudget,
-        onDelta: emitFilteredDelta,
-        onStageChange: onStageChange,
-        onProgress: onProgress,
-        cancelToken: cancelToken,
-        notices: notices,
-      );
-      ledgerController.updateStep(chunkStepId, status: AiStepStatus.done);
-      ledgerController.complete();
-      aggregatedUsage = aggregatedUsage + chunked.usage;
-      rawFinalOutput = chunked.text;
-      auditSummary = ledgerController.snapshot.buildReceiptSummary();
-      ledgerSteps = ledgerController.snapshot.steps;
-      ledgerElapsedMs = ledgerController.snapshot.elapsedMs;
+      rethrow;
     }
 
     followupFilter.finish();
@@ -464,6 +510,7 @@ class ThreadSummaryService {
     required ProgressCallback? onProgress,
     required LlmCancelToken? cancelToken,
     required Set<SummaryNotice> notices,
+    AiRunTraceController? runTrace,
   }) async {
     final chunks = _partitionUnits(
       title: title,
@@ -505,6 +552,8 @@ class ThreadSummaryService {
         onDelta: null,
         cancelToken: cancelToken,
         notices: notices,
+        runTrace: runTrace,
+        stageLabel: '分段分析 ${i + 1}/${chunks.length}',
       );
       totalUsage = totalUsage + res.usage;
       partials.add(res.text.trim());
@@ -553,6 +602,8 @@ class ThreadSummaryService {
           onDelta: onDelta,
           cancelToken: cancelToken,
           notices: notices,
+          runTrace: runTrace,
+          stageLabel: '合并最终总结',
         );
         totalUsage = totalUsage + res.usage;
         return (text: res.text, usage: totalUsage);
@@ -596,6 +647,8 @@ class ThreadSummaryService {
             onDelta: null,
             cancelToken: cancelToken,
             notices: notices,
+            runTrace: runTrace,
+            stageLabel: '中间合并 L$depth',
           );
           totalUsage = totalUsage + res.usage;
           nextLevel.add(res.text.trim());
@@ -619,6 +672,8 @@ class ThreadSummaryService {
           onDelta: null,
           cancelToken: cancelToken,
           notices: notices,
+          runTrace: runTrace,
+          stageLabel: '中间合并 L$depth',
         );
         totalUsage = totalUsage + res.usage;
         nextLevel.add(res.text.trim());
@@ -650,6 +705,8 @@ class ThreadSummaryService {
       onDelta: onDelta,
       cancelToken: cancelToken,
       notices: notices,
+      runTrace: runTrace,
+      stageLabel: '合并最终总结',
     );
     totalUsage = totalUsage + res.usage;
     return (text: res.text, usage: totalUsage);
@@ -707,6 +764,8 @@ class ThreadSummaryService {
     required void Function(String delta)? onDelta,
     required LlmCancelToken? cancelToken,
     required Set<SummaryNotice> notices,
+    AiRunTraceController? runTrace,
+    String? stageLabel,
   }) async {
     cancelToken?.check();
     await _checkBudgets();
@@ -718,7 +777,17 @@ class ThreadSummaryService {
     try {
       await for (final chunk in provider.stream(
         messages,
-        opts: LlmOptions(model: model, maxTokens: budget.maxOutputTokens),
+        opts: LlmOptions(
+          model: model,
+          maxTokens: budget.maxOutputTokens,
+          runId: runTrace?.runId,
+          stageLabel: stageLabel,
+          onTraceEvent: runTrace == null
+              ? null
+              : (ev) {
+                  if (ev is LlmTraceEvent) runTrace.recordLlmTurn(ev);
+                },
+        ),
         cancelToken: cancelToken,
       )) {
         cancelToken?.check();

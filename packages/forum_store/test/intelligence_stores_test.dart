@@ -686,6 +686,175 @@ void main() {
       expect(await reloadedStore.load('4d4y', 'dossier:wl_w1'), isNull);
     },
   );
+
+  test(
+    'loadBoardDelta filters stickies, detects true new threads via tid watermark, fixes delta==0 velocity, prevents old megathread surging false positives, and deduplicates already-reported threads',
+    () async {
+      final now = DateTime.utc(2026, 12, 4, 12, 0);
+      final db = DejavuDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      addTearDown(scheduler.close);
+      final repo = ForumRepository(
+        adapter: _StubSearchAdapter(),
+        db: db,
+        scheduler: scheduler,
+        clock: () => now,
+      );
+
+      Future<void> insertThread({
+        required String id,
+        required String title,
+        required DateTime createdDate,
+        required int replies,
+        required DateTime lastPostAt,
+        bool isSticky = false,
+      }) async {
+        await db.customStatement(
+          'INSERT INTO thread_meta(site_id,thread_id,board_id,title,author_name,author_id,created_date_ms,reply_count,view_count,last_post_at_ms,last_poster_name,is_sticky,is_digest,has_image,has_attachment,fetched_at_ms) '
+          "VALUES('4d4y', ?, '2', ?, 'u', '1', ?, ?, 500, ?, 'b', ?, 0, 0, 0, ?)",
+          [
+            id,
+            title,
+            createdDate.millisecondsSinceEpoch,
+            replies,
+            lastPostAt.millisecondsSinceEpoch,
+            isSticky ? 1 : 0,
+            now.millisecondsSinceEpoch,
+          ],
+        );
+      }
+
+      // 1. Sticky thread — must ALWAYS be excluded from all buckets.
+      await insertThread(
+        id: '3478999',
+        title: '版规置顶',
+        createdDate: DateTime.utc(2026, 12, 4),
+        replies: 500,
+        lastPostAt: now,
+        isSticky: true,
+      );
+      // 2. Old mega-thread (> 7 days old, 400 replies) bumped recently — NOT new, NOT surging.
+      await insertThread(
+        id: '3400001',
+        title: '陈年老高楼签到帖',
+        createdDate: DateTime.utc(2026, 9, 1),
+        replies: 400,
+        lastPostAt: now.subtract(const Duration(minutes: 10)),
+      );
+      // 3. Thread with dual snapshots where delta == 0 — measured velocity is 0.0, MUST NOT fall back to estimate.
+      await insertThread(
+        id: '3478001',
+        title: '高回复静止帖',
+        createdDate: DateTime.utc(2026, 12, 3),
+        replies: 120,
+        lastPostAt: now.subtract(const Duration(hours: 2)),
+      );
+      await db.customStatement(
+        'INSERT INTO thread_stat_snapshot(site_id,thread_id,ts_ms,reply_count,view_count) VALUES'
+        "('4d4y','3478001',?,120,500),('4d4y','3478001',?,120,510)",
+        [
+          now.subtract(const Duration(hours: 2)).millisecondsSinceEpoch,
+          now.subtract(const Duration(minutes: 10)).millisecondsSinceEpoch,
+        ],
+      );
+      // 4. True new thread above prevMaxTid (3478100), 0 replies — MUST appear in newThreads.
+      await insertThread(
+        id: '3478150',
+        title: '刚发的 0 回复干货新帖',
+        createdDate: DateTime.utc(2026, 12, 4),
+        replies: 0,
+        lastPostAt: now.subtract(const Duration(minutes: 5)),
+      );
+      // 5. Genuinely surging thread with dual snapshots (+20 replies in 2h = 10/h).
+      await insertThread(
+        id: '3478120',
+        title: '真·飙升热帖',
+        createdDate: DateTime.utc(2026, 12, 4),
+        replies: 35,
+        lastPostAt: now.subtract(const Duration(minutes: 2)),
+      );
+      await db.customStatement(
+        'INSERT INTO thread_stat_snapshot(site_id,thread_id,ts_ms,reply_count,view_count) VALUES'
+        "('4d4y','3478120',?,15,100),('4d4y','3478120',?,35,400)",
+        [
+          now.subtract(const Duration(hours: 2)).millisecondsSinceEpoch,
+          now.millisecondsSinceEpoch,
+        ],
+      );
+      // 6. Previously reported surging thread with only +3 replies since last edition -> deduplicated/demoted.
+      await insertThread(
+        id: '3478080',
+        title: '上期已报旧热帖',
+        createdDate: DateTime.utc(2026, 12, 4),
+        replies: 43,
+        lastPostAt: now.subtract(const Duration(minutes: 15)),
+      );
+      // 7. Read thread with +12 new replies -> appears in updatedReadThreads.
+      await insertThread(
+        id: '3477500',
+        title: '已读追更老帖',
+        createdDate: DateTime.utc(2026, 12, 1),
+        replies: 32,
+        lastPostAt: now.subtract(const Duration(minutes: 8)),
+      );
+      await db.customStatement(
+        'INSERT INTO read_state(site_id,thread_id,last_read_post_id,last_read_sort_key,last_read_reply_count,last_opened_at_ms) '
+        "VALUES('4d4y','3477500','p20',20,20,?)",
+        [now.subtract(const Duration(hours: 6)).millisecondsSinceEpoch],
+      );
+      // 8. Brand-new thread with 1 reply in 5 minutes (12/h measured) must NOT
+      // enter surgingThreads because replyCount (1) < minSurgingReplies (5).
+      await insertThread(
+        id: '3478155',
+        title: '1 回复短时新帖',
+        createdDate: DateTime.utc(2026, 12, 4),
+        replies: 1,
+        lastPostAt: now.subtract(const Duration(minutes: 1)),
+      );
+      await db.customStatement(
+        'INSERT INTO thread_stat_snapshot(site_id,thread_id,ts_ms,reply_count,view_count) VALUES'
+        "('4d4y','3478155',?,0,10),('4d4y','3478155',?,1,25)",
+        [
+          now.subtract(const Duration(minutes: 6)).millisecondsSinceEpoch,
+          now.subtract(const Duration(minutes: 1)).millisecondsSinceEpoch,
+        ],
+      );
+
+      final snap = await repo.loadBoardDelta(
+        boardIds: const <String>['2'],
+        since: now.subtract(const Duration(hours: 12)),
+        prevMaxTid: 3478100,
+        previouslyReportedReplyCounts: const <String, int>{'3478080': 40},
+        limit: 250,
+      );
+
+      // Stickies completely excluded from totalScanned & buckets
+      expect(snap.totalScanned, 7);
+      expect(snap.newThreads.map((t) => t.id), isNot(contains('3478999')));
+      // True new threads strictly > prevMaxTid (3478155, 3478150 & 3478120)
+      expect(
+        snap.newThreads.map((t) => t.id),
+        containsAll(['3478155', '3478150', '3478120']),
+      );
+      expect(snap.newThreads.map((t) => t.id), isNot(contains('3400001')));
+      expect(snap.newThreads.map((t) => t.id), isNot(contains('3478080')));
+      // Surging contains only real surging 3478120, NOT old megathread 3400001, NOT delta==0 3478001, NOT already-reported 3478080, NOT 1-reply 3478155
+      expect(snap.surgingThreads.map((s) => s.thread.id), ['3478120']);
+      expect(snap.surgingThreads.single.measured, isTrue);
+      expect(snap.surgingThreads.single.repliesPerHour, closeTo(10.0, 0.2));
+      // Updated read contains 3477500 (+12)
+      expect(snap.updatedReadThreads.map((u) => u.thread.id), ['3477500']);
+      expect(snap.alreadyReportedThreadIds, contains('3478080'));
+      expect(snap.maxObservedTid, 3478155);
+      expect(snap.totalNew, 3);
+      expect(snap.totalSurging, 1);
+      expect(snap.totalUpdatedRead, 1);
+    },
+  );
 }
 
 final class _StubSearchAdapter implements SearchForumAdapter {

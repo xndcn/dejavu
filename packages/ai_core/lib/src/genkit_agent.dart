@@ -7,6 +7,7 @@ import 'package:genkit/lite.dart' as gk;
 
 import 'citations.dart';
 import 'llm_provider.dart';
+import 'llm_trace.dart';
 import 'openai_compatible_provider.dart';
 import 'prompt_registry.dart';
 import 'step_ledger.dart';
@@ -179,12 +180,14 @@ class StepLedgerMiddleware extends gk_core.GenerateMiddleware {
     this.presentStart,
     this.presentDone,
     this.onToolSkipRequested,
+    this.runTrace,
   });
 
   final AiStepLedgerController ledger;
   final ToolStepPresenter? presentStart;
   final ToolStepResultPresenter? presentDone;
   final bool Function(String toolName)? onToolSkipRequested;
+  final AiRunTraceController? runTrace;
 
   bool _announcedStreaming = false;
   String? _streamingStepId;
@@ -272,12 +275,22 @@ class StepLedgerMiddleware extends gk_core.GenerateMiddleware {
         detail: '已跳过该步骤，使用已有上下文继续',
         canSkip: false,
       );
-      return gk.ToolResult.response(<String, Object?>{
+      final skippedOut = <String, Object?>{
         'skipped': true,
         'reason': '用户已跳过此步，请仅基于已有信息继续完成回答。',
-      });
+      };
+      runTrace?.recordToolCall(
+        toolName: name,
+        input: input,
+        output: skippedOut,
+        durationMs: 0,
+        status: 'skipped',
+        summary: '已跳过该步骤',
+      );
+      return gk.ToolResult.response(skippedOut);
     }
 
+    final startedAt = DateTime.now().toUtc();
     final watch = Stopwatch()..start();
     try {
       final result = await next(request, ctx);
@@ -298,6 +311,19 @@ class StepLedgerMiddleware extends gk_core.GenerateMiddleware {
           artifacts: summary.artifacts,
           canSkip: false,
         );
+        runTrace?.recordToolCall(
+          toolName: name,
+          input: input,
+          output: result.output,
+          durationMs: watch.elapsedMilliseconds,
+          status: summary.skipped
+              ? 'skipped'
+              : summary.failed
+              ? 'failed'
+              : 'ok',
+          summary: summary.doneDetail,
+          startedAt: startedAt,
+        );
       }
       return result;
     } catch (e) {
@@ -308,6 +334,15 @@ class StepLedgerMiddleware extends gk_core.GenerateMiddleware {
         detail: '执行受限，已继续后续推理',
         durationMs: watch.elapsedMilliseconds,
         canSkip: false,
+      );
+      runTrace?.recordToolCall(
+        toolName: name,
+        input: input,
+        output: <String, Object?>{'error': e.toString()},
+        durationMs: watch.elapsedMilliseconds,
+        status: 'failed',
+        summary: '执行异常：$e',
+        startedAt: startedAt,
       );
       rethrow;
     }
@@ -450,6 +485,7 @@ final class AgentRunResult {
     required List<AiCitationSource> citations,
     required this.ledger,
     this.fellBackWithoutTools = false,
+    this.runId,
   }) : citations = List<AiCitationSource>.unmodifiable(citations);
 
   final String text;
@@ -457,6 +493,7 @@ final class AgentRunResult {
   final List<AiCitationSource> citations;
   final AiStepLedgerSnapshot ledger;
   final bool fellBackWithoutTools;
+  final String? runId;
 }
 
 /// Unified Genkit orchestration runner shared by Thread QA, Thread Summary, and
@@ -501,12 +538,32 @@ class GenkitAgentRunner {
     LlmCancelToken? cancelToken,
     bool Function(String toolName)? onToolSkipRequested,
     void Function(String delta)? onTextDelta,
+    AiRunTraceController? runTraceController,
+    String? runTitle,
+    String? stageLabel,
   }) async {
     final collector = citationCollector ?? AiCitationCollector();
     final ledger = ledgerController ?? AiStepLedgerController();
+    final genkitProvider = provider is GenkitCapableProvider
+        ? provider as GenkitCapableProvider
+        : null;
+    final ownsRunTrace = runTraceController == null;
+    final runTrace =
+        runTraceController ??
+        AiRunTraceController(
+          observer: genkitProvider?.traceObserver,
+          runId: generateAiRunId(prefix: feature.name),
+          feature: feature.name,
+          title: runTitle ?? feature.name,
+          model: modelName,
+          scrub: provider is OpenAiCompatibleProvider
+              ? (provider as OpenAiCompatibleProvider).redactSecrets
+              : null,
+        );
 
     if (cancelToken?.isCancelled == true) {
       ledger.setPhase(AiRunPhase.cancelled, headline: '已取消生成');
+      if (ownsRunTrace) runTrace.finish(status: 'cancelled');
       throw const LlmCancelledException();
     }
 
@@ -529,27 +586,46 @@ class GenkitAgentRunner {
       clock: clock,
       calibrationFactor: calibration,
     );
-    await budgetMw.checkBudgets();
-
-    final genkitProvider = provider is GenkitCapableProvider
-        ? provider as GenkitCapableProvider
-        : null;
+    try {
+      await budgetMw.checkBudgets();
+    } catch (e) {
+      if (ownsRunTrace) runTrace.finish(status: 'error', error: e);
+      rethrow;
+    }
 
     if (genkitProvider == null) {
       // Fallback for test stubs or simple non-Genkit LlmProvider implementations.
-      return _runPlainProvider(
-        siteId: siteId,
-        feature: feature,
-        systemPrompt: systemPrompt,
-        messages: messages,
-        maxOut: maxOut,
-        temperature: temperature,
-        calibration: calibration,
-        collector: collector,
-        ledger: ledger,
-        cancelToken: cancelToken,
-        onTextDelta: onTextDelta,
-      );
+      try {
+        final plainRes = await _runPlainProvider(
+          siteId: siteId,
+          feature: feature,
+          systemPrompt: systemPrompt,
+          messages: messages,
+          maxOut: maxOut,
+          temperature: temperature,
+          calibration: calibration,
+          collector: collector,
+          ledger: ledger,
+          cancelToken: cancelToken,
+          onTextDelta: onTextDelta,
+          runId: runTrace.runId,
+        );
+        if (ownsRunTrace) {
+          runTrace.finish(
+            status: 'completed',
+            finalOutputPreview: plainRes.text,
+          );
+        }
+        return plainRes;
+      } catch (e) {
+        if (ownsRunTrace) {
+          runTrace.finish(
+            status: e is LlmCancelledException ? 'cancelled' : 'error',
+            error: e,
+          );
+        }
+        rethrow;
+      }
     }
 
     final useNativeSearch = genkitProvider.supportsNativeWebSearchFor(
@@ -590,10 +666,14 @@ class GenkitAgentRunner {
         enableNativeWebSearch: enableNativeSearch,
         cancelToken: cancelToken,
         featureTag: feature.name,
+        runId: runTrace.runId,
+        stageLabel: stageLabel,
+        onTraceEvent: runTrace.recordLlmTurn,
       );
       final stepMw = StepLedgerMiddleware(
         ledger: ledger,
         onToolSkipRequested: onToolSkipRequested,
+        runTrace: runTrace,
       );
       return gk.generate<dynamic, Map<String, dynamic>>(
         model: gkModel,
@@ -605,6 +685,9 @@ class GenkitAgentRunner {
           'model': modelName,
           'maxOutputTokens': maxOut,
           'temperature': ?temperature,
+          'runId': runTrace.runId,
+          if (stageLabel != null && stageLabel.isNotEmpty)
+            'stageLabel': stageLabel,
         },
         use: <gk_core.GenerateMiddleware>[budgetMw, stepMw],
         cancel: cancelController.token,
@@ -642,102 +725,135 @@ class GenkitAgentRunner {
           enableNativeSearch: useNativeSearch,
         );
       }
+      if (cancelToken?.isCancelled == true ||
+          result.cause is LlmCancelledException ||
+          result.finishReason == gk.FinishReason.aborted) {
+        if (cancelToken?.isCancelled == true ||
+            result.cause is LlmCancelledException ||
+            result.finishMessage?.contains('cancelled') == true) {
+          ledger.setPhase(AiRunPhase.cancelled, headline: '已取消生成');
+          if (ownsRunTrace) runTrace.finish(status: 'cancelled');
+          throw const LlmCancelledException();
+        }
+        // Reached maxTurns without producing final text: do one final no-tool synthesis turn.
+        if (result.text.trim().isEmpty) {
+          final synthStep = ledger.startStep(
+            phase: AiRunPhase.streaming,
+            title: '达到查阅步数上限，正在汇总最终回答',
+          );
+          final finalModel = genkitProvider.createGenkitModel(
+            modelOverride: modelName,
+            citationCollector: collector,
+            enableNativeWebSearch: false,
+            cancelToken: cancelToken,
+            featureTag: feature.name,
+            runId: runTrace.runId,
+            stageLabel: stageLabel ?? '上限收尾汇总',
+            onTraceEvent: runTrace.recordLlmTurn,
+          );
+          final synthesisInstruction = await prompts.resolveInstruction(
+            AiPromptKey.agentMaxTurnsSynthesis,
+          );
+          final synthRes = await gk.generate<dynamic, Map<String, dynamic>>(
+            model: finalModel,
+            messages: <gk.Message>[
+              ...result.messages,
+              gk.Message(
+                role: gk.Role.user,
+                content: <gk.Part>[
+                  gk.TextPart(
+                    text: synthesisInstruction.isNotEmpty
+                        ? synthesisInstruction
+                        : '请不再调用工具，立即基于已收集的所有证据给出完整中文回答。',
+                  ),
+                ],
+              ),
+            ],
+            maxTurns: 1,
+            config: <String, dynamic>{
+              'model': modelName,
+              'maxOutputTokens': maxOut,
+              'temperature': ?temperature,
+              'runId': runTrace.runId,
+              'stageLabel': stageLabel ?? '上限收尾汇总',
+            },
+            use: <gk_core.GenerateMiddleware>[budgetMw],
+            cancel: cancelController.token,
+            onChunk: onTextDelta == null
+                ? null
+                : (chunk) {
+                    if (cancelToken?.isCancelled == true) return;
+                    if (chunk.role == gk.Role.model && chunk.text.isNotEmpty) {
+                      onTextDelta(chunk.text);
+                    }
+                  },
+          );
+          ledger.updateStep(synthStep, status: AiStepStatus.done);
+          result = synthRes;
+        }
+      }
+    } catch (e) {
+      if (ownsRunTrace) {
+        runTrace.finish(
+          status: e is LlmCancelledException ? 'cancelled' : 'error',
+          error: e,
+        );
+      }
+      rethrow;
     } finally {
       detachCancel?.call();
       await budgetMw.flushToLedger();
     }
 
-    if (cancelToken?.isCancelled == true ||
-        result.cause is LlmCancelledException ||
-        result.finishReason == gk.FinishReason.aborted) {
-      if (cancelToken?.isCancelled == true ||
-          result.cause is LlmCancelledException ||
-          result.finishMessage?.contains('cancelled') == true) {
-        ledger.setPhase(AiRunPhase.cancelled, headline: '已取消生成');
-        throw const LlmCancelledException();
-      }
-      // Reached maxTurns without producing final text: do one final no-tool synthesis turn.
-      if (result.text.trim().isEmpty) {
-        final synthStep = ledger.startStep(
-          phase: AiRunPhase.streaming,
-          title: '达到查阅步数上限，正在汇总最终回答',
-        );
-        final finalModel = genkitProvider.createGenkitModel(
-          modelOverride: modelName,
-          citationCollector: collector,
-          enableNativeWebSearch: false,
-          cancelToken: cancelToken,
-          featureTag: feature.name,
-        );
-        final synthesisInstruction = await prompts.resolveInstruction(
-          AiPromptKey.agentMaxTurnsSynthesis,
-        );
-        final synthRes = await gk.generate<dynamic, Map<String, dynamic>>(
-          model: finalModel,
-          messages: <gk.Message>[
-            ...result.messages,
-            gk.Message(
-              role: gk.Role.user,
-              content: <gk.Part>[
-                gk.TextPart(
-                  text: synthesisInstruction.isNotEmpty
-                      ? synthesisInstruction
-                      : '请不再调用工具，立即基于已收集的所有证据给出完整中文回答。',
-                ),
-              ],
-            ),
-          ],
-          maxTurns: 1,
-          config: <String, dynamic>{
-            'model': modelName,
-            'maxOutputTokens': maxOut,
-            'temperature': ?temperature,
-          },
-          use: <gk_core.GenerateMiddleware>[budgetMw],
-          cancel: cancelController.token,
-          onChunk: onTextDelta == null
-              ? null
-              : (chunk) {
-                  if (cancelToken?.isCancelled == true) return;
-                  if (chunk.role == gk.Role.model && chunk.text.isNotEmpty) {
-                    onTextDelta(chunk.text);
-                  }
-                },
-        );
-        ledger.updateStep(synthStep, status: AiStepStatus.done);
-        result = synthRes;
-      }
-    }
-
     if (result.finishReason == gk.FinishReason.failed) {
       ledger.setPhase(AiRunPhase.failed, headline: '生成失败');
       final cause = result.cause;
-      if (cause is LlmException) throw cause;
-      throw LlmOtherException(
-        result.error?.message ?? cause?.toString() ?? '生成失败，请重试',
-      );
+      final err = cause is LlmException
+          ? cause
+          : LlmOtherException(
+              result.error?.message ?? cause?.toString() ?? '生成失败，请重试',
+            );
+      if (ownsRunTrace) runTrace.finish(status: 'error', error: err);
+      throw err;
     }
 
     final rawFinish = result.custom?['rawFinishReason'] as String?;
     if (result.finishReason == gk.FinishReason.length ||
         rawFinish == 'length') {
       ledger.setPhase(AiRunPhase.failed, headline: '输出达到上限');
-      throw LlmOutputLimitException(maxOut, partialSummary: result.text.trim());
+      final err = LlmOutputLimitException(
+        maxOut,
+        partialSummary: result.text.trim(),
+      );
+      if (ownsRunTrace) {
+        runTrace.finish(
+          status: 'error',
+          finalOutputPreview: result.text.trim(),
+          error: err,
+        );
+      }
+      throw err;
     }
 
     final text = result.text.trim();
     if (text.isEmpty) {
       ledger.setPhase(AiRunPhase.failed, headline: '模型返回空正文');
-      throw const LlmOtherException('模型返回空正文，请重试');
+      const err = LlmOtherException('模型返回空正文，请重试');
+      if (ownsRunTrace) runTrace.finish(status: 'error', error: err);
+      throw err;
     }
 
     ledger.complete();
+    if (ownsRunTrace) {
+      runTrace.finish(status: 'completed', finalOutputPreview: text);
+    }
     return AgentRunResult(
       text: text,
       usage: budgetMw.accumulatedUsage,
       citations: collector.sources,
       ledger: ledger.snapshot,
       fellBackWithoutTools: fellBack,
+      runId: runTrace.runId,
     );
   }
 
@@ -753,6 +869,7 @@ class GenkitAgentRunner {
     required AiStepLedgerController ledger,
     required LlmCancelToken? cancelToken,
     required void Function(String delta)? onTextDelta,
+    String? runId,
   }) async {
     final fullMessages = <LlmMessage>[
       LlmMessage.system(systemPrompt),
@@ -830,6 +947,7 @@ class GenkitAgentRunner {
       usage: usage,
       citations: collector.sources,
       ledger: ledger.snapshot,
+      runId: runId,
     );
   }
 }

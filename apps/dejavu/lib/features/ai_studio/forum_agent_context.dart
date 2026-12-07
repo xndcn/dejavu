@@ -282,8 +282,11 @@ class ForumAgentContext extends AgentForumContext {
   Future<AgentBoardDeltaResult> getBoardDelta({
     String? boardId,
     required DateTime since,
-    double minVelocity = 0.5,
+    double minVelocity = 1.5,
     bool unreadOnly = false,
+    int? prevMaxTid,
+    Map<String, int> previouslyReportedReplyCounts = const <String, int>{},
+    int limit = 250,
     LlmCancelToken? cancelToken,
   }) async {
     cancelToken?.check();
@@ -293,22 +296,43 @@ class ForumAgentContext extends AgentForumContext {
         ? allowedBoards
         : <String>[catalog.resolveBoardId(trimmed) ?? trimmed];
 
+    final elapsedSeconds = repository.now
+        .toUtc()
+        .difference(since.toUtc())
+        .inSeconds;
+    final filterSeconds = _alignWindowFilterSeconds(elapsedSeconds);
+
     var offlineDegraded = false;
-    for (final b in targetBoards.take(2)) {
+
+    // Polite concurrency: process up to 2 boards in parallel, each fetching
+    // dateline (true new threads), replies (hot threads), and lastpost page 1
+    // (latest activity). Any single-board failure degrades smoothly to Drift cache.
+    const maxConcurrentBoards = 2;
+    for (var i = 0; i < targetBoards.length; i += maxConcurrentBoards) {
       cancelToken?.check();
-      try {
-        await repository.refreshThreadList(b, page: 1);
-      } catch (e) {
-        if (e is LlmCancelledException) rethrow;
+      final batch = targetBoards.skip(i).take(maxConcurrentBoards).toList();
+      final results = await Future.wait<bool>([
+        for (final b in batch)
+          _syncBoardForDelta(
+            b,
+            filterSeconds: filterSeconds,
+            cancelToken: cancelToken,
+          ),
+      ]);
+      if (results.any((ok) => !ok)) {
         offlineDegraded = true;
       }
     }
 
+    cancelToken?.check();
     final snapshot = await repository.loadBoardDelta(
       boardIds: targetBoards.isEmpty ? null : targetBoards,
       since: since,
       unreadOnly: unreadOnly,
       minVelocity: minVelocity,
+      prevMaxTid: prevMaxTid,
+      previouslyReportedReplyCounts: previouslyReportedReplyCounts,
+      limit: limit,
     );
     return AgentBoardDeltaResult(
       newThreads: snapshot.newThreads,
@@ -331,7 +355,70 @@ class ForumAgentContext extends AgentForumContext {
               ),
           ],
       offlineDegraded: offlineDegraded,
+      totalScanned: snapshot.totalScanned,
+      totalNew: snapshot.totalNew,
+      totalSurging: snapshot.totalSurging,
+      totalUpdatedRead: snapshot.totalUpdatedRead,
+      maxObservedTid: snapshot.maxObservedTid,
+      alreadyReportedThreadIds: snapshot.alreadyReportedThreadIds,
     );
+  }
+
+  static int _alignWindowFilterSeconds(int elapsedSeconds) {
+    if (elapsedSeconds <= 43200) return 43200; // >= 12h
+    if (elapsedSeconds <= 86400) return 86400; // 24h
+    if (elapsedSeconds <= 172800) return 172800; // 48h
+    return 604800; // 7d cap for Discuz filter
+  }
+
+  Future<bool> _syncBoardForDelta(
+    String boardId, {
+    required int filterSeconds,
+    LlmCancelToken? cancelToken,
+  }) async {
+    var ok = true;
+    Future<void> runStep(Future<void> Function() fn) async {
+      cancelToken?.check();
+      try {
+        await fn();
+      } catch (e) {
+        if (e is LlmCancelledException || cancelToken?.isCancelled == true) {
+          throw const LlmCancelledException();
+        }
+        ok = false;
+      }
+    }
+
+    await runStep(
+      () => repository.fetchThreadsInTimeWindow(
+        boardId,
+        filterSeconds: filterSeconds,
+        sort: ThreadListSort.dateline,
+        scope: 'daily_delta',
+        cancellation: cancelToken,
+      ),
+    );
+    if (!ok) return false;
+    await runStep(
+      () => repository.fetchThreadsInTimeWindow(
+        boardId,
+        filterSeconds: filterSeconds,
+        sort: ThreadListSort.replies,
+        scope: 'daily_delta',
+        cancellation: cancelToken,
+      ),
+    );
+    if (!ok) return false;
+    await runStep(
+      () => repository.refreshThreadList(
+        boardId,
+        page: 1,
+        priority: RequestPriority.prefetch,
+        scope: 'daily_delta',
+        cancellation: cancelToken,
+      ),
+    );
+    return ok;
   }
 
   @override

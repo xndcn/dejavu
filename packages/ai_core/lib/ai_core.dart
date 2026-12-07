@@ -10,7 +10,18 @@ export 'src/trade_intelligence.dart';
 export 'src/web_search_policy.dart';
 export 'src/web_tools.dart';
 
-export 'src/llm_trace.dart' show LlmTraceEvent, LlmTraceObserver;
+export 'src/llm_trace.dart'
+    show
+        AiRunTrace,
+        AiRunTraceController,
+        AiRunTraceObserver,
+        AiTraceSpan,
+        AiTraceSpanKind,
+        LlmTraceEvent,
+        LlmTraceMessage,
+        LlmTraceObserver,
+        LlmTraceToolCall,
+        generateAiRunId;
 export 'src/daily_recap_service.dart';
 export 'src/intelligence_source.dart';
 export 'src/watchlist_radar_service.dart';

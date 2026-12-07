@@ -98,11 +98,37 @@ final class BoardDeltaSnapshot {
     required this.newThreads,
     required this.surgingThreads,
     required this.updatedReadThreads,
-  });
+    int? totalScanned,
+    int? totalNew,
+    int? totalSurging,
+    int? totalUpdatedRead,
+    this.maxObservedTid,
+    this.alreadyReportedThreadIds = const <String>{},
+  }) : _totalScanned = totalScanned,
+       _totalNew = totalNew,
+       _totalSurging = totalSurging,
+       _totalUpdatedRead = totalUpdatedRead;
 
   final List<ThreadSummary> newThreads;
   final List<SurgingThreadEntry> surgingThreads;
   final List<UpdatedReadThreadEntry> updatedReadThreads;
+  final int? _totalScanned;
+  final int? _totalNew;
+  final int? _totalSurging;
+  final int? _totalUpdatedRead;
+  final int? maxObservedTid;
+  final Set<String> alreadyReportedThreadIds;
+
+  int get totalNew => _totalNew ?? newThreads.length;
+  int get totalSurging => _totalSurging ?? surgingThreads.length;
+  int get totalUpdatedRead => _totalUpdatedRead ?? updatedReadThreads.length;
+  int get totalScanned =>
+      _totalScanned ??
+      <String>{
+        for (final t in newThreads) t.id,
+        for (final s in surgingThreads) s.thread.id,
+        for (final u in updatedReadThreads) u.thread.id,
+      }.length;
 }
 
 /// Pure-local memory hit across AI summaries, living artifacts, and reading logs.
@@ -354,6 +380,7 @@ class ForumRepository {
     ThreadListMode mode = ThreadListMode.latest,
     RequestPriority priority = RequestPriority.user,
     String? scope,
+    ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   }) async {
     final genKey = '$boardId:$page';
@@ -365,10 +392,12 @@ class ForumRepository {
         boardId,
         page: page,
         mode: mode,
+        cancellation: cancellation,
         onProgress: onProgress,
       ),
       priority: priority,
       scope: scope,
+      cancellation: cancellation,
     );
 
     await _registerBoards(fresh);
@@ -934,16 +963,39 @@ class ForumRepository {
 
   /// Computes incremental board changes since [since] by combining `thread_meta`,
   /// `thread_stat_snapshot` reply velocity, and `read_state`.
+  ///
+  /// - Always skips sticky threads (`isSticky == true`).
+  /// - Distinguishes true new threads from bumped old threads via monotonic Discuz
+  ///   `tid > prevMaxTid` (intraday) or `createdDate >= sinceLocalDayStart` (first edition).
+  /// - Treats any 2-snapshot interval (`spanHours >= 0.08`) as measured even when
+  ///   `delta == 0` (velocity `0.0`), never falling back to age-based estimation.
+  /// - Removes the 7-day `ageHours` cap on fallback estimation and applies gravity
+  ///   decay + `replyCount >= 5` so ancient mega-threads never trigger false surges.
+  /// - Supports cross-edition deduplication via [previouslyReportedReplyCounts].
   Future<BoardDeltaSnapshot> loadBoardDelta({
     List<String>? boardIds,
     required DateTime since,
     bool unreadOnly = false,
-    double minVelocity = 0.5,
+    double minVelocity = 1.5,
     int minReadDelta = 5,
-    int limit = 25,
+    int minSurgingReplies = 5,
+    int minReportedDelta = 10,
+    int? prevMaxTid,
+    Map<String, int> previouslyReportedReplyCounts = const <String, int>{},
+    int limit = 250,
   }) async {
     final sinceUtc = since.toUtc();
+    // Discuz! 7.2 date-only `createdDate` is stored as UTC midnight for the
+    // forum calendar day (UTC+8). Compare in UTC calendar-day space so western
+    // local timezones never shift `createdDate` back a day.
+    final sinceForumDay = sinceUtc.add(const Duration(hours: 8));
+    final sinceDayStartUtc = DateTime.utc(
+      sinceForumDay.year,
+      sinceForumDay.month,
+      sinceForumDay.day,
+    );
     final sinceMs = sinceUtc.millisecondsSinceEpoch;
+    final sinceDayMs = sinceDayStartUtc.millisecondsSinceEpoch;
     final nowUtc = _clock().toUtc();
 
     final rows =
@@ -951,14 +1003,16 @@ class ForumRepository {
               ..where((t) {
                 Expression<bool> expr =
                     t.siteId.equals(siteId) &
-                    t.lastPostAtMs.isBiggerOrEqualValue(sinceMs);
+                    t.isSticky.equals(false) &
+                    (t.lastPostAtMs.isBiggerOrEqualValue(sinceMs) |
+                        t.createdDateMs.isBiggerOrEqualValue(sinceDayMs));
                 if (boardIds != null && boardIds.isNotEmpty) {
                   expr = expr & t.boardId.isIn(boardIds);
                 }
                 return expr;
               })
               ..orderBy([(t) => OrderingTerm.desc(t.lastPostAtMs)])
-              ..limit(200))
+              ..limit(600))
             .get();
 
     if (rows.isEmpty) {
@@ -966,10 +1020,38 @@ class ForumRepository {
         newThreads: <ThreadSummary>[],
         surgingThreads: <SurgingThreadEntry>[],
         updatedReadThreads: <UpdatedReadThreadEntry>[],
+        totalScanned: 0,
+        totalNew: 0,
+        totalSurging: 0,
+        totalUpdatedRead: 0,
       );
     }
 
-    final summaries = rows.map(_metaRowToSummary).toList();
+    final summaries = <ThreadSummary>[];
+    int? maxTid = prevMaxTid;
+    for (final row in rows) {
+      final summary = _metaRowToSummary(row);
+      if (summary.isSticky) continue;
+      summaries.add(summary);
+      final parsedTid = int.tryParse(summary.id);
+      if (parsedTid != null && (maxTid == null || parsedTid > maxTid)) {
+        maxTid = parsedTid;
+      }
+    }
+
+    if (summaries.isEmpty) {
+      return BoardDeltaSnapshot(
+        newThreads: const <ThreadSummary>[],
+        surgingThreads: const <SurgingThreadEntry>[],
+        updatedReadThreads: const <UpdatedReadThreadEntry>[],
+        totalScanned: 0,
+        totalNew: 0,
+        totalSurging: 0,
+        totalUpdatedRead: 0,
+        maxObservedTid: maxTid,
+      );
+    }
+
     final ids = summaries.map((t) => t.id).toList();
     final readRows = await (db.select(
       db.readStateTable,
@@ -985,6 +1067,7 @@ class ForumRepository {
     final newThreads = <ThreadSummary>[];
     final surging = <SurgingThreadEntry>[];
     final updatedRead = <UpdatedReadThreadEntry>[];
+    final alreadyReported = <String>{};
 
     for (final t in summaries) {
       final read = readById[t.id];
@@ -993,14 +1076,32 @@ class ForumRepository {
           (read.lastReadReplyCount != null &&
               t.replyCount > read.lastReadReplyCount!);
 
-      if (!unreadOnly || isUnread) {
-        if (!t.createdDate.isBefore(sinceUtc) ||
-            (read == null && t.lastPostAt.isAfter(sinceUtc))) {
-          newThreads.add(t);
-        }
+      final prevReportedReplies = previouslyReportedReplyCounts[t.id];
+      final reportedWithoutSignificantDelta =
+          prevReportedReplies != null &&
+          (t.replyCount - prevReportedReplies) < minReportedDelta;
+      if (reportedWithoutSignificantDelta) {
+        alreadyReported.add(t.id);
       }
 
-      if (read != null && read.lastReadReplyCount != null) {
+      final tid = int.tryParse(t.id);
+      final createdUtc = t.createdDate.toUtc();
+      final createdDayUtc = DateTime.utc(
+        createdUtc.year,
+        createdUtc.month,
+        createdUtc.day,
+      );
+      final isTrueNew = prevMaxTid != null && prevMaxTid > 0 && tid != null
+          ? tid > prevMaxTid
+          : !createdDayUtc.isBefore(sinceDayStartUtc);
+
+      if (isTrueNew && (!unreadOnly || isUnread)) {
+        newThreads.add(t);
+      }
+
+      if (read != null &&
+          read.lastReadReplyCount != null &&
+          !reportedWithoutSignificantDelta) {
         final delta = t.replyCount - read.lastReadReplyCount!;
         if (delta >= minReadDelta) {
           updatedRead.add(
@@ -1014,6 +1115,7 @@ class ForumRepository {
       }
 
       if (unreadOnly && !isUnread) continue;
+      if (reportedWithoutSignificantDelta) continue;
 
       final pts = snapshots[t.id];
       double rph = 0;
@@ -1023,19 +1125,24 @@ class ForumRepository {
         final last = pts.last;
         final spanHours =
             last.timestamp.difference(first.timestamp).inSeconds / 3600.0;
-        final delta = last.replyCount - first.replyCount;
-        if (spanHours >= 0.08 && delta > 0) {
-          rph = delta / spanHours;
+        if (spanHours >= 0.08) {
+          final delta = last.replyCount - first.replyCount;
+          rph = delta > 0 ? delta / spanHours : 0.0;
           measured = true;
         }
       }
-      if (!measured && t.replyCount > 0) {
-        final ageHours =
+      if (!measured && t.replyCount >= minSurgingReplies) {
+        final rawAgeHours =
             nowUtc.difference(t.createdDate.toUtc()).inMinutes / 60.0;
-        final safeHours = ageHours.clamp(0.5, 168.0);
-        rph = t.replyCount / safeHours;
+        final ageHours = rawAgeHours < 0.5 ? 0.5 : rawAgeHours;
+        // True uncapped thread age with gentle time decay so multi-month /
+        // multi-year mega-threads never falsely appear as "surging".
+        final gravityDecay = ageHours <= 24.0
+            ? 1.0
+            : 24.0 / (24.0 + (ageHours - 24.0) * 1.5);
+        rph = (t.replyCount / ageHours) * gravityDecay;
       }
-      if (rph >= minVelocity) {
+      if (rph >= minVelocity && t.replyCount >= minSurgingReplies) {
         surging.add(
           SurgingThreadEntry(
             thread: t,
@@ -1046,14 +1153,31 @@ class ForumRepository {
       }
     }
 
-    newThreads.sort((a, b) => b.lastPostAt.compareTo(a.lastPostAt));
+    int compareTidDesc(ThreadSummary a, ThreadSummary b) {
+      final aRep = alreadyReported.contains(a.id) ? 1 : 0;
+      final bRep = alreadyReported.contains(b.id) ? 1 : 0;
+      if (aRep != bRep) return aRep.compareTo(bRep);
+      final ta = int.tryParse(a.id);
+      final tb = int.tryParse(b.id);
+      if (ta != null && tb != null && ta != tb) return tb.compareTo(ta);
+      return b.lastPostAt.compareTo(a.lastPostAt);
+    }
+
+    newThreads.sort(compareTidDesc);
     surging.sort((a, b) => b.repliesPerHour.compareTo(a.repliesPerHour));
     updatedRead.sort((a, b) => b.deltaReplies.compareTo(a.deltaReplies));
 
+    final effectiveLimit = limit <= 0 ? 250 : limit;
     return BoardDeltaSnapshot(
-      newThreads: newThreads.take(limit).toList(),
-      surgingThreads: surging.take(limit).toList(),
-      updatedReadThreads: updatedRead.take(limit).toList(),
+      newThreads: newThreads.take(effectiveLimit).toList(),
+      surgingThreads: surging.take(effectiveLimit).toList(),
+      updatedReadThreads: updatedRead.take(effectiveLimit).toList(),
+      totalScanned: summaries.length,
+      totalNew: newThreads.length,
+      totalSurging: surging.length,
+      totalUpdatedRead: updatedRead.length,
+      maxObservedTid: maxTid,
+      alreadyReportedThreadIds: Set<String>.unmodifiable(alreadyReported),
     );
   }
 

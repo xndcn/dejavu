@@ -3,6 +3,7 @@ import 'package:genkit/lite.dart' as gk;
 import 'citations.dart';
 import 'genkit_agent.dart';
 import 'llm_provider.dart';
+import 'llm_trace.dart';
 import 'prompt_registry.dart';
 import 'step_ledger.dart';
 import 'stores.dart';
@@ -42,6 +43,9 @@ class EditorialRequest {
     void Function(String)? onDelta,
     int? outputLimit,
     double? temperature,
+    AiRunTraceController? runTraceController,
+    String? runTitle,
+    String? stageLabel,
   }) {
     return GenkitAgentRunner(
       provider: provider,
@@ -66,6 +70,9 @@ class EditorialRequest {
       cancelToken: cancelToken,
       onToolSkipRequested: onToolSkipRequested,
       onTextDelta: onDelta,
+      runTraceController: runTraceController,
+      runTitle: runTitle,
+      stageLabel: stageLabel,
     );
   }
 
@@ -78,6 +85,8 @@ class EditorialRequest {
     int? outputLimit,
     bool streaming = true,
     double? temperature,
+    AiRunTraceController? runTraceController,
+    String? stageLabel,
   }) async {
     cancelToken?.check();
     final now = clock().toUtc();
@@ -128,6 +137,13 @@ class EditorialRequest {
         model: model,
         maxTokens: maxOut,
         temperature: temperature,
+        runId: runTraceController?.runId,
+        stageLabel: stageLabel,
+        onTraceEvent: runTraceController == null
+            ? null
+            : (ev) {
+                if (ev is LlmTraceEvent) runTraceController.recordLlmTurn(ev);
+              },
       );
       final chunks = streaming
           ? provider.stream(messages, opts: opts, cancelToken: cancelToken)

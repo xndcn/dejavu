@@ -1,5 +1,10 @@
+import 'dart:io';
+
 import 'package:ai_core/ai_core.dart';
+import 'package:ai_core/src/llm_trace.dart' show LlmTraceRecorder;
+import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:forum_core/forum_core.dart';
+import 'package:html/parser.dart' as html_parser;
 import 'package:test/test.dart';
 
 class _InMemoryLivingStore implements LivingArtifactStore {
@@ -272,8 +277,11 @@ class _RichAgentForumContext extends AgentForumContext {
   Future<AgentBoardDeltaResult> getBoardDelta({
     String? boardId,
     required DateTime since,
-    double minVelocity = 0.5,
+    double minVelocity = 1.5,
     bool unreadOnly = false,
+    int? prevMaxTid,
+    Map<String, int> previouslyReportedReplyCounts = const <String, int>{},
+    int limit = 250,
     LlmCancelToken? cancelToken,
   }) async => AgentBoardDeltaResult(
     newThreads: <ThreadSummary>[_sampleThread('t_new', '新爆热帖 Mac Mini')],
@@ -590,7 +598,9 @@ void main() {
 
         var now = DateTime.utc(2026, 12, 3, 6, 0);
         final provider = _StubLlmProvider(<String>[
+          '{"selected":["t_new","t_surge","t_read"],"deep_read_ids":["t_new"],"clusters":[{"topic":"Mac Mini","ids":["t_new"],"reason":"低价成交"}]}',
           '### [行情异动] Mac Mini M4 跌破 3500\n二手区出现多笔低价成交 [T1]\n$followupMarker\n- 最低成交价是多少？\n- 16G 够用吗？',
+          '{"selected":["t_surge"],"deep_read_ids":["t_surge"],"clusters":[{"topic":"NAS","ids":["t_surge"],"reason":"实测反转"}]}',
           '### [剧情反转] NAS 静音硬盘实测反转\n原帖楼主更新了噪音曲线 [T2]',
         ]);
 
@@ -822,5 +832,446 @@ void main() {
         );
       },
     );
+
+    test(
+      'Plan B 2-stage funnel: 100% title coverage across fid=2 & fid=6 sharding (>150), JSON parse fallback, quiet short-circuit, dual-stage ledger & scannedCatalog persistence',
+      () async {
+        final store = _InMemoryLivingStore();
+        final ledger = _InMemoryUsageLedger();
+        final seenPrompts = <String>[];
+
+        final shardedForum = _BulkDeltaForumContext(
+          fid2Count: 105,
+          fid6Count: 75,
+        );
+        final recordingProvider = _RecordingStubLlmProvider(
+          responses: <String>[
+            // Shard 1 (fid=2, 105 threads) valid JSON selecting a 0-reply gem
+            r'''```json
+{"selected":["20001","20002"],"deep_read_ids":["20001"],"clusters":[{"topic":"硬件实测","ids":["20001"],"reason":"0回复高价值新帖"}]}
+```''',
+            // Shard 2 (fid=6, 75 threads) valid JSON
+            '{"selected":["60001"],"deep_read_ids":["60001"],"clusters":[{"topic":"交易好价","ids":["60001"],"reason":"高性价比二手"}]}',
+            // Stage 2 chief editor prose
+            '''### [新爆热帖] 实测 0 回复新帖 [T1]
+正文引用 [T1] 与交易帖 [T106]。''',
+          ],
+          onMessages: (msgs) => seenPrompts.add(
+            msgs.map((m) => m.content).join(String.fromCharCode(10)),
+          ),
+        );
+
+        final agent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: recordingProvider,
+            usageLedger: ledger,
+            model: 'stub-model',
+          ),
+          store: store,
+          forum: shardedForum,
+        );
+
+        final artifact = await agent.runDailyDelta(dateKey: '2026-12-04');
+        // 2 Stage 1 shards + 1 Stage 2 editorial call = 3 usage ledger entries
+        expect(ledger.records, hasLength(3));
+        // Every single thread ID across fid=2 and fid=6 appeared in Stage 1 prompts (100% title coverage)
+        final stage1Combined = seenPrompts
+            .take(2)
+            .join(String.fromCharCode(10));
+        expect(stage1Combined, contains('tid=20001'));
+        expect(stage1Combined, contains('tid=20105'));
+        expect(stage1Combined, contains('tid=60001'));
+        expect(stage1Combined, contains('tid=60075'));
+        // Watermark max tid persisted
+        expect(artifact.watermarkMaxTid, 60075);
+        // Zero-token scannedCatalog persisted with all 180 threads
+        final entry = artifact.payload.timelineEntries.first;
+        expect(entry.scannedCatalog, hasLength(180));
+        expect(
+          entry.scannedCatalog.where((e) => e.featured).length,
+          greaterThanOrEqualTo(1),
+        );
+        expect(entry.runId, isNotNull);
+
+        // Fallback test: when Stage 1 returns malformed JSON, local heuristic fallback keeps Stage 2 running cleanly
+        final fallbackProvider = _RecordingStubLlmProvider(
+          responses: <String>[
+            'not valid json at all',
+            'not valid json either',
+            '''### [新爆热帖] 降级兜底成稿
+成功基于启发式候选完成撰写 [T1]''',
+          ],
+          onMessages: (_) {},
+        );
+        final fallbackAgent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: fallbackProvider,
+            usageLedger: ledger,
+            model: 'stub-model',
+          ),
+          store: store,
+          forum: shardedForum,
+        );
+        final fallbackArtifact = await fallbackAgent.runDailyDelta(
+          dateKey: '2026-12-05',
+        );
+        expect(
+          fallbackArtifact.payload.timelineEntries.first.markdown,
+          contains('降级兜底成稿'),
+        );
+
+        // Quiet window short-circuit: 0 candidates consumes 0 LLM calls
+        final quietForum = _BulkDeltaForumContext(fid2Count: 0, fid6Count: 0);
+        final ledgerBeforeQuiet = ledger.records.length;
+        final quietAgent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: fallbackProvider,
+            usageLedger: ledger,
+            model: 'stub-model',
+          ),
+          store: store,
+          forum: quietForum,
+        );
+        final quietArtifact = await quietAgent.runDailyDelta(
+          dateKey: '2026-12-06',
+        );
+        expect(ledger.records.length, ledgerBeforeQuiet);
+        expect(
+          quietArtifact.payload.timelineEntries.first.markdown,
+          contains('暂无显著新增或异动'),
+        );
+      },
+    );
+
+    test(
+      'AiRunTraceController aggregates stages, LLM turns, tool calls, reasoning, per-message bounded structuredMessages, and redacts secrets',
+      () {
+        final observer = _CapturingRunObserver();
+        final ctrl = AiRunTraceController(
+          observer: observer,
+          runId: 'run_test_1',
+          feature: 'dailyChronicle',
+          title: '今日活版增量 · 16:00',
+          model: 'deepseek-reasoner',
+          scrub: (s) => s.replaceAll('my-secret-token', '[REDACTED]'),
+        );
+
+        ctrl.recordStage(
+          name: 'Stage 0 · 扫描',
+          durationMs: 42,
+          summary: '扫入 140 帖',
+          metrics: const {'totalScanned': 140},
+        );
+        ctrl.recordToolCall(
+          toolName: 'read_thread_delta',
+          input: {'thread_id': '3477894', 'api_key': 'sk-secret12345'},
+          output: {'ok': true, 'body': 'Bearer my-secret-token hello'},
+          durationMs: 120,
+          status: 'ok',
+          summary: '读取 12 楼',
+        );
+
+        final recorder = LlmTraceRecorder(
+          observer,
+          'deepseek',
+          'deepseek-reasoner',
+          'genkitStream',
+          'dailyChronicle',
+          <LlmMessage>[
+            const LlmMessage.system('System prompt with sk-secret12345'),
+            LlmMessage.user('A' * 30000),
+          ],
+          'responses',
+          (s) => s.replaceAll('my-secret-token', '[REDACTED]'),
+          runId: 'run_test_1',
+          stageLabel: 'Stage 2',
+          protocol: 'responses',
+          onFinished: ctrl.recordLlmTurn,
+        );
+        recorder.addReasoning('Thinking step with my-secret-token');
+        recorder.addToolCall(
+          id: 'call_1',
+          name: 'read_thread_delta',
+          arguments: '{"thread_id":"3477894"}',
+        );
+        recorder.add('Final editorial output');
+        recorder.usage = const LlmUsage(
+          promptTokens: 500,
+          completionTokens: 150,
+          cachedTokens: 200,
+        );
+        recorder.finish(null);
+
+        ctrl.finish(
+          status: 'completed',
+          finalOutputPreview: 'Final editorial output',
+        );
+
+        expect(observer.started, hasLength(1));
+        expect(observer.spans, hasLength(3));
+        expect(observer.finished, hasLength(1));
+        final run = observer.finished.single;
+        expect(run.llmTurnCount, 1);
+        expect(run.toolCallCount, 1);
+        expect(run.totalPromptTokens, 500);
+        expect(run.totalCompletionTokens, 150);
+        expect(run.totalCachedTokens, 200);
+        expect(run.protocol, 'responses');
+
+        final llmSpan = run.spans.last;
+        expect(
+          llmSpan.llmEvent!.reasoningPreview,
+          isNot(contains('my-secret-token')),
+        );
+        expect(llmSpan.llmEvent!.toolCalls.single.name, 'read_thread_delta');
+        expect(llmSpan.llmEvent!.structuredMessages, hasLength(2));
+        expect(llmSpan.llmEvent!.structuredMessages[0].truncated, isFalse);
+        expect(llmSpan.llmEvent!.structuredMessages[1].truncated, isTrue);
+
+        final jsonStr = run.toJson().toString();
+        expect(jsonStr, isNot(contains('my-secret-token')));
+        expect(jsonStr, isNot(contains('sk-secret12345')));
+      },
+    );
+
+    test(
+      'Plan B funnel on real scrubbed d-fid2.html + d-fid6.html fixtures covers 100% non-sticky titles and preserves cross-edition sources',
+      () async {
+        final fid2Bytes = await File(
+          '../discuz7_adapter/test/fixtures/d-fid2.html',
+        ).readAsBytes();
+        final fid6Bytes = await File(
+          '../discuz7_adapter/test/fixtures/d-fid6.html',
+        ).readAsBytes();
+        final fid2Page = DiscuzThreadListParser.parse(
+          html_parser.parse(decodeGbkResponse(fid2Bytes)),
+          boardId: '2',
+          requestedPage: 1,
+          mode: ThreadListMode.latest,
+        );
+        final fid6Page = DiscuzThreadListParser.parse(
+          html_parser.parse(decodeGbkResponse(fid6Bytes)),
+          boardId: '6',
+          requestedPage: 1,
+          mode: ThreadListMode.latest,
+          isBuySellSection: true,
+        );
+        final realThreads = <ThreadSummary>[
+          ...fid2Page.threads.where((t) => !t.isSticky),
+          ...fid6Page.threads.where((t) => !t.isSticky),
+        ];
+        expect(realThreads.length, greaterThan(40));
+
+        final store = _InMemoryLivingStore();
+        final ledger = _InMemoryUsageLedger();
+        final capturedUserPrompts = <String>[];
+        final firstId = realThreads.first.id;
+        final secondId = realThreads[1].id;
+        final provider = _RecordingStubLlmProvider(
+          responses: <String>[
+            '{"selected":["$firstId","$secondId"],"deep_read_ids":["$firstId"],"clusters":[{"topic":"真实样本直通","ids":["$firstId"],"reason":"真帖验证"}]}',
+            '### [新爆热帖] 真实样本首刊报道\n围绕真实版面样本展开 [¶ T1·#1]。',
+          ],
+          onMessages: (msgs) => capturedUserPrompts.add(msgs.last.content),
+        );
+        final forum = _FixtureDeltaForumContext(realThreads);
+        final agent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: provider,
+            usageLedger: ledger,
+            model: 'stub-model',
+          ),
+          store: store,
+          forum: forum,
+        );
+
+        final artifact = await agent.runDailyDelta(dateKey: '2026-12-07');
+        final entry = artifact.payload.timelineEntries.single;
+        expect(entry.scannedCatalog.length, realThreads.length);
+        // 100% of real fixture thread IDs appear in Stage 1 triage prompt.
+        for (final t in realThreads) {
+          expect(capturedUserPrompts.first, contains('tid=${t.id}'));
+        }
+        // Compound citation [¶ T1·#1] marks firstId as featured.
+        expect(
+          entry.scannedCatalog
+              .firstWhere((e) => e.threadId == firstId)
+              .featured,
+          isTrue,
+        );
+        expect(artifact.watermarkMaxTid, isNotNull);
+        expect(
+          artifact.payload.sources.map((s) => s.threadId),
+          contains(firstId),
+        );
+
+        // Second edition referencing a different thread must NOT overwrite Edition 1's source.
+        final provider2 = _RecordingStubLlmProvider(
+          responses: <String>[
+            '{"selected":["$secondId"],"deep_read_ids":[],"clusters":[]}',
+            '### [新爆热帖] 二刊新动态\n跟进第二篇 [T1]。',
+          ],
+          onMessages: (_) {},
+        );
+        final agent2 = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: provider2,
+            usageLedger: ledger,
+            model: 'stub-model',
+          ),
+          store: store,
+          forum: _FixtureDeltaForumContext([realThreads[1]]),
+        );
+        final artifact2 = await agent2.runDailyDelta(dateKey: '2026-12-07');
+        expect(
+          artifact2.payload.sources.map((s) => s.threadId),
+          containsAll(<String>[firstId, secondId]),
+        );
+      },
+    );
   });
+}
+
+class _FixtureDeltaForumContext extends _RichAgentForumContext {
+  _FixtureDeltaForumContext(this.threads);
+  final List<ThreadSummary> threads;
+
+  @override
+  Future<AgentBoardDeltaResult> getBoardDelta({
+    String? boardId,
+    required DateTime since,
+    double minVelocity = 1.5,
+    bool unreadOnly = false,
+    int? prevMaxTid,
+    Map<String, int> previouslyReportedReplyCounts = const <String, int>{},
+    int limit = 250,
+    LlmCancelToken? cancelToken,
+  }) async {
+    int? maxTid;
+    for (final t in threads) {
+      final parsed = int.tryParse(t.id);
+      if (parsed != null && (maxTid == null || parsed > maxTid)) {
+        maxTid = parsed;
+      }
+    }
+    return AgentBoardDeltaResult(
+      newThreads: threads,
+      surgingThreads: const [],
+      updatedReadThreads: const [],
+      totalScanned: threads.length,
+      totalNew: threads.length,
+      totalSurging: 0,
+      totalUpdatedRead: 0,
+      maxObservedTid: maxTid,
+    );
+  }
+}
+
+class _CapturingRunObserver implements AiRunTraceObserver {
+  final List<AiRunTrace> started = <AiRunTrace>[];
+  final List<AiTraceSpan> spans = <AiTraceSpan>[];
+  final List<AiRunTrace> finished = <AiRunTrace>[];
+  final List<LlmTraceEvent> events = <LlmTraceEvent>[];
+
+  @override
+  void onTrace(LlmTraceEvent event) => events.add(event);
+
+  @override
+  void onRunStart(AiRunTrace run) => started.add(run);
+
+  @override
+  void onRunSpan(String runId, AiTraceSpan span) => spans.add(span);
+
+  @override
+  void onRunFinish(AiRunTrace run) => finished.add(run);
+}
+
+class _RecordingStubLlmProvider extends _StubLlmProvider {
+  _RecordingStubLlmProvider({
+    required List<String> responses,
+    required this.onMessages,
+  }) : super(responses);
+
+  final void Function(List<LlmMessage> messages) onMessages;
+
+  @override
+  Future<LlmResponse> chat(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) {
+    onMessages(messages);
+    return super.chat(messages, opts: opts, cancelToken: cancelToken);
+  }
+
+  @override
+  Stream<LlmChunk> stream(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) {
+    onMessages(messages);
+    return super.stream(messages, opts: opts, cancelToken: cancelToken);
+  }
+}
+
+class _BulkDeltaForumContext extends _RichAgentForumContext {
+  _BulkDeltaForumContext({required this.fid2Count, required this.fid6Count});
+
+  final int fid2Count;
+  final int fid6Count;
+
+  @override
+  Future<AgentBoardDeltaResult> getBoardDelta({
+    String? boardId,
+    required DateTime since,
+    double minVelocity = 1.5,
+    bool unreadOnly = false,
+    int? prevMaxTid,
+    Map<String, int> previouslyReportedReplyCounts = const <String, int>{},
+    int limit = 250,
+    LlmCancelToken? cancelToken,
+  }) async {
+    final threads = <ThreadSummary>[
+      for (var i = 1; i <= fid2Count; i++)
+        ThreadSummary(
+          id: '${20000 + i}',
+          boardId: '2',
+          title: 'Discovery 新帖 #$i${i == 1 ? '（0回复干货）' : ''}',
+          authorName: 'u_$i',
+          authorId: '$i',
+          createdDate: DateTime.utc(2026, 12, 4),
+          replyCount: i == 1 ? 0 : i % 20,
+          viewCount: 100 + i,
+          lastPostAt: DateTime.utc(2026, 12, 4, 10),
+          lastPosterName: 'b',
+        ),
+      for (var i = 1; i <= fid6Count; i++)
+        ThreadSummary(
+          id: '${60000 + i}',
+          boardId: '6',
+          title: '出闲置显卡 #$i 3200包邮',
+          authorName: 'seller_$i',
+          authorId: '${100 + i}',
+          createdDate: DateTime.utc(2026, 12, 4),
+          replyCount: i % 10,
+          viewCount: 80 + i,
+          lastPostAt: DateTime.utc(2026, 12, 4, 11),
+          lastPosterName: 'buyer',
+          tradeSignal: const TradeSignal(
+            kind: TradeKind.sell,
+            priceText: '¥3200',
+          ),
+        ),
+    ];
+    final maxTid = threads.isEmpty ? null : 60000 + fid6Count;
+    return AgentBoardDeltaResult(
+      newThreads: threads,
+      totalScanned: threads.length,
+      totalNew: threads.length,
+      totalSurging: 0,
+      totalUpdatedRead: 0,
+      maxObservedTid: maxTid,
+    );
+  }
 }

@@ -15,6 +15,7 @@ extension type const AiPromptKey(String name) {
   static const watchlistRadar = AiPromptKey('watchlistRadar');
   static const topicBroadsheet = AiPromptKey('topicBroadsheet');
   static const dailyDelta = AiPromptKey('dailyDelta');
+  static const dailyTriage = AiPromptKey('dailyTriage');
   static const dailyPersonalRecap = AiPromptKey('dailyPersonalRecap');
   static const dossierResearch = AiPromptKey('dossierResearch');
   static const dossierRefresh = AiPromptKey('dossierRefresh');
@@ -277,10 +278,24 @@ class PromptRegistry {
     AiPromptDefinition(
       AiPromptKey.dailyDelta,
       '今日增量日报',
-      '作为精装报刊主编，聚焦自上次水位线至今的高信噪比增量变化。优先调用 get_board_delta 捕捉新爆帖、增速飙升帖与已读帖异动；对核心变化调用 read_thread_delta 或 read_thread_floors 核实具体观点与价格，并结合 search_local_memory 联动持续追踪专题。$_edition',
+      '作为精装报刊主编，基于粗筛阶段提交的高价值候选清单与聚类建议，撰写自上次水位线至今的高信噪比增量简报。对标注需深读或存在悬念/反转/行情争议的帖子，调用 read_thread_delta 或 read_thread_floors 核实具体正文、价格与观点反转；必要时用 search_local_memory 联动持续追踪专题。严禁臆造未查证的楼内细节。$_edition',
       '按高信噪比条目输出，每条用 `### [标签] 标题` 领衔（标签取自：剧情反转 / 行情异动 / 已读追更 / 新爆热帖 / 追踪进展），正文 1–3 句并附精确 [T#] 或 [#n] 引用。\n$followupProtocolSuffix',
       isEdition: true,
       summary: '以 FT Live Blog 活版时间轴方式提炼自上次水位线至今的社区增量。',
+      variables: {
+        'date': '刊期',
+        'user_interests': '个人阅读偏好',
+        'watchlist_topics': '持续追踪专题',
+      },
+    ),
+    AiPromptDefinition(
+      AiPromptKey.dailyTriage,
+      '日报全量语义粗筛',
+      '你是 4D4Y 精装报刊的首席选稿编辑。现在将本轮时间窗内扫描到的全部候选帖（真·新帖、飙升热帖与已读追更）以紧凑目录交给你审阅。请做到 100% 标题覆盖审阅，从中精选 15–25 篇最值得纳入本期日报的帖子（优先发掘高信息密度新帖、高性价比或稀缺交易帖、争议/反转帖、与持续追踪专题相关帖，特别注意不要漏掉 0 回复但标题极有价值的新帖），并从中锁定 5–8 篇最需要深读正文/评论核验的帖子。$_edition',
+      '严格只输出合法 JSON 对象，不要包含 Markdown 代码块之外的任何解释文字：\n'
+          '{"selected":["<thread_id>",...],"deep_read_ids":["<thread_id>",...],"clusters":[{"topic":"<主题>","ids":["<thread_id>",...],"reason":"<一句话入选理由>"}]}',
+      isEdition: true,
+      summary: '两阶段日报漏斗 Stage 1：对全部候选标题做语义初筛、聚类并锁定需深读帖子。',
       variables: {
         'date': '刊期',
         'user_interests': '个人阅读偏好',
@@ -450,11 +465,11 @@ class PromptRegistry {
     AiPromptDefinition(
       AiPromptKey.toolGetBoardDelta,
       '工具 · get_board_delta',
-      '按水位时间戳获取版块增量变化：返回新帖（new_threads）、回复速率飙升帖（surging_threads）与已读异动追更帖（updated_read_threads）。离线时自动退化为本地快照对比。可用版块：{{board_list}}。',
+      '按水位时间戳获取版块增量变化：返回真实命中总数（total_scanned / total_new / total_surging / total_updated_read）与高密度紧凑目录（支持按 bucket / offset / limit 分页钻取），离线自动退化为本地快照对比。可用版块：{{board_list}}。',
       '',
       category: AiPromptCategory.toolSchemas,
       summary:
-          '按水位线拉取版块新增、飙升与已读异动帖（board_id?, since_ts, min_velocity?, unread_only?）。',
+          '按水位线拉取版块新增、飙升与已读异动帖紧凑目录（board_id?, since_ts, min_velocity?, unread_only?, bucket?, offset?, limit?）。',
       variables: {'board_list': '当前站点可用版块列表', 'user_interests': '个人阅读偏好'},
       supportsFullOverride: false,
       caution: _toolSchemaCaution,
@@ -465,8 +480,11 @@ class PromptRegistry {
           '  "properties": {\n'
           '    "board_id": {"type": "string", "description": "版块 ID、版块名或 all（如 {{board_list}}）"},\n'
           '    "since_ts": {"type": "integer", "description": "水位 Unix 秒级时间戳"},\n'
-          '    "min_velocity": {"type": "number", "description": "最低回复速率阈值（条/小时）"},\n'
-          '    "unread_only": {"type": "boolean", "description": "是否仅返回未读或有新回复的帖子"}\n'
+          '    "min_velocity": {"type": "number", "description": "最低回复速率阈值（条/小时，默认 1.5）"},\n'
+          '    "unread_only": {"type": "boolean", "description": "是否仅返回未读或有新回复的帖子"},\n'
+          '    "bucket": {"type": "string", "enum": ["all", "new", "surging", "updated_read"], "description": "可选分桶钻取，默认 all"},\n'
+          '    "offset": {"type": "integer", "minimum": 0, "description": "分页偏移量，默认 0"},\n'
+          '    "limit": {"type": "integer", "minimum": 1, "maximum": 120, "description": "单次返回条数上限，默认 60"}\n'
           '  },\n'
           '  "required": ["since_ts"]\n'
           '}',

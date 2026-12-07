@@ -1,7 +1,7 @@
 # AI Studio、情报中心与偏好设置（`ai-studio`）
 
-> 状态：M4.1–M4.2、M4.4、v3.0–v4.2 & v5.0 统一 AI-Native 情报双核工作台（活版时间轴 + 深度活档案）已实现  
-> 核对日期：2026-12-04  
+> 状态：M4.1–M4.2、M4.4、v3.0–v4.2 & v5.1 统一 AI-Native 情报双核工作台（两阶段日报漏斗 + 零 Token 全览条 + Run 级调试台）已实现  
+> 核对日期：2026-12-07  
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.4–6.5、[`docs/interaction-spec.md`](../interaction-spec.md) §1.2、§3–4
 
 ## 实现锚点
@@ -33,7 +33,7 @@
 
 [单帖面板](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) 恢复每帖独立的问答、动态追问和楼层映射，采用非对称问题气泡、Studio Indigo 左侧回答发丝线与桌面悬浮箭头微动效，支持编辑重问横幅、重试、带瞬态「已复制」反馈的复制与自适应确认新对话。页码、分段与生成状态可见，流式正文合批显示。点按 AI 动态追问卡直接生成，长按填入输入框微调。
 
-[提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 按六类功能域（单帖阅读 / AI 情报中心 / 工具与联网策略 / 版块扩展 / 内部控制语 · 高级 / 工具定义与 Schema · 高级，默认开启交易扩展时共 40 项，关闭时 37 项）呈现全部生产提示词、内部控制语与全部 14 个 Agent 工具描述/JSON Schema，内置搜索框与「仅看已自定义」筛选、顶栏「查看全量拼装」总览面板（支持按运行场景与离线/端侧联网/原生联网模式拼装全部系统提示词、查看本次拼装模块链路、可选附带工具 Schema 并与出厂默认对比）、高级分组风险警示横幅、场景作用说明、未保存更改提示、变量芯片点击插入及说明图例、未知占位符实时警告、自动保护的输出格式约束折叠卡、工具 JSON Schema 二次确认解锁与实时语法/结构校验（校验失败禁用保存与预览）、变量替换预览（支持「当前草稿 / 对比出厂默认」切换与带反馈复制）、单项二次确认恢复默认及全局弹窗确认「全部恢复默认」。阅读偏好与提示词入口以独立分组卡片呈现在设置页，预窥默认开启。[设置入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart) · [情报与问答回归](../../apps/dejavu/test/ai_studio_test.dart)
+[提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 按六类功能域（单帖阅读 / AI 情报中心 / 工具与联网策略 / 版块扩展 / 内部控制语 · 高级 / 工具定义与 Schema · 高级，默认开启交易扩展时共 41 项，关闭时 38 项）呈现全部生产提示词、内部控制语与全部 14 个 Agent 工具描述/JSON Schema，内置搜索框与「仅看已自定义」筛选、顶栏「查看全量拼装」总览面板（支持按运行场景与离线/端侧联网/原生联网模式拼装全部系统提示词、查看本次拼装模块链路、可选附带工具 Schema 并与出厂默认对比）、高级分组风险警示横幅、场景作用说明、未保存更改提示、变量芯片点击插入及说明图例、未知占位符实时警告、自动保护的输出格式约束折叠卡、工具 JSON Schema 二次确认解锁与实时语法/结构校验（校验失败禁用保存与预览）、变量替换预览（支持「当前草稿 / 对比出厂默认」切换与带反馈复制）、单项二次确认恢复默认及全局弹窗确认「全部恢复默认」。阅读偏好与提示词入口以独立分组卡片呈现在设置页，预窥默认开启。[设置入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart) · [情报与问答回归](../../apps/dejavu/test/ai_studio_test.dart)
 
 - 2026-11-27 使用已登录的 4D4Y 会话和配置的模型端点实际验证了预窥与跳过、跨帖比价、从专题引用打开原帖以及跨帖恢复动态追问。[联调记录](../validation.md#三核情报与持久追问的真实联调)
 
@@ -50,7 +50,7 @@
 
 [缓存透视](../../apps/dejavu/lib/features/debug/debug_cache_ir_tab.dart) 展示楼层原 HTML、IR、压缩文本（透视区横跨表目录和行列表，内部宽度达到 720 px 时三栏并排，更窄时上下对照，也可聚焦单栏）以及结构化字段级重解析 Diff 卡。点选楼层后视口定位到透视区，可返回原来选中的记录。目录版本取自当前 Drift 数据库。清理、写回与真实模型探针均需显式确认。五张用户资产表标注只读；只读预览和本地重放不产生用量。[AI 沙盒](../../apps/dejavu/lib/features/debug/debug_ai_lab_tab.dart) 可按帖子和视角分角色预览生产提示词与上下文预算占比，Trace 详情自动解码多角色消息与输出。[双主题窄屏与桌面工作台回归](../../apps/dejavu/test/debug_workbench_test.dart)
 
-沙盒可载入一条完整脱敏 Trace 的多角色消息，临时修改模型、温度、输出限额和流式选项后确认重发。输入预览截断时拒绝还原不完整请求。单独回放已录制输出始终在本地运行。[沙盒实现](../../apps/dejavu/lib/features/debug/debug_ai_lab_tab.dart)
+沙盒可载入一条完整脱敏 Trace 的多角色消息，临时修改模型、温度、输出限额和流式选项后确认重发。输入预览截断时拒绝还原不完整请求。单独回放已录制输出始终在本地运行。[DebugHub](../../apps/dejavu/lib/core/debug/debug_hub.dart) 扩容至 `30` 次完整 `AiRunTrace` 与 `100` 条 `LlmTraceEvent` 实时流式刷新并纳入诊断包导出；[AI 追踪与沙盒](../../apps/dejavu/lib/features/debug/debug_ai_lab_tab.dart) 与 [Run 检视器](../../apps/dejavu/lib/features/debug/debug_ai_run_inspector.dart) 提供「运行链路（Run）↔ 单次请求（LLM）」双视图切换、阶段耗时频谱条、垂直发丝时间轴（Stage / LLM Turn 多标签含按条折叠消息、思考链 Reasoning、工具请求、Markdown/原文切换 / Tool Call 入参本地时间注释与出参计数）、按功能/状态/关键词即时筛选，以及 `DebugCodeWell` 全屏大视窗检视器（全文搜索高亮 + Markdown 渲染 + 一键复制复盘报告）。开启开发者模式后，日报增量节点与单帖 AI 室结果页眉均提供低调直达按钮一键打开对应 `AiRunTrace` 弹层；日报增量条目底部默认折叠渲染「同期新帖全览 · 共 N 篇（AI 精选 M 篇）」（[DeltaScannedCatalogStrip](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_widgets.dart)），支持按版块与分桶/未入选遗珠零 Token 过滤并点击直跳原帖。[工作台回归](../../apps/dejavu/test/debug_workbench_test.dart) · [情报回归](../../apps/dejavu/test/ai_studio_test.dart)
 
 - [外观与阅读排印](../../apps/dejavu/lib/features/settings/settings_subpages.dart)提供「打开帖子时回到上次阅读位置」开关。手机二级页与桌面详情栏使用同一控件，点击[近期足迹](../../apps/dejavu/lib/features/settings/settings_page.dart)、[全部足迹](../../apps/dejavu/lib/features/profile/footprint_page.dart)或[成员档案中的已读帖](../../apps/dejavu/lib/features/profile/member_dossier_sheet.dart)时读取当前偏好。有断点且开启时续读，关闭时从首页打开。[设置回归](../../apps/dejavu/test/settings_test.dart)
 

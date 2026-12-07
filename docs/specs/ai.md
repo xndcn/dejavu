@@ -1,7 +1,7 @@
 # AI 核心引擎（`ai_core`）
 
-> 状态：M2 & v3.0 & v5.0 统一 AI-Native 情报研究内核（`ForumResearchAgent` + `LivingArtifact` + 全量正交工具集）已规格化并实现  
-> 核对日期：2026-12-04  
+> 状态：M2 & v3.0 & v5.1 统一 AI-Native 情报研究内核（两阶段粗筛-精写日报漏斗 + Run 级全链路调试追踪）已规格化并实现  
+> 核对日期：2026-12-07  
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 7 节、[`docs/interaction-spec.md`](../interaction-spec.md)
 
 ## 实现锚点
@@ -30,7 +30,11 @@
 
 ## 个人情报与提示词
 
-- [PromptRegistry](../../packages/ai_core/lib/src/prompt_registry.dart) 按六类功能域（`单帖工作室`、`AI 情报局`、`工具与联网`、`版块扩展`、`内部控制语`、`工具 Schema`）统一管理全部 40 项生产提示词与工具契约（开启交易扩展时；关闭为 37 项）：包含四种单帖摘要视角、单帖追问、`推荐追问刷新`（`threadQaFollowups`）、`单楼快捷解读`（`floorExplainQuestion`）、五大统一活档案场景提示词（`dailyDelta` / `dailyPersonalRecap` / `dossierResearch` / `dossierRefresh` / `forumGlobalQa`）与旧版三种情报兼容提示词、`单帖联网策略`、`情报联网策略`、交易扩展补充与市场切面、7 项内部控制语，以及全部 14 个工具定义与 JSON Schema（涵盖 11 组正交原子工具：`get_board_delta` / `search_forum_remote` / `read_thread_delta` / 跨帖 `read_thread_floors`（支持 `page`/`op_only`/`last`/`highlights`） / 跨帖 `search_thread_floors` / `search_local_memory` / `get_author_threads` / `get_reading_footprint` / `search_forum_cache` / `list_board_threads` & `peek_thread` / `get_thread_links` & `web_search` & `fetch_url`）。支持未声明占位符校验、工具 JSON Schema 语法与结构校验及按定义控制风险提醒与完整覆写。`AiFeature` 扩展 `dailyChronicle` / `livingDossier` / `forumGlobalQa`，并保留旧枚举值反序列化兼容保障历史 `llm_usage_log` 不断裂。
+- [PromptRegistry](../../packages/ai_core/lib/src/prompt_registry.dart) 按六类功能域（`单帖工作室`、`AI 情报局`、`工具与联网`、`版块扩展`、`内部控制语`、`工具 Schema`）统一管理全部 41 项生产提示词与工具契约（开启交易扩展时；关闭为 38 项）：包含四种单帖摘要视角、单帖追问、`推荐追问刷新`（`threadQaFollowups`）、`单楼快捷解读`（`floorExplainQuestion`）、六大统一活档案场景提示词（`dailyDelta` / `dailyTriage` / `dailyPersonalRecap` / `dossierResearch` / `dossierRefresh` / `forumGlobalQa`）与旧版三种情报兼容提示词、`单帖联网策略`、`情报联网策略`、交易扩展补充与市场切面、7 项内部控制语，以及全部 14 个工具定义与 JSON Schema（涵盖 11 组正交原子工具：`get_board_delta`（支持真实总数 + 紧凑索引编码 + `bucket`/`offset`/`limit` 分页钻取） / `search_forum_remote` / `read_thread_delta` / 跨帖 `read_thread_floors`（支持 `page`/`op_only`/`last`/`highlights`） / 跨帖 `search_thread_floors` / `search_local_memory` / `get_author_threads` / `get_reading_footprint` / `search_forum_cache` / `list_board_threads` & `peek_thread` / `get_thread_links` & `web_search` & `fetch_url`）。支持未声明占位符校验、工具 JSON Schema 语法与结构校验及按定义控制风险提醒与完整覆写。`AiFeature` 扩展 `dailyChronicle` / `livingDossier` / `forumGlobalQa`，并保留旧枚举值反序列化兼容保障历史 `llm_usage_log` 不断裂。
+- **AI 日报两阶段粗筛-精写漏斗（Plan B，[forum_research_agent.dart](../../packages/ai_core/lib/src/forum_research_agent.dart)）**：
+  - **Stage 0（零 Token 高召回扫描）**：`ForumAgentContext.getBoardDelta` 覆盖全部 `catalog.intelligenceBoardIds`（双并发礼貌同步 `dateline` + `replies` + `lastpost` 第 1 页，单版失败退化本地缓存），携带 `prevMaxTid` 与当日已报 `replyCount` 过滤置顶、拆清真·新帖、跨期去重并构建全量候选目录；无新增或异动时直接短路零 Token 诚实说明。
+  - **Stage 1（语义粗筛 Triage，100% 标题覆盖）**：用高密度紧凑目录（`formatCompactDeltaLine`，~20–25 tok/帖）按版块分片（超过 150 帖自动分片并行）调用 `dailyTriage` 输出精选 Top 15–25、深读目标 Top 5–8 与聚类建议（含 0 回复高价值新帖），JSON 异常自动降级本地确定性评分。
+  - **Stage 2（精准深读 + 主编成稿）**：将精选清单与聚类注入主编 Agent（`dailyDelta`）按需调用 `read_thread_delta`/`read_thread_floors`/`search_local_memory` 核实后流式成稿，持久化 `watermarkMaxTid`、`payload.sources.replyCount` 与全量零 Token `TimelineDeltaEntry.scannedCatalog`（含 `featured` 标记）及 `runId`。
 - [追问服务](../../packages/ai_core/lib/src/thread_qa_service.dart)与[单帖总结](../../packages/ai_core/lib/src/thread_summary_service.dart)共享 [followupProtocolSuffix](../../packages/ai_core/lib/src/prompt_registry.dart)（`<!--DEJAVU_FOLLOWUPS-->`）同流尾标协议：在单次请求中同时返回正文与 3 条帖内可查的互补追问（超长帖 Map-Reduce 仅在终稿合并阶段注入，中间分段与中间合并自动剥离以节省 Token）。[流过滤器](../../packages/ai_core/lib/src/followup_stream_filter.dart) 实时隐藏分隔符及其后内容（发生溢出回退分段时重置过滤器），正文、引用映射与规范化追问随成功摘要/问答原子写入；模型漏写尾标或读取老缓存时静默降级为版块默认问题。续问沿用已有楼层编号，重问成功后替换所选轮次及其后续分支。「换一批」使用标题、摘要和最近两轮的限长摘录。零轮优先复用当前总结生成的 3 条专属追问，缺省再退回本地版块推荐问题。
 - [昨日回顾](../../packages/ai_core/lib/src/daily_recap_service.dart) 依次整理阅读记录、按站点配置的情报范围同步回复与发表排序、双并发预窥六篇候选、流式写作。近两天使用 172800 秒，三至七天使用 604800 秒，更早的日期使用本地历史。足迹可关联旧摘要或[去引用摘录](../../packages/ai_core/lib/src/post_excerpt_builder.dart)。已读回复增量至少 5 条进入追更卡。跳过预窥保留已取得的摘录，停止整次生成则保留旧版。
 - [关注雷达](../../packages/ai_core/lib/src/watchlist_radar_service.dart) 在本地按主题范围、关键词、分类和增速衰减分组匹配，按需生成关注主题简报。交易扩展可根据候选材料贡献比价指令。[社区专题](../../packages/ai_core/lib/src/topic_broadsheet_service.dart) 根据刊期时间范围选取至多 100 帖，用二级标题解析专题，保留有效引用。启用交易扩展且刊期有交易材料时生成独立市场切面。
@@ -43,7 +47,7 @@
 
 ## 调试追踪与提示词预览
 
-[OpenAiCompatibleProvider](../../packages/ai_core/lib/src/openai_compatible_provider.dart) 可向 [LlmTraceObserver](../../packages/ai_core/lib/src/llm_trace.dart) 上报聊天、流、模型列表和连接测试。每次调用独立记录实际参数协商、首个非空文本块的延迟、文本块数、总耗时与用量；未收到首字时 TTFT 为空。输入输出逐项脱敏并各限 64 KiB。真实沙盒请求经过 [EditorialRequest](../../packages/ai_core/lib/src/editorial_request.dart) 的预算检查、取消与用量登记，以 debugProbe 分类。[传输与取消回归](../../packages/ai_core/test/openai_compatible_provider_test.dart)
+[OpenAiCompatibleProvider](../../packages/ai_core/lib/src/openai_compatible_provider.dart) 与 [GenkitAgentRunner](../../packages/ai_core/lib/src/genkit_agent.dart) 通过 [LlmTraceObserver](../../packages/ai_core/lib/src/llm_trace.dart) / [AiRunTraceObserver](../../packages/ai_core/lib/src/llm_trace.dart) 分别上报单次 LLM 请求（`LlmTraceEvent`）与按 `runId` 聚合的完整运行链路（`AiRunTrace` + 有序 `AiTraceSpan`：`stage` / `llmTurn` / `toolCall`）。`LlmTraceEvent` 新增 `runId`、`stageLabel`、`protocol`、`reasoningPreview`（完整捕获 Responses `ReasoningItem` 与 Chat `reasoning_content`）、结构化 `toolCalls` 与按条独立脱敏限长的 `structuredMessages`（绝不腰斩 JSON 帧）。`ForumResearchAgent.runDailyDelta` 使 Stage 0 / Stage 1 / Stage 2 共享同一父 `runId`。所有输入、输出、工具参数与错误信息均经 `DiagnosticText.redact` 脱敏且有界裁剪。[传输与取消回归](../../packages/ai_core/test/openai_compatible_provider_test.dart) · [Run Trace 回归](../../packages/ai_core/test/forum_research_agent_test.dart)
 
 [previewSummaryPrompt](../../packages/ai_core/lib/src/thread_summary_service.dart) 通过生产 PromptRegistry、PostCompressor 与单次请求消息构建器预览全帖重新生成，使用相同校准系数和分段预算。此方法没有模型、写库或账本依赖。[零 Token 回归](../../packages/ai_core/test/prompt_preview_test.dart)
 

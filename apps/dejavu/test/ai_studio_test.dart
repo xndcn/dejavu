@@ -2356,6 +2356,241 @@ void main() {
       await tester.runAsync(db.close);
     },
   );
+
+  testWidgets(
+    'Daily Chronicle zero-token scannedCatalog strip expands, filters buckets, navigates to thread, and opens developer run trace shortcut cleanly at 320px 1.5x across 3 themes',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_catalog_strip_');
+      final adapter = _StubAdapter();
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      addTearDown(() async {
+        scheduler.close();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        await tester.binding.setSurfaceSize(null);
+      });
+
+      final todayKey = localDateKey(DateTime.now());
+      final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final run = AiRunTrace(
+        runId: 'run_daily_catalog',
+        feature: 'dailyChronicle',
+        title: '今日活版增量 · 10:00',
+        startedAt: DateTime.now().toUtc(),
+        durationMs: 920,
+        status: 'completed',
+        model: 'gpt-test',
+        totalPromptTokens: 320,
+        totalCompletionTokens: 110,
+        llmTurnCount: 2,
+        toolCallCount: 1,
+        spans: <AiTraceSpan>[
+          AiTraceSpan(
+            id: 'sp_0',
+            kind: AiTraceSpanKind.stage,
+            name: 'Stage 0 · 本地增量扫描',
+            startedAt: DateTime.now().toUtc(),
+            durationMs: 40,
+            summary: '扫入 3 帖 · 真新 2 · 飙升 1 · 追更 0',
+          ),
+        ],
+      );
+      deps.debugHub.onRunStart(run);
+      deps.debugHub.onRunFinish(run);
+
+      final livingStore = DriftLivingArtifactStore(db);
+      await livingStore.save(
+        LivingArtifact(
+          siteId: '4d4y',
+          id: LivingArtifact.dailyId(todayKey),
+          kind: LivingArtifactKind.daily,
+          dateKey: todayKey,
+          title: '今日活版时间轴',
+          watermarkMs: nowMs,
+          payload: LivingArtifactPayload(
+            timelineEntries: <TimelineDeltaEntry>[
+              TimelineDeltaEntry(
+                id: 'delta_cat_1',
+                windowLabel: '08:00 → 10:00 · 早间增量',
+                createdAtMs: nowMs,
+                watermarkFromMs: nowMs - 7200000,
+                watermarkToMs: nowMs,
+                markdown: '''### [新爆热帖] Mac Mini M4 实测 [T1]
+正文。''',
+                items: const <TimelineDeltaItem>[
+                  TimelineDeltaItem(
+                    headline: 'Mac Mini M4 实测',
+                    body: '正文 [T1]',
+                    tag: '新爆热帖',
+                    citationKeys: <String>['T1'],
+                  ),
+                ],
+                runId: 'run_daily_catalog',
+                scannedCatalog: <DeltaCatalogEntry>[
+                  DeltaCatalogEntry(
+                    threadId: '3478101',
+                    boardId: '2',
+                    title: 'Mac Mini M4 实测',
+                    replyCount: 25,
+                    viewCount: 600,
+                    authorName: 'alice',
+                    createdDateMs: nowMs,
+                    bucket: 'newThread',
+                    featured: true,
+                  ),
+                  DeltaCatalogEntry(
+                    threadId: '3478102',
+                    boardId: '6',
+                    title: '出闲置机械键盘 380 包邮',
+                    replyCount: 0,
+                    viewCount: 40,
+                    authorName: 'bob',
+                    createdDateMs: nowMs,
+                    bucket: 'newThread',
+                    featured: false,
+                    priceText: '¥380',
+                  ),
+                  DeltaCatalogEntry(
+                    threadId: '3478103',
+                    boardId: '2',
+                    title: '飙升讨论：自建 NAS 硬盘选择',
+                    replyCount: 48,
+                    viewCount: 1200,
+                    authorName: 'carol',
+                    createdDateMs: nowMs,
+                    bucket: 'surging',
+                    featured: false,
+                    repliesPerHour: 12.5,
+                  ),
+                ],
+              ),
+            ],
+          ),
+          createdAtMs: nowMs,
+          updatedAtMs: nowMs,
+        ),
+      );
+
+      ThreadSelection? opened;
+      final container = ProviderContainer(
+        overrides: [
+          debugBuildProvider.overrideWithValue(true),
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      for (final theme in [
+        DejavuThemeTokens.xuanPaper,
+        DejavuThemeTokens.songYan,
+        DejavuThemeTokens.xuanQi,
+      ]) {
+        await tester.binding.setSurfaceSize(const Size(320, 900));
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(theme),
+              home: Builder(
+                builder: (ctx) => MediaQuery(
+                  data: MediaQuery.of(
+                    ctx,
+                  ).copyWith(textScaler: const TextScaler.linear(1.5)),
+                  child: Scaffold(
+                    body: IntelligenceHubPage(
+                      onOpenThread: (sel) => opened = sel,
+                      onOpenSettings: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('同期新帖全览 · 共 3 篇（AI 精选 1 篇）'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      }
+
+      // Expand the catalog strip, filter to unfeatured, and tap a thread row
+      final toggle = find.byKey(const Key('delta_catalog_toggle_delta_cat_1'));
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(find.text('出闲置机械键盘 380 包邮'), findsOneWidget);
+      expect(find.text('AI 已精选'), findsOneWidget);
+
+      final unfeaturedFilter = find.byKey(
+        const Key('catalog_filter_unfeatured_delta_cat_1'),
+      );
+      await tester.ensureVisible(unfeaturedFilter);
+      await tester.pumpAndSettle();
+      await tester.tap(unfeaturedFilter);
+      await tester.pumpAndSettle();
+      expect(find.text('出闲置机械键盘 380 包邮'), findsOneWidget);
+      expect(find.text('AI 已精选'), findsNothing);
+
+      final row = find.byKey(const Key('catalog_row_3478102'));
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(opened?.threadId, '3478102');
+
+      // Developer mode shortcut opens AiRunTrace inspector sheet directly
+      final debugBtn = find.byKey(
+        const Key('node_debug_trace_btn_delta_cat_1'),
+      );
+      await tester.ensureVisible(debugBtn);
+      await tester.tap(debugBtn);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('今日活版增量 · 10:00'), findsOneWidget);
+      expect(find.text('Stage 0 · 本地增量扫描'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(db.close);
+    },
+  );
 }
 
 class _FakeExternalAiBridge implements ExternalAiHandoffBridge {

@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
+import '../debug/debug_ai_run_inspector.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 import 'ai_studio_ui_bridge.dart';
 import 'forum_agent_context.dart';
@@ -1301,6 +1302,21 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             focusedSourceKey: _focusedSourceKey,
             matchesFocus: _matchesFocus,
             citationsMap: citationsMap,
+            catalog: ref.read(boardCatalogProvider),
+            showDebugShortcut: ref.watch(debugVisibleProvider),
+            onInspectRun: () => unawaited(
+              showAiRunTraceInspectorSheet(
+                context,
+                debugHub: ref.read(appDependenciesProvider).debugHub,
+                runId: entries[i].runId,
+                featureFilter: 'dailyChronicle',
+              ),
+            ),
+            onOpenCatalogThread: (item) => _openThreadById(
+              item.threadId,
+              title: item.title,
+              boardId: item.boardId,
+            ),
             onSelectCitation: (c) => setState(() => _dockedCitation = c),
             onPromoteTopic: (hint) => unawaited(
               _openNewDossierOrAskSheet(
@@ -2765,6 +2781,10 @@ class _TimelineDeltaNodeCard extends StatefulWidget {
     required this.focusedSourceKey,
     required this.matchesFocus,
     required this.citationsMap,
+    required this.catalog,
+    required this.showDebugShortcut,
+    required this.onInspectRun,
+    required this.onOpenCatalogThread,
     required this.onSelectCitation,
     required this.onPromoteTopic,
   });
@@ -2777,6 +2797,10 @@ class _TimelineDeltaNodeCard extends StatefulWidget {
   final String? focusedSourceKey;
   final bool Function(Iterable<String> keys, String rawText) matchesFocus;
   final Map<String, EditorialCitationData> citationsMap;
+  final BoardCatalog catalog;
+  final bool showDebugShortcut;
+  final VoidCallback onInspectRun;
+  final ValueChanged<DeltaCatalogEntry> onOpenCatalogThread;
   final ValueChanged<EditorialCitationData> onSelectCitation;
   final ValueChanged<String> onPromoteTopic;
 
@@ -2852,14 +2876,40 @@ class _TimelineDeltaNodeCardState extends State<_TimelineDeltaNodeCard> {
                               : tokens.inkSecondary,
                         ),
                       ),
-                      if (e.steps.isNotEmpty || e.elapsedMs > 0)
-                        _TrajectoryToggleChip(
-                          key: Key('node_trajectory_toggle_${e.id}'),
-                          stepCount: e.steps.length,
-                          elapsedMs: e.elapsedMs,
-                          expanded: widget.ledgerExpanded,
-                          onTap: widget.onToggleLedger,
-                        ),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          if (e.steps.isNotEmpty || e.elapsedMs > 0)
+                            _TrajectoryToggleChip(
+                              key: Key('node_trajectory_toggle_${e.id}'),
+                              stepCount: e.steps.length,
+                              elapsedMs: e.elapsedMs,
+                              expanded: widget.ledgerExpanded,
+                              onTap: widget.onToggleLedger,
+                            ),
+                          if (widget.showDebugShortcut)
+                            Tooltip(
+                              message: '查看本次 AI 调试链路',
+                              child: InkWell(
+                                key: Key('node_debug_trace_btn_${e.id}'),
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rXs,
+                                ),
+                                onTap: widget.onInspectRun,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(4),
+                                  child: Icon(
+                                    FLucideIcons.activity,
+                                    size: 14,
+                                    color: tokens.accentAi,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ],
                   ),
                   if (widget.ledgerExpanded && e.steps.isNotEmpty) ...<Widget>[
@@ -2891,6 +2941,13 @@ class _TimelineDeltaNodeCardState extends State<_TimelineDeltaNodeCard> {
                         enableHoverPopover: false,
                         onSelectCitation: widget.onSelectCitation,
                       ),
+                    ),
+                  if (e.scannedCatalog.isNotEmpty)
+                    DeltaScannedCatalogStrip(
+                      entryId: e.id,
+                      entries: e.scannedCatalog,
+                      catalog: widget.catalog,
+                      onOpenThread: widget.onOpenCatalogThread,
                     ),
                 ],
               ),

@@ -90,7 +90,9 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
       stream: hub.changes,
       builder: (c, _) {
         final httpCount = hub.http.length;
-        final aiCount = hub.ai.length;
+        final aiCount = hub.aiRuns.isNotEmpty
+            ? hub.aiRuns.length
+            : hub.ai.length;
         final eventCount = hub.events.length;
         final recPalette = debugTonePalette(
           c,

@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/external_ai_handoff.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
+import '../debug/debug_ai_run_inspector.dart';
 import '../reader/thread_reader_pane.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 import 'ai_studio_ui_bridge.dart';
@@ -1778,6 +1779,35 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                         onPressed: _clearQa,
                       ),
                     ),
+                  if (_activeTab == AiStudioTab.qa &&
+                      ref.watch(debugVisibleProvider))
+                    Tooltip(
+                      message: '查看本次 AI 调试链路',
+                      child: InkWell(
+                        key: const Key('thread_qa_debug_trace_btn'),
+                        borderRadius: BorderRadius.circular(
+                          DejavuThemeTokens.rXs,
+                        ),
+                        onTap: () => unawaited(
+                          showAiRunTraceInspectorSheet(
+                            context,
+                            debugHub: ref
+                                .read(appDependenciesProvider)
+                                .debugHub,
+                            featureFilter: 'threadQa',
+                            titleContains: widget.selection.threadId,
+                          ),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Icon(
+                            FLucideIcons.activity,
+                            size: 14,
+                            color: tokens.accentAi,
+                          ),
+                        ),
+                      ),
+                    ),
                   if (widget.onClose != null)
                     IconButton(
                       tooltip: '收起 AI 侧栏 (S / Esc)',
@@ -1870,6 +1900,34 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
               style: type.metaMono.copyWith(
                 fontSize: 10.5,
                 color: tokens.inkMuted,
+              ),
+            ),
+          ],
+          if (ref.watch(debugVisibleProvider)) ...<Widget>[
+            const SizedBox(width: 2),
+            Tooltip(
+              message: '查看本次 AI 调试链路',
+              child: InkWell(
+                key: const Key('thread_studio_debug_trace_btn'),
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                onTap: () => unawaited(
+                  showAiRunTraceInspectorSheet(
+                    context,
+                    debugHub: ref.read(appDependenciesProvider).debugHub,
+                    featureFilter: _activeTab == AiStudioTab.summary
+                        ? 'threadSummary'
+                        : 'threadQa',
+                    titleContains: widget.selection.threadId,
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(5),
+                  child: Icon(
+                    FLucideIcons.activity,
+                    size: 13.5,
+                    color: tokens.accentAi,
+                  ),
+                ),
               ),
             ),
           ],
