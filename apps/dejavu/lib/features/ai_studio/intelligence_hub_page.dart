@@ -8,13 +8,13 @@ import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/ai_task_orchestrator.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
 import '../debug/debug_ai_run_inspector.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 import 'ai_studio_ui_bridge.dart';
-import 'forum_agent_context.dart';
-import 'forum_intelligence_source.dart';
+import 'ai_task_companion_widgets.dart';
 import 'intelligence_hub_widgets.dart';
 import 'markdown_editorial_view.dart';
 import 'streaming_markdown.dart';
@@ -62,25 +62,16 @@ class IntelligenceHubPage extends ConsumerStatefulWidget {
 }
 
 class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
-  late final ForumIntelligenceSource _intelSource = ForumIntelligenceSource(
-    ref.read(forumRepositoryProvider),
-    ref.read(summaryStoreProvider),
-    ref.read(hotRadarStoreProvider),
-    () => ref.read(boardIntelligenceProvider),
-  );
-
   late final DateTime _now = DateTime.now();
   late final List<String> _dates = <String>[
     for (var i = 0; i < 14; i++)
       localDateKey(DateTime(_now.year, _now.month, _now.day - i)),
   ];
-  late String _selectedDate = _dates.first;
   _HistoricalSubTab _historicalTab = _HistoricalSubTab.timeline;
 
   final Set<String> _datesWithFootprint = <String>{};
   LivingArtifact? _dailyArtifact;
   List<LivingArtifact> _dossiers = const <LivingArtifact>[];
-  String? _selectedDossierId;
 
   // Per-turn independent trajectory expansion state (`turn.id` -> expanded).
   final Map<String, bool> _qaTurnLedgerExpanded = <String, bool>{};
@@ -96,7 +87,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   String? _focusedSourceKey;
   EditorialCitationData? _dockedCitation;
 
-  // Composer dock & runtime streaming state.
+  // Composer dock state.
   final TextEditingController _composerCtrl = TextEditingController();
   final FocusNode _composerFocus = FocusNode();
   bool _globalAskMode = false;
@@ -113,36 +104,50 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   LlmReasoningEffort _effectiveComposerEffort(AppSettings settings) =>
       _composerEffortOverride ?? settings.llmReasoningEffort;
 
-  final AiTextBuffer _streamBuffer = AiTextBuffer();
-  bool _running = false;
-  LlmReasoningEffort? _activeRunEffort;
-  String _runningTarget = ''; // 'daily' | 'dossier' | 'qa'
-  EditorialAiProgressPhase _hairlinePhase = EditorialAiProgressPhase.idle;
-  AiStepLedgerSnapshot? _liveLedger;
-  LlmCancelToken? _cancelToken;
-  final Set<String> _skippedTools = <String>{};
-  Object? _error;
+  Object? _localError;
+  String? _concurrencyNotice;
   String? _toastNotice;
+  String? _loadedDailyDate;
 
   StreamSubscription<List<LivingArtifact>>? _dossiersSub;
   IntelligenceHubKeyboardHandle? _hubHandle;
 
+  String get _selectedDate {
+    final stored = ref.read(selectedHubDateProvider);
+    return _dates.contains(stored) ? stored : _dates.first;
+  }
+
   bool get _isToday => _selectedDate == _dates.first;
   String get _siteId => ref.read(forumRepositoryProvider).siteId;
 
-  LivingArtifact? get _selectedDossier {
+  String? get _selectedDossierId => ref.read(selectedHubDossierIdProvider);
+
+  LivingArtifact? _resolveSelectedDossier(String? selectedId) {
     if (_dossiers.isEmpty) return null;
-    if (_selectedDossierId != null) {
-      final hit = _dossiers
-          .where((d) => d.id == _selectedDossierId)
-          .firstOrNull;
+    if (selectedId != null) {
+      final hit = _dossiers.where((d) => d.id == selectedId).firstOrNull;
       if (hit != null) return hit;
+    }
+    // If selectedId belongs to an active/interrupted creating dossier not yet
+    // persisted, return null so the live/interrupted dossier card renders!
+    if (selectedId != null && selectedId.startsWith('dossier:')) {
+      final task = ref
+          .read(aiTaskOrchestratorProvider)
+          .taskById(AiTaskOrchestrator.dossierKey(selectedId));
+      if (task != null &&
+          (task.isRunning || task.isInterrupted || task.isFailed)) {
+        return null;
+      }
     }
     return _dossiers.first;
   }
 
-  LivingArtifact? _activeArtifact(IntelligenceHubTab tab) =>
-      tab == IntelligenceHubTab.daily ? _dailyArtifact : _selectedDossier;
+  LivingArtifact? _activeArtifact(
+    IntelligenceHubTab tab,
+    String? selectedDossierId,
+  ) => tab == IntelligenceHubTab.daily
+      ? _dailyArtifact
+      : _resolveSelectedDossier(selectedDossierId);
 
   @override
   void initState() {
@@ -160,12 +165,29 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
           if (!mounted) return;
           setState(() {
             _dossiers = list;
-            if (_selectedDossierId == null && list.isNotEmpty) {
-              _selectedDossierId = list.first.id;
-            }
           });
+          if (_selectedDossierId == null && list.isNotEmpty) {
+            ref.read(selectedHubDossierIdProvider.notifier).set(list.first.id);
+          }
         });
     unawaited(_loadInitialData());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncViewContext());
+  }
+
+  void _syncViewContext() {
+    if (!mounted) return;
+    final tab = ref.read(activeIntelligenceTabProvider);
+    ref
+        .read(aiTaskOrchestratorProvider.notifier)
+        .updateActiveViewContext(
+          AiActiveViewContext(
+            navTab: 1,
+            onThreadRoute: false,
+            hubDateKey: _selectedDate,
+            hubDossierId: _selectedDossierId,
+            hubTabIsDossiers: tab == IntelligenceHubTab.dossiers,
+          ),
+        );
   }
 
   void _onComposerFocusChanged() {
@@ -178,10 +200,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
 
   @override
   void dispose() {
+    // NEVER cancel orchestrator AI tasks here — tasks outlive tab switches!
     _composerFocus.removeListener(_onComposerFocusChanged);
-    _cancelToken?.cancel();
-    _dossiersSub?.cancel();
-    _streamBuffer.dispose();
+    unawaited(_dossiersSub?.cancel());
     _composerCtrl.dispose();
     _composerFocus.dispose();
     final handle = _hubHandle;
@@ -213,12 +234,13 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   Future<void> _loadInitialData() async {
     final repo = ref.read(forumRepositoryProvider);
     final store = ref.read(livingArtifactStoreProvider);
+    final targetDate = _selectedDate;
     final footprintDates = <String>{};
     for (final d in _dates.skip(1)) {
       final reads = await repo.loadDailyReads(d);
       if (reads.isNotEmpty) footprintDates.add(d);
     }
-    final daily = await store.loadDaily(_siteId, _selectedDate);
+    final daily = await store.loadDaily(_siteId, targetDate);
     final dossiers = await store.listByKind(
       _siteId,
       LivingArtifactKind.dossier,
@@ -229,176 +251,82 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         ..clear()
         ..addAll(footprintDates);
       _dailyArtifact = daily;
+      _loadedDailyDate = targetDate;
       _dossiers = dossiers;
-      if (_selectedDossierId == null && dossiers.isNotEmpty) {
-        _selectedDossierId = dossiers.first.id;
-      }
+    });
+    if (_selectedDossierId == null && dossiers.isNotEmpty) {
+      ref.read(selectedHubDossierIdProvider.notifier).set(dossiers.first.id);
+    }
+    _syncViewContext();
+  }
+
+  Future<void> _loadDailyForDate(String dateKey) async {
+    final store = ref.read(livingArtifactStoreProvider);
+    final loaded = await store.loadDaily(_siteId, dateKey);
+    if (!mounted || _selectedDate != dateKey) return;
+    setState(() {
+      _dailyArtifact = loaded;
+      _loadedDailyDate = dateKey;
     });
   }
 
   Future<void> _selectDate(String dateKey) async {
     if (dateKey == _selectedDate) return;
     unawaited(HapticFeedback.selectionClick());
+    ref.read(selectedHubDateProvider.notifier).set(dateKey);
     final store = ref.read(livingArtifactStoreProvider);
     final loaded = await store.loadDaily(_siteId, dateKey);
     if (!mounted) return;
     setState(() {
-      _selectedDate = dateKey;
       _dailyArtifact = loaded;
+      _loadedDailyDate = dateKey;
       _historicalTab = _HistoricalSubTab.timeline;
       _focusedSourceKey = null;
       _dockedCitation = null;
-      _error = null;
+      _localError = null;
+      _concurrencyNotice = null;
     });
+    _syncViewContext();
   }
 
-  Future<void> _selectDossier(LivingArtifact dossier) async {
+  Future<void> _selectDossierId(String dossierId) async {
     unawaited(HapticFeedback.selectionClick());
+    ref.read(selectedHubDossierIdProvider.notifier).set(dossierId);
     setState(() {
-      _selectedDossierId = dossier.id;
       _focusedSourceKey = null;
       _dockedCitation = null;
-      _error = null;
+      _localError = null;
+      _concurrencyNotice = null;
     });
-    if (dossier.unreadDeltaCount > 0) {
+    _syncViewContext();
+    final dossier = _dossiers.where((d) => d.id == dossierId).firstOrNull;
+    if (dossier != null && dossier.unreadDeltaCount > 0) {
       await ref
           .read(livingArtifactStoreProvider)
           .clearUnreadDelta(_siteId, dossier.id);
     }
   }
 
-  ForumResearchAgent? _buildAgent(
-    AppSettings settings, {
-    required String featureTag,
-    required LlmProvider provider,
-  }) {
-    final repo = ref.read(forumRepositoryProvider);
-    final store = ref.read(livingArtifactStoreProvider);
-    final promptRegistry = PromptRegistry(
-      store: ref.read(promptOverrideStoreProvider),
-      userInterests: settings.aiUserInterests,
-      definitions: ref.read(boardIntelligenceProvider).availablePrompts,
-    );
-    final forumCtx = ForumAgentContext(
-      repository: repo,
-      intelligenceSource: _intelSource,
-    );
-    return ForumResearchAgent(
-      request: EditorialRequest(
-        provider: provider,
-        usageLedger: ref.read(usageLedgerProvider),
-        model: settings.llmModel,
-        prompts: promptRegistry,
-        budget: settings.toBudgetConfig(),
-        webSearchConfig: settings.toWebSearchConfig(),
-      ),
-      store: store,
-      forum: forumCtx,
-      prompts: promptRegistry,
-    );
-  }
+  Future<void> _selectDossier(LivingArtifact dossier) =>
+      _selectDossierId(dossier.id);
 
-  LlmProvider? _createProvider(
-    AppSettings settings,
-    String featureTag, {
-    required LlmReasoningEffort effort,
-  }) {
-    final builder = widget.providerBuilder;
-    if (builder != null) {
-      return builder(settings.copyWith(llmReasoningEffort: effort));
-    }
-    return ref
-        .read(appDependenciesProvider)
-        .createLlmProvider(
-          settings,
-          featureTag: featureTag,
-          reasoningEffortOverride: effort,
-        );
-  }
-
-  void _stopGeneration() {
-    _cancelToken?.cancel();
-  }
-
-  Future<void> _runWithLifecycle({
-    required String target,
-    required String featureTag,
-    required LlmReasoningEffort effort,
-    required Future<void> Function(
-      ForumResearchAgent agent,
-      LlmCancelToken token,
-      bool webOn,
-    )
-    action,
-  }) async {
-    if (_running) return;
-    final settings = ref.read(appSettingsProvider);
-    final webConfig = settings.toWebSearchConfig();
-    final provider = _createProvider(settings, featureTag, effort: effort);
-    if (provider == null) {
+  void _handleStartResult(AiTaskStartResult result) {
+    if (result.status == AiTaskStartStatus.concurrencyFull) {
       setState(() {
-        _error = '尚未配置 AI 模型密钥，请前往「设置 → AI 引擎」完成配置。';
+        _concurrencyNotice = result.message;
+        _localError = null;
       });
-      return;
-    }
-    final agent = _buildAgent(
-      settings,
-      featureTag: featureTag,
-      provider: provider,
-    );
-    if (agent == null) {
-      provider.close();
-      return;
-    }
-    final token = LlmCancelToken();
-    _skippedTools.clear();
-    _streamBuffer.clear();
-    setState(() {
-      _running = true;
-      _activeRunEffort = effort;
-      _runningTarget = target;
-      _error = null;
-      _toastNotice = null;
-      _cancelToken = token;
-      _hairlinePhase = EditorialAiProgressPhase.tooling;
-      _liveLedger = AiStepLedgerSnapshot(
-        phase: AiRunPhase.preparing,
-        steps: const <AiStepEntry>[],
-        elapsedMs: 0,
-        headline: '正在规划查阅路径…',
-        effortLabel: effort == LlmReasoningEffort.auto
-            ? null
-            : effort.shortLabel,
-      );
-    });
-
-    try {
-      await action(agent, token, webConfig.isEnabled);
-      if (!mounted) return;
+    } else if (result.status == AiTaskStartStatus.unconfigured) {
       setState(() {
-        _hairlinePhase = EditorialAiProgressPhase.completed;
+        _localError = result.message ?? '尚未配置 AI 模型密钥，请前往「设置 → AI 引擎」完成配置。';
+        _concurrencyNotice = null;
       });
-    } on LlmCancelledException {
-      if (!mounted) return;
+    } else {
       setState(() {
-        _hairlinePhase = EditorialAiProgressPhase.cancelled;
+        _localError = null;
+        _concurrencyNotice = null;
+        _toastNotice = null;
       });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e;
-        _hairlinePhase = EditorialAiProgressPhase.failed;
-      });
-    } finally {
-      provider.close();
-      if (mounted) {
-        setState(() {
-          _running = false;
-          _activeRunEffort = null;
-          _runningTarget = '';
-          _cancelToken = null;
-        });
-      }
     }
   }
 
@@ -406,36 +334,15 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     final targetDate = _selectedDate;
     final isToday = _isToday;
     final settings = ref.read(appSettingsProvider);
-    await _runWithLifecycle(
-      target: 'daily',
-      featureTag: isToday ? 'dailyChronicle' : 'dailyRecap',
-      effort: _effectiveDailyEffort(settings),
-      action: (agent, token, webOn) async {
-        final result = isToday
-            ? await agent.runDailyDelta(
-                dateKey: targetDate,
-                webSearchEnabled: webOn,
-                cancelToken: token,
-                onLedger: _handleLedgerUpdate,
-                onDelta: _handleStreamDelta,
-                onToolSkipRequested: _skippedTools.contains,
-              )
-            : await agent.runHistoricalDaily(
-                dateKey: targetDate,
-                webSearchEnabled: webOn,
-                cancelToken: token,
-                onLedger: _handleLedgerUpdate,
-                onDelta: _handleStreamDelta,
-                onToolSkipRequested: _skippedTools.contains,
-              );
-        if (!mounted) return;
-        setState(() {
-          if (_selectedDate == targetDate) {
-            _dailyArtifact = result;
-          }
-        });
-      },
-    );
+    final res = ref
+        .read(aiTaskOrchestratorProvider.notifier)
+        .startDailyRun(
+          dateKey: targetDate,
+          isToday: isToday,
+          effort: _effectiveDailyEffort(settings),
+          providerBuilder: widget.providerBuilder,
+        );
+    _handleStartResult(res);
   }
 
   Future<void> _triggerNewDossierResearch(
@@ -453,52 +360,34 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     ref
         .read(activeIntelligenceTabProvider.notifier)
         .set(IntelligenceHubTab.dossiers);
-    await _runWithLifecycle(
-      target: 'dossier',
-      featureTag: 'livingDossier',
-      effort: req.reasoningEffort,
-      action: (agent, token, webOn) async {
-        final created = await agent.runDossierResearch(
+    final res = ref
+        .read(aiTaskOrchestratorProvider.notifier)
+        .startDossierResearch(
           title: req.title,
           brief: req.brief,
           pinned: req.pinned,
           boardScope: req.boardScope,
-          webSearchEnabled: webOn,
           existingId: existingId,
-          cancelToken: token,
-          onLedger: _handleLedgerUpdate,
-          onDelta: _handleStreamDelta,
-          onToolSkipRequested: _skippedTools.contains,
+          effort: req.reasoningEffort,
+          providerBuilder: widget.providerBuilder,
         );
-        if (!mounted) return;
-        setState(() {
-          _selectedDossierId = created.id;
-        });
-      },
-    );
+    _handleStartResult(res);
+    if (res.accepted && res.taskId != null) {
+      ref.read(selectedHubDossierIdProvider.notifier).set(res.taskId);
+      _syncViewContext();
+    }
   }
 
   Future<void> _refreshSelectedDossier(LivingArtifact dossier) async {
     final settings = ref.read(appSettingsProvider);
-    await _runWithLifecycle(
-      target: 'dossier',
-      featureTag: 'livingDossier',
-      effort: _effectiveDossierEffort(settings),
-      action: (agent, token, webOn) async {
-        final updated = await agent.refreshLivingDossier(
-          dossier,
-          webSearchEnabled: webOn,
-          cancelToken: token,
-          onLedger: _handleLedgerUpdate,
-          onDelta: _handleStreamDelta,
-          onToolSkipRequested: _skippedTools.contains,
+    final res = ref
+        .read(aiTaskOrchestratorProvider.notifier)
+        .startDossierRefresh(
+          dossier: dossier,
+          effort: _effectiveDossierEffort(settings),
+          providerBuilder: widget.providerBuilder,
         );
-        if (!mounted) return;
-        setState(() {
-          _selectedDossierId = updated.id;
-        });
-      },
-    );
+    _handleStartResult(res);
   }
 
   Future<void> _togglePinDossier(LivingArtifact dossier) async {
@@ -531,47 +420,19 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     _composerCtrl.clear();
     final settings = ref.read(appSettingsProvider);
     final tab = ref.read(activeIntelligenceTabProvider);
-    final current = _activeArtifact(tab);
+    final current = _activeArtifact(tab, _selectedDossierId);
     final useGlobal = forceGlobal ?? (_globalAskMode || current == null);
-
-    await _runWithLifecycle(
-      target: 'qa',
-      featureTag: 'forumGlobalQa',
-      effort: effortOverride ?? _effectiveComposerEffort(settings),
-      action: (agent, token, webOn) async {
-        final updated = (useGlobal || current == null)
-            ? await agent.askForumGlobal(
-                question: q,
-                attachToArtifact: current,
-                webSearchEnabled: webOn,
-                cancelToken: token,
-                onLedger: _handleLedgerUpdate,
-                onDelta: _handleStreamDelta,
-                onToolSkipRequested: _skippedTools.contains,
-              )
-            : await agent.askArtifact(
-                artifact: current,
-                question: q,
-                webSearchEnabled: webOn,
-                cancelToken: token,
-                onLedger: _handleLedgerUpdate,
-                onDelta: _handleStreamDelta,
-                onToolSkipRequested: _skippedTools.contains,
-              );
-        if (!mounted) return;
-        setState(() {
-          if (tab == IntelligenceHubTab.daily &&
-              updated.kind == LivingArtifactKind.daily) {
-            _dailyArtifact = updated;
-          } else if (updated.kind == LivingArtifactKind.dossier) {
-            _selectedDossierId = updated.id;
-          } else if (updated.kind == LivingArtifactKind.adHocQa &&
-              current == null) {
-            _dailyArtifact = updated;
-          }
-        });
-      },
-    );
+    final res = ref
+        .read(aiTaskOrchestratorProvider.notifier)
+        .startHubQuestion(
+          question: q,
+          targetArtifact: current,
+          forceGlobal: useGlobal,
+          currentDateKey: _selectedDate,
+          effort: effortOverride ?? _effectiveComposerEffort(settings),
+          providerBuilder: widget.providerBuilder,
+        );
+    _handleStartResult(res);
   }
 
   Future<void> _promoteTurnToDossier(
@@ -609,10 +470,11 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     ref
         .read(activeIntelligenceTabProvider.notifier)
         .set(IntelligenceHubTab.dossiers);
+    ref.read(selectedHubDossierIdProvider.notifier).set(dossier.id);
     setState(() {
-      _selectedDossierId = dossier.id;
       _toastNotice = '已升格为专题档案，完整保留正文、来源与轨迹';
     });
+    _syncViewContext();
   }
 
   Future<void> _openNewDossierOrAskSheet({
@@ -640,34 +502,6 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     );
     if (req == null || !mounted) return;
     await _triggerNewDossierResearch(req);
-  }
-
-  void _handleLedgerUpdate(AiStepLedgerSnapshot snapshot) {
-    if (!mounted) return;
-    final activeEffort = _activeRunEffort;
-    final resolvedEffort =
-        snapshot.effortLabel ??
-        (activeEffort != null && activeEffort != LlmReasoningEffort.auto
-            ? activeEffort.shortLabel
-            : null);
-    setState(() {
-      _liveLedger = resolvedEffort == snapshot.effortLabel
-          ? snapshot
-          : AiStepLedgerSnapshot(
-              phase: snapshot.phase,
-              steps: snapshot.steps,
-              elapsedMs: snapshot.elapsedMs,
-              headline: snapshot.headline,
-              receiptSummary: snapshot.receiptSummary,
-              effortLabel: resolvedEffort,
-              fraction: snapshot.fraction,
-            );
-      _hairlinePhase = mapAiRunPhase(snapshot.phase);
-    });
-  }
-
-  void _handleStreamDelta(String delta) {
-    _streamBuffer.append(delta);
   }
 
   void _openThreadById(
@@ -747,8 +581,145 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final tab = ref.watch(activeIntelligenceTabProvider);
+    final selectedDateRaw = ref.watch(selectedHubDateProvider);
+    final selectedDate = _dates.contains(selectedDateRaw)
+        ? selectedDateRaw
+        : _dates.first;
+    final selectedDossierId = ref.watch(selectedHubDossierIdProvider);
     final settings = ref.watch(appSettingsProvider);
-    final activeArtifact = _activeArtifact(tab);
+    final orchestratorState = ref.watch(aiTaskOrchestratorProvider);
+    final orchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
+
+    // Schedule daily load only when date changes AND not already in-flight.
+    if (_loadedDailyDate != selectedDate) {
+      _loadedDailyDate = selectedDate;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_loadDailyForDate(selectedDate));
+      });
+    }
+
+    // Listen for completed daily / QA tasks so local _dailyArtifact refreshes seamlessly.
+    ref.listen<AiOrchestratorState>(aiTaskOrchestratorProvider, (prev, next) {
+      final dailyTask = next.taskById(
+        AiTaskOrchestrator.dailyKey(selectedDate),
+      );
+      final prevDaily = prev?.taskById(
+        AiTaskOrchestrator.dailyKey(selectedDate),
+      );
+      if (dailyTask != null &&
+          dailyTask.isCompleted &&
+          dailyTask.resultArtifact != null &&
+          (dailyTask.updatedAtMs != prevDaily?.updatedAtMs ||
+              prevDaily?.status != AiTaskStatus.completed)) {
+        if (mounted) {
+          setState(() => _dailyArtifact = dailyTask.resultArtifact);
+        }
+      }
+      final gqa = next.taskById(AiTaskOrchestrator.globalQaKey);
+      final prevGqa = prev?.taskById(AiTaskOrchestrator.globalQaKey);
+      if (gqa != null &&
+          gqa.isCompleted &&
+          gqa.resultArtifact != null &&
+          (gqa.updatedAtMs != prevGqa?.updatedAtMs ||
+              prevGqa?.status != AiTaskStatus.completed)) {
+        final art = gqa.resultArtifact!;
+        if (mounted) {
+          if (art.kind == LivingArtifactKind.daily &&
+              art.dateKey == selectedDate) {
+            setState(() => _dailyArtifact = art);
+          } else if (art.kind == LivingArtifactKind.dossier) {
+            ref.read(selectedHubDossierIdProvider.notifier).set(art.id);
+          } else if (art.kind == LivingArtifactKind.adHocQa &&
+              _dailyArtifact == null) {
+            setState(() => _dailyArtifact = art);
+          }
+        }
+      }
+      final currentArt = _activeArtifact(tab, selectedDossierId);
+      if (currentArt != null) {
+        final aqa = next.taskById(
+          AiTaskOrchestrator.artifactQaKey(currentArt.id),
+        );
+        final prevAqa = prev?.taskById(
+          AiTaskOrchestrator.artifactQaKey(currentArt.id),
+        );
+        if (aqa != null &&
+            aqa.isCompleted &&
+            aqa.resultArtifact != null &&
+            (aqa.updatedAtMs != prevAqa?.updatedAtMs ||
+                prevAqa?.status != AiTaskStatus.completed)) {
+          if (mounted && aqa.resultArtifact!.kind == LivingArtifactKind.daily) {
+            setState(() => _dailyArtifact = aqa.resultArtifact);
+          }
+        }
+      }
+    });
+
+    final activeArtifact = _activeArtifact(tab, selectedDossierId);
+    final dailyTask = orchestratorState.taskById(
+      AiTaskOrchestrator.dailyKey(selectedDate),
+    );
+    final creatingDossierTasks =
+        orchestratorState.tasks.values
+            .where(
+              (t) =>
+                  (t.isRunning || t.isInterrupted) &&
+                  t.kind == AiTaskKind.dossierCreate &&
+                  !_dossiers.any((d) => d.id == t.targetRoute.dossierId),
+            )
+            .toList()
+          ..sort((a, b) => b.startedAtMs.compareTo(a.startedAtMs));
+
+    final selectedDossierTask = () {
+      if (selectedDossierId != null) {
+        final hit = orchestratorState.taskById(
+          AiTaskOrchestrator.dossierKey(selectedDossierId),
+        );
+        if (hit != null) return hit;
+      }
+      if (activeArtifact != null &&
+          activeArtifact.kind == LivingArtifactKind.dossier) {
+        return orchestratorState.taskById(
+          AiTaskOrchestrator.dossierKey(activeArtifact.id),
+        );
+      }
+      return creatingDossierTasks.firstOrNull;
+    }();
+
+    final qaTask = () {
+      if (activeArtifact != null) {
+        final artQa = orchestratorState.taskById(
+          AiTaskOrchestrator.artifactQaKey(activeArtifact.id),
+        );
+        if (artQa != null && (artQa.isRunning || artQa.isFailed)) return artQa;
+      }
+      final gqa = orchestratorState.taskById(AiTaskOrchestrator.globalQaKey);
+      if (gqa != null && (gqa.isRunning || gqa.isFailed)) return gqa;
+      return null;
+    }();
+
+    final visibleRunningTask = tab == IntelligenceHubTab.daily
+        ? ((dailyTask?.isRunning ?? false)
+              ? dailyTask
+              : ((qaTask?.isRunning ?? false) ? qaTask : null))
+        : ((selectedDossierTask?.isRunning ?? false)
+              ? selectedDossierTask
+              : ((qaTask?.isRunning ?? false) ? qaTask : null));
+
+    final hairlinePhase = visibleRunningTask != null
+        ? mapAiRunPhase(visibleRunningTask.ledger?.phase ?? AiRunPhase.tooling)
+        : EditorialAiProgressPhase.idle;
+
+    final activeError =
+        _localError ??
+        (tab == IntelligenceHubTab.daily
+            ? (dailyTask?.isFailed == true
+                  ? dailyTask!.error
+                  : (qaTask?.isFailed == true ? qaTask!.error : null))
+            : (selectedDossierTask?.isFailed == true
+                  ? selectedDossierTask!.error
+                  : (qaTask?.isFailed == true ? qaTask!.error : null)));
+
     final sources =
         activeArtifact?.payload.sources ?? const <ArtifactSourceEntry>[];
     final width = MediaQuery.sizeOf(context).width;
@@ -770,14 +741,27 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             sourceCount: sources.length,
             isWide: isWide,
             sources: sources,
+            hairlinePhase: hairlinePhase,
+            orchestratorState: orchestratorState,
+            creatingDossierCount: creatingDossierTasks.length,
           ),
-          if (tab == IntelligenceHubTab.daily) _buildDateRuler(tokens, type),
+          if (tab == IntelligenceHubTab.daily)
+            _buildDateRuler(tokens, type, selectedDate: selectedDate),
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 if (tab == IntelligenceHubTab.dossiers && isWide)
-                  _buildDossierDirectoryRail(tokens, type),
+                  _buildDossierDirectoryRail(
+                    tokens,
+                    type,
+                    selectedDossierId:
+                        selectedDossierId ??
+                        activeArtifact?.id ??
+                        creatingDossierTasks.firstOrNull?.targetRoute.dossierId,
+                    creatingDossierTasks: creatingDossierTasks,
+                    orchestratorState: orchestratorState,
+                  ),
                 Expanded(
                   child: Column(
                     children: <Widget>[
@@ -788,6 +772,10 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                 tokens: tokens,
                                 type: type,
                                 settings: settings,
+                                selectedDate: selectedDate,
+                                dailyTask: dailyTask,
+                                qaTask: qaTask,
+                                activeError: activeError,
                                 focusedSource: focusedSource,
                                 citationsMap: _citationsMapFor(activeArtifact),
                               )
@@ -797,6 +785,14 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                 type: type,
                                 settings: settings,
                                 isWide: isWide,
+                                dossier: _resolveSelectedDossier(
+                                  selectedDossierId,
+                                ),
+                                selectedDossierId: selectedDossierId,
+                                selectedDossierTask: selectedDossierTask,
+                                creatingDossierTasks: creatingDossierTasks,
+                                qaTask: qaTask,
+                                activeError: activeError,
                                 focusedSource: focusedSource,
                                 citationsMap: _citationsMapFor(activeArtifact),
                               ),
@@ -825,14 +821,16 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                               ? null
                               : effort,
                         ),
-                        isRunning: _running && _runningTarget == 'qa',
+                        isRunning: qaTask?.isRunning ?? false,
                         suggestedFollowups:
                             activeArtifact?.payload.suggestedFollowups ??
                             const <String>[],
                         onTapFollowup: (q) => unawaited(_submitQuestion(q)),
                         onSubmit: () =>
                             unawaited(_submitQuestion(_composerCtrl.text)),
-                        onStop: _stopGeneration,
+                        onStop: () {
+                          if (qaTask != null) orchestrator.cancel(qaTask.id);
+                        },
                       ),
                     ],
                   ),
@@ -853,6 +851,64 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     );
   }
 
+  bool _hasExternalOrMultiTasks(AiOrchestratorState orchestratorState) {
+    if (orchestratorState.activeCount >= 2 ||
+        orchestratorState.interruptedTasks.isNotEmpty) {
+      return true;
+    }
+    return orchestratorState.runningTasks.any((t) => t.kind.isThreadTask) ||
+        orchestratorState.unreadCompletedTasks.any((t) => t.kind.isThreadTask);
+  }
+
+  Widget _buildMobileHubQueueChip(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    AiOrchestratorState orchestratorState,
+  ) {
+    final running = orchestratorState.activeCount;
+    final unread = orchestratorState.unreadCompletedTasks.length;
+    final isRunning = running > 0;
+    final fg = isRunning ? tokens.accentAi : tokens.semanticPositive;
+    final label = isRunning
+        ? '队列 $running/${orchestratorState.maxConcurrency}'
+        : '已成稿 $unread';
+    return InkWell(
+      key: const Key('hub_queue_btn'),
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+      onTap: () {
+        unawaited(HapticFeedback.selectionClick());
+        ref.read(aiTaskNavigationHandleProvider).openQueueSheet?.call();
+      },
+      child: Container(
+        height: 28,
+        padding: const EdgeInsets.symmetric(horizontal: 9),
+        decoration: BoxDecoration(
+          color: tokens.softTint(fg),
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+          border: Border.all(color: tokens.softBorder(fg)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (isRunning)
+              AiStatusBreathingDot(running: true, size: 5.5, color: fg)
+            else
+              Icon(FLucideIcons.check, size: 11.5, color: fg),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: type.metaMono.copyWith(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: fg,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _toggleFocusSource(String key) {
     unawaited(HapticFeedback.selectionClick());
     setState(() {
@@ -868,8 +924,21 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     required int sourceCount,
     required bool isWide,
     required List<ArtifactSourceEntry> sources,
+    required EditorialAiProgressPhase hairlinePhase,
+    required AiOrchestratorState orchestratorState,
+    required int creatingDossierCount,
   }) {
     final hasFocus = _focusedSourceKey != null;
+    final showDailyDot =
+        tab != IntelligenceHubTab.daily &&
+        (orchestratorState.hasRunningDaily || orchestratorState.hasUnreadDaily);
+    final dailyDotRunning = orchestratorState.hasRunningDaily;
+    final showDossierDot =
+        tab != IntelligenceHubTab.dossiers &&
+        (orchestratorState.hasRunningDossier ||
+            orchestratorState.hasUnreadDossier);
+    final dossierDotRunning = orchestratorState.hasRunningDossier;
+
     return SafeArea(
       bottom: false,
       child: Stack(
@@ -921,18 +990,26 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                       ),
                       _TwoCorePillSwitch(
                         active: tab,
-                        dossierCount: _dossiers.length,
+                        dossierCount: _dossiers.length + creatingDossierCount,
+                        showDailyDot: showDailyDot,
+                        dailyDotRunning: dailyDotRunning,
+                        showDossierDot: showDossierDot,
+                        dossierDotRunning: dossierDotRunning,
                         onChange: (next) {
                           if (next == tab) return;
                           unawaited(HapticFeedback.selectionClick());
                           setState(() {
                             _focusedSourceKey = null;
                             _dockedCitation = null;
-                            _error = null;
+                            _localError = null;
+                            _concurrencyNotice = null;
                           });
                           ref
                               .read(activeIntelligenceTabProvider.notifier)
                               .set(next);
+                          WidgetsBinding.instance.addPostFrameCallback(
+                            (_) => _syncViewContext(),
+                          );
                         },
                       ),
                     ],
@@ -988,6 +1065,13 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                           }
                         },
                       ),
+                      if (!isWide &&
+                          _hasExternalOrMultiTasks(orchestratorState))
+                        _buildMobileHubQueueChip(
+                          tokens,
+                          type,
+                          orchestratorState,
+                        ),
                     ],
                   ),
                 ],
@@ -999,14 +1083,18 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             right: 0,
             bottom: 0,
             height: 2,
-            child: EditorialAiHairline(phase: _hairlinePhase),
+            child: EditorialAiHairline(phase: hairlinePhase),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildDateRuler(DejavuThemeTokens tokens, DejavuTypography type) {
+  Widget _buildDateRuler(
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    required String selectedDate,
+  }) {
     return Container(
       height: 40,
       decoration: BoxDecoration(
@@ -1021,7 +1109,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         itemBuilder: (context, index) {
           final dateKey = _dates[index];
           final isToday = index == 0;
-          final active = dateKey == _selectedDate;
+          final active = dateKey == selectedDate;
           final hasFp = !isToday && _datesWithFootprint.contains(dateKey);
           final label = isToday
               ? '今日 · 增量'
@@ -1086,16 +1174,22 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     required DejavuThemeTokens tokens,
     required DejavuTypography type,
     required AppSettings settings,
+    required String selectedDate,
+    required AiManagedTask? dailyTask,
+    required AiManagedTask? qaTask,
+    required Object? activeError,
     required ArtifactSourceEntry? focusedSource,
     required Map<String, EditorialCitationData> citationsMap,
   }) {
+    final isToday = selectedDate == _dates.first;
+    final dailyRunning = dailyTask?.isRunning ?? false;
     final artifact = _dailyArtifact;
     final entries =
         artifact?.payload.timelineEntries ?? const <TimelineDeltaEntry>[];
     final recap = artifact?.payload.recap;
     final hasFootprint =
-        !_isToday &&
-        (_datesWithFootprint.contains(_selectedDate) || recap != null);
+        !isToday &&
+        (_datesWithFootprint.contains(selectedDate) || recap != null);
     final pinnedWithDelta = _dossiers.where((d) => d.pinned).toList();
 
     final watermarkTime = artifact != null && artifact.watermarkMs > 0
@@ -1117,6 +1211,17 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
+              if (_concurrencyNotice != null) ...<Widget>[
+                AiConcurrencyLimitBanner(
+                  message: _concurrencyNotice!,
+                  onDismiss: () => setState(() => _concurrencyNotice = null),
+                  onManageQueue: () => ref
+                      .read(aiTaskNavigationHandleProvider)
+                      .openQueueSheet
+                      ?.call(),
+                ),
+                const SizedBox(height: 12),
+              ],
               if (_toastNotice != null) ...<Widget>[
                 EditorialStatusBanner(
                   message: _toastNotice!,
@@ -1126,8 +1231,12 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                 ),
                 const SizedBox(height: 12),
               ],
-              if (_error != null) ...<Widget>[
-                _buildErrorBanner(tokens, type),
+              if (dailyTask != null && dailyTask.isInterrupted) ...<Widget>[
+                _buildInterruptedTaskBanner(dailyTask),
+                const SizedBox(height: 12),
+              ],
+              if (activeError != null) ...<Widget>[
+                _buildErrorBanner(tokens, type, activeError),
                 const SizedBox(height: 12),
               ],
               if (focusedSource != null) ...<Widget>[
@@ -1152,14 +1261,14 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        _isToday
+                        isToday
                             ? 'TODAY LIVE CHRONICLE'
-                            : 'HISTORICAL CHRONICLE · $_selectedDate',
+                            : 'HISTORICAL CHRONICLE · $selectedDate',
                         style: type.microCaps.copyWith(color: tokens.accentAi),
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        _isToday ? '今日活版时间轴' : '$_selectedDate 社区日报',
+                        isToday ? '今日活版时间轴' : '$selectedDate 社区日报',
                         style: type.masthead.copyWith(fontSize: 22),
                       ),
                     ],
@@ -1183,7 +1292,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                         selected: _effectiveDailyEffort(settings),
                         isLocalOverride: _dailyEffortOverride != null,
                         compact: true,
-                        enabled: !_running,
+                        enabled: !dailyRunning,
                         onChanged: (effort) => setState(
                           () => _dailyEffortOverride =
                               effort == settings.llmReasoningEffort
@@ -1193,12 +1302,12 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                       ),
                       EditorialButton(
                         key: const Key('daily_check_delta_btn'),
-                        label: _isToday
+                        label: isToday
                             ? '✦ 检查此刻新增量'
                             : (artifact == null ? '✦ 生成该日日报' : '↻ 重新编撰'),
                         compact: true,
                         variant: EditorialButtonVariant.ai,
-                        onPressed: _running
+                        onPressed: dailyRunning
                             ? null
                             : () => unawaited(_triggerDailyRun()),
                       ),
@@ -1208,9 +1317,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
               ),
               const SizedBox(height: 10),
               EditorialDatelineRule(
-                leading: _isToday
-                    ? '最新水位 $watermarkTime'
-                    : '归档刊期 $_selectedDate',
+                leading: isToday ? '最新水位 $watermarkTime' : '归档刊期 $selectedDate',
                 trailing: '累计 ${entries.length} 期增量',
               ),
               // Historical underline sub-tab bar (ONLY when date has footprint!)
@@ -1236,13 +1343,15 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                 _buildLiveTimelineView(
                   tokens: tokens,
                   type: type,
+                  isToday: isToday,
+                  dailyTask: dailyTask,
                   entries: entries,
                   citationsMap: citationsMap,
                   watermarkTime: watermarkTime,
                 ),
 
               // Today bottom exclusive Pinned Dossiers section
-              if (_isToday && pinnedWithDelta.isNotEmpty) ...<Widget>[
+              if (isToday && pinnedWithDelta.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 22),
                 _buildPinnedTrackersShelf(
                   tokens: tokens,
@@ -1261,9 +1370,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                   citationsMap: citationsMap,
                 ),
               ],
-              if (_running && _runningTarget == 'qa') ...<Widget>[
+              if (qaTask != null && qaTask.isRunning) ...<Widget>[
                 const SizedBox(height: 18),
-                _buildRunningQaPlaceholder(tokens, type),
+                _buildRunningQaPlaceholder(tokens, type, qaTask),
               ],
             ],
           ),
@@ -1272,11 +1381,64 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     );
   }
 
+  Widget _buildInterruptedTaskBanner(AiManagedTask task) {
+    final orchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
+    return DejavuSurface(
+      key: Key('interrupted_task_banner_${task.id}'),
+      color: DejavuThemeTokens.of(context).semanticDangerSoft,
+      borderColor: DejavuThemeTokens.of(context).semanticDangerBorder,
+      padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 8,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          Text(
+            '${task.title} · ${task.currentStepHeadline}',
+            style: DejavuTypography.of(context).uiLabel.copyWith(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: DejavuThemeTokens.of(context).inkPrimary,
+            ),
+          ),
+          Wrap(
+            spacing: 6,
+            children: <Widget>[
+              EditorialButton(
+                label: '一键重跑',
+                icon: FLucideIcons.refreshCw,
+                compact: true,
+                variant: EditorialButtonVariant.ai,
+                onPressed: () => unawaited(() async {
+                  final res = await orchestrator.replayInterruptedTask(
+                    task.id,
+                    providerBuilder: widget.providerBuilder,
+                  );
+                  if (mounted) _handleStartResult(res);
+                }()),
+              ),
+              EditorialButton(
+                label: '丢弃',
+                compact: true,
+                variant: EditorialButtonVariant.subtle,
+                onPressed: () => orchestrator.dismissTask(task.id),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildRunningQaPlaceholder(
     DejavuThemeTokens tokens,
     DejavuTypography type,
+    AiManagedTask qaTask,
   ) {
-    final snap = _liveLedger;
+    final snap = qaTask.ledger;
+    final orchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
+    final buffer = orchestrator.streamBufferFor(qaTask.id);
     return Container(
       key: const Key('qa_running_placeholder'),
       padding: const EdgeInsets.only(left: 12),
@@ -1293,16 +1455,25 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
               phase: mapAiRunPhase(snap.phase),
               headline: snap.headline ?? '正在检索论坛与核验回答…',
               steps: mapAiStepEntries(snap.steps),
-              elapsedMs: snap.elapsedMs,
+              elapsedMs: qaTask.liveElapsedMs(
+                DateTime.now().toUtc().millisecondsSinceEpoch,
+              ),
               effortLabel: snap.effortLabel,
               initiallyExpanded: true,
-              onStop: _stopGeneration,
-              onSkipTool: (tool) => setState(() => _skippedTools.add(tool)),
+              onStop: () => orchestrator.cancel(qaTask.id),
+              onSkipTool: (tool) =>
+                  orchestrator.requestSkipTool(qaTask.id, tool),
             ),
-          StreamingAiMarkdown(
-            buffer: _streamBuffer,
-            placeholder: const SizedBox.shrink(),
-          ),
+          if (buffer != null)
+            StreamingAiMarkdown(
+              buffer: buffer,
+              placeholder: const SizedBox.shrink(),
+            )
+          else if (qaTask.streamedText.isNotEmpty)
+            AiEditorialMarkdownView(
+              markdown: qaTask.streamedText,
+              isStreaming: true,
+            ),
         ],
       ),
     );
@@ -1311,11 +1482,13 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   Widget _buildLiveTimelineView({
     required DejavuThemeTokens tokens,
     required DejavuTypography type,
+    required bool isToday,
+    required AiManagedTask? dailyTask,
     required List<TimelineDeltaEntry> entries,
     required Map<String, EditorialCitationData> citationsMap,
     required String watermarkTime,
   }) {
-    final showRunningNode = _running && _runningTarget == 'daily';
+    final showRunningNode = dailyTask?.isRunning ?? false;
     if (!showRunningNode && entries.isEmpty) {
       return DejavuSurface(
         padding: const EdgeInsets.all(20),
@@ -1323,12 +1496,12 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text(
-              _isToday ? '今日尚无增量节点' : '该日尚未生成归档时间轴',
+              isToday ? '今日尚无增量节点' : '该日尚未生成归档时间轴',
               style: type.sectionHeading.copyWith(fontSize: 16),
             ),
             const SizedBox(height: 6),
             Text(
-              '点击上方「${_isToday ? '✦ 检查此刻新增量' : '✦ 生成该日日报'}」，AI 将自动比对版块增量与热帖动态，在本地持久化可独立复查轨迹的活版时间轴。',
+              '点击上方「${isToday ? '✦ 检查此刻新增量' : '✦ 生成该日日报'}」，AI 将自动比对版块增量与热帖动态，在本地持久化可独立复查轨迹的活版时间轴。',
               style: type.quoteBody.copyWith(color: tokens.inkSecondary),
             ),
           ],
@@ -1339,7 +1512,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        if (showRunningNode) _buildRunningTimelinePlaceholder(tokens, type),
+        if (showRunningNode && dailyTask != null)
+          _buildRunningTimelinePlaceholder(tokens, type, dailyTask),
         for (var i = 0; i < entries.length; i++)
           _TimelineDeltaNodeCard(
             entry: entries[i],
@@ -1406,8 +1580,11 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   Widget _buildRunningTimelinePlaceholder(
     DejavuThemeTokens tokens,
     DejavuTypography type,
+    AiManagedTask dailyTask,
   ) {
-    final snap = _liveLedger;
+    final snap = dailyTask.ledger;
+    final orchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
+    final buffer = orchestrator.streamBufferFor(dailyTask.id);
     return Stack(
       key: const Key('timeline_running_node'),
       children: <Widget>[
@@ -1449,16 +1626,25 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                   phase: mapAiRunPhase(snap.phase),
                   headline: snap.headline ?? '正在规划查阅路径…',
                   steps: mapAiStepEntries(snap.steps),
-                  elapsedMs: snap.elapsedMs,
+                  elapsedMs: dailyTask.liveElapsedMs(
+                    DateTime.now().toUtc().millisecondsSinceEpoch,
+                  ),
                   effortLabel: snap.effortLabel,
                   initiallyExpanded: true,
-                  onStop: _stopGeneration,
-                  onSkipTool: (tool) => setState(() => _skippedTools.add(tool)),
+                  onStop: () => orchestrator.cancel(dailyTask.id),
+                  onSkipTool: (tool) =>
+                      orchestrator.requestSkipTool(dailyTask.id, tool),
                 ),
-              StreamingAiMarkdown(
-                buffer: _streamBuffer,
-                placeholder: const SizedBox.shrink(),
-              ),
+              if (buffer != null)
+                StreamingAiMarkdown(
+                  buffer: buffer,
+                  placeholder: const SizedBox.shrink(),
+                )
+              else if (dailyTask.streamedText.isNotEmpty)
+                AiEditorialMarkdownView(
+                  markdown: dailyTask.streamedText,
+                  isStreaming: true,
+                ),
             ],
           ),
         ),
@@ -2048,11 +2234,13 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
 
   Widget _buildDossierDirectoryRail(
     DejavuThemeTokens tokens,
-    DejavuTypography type,
-  ) {
+    DejavuTypography type, {
+    required String? selectedDossierId,
+    required List<AiManagedTask> creatingDossierTasks,
+    required AiOrchestratorState orchestratorState,
+  }) {
     final pinned = _dossiers.where((d) => d.pinned).toList();
     final oneOff = _dossiers.where((d) => !d.pinned).toList();
-    final selectedId = _selectedDossier?.id;
 
     return Container(
       key: const Key('dossier_directory_rail'),
@@ -2075,7 +2263,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
           ),
           Divider(height: 1, color: tokens.borderSubtle),
           Expanded(
-            child: _dossiers.isEmpty
+            child: (_dossiers.isEmpty && creatingDossierTasks.isEmpty)
                 ? Padding(
                     padding: const EdgeInsets.all(14),
                     child: Text(
@@ -2092,6 +2280,28 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                       vertical: 10,
                     ),
                     children: <Widget>[
+                      if (creatingDossierTasks.isNotEmpty) ...<Widget>[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+                          child: Text(
+                            '● 正在编研',
+                            style: type.microCaps.copyWith(
+                              color: tokens.accentAi,
+                            ),
+                          ),
+                        ),
+                        for (final task in creatingDossierTasks)
+                          _LiveDossierRailRow(
+                            task: task,
+                            selected:
+                                selectedDossierId == task.targetRoute.dossierId,
+                            onTap: () {
+                              final id = task.targetRoute.dossierId ?? task.id;
+                              unawaited(_selectDossierId(id));
+                            },
+                          ),
+                        const SizedBox(height: 12),
+                      ],
                       if (pinned.isNotEmpty) ...<Widget>[
                         Padding(
                           padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
@@ -2105,7 +2315,14 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                         for (final d in pinned)
                           _DossierRailRow(
                             dossier: d,
-                            selected: d.id == selectedId,
+                            selected: d.id == selectedDossierId,
+                            isRunning:
+                                orchestratorState
+                                    .taskById(
+                                      AiTaskOrchestrator.dossierKey(d.id),
+                                    )
+                                    ?.isRunning ??
+                                false,
                             onTap: () => unawaited(_selectDossier(d)),
                           ),
                         const SizedBox(height: 12),
@@ -2123,7 +2340,14 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                         for (final d in oneOff)
                           _DossierRailRow(
                             dossier: d,
-                            selected: d.id == selectedId,
+                            selected: d.id == selectedDossierId,
+                            isRunning:
+                                orchestratorState
+                                    .taskById(
+                                      AiTaskOrchestrator.dossierKey(d.id),
+                                    )
+                                    ?.isRunning ??
+                                false,
                             onTap: () => unawaited(_selectDossier(d)),
                           ),
                       ],
@@ -2141,11 +2365,24 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     required DejavuTypography type,
     required AppSettings settings,
     required bool isWide,
+    required LivingArtifact? dossier,
+    required String? selectedDossierId,
+    required AiManagedTask? selectedDossierTask,
+    required List<AiManagedTask> creatingDossierTasks,
+    required AiManagedTask? qaTask,
+    required Object? activeError,
     required ArtifactSourceEntry? focusedSource,
     required Map<String, EditorialCitationData> citationsMap,
   }) {
-    final dossier = _selectedDossier;
-    final showRunning = _running && _runningTarget == 'dossier';
+    final activeLiveTask =
+        selectedDossierTask != null &&
+            (selectedDossierTask.isRunning || selectedDossierTask.isInterrupted)
+        ? selectedDossierTask
+        : (dossier == null ? creatingDossierTasks.firstOrNull : null);
+    final showLiveResearchCard =
+        activeLiveTask != null && activeLiveTask.isRunning;
+    final showInterruptedDossier =
+        activeLiveTask != null && activeLiveTask.isInterrupted;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
@@ -2171,6 +2408,54 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                         onPressed: () => unawaited(_openNewDossierOrAskSheet()),
                       ),
                       const SizedBox(width: 8),
+                      for (final task in creatingDossierTasks) ...<Widget>[
+                        InkWell(
+                          key: Key('dossier_chip_live_${task.id}'),
+                          onTap: () => unawaited(
+                            _selectDossierId(
+                              task.targetRoute.dossierId ?? task.id,
+                            ),
+                          ),
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rPill,
+                          ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.accentAiSoft,
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rPill,
+                              ),
+                              border: Border.all(color: tokens.accentAiBorder),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                AiStatusBreathingDot(
+                                  running: task.isRunning,
+                                  size: 5.5,
+                                  color: task.isInterrupted
+                                      ? tokens.semanticDanger
+                                      : tokens.accentAi,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  '${task.shortTitle} · ${task.isInterrupted ? '中断' : '编研中'}',
+                                  style: type.uiLabel.copyWith(
+                                    fontSize: 12,
+                                    color: tokens.accentAi,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       for (final d in _dossiers) ...<Widget>[
                         InkWell(
                           onTap: () => unawaited(_selectDossier(d)),
@@ -2213,6 +2498,17 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                 ),
                 const SizedBox(height: 14),
               ],
+              if (_concurrencyNotice != null) ...<Widget>[
+                AiConcurrencyLimitBanner(
+                  message: _concurrencyNotice!,
+                  onDismiss: () => setState(() => _concurrencyNotice = null),
+                  onManageQueue: () => ref
+                      .read(aiTaskNavigationHandleProvider)
+                      .openQueueSheet
+                      ?.call(),
+                ),
+                const SizedBox(height: 12),
+              ],
               if (_toastNotice != null) ...<Widget>[
                 EditorialStatusBanner(
                   message: _toastNotice!,
@@ -2222,8 +2518,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                 ),
                 const SizedBox(height: 12),
               ],
-              if (_error != null) ...<Widget>[
-                _buildErrorBanner(tokens, type),
+              if (activeError != null) ...<Widget>[
+                _buildErrorBanner(tokens, type, activeError),
                 const SizedBox(height: 12),
               ],
               if (focusedSource != null) ...<Widget>[
@@ -2237,24 +2533,21 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                 ),
                 const SizedBox(height: 12),
               ],
-              if (showRunning && _liveLedger != null) ...<Widget>[
-                EditorialLiveStepLedger(
-                  phase: mapAiRunPhase(_liveLedger!.phase),
-                  headline: _liveLedger!.headline ?? '正在自主跨帖调研…',
-                  steps: mapAiStepEntries(_liveLedger!.steps),
-                  elapsedMs: _liveLedger!.elapsedMs,
-                  effortLabel: _liveLedger!.effortLabel,
-                  initiallyExpanded: true,
-                  onStop: _stopGeneration,
-                  onSkipTool: (tool) => setState(() => _skippedTools.add(tool)),
-                ),
-                StreamingAiMarkdown(
-                  buffer: _streamBuffer,
-                  placeholder: const SizedBox.shrink(),
+              if (showInterruptedDossier) ...<Widget>[
+                _buildInterruptedTaskBanner(activeLiveTask),
+                const SizedBox(height: 14),
+              ],
+              if (showLiveResearchCard) ...<Widget>[
+                _buildLiveDossierResearchCard(
+                  tokens: tokens,
+                  type: type,
+                  task: activeLiveTask,
                 ),
                 const SizedBox(height: 16),
               ],
-              if (dossier == null)
+              if (dossier == null &&
+                  !showLiveResearchCard &&
+                  !showInterruptedDossier)
                 DejavuSurface(
                   padding: const EdgeInsets.all(20),
                   child: Column(
@@ -2274,16 +2567,115 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                     ],
                   ),
                 )
-              else
+              else if (dossier != null)
                 _buildDossierDetail(
                   tokens: tokens,
                   type: type,
                   settings: settings,
                   dossier: dossier,
+                  dossierRunning: showLiveResearchCard,
+                  qaTask: qaTask,
                   citationsMap: citationsMap,
                 ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLiveDossierResearchCard({
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required AiManagedTask task,
+  }) {
+    final orchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
+    final buffer = orchestrator.streamBufferFor(task.id);
+    final ledger = task.ledger;
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final elapsedMs = task.liveElapsedMs(nowMs);
+    final brief = task.replayPayload?.dossierBrief ?? '';
+
+    return ClipRRect(
+      key: Key('live_dossier_card_${task.id}'),
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+      child: Container(
+        decoration: BoxDecoration(
+          color: tokens.bgSurface,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+          border: Border.all(color: tokens.accentAiBorder),
+        ),
+        child: Stack(
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      const AiStatusBreathingDot(running: true, size: 6.5),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          '${task.title} · 编研中',
+                          style: type.sectionHeading.copyWith(fontSize: 17),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (brief.trim().isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 5),
+                    Text(
+                      brief.trim(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.quoteBody.copyWith(
+                        fontSize: 12.5,
+                        color: tokens.inkSecondary,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  EditorialLiveStepLedger(
+                    phase: mapAiRunPhase(ledger?.phase ?? AiRunPhase.tooling),
+                    headline: ledger?.headline ?? '正在自主跨帖调研…',
+                    steps: ledger == null
+                        ? const <EditorialLiveStep>[]
+                        : mapAiStepEntries(ledger.steps),
+                    elapsedMs: elapsedMs,
+                    effortLabel: ledger?.effortLabel,
+                    initiallyExpanded: true,
+                    onStop: () => orchestrator.cancel(task.id),
+                    onSkipTool: (tool) =>
+                        orchestrator.requestSkipTool(task.id, tool),
+                  ),
+                  if (buffer != null) ...<Widget>[
+                    const SizedBox(height: 10),
+                    StreamingAiMarkdown(
+                      buffer: buffer,
+                      placeholder: const SizedBox.shrink(),
+                    ),
+                  ] else if (task.streamedText.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 10),
+                    AiEditorialMarkdownView(
+                      markdown: task.streamedText,
+                      isStreaming: true,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 2,
+              child: EditorialAiHairline(
+                phase: mapAiRunPhase(ledger?.phase ?? AiRunPhase.tooling),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -2294,6 +2686,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     required DejavuTypography type,
     required AppSettings settings,
     required LivingArtifact dossier,
+    required bool dossierRunning,
+    required AiManagedTask? qaTask,
     required Map<String, EditorialCitationData> citationsMap,
   }) {
     final p = dossier.payload;
@@ -2343,7 +2737,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
               selected: _effectiveDossierEffort(settings),
               isLocalOverride: _dossierEffortOverride != null,
               compact: true,
-              enabled: !_running,
+              enabled: !dossierRunning,
               onChanged: (effort) => setState(
                 () => _dossierEffortOverride =
                     effort == settings.llmReasoningEffort ? null : effort,
@@ -2354,7 +2748,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
               label: '↻ 检查新进展',
               compact: true,
               variant: EditorialButtonVariant.ai,
-              onPressed: _running
+              onPressed: dossierRunning
                   ? null
                   : () => unawaited(_refreshSelectedDossier(dossier)),
             ),
@@ -2482,9 +2876,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             citationsMap: citationsMap,
           ),
         ],
-        if (_running && _runningTarget == 'qa') ...<Widget>[
+        if (qaTask != null && qaTask.isRunning) ...<Widget>[
           const SizedBox(height: 18),
-          _buildRunningQaPlaceholder(tokens, type),
+          _buildRunningQaPlaceholder(tokens, type, qaTask),
         ],
       ],
     );
@@ -2589,8 +2983,11 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     );
   }
 
-  Widget _buildErrorBanner(DejavuThemeTokens tokens, DejavuTypography type) {
-    final err = _error;
+  Widget _buildErrorBanner(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    Object err,
+  ) {
     if (err is LlmOutputLimitException) {
       return EditorialStatusBanner(
         message: '回答触发单次输出上限（${err.limit} Token），已完整保留旧档案。',
@@ -2601,8 +2998,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             unawaited(AiEngineSettingsPage.openAtOutputLimit(context)),
       );
     }
+    final text = err is LlmException ? err.message : '$err';
     return EditorialStatusBanner(
-      message: '$err',
+      message: text,
       tone: EditorialBannerTone.danger,
       wrapActionOnNarrow: true,
       actionLabel: '前往设置',
@@ -2619,11 +3017,19 @@ class _TwoCorePillSwitch extends StatelessWidget {
     required this.active,
     required this.dossierCount,
     required this.onChange,
+    this.showDailyDot = false,
+    this.dailyDotRunning = false,
+    this.showDossierDot = false,
+    this.dossierDotRunning = false,
   });
 
   final IntelligenceHubTab active;
   final int dossierCount;
   final ValueChanged<IntelligenceHubTab> onChange;
+  final bool showDailyDot;
+  final bool dailyDotRunning;
+  final bool showDossierDot;
+  final bool dossierDotRunning;
 
   @override
   Widget build(BuildContext context) {
@@ -2640,43 +3046,65 @@ class _TwoCorePillSwitch extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           for (final choice in IntelligenceHubTab.values)
-            InkWell(
-              key: Key('hub_tab_${choice.name}'),
-              onTap: () => onChange(choice),
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              child: AnimatedContainer(
-                duration: DejavuMotion.micro(context),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4.5,
-                ),
-                decoration: BoxDecoration(
-                  color: active == choice
-                      ? tokens.bgSurface
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                  border: Border.all(
+            () {
+              final hasDot = choice == IntelligenceHubTab.daily
+                  ? showDailyDot
+                  : showDossierDot;
+              final dotRunning = choice == IntelligenceHubTab.daily
+                  ? dailyDotRunning
+                  : dossierDotRunning;
+              return InkWell(
+                key: Key('hub_tab_${choice.name}'),
+                onTap: () => onChange(choice),
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                child: AnimatedContainer(
+                  duration: DejavuMotion.micro(context),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4.5,
+                  ),
+                  decoration: BoxDecoration(
                     color: active == choice
-                        ? tokens.accentAiBorder
+                        ? tokens.bgSurface
                         : Colors.transparent,
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                    border: Border.all(
+                      color: active == choice
+                          ? tokens.accentAiBorder
+                          : Colors.transparent,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        choice == IntelligenceHubTab.dossiers &&
+                                dossierCount > 0
+                            ? '${choice.title} $dossierCount'
+                            : choice.title,
+                        style: type.uiLabel.copyWith(
+                          fontSize: 12,
+                          fontWeight: active == choice
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: active == choice
+                              ? tokens.accentAi
+                              : tokens.inkSecondary,
+                        ),
+                      ),
+                      if (hasDot) ...<Widget>[
+                        const SizedBox(width: 5),
+                        AiStatusBreathingDot(
+                          key: Key('hub_tab_dot_${choice.name}'),
+                          running: dotRunning,
+                          size: 5.5,
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                child: Text(
-                  choice == IntelligenceHubTab.dossiers && dossierCount > 0
-                      ? '${choice.title} $dossierCount'
-                      : choice.title,
-                  style: type.uiLabel.copyWith(
-                    fontSize: 12,
-                    fontWeight: active == choice
-                        ? FontWeight.w700
-                        : FontWeight.w500,
-                    color: active == choice
-                        ? tokens.accentAi
-                        : tokens.inkSecondary,
-                  ),
-                ),
-              ),
-            ),
+              );
+            }(),
         ],
       ),
     );
@@ -2819,12 +3247,16 @@ class _TrajectoryToggleChip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Text(
-              '轨迹 · $meta',
-              style: type.metaMono.copyWith(
-                fontSize: 10.5,
-                color: expanded ? tokens.accentAi : tokens.inkMuted,
-                fontWeight: expanded ? FontWeight.w600 : FontWeight.w500,
+            Flexible(
+              child: Text(
+                '轨迹 · $meta',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: type.metaMono.copyWith(
+                  fontSize: 10.5,
+                  color: expanded ? tokens.accentAi : tokens.inkMuted,
+                  fontWeight: expanded ? FontWeight.w600 : FontWeight.w500,
+                ),
               ),
             ),
             const SizedBox(width: 3),
@@ -3171,16 +3603,91 @@ class _FocusableCardWrapper extends StatelessWidget {
   }
 }
 
+class _LiveDossierRailRow extends StatelessWidget {
+  const _LiveDossierRailRow({
+    required this.task,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final AiManagedTask task;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return InkWell(
+      key: Key('dossier_rail_live_${task.id}'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? tokens.accentAiSoft : Colors.transparent,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+          border: Border.all(
+            color: selected ? tokens.accentAiBorder : tokens.borderSubtle,
+          ),
+        ),
+        child: Row(
+          children: <Widget>[
+            AiStatusBreathingDot(
+              running: task.isRunning,
+              size: 6,
+              color: task.isInterrupted
+                  ? tokens.semanticDanger
+                  : tokens.accentAi,
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                task.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: type.uiLabel.copyWith(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.inkPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              task.isInterrupted
+                  ? '中断'
+                  : (task.stepRatioLabel.isNotEmpty
+                        ? task.stepRatioLabel
+                        : '编研'),
+              style: type.metaMono.copyWith(
+                fontSize: 10,
+                color: task.isInterrupted
+                    ? tokens.semanticDanger
+                    : tokens.accentAi,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _DossierRailRow extends StatelessWidget {
   const _DossierRailRow({
     required this.dossier,
     required this.selected,
     required this.onTap,
+    this.isRunning = false,
   });
 
   final LivingArtifact dossier;
   final bool selected;
   final VoidCallback onTap;
+  final bool isRunning;
 
   @override
   Widget build(BuildContext context) {
@@ -3199,6 +3706,10 @@ class _DossierRailRow extends StatelessWidget {
         ),
         child: Row(
           children: <Widget>[
+            if (isRunning) ...<Widget>[
+              const AiStatusBreathingDot(running: true, size: 5.5),
+              const SizedBox(width: 6),
+            ],
             Expanded(
               child: Text(
                 dossier.title,

@@ -55,6 +55,12 @@ class EditorialFeedRow extends StatefulWidget {
     this.showBottomBorder = true,
     this.onMarkRead,
     this.onQuickAiSummary,
+    this.onBackgroundAiSummary,
+    this.onStopAiSummary,
+    this.aiRunning = false,
+    this.aiUnreadCompleted = false,
+    this.aiStepRatio = '',
+    this.aiHairlinePhase = EditorialAiProgressPhase.idle,
     this.onOpenInBrowser,
     this.onCopyLink,
     this.velocity,
@@ -77,6 +83,12 @@ class EditorialFeedRow extends StatefulWidget {
   final bool showBottomBorder;
   final VoidCallback? onMarkRead;
   final VoidCallback? onQuickAiSummary;
+  final VoidCallback? onBackgroundAiSummary;
+  final VoidCallback? onStopAiSummary;
+  final bool aiRunning;
+  final bool aiUnreadCompleted;
+  final String aiStepRatio;
+  final EditorialAiProgressPhase aiHairlinePhase;
   final VoidCallback? onOpenInBrowser;
   final VoidCallback? onCopyLink;
   final FeedVelocityMetric? velocity;
@@ -222,6 +234,9 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                       thread: widget.thread,
                       readState: widget.readState,
                       hasAiSummary: widget.hasAiSummary,
+                      aiRunning: widget.aiRunning,
+                      aiUnreadCompleted: widget.aiUnreadCompleted,
+                      aiStepRatio: widget.aiStepRatio,
                       now: now,
                     ),
                   ),
@@ -233,6 +248,19 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                 color: widget.readState == ThreadReadVisualState.neverRead
                     ? tokens.accentPrimary
                     : tokens.inkSecondary,
+              ),
+            if (widget.aiRunning)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 2,
+                child: EditorialAiHairline(
+                  key: Key('feed_row_ai_hairline_${widget.thread.id}'),
+                  phase: widget.aiHairlinePhase == EditorialAiProgressPhase.idle
+                      ? EditorialAiProgressPhase.tooling
+                      : widget.aiHairlinePhase,
+                ),
               ),
           ],
         ),
@@ -349,11 +377,33 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
       items: <PopupMenuEntry<String>>[
         const PopupMenuItem<String>(value: 'open', child: Text('打开帖子')),
         PopupMenuItem<String>(value: 'replies', child: Text(_replyActionLabel)),
-        if (widget.onQuickAiSummary != null)
-          const PopupMenuItem<String>(
-            value: 'ai',
-            child: Text('✦ 生成 / 查看 AI 总结'),
-          ),
+        if (widget.aiRunning) ...<PopupMenuEntry<String>>[
+          if (widget.onQuickAiSummary != null)
+            PopupMenuItem<String>(
+              value: 'ai_progress',
+              child: Text(
+                widget.aiStepRatio.isNotEmpty
+                    ? '✦ 查看脉络总结进度（${widget.aiStepRatio}）'
+                    : '✦ 查看脉络总结进度',
+              ),
+            ),
+          if (widget.onStopAiSummary != null)
+            const PopupMenuItem<String>(
+              value: 'ai_stop',
+              child: Text('■ 停止此帖 AI 总结'),
+            ),
+        ] else ...<PopupMenuEntry<String>>[
+          if (widget.onBackgroundAiSummary != null)
+            const PopupMenuItem<String>(
+              value: 'ai_background',
+              child: Text('✦ 后台生成脉络总结（留在版块继续逛）'),
+            ),
+          if (widget.onQuickAiSummary != null)
+            const PopupMenuItem<String>(
+              value: 'ai',
+              child: Text('✦ 打开帖子并展开 AI 工作室'),
+            ),
+        ],
         if (widget.onMarkRead != null &&
             widget.readState != ThreadReadVisualState.caughtUp)
           const PopupMenuItem<String>(value: 'mark_read', child: Text('标记为已读')),
@@ -366,8 +416,13 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
         widget.onOpenThread();
       case 'replies':
         widget.onOpenReplies();
+      case 'ai_background':
+        widget.onBackgroundAiSummary?.call();
       case 'ai':
+      case 'ai_progress':
         widget.onQuickAiSummary?.call();
+      case 'ai_stop':
+        widget.onStopAiSummary?.call();
       case 'mark_read':
         widget.onMarkRead?.call();
       case 'copy':
@@ -378,6 +433,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
   }
 
   Future<void> _showMobileActionSheet(BuildContext context) async {
+    final tokens = DejavuThemeTokens.of(context);
     await showModalBottomSheet<void>(
       useRootNavigator: true,
       isScrollControlled: true,
@@ -411,19 +467,69 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                     widget.onOpenReplies();
                   },
                 ),
-                if (widget.onQuickAiSummary != null)
-                  ListTile(
-                    leading: Icon(
-                      FLucideIcons.sparkles,
-                      size: 18,
-                      color: DejavuThemeTokens.of(context).accentAi,
+                if (widget.aiRunning) ...<Widget>[
+                  if (widget.onQuickAiSummary != null)
+                    ListTile(
+                      key: const Key('feed_sheet_ai_progress'),
+                      leading: Icon(
+                        FLucideIcons.sparkles,
+                        size: 18,
+                        color: tokens.accentAi,
+                      ),
+                      title: Text(
+                        widget.aiStepRatio.isNotEmpty
+                            ? '查看脉络总结进度（${widget.aiStepRatio}）'
+                            : '查看脉络总结进度',
+                      ),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        widget.onQuickAiSummary?.call();
+                      },
                     ),
-                    title: const Text('生成 / 查看 AI 总结'),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      widget.onQuickAiSummary?.call();
-                    },
-                  ),
+                  if (widget.onStopAiSummary != null)
+                    ListTile(
+                      key: const Key('feed_sheet_ai_stop'),
+                      leading: Icon(
+                        FLucideIcons.square,
+                        size: 18,
+                        color: tokens.semanticDanger,
+                      ),
+                      title: const Text('停止此帖 AI 总结'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        widget.onStopAiSummary?.call();
+                      },
+                    ),
+                ] else ...<Widget>[
+                  if (widget.onBackgroundAiSummary != null)
+                    ListTile(
+                      key: const Key('feed_sheet_ai_background'),
+                      leading: Icon(
+                        FLucideIcons.sparkles,
+                        size: 18,
+                        color: tokens.accentAi,
+                      ),
+                      title: const Text('后台生成脉络总结（留在版块继续逛）'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        widget.onBackgroundAiSummary?.call();
+                      },
+                    ),
+                  if (widget.onQuickAiSummary != null)
+                    ListTile(
+                      key: const Key('feed_sheet_ai_open_studio'),
+                      leading: Icon(
+                        FLucideIcons.panelRightOpen,
+                        size: 18,
+                        color: tokens.accentAi,
+                      ),
+                      title: const Text('打开帖子并展开 AI 工作室'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        widget.onQuickAiSummary?.call();
+                      },
+                    ),
+                ],
                 if (widget.onMarkRead != null &&
                     widget.readState != ThreadReadVisualState.caughtUp)
                   ListTile(
@@ -1091,19 +1197,123 @@ class _ActivityRail extends StatelessWidget {
     required this.readState,
     required this.hasAiSummary,
     required this.now,
+    this.aiRunning = false,
+    this.aiUnreadCompleted = false,
+    this.aiStepRatio = '',
   });
 
   final ThreadSummary thread;
   final ThreadReadVisualState readState;
   final bool hasAiSummary;
   final DateTime now;
+  final bool aiRunning;
+  final bool aiUnreadCompleted;
+  final String aiStepRatio;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
     final hasNewReplies = readState == ThreadReadVisualState.hasNewReplies;
     final time = formatLastPostTime(thread.lastPostAt, now: now);
     final timeLabel = '末回时间：$time';
+    final showAiSlot = aiRunning || aiUnreadCompleted || hasAiSummary;
+
+    Widget buildAiBadge() {
+      if (aiRunning) {
+        return Tooltip(
+          triggerMode: TooltipTriggerMode.manual,
+          message: aiStepRatio.isNotEmpty ? 'AI 总结中（$aiStepRatio）' : 'AI 总结运行中',
+          child: Container(
+            key: Key('feed_row_ai_running_${thread.id}'),
+            height: 14,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: tokens.accentAiSoft,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+              border: Border.all(color: tokens.accentAiBorder),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(FLucideIcons.sparkles, size: 8.5, color: tokens.accentAi),
+                if (aiStepRatio.isNotEmpty) ...<Widget>[
+                  const SizedBox(width: 2),
+                  Text(
+                    aiStepRatio,
+                    textScaler: TextScaler.noScaling,
+                    style: type.metaMono.copyWith(
+                      fontSize: 8.5,
+                      height: 1,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.accentAi,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      }
+      if (aiUnreadCompleted) {
+        return Tooltip(
+          triggerMode: TooltipTriggerMode.manual,
+          message: 'AI 摘要已就绪（未查看）',
+          child: Container(
+            key: Key('feed_row_ai_ready_${thread.id}'),
+            height: 14,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: tokens.semanticPositiveSoft,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+              border: Border.all(color: tokens.semanticPositiveBorder),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  FLucideIcons.check,
+                  size: 8.5,
+                  color: tokens.semanticPositive,
+                ),
+                const SizedBox(width: 1.5),
+                Text(
+                  '摘要',
+                  textScaler: TextScaler.noScaling,
+                  style: type.metaMono.copyWith(
+                    fontSize: 8.5,
+                    height: 1,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.semanticPositive,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+      return Tooltip(
+        triggerMode: TooltipTriggerMode.manual,
+        message: 'AI 已解析',
+        child: Container(
+          width: 16,
+          height: 12,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: tokens.accentAiSoft,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+          ),
+          child: Icon(
+            FLucideIcons.sparkles,
+            size: 10.5,
+            color: tokens.accentAi,
+          ),
+        ),
+      );
+    }
+
     return Column(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -1116,56 +1326,40 @@ class _ActivityRail extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               _ReplyBadge(count: thread.replyCount, readState: readState),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (thread.hasImage)
-                    Tooltip(
-                      triggerMode: TooltipTriggerMode.manual,
-                      message: '包含附图',
-                      child: Icon(
-                        FLucideIcons.image,
-                        size: 12,
-                        color: tokens.inkMuted,
-                      ),
-                    ),
-                  if (thread.hasAttachment) ...[
-                    if (thread.hasImage) const SizedBox(width: 3),
-                    Tooltip(
-                      message: '包含附件',
-                      triggerMode: TooltipTriggerMode.manual,
-                      child: Icon(
-                        FLucideIcons.paperclip,
-                        size: 12,
-                        color: tokens.inkMuted,
-                      ),
-                    ),
-                  ],
-                  if ((thread.hasImage || thread.hasAttachment) && hasAiSummary)
-                    const SizedBox(width: 3),
-                  if (hasAiSummary)
-                    Tooltip(
-                      triggerMode: TooltipTriggerMode.manual,
-                      message: 'AI 已解析',
-                      child: Container(
-                        width: 16,
-                        height: 12,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: tokens.accentAiSoft,
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rXs,
-                          ),
-                        ),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (thread.hasImage)
+                      Tooltip(
+                        triggerMode: TooltipTriggerMode.manual,
+                        message: '包含附图',
                         child: Icon(
-                          FLucideIcons.sparkles,
-                          size: 10.5,
-                          color: tokens.accentAi,
+                          FLucideIcons.image,
+                          size: 12,
+                          color: tokens.inkMuted,
                         ),
                       ),
-                    ),
-                ],
+                    if (thread.hasAttachment) ...[
+                      if (thread.hasImage) const SizedBox(width: 3),
+                      Tooltip(
+                        message: '包含附件',
+                        triggerMode: TooltipTriggerMode.manual,
+                        child: Icon(
+                          FLucideIcons.paperclip,
+                          size: 12,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                    ],
+                    if ((thread.hasImage || thread.hasAttachment) && showAiSlot)
+                      const SizedBox(width: 3),
+                    if (showAiSlot) buildAiBadge(),
+                  ],
+                ),
               ),
             ],
           ),

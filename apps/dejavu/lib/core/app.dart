@@ -9,6 +9,7 @@ import 'package:forum_core/forum_core.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/ai_studio/ai_task_companion_widgets.dart';
 import '../features/ai_studio/intelligence_hub_page.dart';
 import '../features/ai_studio/thread_summary_panel.dart';
 import '../features/auth/login_page.dart';
@@ -18,6 +19,7 @@ import '../features/feed/feed_page.dart';
 import '../features/reader/thread_reader_pane.dart';
 import '../features/settings/settings_page.dart';
 import 'adaptive_shell.dart';
+import 'ai_task_orchestrator.dart';
 import 'external_ai_handoff.dart';
 import 'keyboard_shortcuts.dart';
 import 'providers.dart';
@@ -51,6 +53,9 @@ class DejavuApp extends ConsumerStatefulWidget {
 }
 
 class _HudNavigationObserver extends NavigatorObserver {
+  _HudNavigationObserver({this.onTopRouteChanged});
+
+  final void Function(Route<dynamic> topRoute)? onTopRouteChanged;
   final visible = ValueNotifier(false);
   bool _eligible = false;
   int _closingRoutes = 0;
@@ -81,6 +86,12 @@ class _HudNavigationObserver extends NavigatorObserver {
   void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
     _eligible = _supportsHud(topRoute);
     _syncVisibility();
+    final onChanged = onTopRouteChanged;
+    if (onChanged != null) {
+      scheduleMicrotask(() {
+        if (!_disposed) onChanged(topRoute);
+      });
+    }
   }
 
   @override
@@ -103,6 +114,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
   late final GoRouter _router;
   late final AppLifecycleListener _lifecycleListener;
   late final ActiveReadFlusher _readFlusher;
+  late final AiTaskNavigationHandle _aiNavHandle;
   StreamSubscription<SessionState>? _sessionSub;
   bool _handlingExpiry = false;
   bool _paletteOpen = false;
@@ -144,21 +156,189 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     );
   }
 
-  final _hudRoutes = _HudNavigationObserver();
+  late final _hudRoutes = _HudNavigationObserver(
+    onTopRouteChanged: _handleTopRouteChanged,
+  );
+
+  void _handleTopRouteChanged(Route<dynamic> topRoute) {
+    if (!mounted) return;
+    if (topRoute is PopupRoute) return;
+    final location = _currentRouteLocation();
+    final onThread = location.startsWith('/thread/');
+    final threadId = onThread ? location.substring('/thread/'.length) : null;
+    ref
+        .read(aiTaskOrchestratorProvider.notifier)
+        .setThreadRouteState(
+          onThreadRoute: onThread,
+          mobileThreadId: threadId,
+          sheetOpen:
+              onThread && ref.read(mobileThreadAiSheetOpenProvider) == threadId,
+        );
+  }
+
   bool _hasModalOverlay() {
     if (_paletteOpen || _cheatsheetOpen) return true;
     return _rootNavKey.currentState?.canPop() ?? false;
   }
 
-  bool _isOnWorkspace() {
-    final location = _router.routeInformationProvider.value.uri.path;
-    return location == '/';
+  String _currentRouteLocation() {
+    final last = _router.routerDelegate.currentConfiguration.lastOrNull;
+    if (last != null && last.matchedLocation.isNotEmpty) {
+      return last.matchedLocation;
+    }
+    return _router.routeInformationProvider.value.uri.path;
+  }
+
+  bool _isOnWorkspace() => !_router.canPop() && _currentRouteLocation() == '/';
+
+  void _dismissTopModals() {
+    final nav = _rootNavKey.currentState;
+    if (nav == null) return;
+    nav.popUntil((route) => route is! PopupRoute);
+  }
+
+  void _returnToWorkspace() {
+    _dismissTopModals();
+    while (_router.canPop()) {
+      _router.pop();
+    }
+    if (_currentRouteLocation() != '/') {
+      _router.go('/');
+    }
+  }
+
+  void _navigateToAiTask(AiManagedTask task) {
+    final navContext = _rootNavKey.currentContext;
+    final isWide =
+        navContext != null &&
+        MediaQuery.sizeOf(navContext).width >=
+            DejavuThemeTokens.mediumBreakpoint;
+    ref.read(aiTaskOrchestratorProvider.notifier).markTaskRead(task.id);
+    if (task.kind.isThreadTask) {
+      final tid = task.targetRoute.threadId;
+      if (tid == null || tid.isEmpty) return;
+      final selection = ThreadSelection(
+        threadId: tid,
+        locator: const PageNumber(1),
+        initialTitle: task.targetRoute.threadTitle ?? task.title,
+        boardId: task.targetRoute.boardId,
+        openAiOnEnter: true,
+      );
+      if (isWide) {
+        _returnToWorkspace();
+        ref.read(activeNavTabProvider.notifier).set(0);
+        ref.read(selectedThreadProvider.notifier).select(selection);
+        ref
+            .read(aiStudioLaunchIntentProvider.notifier)
+            .set(
+              AiStudioLaunchIntent(
+                threadId: tid,
+                startInQa: task.targetRoute.openQaTab,
+              ),
+            );
+        ref.read(aiSidePaneOpenProvider.notifier).set(true);
+      } else {
+        final currentPath = _currentRouteLocation();
+        final alreadyOnThread = currentPath == '/thread/$tid';
+        final sheetAlreadyOpen =
+            ref.read(mobileThreadAiSheetOpenProvider) == tid;
+        final mobileSelection = ThreadSelection(
+          threadId: tid,
+          locator: const PageNumber(1),
+          initialTitle: task.targetRoute.threadTitle ?? task.title,
+          boardId: task.targetRoute.boardId,
+          openAiOnEnter: !alreadyOnThread,
+        );
+        if (alreadyOnThread) {
+          if (!sheetAlreadyOpen) {
+            _dismissTopModals();
+            final ctx = _rootNavKey.currentContext;
+            if (ctx != null && mounted) {
+              _openMobileAiSheet(
+                ctx,
+                mobileSelection,
+                initialTab: task.targetRoute.openQaTab
+                    ? AiStudioTab.qa
+                    : AiStudioTab.summary,
+              );
+            }
+          } else {
+            ref
+                .read(aiStudioLaunchIntentProvider.notifier)
+                .set(
+                  AiStudioLaunchIntent(
+                    threadId: tid,
+                    startInQa: task.targetRoute.openQaTab,
+                  ),
+                );
+          }
+        } else {
+          _dismissTopModals();
+          ref
+              .read(aiStudioLaunchIntentProvider.notifier)
+              .set(
+                AiStudioLaunchIntent(
+                  threadId: tid,
+                  startInQa: task.targetRoute.openQaTab,
+                ),
+              );
+          unawaited(_router.push('/thread/$tid', extra: mobileSelection));
+        }
+      }
+      return;
+    }
+
+    // Intelligence Hub task (Daily / Dossier / Hub Q&A)
+    _returnToWorkspace();
+    ref.read(mobileChromeHiddenProvider.notifier).set(false);
+    if (task.kind.isDossierTask && task.targetRoute.dossierId != null) {
+      ref
+          .read(activeIntelligenceTabProvider.notifier)
+          .set(IntelligenceHubTab.dossiers);
+      ref
+          .read(selectedHubDossierIdProvider.notifier)
+          .set(task.targetRoute.dossierId);
+    } else if (task.kind.isDailyTask && task.targetRoute.dateKey != null) {
+      ref
+          .read(activeIntelligenceTabProvider.notifier)
+          .set(IntelligenceHubTab.daily);
+      ref.read(selectedHubDateProvider.notifier).set(task.targetRoute.dateKey!);
+    } else if (task.targetRoute.dossierId != null) {
+      ref
+          .read(activeIntelligenceTabProvider.notifier)
+          .set(IntelligenceHubTab.dossiers);
+      ref
+          .read(selectedHubDossierIdProvider.notifier)
+          .set(task.targetRoute.dossierId);
+    } else if (task.targetRoute.dateKey != null) {
+      ref
+          .read(activeIntelligenceTabProvider.notifier)
+          .set(IntelligenceHubTab.daily);
+      ref.read(selectedHubDateProvider.notifier).set(task.targetRoute.dateKey!);
+    }
+    ref.read(activeNavTabProvider.notifier).set(1);
+    ref
+        .read(aiTaskOrchestratorProvider.notifier)
+        .setThreadRouteState(onThreadRoute: false);
+  }
+
+  void _openAiTaskQueueSheet() {
+    final navContext = _rootNavKey.currentContext;
+    if (navContext == null) return;
+    unawaited(
+      showAiTaskQueueSheet(navContext, onNavigateTask: _navigateToAiTask),
+    );
   }
 
   @override
   void initState() {
     super.initState();
     _readFlusher = ref.read(activeReadFlusherProvider);
+    _aiNavHandle = ref.read(aiTaskNavigationHandleProvider);
+    _aiNavHandle.navigateToTask = _navigateToAiTask;
+    _aiNavHandle.openQueueSheet = _openAiTaskQueueSheet;
+    // Touch orchestrator early so native Android callbacks & interrupted drafts bind on launch.
+    ref.read(aiTaskOrchestratorProvider);
 
     _router = GoRouter(
       navigatorKey: _rootNavKey,
@@ -260,10 +440,21 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
       onResume: () {
         unawaited(network.refresh());
         unawaited(ref.read(externalAiHandoffProvider.notifier).onAppResumed());
+        unawaited(ref.read(aiTaskOrchestratorProvider.notifier).onAppResumed());
       },
       onInactive: () => unawaited(_readFlusher.flushNow()),
-      onPause: () => unawaited(_readFlusher.flushNow()),
-      onHide: () => unawaited(_readFlusher.flushNow()),
+      onPause: () {
+        unawaited(_readFlusher.flushNow());
+        unawaited(
+          ref.read(aiTaskOrchestratorProvider.notifier).onAppBackgrounded(),
+        );
+      },
+      onHide: () {
+        unawaited(_readFlusher.flushNow());
+        unawaited(
+          ref.read(aiTaskOrchestratorProvider.notifier).onAppBackgrounded(),
+        );
+      },
       onDetach: () => unawaited(_readFlusher.flushNow()),
     );
 
@@ -281,6 +472,10 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
 
   @override
   void dispose() {
+    if (_aiNavHandle.navigateToTask == _navigateToAiTask) {
+      _aiNavHandle.navigateToTask = null;
+      _aiNavHandle.openQueueSheet = null;
+    }
     unawaited(_sessionSub?.cancel());
     _lifecycleListener.dispose();
     _router.dispose();
@@ -552,6 +747,17 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         : null;
     if (!context.mounted) return;
     final tokens = DejavuThemeTokens.of(context);
+    ref.read(mobileThreadAiSheetOpenProvider.notifier).set(selection.threadId);
+    ref
+        .read(aiTaskOrchestratorProvider.notifier)
+        .updateActiveViewContext(
+          AiActiveViewContext(
+            navTab: 0,
+            onThreadRoute: true,
+            activeThreadId: selection.threadId,
+            threadStudioOpen: true,
+          ),
+        );
     unawaited(
       showModalBottomSheet<void>(
         context: context,
@@ -648,7 +854,24 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
             ),
           );
         },
-      ),
+      ).whenComplete(() {
+        if (!mounted) return;
+        if (ref.read(mobileThreadAiSheetOpenProvider) == selection.threadId) {
+          ref.read(mobileThreadAiSheetOpenProvider.notifier).set(null);
+        }
+        final location = _currentRouteLocation();
+        final onThread = location.startsWith('/thread/');
+        final topThreadId = onThread
+            ? location.substring('/thread/'.length)
+            : selection.threadId;
+        ref
+            .read(aiTaskOrchestratorProvider.notifier)
+            .setThreadRouteState(
+              onThreadRoute: onThread,
+              mobileThreadId: topThreadId,
+              sheetOpen: false,
+            );
+      }),
     );
   }
 

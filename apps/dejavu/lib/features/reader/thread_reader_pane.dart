@@ -14,11 +14,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:super_sliver_list/super_sliver_list.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/ai_task_orchestrator.dart';
 import '../../core/avatar_cache.dart';
 import '../../core/external_ai_handoff.dart';
 import '../../core/providers.dart';
 import '../../core/network_policy_monitor.dart';
 import '../../core/settings_state.dart';
+import '../ai_studio/ai_studio_ui_bridge.dart';
+import '../ai_studio/ai_task_companion_widgets.dart';
 import '../gallery/image_gallery_page.dart';
 import '../profile/member_dossier_sheet.dart';
 import 'content_view.dart';
@@ -659,9 +662,21 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     unawaited(_loadSelection());
     if (widget.selection.openAiOnEnter && widget.onOpenAiSummary != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) widget.onOpenAiSummary?.call();
+        if (mounted) _triggerOpenAiOnEnter();
       });
     }
+  }
+
+  void _triggerOpenAiOnEnter() {
+    final intent = ref.read(aiStudioLaunchIntentProvider);
+    if (intent != null &&
+        intent.threadId == widget.selection.threadId &&
+        intent.startInQa &&
+        widget.onOpenAiQa != null) {
+      widget.onOpenAiQa!();
+      return;
+    }
+    widget.onOpenAiSummary?.call();
   }
 
   void _watchThreadSummary() {
@@ -729,14 +744,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       unawaited(_loadSelection());
       if (widget.selection.openAiOnEnter && widget.onOpenAiSummary != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) widget.onOpenAiSummary?.call();
+          if (mounted) _triggerOpenAiOnEnter();
         });
       }
     } else if (widget.selection.openAiOnEnter &&
         !oldWidget.selection.openAiOnEnter &&
         widget.onOpenAiSummary != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) widget.onOpenAiSummary?.call();
+        if (mounted) _triggerOpenAiOnEnter();
       });
     }
   }
@@ -1840,6 +1855,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final indexById = _index.postsById;
     final pageStarts = _index.pageStarts;
     final threadId = widget.selection.threadId;
+    final aiState = ref.watch(aiTaskOrchestratorProvider);
+    final runningThreadAiTask = aiState.runningTaskForThread(threadId);
+    final unreadThreadAiTask = aiState.unreadCompletedTaskForThread(threadId);
     final cachedReplyTargets = _index.cachedReplyTargets(
       ref.watch(forumRepositoryProvider),
     );
@@ -2074,7 +2092,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                   isOpHero &&
                   aiEnabled &&
                   widget.onOpenAiSummary != null &&
-                  (_cachedSummary != null ||
+                  (runningThreadAiTask != null ||
+                      _cachedSummary != null ||
                       (!_dismissedInlineNudge &&
                           isLlmConfigured &&
                           ((widget.selection.replyCount ?? allPosts.length) >=
@@ -2084,9 +2103,16 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                 if (showInlineBrief)
                   _InlineAiBriefCard(
                     cachedSummary: _cachedSummary,
+                    runningTask: runningThreadAiTask,
+                    unreadCompletedTask: unreadThreadAiTask,
                     replyCount: widget.selection.replyCount ?? allPosts.length,
                     onOpenSummary: widget.onOpenAiSummary!,
                     onOpenQa: widget.onOpenAiQa ?? widget.onOpenAiSummary!,
+                    onStopRunningTask: runningThreadAiTask != null
+                        ? () => ref
+                              .read(aiTaskOrchestratorProvider.notifier)
+                              .cancel(runningThreadAiTask.id)
+                        : null,
                     onDismissNudge: () =>
                         setState(() => _dismissedInlineNudge = true),
                   ),
@@ -2235,6 +2261,28 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         ? '第 $_minLoadedPage / $_totalPages 页'
         : '第 $_minLoadedPage–$_maxLoadedPage / $_totalPages 页';
     final handoffState = ref.watch(externalAiHandoffProvider);
+    final aiState = ref.watch(aiTaskOrchestratorProvider);
+    final mobileSheetOpen =
+        !widget.isWide &&
+        ref.watch(mobileThreadAiSheetOpenProvider) == widget.selection.threadId;
+    final threadStudioVisible = widget.isWide ? aiPaneOpen : mobileSheetOpen;
+    final runningThisThreadTask = aiState.runningTaskForThread(
+      widget.selection.threadId,
+    );
+    final unreadThisThreadTask = aiState.unreadCompletedTaskForThread(
+      widget.selection.threadId,
+    );
+    final hasOtherBackgroundTasks =
+        aiState.runningTasks.any(
+          (t) =>
+              !(t.kind.isThreadTask &&
+                  t.targetRoute.threadId == widget.selection.threadId),
+        ) ||
+        aiState.unreadCompletedTasks.any(
+          (t) =>
+              !(t.kind.isThreadTask &&
+                  t.targetRoute.threadId == widget.selection.threadId),
+        );
     final hasExternalAiAttention = handoffState.hasAttentionForThread(
       widget.selection.threadId,
     );
@@ -2696,9 +2744,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                     ),
                   ),
 
-                // Unified Mobile Thumb-Zone Floating Dock (`[↓]` Floor Stepper + `[✦ AI 摘要]`)
+                // Unified Mobile Thumb-Zone Bottom Dock:
+                // Left = Compact Companion Pill for OTHER background AI tasks
+                //        (never duplicates this thread's task);
+                // Right = Floor Stepper `[↓]` + `[✦ AI 摘要]` capsule.
+                // Sharing a single `Row` guarantees zero overlap at 320dp + 1.5x.
                 if (!widget.isWide)
                   Positioned(
+                    left: 16,
                     right: 16,
                     bottom: 0,
                     child: AnimatedSlide(
@@ -2709,14 +2762,76 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         padding: const EdgeInsets.only(bottom: 16),
                         child: SafeArea(
                           top: false,
-                          child: _MobileReaderCapsule(
-                            showAiButton:
-                                aiEnabled && widget.onOpenAiSummary != null,
-                            showAiAttentionDot: hasExternalAiAttention,
-                            onNextFloor: () => _stepFloor(1),
-                            onPreviousFloor: () => _stepFloor(-1),
-                            onOpenAiSummary:
-                                openExternalAiTarget ?? widget.onOpenAiSummary,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: <Widget>[
+                              if (hasOtherBackgroundTasks &&
+                                  !aiState.pillCollapsed)
+                                Expanded(
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: LayoutBuilder(
+                                      builder: (ctx, constraints) {
+                                        final availW = constraints.maxWidth
+                                            .clamp(0.0, 220.0);
+                                        if (availW < 76) {
+                                          return const SizedBox.shrink();
+                                        }
+                                        return AiCompanionPill(
+                                          excludeThreadId:
+                                              widget.selection.threadId,
+                                          compactReaderDock: true,
+                                          maxWidth: availW,
+                                          onNavigateTask: (task) => ref
+                                              .read(
+                                                aiTaskNavigationHandleProvider,
+                                              )
+                                              .navigateToTask
+                                              ?.call(task),
+                                          onOpenQueue: () => ref
+                                              .read(
+                                                aiTaskNavigationHandleProvider,
+                                              )
+                                              .openQueueSheet
+                                              ?.call(),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                )
+                              else
+                                const Spacer(),
+                              if (hasOtherBackgroundTasks &&
+                                  !aiState.pillCollapsed)
+                                const SizedBox(width: 8),
+                              _MobileReaderCapsule(
+                                showAiButton:
+                                    aiEnabled && widget.onOpenAiSummary != null,
+                                showAiAttentionDot: hasExternalAiAttention,
+                                runningAiTask: threadStudioVisible
+                                    ? null
+                                    : runningThisThreadTask,
+                                unreadCompletedAiTask: threadStudioVisible
+                                    ? null
+                                    : unreadThisThreadTask,
+                                onNextFloor: () => _stepFloor(1),
+                                onPreviousFloor: () => _stepFloor(-1),
+                                onOpenAiSummary: () {
+                                  final activeTarget =
+                                      runningThisThreadTask ??
+                                      unreadThisThreadTask;
+                                  if (activeTarget != null &&
+                                      activeTarget.targetRoute.openQaTab &&
+                                      widget.onOpenAiQa != null) {
+                                    widget.onOpenAiQa!();
+                                  } else {
+                                    (openExternalAiTarget ??
+                                            widget.onOpenAiSummary)
+                                        ?.call();
+                                  }
+                                },
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -3074,18 +3189,23 @@ class _BookFolioDivider extends StatelessWidget {
 }
 
 /// Unified mobile thumb-zone capsule: tap `[↓]` for next floor (long-press for previous),
-/// paired seamlessly with `[✦ AI 摘要]`.
+/// paired seamlessly with `[✦ AI 摘要]` which morphs in-place when this thread
+/// has an active background AI summary/Q&A task or an unread completed summary.
 class _MobileReaderCapsule extends StatelessWidget {
   const _MobileReaderCapsule({
     required this.showAiButton,
     required this.onNextFloor,
     required this.onPreviousFloor,
     this.showAiAttentionDot = false,
+    this.runningAiTask,
+    this.unreadCompletedAiTask,
     this.onOpenAiSummary,
   });
 
   final bool showAiButton;
   final bool showAiAttentionDot;
+  final AiManagedTask? runningAiTask;
+  final AiManagedTask? unreadCompletedAiTask;
   final VoidCallback onNextFloor;
   final VoidCallback onPreviousFloor;
   final VoidCallback? onOpenAiSummary;
@@ -3094,6 +3214,21 @@ class _MobileReaderCapsule extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    final isRunning = runningAiTask != null;
+    final isReady = !isRunning && unreadCompletedAiTask != null;
+    final aiBg = isReady ? tokens.semanticPositive : tokens.accentAi;
+    final String aiLabel;
+    if (isRunning) {
+      final ratio = runningAiTask!.stepRatioLabel;
+      final prefix = runningAiTask!.kind == AiTaskKind.threadQa ? '追问中' : '总结中';
+      aiLabel = ratio.isNotEmpty ? '$prefix $ratio' : prefix;
+    } else if (isReady) {
+      aiLabel = unreadCompletedAiTask!.kind == AiTaskKind.threadQa
+          ? '回答已就绪'
+          : '摘要已就绪';
+    } else {
+      aiLabel = 'AI 摘要';
+    }
 
     return DejavuSurface(
       elevated: true,
@@ -3136,7 +3271,7 @@ class _MobileReaderCapsule extends StatelessWidget {
             Container(width: 1, height: 18, color: tokens.borderSubtle),
             TactilePress(
               child: Material(
-                color: tokens.accentAi,
+                color: aiBg,
                 borderRadius: const BorderRadius.horizontal(
                   right: Radius.circular(DejavuThemeTokens.rPill),
                 ),
@@ -3151,21 +3286,32 @@ class _MobileReaderCapsule extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
-                        Icon(
-                          FLucideIcons.sparkles,
-                          size: 14,
-                          color: tokens.inkOnAccent,
-                        ),
+                        if (isRunning)
+                          AiStatusBreathingDot(
+                            key: const Key('mobile_ai_running_dot'),
+                            running: true,
+                            size: 6,
+                            color: tokens.inkOnAccent,
+                          )
+                        else
+                          Icon(
+                            FLucideIcons.sparkles,
+                            size: 14,
+                            color: tokens.inkOnAccent,
+                          ),
                         const SizedBox(width: 6),
                         Text(
-                          'AI 摘要',
-                          style: type.uiLabel.copyWith(
-                            color: tokens.inkOnAccent,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
+                          aiLabel,
+                          style: (isRunning ? type.metaMono : type.uiLabel)
+                              .copyWith(
+                                color: tokens.inkOnAccent,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
                         ),
-                        if (showAiAttentionDot) ...<Widget>[
+                        if (!isRunning &&
+                            !isReady &&
+                            showAiAttentionDot) ...<Widget>[
                           const SizedBox(width: 6),
                           Container(
                             key: const Key('mobile_ai_external_dot'),
@@ -4310,28 +4456,197 @@ class _RenderSliverStickyFloorOverlay extends RenderSliver
 }
 
 /// Progressive-disclosure inline AI brief card embedded right below the OP Hero.
+/// - When this thread is actively generating in background: morphs in-place
+///   into a live "编研中" progress card with step title, detail, stopwatch,
+///   bottom 2px [EditorialAiHairline], `[展开实时轨迹]`, and `[■ 停止]`.
 /// - When cached summary exists: displays a 2-sentence lead excerpt + quick jump to full notes or Q&A.
 /// - When no summary yet on a long thread: renders a whisper-quiet dismissible 1-line strip.
-class _InlineAiBriefCard extends ConsumerWidget {
+class _InlineAiBriefCard extends ConsumerStatefulWidget {
   const _InlineAiBriefCard({
     required this.cachedSummary,
     required this.replyCount,
     required this.onOpenSummary,
     required this.onOpenQa,
     required this.onDismissNudge,
+    this.runningTask,
+    this.unreadCompletedTask,
+    this.onStopRunningTask,
   });
 
   final StoredSummary? cachedSummary;
+  final AiManagedTask? runningTask;
+  final AiManagedTask? unreadCompletedTask;
   final int replyCount;
   final VoidCallback onOpenSummary;
   final VoidCallback onOpenQa;
+  final VoidCallback? onStopRunningTask;
   final VoidCallback onDismissNudge;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_InlineAiBriefCard> createState() => _InlineAiBriefCardState();
+}
+
+class _InlineAiBriefCardState extends ConsumerState<_InlineAiBriefCard> {
+  Timer? _ticker;
+
+  void _syncTicker(bool active) {
+    final reduce = mounted && MediaQuery.disableAnimationsOf(context);
+    if (active && !reduce) {
+      _ticker ??= Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      _ticker?.cancel();
+      _ticker = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    final runningTask = widget.runningTask;
+    _syncTicker(runningTask != null);
 
+    if (runningTask != null) {
+      final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final elapsedSec = (runningTask.liveElapsedMs(nowMs) / 1000)
+          .toStringAsFixed(1);
+      final ratio = runningTask.stepRatioLabel;
+      final detail = runningTask.currentStepDetail;
+      final hairlinePhase = mapAiRunPhase(
+        runningTask.ledger?.phase ?? AiRunPhase.tooling,
+      );
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: DejavuThemeTokens.maxReadingWidth,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              child: Container(
+                key: const Key('reader_inline_ai_running'),
+                decoration: BoxDecoration(
+                  color: tokens.accentAi.withValues(
+                    alpha: tokens.isDark ? 0.10 : 0.045,
+                  ),
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                  border: Border.all(color: tokens.accentAiBorder),
+                ),
+                child: Stack(
+                  children: <Widget>[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(15, 13, 15, 15),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              const AiStatusBreathingDot(
+                                running: true,
+                                size: 6,
+                              ),
+                              const SizedBox(width: 7),
+                              Expanded(
+                                child: Text(
+                                  runningTask.kind == AiTaskKind.threadQa
+                                      ? 'AI 追问编研中'
+                                      : 'AI 脉络编研中',
+                                  style: type.microCaps.copyWith(
+                                    fontSize: 10.5,
+                                    color: tokens.accentAi,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${ratio.isNotEmpty ? '$ratio · ' : ''}${elapsedSec}s',
+                                style: type.metaMono.copyWith(
+                                  fontSize: 11,
+                                  color: tokens.accentAi,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            runningTask.currentStepHeadline,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: type.uiLabel.copyWith(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.inkPrimary,
+                            ),
+                          ),
+                          if (detail.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 3),
+                            Text(
+                              detail,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: type.metaMono.copyWith(
+                                fontSize: 11,
+                                color: tokens.inkSecondary,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: <Widget>[
+                              EditorialButton(
+                                key: const Key('reader_inline_ai_expand_btn'),
+                                label: '展开实时轨迹',
+                                icon: FLucideIcons.sparkles,
+                                compact: true,
+                                variant: EditorialButtonVariant.ai,
+                                onPressed:
+                                    runningTask.kind == AiTaskKind.threadQa
+                                    ? widget.onOpenQa
+                                    : widget.onOpenSummary,
+                              ),
+                              if (widget.onStopRunningTask != null)
+                                EditorialButton(
+                                  key: const Key('reader_inline_ai_stop_btn'),
+                                  label: '停止',
+                                  icon: FLucideIcons.square,
+                                  compact: true,
+                                  variant: EditorialButtonVariant.subtle,
+                                  onPressed: widget.onStopRunningTask,
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: 2,
+                      child: EditorialAiHairline(phase: hairlinePhase),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final cachedSummary = widget.cachedSummary;
+    final replyCount = widget.replyCount;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(
@@ -4345,7 +4660,9 @@ class _InlineAiBriefCard extends ConsumerWidget {
                   color: tokens.accentAi.withValues(
                     alpha: tokens.isDark ? 0.10 : 0.045,
                   ),
-                  borderColor: tokens.accentAi.withValues(alpha: 0.28),
+                  borderColor: widget.unreadCompletedTask != null
+                      ? tokens.semanticPositiveBorder
+                      : tokens.accentAi.withValues(alpha: 0.28),
                   padding: const EdgeInsets.fromLTRB(15, 13, 15, 13),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4355,12 +4672,14 @@ class _InlineAiBriefCard extends ConsumerWidget {
                           Icon(
                             FLucideIcons.sparkles,
                             size: 13.5,
-                            color: tokens.accentAi,
+                            color: widget.unreadCompletedTask != null
+                                ? tokens.semanticPositive
+                                : tokens.accentAi,
                           ),
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              'AI 脉络速览 · ${ref.watch(boardIntelligenceProvider).prompts().labelFor(cachedSummary!.mode)} · 覆盖 ${cachedSummary!.coveredPostCount} 楼',
+                              'AI 脉络速览 · ${ref.watch(boardIntelligenceProvider).prompts().labelFor(cachedSummary.mode)} · 覆盖 ${cachedSummary.coveredPostCount} 楼',
                               style: type.microCaps.copyWith(
                                 fontSize: 10,
                                 color: tokens.accentAi,
@@ -4374,7 +4693,7 @@ class _InlineAiBriefCard extends ConsumerWidget {
                       const SizedBox(height: 8),
                       Text(
                         ThreadSummaryService.extractLeadBrief(
-                          cachedSummary!.summaryMd,
+                          cachedSummary.summaryMd,
                         ),
                         style: type.quoteBody.copyWith(
                           color: tokens.inkPrimary,
@@ -4393,14 +4712,14 @@ class _InlineAiBriefCard extends ConsumerWidget {
                             icon: FLucideIcons.bookOpen,
                             compact: true,
                             variant: EditorialButtonVariant.ai,
-                            onPressed: onOpenSummary,
+                            onPressed: widget.onOpenSummary,
                           ),
                           EditorialButton(
                             label: '追问本帖',
                             icon: FLucideIcons.messageSquare,
                             compact: true,
                             variant: EditorialButtonVariant.subtle,
-                            onPressed: onOpenQa,
+                            onPressed: widget.onOpenQa,
                           ),
                         ],
                       ),
@@ -4414,7 +4733,7 @@ class _InlineAiBriefCard extends ConsumerWidget {
                   ),
                   borderColor: tokens.accentAi.withValues(alpha: 0.22),
                   child: InkWell(
-                    onTap: onOpenSummary,
+                    onTap: widget.onOpenSummary,
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
                       child: Row(
@@ -4445,11 +4764,11 @@ class _InlineAiBriefCard extends ConsumerWidget {
                           const SizedBox(width: 4),
                           GestureDetector(
                             behavior: HitTestBehavior.opaque,
-                            onTap: onDismissNudge,
+                            onTap: widget.onDismissNudge,
                             child: Padding(
                               padding: const EdgeInsets.all(4),
                               child: Icon(
-                                Icons.close,
+                                FLucideIcons.x,
                                 size: 13,
                                 color: tokens.inkMuted,
                               ),

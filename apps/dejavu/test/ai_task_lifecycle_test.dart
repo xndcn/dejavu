@@ -1,0 +1,1718 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:ai_core/ai_core.dart';
+import 'package:dejavu/core/adaptive_shell.dart';
+import 'package:dejavu/core/ai_background_service.dart';
+import 'package:dejavu/core/ai_task_orchestrator.dart';
+import 'package:dejavu/core/app.dart';
+import 'package:dejavu/core/avatar_cache.dart';
+import 'package:dejavu/core/discuz_reparser.dart';
+import 'package:dejavu/core/keyboard_shortcuts.dart';
+import 'package:dejavu/core/providers.dart';
+import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/features/ai_studio/ai_task_companion_widgets.dart';
+import 'package:dejavu/features/ai_studio/intelligence_hub_page.dart';
+import 'package:dejavu/features/ai_studio/thread_summary_panel.dart';
+import 'package:dejavu/features/feed/feed_row.dart';
+import 'package:dejavu/features/feed/feed_velocity.dart';
+import 'package:dejavu/features/reader/thread_reader_pane.dart';
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _RecordingAiBackgroundBridge implements AiBackgroundBridge {
+  @override
+  bool get isSupported => true;
+
+  final List<String> events = <String>[];
+  final List<AiBackgroundProgressPayload> progressPayloads =
+      <AiBackgroundProgressPayload>[];
+  final List<AiBackgroundCompletionPayload> completionPayloads =
+      <AiBackgroundCompletionPayload>[];
+
+  void Function(String taskId)? _onStop;
+  void Function(String taskId)? _onTap;
+  void Function()? _onTimeout;
+
+  @override
+  void setCallbacks({
+    void Function(String taskId)? onStopRequested,
+    void Function(String taskId)? onNotificationTapped,
+    void Function()? onServiceTimedOut,
+  }) {
+    _onStop = onStopRequested;
+    _onTap = onNotificationTapped;
+    _onTimeout = onServiceTimedOut;
+  }
+
+  void simulateStopAction(String taskId) => _onStop?.call(taskId);
+  void simulateNotificationTap(String taskId) => _onTap?.call(taskId);
+  void simulateServiceTimeout() => _onTimeout?.call();
+
+  @override
+  Future<bool> requestNotificationPermission() async {
+    events.add('requestPermission');
+    return true;
+  }
+
+  @override
+  Future<void> enterBackgroundKeepAlive(
+    AiBackgroundProgressPayload payload,
+  ) async {
+    events.add('enterBackground:${payload.taskId}:${payload.activeCount}');
+    progressPayloads.add(payload);
+  }
+
+  @override
+  Future<void> updateProgress(AiBackgroundProgressPayload payload) async {
+    events.add('updateProgress:${payload.taskId}:${payload.activeCount}');
+    progressPayloads.add(payload);
+  }
+
+  @override
+  Future<void> leaveBackgroundKeepAlive() async {
+    events.add('leaveBackground');
+  }
+
+  @override
+  Future<void> notifyCompleted(AiBackgroundCompletionPayload payload) async {
+    events.add('notifyCompleted:${payload.taskId}');
+    completionPayloads.add(payload);
+  }
+
+  @override
+  void dispose() {}
+}
+
+class _StubAdapter implements ForumAdapter {
+  _StubAdapter({
+    this.threads = const <ThreadSummary>[],
+    this.failFirstFetchCount = 0,
+  });
+
+  final List<ThreadSummary> threads;
+  int failFirstFetchCount;
+  int fetchThreadPageCalls = 0;
+
+  @override
+  String get siteId => '4d4y';
+  @override
+  String get displayName => '4D4Y';
+  @override
+  Set<ForumCapability> get capabilities => const <ForumCapability>{};
+  @override
+  Stream<SessionState> get sessionChanges => const Stream<SessionState>.empty();
+  @override
+  Future<Session> login(LoginRequest request) => throw UnimplementedError();
+  @override
+  Future<Session?> restoreSession() async => null;
+  @override
+  Future<void> logout() async {}
+  @override
+  Future<List<Board>> fetchBoards() async => const <Board>[];
+  @override
+  Future<ThreadListPage> fetchThreadList(
+    String boardId, {
+    int page = 1,
+    ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
+    TransferProgressCallback? onProgress,
+  }) async => ThreadListPage(
+    boardId: boardId,
+    page: page,
+    totalPages: 1,
+    threads: threads,
+  );
+  @override
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) async {
+    fetchThreadPageCalls++;
+    if (failFirstFetchCount > 0) {
+      failFirstFetchCount--;
+      throw const SocketException('Connection reset by peer');
+    }
+    final posts = <Post>[
+      Post(
+        id: 'p_${threadId}_1',
+        sortKey: 1,
+        floor: 1,
+        authorName: 'alice',
+        authorId: '1',
+        postedAt: DateTime.utc(2026, 12, 7, 10, 0),
+        rawHtml: '<p>正文</p>',
+        contentHash: 'h1',
+        content: Content(<Block>[
+          TextBlock(<Inline>[TextRun('帖子 $threadId 首楼核心内容')]),
+        ]),
+      ),
+    ];
+    return ThreadPage(
+      threadId: threadId,
+      title: '测试帖 $threadId',
+      boardId: '2',
+      page: 1,
+      totalPages: 1,
+      posts: posts,
+    );
+  }
+
+  @override
+  Uri threadWebUri(String threadId, {String? postId}) =>
+      Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=$threadId');
+  @override
+  Uri? avatarUri(String userId) => null;
+  @override
+  Future<void> close() async {}
+}
+
+class _ControlledLlmProvider implements LlmProvider {
+  _ControlledLlmProvider({
+    this.gate,
+    this.chunks = const <String>['## 核心研判\n- 已完成深入分析 [1]。'],
+  });
+
+  final Completer<void>? gate;
+  final List<String> chunks;
+  bool closed = false;
+
+  @override
+  String get id => 'stub';
+
+  @override
+  Future<LlmResponse> chat(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async {
+    cancelToken?.check();
+    return const LlmResponse(
+      text: '{"featured_ids":[],"deep_read_ids":[],"clusters":[]}',
+      usage: LlmUsage(promptTokens: 12, completionTokens: 10),
+    );
+  }
+
+  @override
+  Stream<LlmChunk> stream(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async* {
+    if (chunks.isNotEmpty) {
+      yield LlmChunk(text: chunks.first);
+    }
+    if (gate != null && !gate!.isCompleted) {
+      final cancelled = Completer<void>();
+      if (cancelToken?.isCancelled == true) {
+        cancelled.complete();
+      } else {
+        cancelToken?.addListener(() {
+          if (!cancelled.isCompleted) cancelled.complete();
+        });
+      }
+      await Future.any<void>(<Future<void>>[gate!.future, cancelled.future]);
+      if (cancelToken?.isCancelled == true) {
+        throw const LlmCancelledException();
+      }
+    }
+    for (final c in chunks.skip(1)) {
+      cancelToken?.check();
+      yield LlmChunk(text: c);
+    }
+    yield const LlmChunk(
+      text: '',
+      usage: LlmUsage(promptTokens: 30, completionTokens: 24),
+      finishReason: 'stop',
+    );
+  }
+
+  @override
+  Future<Duration> testConnection({LlmCancelToken? cancelToken}) async =>
+      const Duration(milliseconds: 5);
+
+  @override
+  Future<List<String>> listModels({LlmCancelToken? cancelToken}) async =>
+      const <String>['gpt-6.1-terra'];
+
+  @override
+  void close() {
+    closed = true;
+  }
+}
+
+Future<({AppDependencies deps, SharedPreferences prefs, Directory tmp})>
+_createDeps({
+  ForumAdapter? adapter,
+  Map<String, Object> initialPrefs = const <String, Object>{},
+}) async {
+  SharedPreferences.setMockInitialValues(<String, Object>{
+    'llm_base_url': 'https://api.example.com/v1',
+    'llm_model': 'gpt-6.1-terra',
+    'ai_enabled': true,
+    ...initialPrefs,
+  });
+  final prefs = await SharedPreferences.getInstance();
+  final tmp = Directory.systemTemp.createTempSync('dejavu_orch_test_');
+  final db = DejavuDatabase(NativeDatabase.memory());
+  final effectiveAdapter = adapter ?? _StubAdapter();
+  final scheduler = RequestScheduler(
+    minSpacing: Duration.zero,
+    maxSpacing: Duration.zero,
+  );
+  final repo = ForumRepository(
+    adapter: effectiveAdapter,
+    db: db,
+    scheduler: scheduler,
+    reparser: const DiscuzIsolateReparser(useIsolate: false),
+  );
+  final secrets = MemorySecretStore();
+  await secrets.writeApiKey('sk-test-key');
+  final deps = AppDependencies(
+    adapter: effectiveAdapter,
+    database: db,
+    scheduler: scheduler,
+    repository: repo,
+    prefetcher: Prefetcher(repo),
+    summaryStore: DriftSummaryStore(db),
+    hotRadarStore: DriftHotRadarStore(db),
+    dailyDigestStore: DriftDailyDigestStore(db),
+    usageLedger: DriftUsageLedger(db),
+    cacheEvictor: CacheEvictor(db),
+    historyPruner: HistoryPruner(db),
+    avatarCache: AvatarDiskCache(tmp),
+    prefs: prefs,
+    secretStore: secrets,
+    supportDirPath: tmp.path,
+  );
+  return (deps: deps, prefs: prefs, tmp: tmp);
+}
+
+Future<ProviderContainer> _createContainer(
+  AppDependencies deps,
+  SharedPreferences prefs, {
+  AiBackgroundBridge? bridge,
+  bool waitForSettings = true,
+}) async {
+  final container = ProviderContainer(
+    overrides: [
+      appDependenciesProvider.overrideWithValue(deps),
+      aiBackgroundBridgeProvider.overrideWithValue(
+        bridge ?? NoopAiBackgroundBridge(),
+      ),
+      appSettingsProvider.overrideWith(
+        () => AppSettingsController(
+          prefs: prefs,
+          initialSecretStore: deps.secretStore,
+        ),
+      ),
+    ],
+  );
+  // Trigger initial build so AppSettingsController loads API key.
+  container.read(appSettingsProvider);
+  if (waitForSettings) {
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+  }
+  return container;
+}
+
+void main() {
+  group('AiTaskOrchestrator unit tests', () {
+    test(
+      'enforces 3-slot concurrency cap, deduplicates by target key, cancels cleanly, and supports all 9 task kinds',
+      () async {
+        final env = await _createDeps();
+        final bridge = _RecordingAiBackgroundBridge();
+        final container = await _createContainer(
+          env.deps,
+          env.prefs,
+          bridge: bridge,
+        );
+        addTearDown(() async {
+          container.dispose();
+          await env.deps.database.close();
+          if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        });
+
+        final orch = container.read(aiTaskOrchestratorProvider.notifier);
+        final gates = <Completer<void>>[
+          Completer<void>(),
+          Completer<void>(),
+          Completer<void>(),
+        ];
+
+        // 1) Dossier create
+        final r1 = orch.startDossierResearch(
+          title: 'PICO 4 Ultra 调研',
+          brief: '实测续航与清晰度',
+          existingId: 'dossier:pico',
+          providerBuilder: (_) => _ControlledLlmProvider(
+            gate: gates[0],
+            chunks: const <String>[
+              '## 核心研判\n首段流式内容超过二十四个字符以确保流式过滤器立即吐出正文',
+              '\n第二段结论。',
+            ],
+          ),
+        );
+        expect(r1.status, AiTaskStartStatus.started);
+        expect(r1.taskId, 'dossier:pico');
+
+        // Deduplication on same dossier key
+        final dup = orch.startDossierResearch(
+          title: 'PICO 4 Ultra 调研',
+          brief: '重复发起',
+          existingId: 'dossier:pico',
+          providerBuilder: (_) => _ControlledLlmProvider(gate: gates[0]),
+        );
+        expect(dup.status, AiTaskStartStatus.deduplicated);
+
+        // 2) Thread summary
+        final r2 = orch.startThreadSummary(
+          threadId: '1001',
+          threadTitle: 'NAS 硬盘选择',
+          boardId: '2',
+          providerBuilder: (_) => _ControlledLlmProvider(
+            gate: gates[1],
+            chunks: const <String>[
+              '## 核心研判\n首段流式内容超过二十四个字符以确保流式过滤器立即吐出正文',
+              '\n第二段结论。',
+            ],
+          ),
+        );
+        expect(r2.status, AiTaskStartStatus.started);
+
+        // 3) Thread Q&A
+        final r3 = orch.startThreadQa(
+          threadId: '1002',
+          threadTitle: '路由器对比',
+          boardId: '2',
+          question: '哪款发热更低？',
+          providerBuilder: (_) => _ControlledLlmProvider(gate: gates[2]),
+        );
+        expect(r3.status, AiTaskStartStatus.started);
+        expect(container.read(aiTaskOrchestratorProvider).activeCount, 3);
+
+        // 4) 4th distinct task blocked cleanly!
+        final r4 = orch.startThreadSummary(
+          threadId: '1003',
+          threadTitle: '第四个任务',
+          boardId: '2',
+          providerBuilder: (_) => _ControlledLlmProvider(),
+        );
+        expect(r4.status, AiTaskStartStatus.concurrencyFull);
+        expect(r4.message, contains('3/3'));
+
+        // Stream buffer retains accumulated text while task runs
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(
+          orch.currentStreamedTextFor('thread_summary:1001'),
+          contains('首段流式内容'),
+        );
+
+        // Cancel slot 3 -> frees slot immediately so a new task can start!
+        orch.cancel(r3.taskId!);
+        expect(container.read(aiTaskOrchestratorProvider).activeCount, 2);
+
+        // Complete remaining tasks & verify other kinds (dailyDelta, dailyHistorical,
+        // dossierRefresh, artifactQa, globalQa, threadFollowups)
+        gates[0].complete();
+        gates[1].complete();
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(container.read(aiTaskOrchestratorProvider).activeCount, 0);
+
+        final dossier = container
+            .read(aiTaskOrchestratorProvider)
+            .taskById('dossier:pico')!
+            .resultArtifact!;
+        expect(dossier.id, 'dossier:pico');
+
+        // Run remaining 6 kinds to confirm full 9-kind coverage
+        expect(
+          orch
+              .startDailyRun(
+                dateKey: '2026-12-07',
+                isToday: true,
+                providerBuilder: (_) => _ControlledLlmProvider(),
+              )
+              .status,
+          AiTaskStartStatus.started,
+        );
+        expect(
+          orch
+              .startDailyRun(
+                dateKey: '2026-12-06',
+                isToday: false,
+                providerBuilder: (_) => _ControlledLlmProvider(),
+              )
+              .status,
+          AiTaskStartStatus.started,
+        );
+        expect(
+          orch
+              .startDossierRefresh(
+                dossier: dossier,
+                providerBuilder: (_) => _ControlledLlmProvider(),
+              )
+              .status,
+          AiTaskStartStatus.started,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+
+        expect(
+          orch
+              .startHubQuestion(
+                question: '反方怎么说？',
+                targetArtifact: dossier,
+                providerBuilder: (_) => _ControlledLlmProvider(),
+              )
+              .status,
+          AiTaskStartStatus.started,
+        );
+        expect(
+          orch
+              .startHubQuestion(
+                question: '全站怎么看 M4？',
+                forceGlobal: true,
+                providerBuilder: (_) => _ControlledLlmProvider(),
+              )
+              .status,
+          AiTaskStartStatus.started,
+        );
+        expect(
+          orch
+              .startThreadFollowupsRefresh(
+                threadId: '1001',
+                threadTitle: 'NAS 硬盘选择',
+                boardId: '2',
+                providerBuilder: (_) => _ControlledLlmProvider(
+                  chunks: const <String>['问题一\n问题二\n问题三'],
+                ),
+              )
+              .status,
+          AiTaskStartStatus.started,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(container.read(aiTaskOrchestratorProvider).activeCount, 0);
+      },
+    );
+
+    test(
+      'retries transient SocketException during standalone thread post fetch and restores interrupted drafts on cold restart',
+      () async {
+        final adapter = _StubAdapter(failFirstFetchCount: 1);
+        final env = await _createDeps(adapter: adapter);
+        final container = await _createContainer(env.deps, env.prefs);
+
+        final orch = container.read(aiTaskOrchestratorProvider.notifier);
+        final res = orch.startThreadSummary(
+          threadId: '2001',
+          threadTitle: '网络抖动重试测试',
+          boardId: '2',
+          providerBuilder: (_) => _ControlledLlmProvider(),
+        );
+        expect(res.status, AiTaskStartStatus.started);
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+        expect(adapter.fetchThreadPageCalls, greaterThanOrEqualTo(2));
+        expect(
+          container
+              .read(aiTaskOrchestratorProvider)
+              .taskById(res.taskId!)
+              ?.isCompleted,
+          isTrue,
+        );
+        container.dispose();
+        await env.deps.database.close();
+        if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+
+        // Cold restart with persisted active-task draft -> hydrated as interrupted
+        final draftPayload = jsonEncode(<Map<String, Object?>>[
+          <String, Object?>{
+            'id': 'dossier:killed_1',
+            'kind': 'dossierCreate',
+            'title': '被强杀的专题',
+            'shortTitle': '被强杀的专题',
+            'targetRoute': <String, Object?>{'dossierId': 'dossier:killed_1'},
+            'startedAtMs': 1000,
+            'updatedAtMs': 2000,
+            'elapsedMs': 12500,
+            'completedSteps': 5,
+            'totalSteps': 12,
+            'headline': '正在翻阅第 2 页楼层',
+            'replay': <String, Object?>{
+              'dossierId': 'dossier:killed_1',
+              'dossierTitle': '被强杀的专题',
+              'dossierBrief': '重新跑一遍',
+              'effort': 'auto',
+            },
+          },
+        ]);
+        final env2 = await _createDeps(
+          initialPrefs: <String, Object>{
+            'dejavu.ai.active_task_drafts': draftPayload,
+          },
+        );
+        final container2 = await _createContainer(env2.deps, env2.prefs);
+        addTearDown(() async {
+          container2.dispose();
+          await env2.deps.database.close();
+          if (env2.tmp.existsSync()) env2.tmp.deleteSync(recursive: true);
+        });
+        final restored = container2
+            .read(aiTaskOrchestratorProvider)
+            .taskById('dossier:killed_1');
+        expect(restored, isNotNull);
+        expect(restored!.isInterrupted, isTrue);
+        expect(restored.currentStepHeadline, contains('已执行 5/12 步'));
+
+        // One-tap replay transitions cleanly back to running/completed
+        final replayed = await container2
+            .read(aiTaskOrchestratorProvider.notifier)
+            .replayInterruptedTask(
+              'dossier:killed_1',
+              providerBuilder: (_) => _ControlledLlmProvider(),
+            );
+        expect(replayed.status, AiTaskStartStatus.started);
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(
+          container2
+              .read(aiTaskOrchestratorProvider)
+              .taskById('dossier:killed_1')
+              ?.isCompleted,
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'preserves dossierRefresh / artifactQa replay semantics and keeps navTab intact when ThreadSummaryPanel closes',
+      () async {
+        final env = await _createDeps();
+        final store = DriftLivingArtifactStore(env.deps.database);
+        final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+        final existingDossier = LivingArtifact(
+          siteId: '4d4y',
+          id: 'dossier:existing_1',
+          kind: LivingArtifactKind.dossier,
+          title: '已有专题',
+          brief: '初始研究目标',
+          watermarkMs: nowMs,
+          payload: const LivingArtifactPayload(summaryMd: '旧正文'),
+          createdAtMs: nowMs,
+          updatedAtMs: nowMs,
+        );
+        await store.save(existingDossier);
+        await env.prefs.setString(
+          'dejavu.ai.active_task_drafts',
+          jsonEncode(<Map<String, Object?>>[
+            <String, Object?>{
+              'id': 'dossier:existing_1',
+              'kind': 'dossierRefresh',
+              'title': '已有专题',
+              'shortTitle': '已有专题',
+              'targetRoute': <String, Object?>{
+                'dossierId': 'dossier:existing_1',
+              },
+              'startedAtMs': nowMs - 5000,
+              'updatedAtMs': nowMs - 1000,
+              'elapsedMs': 4000,
+              'completedSteps': 2,
+              'totalSteps': 5,
+              'headline': '检查专题新进展',
+              'replay': <String, Object?>{
+                'dossierId': 'dossier:existing_1',
+                'dossierTitle': '已有专题',
+                'dossierBrief': '初始研究目标',
+                'effort': 'auto',
+              },
+            },
+            <String, Object?>{
+              'id': 'artifact_qa:dossier:existing_1',
+              'kind': 'artifactQa',
+              'title': '追问：还有反例吗？',
+              'shortTitle': '已有专题',
+              'targetRoute': <String, Object?>{
+                'dossierId': 'dossier:existing_1',
+              },
+              'startedAtMs': nowMs - 4000,
+              'updatedAtMs': nowMs - 500,
+              'elapsedMs': 3500,
+              'completedSteps': 1,
+              'totalSteps': 3,
+              'headline': '核验回答',
+              'replay': <String, Object?>{
+                'dossierId': 'dossier:existing_1',
+                'question': '还有反例吗？',
+                'effort': 'auto',
+              },
+            },
+          ]),
+        );
+
+        final container = await _createContainer(env.deps, env.prefs);
+        addTearDown(() async {
+          container.dispose();
+          await env.deps.database.close();
+          if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        });
+
+        final orch = container.read(aiTaskOrchestratorProvider.notifier);
+        // Simulate switching to Intelligence Hub while a thread studio unmounts:
+        // notifyThreadStudioClosed must NOT clobber navTab=1 back to 0.
+        orch.updateActiveViewContext(
+          const AiActiveViewContext(
+            navTab: 1,
+            activeThreadId: 't_1',
+            threadStudioOpen: true,
+            hubDossierId: 'dossier:existing_1',
+            hubTabIsDossiers: true,
+          ),
+        );
+        orch.notifyThreadStudioClosed('t_1');
+
+        final replayRefresh = await orch.replayInterruptedTask(
+          'dossier:existing_1',
+          providerBuilder: (_) => _ControlledLlmProvider(),
+        );
+        expect(replayRefresh.status, AiTaskStartStatus.started);
+        expect(
+          container
+              .read(aiTaskOrchestratorProvider)
+              .taskById('dossier:existing_1')
+              ?.kind,
+          AiTaskKind.dossierRefresh,
+        );
+
+        final replayQa = await orch.replayInterruptedTask(
+          'artifact_qa:dossier:existing_1',
+          providerBuilder: (_) => _ControlledLlmProvider(),
+        );
+        expect(replayQa.status, AiTaskStartStatus.started);
+        expect(
+          container
+              .read(aiTaskOrchestratorProvider)
+              .taskById('artifact_qa:dossier:existing_1')
+              ?.kind,
+          AiTaskKind.artifactQa,
+        );
+
+        await Future<void>.delayed(const Duration(milliseconds: 160));
+        // Because navTab stayed 1 on dossier:existing_1, completion is treated as read.
+        expect(
+          container
+              .read(aiTaskOrchestratorProvider)
+              .taskById('dossier:existing_1')
+              ?.unreadCompleted,
+          isFalse,
+        );
+        expect(
+          container
+              .read(aiTaskOrchestratorProvider)
+              .taskById('artifact_qa:dossier:existing_1')
+              ?.unreadCompleted,
+          isFalse,
+        );
+      },
+    );
+  });
+
+  group('AiBackgroundBridge lifecycle state machine', () {
+    test(
+      'never starts FGS in foreground, starts on pause with active tasks, stops on resume, notifies on background completion, and skips FGS when idle',
+      () async {
+        final env = await _createDeps();
+        final bridge = _RecordingAiBackgroundBridge();
+        final container = await _createContainer(
+          env.deps,
+          env.prefs,
+          bridge: bridge,
+        );
+        addTearDown(() async {
+          container.dispose();
+          await env.deps.database.close();
+          if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        });
+
+        final orch = container.read(aiTaskOrchestratorProvider.notifier);
+
+        // 1) Background while idle -> NO FGS!
+        await orch.onAppBackgrounded();
+        expect(
+          bridge.events.where((e) => e.startsWith('enterBackground')),
+          isEmpty,
+        );
+        await orch.onAppResumed();
+        bridge.events.clear();
+
+        // 2) Start task while in foreground -> NO FGS started while foregrounded!
+        final gate = Completer<void>();
+        final res = orch.startDossierResearch(
+          title: '后台保活专题',
+          brief: '测试 FGS 生命周期',
+          existingId: 'dossier:bg_test',
+          providerBuilder: (_) => _ControlledLlmProvider(gate: gate),
+        );
+        expect(res.status, AiTaskStartStatus.started);
+        expect(
+          bridge.events.where((e) => e.startsWith('enterBackground')),
+          isEmpty,
+        );
+
+        // 3) App enters background with active task -> FGS starts!
+        await orch.onAppBackgrounded();
+        expect(
+          bridge.events.any(
+            (e) => e.startsWith('enterBackground:dossier:bg_test:1'),
+          ),
+          isTrue,
+        );
+
+        // 4) User resumes foreground -> FGS immediately stops!
+        await orch.onAppResumed();
+        expect(bridge.events.contains('leaveBackground'), isTrue);
+
+        // 5) User backgrounds again, task finishes in background -> completion notification + stop FGS!
+        bridge.events.clear();
+        await orch.onAppBackgrounded();
+        expect(
+          bridge.events.any(
+            (e) => e.startsWith('enterBackground:dossier:bg_test:1'),
+          ),
+          isTrue,
+        );
+        gate.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(
+          bridge.events.contains('notifyCompleted:dossier:bg_test'),
+          isTrue,
+        );
+        expect(bridge.events.contains('leaveBackground'), isTrue);
+
+        // 6) Multi-task stop from notification cancels only target task & updates FGS progress instead of tearing down FGS while another task remains active!
+        bridge.events.clear();
+        final gateA = Completer<void>();
+        final gateB = Completer<void>();
+        orch.startDossierResearch(
+          title: '并行专题 A',
+          brief: '测试并行停止 A',
+          existingId: 'dossier:multi_a',
+          providerBuilder: (_) => _ControlledLlmProvider(gate: gateA),
+        );
+        orch.startDossierResearch(
+          title: '并行专题 B',
+          brief: '测试并行停止 B',
+          existingId: 'dossier:multi_b',
+          providerBuilder: (_) => _ControlledLlmProvider(gate: gateB),
+        );
+        await orch.onAppBackgrounded();
+        bridge.events.clear();
+        bridge.simulateStopAction('dossier:multi_a');
+        expect(container.read(aiTaskOrchestratorProvider).activeCount, 1);
+        expect(
+          bridge.events.any(
+            (e) => e.startsWith('updateProgress:dossier:multi_b:1'),
+          ),
+          isTrue,
+        );
+        expect(bridge.events.contains('leaveBackground'), isFalse);
+
+        // Stopping the final remaining task leaves background FGS cleanly
+        bridge.events.clear();
+        bridge.simulateStopAction('dossier:multi_b');
+        expect(container.read(aiTaskOrchestratorProvider).activeCount, 0);
+        expect(bridge.events.contains('leaveBackground'), isTrue);
+
+        // 7) Native timeout safely marks running tasks interrupted
+        final gate2 = Completer<void>();
+        orch.startDossierResearch(
+          title: '超时专题',
+          brief: '测试 onTimeout',
+          existingId: 'dossier:timeout_test',
+          providerBuilder: (_) => _ControlledLlmProvider(gate: gate2),
+        );
+        await orch.onAppBackgrounded();
+        bridge.simulateServiceTimeout();
+        expect(
+          container
+              .read(aiTaskOrchestratorProvider)
+              .taskById('dossier:timeout_test')
+              ?.isInterrupted,
+          isTrue,
+        );
+      },
+    );
+  });
+
+  group('Cross-page UX & widget regressions', () {
+    testWidgets(
+      'IntelligenceHub live dossier survives tab switch, shows Companion Pill that hides with mobileChromeHidden, and restores live card on return without empty state',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+
+        final env = await _createDeps();
+        final container = ProviderContainer(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(env.deps),
+            aiBackgroundBridgeProvider.overrideWithValue(
+              NoopAiBackgroundBridge(),
+            ),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: env.prefs,
+                initialSecretStore: env.deps.secretStore,
+              ),
+            ),
+          ],
+        );
+        container.read(appSettingsProvider);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        final gate = Completer<void>();
+        container.read(activeNavTabProvider.notifier).set(1);
+        container
+            .read(activeIntelligenceTabProvider.notifier)
+            .set(IntelligenceHubTab.dossiers);
+        final started = container
+            .read(aiTaskOrchestratorProvider.notifier)
+            .startDossierResearch(
+              title: 'PICO 专题',
+              brief: '调研 PICO 4 Ultra 口碑',
+              existingId: 'dossier:pico_live',
+              providerBuilder: (_) => _ControlledLlmProvider(
+                gate: gate,
+                chunks: const <String>[
+                  '## 核心研判\n正在流式吐字并生成完整的深度调研分析内容…',
+                  '\n收尾总结。',
+                ],
+              ),
+            );
+        container
+            .read(selectedHubDossierIdProvider.notifier)
+            .set(started.taskId);
+
+        // Wrap in MediaQuery with disableAnimations=true so repeating tickers don't spin.
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(
+                DejavuThemeTokens.xuanPaper,
+              ),
+              home: MediaQuery(
+                data: const MediaQueryData(
+                  size: Size(390, 844),
+                  disableAnimations: true,
+                ),
+                child: AdaptiveWorkspaceShell(
+                  enableWindowControls: false,
+                  onOpenCommandPalette: () {},
+                  onMobileOpenThread: (_) {},
+                  feedBuilder: (_, _) => const Center(child: Text('版块内容')),
+                  readerBuilder: (_, _) => const SizedBox.shrink(),
+                  aiSidePaneBuilder: (_, _) => const SizedBox.shrink(),
+                  intelligenceHubBuilder: (_) => IntelligenceHubPage(
+                    onOpenThread: (_) {},
+                    onOpenSettings: () {},
+                  ),
+                  settingsBuilder: (_) => const Center(child: Text('我的内容')),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // Live card is shown on IntelligenceHub and empty-state text is NEVER shown!
+        expect(
+          find.byKey(const Key('live_dossier_card_dossier:pico_live')),
+          findsOneWidget,
+        );
+        expect(find.text('尚无专题活档案'), findsNothing);
+        // No floating companion pill on IntelligenceHub (doesn't overlap ComposerDock)
+        expect(find.byKey(const Key('ai_companion_pill')), findsNothing);
+
+        // Switch to Feed tab -> Companion Pill appears & task keeps running!
+        await tester.tap(find.text('版块'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byKey(const Key('ai_companion_pill')), findsOneWidget);
+        expect(find.byKey(const Key('mobile_nav_ai_dot')), findsOneWidget);
+        expect(
+          container
+              .read(aiTaskOrchestratorProvider)
+              .taskById('dossier:pico_live')
+              ?.isRunning,
+          isTrue,
+        );
+
+        // Hide mobile chrome (scroll down) -> Companion Pill slides out in lockstep
+        container.read(mobileChromeHiddenProvider.notifier).set(true);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        final slide = tester.widget<AnimatedSlide>(
+          find.ancestor(
+            of: find.byKey(const Key('ai_companion_pill')),
+            matching: find.byType(AnimatedSlide),
+          ),
+        );
+        expect(slide.offset, const Offset(0, 1));
+        container.read(mobileChromeHiddenProvider.notifier).set(false);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // Switch back to Intelligence -> live card still mounted with live progress!
+        await tester.tap(find.text('情报'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(
+          find.byKey(const Key('live_dossier_card_dossier:pico_live')),
+          findsOneWidget,
+        );
+        expect(find.text('尚无专题活档案'), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(() async {
+          container.read(aiTaskOrchestratorProvider.notifier).cancelAll();
+          if (!gate.isCompleted) gate.complete();
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          container.dispose();
+        });
+        await tester.runAsync(() => env.deps.database.close());
+        if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+      },
+    );
+
+    testWidgets(
+      'Feed long-press exposes background & studio AI actions; running row shows right-rail badge + hairline with zero overflow in velocity mode at 320dp 1.5x across 3 themes',
+      (tester) async {
+        final now = DateTime(2026, 12, 7, 15, 30);
+        final thread = ThreadSummary(
+          id: 't_feed_ai',
+          boardId: '2',
+          title: '这是一篇用来测试后台脉络总结与增速模式排版的超长标题主题帖',
+          authorName: 'alice_long_author',
+          authorId: '1',
+          createdDate: DateTime.utc(2026, 12, 6),
+          replyCount: 128,
+          viewCount: 2400,
+          lastPostAt: DateTime.utc(2026, 12, 7, 7, 10),
+          lastPosterName: 'bob_responder',
+          hasImage: true,
+          hasAttachment: true,
+        );
+        final env = (await tester.runAsync(
+          () => _createDeps(
+            adapter: _StubAdapter(threads: <ThreadSummary>[thread]),
+          ),
+        ))!;
+        final container = (await tester.runAsync(
+          () => _createContainer(env.deps, env.prefs),
+        ))!;
+        addTearDown(() async {
+          container.dispose();
+          await env.deps.database.close();
+          if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        });
+
+        var bgCalled = false;
+        var studioCalled = false;
+
+        for (final tokens in DejavuThemeTokens.builtInThemes) {
+          await tester.binding.setSurfaceSize(const Size(320, 640));
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                theme: DejavuThemeFactory.materialTheme(tokens),
+                home: MediaQuery(
+                  data: const MediaQueryData(
+                    size: Size(320, 640),
+                    textScaler: TextScaler.linear(1.5),
+                    disableAnimations: true,
+                  ),
+                  child: Scaffold(
+                    body: EditorialFeedRow(
+                      thread: thread,
+                      readState: ThreadReadVisualState.neverRead,
+                      selected: false,
+                      hasAiSummary: false,
+                      aiRunning: true,
+                      aiStepRatio: '2/3',
+                      aiHairlinePhase: EditorialAiProgressPhase.tooling,
+                      avatarCache: env.deps.avatarCache,
+                      avatarUri: null,
+                      now: now,
+                      velocity: const FeedVelocityMetric(
+                        rank: 1,
+                        repliesPerHour: 18.5,
+                        measured: true,
+                        window: FeedVelocityWindow.active24h,
+                        deltaReplies: 37,
+                        deltaHours: 2.0,
+                        sparkPoints: <double>[4, 9, 14, 18.5],
+                        snapshots: <ThreadStatPoint>[],
+                      ),
+                      onOpenThread: () {},
+                      onOpenReplies: () {},
+                      onPrefetchIntent: () {},
+                      onBackgroundAiSummary: () => bgCalled = true,
+                      onQuickAiSummary: () => studioCalled = true,
+                      onStopAiSummary: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          expect(tester.takeException(), isNull);
+          expect(
+            find.byKey(const Key('feed_row_ai_running_t_feed_ai')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('feed_row_ai_hairline_t_feed_ai')),
+            findsOneWidget,
+          );
+        }
+
+        // Verify mobile long-press menu exposes both idle actions cleanly
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(
+                DejavuThemeTokens.xuanPaper,
+              ),
+              home: Scaffold(
+                body: EditorialFeedRow(
+                  thread: thread,
+                  readState: ThreadReadVisualState.neverRead,
+                  selected: false,
+                  hasAiSummary: false,
+                  aiRunning: false,
+                  avatarCache: env.deps.avatarCache,
+                  avatarUri: null,
+                  now: now,
+                  onOpenThread: () {},
+                  onOpenReplies: () {},
+                  onPrefetchIntent: () {},
+                  onBackgroundAiSummary: () => bgCalled = true,
+                  onQuickAiSummary: () => studioCalled = true,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.longPress(find.byType(EditorialFeedRow));
+        await tester.pumpAndSettle();
+        expect(find.text('后台生成脉络总结（留在版块继续逛）'), findsOneWidget);
+        expect(find.text('打开帖子并展开 AI 工作室'), findsOneWidget);
+        await tester.tap(find.text('后台生成脉络总结（留在版块继续逛）'));
+        await tester.pumpAndSettle();
+        expect(bgCalled, isTrue);
+
+        await tester.longPress(find.byType(EditorialFeedRow));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('打开帖子并展开 AI 工作室'));
+        await tester.pumpAndSettle();
+        expect(studioCalled, isTrue);
+      },
+    );
+
+    testWidgets(
+      'Mobile Reader morphs bottom-right capsule & OP inline card for current thread while placing other background tasks on bottom-left with zero overlap',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+
+        final env = await _createDeps();
+        final container = ProviderContainer(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(env.deps),
+            aiBackgroundBridgeProvider.overrideWithValue(
+              NoopAiBackgroundBridge(),
+            ),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: env.prefs,
+                initialSecretStore: env.deps.secretStore,
+              ),
+            ),
+          ],
+        );
+        container.read(appSettingsProvider);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        final gate1 = Completer<void>();
+        final gate2 = Completer<void>();
+        addTearDown(() async {
+          if (!gate1.isCompleted) gate1.complete();
+          if (!gate2.isCompleted) gate2.complete();
+          await tester.runAsync(() async {
+            container.dispose();
+            await env.deps.database.close();
+          });
+          if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        });
+
+        final orch = container.read(aiTaskOrchestratorProvider.notifier);
+
+        // Start a summary for THIS thread ('t_read_1') AND a separate dossier task
+        orch.startThreadSummary(
+          threadId: 't_read_1',
+          threadTitle: '当前阅读帖',
+          boardId: '2',
+          providerBuilder: (_) => _ControlledLlmProvider(gate: gate1),
+        );
+        orch.startDossierResearch(
+          title: '其他专题',
+          brief: '后台其他任务',
+          existingId: 'dossier:other_bg',
+          providerBuilder: (_) => _ControlledLlmProvider(gate: gate2),
+        );
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(
+                DejavuThemeTokens.xuanPaper,
+              ),
+              home: Scaffold(
+                body: ThreadReaderPane(
+                  selection: const ThreadSelection(
+                    threadId: 't_read_1',
+                    locator: PageNumber(1),
+                    initialTitle: '当前阅读帖',
+                    boardId: '2',
+                  ),
+                  isWide: false,
+                  onOpenAiSummary: () {},
+                  onOpenAiQa: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // 1) OP inline card morphed into running card
+        expect(
+          find.byKey(const Key('reader_inline_ai_running')),
+          findsOneWidget,
+        );
+        // 2) Bottom-right capsule morphed into running status
+        expect(find.byKey(const Key('mobile_ai_running_dot')), findsOneWidget);
+        expect(find.textContaining('总结中'), findsOneWidget);
+        // 3) Bottom-left Companion Pill shows the OTHER background task without overlapping right capsule
+        expect(find.byKey(const Key('ai_companion_pill')), findsOneWidget);
+        final leftPillRect = tester.getRect(
+          find.byKey(const Key('ai_companion_pill')),
+        );
+        final rightCapsuleRect = tester.getRect(
+          find.byKey(const Key('mobile_ai_summary_pill')),
+        );
+        expect(leftPillRect.overlaps(rightCapsuleRect), isFalse);
+
+        gate1.complete();
+        gate2.complete();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 120)),
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        // Flush any debounce timers inside ThreadReaderPane before test exits.
+        await tester.pump(const Duration(seconds: 2));
+      },
+    );
+
+    testWidgets(
+      'Desktop title-bar 26px AI pill opens 360px queue popover, Esc closes popover before AI side pane, and closing AI side pane or switching threads keeps tasks running',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1360, 860));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final env = await _createDeps();
+        final container = ProviderContainer(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(env.deps),
+            aiBackgroundBridgeProvider.overrideWithValue(
+              NoopAiBackgroundBridge(),
+            ),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: env.prefs,
+                initialSecretStore: env.deps.secretStore,
+              ),
+            ),
+          ],
+        );
+        container.read(appSettingsProvider);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        final gate = Completer<void>();
+        addTearDown(() async {
+          if (!gate.isCompleted) gate.complete();
+          await tester.runAsync(() async {
+            container.dispose();
+            await env.deps.database.close();
+          });
+          if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        });
+
+        container
+            .read(selectedThreadProvider.notifier)
+            .select(
+              const ThreadSelection(
+                threadId: 't_desk_1',
+                locator: PageNumber(1),
+                initialTitle: '桌面帖子 1',
+                boardId: '2',
+              ),
+            );
+        container.read(aiSidePaneOpenProvider.notifier).set(true);
+        container
+            .read(aiTaskOrchestratorProvider.notifier)
+            .startThreadSummary(
+              threadId: 't_desk_1',
+              threadTitle: '桌面帖子 1',
+              boardId: '2',
+              providerBuilder: (_) => _ControlledLlmProvider(gate: gate),
+            );
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
+              home: FTheme(
+                data: DejavuThemeFactory.foruiTheme(
+                  DejavuThemeTokens.xuanQi,
+                  isTouch: false,
+                ),
+                child: DejavuKeyboardShortcutsLayer(
+                  onOpenCommandPalette: () {},
+                  isOnWorkspace: () => true,
+                  child: AdaptiveWorkspaceShell(
+                    enableWindowControls: false,
+                    onOpenCommandPalette: () {},
+                    onMobileOpenThread: (_) {},
+                    feedBuilder: (_, _) => const Center(child: Text('列表')),
+                    readerBuilder: (_, sel) =>
+                        Center(child: Text('阅读 ${sel.threadId}')),
+                    aiSidePaneBuilder: (_, sel) => ThreadSummaryPanel(
+                      key: ValueKey<String>('ai_${sel.threadId}'),
+                      selection: sel,
+                      onLocatePost: (_) {},
+                      onOpenSettings: () {},
+                      onClose: () => container
+                          .read(aiSidePaneOpenProvider.notifier)
+                          .set(false),
+                    ),
+                    intelligenceHubBuilder: (_) => const SizedBox.shrink(),
+                    settingsBuilder: (_) => const SizedBox.shrink(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // 1) Title-bar 26px pill & rail dot visible
+        expect(
+          find.byKey(const Key('desktop_titlebar_ai_pill')),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .getSize(find.byKey(const Key('desktop_titlebar_ai_pill')))
+              .height,
+          26.0,
+        );
+        expect(find.byKey(const Key('desktop_rail_ai_dot')), findsOneWidget);
+
+        // 2) Tap title-bar pill -> opens 360px queue popover
+        await tester.tap(find.byKey(const Key('desktop_titlebar_ai_pill')));
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(
+          find.byKey(const Key('desktop_ai_queue_popover')),
+          findsOneWidget,
+        );
+        expect(DesktopTitleBarAiPill.hasActivePopover, isTrue);
+
+        // 3) First Esc dismisses ONLY the queue popover, leaving AI side pane open!
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(find.byKey(const Key('desktop_ai_queue_popover')), findsNothing);
+        expect(container.read(aiSidePaneOpenProvider), isTrue);
+
+        // 4) Second Esc closes AI side pane -> task MUST STILL be running!
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(container.read(aiSidePaneOpenProvider), isFalse);
+        expect(
+          container
+              .read(aiTaskOrchestratorProvider)
+              .taskById(AiTaskOrchestrator.threadSummaryKey('t_desk_1'))
+              ?.isRunning,
+          isTrue,
+        );
+
+        // 5) Switch to another thread -> original task STILL running!
+        container
+            .read(selectedThreadProvider.notifier)
+            .select(
+              const ThreadSelection(
+                threadId: 't_desk_2',
+                locator: PageNumber(1),
+                initialTitle: '桌面帖子 2',
+                boardId: '2',
+              ),
+            );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(
+          container
+              .read(aiTaskOrchestratorProvider)
+              .taskById(AiTaskOrchestrator.threadSummaryKey('t_desk_1'))
+              ?.isRunning,
+          isTrue,
+        );
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        if (!gate.isCompleted) gate.complete();
+        await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          container.read(aiTaskOrchestratorProvider.notifier).cancelAll();
+          container.dispose();
+          await env.deps.database.close();
+        });
+        if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+      },
+    );
+
+    testWidgets(
+      'Mobile GoRouter: tapping running/completed Daily companion pill from pushed /thread/:id pops thread and lands on Daily tab; cold notification tap navigates even without in-memory task',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+
+        final env = await _createDeps(
+          adapter: _StubAdapter(
+            threads: <ThreadSummary>[
+              ThreadSummary(
+                id: 't_1',
+                boardId: '2',
+                title: '标题 t_1',
+                authorName: 'alice',
+                authorId: '10',
+                createdDate: DateTime.utc(2026, 12, 7),
+                replyCount: 36,
+                viewCount: 400,
+                lastPostAt: DateTime.utc(2026, 12, 7, 12),
+                lastPosterName: 'bob',
+              ),
+            ],
+          ),
+        );
+        final bridge = _RecordingAiBackgroundBridge();
+        final container = ProviderContainer(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(env.deps),
+            aiBackgroundBridgeProvider.overrideWithValue(bridge),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: env.prefs,
+                initialSecretStore: env.deps.secretStore,
+              ),
+            ),
+          ],
+        );
+        container.read(appSettingsProvider);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        final dailyGate = Completer<void>();
+        addTearDown(() async {
+          if (!dailyGate.isCompleted) dailyGate.complete();
+          await tester.runAsync(() async {
+            container.read(aiTaskOrchestratorProvider.notifier).cancelAll();
+            container.dispose();
+            await env.deps.database.close();
+          });
+          if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        });
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const DejavuApp(
+              initialLocation: '/',
+              enableWindowControls: false,
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 120));
+
+        // 1) Start today's Daily run while on Intelligence Hub -> Daily
+        final todayKey = localDateKey(DateTime.now());
+        container.read(activeNavTabProvider.notifier).set(1);
+        container
+            .read(activeIntelligenceTabProvider.notifier)
+            .set(IntelligenceHubTab.daily);
+        container.read(selectedHubDateProvider.notifier).set(todayKey);
+        await tester.pump(const Duration(milliseconds: 80));
+
+        final res = container
+            .read(aiTaskOrchestratorProvider.notifier)
+            .startDailyRun(
+              dateKey: todayKey,
+              isToday: true,
+              providerBuilder: (_) => _ControlledLlmProvider(gate: dailyGate),
+            );
+        expect(res.status, AiTaskStartStatus.started);
+        await tester.pump(const Duration(milliseconds: 80));
+
+        // 2) Switch to Feed and open a thread (pushes /thread/t_1 onto GoRouter!)
+        container.read(activeNavTabProvider.notifier).set(0);
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 120)),
+        );
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(find.byType(EditorialFeedRow), findsOneWidget);
+        await tester.tap(find.byType(EditorialFeedRow));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 120)),
+        );
+        await tester.pump(const Duration(milliseconds: 350));
+
+        // Verify we are actually on the pushed ThreadReaderPane route.
+        expect(find.byType(ThreadReaderPane), findsOneWidget);
+        expect(find.byKey(const Key('ai_companion_pill_body')), findsOneWidget);
+
+        // 3) Tap the running Daily companion pill from /thread/t_1 -> MUST pop
+        // /thread/t_1 and navigate straight to Intelligence Hub Daily tab!
+        await tester.tap(find.byKey(const Key('ai_companion_pill_body')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 900));
+        await tester.pump();
+
+        expect(container.read(activeNavTabProvider), 1);
+        expect(find.byType(ThreadReaderPane), findsNothing);
+        expect(
+          container.read(activeIntelligenceTabProvider),
+          IntelligenceHubTab.daily,
+        );
+        expect(find.byType(IntelligenceHubPage), findsOneWidget);
+
+        // 4) Push /thread/t_1 again and let Daily finish while on /thread/t_1:
+        // onThreadRoute must keep dailyTask.unreadCompleted == true so pill stays visible!
+        container.read(activeNavTabProvider.notifier).set(0);
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 120)),
+        );
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(find.byType(EditorialFeedRow), findsOneWidget);
+        await tester.tap(find.byType(EditorialFeedRow));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 900));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 120)),
+        );
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.byType(ThreadReaderPane), findsOneWidget);
+
+        dailyGate.complete();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 150)),
+        );
+        await tester.pump(const Duration(milliseconds: 120));
+
+        final dailyTask = container
+            .read(aiTaskOrchestratorProvider)
+            .taskById(AiTaskOrchestrator.dailyKey(todayKey));
+        expect(dailyTask?.isCompleted, isTrue);
+        expect(dailyTask?.unreadCompleted, isTrue);
+        expect(find.byKey(const Key('ai_companion_pill_body')), findsOneWidget);
+
+        // Tapping completed pill pops /thread/t_1 and marks daily read.
+        await tester.tap(find.byKey(const Key('ai_companion_pill_body')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 900));
+        await tester.pump();
+        expect(container.read(activeNavTabProvider), 1);
+        expect(find.byType(ThreadReaderPane), findsNothing);
+        expect(
+          container
+              .read(aiTaskOrchestratorProvider)
+              .taskById(AiTaskOrchestrator.dailyKey(todayKey))
+              ?.unreadCompleted,
+          isFalse,
+        );
+
+        // 5) Cold-launch notification tap fallback: dismiss task from memory,
+        // switch to Feed, then simulate native notification tap for dossier.
+        container
+            .read(aiTaskOrchestratorProvider.notifier)
+            .dismissTask(AiTaskOrchestrator.dailyKey(todayKey));
+        container.read(activeNavTabProvider.notifier).set(0);
+        await tester.pump(const Duration(milliseconds: 80));
+
+        bridge.simulateNotificationTap('dossier:cold_999');
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(container.read(activeNavTabProvider), 1);
+        expect(
+          container.read(activeIntelligenceTabProvider),
+          IntelligenceHubTab.dossiers,
+        );
+        expect(
+          container.read(selectedHubDossierIdProvider),
+          'dossier:cold_999',
+        );
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 2));
+      },
+    );
+
+    testWidgets(
+      'Mobile Reader bottom Row keeps Companion Pill & Reader Capsule zero-overlap at 320dp + 1.5x text scale',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(320, 640));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final env = await _createDeps();
+        final container = ProviderContainer(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(env.deps),
+            aiBackgroundBridgeProvider.overrideWithValue(
+              NoopAiBackgroundBridge(),
+            ),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: env.prefs,
+                initialSecretStore: env.deps.secretStore,
+              ),
+            ),
+          ],
+        );
+        container.read(appSettingsProvider);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        final gate1 = Completer<void>();
+        final gate2 = Completer<void>();
+        addTearDown(() async {
+          if (!gate1.isCompleted) gate1.complete();
+          if (!gate2.isCompleted) gate2.complete();
+          await tester.runAsync(() async {
+            container.read(aiTaskOrchestratorProvider.notifier).cancelAll();
+            container.dispose();
+            await env.deps.database.close();
+          });
+          if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        });
+
+        final orch = container.read(aiTaskOrchestratorProvider.notifier);
+        orch.startThreadSummary(
+          threadId: 't_1',
+          threadTitle: '超长测试帖子标题',
+          boardId: '2',
+          providerBuilder: (_) => _ControlledLlmProvider(gate: gate1),
+        );
+        orch.startDossierResearch(
+          title: 'PICO 专题调研',
+          brief: '核实口碑',
+          providerBuilder: (_) => _ControlledLlmProvider(gate: gate2),
+        );
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(
+                DejavuThemeTokens.xuanPaper,
+              ),
+              builder: (ctx, child) => MediaQuery(
+                data: MediaQuery.of(
+                  ctx,
+                ).copyWith(textScaler: const TextScaler.linear(1.5)),
+                child: child!,
+              ),
+              home: FTheme(
+                data: DejavuThemeFactory.foruiTheme(
+                  DejavuThemeTokens.xuanPaper,
+                  isTouch: true,
+                ),
+                child: Scaffold(
+                  body: ThreadReaderPane(
+                    selection: const ThreadSelection(
+                      threadId: 't_1',
+                      locator: PageNumber(1),
+                      initialTitle: '超长测试帖子标题',
+                      boardId: '2',
+                    ),
+                    isWide: false,
+                    onOpenAiSummary: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+
+        expect(tester.takeException(), isNull);
+        final pillFinder = find.byKey(const Key('ai_companion_pill'));
+        final capsuleFinder = find.byKey(const Key('mobile_ai_summary_pill'));
+        expect(capsuleFinder, findsOneWidget);
+        if (pillFinder.evaluate().isNotEmpty) {
+          expect(
+            tester.getRect(pillFinder).overlaps(tester.getRect(capsuleFinder)),
+            isFalse,
+          );
+        }
+
+        gate1.complete();
+        gate2.complete();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 120)),
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 2));
+      },
+    );
+  });
+}

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/ai_studio/ai_task_companion_widgets.dart';
 import '../features/feed/feed_page.dart';
 import '../features/reader/thread_reader_pane.dart';
 import 'providers.dart';
@@ -85,8 +86,11 @@ class _DejavuKeyboardShortcutsLayerState
     }
 
     // Esc strict peel-back order:
-    // 1. Floating effort popover -> Minimap scrub -> HUD -> Modal -> Input unfocus -> Hub -> AI Pane -> Thread.
+    // 1. Floating popovers (Effort / Desktop AI Queue) -> Minimap scrub -> HUD -> Modal -> Input unfocus -> Hub -> AI Pane -> Thread.
     if (key == LogicalKeyboardKey.escape) {
+      if (DesktopTitleBarAiPill.dismissActivePopover()) {
+        return true;
+      }
       if (EditorialEffortSelector.dismissActivePopover()) {
         return true;
       }
@@ -143,6 +147,7 @@ class _DejavuKeyboardShortcutsLayerState
     // `?` toggles the Shortcuts Cheatsheet open or closed when no other modal/popover is open.
     if (onWorkspace &&
         !EditorialEffortSelector.hasActivePopover &&
+        !DesktopTitleBarAiPill.hasActivePopover &&
         (key == LogicalKeyboardKey.question ||
             (shift && key == LogicalKeyboardKey.slash))) {
       if (!modalOpen || (widget.isCheatsheetOpen?.call() ?? false)) {
@@ -153,7 +158,10 @@ class _DejavuKeyboardShortcutsLayerState
     }
 
     // Never fire background workspace shortcuts while a modal/gallery/popover/login is on top!
-    if (!onWorkspace || modalOpen || EditorialEffortSelector.hasActivePopover) {
+    if (!onWorkspace ||
+        modalOpen ||
+        EditorialEffortSelector.hasActivePopover ||
+        DesktopTitleBarAiPill.hasActivePopover) {
       return false;
     }
 

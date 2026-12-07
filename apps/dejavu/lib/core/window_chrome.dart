@@ -249,6 +249,7 @@ class DejavuDesktopTitleBar extends StatelessWidget {
     required this.aiPaneOpen,
     required this.showAiToggle,
     super.key,
+    this.aiStatusPill,
     this.onOpenShortcutsCheatsheet,
     this.enableWindowControls = true,
   });
@@ -257,6 +258,7 @@ class DejavuDesktopTitleBar extends StatelessWidget {
   final VoidCallback onToggleTheme;
   final VoidCallback onToggleAiPane;
   final VoidCallback? onOpenShortcutsCheatsheet;
+  final Widget? aiStatusPill;
   final bool aiPaneOpen;
   final bool showAiToggle;
   final bool enableWindowControls;
@@ -367,6 +369,7 @@ class DejavuDesktopTitleBar extends StatelessWidget {
             ),
           ),
           // Right utility controls
+          ?aiStatusPill,
           if (showAiToggle)
             _TitleIconButton(
               icon: FLucideIcons.sparkles,

@@ -61,7 +61,10 @@
 
 - 作者列表启动优先显示已缓存的完整分页结果；过期时后台复核，顺序或成员变化由更新提示合入。加载正文失败保留未读状态。子版块选择面板在根导航器打开，以便遮盖工作台与 HUD。桌面右键菜单使用根层菜单的本地坐标定位，换帖后的刷新与楼层跳转由新阅读器处理。[帖子列表](../../apps/dejavu/lib/features/feed/feed_page.dart)、[列表行](../../apps/dejavu/lib/features/feed/feed_row.dart)、[回归测试](../../apps/dejavu/test/settings_test.dart)
 
-- [读帖面板的 loadAllPosts](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) 将当前页码及总页数回报给单帖 AI 面板。停止生成或切帖后中止后续抓取与跨帖写入。
+- [读帖面板的 loadAllPosts](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) 将当前页码及总页数回报给单帖 AI 面板。显式停止生成时中止后续抓取；若仅切帖或卸载阅读器而 AI 任务未取消，全局 `AiTaskOrchestrator` 自动降级为 `ForumRepository` 独立续拉楼层完成后台总结/追问。
+- **列表与读帖页后台 AI 进度融合（[feed_row.dart](../../apps/dejavu/lib/features/feed/feed_row.dart)、[feed_page.dart](../../apps/dejavu/lib/features/feed/feed_page.dart)、[thread_reader_pane.dart](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)）**：
+  - 版块列表行不破坏三列 `FeedRowGrid` 与 `_Byline`；右轨 `_ActivityRail` 在该帖后台运行 AI 时原地升级为 `14px` `accentAiSoft`/`accentAiBorder` 紧凑步数微标并在行底 `1px borderSubtle` 零占位叠印 `2px EditorialAiHairline`；成稿未读时转为 `semanticPositive` 微标。长按/右键菜单未运行态提供「后台生成脉络总结（留在版块继续逛）」与「打开帖子并展开 AI 工作室」双入口，运行态切换为「查看脉络总结进度」与「停止此帖 AI 总结」。
+  - 读帖页在本帖 AI 后台运行且面板收起时，右下 `_MobileReaderCapsule` 原地变形为 `[● 总结中 X/Y]`（未读成稿转 `semanticPositive` `[✦ 摘要已就绪]`），OP 主楼下 `_InlineAiBriefCard` 原地演进为「AI 脉络编研中」实时卡（含步骤标题、详情、走秒、`2px EditorialAiHairline`、`展开实时轨迹` 与 `停止`）；同时存在其他后台任务时，左下同基线（`left: 16, bottom: 16`）停靠精简版 `AiCompanionPill` 并随 `hideChrome` 同步隐匿，与右下阅读胶囊及 `bottom: 74` 跳楼返回胶囊零重叠。回归见 [ai_task_lifecycle_test.dart](../../apps/dejavu/test/ai_task_lifecycle_test.dart)。
 
 - 从专题引用打开原帖后，切帖或关闭阅读器会撤销本次锚点页的网络请求。已退场页面的请求结束时，取消订阅可以正常完成；仍在阅读的页面继续显示真实网络错误。[阅读器](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) · [存储层回归](../../packages/forum_store/test/forum_store_test.dart)
 

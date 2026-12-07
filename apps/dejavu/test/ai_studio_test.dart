@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:ai_core/ai_core.dart';
+import 'package:dejavu/core/ai_task_orchestrator.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/external_ai_handoff.dart';
@@ -2973,6 +2974,223 @@ void main() {
         container.read(appSettingsProvider).llmReasoningEffort,
         LlmReasoningEffort.low,
       );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(db.close);
+    },
+  );
+
+  testWidgets(
+    'Summary truncation recovery exposes effort selector to step down before retry, and followups refresh forces non-reasoning effort',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 860));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'llmModel': 'gpt-6.1-terra',
+        'llmReasoningEffort': 'high',
+        'aiWebSearchMode': 'off',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_effort_fix_');
+      final now = DateTime.now().toUtc();
+      final adapter = _StubAdapter();
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+        supportDirPath: tmp.path,
+      );
+      addTearDown(() async {
+        scheduler.close();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      final seededPosts = <Post>[
+        Post(
+          id: 'p_fix_1',
+          sortKey: 1,
+          floor: 1,
+          authorName: 'alice',
+          authorId: '1',
+          postedAt: now,
+          rawHtml: '<p>正文</p>',
+          contentHash: 'h1',
+          content: Content(<Block>[
+            TextBlock(const <Inline>[TextRun('正文讨论内容。')]),
+          ]),
+        ),
+      ];
+      final readerHandle = ReaderKeyboardHandle()
+        ..loadAllPosts = ({cancelToken, onPage}) async =>
+            (title: '截断恢复测试帖', boardId: '2', posts: seededPosts);
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+          readerKeyboardHandleProvider.overrideWithValue(readerHandle),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // 1. Followups refresh under global `high` effort must downgrade to `none`
+      // so the dedicated 150-token cap is not exhausted by hidden reasoning tokens.
+      await container
+          .read(threadQaStoreProvider)
+          .save(
+            StoredThreadQaSession(
+              siteId: repo.siteId,
+              threadId: 't_fix_1',
+              turns: const <ThreadQaTurn>[
+                ThreadQaTurn(question: '原问', answer: '原答 [1]'),
+              ],
+              postIdsBySequence: const <int, String>{1: 'p_fix_1'},
+              suggestedFollowups: const <String>['旧追问一'],
+              coveredUntilSortKey: 1,
+              model: 'gpt-6.1-terra',
+              promptHash: 'h',
+              updatedAt: now,
+            ),
+            previousUpdate: null,
+          );
+      LlmReasoningEffort? followupsEffortSeen;
+      container
+          .read(aiTaskOrchestratorProvider.notifier)
+          .startThreadFollowupsRefresh(
+            threadId: 't_fix_1',
+            threadTitle: '截断恢复测试帖',
+            boardId: '2',
+            providerBuilder: (s) {
+              followupsEffortSeen = s.llmReasoningEffort;
+              return _StubLlmProvider(
+                onStream: (_) => Stream<LlmChunk>.fromIterable(const <LlmChunk>[
+                  LlmChunk(
+                    text: '新问题一\n新问题二\n新问题三',
+                    usage: LlmUsage(promptTokens: 10, completionTokens: 12),
+                  ),
+                ]),
+              );
+            },
+          );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 120)),
+      );
+      expect(followupsEffortSeen, LlmReasoningEffort.none);
+
+      // 2. Summary hits output limit at `high`, then user steps down to `none`
+      // right inside the truncation recovery bar and succeeds on retry.
+      final summaryEfforts = <LlmReasoningEffort>[];
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: ThreadSummaryPanel(
+                selection: const ThreadSelection(
+                  threadId: 't_fix_1',
+                  locator: PageNumber(1),
+                  initialTitle: '截断恢复测试帖',
+                  boardId: '2',
+                ),
+                onLocatePost: (_) {},
+                onOpenSettings: () {},
+                providerBuilder: (s) {
+                  summaryEfforts.add(s.llmReasoningEffort);
+                  if (s.llmReasoningEffort == LlmReasoningEffort.high) {
+                    return _StubLlmProvider(
+                      onStream: (_) =>
+                          Stream<LlmChunk>.fromIterable(const <LlmChunk>[
+                            LlmChunk(
+                              text: '半截摘要…',
+                              finishReason: 'length',
+                              usage: LlmUsage(
+                                promptTokens: 20,
+                                completionTokens: 3200,
+                              ),
+                            ),
+                          ]),
+                    );
+                  }
+                  return _StubLlmProvider(
+                    onStream: (_) =>
+                        Stream<LlmChunk>.fromIterable(const <LlmChunk>[
+                          LlmChunk(
+                            text: '完整极速摘要 [1]。',
+                            usage: LlmUsage(
+                              promptTokens: 20,
+                              completionTokens: 24,
+                            ),
+                          ),
+                        ]),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('开始 AI 总结'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 140)),
+      );
+      await tester.pumpAndSettle();
+      expect(summaryEfforts, <LlmReasoningEffort>[LlmReasoningEffort.high]);
+      expect(
+        find.byKey(const Key('ai_summary_limit_effort_selector')),
+        findsOneWidget,
+      );
+
+      // Step down effort to 极速 directly from the recovery bar and retry.
+      await tester.tap(
+        find.byKey(const Key('ai_summary_limit_effort_selector')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('极速'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('重新生成'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 140)),
+      );
+      await tester.pumpAndSettle();
+      expect(summaryEfforts, <LlmReasoningEffort>[
+        LlmReasoningEffort.high,
+        LlmReasoningEffort.none,
+      ]);
+      expect(find.textContaining('完整极速摘要'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));

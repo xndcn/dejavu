@@ -55,7 +55,7 @@
 
 - [AI 预算配置](../../packages/ai_core/lib/src/stores.dart)默认单次最多输出 3200 Token。摘要提示词预览、日报 Stage 1 语义粗筛与热帖聚类均遵循用户配置的 `budget.maxOutputTokens`（严禁硬编码低于用户配置的 900/1200 等上限导致思考模型推理 Token 截断）。
 - [单帖摘要](../../packages/ai_core/lib/src/thread_summary_service.dart)与[情报和追问请求](../../packages/ai_core/lib/src/editorial_request.dart)在模型返回 `length` 时登记本次用量（无回报时估算），抛出携带实际请求上限的 `LlmOutputLimitException`。单次、增量、分段与各层合并均在写入前终止。最终摘要可携带未保存的正文供当次预览，中间分段片段仅供内部计算。旧版正文、引用映射、覆盖楼层和会话保持完整。[摘要测试](../../packages/ai_core/test/thread_summary_service_test.dart) · [情报与追问测试](../../packages/ai_core/test/thread_qa_service_test.dart)
-- [推荐追问刷新](../../packages/ai_core/lib/src/thread_qa_service.dart)从 [PromptRegistry](../../packages/ai_core/lib/src/prompt_registry.dart) 解析 `threadQaFollowups` 模板与格式保护（只返回三行、每问最多 16 字），专用额度为 150 Token，仍受全局单次上限约束。截断时保留原推荐并允许手动重试。
+- [推荐追问刷新](../../packages/ai_core/lib/src/thread_qa_service.dart)从 [PromptRegistry](../../packages/ai_core/lib/src/prompt_registry.dart) 解析 `threadQaFollowups` 模板与格式保护（只返回三行、每问最多 16 字），专用额度为 150 Token，仍受全局单次上限约束；当全局设置了显式推理强度时，编排器自动以 `LlmReasoningEffort.none` 发起刷新以防思考 Token 耗尽专用额度。截断时保留原推荐并允许手动重试。
 
 [BoardAiExtension](../../packages/ai_core/lib/src/board_intelligence.dart)贡献视角、建议问题、候选证据与专题栏目，使用宿主已有的请求、取消与预算流程。[交易扩展](../../packages/ai_core/lib/src/trade_intelligence.dart)仅为交易材料添加行情指令，跨帖比较至少需要两篇交易来源。旧视角 trade 和提示词键 summaryTrade 沿用原持久化标识，摘要模板按稳定键解析。回顾统计按原始版块 ID 计数，历史刊物可直接阅读。
 

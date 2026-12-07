@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/ai_studio/ai_task_companion_widgets.dart';
+import 'ai_task_orchestrator.dart';
 import 'idle_editorial_cover.dart';
 import 'providers.dart';
 import 'window_chrome.dart';
@@ -98,6 +100,12 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
                     .toggleThemeQuick(currentlyDark: tokens.isDark),
                 onToggleAiPane: () =>
                     ref.read(aiSidePaneOpenProvider.notifier).toggle(),
+                aiStatusPill: DesktopTitleBarAiPill(
+                  onNavigateTask: (task) => ref
+                      .read(aiTaskNavigationHandleProvider)
+                      .navigateToTask
+                      ?.call(task),
+                ),
                 aiPaneOpen: aiPaneOpen,
                 showAiToggle:
                     activeTab == 0 && selection != null && settings.aiEnabled,
@@ -108,8 +116,23 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
                   children: <Widget>[
                     _DesktopIconRail(
                       activeIndex: activeTab,
-                      onSelect: (index) =>
-                          ref.read(activeNavTabProvider.notifier).set(index),
+                      onSelect: (index) {
+                        ref.read(activeNavTabProvider.notifier).set(index);
+                        ref
+                            .read(aiTaskOrchestratorProvider.notifier)
+                            .updateActiveViewContext(
+                              AiActiveViewContext(
+                                navTab: index,
+                                onThreadRoute: false,
+                                activeThreadId: ref
+                                    .read(selectedThreadProvider)
+                                    ?.threadId,
+                                threadStudioOpen:
+                                    index == 0 &&
+                                    ref.read(aiSidePaneOpenProvider),
+                              ),
+                            );
+                      },
                     ),
                     VerticalDivider(width: 1, color: tokens.borderSubtle),
                     Expanded(
@@ -235,6 +258,11 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
     void selectTab(int index) {
       ref.read(mobileChromeHiddenProvider.notifier).set(false);
       ref.read(activeNavTabProvider.notifier).set(index);
+      ref
+          .read(aiTaskOrchestratorProvider.notifier)
+          .updateActiveViewContext(
+            AiActiveViewContext(navTab: index, onThreadRoute: false),
+          );
     }
 
     return Scaffold(
@@ -249,6 +277,13 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
                       MeWorkspaceSection.overview) ||
               ((activeTab == 0 || activeTab == 1) &&
                   ref.watch(mobileChromeHiddenProvider));
+          final aiState = ref.watch(aiTaskOrchestratorProvider);
+          final showIntelDot = aiState.hasAnyAttention;
+          final intelDotRunning = aiState.hasActiveTasks;
+          final showCompanionPill =
+              activeTab != 1 &&
+              aiState.hasAnyAttention &&
+              !aiState.pillCollapsed;
           return Stack(
             children: <Widget>[
               Positioned.fill(child: body!),
@@ -263,7 +298,8 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
                   child: const BottomChromeScrim(height: 86),
                 ),
               ),
-              // Contextual auto-hiding editorial bottom navigation pill
+              // Contextual auto-hiding editorial bottom navigation pill +
+              // Plan A Companion Pill ("印记底囊") sliding in lockstep.
               Positioned(
                 left: 20,
                 right: 20,
@@ -278,42 +314,65 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
                     padding: const EdgeInsets.only(bottom: 12),
                     child: SafeArea(
                       top: false,
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 320),
-                          child: DejavuSurface(
-                            elevated: true,
-                            borderRadius: DejavuThemeTokens.rPill,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 6,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          if (showCompanionPill) ...<Widget>[
+                            Center(
+                              child: AiCompanionPill(
+                                onNavigateTask: (task) => ref
+                                    .read(aiTaskNavigationHandleProvider)
+                                    .navigateToTask
+                                    ?.call(task),
+                                onOpenQueue: () => ref
+                                    .read(aiTaskNavigationHandleProvider)
+                                    .openQueueSheet
+                                    ?.call(),
+                              ),
                             ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                              children: <Widget>[
-                                _MobileNavItem(
-                                  icon: FLucideIcons.newspaper,
-                                  label: '版块',
-                                  selected: activeTab == 0,
-                                  onTap: () => selectTab(0),
+                            const SizedBox(height: 8),
+                          ],
+                          Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 320),
+                              child: DejavuSurface(
+                                elevated: true,
+                                borderRadius: DejavuThemeTokens.rPill,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 6,
                                 ),
-                                _MobileNavItem(
-                                  icon: FLucideIcons.sparkles,
-                                  label: '情报',
-                                  selected: activeTab == 1,
-                                  accentColor: tokens.accentAi,
-                                  onTap: () => selectTab(1),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceEvenly,
+                                  children: <Widget>[
+                                    _MobileNavItem(
+                                      icon: FLucideIcons.newspaper,
+                                      label: '版块',
+                                      selected: activeTab == 0,
+                                      onTap: () => selectTab(0),
+                                    ),
+                                    _MobileNavItem(
+                                      icon: FLucideIcons.sparkles,
+                                      label: '情报',
+                                      selected: activeTab == 1,
+                                      accentColor: tokens.accentAi,
+                                      showAttentionDot: showIntelDot,
+                                      attentionDotRunning: intelDotRunning,
+                                      onTap: () => selectTab(1),
+                                    ),
+                                    _MobileNavItem(
+                                      icon: FLucideIcons.user,
+                                      label: '我的',
+                                      selected: activeTab == 2,
+                                      onTap: () => selectTab(2),
+                                    ),
+                                  ],
                                 ),
-                                _MobileNavItem(
-                                  icon: FLucideIcons.user,
-                                  label: '我的',
-                                  selected: activeTab == 2,
-                                  onTap: () => selectTab(2),
-                                ),
-                              ],
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ),
                     ),
                   ),
@@ -327,15 +386,18 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
   }
 }
 
-class _DesktopIconRail extends StatelessWidget {
+class _DesktopIconRail extends ConsumerWidget {
   const _DesktopIconRail({required this.activeIndex, required this.onSelect});
 
   final int activeIndex;
   final void Function(int index) onSelect;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final tokens = DejavuThemeTokens.of(context);
+    final aiState = ref.watch(aiTaskOrchestratorProvider);
+    final showIntelDot = aiState.hasAnyAttention;
+    final intelDotRunning = aiState.hasActiveTasks;
     return Container(
       width: 60,
       color: tokens.bgSurface,
@@ -355,6 +417,8 @@ class _DesktopIconRail extends StatelessWidget {
             tooltip: 'AI 情报中心 · 回顾、关注与专题 (3)',
             selected: activeIndex == 1,
             accentColor: tokens.accentAi,
+            showAttentionDot: showIntelDot,
+            attentionDotRunning: intelDotRunning,
             onTap: () => onSelect(1),
           ),
           const Spacer(),
@@ -378,6 +442,8 @@ class _RailButton extends StatefulWidget {
     required this.selected,
     required this.accentColor,
     required this.onTap,
+    this.showAttentionDot = false,
+    this.attentionDotRunning = false,
   });
 
   final IconData icon;
@@ -385,6 +451,8 @@ class _RailButton extends StatefulWidget {
   final bool selected;
   final Color accentColor;
   final VoidCallback onTap;
+  final bool showAttentionDot;
+  final bool attentionDotRunning;
 
   @override
   State<_RailButton> createState() => _RailButtonState();
@@ -403,27 +471,42 @@ class _RailButtonState extends State<_RailButton> {
         onExit: (_) => setState(() => _hovered = false),
         child: GestureDetector(
           onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: DejavuMotion.micro(context),
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: widget.selected
-                  ? widget.accentColor.withValues(alpha: 0.13)
-                  : _hovered
-                  ? tokens.bgSubtle
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-            ),
-            child: Icon(
-              widget.icon,
-              size: 18,
-              color: widget.selected
-                  ? widget.accentColor
-                  : _hovered
-                  ? tokens.inkPrimary
-                  : tokens.inkSecondary,
-            ),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: <Widget>[
+              AnimatedContainer(
+                duration: DejavuMotion.micro(context),
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: widget.selected
+                      ? widget.accentColor.withValues(alpha: 0.13)
+                      : _hovered
+                      ? tokens.bgSubtle
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                ),
+                child: Icon(
+                  widget.icon,
+                  size: 18,
+                  color: widget.selected
+                      ? widget.accentColor
+                      : _hovered
+                      ? tokens.inkPrimary
+                      : tokens.inkSecondary,
+                ),
+              ),
+              if (widget.showAttentionDot)
+                Positioned(
+                  top: 4,
+                  right: 4,
+                  child: AiStatusBreathingDot(
+                    key: const Key('desktop_rail_ai_dot'),
+                    running: widget.attentionDotRunning,
+                    size: 6,
+                  ),
+                ),
+            ],
           ),
         ),
       ),
@@ -438,6 +521,8 @@ class _MobileNavItem extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.accentColor,
+    this.showAttentionDot = false,
+    this.attentionDotRunning = false,
   });
 
   final IconData icon;
@@ -445,6 +530,8 @@ class _MobileNavItem extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
   final Color? accentColor;
+  final bool showAttentionDot;
+  final bool attentionDotRunning;
 
   @override
   Widget build(BuildContext context) {
@@ -470,7 +557,22 @@ class _MobileNavItem extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Icon(icon, size: 16, color: color),
+              Stack(
+                clipBehavior: Clip.none,
+                children: <Widget>[
+                  Icon(icon, size: 16, color: color),
+                  if (showAttentionDot)
+                    Positioned(
+                      top: -2,
+                      right: -3,
+                      child: AiStatusBreathingDot(
+                        key: const Key('mobile_nav_ai_dot'),
+                        running: attentionDotRunning,
+                        size: 6,
+                      ),
+                    ),
+                ],
+              ),
               const SizedBox(width: 6),
               Text(
                 label,

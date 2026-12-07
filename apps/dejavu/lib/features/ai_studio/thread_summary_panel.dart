@@ -8,6 +8,7 @@ import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/ai_task_orchestrator.dart';
 import '../../core/external_ai_handoff.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
@@ -15,9 +16,8 @@ import '../debug/debug_ai_run_inspector.dart';
 import '../reader/thread_reader_pane.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 import 'ai_studio_ui_bridge.dart';
+import 'ai_task_companion_widgets.dart';
 import 'external_ai_handoff_widgets.dart';
-import 'forum_agent_context.dart';
-import 'forum_intelligence_source.dart';
 import 'markdown_editorial_view.dart';
 import 'streaming_markdown.dart';
 
@@ -92,25 +92,6 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   }
 
   bool _loadingCache = true;
-  bool _generating = false;
-  EditorialAiProgressPhase _summaryHairlinePhase =
-      EditorialAiProgressPhase.idle;
-  EditorialAiProgressPhase _qaHairlinePhase = EditorialAiProgressPhase.idle;
-
-  AiStageProgress _progress = const AiStageProgress(
-    stepIndex: 1,
-    totalSteps: 2,
-    fraction: 0,
-    title: '整理全帖楼层',
-    detail: '读取本地缓存',
-  );
-  AiStageProgress _qaProgress = const AiStageProgress(
-    stepIndex: 1,
-    totalSteps: 2,
-    fraction: 0,
-    title: '整理追问上下文',
-    detail: '读取本地缓存',
-  );
   StoredThreadQaSession? _session;
   StreamSubscription<Object?>? _updates;
   int _loadVersion = 0;
@@ -173,7 +154,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     required AiStageProgress fallbackProgress,
     required bool running,
     required VoidCallback onStop,
-    required Set<String> skippedTools,
+    required void Function(String toolName) onSkipTool,
+    int? liveElapsedMs,
     Key? key,
   }) {
     final phase = ledger != null
@@ -203,20 +185,14 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       phase: phase,
       headline: headline,
       steps: steps,
-      elapsedMs: ledger?.elapsedMs ?? 0,
+      elapsedMs: liveElapsedMs ?? ledger?.elapsedMs ?? 0,
       receiptSummary: receipt,
       effortLabel: ledger?.effortLabel,
       onStop: running ? onStop : null,
-      onSkipTool: running
-          ? (toolName) => setState(() => skippedTools.add(toolName))
-          : null,
+      onSkipTool: running ? onSkipTool : null,
     );
   }
 
-  AiStepLedgerSnapshot? _summaryLedger;
-  AiStepLedgerSnapshot? _qaLedger;
-  final Set<String> _summarySkippedTools = <String>{};
-  final Set<String> _qaSkippedTools = <String>{};
   LlmReasoningEffort? _summaryEffortOverride;
   LlmReasoningEffort? _qaEffortOverride;
   LlmReasoningEffort? _lastGeneratedSummaryEffort;
@@ -227,36 +203,11 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   LlmReasoningEffort _effectiveQaEffort(AppSettings settings) =>
       _qaEffortOverride ?? settings.llmReasoningEffort;
 
-  ForumAgentContext _buildAgentContext(
-    List<Post> posts,
-    Map<int, String> postIdsBySeq,
-  ) {
-    final repo = ref.read(forumRepositoryProvider);
-    final source = ForumIntelligenceSource(
-      repo,
-      ref.read(summaryStoreProvider),
-      ref.read(hotRadarStoreProvider),
-      () => ref.read(boardIntelligenceProvider),
-    );
-    return ForumAgentContext(
-      repository: repo,
-      intelligenceSource: source,
-      currentThreadId: widget.selection.threadId,
-      currentThreadPosts: posts,
-      currentPostIdsBySequence: postIdsBySeq,
-    );
-  }
-
-  final _streamDisplay = AiTextBuffer();
-  LlmCancelToken? _cancelToken;
-
   LlmUsage? _lastUsage;
-  LlmOutputLimitException? _summaryLimit;
-  bool _retryFullSummary = false;
-  LlmOutputLimitException? _qaLimit;
-  bool _followupLimit = false;
-  String? _errorMessage;
-  bool _budgetExceeded = false;
+  String? _localErrorMessage;
+  String? _concurrencyNotice;
+  bool _dismissedSummaryLimit = false;
+  bool _dismissedQaLimit = false;
   int _loadedPostsCount = 0;
   int _estimatedHandoffChars = 0;
   int _highestKnownSortKey = 0;
@@ -290,16 +241,38 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   final List<ThreadQaTurn> _qaTurns = <ThreadQaTurn>[];
   Map<int, String> _qaPostIdsBySeq = const <int, String>{};
   Map<String, Post> _postIndexById = const <String, Post>{};
-  bool _qaGenerating = false;
-  bool _qaRefreshingFollowups = false;
-  String _qaActiveQuestion = '';
-  final _qaStreamDisplay = AiTextBuffer();
-  LlmCancelToken? _qaCancelToken;
+  AiTextBuffer? _attachedQaBuffer;
   String? _focusedPostId;
   int? _focusedFloor;
   int? _copiedTurnIndex;
   bool _copiedSummary = false;
   Timer? _copyFeedbackTimer;
+
+  String get _summaryTaskId =>
+      AiTaskOrchestrator.threadSummaryKey(widget.selection.threadId);
+  String get _qaTaskId =>
+      AiTaskOrchestrator.threadQaKey(widget.selection.threadId);
+  String get _followupsTaskId =>
+      AiTaskOrchestrator.threadFollowupsKey(widget.selection.threadId);
+
+  AiManagedTask? _summaryTaskOf(AiOrchestratorState s) =>
+      s.taskById(_summaryTaskId);
+  AiManagedTask? _qaTaskOf(AiOrchestratorState s) => s.taskById(_qaTaskId);
+  AiManagedTask? _followupsTaskOf(AiOrchestratorState s) =>
+      s.taskById(_followupsTaskId);
+
+  bool get _isQaGenerating {
+    final s = ref.read(aiTaskOrchestratorProvider);
+    return (_qaTaskOf(s)?.isRunning ?? false) ||
+        (_followupsTaskOf(s)?.isRunning ?? false);
+  }
+
+  void _syncQaBufferListener(AiTextBuffer? next) {
+    if (identical(_attachedQaBuffer, next)) return;
+    _attachedQaBuffer?.removeListener(_onQaStreamChunk);
+    _attachedQaBuffer = next;
+    _attachedQaBuffer?.addListener(_onQaStreamChunk);
+  }
 
   void _markCopied({int? turnIndex, bool summary = false}) {
     _copyFeedbackTimer?.cancel();
@@ -352,11 +325,11 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   }
 
   void _onQaStreamChunk() {
-    if (!mounted || !_qaGenerating || _qaUserDetached) return;
+    if (!mounted || !_isQaGenerating || _qaUserDetached) return;
     // Once streaming overflows the active turn viewport, gently keep live edge
     // in view without yanking text away while it still fits on screen.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_qaGenerating || _qaUserDetached) return;
+      if (!mounted || !_isQaGenerating || _qaUserDetached) return;
       final ctrl = _qaScrollController;
       if (!ctrl.hasClients) return;
       final turnCtx = _activeTurnKey.currentContext;
@@ -448,14 +421,16 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     return false;
   }
 
+  AiTaskOrchestrator? _orchestrator;
+
   @override
   void initState() {
     super.initState();
+    _orchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
     WidgetsBinding.instance.addObserver(this);
     _qaController.addListener(_onQaTextChanged);
     _qaInputFocusNode.addListener(_onQaFocusChanged);
     _bridgeController.addListener(_onBridgeTextChanged);
-    _qaStreamDisplay.addListener(_onQaStreamChunk);
     _updates = ref.read(forumRepositoryProvider).db.tableUpdates().listen((
       events,
     ) {
@@ -479,37 +454,39 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     }
     _mode = _defaultModeForBoard(_boardId);
     unawaited(_loadCachedAndInspectPosts());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final orch = ref.read(aiTaskOrchestratorProvider.notifier);
+      orch.markThreadTasksRead(widget.selection.threadId);
+      orch.updateActiveViewContext(
+        AiActiveViewContext(
+          navTab: ref.read(activeNavTabProvider),
+          onThreadRoute: ref.read(mobileThreadAiSheetOpenProvider) != null,
+          activeThreadId: widget.selection.threadId,
+          threadStudioOpen: true,
+        ),
+      );
+    });
   }
 
   @override
   void didUpdateWidget(covariant ThreadSummaryPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selection.threadId != widget.selection.threadId) {
-      _cancelGeneration();
-      _cancelQaGeneration();
-      _cancelToken = null;
-      _qaCancelToken = null;
-      _generating = false;
-      _qaGenerating = false;
-      _qaRefreshingFollowups = false;
-      _summaryHairlinePhase = EditorialAiProgressPhase.idle;
-      _qaHairlinePhase = EditorialAiProgressPhase.idle;
-      _summaryLedger = null;
-      _qaLedger = null;
+      // NEVER cancel orchestrator AI tasks when switching threads!
+      _syncQaBufferListener(null);
       _lastGeneratedSummaryEffort = null;
       _lockedCitation = null;
       _qaUserDetached = false;
       _qaPinnedToActiveTurn = false;
-      _summarySkippedTools.clear();
-      _qaSkippedTools.clear();
       _resolvedBoard = null;
       _mode = _defaultModeForBoard(_boardId);
       _activeTab = widget.initialTab;
       _cached = null;
-      _errorMessage = null;
-      _budgetExceeded = false;
-      _summaryLimit = null;
-      _qaLimit = null;
+      _localErrorMessage = null;
+      _concurrencyNotice = null;
+      _dismissedSummaryLimit = false;
+      _dismissedQaLimit = false;
       _applySession(null);
       _qaPostIdsBySeq = const <int, String>{};
       _focusedPostId = widget.initialFocusedPostId;
@@ -519,6 +496,12 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       _bridgeController.clear();
       _bridgeHasText = false;
       unawaited(_loadCachedAndInspectPosts());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref
+            .read(aiTaskOrchestratorProvider.notifier)
+            .markThreadTasksRead(widget.selection.threadId);
+      });
     } else if (oldWidget.selection.boardId != widget.selection.boardId) {
       _resolvedBoard = null;
       _mode = _defaultModeForBoard(_boardId);
@@ -533,15 +516,20 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
 
   @override
   void dispose() {
+    // NEVER cancel orchestrator AI tasks on dispose — tasks continue running
+    // when collapsing the mobile sheet or desktop side pane!
+    final tid = widget.selection.threadId;
+    final orch = _orchestrator;
+    if (orch != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        orch.notifyThreadStudioClosed(tid);
+      });
+    }
     WidgetsBinding.instance.removeObserver(this);
     _copyFeedbackTimer?.cancel();
     _handoffNoticeTimer?.cancel();
     _updates?.cancel();
-    _streamDisplay.dispose();
-    _cancelToken?.cancel();
-    _qaStreamDisplay.removeListener(_onQaStreamChunk);
-    _qaStreamDisplay.dispose();
-    _qaCancelToken?.cancel();
+    _syncQaBufferListener(null);
     _qaController.removeListener(_onQaTextChanged);
     _qaController.dispose();
     _qaInputFocusNode.removeListener(_onQaFocusChanged);
@@ -676,7 +664,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
 
     setState(() {
       _handoffBusy = true;
-      _errorMessage = null;
+      _localErrorMessage = null;
     });
 
     final token = LlmCancelToken();
@@ -686,7 +674,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       if (!mounted) return;
       final activePosts = posts.where((p) => !p.isDeleted).toList();
       if (activePosts.isEmpty) {
-        setState(() => _errorMessage = '当前帖子尚无可用于外发的楼层内容');
+        setState(() => _localErrorMessage = '当前帖子尚无可用于外发的楼层内容');
         return;
       }
 
@@ -703,7 +691,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       } else {
         final focusId = _focusedPostId;
         if (focusId == null || !activePosts.any((p) => p.id == focusId)) {
-          setState(() => _errorMessage = '未找到当前聚焦楼层内容，请重新选择楼层');
+          setState(() => _localErrorMessage = '未找到当前聚焦楼层内容，请重新选择楼层');
           return;
         }
         payload = await ExternalHandoffBuilder.buildSingleFloor(
@@ -766,7 +754,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       }
     } catch (_) {
       if (mounted) {
-        setState(() => _errorMessage = '外发准备失败，请重试或选择仅复制 Prompt');
+        setState(() => _localErrorMessage = '外发准备失败，请重试或选择仅复制 Prompt');
       }
     } finally {
       if (mounted) {
@@ -802,13 +790,32 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   }
 
   void _cancelGeneration() {
-    _cancelToken?.cancel();
-    _streamDisplay.clear();
+    ref.read(aiTaskOrchestratorProvider.notifier).cancel(_summaryTaskId);
   }
 
   void _cancelQaGeneration() {
-    _qaCancelToken?.cancel();
-    _qaStreamDisplay.clear();
+    final orchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
+    orchestrator.cancel(_qaTaskId);
+    orchestrator.cancel(_followupsTaskId);
+  }
+
+  void _handleStartResult(AiTaskStartResult res) {
+    if (res.status == AiTaskStartStatus.concurrencyFull) {
+      setState(() {
+        _concurrencyNotice = res.message;
+        _localErrorMessage = null;
+      });
+    } else if (res.status == AiTaskStartStatus.unconfigured) {
+      setState(() {
+        _localErrorMessage = res.message ?? '请先在设置中配置兼容 OpenAI 的模型端点与模型名';
+        _concurrencyNotice = null;
+      });
+    } else {
+      setState(() {
+        _localErrorMessage = null;
+        _concurrencyNotice = null;
+      });
+    }
   }
 
   Future<({String title, List<Post> posts})> _resolveThreadPosts(
@@ -854,213 +861,24 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
 
   Future<void> _generate({required bool forceRegenerate}) async {
     final settings = ref.read(appSettingsProvider);
-    final deps = ref.read(appDependenciesProvider);
-    final webConfig = settings.toWebSearchConfig();
     final effectiveEffort = _effectiveSummaryEffort(settings);
-    final effectiveSettings = settings.copyWith(
-      llmReasoningEffort: effectiveEffort,
-    );
-    final provider = widget.providerBuilder != null
-        ? widget.providerBuilder!(effectiveSettings)
-        : deps.createLlmProvider(
-            settings,
-            featureTag: 'thread_summary',
-            reasoningEffortOverride: effectiveEffort,
-            onProtocolNegotiated: (baseUrl, model, protocol) {
-              if (!mounted) return;
-              unawaited(
-                ref
-                    .read(appSettingsProvider.notifier)
-                    .recordNegotiatedProtocol(baseUrl, model, protocol),
-              );
-            },
-          );
-
-    if (provider == null) {
-      setState(() {
-        _summaryLimit = null;
-        _errorMessage = '请先在设置中配置兼容 OpenAI 的模型端点与模型名';
-        _budgetExceeded = false;
-      });
-      return;
-    }
-
-    final token = LlmCancelToken();
-    _cancelToken = token;
-    _summarySkippedTools.clear();
-
     setState(() {
-      _generating = true;
-      _summaryHairlinePhase = EditorialAiProgressPhase.tooling;
-      _summaryLedger = AiStepLedgerSnapshot(
-        phase: AiRunPhase.tooling,
-        steps: const <AiStepEntry>[],
-        elapsedMs: 0,
-        headline: '整理全帖楼层',
-        effortLabel: effectiveEffort == LlmReasoningEffort.auto
-            ? null
-            : effectiveEffort.shortLabel,
-      );
-      _progress = AiStageProgress(
-        stepIndex: 1,
-        totalSteps: 2,
-        fraction: 0,
-        title: '整理全帖楼层',
-        detail: effectiveEffort == LlmReasoningEffort.auto
-            ? '读取本地缓存'
-            : '读取本地缓存 · 思考：${effectiveEffort.shortLabel}',
-      );
-      _errorMessage = null;
-      _budgetExceeded = false;
-      _summaryLimit = null;
+      _dismissedSummaryLimit = false;
+      _localErrorMessage = null;
+      _concurrencyNotice = null;
     });
-
-    try {
-      final repo = ref.read(forumRepositoryProvider);
-      final (:title, :posts) = await _resolveThreadPosts(
-        token,
-        (p) => setState(() => _progress = p),
-      );
-
-      if (token.isCancelled) {
-        if (mounted && _cancelToken == token) {
-          setState(() {
-            _generating = false;
-            _summaryHairlinePhase = EditorialAiProgressPhase.cancelled;
-          });
-        }
-        return;
-      }
-      if (posts.isEmpty) {
-        throw StateError('当前帖子尚无可用于总结的楼层内容');
-      }
-
-      final seqMap = <int, String>{
-        for (var i = 0; i < posts.length; i++) i + 1: posts[i].id,
-      };
-      final service = ThreadSummaryService(
-        provider: provider,
-        prompts: _prompts,
-        summaryStore: ref.read(summaryStoreProvider),
-        usageLedger: ref.read(usageLedgerProvider),
-        model: settings.llmModel.isEmpty ? 'gpt-6.1-terra' : settings.llmModel,
-        budget: settings.toBudgetConfig(),
-        webSearchConfig: webConfig,
-        agentForum: _buildAgentContext(posts, seqMap),
-      );
-
-      final result = await service.summarize(
-        siteId: repo.siteId,
-        threadId: widget.selection.threadId,
-        threadTitle: title,
-        posts: posts,
-        mode: _mode,
-        forceRegenerate: forceRegenerate,
-        cancelToken: token,
-        boardName: _boardName,
-        webSearchEnabled: webConfig.isEnabled,
-        onProgress: (p) {
-          if (mounted && _cancelToken == token) setState(() => _progress = p);
-        },
-        onStepLedger: (snapshot) {
-          if (mounted && _cancelToken == token) {
-            final resolvedEffort =
-                snapshot.effortLabel ??
-                (effectiveEffort == LlmReasoningEffort.auto
-                    ? null
-                    : effectiveEffort.shortLabel);
-            setState(() {
-              _summaryLedger = resolvedEffort == snapshot.effortLabel
-                  ? snapshot
-                  : AiStepLedgerSnapshot(
-                      phase: snapshot.phase,
-                      steps: snapshot.steps,
-                      elapsedMs: snapshot.elapsedMs,
-                      headline: snapshot.headline,
-                      receiptSummary: snapshot.receiptSummary,
-                      effortLabel: resolvedEffort,
-                      fraction: snapshot.fraction,
-                    );
-              _summaryHairlinePhase = mapAiRunPhase(snapshot.phase);
-            });
-          }
-        },
-        onToolSkipRequested: _summarySkippedTools.contains,
-        onTextDelta: (delta) {
-          if (mounted && !token.isCancelled) {
-            if (_summaryLedger?.phase == AiRunPhase.tooling) {
-              setState(() {
-                _summaryHairlinePhase = EditorialAiProgressPhase.streaming;
-                _summaryLedger = AiStepLedgerSnapshot(
-                  phase: AiRunPhase.streaming,
-                  headline: '正在撰写脉络总结…',
-                  steps: _summaryLedger?.steps ?? const <AiStepEntry>[],
-                  elapsedMs: _summaryLedger?.elapsedMs ?? 0,
-                  effortLabel: effectiveEffort == LlmReasoningEffort.auto
-                      ? null
-                      : effectiveEffort.shortLabel,
-                );
-              });
-            }
-            _streamDisplay.append(delta);
-          }
-        },
-      );
-
-      if (!mounted || _cancelToken != token) return;
-      unawaited(HapticFeedback.lightImpact());
-      setState(() {
-        _generating = false;
-        _summaryHairlinePhase = EditorialAiProgressPhase.completed;
-        _cached = result.summary;
-        _currentHash = result.summary.promptHash;
-        _lastUsage = result.usage;
-        _lastGeneratedSummaryEffort = effectiveEffort;
-        _loadedPostsCount = posts.length;
-        _highestKnownSortKey = posts.last.sortKey;
-      });
-    } on LlmCancelledException {
-      if (!mounted || _cancelToken != token) return;
-      setState(() {
-        _generating = false;
-        _summaryHairlinePhase = EditorialAiProgressPhase.cancelled;
-      });
-    } on LlmOutputLimitException catch (error) {
-      if (!mounted || _cancelToken != token) return;
-      setState(() {
-        _generating = false;
-        _summaryHairlinePhase = EditorialAiProgressPhase.failed;
-        _summaryLimit = error;
-        _retryFullSummary = forceRegenerate;
-      });
-    } on LlmBudgetExceededException catch (error) {
-      if (!mounted || _cancelToken != token) return;
-      setState(() {
-        _generating = false;
-        _summaryHairlinePhase = EditorialAiProgressPhase.failed;
-        _budgetExceeded = true;
-        _errorMessage = error.message;
-      });
-    } catch (error) {
-      if (!mounted || _cancelToken != token) return;
-      setState(() {
-        _generating = false;
-        _summaryHairlinePhase = token.isCancelled
-            ? EditorialAiProgressPhase.cancelled
-            : EditorialAiProgressPhase.failed;
-        _errorMessage = token.isCancelled
-            ? null
-            : error is LlmException
-            ? error.message
-            : '生成摘要失败，请检查网络或模型配置';
-      });
-    } finally {
-      if (mounted && _cancelToken == token) {
-        _cancelToken = null;
-        _streamDisplay.clear();
-      }
-      provider.close();
-    }
+    final res = ref
+        .read(aiTaskOrchestratorProvider.notifier)
+        .startThreadSummary(
+          threadId: widget.selection.threadId,
+          threadTitle: widget.selection.initialTitle,
+          boardId: _boardId,
+          mode: _mode,
+          forceRegenerate: forceRegenerate,
+          effort: effectiveEffort,
+          providerBuilder: widget.providerBuilder,
+        );
+    _handleStartResult(res);
   }
 
   Future<void> _askQuestion(
@@ -1069,285 +887,54 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     bool refresh = false,
   }) async {
     final question = rawQuestion.trim();
-    if (question.isEmpty || _qaGenerating || _loadingCache) return;
+    if (question.isEmpty || _isQaGenerating || _loadingCache) return;
 
     final settings = ref.read(appSettingsProvider);
-    final deps = ref.read(appDependenciesProvider);
-    final webConfig = settings.toWebSearchConfig();
     final effectiveEffort = _effectiveQaEffort(settings);
-    final effectiveSettings = settings.copyWith(
-      llmReasoningEffort: effectiveEffort,
-    );
-    final provider = widget.providerBuilder != null
-        ? widget.providerBuilder!(effectiveSettings)
-        : deps.createLlmProvider(
-            settings,
-            featureTag: 'thread_qa',
-            reasoningEffortOverride: effectiveEffort,
-            onProtocolNegotiated: (baseUrl, model, protocol) {
-              if (!mounted) return;
-              unawaited(
-                ref
-                    .read(appSettingsProvider.notifier)
-                    .recordNegotiatedProtocol(baseUrl, model, protocol),
-              );
-            },
-          );
+    setState(() {
+      _activeTab = AiStudioTab.qa;
+      _dismissedQaLimit = false;
+      _lockedCitation = null;
+      _localErrorMessage = null;
+      _concurrencyNotice = null;
+    });
 
-    if (provider == null) {
-      setState(() {
-        _qaLimit = null;
-        _errorMessage = '请先在设置中配置兼容 OpenAI 的模型端点与模型名';
-        _budgetExceeded = false;
-      });
+    if (refresh) {
+      final res = ref
+          .read(aiTaskOrchestratorProvider.notifier)
+          .startThreadFollowupsRefresh(
+            threadId: widget.selection.threadId,
+            threadTitle: widget.selection.initialTitle,
+            boardId: _boardId,
+            summaryMd: _cached?.summaryMd ?? '',
+            recentTurnCount: _qaTurns.length,
+            providerBuilder: widget.providerBuilder,
+          );
+      _handleStartResult(res);
       return;
     }
 
-    final token = LlmCancelToken();
-    _qaCancelToken = token;
-    _qaSkippedTools.clear();
-    if (!refresh) _qaController.clear();
     final focusId = _focusedPostId;
     final focusFloor = _focusedFloor;
-
-    setState(() {
-      _activeTab = AiStudioTab.qa;
-      _qaGenerating = true;
-      _qaRefreshingFollowups = refresh;
-      _qaHairlinePhase = EditorialAiProgressPhase.tooling;
-      _qaLimit = null;
-      _lockedCitation = null;
-      _qaLedger = AiStepLedgerSnapshot(
-        phase: AiRunPhase.tooling,
-        steps: const <AiStepEntry>[],
-        elapsedMs: 0,
-        headline: refresh ? '生成新一批追问' : '整理追问上下文',
-        effortLabel: !refresh && effectiveEffort != LlmReasoningEffort.auto
-            ? effectiveEffort.shortLabel
-            : null,
-      );
-      _qaProgress = AiStageProgress(
-        stepIndex: 1,
-        totalSteps: refresh ? 1 : 2,
-        fraction: 0,
-        title: refresh ? '生成新一批追问' : '加载追问上下文',
-        detail: refresh ? '最近 ${_qaTurns.length.clamp(0, 2)} 轮' : '读取本地缓存',
-      );
-      _qaActiveQuestion = refresh ? '' : question;
-      _errorMessage = null;
-      _budgetExceeded = false;
-    });
-
-    if (!refresh) {
+    final turnIdx = index ?? _editing;
+    final res = ref
+        .read(aiTaskOrchestratorProvider.notifier)
+        .startThreadQa(
+          threadId: widget.selection.threadId,
+          question: question,
+          threadTitle: widget.selection.initialTitle,
+          boardId: _boardId,
+          turnIndex: turnIdx,
+          focusedPostId: focusId,
+          focusedFloor: focusFloor,
+          history: List<ThreadQaTurn>.of(_qaTurns),
+          effort: effectiveEffort,
+          providerBuilder: widget.providerBuilder,
+        );
+    _handleStartResult(res);
+    if (res.accepted) {
+      _qaController.clear();
       _pinActiveTurnToTop();
-    }
-
-    try {
-      final repo = ref.read(forumRepositoryProvider);
-      if (refresh) {
-        final qaService = ThreadQaService(
-          provider: provider,
-          store: ref.read(threadQaStoreProvider),
-          prompts: _prompts,
-          usageLedger: ref.read(usageLedgerProvider),
-          model: settings.llmModel.isEmpty
-              ? 'gpt-6.1-terra'
-              : settings.llmModel,
-          budget: settings.toBudgetConfig(),
-          webSearchConfig: webConfig,
-        );
-        final session = await qaService.refreshFollowups(
-          repo.siteId,
-          widget.selection.threadId,
-          title: widget.selection.initialTitle ?? '',
-          summary: _cached?.summaryMd ?? '',
-          boardName: _boardName,
-          cancelToken: token,
-        );
-        if (mounted && _qaCancelToken == token) {
-          setState(() {
-            _applySession(session);
-            _qaGenerating = false;
-            _qaRefreshingFollowups = false;
-            _qaHairlinePhase = EditorialAiProgressPhase.completed;
-          });
-        }
-        return;
-      }
-      final (:title, :posts) = await _resolveThreadPosts(
-        token,
-        (p) => setState(() => _qaProgress = p),
-      );
-      if (token.isCancelled) {
-        if (mounted && _qaCancelToken == token) {
-          setState(() {
-            _qaGenerating = false;
-            _qaRefreshingFollowups = false;
-            _qaPinnedToActiveTurn = false;
-            _qaHairlinePhase = EditorialAiProgressPhase.cancelled;
-          });
-        }
-        return;
-      }
-      if (posts.isEmpty) {
-        throw StateError('当前帖子尚无可用于问答的楼层内容');
-      }
-
-      final seqMap = <int, String>{
-        for (var i = 0; i < posts.length; i++) i + 1: posts[i].id,
-      };
-      final qaService = ThreadQaService(
-        provider: provider,
-        store: ref.read(threadQaStoreProvider),
-        prompts: _prompts,
-        usageLedger: ref.read(usageLedgerProvider),
-        model: settings.llmModel.isEmpty ? 'gpt-6.1-terra' : settings.llmModel,
-        budget: settings.toBudgetConfig(),
-        webSearchConfig: webConfig,
-        agentForum: _buildAgentContext(posts, seqMap),
-      );
-
-      setState(
-        () => _qaProgress = AiStageProgress(
-          stepIndex: 2,
-          totalSteps: 2,
-          fraction: .5,
-          title: '生成追问回答',
-          detail: '已整理 ${posts.length} 楼',
-        ),
-      );
-      final result = await qaService.ask(
-        boardName: _boardName,
-        threadId: widget.selection.threadId,
-        turnIndex: index ?? _editing,
-        focusedFloor: focusFloor,
-        siteId: repo.siteId,
-        threadTitle: title,
-        posts: posts,
-        question: question,
-        history: List<ThreadQaTurn>.of(_qaTurns),
-        focusedPostId: focusId,
-        webSearchEnabled: webConfig.isEnabled,
-        onStepLedger: (snapshot) {
-          if (mounted && _qaCancelToken == token) {
-            final resolvedEffort =
-                snapshot.effortLabel ??
-                (!refresh && effectiveEffort != LlmReasoningEffort.auto
-                    ? effectiveEffort.shortLabel
-                    : null);
-            setState(() {
-              _qaLedger = resolvedEffort == snapshot.effortLabel
-                  ? snapshot
-                  : AiStepLedgerSnapshot(
-                      phase: snapshot.phase,
-                      steps: snapshot.steps,
-                      elapsedMs: snapshot.elapsedMs,
-                      headline: snapshot.headline,
-                      receiptSummary: snapshot.receiptSummary,
-                      effortLabel: resolvedEffort,
-                      fraction: snapshot.fraction,
-                    );
-              _qaHairlinePhase = mapAiRunPhase(snapshot.phase);
-            });
-          }
-        },
-        onToolSkipRequested: _qaSkippedTools.contains,
-        onTextDelta: (delta) {
-          if (mounted && !token.isCancelled) {
-            if (_qaLedger?.phase == AiRunPhase.tooling) {
-              setState(() {
-                _qaHairlinePhase = EditorialAiProgressPhase.streaming;
-                _qaLedger = AiStepLedgerSnapshot(
-                  phase: AiRunPhase.streaming,
-                  headline: '正在撰写回答…',
-                  steps: _qaLedger?.steps ?? const <AiStepEntry>[],
-                  elapsedMs: _qaLedger?.elapsedMs ?? 0,
-                  effortLabel: effectiveEffort == LlmReasoningEffort.auto
-                      ? null
-                      : effectiveEffort.shortLabel,
-                );
-              });
-            }
-            _qaStreamDisplay.append(delta);
-          }
-        },
-        cancelToken: token,
-      );
-
-      if (!mounted || _qaCancelToken != token) return;
-      unawaited(HapticFeedback.lightImpact());
-      setState(() {
-        _qaGenerating = false;
-        _qaRefreshingFollowups = false;
-        _qaPinnedToActiveTurn = false;
-        _qaHairlinePhase = EditorialAiProgressPhase.completed;
-        _qaActiveQuestion = '';
-        _qaPostIdsBySeq = result.postIdsBySequence;
-        _lastUsage = result.usage;
-        _focusedPostId = null;
-        _focusedFloor = null;
-        _applySession(result.session);
-      });
-    } on LlmCancelledException {
-      if (!mounted || _qaCancelToken != token) return;
-      setState(() {
-        _qaGenerating = false;
-        _qaRefreshingFollowups = false;
-        _qaPinnedToActiveTurn = false;
-        _qaHairlinePhase = EditorialAiProgressPhase.cancelled;
-        _qaActiveQuestion = '';
-      });
-    } on LlmOutputLimitException catch (error) {
-      if (!mounted || _qaCancelToken != token) return;
-      setState(() {
-        _qaGenerating = false;
-        _qaRefreshingFollowups = false;
-        _qaPinnedToActiveTurn = false;
-        _qaHairlinePhase = EditorialAiProgressPhase.failed;
-        _qaActiveQuestion = '';
-        _qaLimit = error;
-        _followupLimit = refresh;
-        if (!refresh) {
-          _editing = index ?? _editing;
-          _qaController.value = TextEditingValue(
-            text: question,
-            selection: TextSelection.collapsed(offset: question.length),
-          );
-        }
-      });
-    } on LlmBudgetExceededException catch (error) {
-      if (!mounted || _qaCancelToken != token) return;
-      setState(() {
-        _qaGenerating = false;
-        _qaRefreshingFollowups = false;
-        _qaPinnedToActiveTurn = false;
-        _qaHairlinePhase = EditorialAiProgressPhase.failed;
-        _qaActiveQuestion = '';
-        _budgetExceeded = true;
-        _errorMessage = error.message;
-      });
-    } catch (error) {
-      if (!mounted || _qaCancelToken != token) return;
-      setState(() {
-        _qaGenerating = false;
-        _qaRefreshingFollowups = false;
-        _qaPinnedToActiveTurn = false;
-        _qaHairlinePhase = token.isCancelled
-            ? EditorialAiProgressPhase.cancelled
-            : EditorialAiProgressPhase.failed;
-        _qaActiveQuestion = '';
-        _errorMessage = token.isCancelled
-            ? null
-            : error is LlmException
-            ? error.message
-            : '追问失败，请检查网络或模型配置';
-      });
-    } finally {
-      if (mounted && _qaCancelToken == token) {
-        _qaCancelToken = null;
-        _qaStreamDisplay.clear();
-      }
-      provider.close();
     }
   }
 
@@ -1411,7 +998,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     unawaited(HapticFeedback.lightImpact());
     if (mounted && id == widget.selection.threadId) {
       setState(() {
-        _qaLimit = null;
+        _dismissedQaLimit = true;
         _lockedCitation = null;
         _applySession(null);
       });
@@ -1551,6 +1138,110 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final settings = ref.watch(appSettingsProvider);
+    final orchestratorState = ref.watch(aiTaskOrchestratorProvider);
+    final orchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
+
+    final summaryTask = _summaryTaskOf(orchestratorState);
+    final qaTask = _qaTaskOf(orchestratorState);
+    final followupsTask = _followupsTaskOf(orchestratorState);
+    final effectiveCached =
+        _cached ??
+        (summaryTask != null && summaryTask.isCompleted
+            ? summaryTask.resultSummary
+            : null);
+
+    final generating = summaryTask?.isRunning ?? false;
+    final qaRunning = qaTask?.isRunning ?? false;
+    final followupsRunning = followupsTask?.isRunning ?? false;
+    final qaGenerating = qaRunning || followupsRunning;
+    final qaRefreshingFollowups = followupsRunning && !qaRunning;
+
+    _syncQaBufferListener(
+      qaRunning ? orchestrator.streamBufferFor(_qaTaskId) : null,
+    );
+
+    // React to orchestrator completions & failures for this thread.
+    ref.listen<AiOrchestratorState>(aiTaskOrchestratorProvider, (prev, next) {
+      final prevSum = prev?.taskById(_summaryTaskId);
+      final nextSum = next.taskById(_summaryTaskId);
+      if (nextSum != null &&
+          nextSum.isCompleted &&
+          nextSum.resultSummary != null &&
+          (nextSum.updatedAtMs != prevSum?.updatedAtMs ||
+              prevSum?.status != AiTaskStatus.completed)) {
+        unawaited(HapticFeedback.lightImpact());
+        if (mounted) {
+          setState(() {
+            _cached = nextSum.resultSummary;
+            _currentHash = nextSum.resultSummary!.promptHash;
+            _lastUsage = nextSum.resultUsage;
+            _lastGeneratedSummaryEffort = nextSum.effort;
+            if (nextSum.resultPostsById.isNotEmpty) {
+              _postIndexById = nextSum.resultPostsById;
+              _loadedPostsCount = nextSum.resultPostsById.length;
+              var maxKey = _highestKnownSortKey;
+              for (final p in nextSum.resultPostsById.values) {
+                if (p.sortKey > maxKey) maxKey = p.sortKey;
+              }
+              _highestKnownSortKey = maxKey;
+            }
+            _dismissedSummaryLimit = false;
+          });
+          unawaited(_inspectNewFloors());
+        }
+      }
+
+      final prevQa = prev?.taskById(_qaTaskId);
+      final nextQa = next.taskById(_qaTaskId);
+      if (nextQa != null &&
+          (nextQa.updatedAtMs != prevQa?.updatedAtMs ||
+              nextQa.status != prevQa?.status)) {
+        if (nextQa.isCompleted && nextQa.resultSession != null) {
+          unawaited(HapticFeedback.lightImpact());
+          if (mounted) {
+            setState(() {
+              _qaPinnedToActiveTurn = false;
+              _qaPostIdsBySeq = nextQa.resultPostIdsBySequence;
+              if (nextQa.resultPostsById.isNotEmpty) {
+                _postIndexById = nextQa.resultPostsById;
+              }
+              _lastUsage = nextQa.resultUsage;
+              _focusedPostId = null;
+              _focusedFloor = null;
+              _applySession(nextQa.resultSession);
+            });
+          }
+        } else if (nextQa.isFailed && nextQa.outputLimitError != null) {
+          if (mounted && nextQa.activeQuestion.isNotEmpty) {
+            setState(() {
+              _qaPinnedToActiveTurn = false;
+              _dismissedQaLimit = false;
+              _qaController.value = TextEditingValue(
+                text: nextQa.activeQuestion,
+                selection: TextSelection.collapsed(
+                  offset: nextQa.activeQuestion.length,
+                ),
+              );
+            });
+          }
+        } else if (nextQa.status.isTerminal && mounted) {
+          setState(() => _qaPinnedToActiveTurn = false);
+        }
+      }
+
+      final prevFol = prev?.taskById(_followupsTaskId);
+      final nextFol = next.taskById(_followupsTaskId);
+      if (nextFol != null &&
+          nextFol.isCompleted &&
+          nextFol.resultSession != null &&
+          (nextFol.updatedAtMs != prevFol?.updatedAtMs ||
+              prevFol?.status != AiTaskStatus.completed)) {
+        if (mounted) {
+          setState(() => _applySession(nextFol.resultSession));
+        }
+      }
+    });
+
     final localViewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
     final view = View.maybeOf(context);
     final rootViewInsetsBottom = view == null
@@ -1568,7 +1259,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         !_qaUserDetached) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || _qaUserDetached) return;
-        if (_qaGenerating && _qaPinnedToActiveTurn) {
+        if (qaGenerating && _qaPinnedToActiveTurn) {
           _pinActiveTurnToTop();
         } else if (_qaTurns.isNotEmpty) {
           _scrollQaToBottom(animated: false);
@@ -1615,15 +1306,60 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         ? handoffState.pendingReplace
         : null;
 
-    final newFloorDelta =
-        (_cached != null && _highestKnownSortKey > _cached!.coveredUntilSortKey)
-        ? (_loadedPostsCount - _cached!.coveredPostCount).clamp(1, 9999)
-        : 0;
-    final lensDiffersFromCache = _cached != null && _cached!.mode != _mode;
+    final summaryLimit =
+        (!_dismissedSummaryLimit && summaryTask != null && summaryTask.isFailed)
+        ? summaryTask.outputLimitError
+        : null;
+    final qaLimit = (!_dismissedQaLimit)
+        ? ((followupsTask?.isFailed == true &&
+                  followupsTask?.outputLimitError != null)
+              ? followupsTask!.outputLimitError
+              : (qaTask?.isFailed == true ? qaTask!.outputLimitError : null))
+        : null;
+    final followupLimit =
+        !_dismissedQaLimit &&
+        followupsTask?.isFailed == true &&
+        followupsTask?.outputLimitError != null;
+    final activeTaskForError = _activeTab == AiStudioTab.summary
+        ? summaryTask
+        : (qaTask ?? followupsTask);
+    final budgetExceeded = activeTaskForError?.budgetExceeded ?? false;
+    final errorMessage =
+        _localErrorMessage ??
+        (activeTaskForError != null &&
+                activeTaskForError.isFailed &&
+                activeTaskForError.outputLimitError == null
+            ? (activeTaskForError.error is LlmException
+                  ? (activeTaskForError.error! as LlmException).message
+                  : activeTaskForError.errorText.isNotEmpty
+                  ? activeTaskForError.errorText
+                  : (_activeTab == AiStudioTab.summary
+                        ? '生成摘要失败，请检查网络或模型配置'
+                        : '追问失败，请检查网络或模型配置'))
+            : null);
 
+    final newFloorDelta =
+        (effectiveCached != null &&
+            _highestKnownSortKey > effectiveCached.coveredUntilSortKey)
+        ? (_loadedPostsCount - effectiveCached.coveredPostCount).clamp(1, 9999)
+        : 0;
+    final lensDiffersFromCache =
+        effectiveCached != null && effectiveCached.mode != _mode;
+
+    final summaryHairlinePhase = generating
+        ? mapAiRunPhase(summaryTask?.ledger?.phase ?? AiRunPhase.tooling)
+        : EditorialAiProgressPhase.idle;
+    final qaHairlinePhase = qaGenerating
+        ? mapAiRunPhase(
+            (qaRunning
+                    ? qaTask?.ledger?.phase
+                    : followupsTask?.ledger?.phase) ??
+                AiRunPhase.tooling,
+          )
+        : EditorialAiProgressPhase.idle;
     final activeHairlinePhase = _activeTab == AiStudioTab.summary
-        ? _summaryHairlinePhase
-        : _qaHairlinePhase;
+        ? summaryHairlinePhase
+        : qaHairlinePhase;
 
     return ColoredBox(
       color: tokens.bgSurface,
@@ -1636,6 +1372,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
             tokens: tokens,
             type: type,
             settings: settings,
+            generating: generating,
+            qaGenerating: qaGenerating,
+            summaryLimit: summaryLimit,
             newFloorDelta: newFloorDelta,
             lensDiffersFromCache: lensDiffersFromCache,
             hairlinePhase: activeHairlinePhase,
@@ -1643,7 +1382,41 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
 
           // Summary underline lens bar (lightweight, borderless pills replaced)
           if (_activeTab == AiStudioTab.summary)
-            _buildSummaryLensBar(tokens, type, settings),
+            _buildSummaryLensBar(
+              tokens,
+              type,
+              settings,
+              generating: generating,
+              summaryLimit: summaryLimit,
+            ),
+
+          if (_concurrencyNotice != null)
+            AiConcurrencyLimitBanner(
+              message: _concurrencyNotice!,
+              onDismiss: () => setState(() => _concurrencyNotice = null),
+              onManageQueue: () => ref
+                  .read(aiTaskNavigationHandleProvider)
+                  .openQueueSheet
+                  ?.call(),
+            ),
+
+          if (_activeTab == AiStudioTab.summary &&
+              summaryTask != null &&
+              summaryTask.isInterrupted)
+            EditorialStatusBanner(
+              key: const Key('thread_summary_interrupted_banner'),
+              tone: EditorialBannerTone.danger,
+              message: summaryTask.currentStepHeadline,
+              actionLabel: '一键重跑',
+              wrapActionOnNarrow: true,
+              onAction: () => unawaited(() async {
+                final res = await orchestrator.replayInterruptedTask(
+                  summaryTask.id,
+                  providerBuilder: widget.providerBuilder,
+                );
+                if (mounted) _handleStartResult(res);
+              }()),
+            ),
 
           // C1-C external AI reply return banners (auto-archived + undo, or
           // strict preserve-old confirmation when an existing summary exists)
@@ -1684,34 +1457,37 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
               message: _handoffNotice!,
             ),
 
-          if (_activeTab == AiStudioTab.qa && _qaLimit != null)
+          if (_activeTab == AiStudioTab.qa && qaLimit != null)
             EditorialStatusBanner(
               tone: EditorialBannerTone.warn,
-              message: _qaLimit!.message,
+              message: qaLimit.message,
               wrapActionOnNarrow: true,
-              actionLabel: _followupLimit ? '再换一批' : '调整输出上限',
-              onAction: _followupLimit
+              actionLabel: followupLimit ? '再换一批' : '调整输出上限',
+              onAction: followupLimit
                   ? () => _askQuestion('换一批', refresh: true)
                   : () => AiEngineSettingsPage.openAtOutputLimit(context),
             )
-          else if (_budgetExceeded && _errorMessage != null)
+          else if (budgetExceeded && errorMessage != null)
             EditorialStatusBanner(
               tone: EditorialBannerTone.warn,
-              message: _errorMessage!,
+              message: errorMessage,
               actionLabel: '调整预算',
               onAction: widget.onOpenSettings,
             )
-          else if (_errorMessage != null)
+          else if (errorMessage != null)
             EditorialStatusBanner(
               tone: EditorialBannerTone.danger,
-              message: _errorMessage!,
+              message: errorMessage,
               actionLabel: settings.isLlmConfigured ? '重试' : '去配置',
               onAction: settings.isLlmConfigured
                   ? () {
                       if (_activeTab == AiStudioTab.summary) {
                         unawaited(_generate(forceRegenerate: false));
                       } else {
-                        setState(() => _errorMessage = null);
+                        setState(() => _localErrorMessage = null);
+                        if (qaTask != null) {
+                          orchestrator.clearTaskError(qaTask.id);
+                        }
                       }
                     }
                   : widget.onOpenSettings,
@@ -1720,11 +1496,22 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
           // Body: Summary Canvas OR Grounded Q&A Conversation
           Expanded(
             child: _activeTab == AiStudioTab.summary
-                ? _buildSummaryBody(tokens, type, settings)
+                ? _buildSummaryBody(
+                    tokens,
+                    type,
+                    settings,
+                    summaryTask: summaryTask,
+                    generating: generating,
+                    summaryLimit: summaryLimit,
+                  )
                 : _buildQaBody(
                     tokens,
                     type,
                     settings,
+                    qaTask: qaTask,
+                    followupsTask: followupsTask,
+                    qaGenerating: qaGenerating,
+                    qaRefreshingFollowups: qaRefreshingFollowups,
                     keyboardOpen: keyboardOpen,
                   ),
           ),
@@ -1738,12 +1525,18 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
 
           // Footer: Summary Bridge α OR Docked Two-Row Auto-Grow Q&A Composer
           if (_activeTab == AiStudioTab.summary)
-            _buildSummaryBridgeFooter(tokens, type, settings)
+            _buildSummaryBridgeFooter(
+              tokens,
+              type,
+              settings,
+              generating: generating,
+            )
           else
             _buildQaComposerFooter(
               tokens,
               type,
               settings,
+              qaGenerating: qaGenerating,
               keyboardOpen: keyboardOpen,
             ),
         ],
@@ -1755,6 +1548,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     required DejavuThemeTokens tokens,
     required DejavuTypography type,
     required AppSettings settings,
+    required bool generating,
+    required bool qaGenerating,
+    required LlmOutputLimitException? summaryLimit,
     required int newFloorDelta,
     required bool lensDiffersFromCache,
     required EditorialAiProgressPhase hairlinePhase,
@@ -1763,12 +1559,12 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         settings.isLlmConfigured || widget.providerBuilder != null;
     final showSummaryRefresh =
         _activeTab == AiStudioTab.summary &&
-        _summaryLimit == null &&
-        !_generating &&
+        summaryLimit == null &&
+        !generating &&
         _cached != null;
     final showSummaryHeaderEffort =
         _activeTab == AiStudioTab.summary &&
-        _summaryLimit == null &&
+        summaryLimit == null &&
         _cached != null &&
         hasInAppLlm;
     return Stack(
@@ -1793,7 +1589,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                       selected: _effectiveSummaryEffort(settings),
                       isLocalOverride: _summaryEffortOverride != null,
                       compact: true,
-                      enabled: !_generating,
+                      enabled: !generating,
                       onChanged: (effort) => setState(
                         () => _summaryEffortOverride =
                             effort == settings.llmReasoningEffort
@@ -1835,7 +1631,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                     ),
                   if (_activeTab == AiStudioTab.qa &&
                       _qaTurns.isNotEmpty &&
-                      !_qaGenerating)
+                      !qaGenerating)
                     Padding(
                       padding: const EdgeInsets.only(right: 2),
                       child: EditorialButton(
@@ -1929,8 +1725,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   Widget _buildSummaryLensBar(
     DejavuThemeTokens tokens,
     DejavuTypography type,
-    AppSettings settings,
-  ) {
+    AppSettings settings, {
+    required bool generating,
+    required LlmOutputLimitException? summaryLimit,
+  }) {
     final lenses = ref.watch(boardIntelligenceProvider).lenses(_boardId);
     final metaLabel = _cached != null
         ? '覆盖 ${_cached!.coveredPostCount} 楼'
@@ -1953,7 +1751,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                     _UnderlineLensTab(
                       label: _prompts.labelFor(mode),
                       selected: _mode == mode,
-                      onTap: _generating
+                      onTap: generating
                           ? null
                           : () => setState(() => _mode = mode),
                     ),
@@ -1999,9 +1797,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
               ),
             ),
           ],
-          if (_summaryLimit == null &&
+          if (summaryLimit == null &&
               _cached != null &&
-              !_generating) ...<Widget>[
+              !generating) ...<Widget>[
             const SizedBox(width: 2),
             Tooltip(
               message: _copiedSummary ? '已复制摘要' : '复制摘要 Markdown',
@@ -2036,8 +1834,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   Widget _buildSummaryBody(
     DejavuThemeTokens tokens,
     DejavuTypography type,
-    AppSettings settings,
-  ) {
+    AppSettings settings, {
+    required AiManagedTask? summaryTask,
+    required bool generating,
+    required LlmOutputLimitException? summaryLimit,
+  }) {
+    final orchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
+    final summaryLedger = summaryTask?.ledger;
     if (_loadingCache) {
       return const Padding(
         padding: EdgeInsets.all(20),
@@ -2053,36 +1856,54 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         ),
       );
     }
-    if (_generating) {
+    if (generating && summaryTask != null) {
+      final streamBuffer = orchestrator.streamBufferFor(summaryTask.id);
+      final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
       return ListView(
         controller: _summaryScrollController,
         padding: const EdgeInsets.all(16),
         children: <Widget>[
           _buildLedger(
-            ledger: _summaryLedger,
-            fallbackProgress: _progress,
+            ledger: summaryLedger,
+            fallbackProgress:
+                summaryTask.stageProgress ??
+                const AiStageProgress(
+                  stepIndex: 1,
+                  totalSteps: 2,
+                  fraction: 0,
+                  title: '整理全帖楼层',
+                  detail: '读取本地缓存',
+                ),
             running: true,
+            liveElapsedMs: summaryTask.liveElapsedMs(nowMs),
             onStop: _cancelGeneration,
-            skippedTools: _summarySkippedTools,
+            onSkipTool: (tool) =>
+                orchestrator.requestSkipTool(summaryTask.id, tool),
           ),
           const SizedBox(height: 14),
-          StreamingAiMarkdown(
-            buffer: _streamDisplay,
-            placeholder: const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                EditorialPulseSkeleton(width: 120, height: 14),
-                SizedBox(height: 10),
-                EditorialPulseSkeleton(height: 12),
-                SizedBox(height: 8),
-                EditorialPulseSkeleton(width: 240, height: 12),
-              ],
+          if (streamBuffer != null)
+            StreamingAiMarkdown(
+              buffer: streamBuffer,
+              placeholder: const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  EditorialPulseSkeleton(width: 120, height: 14),
+                  SizedBox(height: 10),
+                  EditorialPulseSkeleton(height: 12),
+                  SizedBox(height: 8),
+                  EditorialPulseSkeleton(width: 240, height: 12),
+                ],
+              ),
+            )
+          else if (summaryTask.streamedText.isNotEmpty)
+            AiEditorialMarkdownView(
+              markdown: summaryTask.streamedText,
+              isStreaming: true,
             ),
-          ),
         ],
       );
     }
-    final limit = _summaryLimit;
+    final limit = summaryLimit;
     if (limit != null) {
       return ListView(
         controller: _summaryScrollController,
@@ -2110,7 +1931,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                   isLocalOverride: _summaryEffortOverride != null,
                   prefixLabel: '思考',
                   compact: true,
-                  enabled: !_generating,
+                  enabled: !generating,
                   onChanged: (effort) => setState(
                     () => _summaryEffortOverride =
                         effort == settings.llmReasoningEffort ? null : effort,
@@ -2120,14 +1941,17 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                 label: '重新生成',
                 compact: true,
                 variant: EditorialButtonVariant.ai,
-                onPressed: () => _generate(forceRegenerate: _retryFullSummary),
+                onPressed: () => _generate(
+                  forceRegenerate: summaryTask?.retryFullSummary ?? false,
+                ),
               ),
               if (_cached != null)
                 EditorialButton(
                   label: '查看已保存摘要',
                   compact: true,
                   variant: EditorialButtonVariant.subtle,
-                  onPressed: () => setState(() => _summaryLimit = null),
+                  onPressed: () =>
+                      setState(() => _dismissedSummaryLimit = true),
                 ),
             ],
           ),
@@ -2150,7 +1974,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       final tokenInfo = _lastUsage != null && _lastUsage!.totalTokens > 0
           ? ' · ${_lastUsage!.totalTokens} tok'
           : '';
-      final effortTag = _lastGeneratedSummaryEffort?.explicitReceiptTag;
+      final effectiveEffortForMeta =
+          _lastGeneratedSummaryEffort ??
+          (summaryTask?.isCompleted == true ? summaryTask!.effort : null);
+      final effortTag = effectiveEffortForMeta?.explicitReceiptTag;
       final effortMeta =
           effortTag != null && !_cached!.auditSummary.contains('思考：')
           ? ' · $effortTag'
@@ -2181,8 +2008,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
             ),
           if (_cached!.auditSummary.isNotEmpty ||
               _cached!.steps.isNotEmpty ||
-              (_summaryLedger != null &&
-                  _summaryLedger!.steps.isNotEmpty)) ...<Widget>[
+              (summaryLedger != null &&
+                  summaryLedger.steps.isNotEmpty)) ...<Widget>[
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: EditorialLiveStepLedger(
@@ -2192,18 +2019,18 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                 phase: EditorialAiProgressPhase.completed,
                 headline: _cached!.auditSummary.isNotEmpty
                     ? _cached!.auditSummary
-                    : (_summaryLedger?.buildReceiptSummary() ?? '已完成脉络分析'),
+                    : (summaryLedger?.buildReceiptSummary() ?? '已完成脉络分析'),
                 receiptSummary: _cached!.auditSummary.isNotEmpty
                     ? _cached!.auditSummary
-                    : (_summaryLedger?.buildReceiptSummary() ?? ''),
+                    : (summaryLedger?.buildReceiptSummary() ?? ''),
                 steps: _cached!.steps.isNotEmpty
                     ? mapAiStepEntries(_cached!.steps)
-                    : (_summaryLedger == null
+                    : (summaryLedger == null
                           ? const <EditorialLiveStep>[]
-                          : mapAiStepEntries(_summaryLedger!.steps)),
+                          : mapAiStepEntries(summaryLedger.steps)),
                 elapsedMs: _cached!.elapsedMs > 0
                     ? _cached!.elapsedMs
-                    : (_summaryLedger?.elapsedMs ?? 0),
+                    : (summaryLedger?.elapsedMs ?? 0),
                 initiallyExpanded: false,
               ),
             ),
@@ -2457,7 +2284,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                     selected: _effectiveSummaryEffort(settings),
                     isLocalOverride: _summaryEffortOverride != null,
                     prefixLabel: '思考',
-                    enabled: !_generating,
+                    enabled: !generating,
                     onChanged: (effort) => setState(
                       () => _summaryEffortOverride =
                           effort == settings.llmReasoningEffort ? null : effort,
@@ -2554,10 +2381,30 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     DejavuThemeTokens tokens,
     DejavuTypography type,
     AppSettings settings, {
+    required AiManagedTask? qaTask,
+    required AiManagedTask? followupsTask,
+    required bool qaGenerating,
+    required bool qaRefreshingFollowups,
     required bool keyboardOpen,
   }) {
+    final orchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
+    final activeQaTask = qaRefreshingFollowups ? followupsTask : qaTask;
+    final qaLedger = activeQaTask?.ledger;
+    final qaProgress =
+        activeQaTask?.stageProgress ??
+        const AiStageProgress(
+          stepIndex: 1,
+          totalSteps: 2,
+          fraction: 0,
+          title: '整理追问上下文',
+          detail: '读取本地缓存',
+        );
+    final qaActiveQuestion = qaTask?.activeQuestion ?? '';
+    final qaStreamBuffer = qaTask != null && qaTask.isRunning
+        ? orchestrator.streamBufferFor(qaTask.id)
+        : null;
     if (_qaTurns.isEmpty &&
-        !_qaGenerating &&
+        !qaGenerating &&
         !settings.isLlmConfigured &&
         widget.providerBuilder == null) {
       if (_focusedPostId != null) {
@@ -2687,7 +2534,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         final viewportHeight = constraints.maxHeight.isFinite
             ? constraints.maxHeight
             : 360.0;
-        final activeTurnMinHeight = (_qaGenerating && !_qaRefreshingFollowups)
+        final activeTurnMinHeight = (qaGenerating && !qaRefreshingFollowups)
             ? (viewportHeight - 24).clamp(160.0, 900.0)
             : 0.0;
 
@@ -2699,7 +2546,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                 controller: _qaScrollController,
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 26),
                 children: <Widget>[
-                  if (_qaTurns.isEmpty && !_qaGenerating) ...<Widget>[
+                  if (_qaTurns.isEmpty && !qaGenerating) ...<Widget>[
                     Text('基于本帖内容推荐追问', style: type.microCaps),
                     const SizedBox(height: 10),
                     for (final q in suggestions) ...<Widget>[
@@ -2820,7 +2667,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                               onTapWebCitation: (_, citation) =>
                                   citation?.onPrimaryAction?.call(),
                             ),
-                            if (!_qaGenerating) ...<Widget>[
+                            if (!qaGenerating) ...<Widget>[
                               const SizedBox(height: 8),
                               Divider(height: 1, color: tokens.borderSubtle),
                               const SizedBox(height: 4),
@@ -2886,7 +2733,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                   // Active generating turn: Question bubble -> Frameless Ledger
                   // -> Streaming answer, all in one coherent visual unit with
                   // Turn-Top Pinning clearance.
-                  if (_qaGenerating && !_qaRefreshingFollowups)
+                  if (qaGenerating && !qaRefreshingFollowups && qaTask != null)
                     ConstrainedBox(
                       key: _activeTurnKey,
                       constraints: BoxConstraints(
@@ -2898,55 +2745,84 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                         children: <Widget>[
                           _QaQuestionBubble(
                             key: const Key('qa_active_question_bubble'),
-                            question: _qaActiveQuestion,
-                            focusedFloor: _focusedFloor,
+                            question: qaActiveQuestion,
+                            focusedFloor: qaTask.focusedFloor ?? _focusedFloor,
                           ),
                           const SizedBox(height: 10),
                           _buildLedger(
                             key: const Key('qa_active_step_ledger'),
-                            ledger: _qaLedger,
-                            fallbackProgress: _qaProgress,
+                            ledger: qaLedger,
+                            fallbackProgress: qaProgress,
                             running: true,
+                            liveElapsedMs: qaTask.liveElapsedMs(
+                              DateTime.now().toUtc().millisecondsSinceEpoch,
+                            ),
                             onStop: _cancelQaGeneration,
-                            skippedTools: _qaSkippedTools,
+                            onSkipTool: (tool) =>
+                                orchestrator.requestSkipTool(qaTask.id, tool),
                           ),
                           const SizedBox(height: 10),
                           DejavuSurface(
                             color: tokens.bgCanvas,
                             padding: const EdgeInsets.all(13),
-                            child: StreamingAiMarkdown(
-                              buffer: _qaStreamDisplay,
-                              placeholder: const Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  EditorialPulseSkeleton(
-                                    width: 140,
-                                    height: 12,
-                                  ),
-                                  SizedBox(height: 8),
-                                  EditorialPulseSkeleton(height: 12),
-                                ],
-                              ),
-                            ),
+                            child: qaStreamBuffer != null
+                                ? StreamingAiMarkdown(
+                                    buffer: qaStreamBuffer,
+                                    placeholder: const Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        EditorialPulseSkeleton(
+                                          width: 140,
+                                          height: 12,
+                                        ),
+                                        SizedBox(height: 8),
+                                        EditorialPulseSkeleton(height: 12),
+                                      ],
+                                    ),
+                                  )
+                                : (qaTask.streamedText.isNotEmpty
+                                      ? AiEditorialMarkdownView(
+                                          markdown: qaTask.streamedText,
+                                          isStreaming: true,
+                                        )
+                                      : const Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: <Widget>[
+                                            EditorialPulseSkeleton(
+                                              width: 140,
+                                              height: 12,
+                                            ),
+                                            SizedBox(height: 8),
+                                            EditorialPulseSkeleton(height: 12),
+                                          ],
+                                        )),
                           ),
                         ],
                       ),
                     )
-                  else if (_qaGenerating && _qaRefreshingFollowups) ...<Widget>[
+                  else if (qaGenerating &&
+                      qaRefreshingFollowups &&
+                      followupsTask != null) ...<Widget>[
                     _buildLedger(
                       key: const Key('qa_active_step_ledger'),
-                      ledger: _qaLedger,
-                      fallbackProgress: _qaProgress,
+                      ledger: qaLedger,
+                      fallbackProgress: qaProgress,
                       running: true,
+                      liveElapsedMs: followupsTask.liveElapsedMs(
+                        DateTime.now().toUtc().millisecondsSinceEpoch,
+                      ),
                       onStop: _cancelQaGeneration,
-                      skippedTools: _qaSkippedTools,
+                      onSkipTool: (tool) =>
+                          orchestrator.requestSkipTool(followupsTask.id, tool),
                     ),
                     const SizedBox(height: 12),
                   ],
 
                   // Vertical one-question-per-row followups (hidden when soft keyboard is up)
                   if (_qaTurns.isNotEmpty &&
-                      !_qaGenerating &&
+                      !qaGenerating &&
                       !keyboardOpen) ...<Widget>[
                     _VerticalFollowupsSection(
                       key: const Key('qa_followups_strip'),
@@ -2993,7 +2869,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
             ),
 
             // Restrained "↓ 回到最新回复" floating pill when user detached to read history
-            if (_qaUserDetached && (_qaTurns.isNotEmpty || _qaGenerating))
+            if (_qaUserDetached && (_qaTurns.isNotEmpty || qaGenerating))
               Positioned(
                 left: 0,
                 right: 0,
@@ -3021,14 +2897,15 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   Widget _buildSummaryBridgeFooter(
     DejavuThemeTokens tokens,
     DejavuTypography type,
-    AppSettings settings,
-  ) {
+    AppSettings settings, {
+    required bool generating,
+  }) {
     final hasInAppLlm =
         settings.isLlmConfigured || widget.providerBuilder != null;
-    if (!_generating && !hasInAppLlm) {
+    if (!generating && !hasInAppLlm) {
       return const SizedBox.shrink();
     }
-    final canAsk = !_generating && !_loadingCache && hasInAppLlm;
+    final canAsk = !generating && !_loadingCache && hasInAppLlm;
 
     return Container(
       decoration: BoxDecoration(
@@ -3039,7 +2916,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-          child: _generating
+          child: generating
               ? Row(
                   children: <Widget>[
                     Expanded(
@@ -3132,14 +3009,15 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     DejavuThemeTokens tokens,
     DejavuTypography type,
     AppSettings settings, {
+    required bool qaGenerating,
     required bool keyboardOpen,
   }) {
     final hasInAppLlm =
         settings.isLlmConfigured || widget.providerBuilder != null;
-    if (!_qaGenerating && !hasInAppLlm) {
+    if (!qaGenerating && !hasInAppLlm) {
       return const SizedBox.shrink();
     }
-    final canAsk = !_qaGenerating && !_loadingCache && hasInAppLlm;
+    final canAsk = !qaGenerating && !_loadingCache && hasInAppLlm;
     final isDesktop = DejavuMotion.isDesktopPlatform();
 
     return Container(
@@ -3155,7 +3033,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              if (_editing != null && !_qaGenerating) ...<Widget>[
+              if (_editing != null && !qaGenerating) ...<Widget>[
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(
@@ -3308,7 +3186,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                                   isLocalOverride: _qaEffortOverride != null,
                                   prefixLabel: '思考',
                                   compact: true,
-                                  enabled: !_qaGenerating,
+                                  enabled: !qaGenerating,
                                   onChanged: (effort) => setState(
                                     () => _qaEffortOverride =
                                         effort == settings.llmReasoningEffort
@@ -3407,7 +3285,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                           ),
                           const SizedBox(width: 8),
                           _MorphingActionButton(
-                            generating: _qaGenerating,
+                            generating: qaGenerating,
                             active: canAsk && _qaHasText,
                             enabled: canAsk && _qaHasText,
                             sendKey: const Key('ai_qa_send'),

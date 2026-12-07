@@ -11,6 +11,10 @@ class AiTextBuffer extends ValueNotifier<String> {
   final _pending = StringBuffer();
   Timer? _timer;
 
+  /// Immediate accumulated text including buffered chunks not yet flushed by
+  /// the 40ms UI frame batching timer.
+  String get latestText => _pending.isEmpty ? value : '$value$_pending';
+
   void append(String delta) {
     _pending.write(delta);
     _timer ??= Timer(const Duration(milliseconds: 40), () {

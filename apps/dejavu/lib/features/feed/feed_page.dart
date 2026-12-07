@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,7 +10,10 @@ import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/ai_task_orchestrator.dart';
 import '../../core/providers.dart';
+import '../ai_studio/ai_studio_ui_bridge.dart';
+import '../ai_studio/ai_task_companion_widgets.dart';
 import 'feed_row.dart';
 import 'feed_velocity.dart';
 import 'feed_velocity_widgets.dart';
@@ -89,6 +93,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   bool _loadingMore = false;
   final _downloadFraction = ValueNotifier<double?>(null);
   String? _errorMessage;
+  String? _aiConcurrencyNotice;
   bool _isOffline = false;
   int _highlightedIndex = -1;
 
@@ -1020,6 +1025,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     final selectedId = ref.watch(selectedThreadProvider)?.threadId;
     final avatarCache = ref.watch(avatarCacheProvider);
     final adapter = ref.watch(forumAdapterProvider);
+    final aiSettings = ref.watch(appSettingsProvider);
+    final aiState = ref.watch(aiTaskOrchestratorProvider);
+    final aiOrchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
 
     final velocityEntries = isVelocity
         ? _visibleVelocityEntries(unreadOnly)
@@ -1235,6 +1243,17 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
               ),
           ],
 
+          // Concurrency full banner when triggering background AI summary from feed
+          if (_aiConcurrencyNotice != null)
+            AiConcurrencyLimitBanner(
+              message: _aiConcurrencyNotice!,
+              onDismiss: () => setState(() => _aiConcurrencyNotice = null),
+              onManageQueue: () => ref
+                  .read(aiTaskNavigationHandleProvider)
+                  .openQueueSheet
+                  ?.call(),
+            ),
+
           // Offline / non-blocking error strip when cached data exists
           if (_errorMessage != null && hasAnyLoadedData)
             EditorialStatusBanner(
@@ -1327,6 +1346,11 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                           final thread = visible[index];
                           final readState = _visualStateFor(thread);
                           final velocityMetric = velocityByThreadId[thread.id];
+                          final runningAiTask = aiState.runningTaskForThread(
+                            thread.id,
+                          );
+                          final unreadAiTask = aiState
+                              .unreadCompletedTaskForThread(thread.id);
                           final row = KeyedSubtree(
                             key: isVelocity
                                 ? null
@@ -1379,6 +1403,15 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                               highlighted:
                                   widget.isWide && index == _highlightedIndex,
                               hasAiSummary: _summarizedIds.contains(thread.id),
+                              aiRunning: runningAiTask != null,
+                              aiUnreadCompleted: unreadAiTask != null,
+                              aiStepRatio: runningAiTask?.stepRatioLabel ?? '',
+                              aiHairlinePhase: runningAiTask != null
+                                  ? mapAiRunPhase(
+                                      runningAiTask.ledger?.phase ??
+                                          AiRunPhase.tooling,
+                                    )
+                                  : EditorialAiProgressPhase.idle,
                               showBottomBorder: !dateBuckets.containsKey(
                                 index + 1,
                               ),
@@ -1398,6 +1431,35 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                                 _highlightedIndex = index;
                                 _openThread(thread, openAiOnEnter: true);
                               },
+                              onBackgroundAiSummary: aiSettings.aiEnabled
+                                  ? () {
+                                      unawaited(HapticFeedback.lightImpact());
+                                      final res = aiOrchestrator
+                                          .startThreadSummary(
+                                            threadId: thread.id,
+                                            threadTitle: thread.title,
+                                            boardId: thread.boardId,
+                                          );
+                                      if (res.status ==
+                                              AiTaskStartStatus
+                                                  .concurrencyFull ||
+                                          res.status ==
+                                              AiTaskStartStatus.unconfigured) {
+                                        setState(
+                                          () => _aiConcurrencyNotice =
+                                              res.message,
+                                        );
+                                      } else if (_aiConcurrencyNotice != null) {
+                                        setState(
+                                          () => _aiConcurrencyNotice = null,
+                                        );
+                                      }
+                                    }
+                                  : null,
+                              onStopAiSummary: runningAiTask != null
+                                  ? () =>
+                                        aiOrchestrator.cancel(runningAiTask.id)
+                                  : null,
                               onPrefetchIntent: () {
                                 unawaited(
                                   ref
