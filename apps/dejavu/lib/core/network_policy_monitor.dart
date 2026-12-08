@@ -19,6 +19,9 @@ final class NetworkPolicyMonitor {
   final Stream<List<ConnectivityResult>> _changes;
   final _unmetered = ValueNotifier<bool>(false);
   ValueListenable<bool> get unmetered => _unmetered;
+  final _offline = ValueNotifier<bool>(false);
+  ValueListenable<bool> get offline => _offline;
+  bool get isOffline => _offline.value;
 
   StreamSubscription<List<ConnectivityResult>>? _subscription;
   int _generation = 0;
@@ -55,11 +58,15 @@ final class NetworkPolicyMonitor {
     _unmetered.value =
         results.contains(ConnectivityResult.wifi) ||
         results.contains(ConnectivityResult.ethernet);
+    _offline.value =
+        results.isNotEmpty &&
+        results.every((r) => r == ConnectivityResult.none);
   }
 
   void dispose() {
     _disposed = true;
     unawaited(_subscription?.cancel());
     _unmetered.dispose();
+    _offline.dispose();
   }
 }

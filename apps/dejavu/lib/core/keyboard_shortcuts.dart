@@ -123,6 +123,13 @@ class _DejavuKeyboardShortcutsLayerState
               false)) {
         return true;
       }
+      if (ref.read(activeNavTabProvider) == 2 &&
+          ref.read(meWorkspaceSectionProvider) ==
+              MeWorkspaceSection.collections &&
+          (ref.read(collectionsKeyboardHandleProvider).handleEscape?.call() ??
+              false)) {
+        return true;
+      }
       if (ref.read(aiSidePaneOpenProvider)) {
         ref.read(aiSidePaneOpenProvider.notifier).set(false);
         return true;

@@ -1701,12 +1701,59 @@ class ForumRepository {
               (t) => t.siteId.equals(siteId) & t.postId.equals(deletedId),
             ))
             .write(const PostCacheTableCompanion(isDeleted: Value<bool>(true)));
+        // Anti-rot snapshot contract: never overwrite or delete saved snapshot
+        // content/note; only mark live_status = 'deleted'.
+        await (db.update(db.localPostNoteTable)..where(
+              (t) => t.siteId.equals(siteId) & t.postId.equals(deletedId),
+            ))
+            .write(
+              LocalPostNoteTableCompanion(
+                liveStatus: const Value<String>('deleted'),
+                liveCheckedAtMs: Value<int?>(nowMs),
+              ),
+            );
       }
+
+      // Check saved local_post_note rows in this thread for hash divergence
+      // without ever mutating saved snapshot content_json / plain_text / note_text.
+      final savedNotesInThread =
+          await (db.select(db.localPostNoteTable)..where(
+                (t) =>
+                    t.siteId.equals(siteId) & t.threadId.equals(page.threadId),
+              ))
+              .get();
+      final savedNoteByPostId = <String, LocalPostNoteRow>{
+        for (final n in savedNotesInThread) n.postId: n,
+      };
 
       persistedPosts = <Post>[];
       for (final item in reconciliation.postsToUpsert) {
         final post = item.post;
         persistedPosts.add(post);
+        final savedNote = savedNoteByPostId[post.id];
+        if (savedNote != null) {
+          var savedHash = savedNote.contentHash;
+          if (activeReparser != null &&
+              savedNote.rawHtml.isNotEmpty &&
+              savedNote.parserVersion < parserVersion) {
+            savedHash = savedNote.rawHtml == post.rawHtml
+                ? post.contentHash
+                : (await activeReparser.reparse(savedNote.rawHtml)).contentHash;
+          }
+          final nextStatus = savedHash != post.contentHash ? 'edited' : 'ok';
+          if (savedNote.liveStatus != nextStatus ||
+              savedNote.liveCheckedAtMs == null) {
+            await (db.update(db.localPostNoteTable)..where(
+                  (t) => t.siteId.equals(siteId) & t.postId.equals(post.id),
+                ))
+                .write(
+                  LocalPostNoteTableCompanion(
+                    liveStatus: Value<String>(nextStatus),
+                    liveCheckedAtMs: Value<int?>(nowMs),
+                  ),
+                );
+          }
+        }
         await db
             .into(db.postCacheTable)
             .insertOnConflictUpdate(

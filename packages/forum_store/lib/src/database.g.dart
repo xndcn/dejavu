@@ -11880,6 +11880,2046 @@ class AiLivingArtifactTableCompanion
   }
 }
 
+class $ForumFavoriteThreadTableTable extends ForumFavoriteThreadTable
+    with TableInfo<$ForumFavoriteThreadTableTable, ForumFavoriteThreadRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ForumFavoriteThreadTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<String> threadId = GeneratedColumn<String>(
+    'thread_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _favIdMeta = const VerificationMeta('favId');
+  @override
+  late final GeneratedColumn<String> favId = GeneratedColumn<String>(
+    'fav_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _boardIdMeta = const VerificationMeta(
+    'boardId',
+  );
+  @override
+  late final GeneratedColumn<String> boardId = GeneratedColumn<String>(
+    'board_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _boardNameMeta = const VerificationMeta(
+    'boardName',
+  );
+  @override
+  late final GeneratedColumn<String> boardName = GeneratedColumn<String>(
+    'board_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _replyCountMeta = const VerificationMeta(
+    'replyCount',
+  );
+  @override
+  late final GeneratedColumn<int> replyCount = GeneratedColumn<int>(
+    'reply_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _lastPostAtMsMeta = const VerificationMeta(
+    'lastPostAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> lastPostAtMs = GeneratedColumn<int>(
+    'last_post_at_ms',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lastPosterMeta = const VerificationMeta(
+    'lastPoster',
+  );
+  @override
+  late final GeneratedColumn<String> lastPoster = GeneratedColumn<String>(
+    'last_poster',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _pageOrderMeta = const VerificationMeta(
+    'pageOrder',
+  );
+  @override
+  late final GeneratedColumn<int> pageOrder = GeneratedColumn<int>(
+    'page_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _syncedAtMsMeta = const VerificationMeta(
+    'syncedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> syncedAtMs = GeneratedColumn<int>(
+    'synced_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    threadId,
+    favId,
+    title,
+    boardId,
+    boardName,
+    replyCount,
+    lastPostAtMs,
+    lastPoster,
+    pageOrder,
+    syncedAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'forum_favorite_thread';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ForumFavoriteThreadRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_threadIdMeta);
+    }
+    if (data.containsKey('fav_id')) {
+      context.handle(
+        _favIdMeta,
+        favId.isAcceptableOrUnknown(data['fav_id']!, _favIdMeta),
+      );
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('board_id')) {
+      context.handle(
+        _boardIdMeta,
+        boardId.isAcceptableOrUnknown(data['board_id']!, _boardIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_boardIdMeta);
+    }
+    if (data.containsKey('board_name')) {
+      context.handle(
+        _boardNameMeta,
+        boardName.isAcceptableOrUnknown(data['board_name']!, _boardNameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_boardNameMeta);
+    }
+    if (data.containsKey('reply_count')) {
+      context.handle(
+        _replyCountMeta,
+        replyCount.isAcceptableOrUnknown(data['reply_count']!, _replyCountMeta),
+      );
+    }
+    if (data.containsKey('last_post_at_ms')) {
+      context.handle(
+        _lastPostAtMsMeta,
+        lastPostAtMs.isAcceptableOrUnknown(
+          data['last_post_at_ms']!,
+          _lastPostAtMsMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_poster')) {
+      context.handle(
+        _lastPosterMeta,
+        lastPoster.isAcceptableOrUnknown(data['last_poster']!, _lastPosterMeta),
+      );
+    }
+    if (data.containsKey('page_order')) {
+      context.handle(
+        _pageOrderMeta,
+        pageOrder.isAcceptableOrUnknown(data['page_order']!, _pageOrderMeta),
+      );
+    }
+    if (data.containsKey('synced_at_ms')) {
+      context.handle(
+        _syncedAtMsMeta,
+        syncedAtMs.isAcceptableOrUnknown(
+          data['synced_at_ms']!,
+          _syncedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_syncedAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, threadId};
+  @override
+  ForumFavoriteThreadRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ForumFavoriteThreadRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_id'],
+      )!,
+      favId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}fav_id'],
+      ),
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      boardId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}board_id'],
+      )!,
+      boardName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}board_name'],
+      )!,
+      replyCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}reply_count'],
+      )!,
+      lastPostAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_post_at_ms'],
+      ),
+      lastPoster: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_poster'],
+      ),
+      pageOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}page_order'],
+      )!,
+      syncedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}synced_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $ForumFavoriteThreadTableTable createAlias(String alias) {
+    return $ForumFavoriteThreadTableTable(attachedDatabase, alias);
+  }
+}
+
+class ForumFavoriteThreadRow extends DataClass
+    implements Insertable<ForumFavoriteThreadRow> {
+  final String siteId;
+  final String threadId;
+  final String? favId;
+  final String title;
+  final String boardId;
+  final String boardName;
+  final int replyCount;
+  final int? lastPostAtMs;
+  final String? lastPoster;
+  final int pageOrder;
+  final int syncedAtMs;
+  const ForumFavoriteThreadRow({
+    required this.siteId,
+    required this.threadId,
+    this.favId,
+    required this.title,
+    required this.boardId,
+    required this.boardName,
+    required this.replyCount,
+    this.lastPostAtMs,
+    this.lastPoster,
+    required this.pageOrder,
+    required this.syncedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['thread_id'] = Variable<String>(threadId);
+    if (!nullToAbsent || favId != null) {
+      map['fav_id'] = Variable<String>(favId);
+    }
+    map['title'] = Variable<String>(title);
+    map['board_id'] = Variable<String>(boardId);
+    map['board_name'] = Variable<String>(boardName);
+    map['reply_count'] = Variable<int>(replyCount);
+    if (!nullToAbsent || lastPostAtMs != null) {
+      map['last_post_at_ms'] = Variable<int>(lastPostAtMs);
+    }
+    if (!nullToAbsent || lastPoster != null) {
+      map['last_poster'] = Variable<String>(lastPoster);
+    }
+    map['page_order'] = Variable<int>(pageOrder);
+    map['synced_at_ms'] = Variable<int>(syncedAtMs);
+    return map;
+  }
+
+  ForumFavoriteThreadTableCompanion toCompanion(bool nullToAbsent) {
+    return ForumFavoriteThreadTableCompanion(
+      siteId: Value(siteId),
+      threadId: Value(threadId),
+      favId: favId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(favId),
+      title: Value(title),
+      boardId: Value(boardId),
+      boardName: Value(boardName),
+      replyCount: Value(replyCount),
+      lastPostAtMs: lastPostAtMs == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastPostAtMs),
+      lastPoster: lastPoster == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastPoster),
+      pageOrder: Value(pageOrder),
+      syncedAtMs: Value(syncedAtMs),
+    );
+  }
+
+  factory ForumFavoriteThreadRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ForumFavoriteThreadRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      threadId: serializer.fromJson<String>(json['threadId']),
+      favId: serializer.fromJson<String?>(json['favId']),
+      title: serializer.fromJson<String>(json['title']),
+      boardId: serializer.fromJson<String>(json['boardId']),
+      boardName: serializer.fromJson<String>(json['boardName']),
+      replyCount: serializer.fromJson<int>(json['replyCount']),
+      lastPostAtMs: serializer.fromJson<int?>(json['lastPostAtMs']),
+      lastPoster: serializer.fromJson<String?>(json['lastPoster']),
+      pageOrder: serializer.fromJson<int>(json['pageOrder']),
+      syncedAtMs: serializer.fromJson<int>(json['syncedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'threadId': serializer.toJson<String>(threadId),
+      'favId': serializer.toJson<String?>(favId),
+      'title': serializer.toJson<String>(title),
+      'boardId': serializer.toJson<String>(boardId),
+      'boardName': serializer.toJson<String>(boardName),
+      'replyCount': serializer.toJson<int>(replyCount),
+      'lastPostAtMs': serializer.toJson<int?>(lastPostAtMs),
+      'lastPoster': serializer.toJson<String?>(lastPoster),
+      'pageOrder': serializer.toJson<int>(pageOrder),
+      'syncedAtMs': serializer.toJson<int>(syncedAtMs),
+    };
+  }
+
+  ForumFavoriteThreadRow copyWith({
+    String? siteId,
+    String? threadId,
+    Value<String?> favId = const Value.absent(),
+    String? title,
+    String? boardId,
+    String? boardName,
+    int? replyCount,
+    Value<int?> lastPostAtMs = const Value.absent(),
+    Value<String?> lastPoster = const Value.absent(),
+    int? pageOrder,
+    int? syncedAtMs,
+  }) => ForumFavoriteThreadRow(
+    siteId: siteId ?? this.siteId,
+    threadId: threadId ?? this.threadId,
+    favId: favId.present ? favId.value : this.favId,
+    title: title ?? this.title,
+    boardId: boardId ?? this.boardId,
+    boardName: boardName ?? this.boardName,
+    replyCount: replyCount ?? this.replyCount,
+    lastPostAtMs: lastPostAtMs.present ? lastPostAtMs.value : this.lastPostAtMs,
+    lastPoster: lastPoster.present ? lastPoster.value : this.lastPoster,
+    pageOrder: pageOrder ?? this.pageOrder,
+    syncedAtMs: syncedAtMs ?? this.syncedAtMs,
+  );
+  ForumFavoriteThreadRow copyWithCompanion(
+    ForumFavoriteThreadTableCompanion data,
+  ) {
+    return ForumFavoriteThreadRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      favId: data.favId.present ? data.favId.value : this.favId,
+      title: data.title.present ? data.title.value : this.title,
+      boardId: data.boardId.present ? data.boardId.value : this.boardId,
+      boardName: data.boardName.present ? data.boardName.value : this.boardName,
+      replyCount: data.replyCount.present
+          ? data.replyCount.value
+          : this.replyCount,
+      lastPostAtMs: data.lastPostAtMs.present
+          ? data.lastPostAtMs.value
+          : this.lastPostAtMs,
+      lastPoster: data.lastPoster.present
+          ? data.lastPoster.value
+          : this.lastPoster,
+      pageOrder: data.pageOrder.present ? data.pageOrder.value : this.pageOrder,
+      syncedAtMs: data.syncedAtMs.present
+          ? data.syncedAtMs.value
+          : this.syncedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ForumFavoriteThreadRow(')
+          ..write('siteId: $siteId, ')
+          ..write('threadId: $threadId, ')
+          ..write('favId: $favId, ')
+          ..write('title: $title, ')
+          ..write('boardId: $boardId, ')
+          ..write('boardName: $boardName, ')
+          ..write('replyCount: $replyCount, ')
+          ..write('lastPostAtMs: $lastPostAtMs, ')
+          ..write('lastPoster: $lastPoster, ')
+          ..write('pageOrder: $pageOrder, ')
+          ..write('syncedAtMs: $syncedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    siteId,
+    threadId,
+    favId,
+    title,
+    boardId,
+    boardName,
+    replyCount,
+    lastPostAtMs,
+    lastPoster,
+    pageOrder,
+    syncedAtMs,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ForumFavoriteThreadRow &&
+          other.siteId == this.siteId &&
+          other.threadId == this.threadId &&
+          other.favId == this.favId &&
+          other.title == this.title &&
+          other.boardId == this.boardId &&
+          other.boardName == this.boardName &&
+          other.replyCount == this.replyCount &&
+          other.lastPostAtMs == this.lastPostAtMs &&
+          other.lastPoster == this.lastPoster &&
+          other.pageOrder == this.pageOrder &&
+          other.syncedAtMs == this.syncedAtMs);
+}
+
+class ForumFavoriteThreadTableCompanion
+    extends UpdateCompanion<ForumFavoriteThreadRow> {
+  final Value<String> siteId;
+  final Value<String> threadId;
+  final Value<String?> favId;
+  final Value<String> title;
+  final Value<String> boardId;
+  final Value<String> boardName;
+  final Value<int> replyCount;
+  final Value<int?> lastPostAtMs;
+  final Value<String?> lastPoster;
+  final Value<int> pageOrder;
+  final Value<int> syncedAtMs;
+  final Value<int> rowid;
+  const ForumFavoriteThreadTableCompanion({
+    this.siteId = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.favId = const Value.absent(),
+    this.title = const Value.absent(),
+    this.boardId = const Value.absent(),
+    this.boardName = const Value.absent(),
+    this.replyCount = const Value.absent(),
+    this.lastPostAtMs = const Value.absent(),
+    this.lastPoster = const Value.absent(),
+    this.pageOrder = const Value.absent(),
+    this.syncedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ForumFavoriteThreadTableCompanion.insert({
+    required String siteId,
+    required String threadId,
+    this.favId = const Value.absent(),
+    required String title,
+    required String boardId,
+    required String boardName,
+    this.replyCount = const Value.absent(),
+    this.lastPostAtMs = const Value.absent(),
+    this.lastPoster = const Value.absent(),
+    this.pageOrder = const Value.absent(),
+    required int syncedAtMs,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       threadId = Value(threadId),
+       title = Value(title),
+       boardId = Value(boardId),
+       boardName = Value(boardName),
+       syncedAtMs = Value(syncedAtMs);
+  static Insertable<ForumFavoriteThreadRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? threadId,
+    Expression<String>? favId,
+    Expression<String>? title,
+    Expression<String>? boardId,
+    Expression<String>? boardName,
+    Expression<int>? replyCount,
+    Expression<int>? lastPostAtMs,
+    Expression<String>? lastPoster,
+    Expression<int>? pageOrder,
+    Expression<int>? syncedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (threadId != null) 'thread_id': threadId,
+      if (favId != null) 'fav_id': favId,
+      if (title != null) 'title': title,
+      if (boardId != null) 'board_id': boardId,
+      if (boardName != null) 'board_name': boardName,
+      if (replyCount != null) 'reply_count': replyCount,
+      if (lastPostAtMs != null) 'last_post_at_ms': lastPostAtMs,
+      if (lastPoster != null) 'last_poster': lastPoster,
+      if (pageOrder != null) 'page_order': pageOrder,
+      if (syncedAtMs != null) 'synced_at_ms': syncedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ForumFavoriteThreadTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? threadId,
+    Value<String?>? favId,
+    Value<String>? title,
+    Value<String>? boardId,
+    Value<String>? boardName,
+    Value<int>? replyCount,
+    Value<int?>? lastPostAtMs,
+    Value<String?>? lastPoster,
+    Value<int>? pageOrder,
+    Value<int>? syncedAtMs,
+    Value<int>? rowid,
+  }) {
+    return ForumFavoriteThreadTableCompanion(
+      siteId: siteId ?? this.siteId,
+      threadId: threadId ?? this.threadId,
+      favId: favId ?? this.favId,
+      title: title ?? this.title,
+      boardId: boardId ?? this.boardId,
+      boardName: boardName ?? this.boardName,
+      replyCount: replyCount ?? this.replyCount,
+      lastPostAtMs: lastPostAtMs ?? this.lastPostAtMs,
+      lastPoster: lastPoster ?? this.lastPoster,
+      pageOrder: pageOrder ?? this.pageOrder,
+      syncedAtMs: syncedAtMs ?? this.syncedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<String>(threadId.value);
+    }
+    if (favId.present) {
+      map['fav_id'] = Variable<String>(favId.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (boardId.present) {
+      map['board_id'] = Variable<String>(boardId.value);
+    }
+    if (boardName.present) {
+      map['board_name'] = Variable<String>(boardName.value);
+    }
+    if (replyCount.present) {
+      map['reply_count'] = Variable<int>(replyCount.value);
+    }
+    if (lastPostAtMs.present) {
+      map['last_post_at_ms'] = Variable<int>(lastPostAtMs.value);
+    }
+    if (lastPoster.present) {
+      map['last_poster'] = Variable<String>(lastPoster.value);
+    }
+    if (pageOrder.present) {
+      map['page_order'] = Variable<int>(pageOrder.value);
+    }
+    if (syncedAtMs.present) {
+      map['synced_at_ms'] = Variable<int>(syncedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ForumFavoriteThreadTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('threadId: $threadId, ')
+          ..write('favId: $favId, ')
+          ..write('title: $title, ')
+          ..write('boardId: $boardId, ')
+          ..write('boardName: $boardName, ')
+          ..write('replyCount: $replyCount, ')
+          ..write('lastPostAtMs: $lastPostAtMs, ')
+          ..write('lastPoster: $lastPoster, ')
+          ..write('pageOrder: $pageOrder, ')
+          ..write('syncedAtMs: $syncedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $LocalPostNoteTableTable extends LocalPostNoteTable
+    with TableInfo<$LocalPostNoteTableTable, LocalPostNoteRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LocalPostNoteTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<String> threadId = GeneratedColumn<String>(
+    'thread_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _postIdMeta = const VerificationMeta('postId');
+  @override
+  late final GeneratedColumn<String> postId = GeneratedColumn<String>(
+    'post_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _floorMeta = const VerificationMeta('floor');
+  @override
+  late final GeneratedColumn<int> floor = GeneratedColumn<int>(
+    'floor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _pageMeta = const VerificationMeta('page');
+  @override
+  late final GeneratedColumn<int> page = GeneratedColumn<int>(
+    'page',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _boardIdMeta = const VerificationMeta(
+    'boardId',
+  );
+  @override
+  late final GeneratedColumn<String> boardId = GeneratedColumn<String>(
+    'board_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _boardNameMeta = const VerificationMeta(
+    'boardName',
+  );
+  @override
+  late final GeneratedColumn<String> boardName = GeneratedColumn<String>(
+    'board_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _threadTitleMeta = const VerificationMeta(
+    'threadTitle',
+  );
+  @override
+  late final GeneratedColumn<String> threadTitle = GeneratedColumn<String>(
+    'thread_title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _authorIdMeta = const VerificationMeta(
+    'authorId',
+  );
+  @override
+  late final GeneratedColumn<String> authorId = GeneratedColumn<String>(
+    'author_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _authorNameMeta = const VerificationMeta(
+    'authorName',
+  );
+  @override
+  late final GeneratedColumn<String> authorName = GeneratedColumn<String>(
+    'author_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _isOpMeta = const VerificationMeta('isOp');
+  @override
+  late final GeneratedColumn<bool> isOp = GeneratedColumn<bool>(
+    'is_op',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_op" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _postedAtMsMeta = const VerificationMeta(
+    'postedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> postedAtMs = GeneratedColumn<int>(
+    'posted_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _savedAtMsMeta = const VerificationMeta(
+    'savedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> savedAtMs = GeneratedColumn<int>(
+    'saved_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMsMeta = const VerificationMeta(
+    'updatedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtMs = GeneratedColumn<int>(
+    'updated_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _contentJsonMeta = const VerificationMeta(
+    'contentJson',
+  );
+  @override
+  late final GeneratedColumn<String> contentJson = GeneratedColumn<String>(
+    'content_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _rawHtmlMeta = const VerificationMeta(
+    'rawHtml',
+  );
+  @override
+  late final GeneratedColumn<String> rawHtml = GeneratedColumn<String>(
+    'raw_html',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _parserVersionMeta = const VerificationMeta(
+    'parserVersion',
+  );
+  @override
+  late final GeneratedColumn<int> parserVersion = GeneratedColumn<int>(
+    'parser_version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _contentHashMeta = const VerificationMeta(
+    'contentHash',
+  );
+  @override
+  late final GeneratedColumn<String> contentHash = GeneratedColumn<String>(
+    'content_hash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _plainTextMeta = const VerificationMeta(
+    'plainText',
+  );
+  @override
+  late final GeneratedColumn<String> plainText = GeneratedColumn<String>(
+    'plain_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _noteTextMeta = const VerificationMeta(
+    'noteText',
+  );
+  @override
+  late final GeneratedColumn<String> noteText = GeneratedColumn<String>(
+    'note_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _imageCountMeta = const VerificationMeta(
+    'imageCount',
+  );
+  @override
+  late final GeneratedColumn<int> imageCount = GeneratedColumn<int>(
+    'image_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _coverImageUrlMeta = const VerificationMeta(
+    'coverImageUrl',
+  );
+  @override
+  late final GeneratedColumn<String> coverImageUrl = GeneratedColumn<String>(
+    'cover_image_url',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _clientTagMeta = const VerificationMeta(
+    'clientTag',
+  );
+  @override
+  late final GeneratedColumn<String> clientTag = GeneratedColumn<String>(
+    'client_tag',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _liveStatusMeta = const VerificationMeta(
+    'liveStatus',
+  );
+  @override
+  late final GeneratedColumn<String> liveStatus = GeneratedColumn<String>(
+    'live_status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('ok'),
+  );
+  static const VerificationMeta _liveCheckedAtMsMeta = const VerificationMeta(
+    'liveCheckedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> liveCheckedAtMs = GeneratedColumn<int>(
+    'live_checked_at_ms',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    threadId,
+    postId,
+    floor,
+    page,
+    boardId,
+    boardName,
+    threadTitle,
+    authorId,
+    authorName,
+    isOp,
+    postedAtMs,
+    savedAtMs,
+    updatedAtMs,
+    contentJson,
+    rawHtml,
+    parserVersion,
+    contentHash,
+    plainText,
+    noteText,
+    imageCount,
+    coverImageUrl,
+    clientTag,
+    liveStatus,
+    liveCheckedAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'local_post_note';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<LocalPostNoteRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_threadIdMeta);
+    }
+    if (data.containsKey('post_id')) {
+      context.handle(
+        _postIdMeta,
+        postId.isAcceptableOrUnknown(data['post_id']!, _postIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_postIdMeta);
+    }
+    if (data.containsKey('floor')) {
+      context.handle(
+        _floorMeta,
+        floor.isAcceptableOrUnknown(data['floor']!, _floorMeta),
+      );
+    }
+    if (data.containsKey('page')) {
+      context.handle(
+        _pageMeta,
+        page.isAcceptableOrUnknown(data['page']!, _pageMeta),
+      );
+    }
+    if (data.containsKey('board_id')) {
+      context.handle(
+        _boardIdMeta,
+        boardId.isAcceptableOrUnknown(data['board_id']!, _boardIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_boardIdMeta);
+    }
+    if (data.containsKey('board_name')) {
+      context.handle(
+        _boardNameMeta,
+        boardName.isAcceptableOrUnknown(data['board_name']!, _boardNameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_boardNameMeta);
+    }
+    if (data.containsKey('thread_title')) {
+      context.handle(
+        _threadTitleMeta,
+        threadTitle.isAcceptableOrUnknown(
+          data['thread_title']!,
+          _threadTitleMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_threadTitleMeta);
+    }
+    if (data.containsKey('author_id')) {
+      context.handle(
+        _authorIdMeta,
+        authorId.isAcceptableOrUnknown(data['author_id']!, _authorIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_authorIdMeta);
+    }
+    if (data.containsKey('author_name')) {
+      context.handle(
+        _authorNameMeta,
+        authorName.isAcceptableOrUnknown(data['author_name']!, _authorNameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_authorNameMeta);
+    }
+    if (data.containsKey('is_op')) {
+      context.handle(
+        _isOpMeta,
+        isOp.isAcceptableOrUnknown(data['is_op']!, _isOpMeta),
+      );
+    }
+    if (data.containsKey('posted_at_ms')) {
+      context.handle(
+        _postedAtMsMeta,
+        postedAtMs.isAcceptableOrUnknown(
+          data['posted_at_ms']!,
+          _postedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_postedAtMsMeta);
+    }
+    if (data.containsKey('saved_at_ms')) {
+      context.handle(
+        _savedAtMsMeta,
+        savedAtMs.isAcceptableOrUnknown(data['saved_at_ms']!, _savedAtMsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_savedAtMsMeta);
+    }
+    if (data.containsKey('updated_at_ms')) {
+      context.handle(
+        _updatedAtMsMeta,
+        updatedAtMs.isAcceptableOrUnknown(
+          data['updated_at_ms']!,
+          _updatedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMsMeta);
+    }
+    if (data.containsKey('content_json')) {
+      context.handle(
+        _contentJsonMeta,
+        contentJson.isAcceptableOrUnknown(
+          data['content_json']!,
+          _contentJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_contentJsonMeta);
+    }
+    if (data.containsKey('raw_html')) {
+      context.handle(
+        _rawHtmlMeta,
+        rawHtml.isAcceptableOrUnknown(data['raw_html']!, _rawHtmlMeta),
+      );
+    }
+    if (data.containsKey('parser_version')) {
+      context.handle(
+        _parserVersionMeta,
+        parserVersion.isAcceptableOrUnknown(
+          data['parser_version']!,
+          _parserVersionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('content_hash')) {
+      context.handle(
+        _contentHashMeta,
+        contentHash.isAcceptableOrUnknown(
+          data['content_hash']!,
+          _contentHashMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_contentHashMeta);
+    }
+    if (data.containsKey('plain_text')) {
+      context.handle(
+        _plainTextMeta,
+        plainText.isAcceptableOrUnknown(data['plain_text']!, _plainTextMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_plainTextMeta);
+    }
+    if (data.containsKey('note_text')) {
+      context.handle(
+        _noteTextMeta,
+        noteText.isAcceptableOrUnknown(data['note_text']!, _noteTextMeta),
+      );
+    }
+    if (data.containsKey('image_count')) {
+      context.handle(
+        _imageCountMeta,
+        imageCount.isAcceptableOrUnknown(data['image_count']!, _imageCountMeta),
+      );
+    }
+    if (data.containsKey('cover_image_url')) {
+      context.handle(
+        _coverImageUrlMeta,
+        coverImageUrl.isAcceptableOrUnknown(
+          data['cover_image_url']!,
+          _coverImageUrlMeta,
+        ),
+      );
+    }
+    if (data.containsKey('client_tag')) {
+      context.handle(
+        _clientTagMeta,
+        clientTag.isAcceptableOrUnknown(data['client_tag']!, _clientTagMeta),
+      );
+    }
+    if (data.containsKey('live_status')) {
+      context.handle(
+        _liveStatusMeta,
+        liveStatus.isAcceptableOrUnknown(data['live_status']!, _liveStatusMeta),
+      );
+    }
+    if (data.containsKey('live_checked_at_ms')) {
+      context.handle(
+        _liveCheckedAtMsMeta,
+        liveCheckedAtMs.isAcceptableOrUnknown(
+          data['live_checked_at_ms']!,
+          _liveCheckedAtMsMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, postId};
+  @override
+  LocalPostNoteRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LocalPostNoteRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_id'],
+      )!,
+      postId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}post_id'],
+      )!,
+      floor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}floor'],
+      ),
+      page: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}page'],
+      ),
+      boardId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}board_id'],
+      )!,
+      boardName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}board_name'],
+      )!,
+      threadTitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_title'],
+      )!,
+      authorId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}author_id'],
+      )!,
+      authorName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}author_name'],
+      )!,
+      isOp: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_op'],
+      )!,
+      postedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}posted_at_ms'],
+      )!,
+      savedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}saved_at_ms'],
+      )!,
+      updatedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_ms'],
+      )!,
+      contentJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content_json'],
+      )!,
+      rawHtml: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}raw_html'],
+      )!,
+      parserVersion: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}parser_version'],
+      )!,
+      contentHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content_hash'],
+      )!,
+      plainText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}plain_text'],
+      )!,
+      noteText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}note_text'],
+      )!,
+      imageCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}image_count'],
+      )!,
+      coverImageUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cover_image_url'],
+      ),
+      clientTag: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}client_tag'],
+      ),
+      liveStatus: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}live_status'],
+      )!,
+      liveCheckedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}live_checked_at_ms'],
+      ),
+    );
+  }
+
+  @override
+  $LocalPostNoteTableTable createAlias(String alias) {
+    return $LocalPostNoteTableTable(attachedDatabase, alias);
+  }
+}
+
+class LocalPostNoteRow extends DataClass
+    implements Insertable<LocalPostNoteRow> {
+  final String siteId;
+  final String threadId;
+  final String postId;
+  final int? floor;
+  final int? page;
+  final String boardId;
+  final String boardName;
+  final String threadTitle;
+  final String authorId;
+  final String authorName;
+  final bool isOp;
+  final int postedAtMs;
+  final int savedAtMs;
+  final int updatedAtMs;
+  final String contentJson;
+  final String rawHtml;
+  final int parserVersion;
+  final String contentHash;
+  final String plainText;
+  final String noteText;
+  final int imageCount;
+  final String? coverImageUrl;
+  final String? clientTag;
+  final String liveStatus;
+  final int? liveCheckedAtMs;
+  const LocalPostNoteRow({
+    required this.siteId,
+    required this.threadId,
+    required this.postId,
+    this.floor,
+    this.page,
+    required this.boardId,
+    required this.boardName,
+    required this.threadTitle,
+    required this.authorId,
+    required this.authorName,
+    required this.isOp,
+    required this.postedAtMs,
+    required this.savedAtMs,
+    required this.updatedAtMs,
+    required this.contentJson,
+    required this.rawHtml,
+    required this.parserVersion,
+    required this.contentHash,
+    required this.plainText,
+    required this.noteText,
+    required this.imageCount,
+    this.coverImageUrl,
+    this.clientTag,
+    required this.liveStatus,
+    this.liveCheckedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['thread_id'] = Variable<String>(threadId);
+    map['post_id'] = Variable<String>(postId);
+    if (!nullToAbsent || floor != null) {
+      map['floor'] = Variable<int>(floor);
+    }
+    if (!nullToAbsent || page != null) {
+      map['page'] = Variable<int>(page);
+    }
+    map['board_id'] = Variable<String>(boardId);
+    map['board_name'] = Variable<String>(boardName);
+    map['thread_title'] = Variable<String>(threadTitle);
+    map['author_id'] = Variable<String>(authorId);
+    map['author_name'] = Variable<String>(authorName);
+    map['is_op'] = Variable<bool>(isOp);
+    map['posted_at_ms'] = Variable<int>(postedAtMs);
+    map['saved_at_ms'] = Variable<int>(savedAtMs);
+    map['updated_at_ms'] = Variable<int>(updatedAtMs);
+    map['content_json'] = Variable<String>(contentJson);
+    map['raw_html'] = Variable<String>(rawHtml);
+    map['parser_version'] = Variable<int>(parserVersion);
+    map['content_hash'] = Variable<String>(contentHash);
+    map['plain_text'] = Variable<String>(plainText);
+    map['note_text'] = Variable<String>(noteText);
+    map['image_count'] = Variable<int>(imageCount);
+    if (!nullToAbsent || coverImageUrl != null) {
+      map['cover_image_url'] = Variable<String>(coverImageUrl);
+    }
+    if (!nullToAbsent || clientTag != null) {
+      map['client_tag'] = Variable<String>(clientTag);
+    }
+    map['live_status'] = Variable<String>(liveStatus);
+    if (!nullToAbsent || liveCheckedAtMs != null) {
+      map['live_checked_at_ms'] = Variable<int>(liveCheckedAtMs);
+    }
+    return map;
+  }
+
+  LocalPostNoteTableCompanion toCompanion(bool nullToAbsent) {
+    return LocalPostNoteTableCompanion(
+      siteId: Value(siteId),
+      threadId: Value(threadId),
+      postId: Value(postId),
+      floor: floor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(floor),
+      page: page == null && nullToAbsent ? const Value.absent() : Value(page),
+      boardId: Value(boardId),
+      boardName: Value(boardName),
+      threadTitle: Value(threadTitle),
+      authorId: Value(authorId),
+      authorName: Value(authorName),
+      isOp: Value(isOp),
+      postedAtMs: Value(postedAtMs),
+      savedAtMs: Value(savedAtMs),
+      updatedAtMs: Value(updatedAtMs),
+      contentJson: Value(contentJson),
+      rawHtml: Value(rawHtml),
+      parserVersion: Value(parserVersion),
+      contentHash: Value(contentHash),
+      plainText: Value(plainText),
+      noteText: Value(noteText),
+      imageCount: Value(imageCount),
+      coverImageUrl: coverImageUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(coverImageUrl),
+      clientTag: clientTag == null && nullToAbsent
+          ? const Value.absent()
+          : Value(clientTag),
+      liveStatus: Value(liveStatus),
+      liveCheckedAtMs: liveCheckedAtMs == null && nullToAbsent
+          ? const Value.absent()
+          : Value(liveCheckedAtMs),
+    );
+  }
+
+  factory LocalPostNoteRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LocalPostNoteRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      threadId: serializer.fromJson<String>(json['threadId']),
+      postId: serializer.fromJson<String>(json['postId']),
+      floor: serializer.fromJson<int?>(json['floor']),
+      page: serializer.fromJson<int?>(json['page']),
+      boardId: serializer.fromJson<String>(json['boardId']),
+      boardName: serializer.fromJson<String>(json['boardName']),
+      threadTitle: serializer.fromJson<String>(json['threadTitle']),
+      authorId: serializer.fromJson<String>(json['authorId']),
+      authorName: serializer.fromJson<String>(json['authorName']),
+      isOp: serializer.fromJson<bool>(json['isOp']),
+      postedAtMs: serializer.fromJson<int>(json['postedAtMs']),
+      savedAtMs: serializer.fromJson<int>(json['savedAtMs']),
+      updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
+      contentJson: serializer.fromJson<String>(json['contentJson']),
+      rawHtml: serializer.fromJson<String>(json['rawHtml']),
+      parserVersion: serializer.fromJson<int>(json['parserVersion']),
+      contentHash: serializer.fromJson<String>(json['contentHash']),
+      plainText: serializer.fromJson<String>(json['plainText']),
+      noteText: serializer.fromJson<String>(json['noteText']),
+      imageCount: serializer.fromJson<int>(json['imageCount']),
+      coverImageUrl: serializer.fromJson<String?>(json['coverImageUrl']),
+      clientTag: serializer.fromJson<String?>(json['clientTag']),
+      liveStatus: serializer.fromJson<String>(json['liveStatus']),
+      liveCheckedAtMs: serializer.fromJson<int?>(json['liveCheckedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'threadId': serializer.toJson<String>(threadId),
+      'postId': serializer.toJson<String>(postId),
+      'floor': serializer.toJson<int?>(floor),
+      'page': serializer.toJson<int?>(page),
+      'boardId': serializer.toJson<String>(boardId),
+      'boardName': serializer.toJson<String>(boardName),
+      'threadTitle': serializer.toJson<String>(threadTitle),
+      'authorId': serializer.toJson<String>(authorId),
+      'authorName': serializer.toJson<String>(authorName),
+      'isOp': serializer.toJson<bool>(isOp),
+      'postedAtMs': serializer.toJson<int>(postedAtMs),
+      'savedAtMs': serializer.toJson<int>(savedAtMs),
+      'updatedAtMs': serializer.toJson<int>(updatedAtMs),
+      'contentJson': serializer.toJson<String>(contentJson),
+      'rawHtml': serializer.toJson<String>(rawHtml),
+      'parserVersion': serializer.toJson<int>(parserVersion),
+      'contentHash': serializer.toJson<String>(contentHash),
+      'plainText': serializer.toJson<String>(plainText),
+      'noteText': serializer.toJson<String>(noteText),
+      'imageCount': serializer.toJson<int>(imageCount),
+      'coverImageUrl': serializer.toJson<String?>(coverImageUrl),
+      'clientTag': serializer.toJson<String?>(clientTag),
+      'liveStatus': serializer.toJson<String>(liveStatus),
+      'liveCheckedAtMs': serializer.toJson<int?>(liveCheckedAtMs),
+    };
+  }
+
+  LocalPostNoteRow copyWith({
+    String? siteId,
+    String? threadId,
+    String? postId,
+    Value<int?> floor = const Value.absent(),
+    Value<int?> page = const Value.absent(),
+    String? boardId,
+    String? boardName,
+    String? threadTitle,
+    String? authorId,
+    String? authorName,
+    bool? isOp,
+    int? postedAtMs,
+    int? savedAtMs,
+    int? updatedAtMs,
+    String? contentJson,
+    String? rawHtml,
+    int? parserVersion,
+    String? contentHash,
+    String? plainText,
+    String? noteText,
+    int? imageCount,
+    Value<String?> coverImageUrl = const Value.absent(),
+    Value<String?> clientTag = const Value.absent(),
+    String? liveStatus,
+    Value<int?> liveCheckedAtMs = const Value.absent(),
+  }) => LocalPostNoteRow(
+    siteId: siteId ?? this.siteId,
+    threadId: threadId ?? this.threadId,
+    postId: postId ?? this.postId,
+    floor: floor.present ? floor.value : this.floor,
+    page: page.present ? page.value : this.page,
+    boardId: boardId ?? this.boardId,
+    boardName: boardName ?? this.boardName,
+    threadTitle: threadTitle ?? this.threadTitle,
+    authorId: authorId ?? this.authorId,
+    authorName: authorName ?? this.authorName,
+    isOp: isOp ?? this.isOp,
+    postedAtMs: postedAtMs ?? this.postedAtMs,
+    savedAtMs: savedAtMs ?? this.savedAtMs,
+    updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+    contentJson: contentJson ?? this.contentJson,
+    rawHtml: rawHtml ?? this.rawHtml,
+    parserVersion: parserVersion ?? this.parserVersion,
+    contentHash: contentHash ?? this.contentHash,
+    plainText: plainText ?? this.plainText,
+    noteText: noteText ?? this.noteText,
+    imageCount: imageCount ?? this.imageCount,
+    coverImageUrl: coverImageUrl.present
+        ? coverImageUrl.value
+        : this.coverImageUrl,
+    clientTag: clientTag.present ? clientTag.value : this.clientTag,
+    liveStatus: liveStatus ?? this.liveStatus,
+    liveCheckedAtMs: liveCheckedAtMs.present
+        ? liveCheckedAtMs.value
+        : this.liveCheckedAtMs,
+  );
+  LocalPostNoteRow copyWithCompanion(LocalPostNoteTableCompanion data) {
+    return LocalPostNoteRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      postId: data.postId.present ? data.postId.value : this.postId,
+      floor: data.floor.present ? data.floor.value : this.floor,
+      page: data.page.present ? data.page.value : this.page,
+      boardId: data.boardId.present ? data.boardId.value : this.boardId,
+      boardName: data.boardName.present ? data.boardName.value : this.boardName,
+      threadTitle: data.threadTitle.present
+          ? data.threadTitle.value
+          : this.threadTitle,
+      authorId: data.authorId.present ? data.authorId.value : this.authorId,
+      authorName: data.authorName.present
+          ? data.authorName.value
+          : this.authorName,
+      isOp: data.isOp.present ? data.isOp.value : this.isOp,
+      postedAtMs: data.postedAtMs.present
+          ? data.postedAtMs.value
+          : this.postedAtMs,
+      savedAtMs: data.savedAtMs.present ? data.savedAtMs.value : this.savedAtMs,
+      updatedAtMs: data.updatedAtMs.present
+          ? data.updatedAtMs.value
+          : this.updatedAtMs,
+      contentJson: data.contentJson.present
+          ? data.contentJson.value
+          : this.contentJson,
+      rawHtml: data.rawHtml.present ? data.rawHtml.value : this.rawHtml,
+      parserVersion: data.parserVersion.present
+          ? data.parserVersion.value
+          : this.parserVersion,
+      contentHash: data.contentHash.present
+          ? data.contentHash.value
+          : this.contentHash,
+      plainText: data.plainText.present ? data.plainText.value : this.plainText,
+      noteText: data.noteText.present ? data.noteText.value : this.noteText,
+      imageCount: data.imageCount.present
+          ? data.imageCount.value
+          : this.imageCount,
+      coverImageUrl: data.coverImageUrl.present
+          ? data.coverImageUrl.value
+          : this.coverImageUrl,
+      clientTag: data.clientTag.present ? data.clientTag.value : this.clientTag,
+      liveStatus: data.liveStatus.present
+          ? data.liveStatus.value
+          : this.liveStatus,
+      liveCheckedAtMs: data.liveCheckedAtMs.present
+          ? data.liveCheckedAtMs.value
+          : this.liveCheckedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalPostNoteRow(')
+          ..write('siteId: $siteId, ')
+          ..write('threadId: $threadId, ')
+          ..write('postId: $postId, ')
+          ..write('floor: $floor, ')
+          ..write('page: $page, ')
+          ..write('boardId: $boardId, ')
+          ..write('boardName: $boardName, ')
+          ..write('threadTitle: $threadTitle, ')
+          ..write('authorId: $authorId, ')
+          ..write('authorName: $authorName, ')
+          ..write('isOp: $isOp, ')
+          ..write('postedAtMs: $postedAtMs, ')
+          ..write('savedAtMs: $savedAtMs, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
+          ..write('contentJson: $contentJson, ')
+          ..write('rawHtml: $rawHtml, ')
+          ..write('parserVersion: $parserVersion, ')
+          ..write('contentHash: $contentHash, ')
+          ..write('plainText: $plainText, ')
+          ..write('noteText: $noteText, ')
+          ..write('imageCount: $imageCount, ')
+          ..write('coverImageUrl: $coverImageUrl, ')
+          ..write('clientTag: $clientTag, ')
+          ..write('liveStatus: $liveStatus, ')
+          ..write('liveCheckedAtMs: $liveCheckedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hashAll([
+    siteId,
+    threadId,
+    postId,
+    floor,
+    page,
+    boardId,
+    boardName,
+    threadTitle,
+    authorId,
+    authorName,
+    isOp,
+    postedAtMs,
+    savedAtMs,
+    updatedAtMs,
+    contentJson,
+    rawHtml,
+    parserVersion,
+    contentHash,
+    plainText,
+    noteText,
+    imageCount,
+    coverImageUrl,
+    clientTag,
+    liveStatus,
+    liveCheckedAtMs,
+  ]);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LocalPostNoteRow &&
+          other.siteId == this.siteId &&
+          other.threadId == this.threadId &&
+          other.postId == this.postId &&
+          other.floor == this.floor &&
+          other.page == this.page &&
+          other.boardId == this.boardId &&
+          other.boardName == this.boardName &&
+          other.threadTitle == this.threadTitle &&
+          other.authorId == this.authorId &&
+          other.authorName == this.authorName &&
+          other.isOp == this.isOp &&
+          other.postedAtMs == this.postedAtMs &&
+          other.savedAtMs == this.savedAtMs &&
+          other.updatedAtMs == this.updatedAtMs &&
+          other.contentJson == this.contentJson &&
+          other.rawHtml == this.rawHtml &&
+          other.parserVersion == this.parserVersion &&
+          other.contentHash == this.contentHash &&
+          other.plainText == this.plainText &&
+          other.noteText == this.noteText &&
+          other.imageCount == this.imageCount &&
+          other.coverImageUrl == this.coverImageUrl &&
+          other.clientTag == this.clientTag &&
+          other.liveStatus == this.liveStatus &&
+          other.liveCheckedAtMs == this.liveCheckedAtMs);
+}
+
+class LocalPostNoteTableCompanion extends UpdateCompanion<LocalPostNoteRow> {
+  final Value<String> siteId;
+  final Value<String> threadId;
+  final Value<String> postId;
+  final Value<int?> floor;
+  final Value<int?> page;
+  final Value<String> boardId;
+  final Value<String> boardName;
+  final Value<String> threadTitle;
+  final Value<String> authorId;
+  final Value<String> authorName;
+  final Value<bool> isOp;
+  final Value<int> postedAtMs;
+  final Value<int> savedAtMs;
+  final Value<int> updatedAtMs;
+  final Value<String> contentJson;
+  final Value<String> rawHtml;
+  final Value<int> parserVersion;
+  final Value<String> contentHash;
+  final Value<String> plainText;
+  final Value<String> noteText;
+  final Value<int> imageCount;
+  final Value<String?> coverImageUrl;
+  final Value<String?> clientTag;
+  final Value<String> liveStatus;
+  final Value<int?> liveCheckedAtMs;
+  final Value<int> rowid;
+  const LocalPostNoteTableCompanion({
+    this.siteId = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.postId = const Value.absent(),
+    this.floor = const Value.absent(),
+    this.page = const Value.absent(),
+    this.boardId = const Value.absent(),
+    this.boardName = const Value.absent(),
+    this.threadTitle = const Value.absent(),
+    this.authorId = const Value.absent(),
+    this.authorName = const Value.absent(),
+    this.isOp = const Value.absent(),
+    this.postedAtMs = const Value.absent(),
+    this.savedAtMs = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
+    this.contentJson = const Value.absent(),
+    this.rawHtml = const Value.absent(),
+    this.parserVersion = const Value.absent(),
+    this.contentHash = const Value.absent(),
+    this.plainText = const Value.absent(),
+    this.noteText = const Value.absent(),
+    this.imageCount = const Value.absent(),
+    this.coverImageUrl = const Value.absent(),
+    this.clientTag = const Value.absent(),
+    this.liveStatus = const Value.absent(),
+    this.liveCheckedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  LocalPostNoteTableCompanion.insert({
+    required String siteId,
+    required String threadId,
+    required String postId,
+    this.floor = const Value.absent(),
+    this.page = const Value.absent(),
+    required String boardId,
+    required String boardName,
+    required String threadTitle,
+    required String authorId,
+    required String authorName,
+    this.isOp = const Value.absent(),
+    required int postedAtMs,
+    required int savedAtMs,
+    required int updatedAtMs,
+    required String contentJson,
+    this.rawHtml = const Value.absent(),
+    this.parserVersion = const Value.absent(),
+    required String contentHash,
+    required String plainText,
+    this.noteText = const Value.absent(),
+    this.imageCount = const Value.absent(),
+    this.coverImageUrl = const Value.absent(),
+    this.clientTag = const Value.absent(),
+    this.liveStatus = const Value.absent(),
+    this.liveCheckedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       threadId = Value(threadId),
+       postId = Value(postId),
+       boardId = Value(boardId),
+       boardName = Value(boardName),
+       threadTitle = Value(threadTitle),
+       authorId = Value(authorId),
+       authorName = Value(authorName),
+       postedAtMs = Value(postedAtMs),
+       savedAtMs = Value(savedAtMs),
+       updatedAtMs = Value(updatedAtMs),
+       contentJson = Value(contentJson),
+       contentHash = Value(contentHash),
+       plainText = Value(plainText);
+  static Insertable<LocalPostNoteRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? threadId,
+    Expression<String>? postId,
+    Expression<int>? floor,
+    Expression<int>? page,
+    Expression<String>? boardId,
+    Expression<String>? boardName,
+    Expression<String>? threadTitle,
+    Expression<String>? authorId,
+    Expression<String>? authorName,
+    Expression<bool>? isOp,
+    Expression<int>? postedAtMs,
+    Expression<int>? savedAtMs,
+    Expression<int>? updatedAtMs,
+    Expression<String>? contentJson,
+    Expression<String>? rawHtml,
+    Expression<int>? parserVersion,
+    Expression<String>? contentHash,
+    Expression<String>? plainText,
+    Expression<String>? noteText,
+    Expression<int>? imageCount,
+    Expression<String>? coverImageUrl,
+    Expression<String>? clientTag,
+    Expression<String>? liveStatus,
+    Expression<int>? liveCheckedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (threadId != null) 'thread_id': threadId,
+      if (postId != null) 'post_id': postId,
+      if (floor != null) 'floor': floor,
+      if (page != null) 'page': page,
+      if (boardId != null) 'board_id': boardId,
+      if (boardName != null) 'board_name': boardName,
+      if (threadTitle != null) 'thread_title': threadTitle,
+      if (authorId != null) 'author_id': authorId,
+      if (authorName != null) 'author_name': authorName,
+      if (isOp != null) 'is_op': isOp,
+      if (postedAtMs != null) 'posted_at_ms': postedAtMs,
+      if (savedAtMs != null) 'saved_at_ms': savedAtMs,
+      if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
+      if (contentJson != null) 'content_json': contentJson,
+      if (rawHtml != null) 'raw_html': rawHtml,
+      if (parserVersion != null) 'parser_version': parserVersion,
+      if (contentHash != null) 'content_hash': contentHash,
+      if (plainText != null) 'plain_text': plainText,
+      if (noteText != null) 'note_text': noteText,
+      if (imageCount != null) 'image_count': imageCount,
+      if (coverImageUrl != null) 'cover_image_url': coverImageUrl,
+      if (clientTag != null) 'client_tag': clientTag,
+      if (liveStatus != null) 'live_status': liveStatus,
+      if (liveCheckedAtMs != null) 'live_checked_at_ms': liveCheckedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  LocalPostNoteTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? threadId,
+    Value<String>? postId,
+    Value<int?>? floor,
+    Value<int?>? page,
+    Value<String>? boardId,
+    Value<String>? boardName,
+    Value<String>? threadTitle,
+    Value<String>? authorId,
+    Value<String>? authorName,
+    Value<bool>? isOp,
+    Value<int>? postedAtMs,
+    Value<int>? savedAtMs,
+    Value<int>? updatedAtMs,
+    Value<String>? contentJson,
+    Value<String>? rawHtml,
+    Value<int>? parserVersion,
+    Value<String>? contentHash,
+    Value<String>? plainText,
+    Value<String>? noteText,
+    Value<int>? imageCount,
+    Value<String?>? coverImageUrl,
+    Value<String?>? clientTag,
+    Value<String>? liveStatus,
+    Value<int?>? liveCheckedAtMs,
+    Value<int>? rowid,
+  }) {
+    return LocalPostNoteTableCompanion(
+      siteId: siteId ?? this.siteId,
+      threadId: threadId ?? this.threadId,
+      postId: postId ?? this.postId,
+      floor: floor ?? this.floor,
+      page: page ?? this.page,
+      boardId: boardId ?? this.boardId,
+      boardName: boardName ?? this.boardName,
+      threadTitle: threadTitle ?? this.threadTitle,
+      authorId: authorId ?? this.authorId,
+      authorName: authorName ?? this.authorName,
+      isOp: isOp ?? this.isOp,
+      postedAtMs: postedAtMs ?? this.postedAtMs,
+      savedAtMs: savedAtMs ?? this.savedAtMs,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+      contentJson: contentJson ?? this.contentJson,
+      rawHtml: rawHtml ?? this.rawHtml,
+      parserVersion: parserVersion ?? this.parserVersion,
+      contentHash: contentHash ?? this.contentHash,
+      plainText: plainText ?? this.plainText,
+      noteText: noteText ?? this.noteText,
+      imageCount: imageCount ?? this.imageCount,
+      coverImageUrl: coverImageUrl ?? this.coverImageUrl,
+      clientTag: clientTag ?? this.clientTag,
+      liveStatus: liveStatus ?? this.liveStatus,
+      liveCheckedAtMs: liveCheckedAtMs ?? this.liveCheckedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<String>(threadId.value);
+    }
+    if (postId.present) {
+      map['post_id'] = Variable<String>(postId.value);
+    }
+    if (floor.present) {
+      map['floor'] = Variable<int>(floor.value);
+    }
+    if (page.present) {
+      map['page'] = Variable<int>(page.value);
+    }
+    if (boardId.present) {
+      map['board_id'] = Variable<String>(boardId.value);
+    }
+    if (boardName.present) {
+      map['board_name'] = Variable<String>(boardName.value);
+    }
+    if (threadTitle.present) {
+      map['thread_title'] = Variable<String>(threadTitle.value);
+    }
+    if (authorId.present) {
+      map['author_id'] = Variable<String>(authorId.value);
+    }
+    if (authorName.present) {
+      map['author_name'] = Variable<String>(authorName.value);
+    }
+    if (isOp.present) {
+      map['is_op'] = Variable<bool>(isOp.value);
+    }
+    if (postedAtMs.present) {
+      map['posted_at_ms'] = Variable<int>(postedAtMs.value);
+    }
+    if (savedAtMs.present) {
+      map['saved_at_ms'] = Variable<int>(savedAtMs.value);
+    }
+    if (updatedAtMs.present) {
+      map['updated_at_ms'] = Variable<int>(updatedAtMs.value);
+    }
+    if (contentJson.present) {
+      map['content_json'] = Variable<String>(contentJson.value);
+    }
+    if (rawHtml.present) {
+      map['raw_html'] = Variable<String>(rawHtml.value);
+    }
+    if (parserVersion.present) {
+      map['parser_version'] = Variable<int>(parserVersion.value);
+    }
+    if (contentHash.present) {
+      map['content_hash'] = Variable<String>(contentHash.value);
+    }
+    if (plainText.present) {
+      map['plain_text'] = Variable<String>(plainText.value);
+    }
+    if (noteText.present) {
+      map['note_text'] = Variable<String>(noteText.value);
+    }
+    if (imageCount.present) {
+      map['image_count'] = Variable<int>(imageCount.value);
+    }
+    if (coverImageUrl.present) {
+      map['cover_image_url'] = Variable<String>(coverImageUrl.value);
+    }
+    if (clientTag.present) {
+      map['client_tag'] = Variable<String>(clientTag.value);
+    }
+    if (liveStatus.present) {
+      map['live_status'] = Variable<String>(liveStatus.value);
+    }
+    if (liveCheckedAtMs.present) {
+      map['live_checked_at_ms'] = Variable<int>(liveCheckedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalPostNoteTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('threadId: $threadId, ')
+          ..write('postId: $postId, ')
+          ..write('floor: $floor, ')
+          ..write('page: $page, ')
+          ..write('boardId: $boardId, ')
+          ..write('boardName: $boardName, ')
+          ..write('threadTitle: $threadTitle, ')
+          ..write('authorId: $authorId, ')
+          ..write('authorName: $authorName, ')
+          ..write('isOp: $isOp, ')
+          ..write('postedAtMs: $postedAtMs, ')
+          ..write('savedAtMs: $savedAtMs, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
+          ..write('contentJson: $contentJson, ')
+          ..write('rawHtml: $rawHtml, ')
+          ..write('parserVersion: $parserVersion, ')
+          ..write('contentHash: $contentHash, ')
+          ..write('plainText: $plainText, ')
+          ..write('noteText: $noteText, ')
+          ..write('imageCount: $imageCount, ')
+          ..write('coverImageUrl: $coverImageUrl, ')
+          ..write('clientTag: $clientTag, ')
+          ..write('liveStatus: $liveStatus, ')
+          ..write('liveCheckedAtMs: $liveCheckedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$DejavuDatabase extends GeneratedDatabase {
   _$DejavuDatabase(QueryExecutor e) : super(e);
   $DejavuDatabaseManager get managers => $DejavuDatabaseManager(this);
@@ -11924,6 +13964,10 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
       $AiWatchlistBriefingTableTable(this);
   late final $AiLivingArtifactTableTable aiLivingArtifactTable =
       $AiLivingArtifactTableTable(this);
+  late final $ForumFavoriteThreadTableTable forumFavoriteThreadTable =
+      $ForumFavoriteThreadTableTable(this);
+  late final $LocalPostNoteTableTable localPostNoteTable =
+      $LocalPostNoteTableTable(this);
   late final Index postCacheThreadIdx = Index(
     'post_cache_thread_idx',
     'CREATE INDEX post_cache_thread_idx ON post_cache (site_id, thread_id, sort_key)',
@@ -11943,6 +13987,18 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
   late final Index aiLivingArtifactKindIdx = Index(
     'ai_living_artifact_kind_idx',
     'CREATE INDEX ai_living_artifact_kind_idx ON ai_living_artifact (site_id, kind, updated_at_ms)',
+  );
+  late final Index forumFavoriteThreadOrderIdx = Index(
+    'forum_favorite_thread_order_idx',
+    'CREATE INDEX forum_favorite_thread_order_idx ON forum_favorite_thread (site_id, page_order)',
+  );
+  late final Index localPostNoteThreadIdx = Index(
+    'local_post_note_thread_idx',
+    'CREATE INDEX local_post_note_thread_idx ON local_post_note (site_id, thread_id, floor)',
+  );
+  late final Index localPostNoteSavedIdx = Index(
+    'local_post_note_saved_idx',
+    'CREATE INDEX local_post_note_saved_idx ON local_post_note (site_id, saved_at_ms)',
   );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
@@ -11969,11 +14025,16 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     aiTopicBroadsheetTable,
     aiWatchlistBriefingTable,
     aiLivingArtifactTable,
+    forumFavoriteThreadTable,
+    localPostNoteTable,
     postCacheThreadIdx,
     aiHotRadarLookupIdx,
     llmUsageLogTsIdx,
     dailyReadLogDateIdx,
     aiLivingArtifactKindIdx,
+    forumFavoriteThreadOrderIdx,
+    localPostNoteThreadIdx,
+    localPostNoteSavedIdx,
   ];
 }
 
@@ -18241,6 +20302,985 @@ typedef $$AiLivingArtifactTableTableProcessedTableManager =
       AiLivingArtifactRow,
       PrefetchHooks Function()
     >;
+typedef $$ForumFavoriteThreadTableTableCreateCompanionBuilder =
+    ForumFavoriteThreadTableCompanion Function({
+      required String siteId,
+      required String threadId,
+      Value<String?> favId,
+      required String title,
+      required String boardId,
+      required String boardName,
+      Value<int> replyCount,
+      Value<int?> lastPostAtMs,
+      Value<String?> lastPoster,
+      Value<int> pageOrder,
+      required int syncedAtMs,
+      Value<int> rowid,
+    });
+typedef $$ForumFavoriteThreadTableTableUpdateCompanionBuilder =
+    ForumFavoriteThreadTableCompanion Function({
+      Value<String> siteId,
+      Value<String> threadId,
+      Value<String?> favId,
+      Value<String> title,
+      Value<String> boardId,
+      Value<String> boardName,
+      Value<int> replyCount,
+      Value<int?> lastPostAtMs,
+      Value<String?> lastPoster,
+      Value<int> pageOrder,
+      Value<int> syncedAtMs,
+      Value<int> rowid,
+    });
+
+class $$ForumFavoriteThreadTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $ForumFavoriteThreadTableTable> {
+  $$ForumFavoriteThreadTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get favId => $composableBuilder(
+    column: $table.favId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get boardId => $composableBuilder(
+    column: $table.boardId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get boardName => $composableBuilder(
+    column: $table.boardName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get replyCount => $composableBuilder(
+    column: $table.replyCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastPostAtMs => $composableBuilder(
+    column: $table.lastPostAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastPoster => $composableBuilder(
+    column: $table.lastPoster,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get pageOrder => $composableBuilder(
+    column: $table.pageOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncedAtMs => $composableBuilder(
+    column: $table.syncedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ForumFavoriteThreadTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $ForumFavoriteThreadTableTable> {
+  $$ForumFavoriteThreadTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get favId => $composableBuilder(
+    column: $table.favId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get boardId => $composableBuilder(
+    column: $table.boardId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get boardName => $composableBuilder(
+    column: $table.boardName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get replyCount => $composableBuilder(
+    column: $table.replyCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastPostAtMs => $composableBuilder(
+    column: $table.lastPostAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastPoster => $composableBuilder(
+    column: $table.lastPoster,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get pageOrder => $composableBuilder(
+    column: $table.pageOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get syncedAtMs => $composableBuilder(
+    column: $table.syncedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ForumFavoriteThreadTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $ForumFavoriteThreadTableTable> {
+  $$ForumFavoriteThreadTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get threadId =>
+      $composableBuilder(column: $table.threadId, builder: (column) => column);
+
+  GeneratedColumn<String> get favId =>
+      $composableBuilder(column: $table.favId, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get boardId =>
+      $composableBuilder(column: $table.boardId, builder: (column) => column);
+
+  GeneratedColumn<String> get boardName =>
+      $composableBuilder(column: $table.boardName, builder: (column) => column);
+
+  GeneratedColumn<int> get replyCount => $composableBuilder(
+    column: $table.replyCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lastPostAtMs => $composableBuilder(
+    column: $table.lastPostAtMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get lastPoster => $composableBuilder(
+    column: $table.lastPoster,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get pageOrder =>
+      $composableBuilder(column: $table.pageOrder, builder: (column) => column);
+
+  GeneratedColumn<int> get syncedAtMs => $composableBuilder(
+    column: $table.syncedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$ForumFavoriteThreadTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $ForumFavoriteThreadTableTable,
+          ForumFavoriteThreadRow,
+          $$ForumFavoriteThreadTableTableFilterComposer,
+          $$ForumFavoriteThreadTableTableOrderingComposer,
+          $$ForumFavoriteThreadTableTableAnnotationComposer,
+          $$ForumFavoriteThreadTableTableCreateCompanionBuilder,
+          $$ForumFavoriteThreadTableTableUpdateCompanionBuilder,
+          (
+            ForumFavoriteThreadRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $ForumFavoriteThreadTableTable,
+              ForumFavoriteThreadRow
+            >,
+          ),
+          ForumFavoriteThreadRow,
+          PrefetchHooks Function()
+        > {
+  $$ForumFavoriteThreadTableTableTableManager(
+    _$DejavuDatabase db,
+    $ForumFavoriteThreadTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ForumFavoriteThreadTableTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$ForumFavoriteThreadTableTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ForumFavoriteThreadTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> threadId = const Value.absent(),
+                Value<String?> favId = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String> boardId = const Value.absent(),
+                Value<String> boardName = const Value.absent(),
+                Value<int> replyCount = const Value.absent(),
+                Value<int?> lastPostAtMs = const Value.absent(),
+                Value<String?> lastPoster = const Value.absent(),
+                Value<int> pageOrder = const Value.absent(),
+                Value<int> syncedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ForumFavoriteThreadTableCompanion(
+                siteId: siteId,
+                threadId: threadId,
+                favId: favId,
+                title: title,
+                boardId: boardId,
+                boardName: boardName,
+                replyCount: replyCount,
+                lastPostAtMs: lastPostAtMs,
+                lastPoster: lastPoster,
+                pageOrder: pageOrder,
+                syncedAtMs: syncedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String threadId,
+                Value<String?> favId = const Value.absent(),
+                required String title,
+                required String boardId,
+                required String boardName,
+                Value<int> replyCount = const Value.absent(),
+                Value<int?> lastPostAtMs = const Value.absent(),
+                Value<String?> lastPoster = const Value.absent(),
+                Value<int> pageOrder = const Value.absent(),
+                required int syncedAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => ForumFavoriteThreadTableCompanion.insert(
+                siteId: siteId,
+                threadId: threadId,
+                favId: favId,
+                title: title,
+                boardId: boardId,
+                boardName: boardName,
+                replyCount: replyCount,
+                lastPostAtMs: lastPostAtMs,
+                lastPoster: lastPoster,
+                pageOrder: pageOrder,
+                syncedAtMs: syncedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $ForumFavoriteThreadTableTable,
+                    ForumFavoriteThreadRow
+                  >(table),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $ForumFavoriteThreadTableTable,
+                    ForumFavoriteThreadRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ForumFavoriteThreadTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $ForumFavoriteThreadTableTable,
+      ForumFavoriteThreadRow,
+      $$ForumFavoriteThreadTableTableFilterComposer,
+      $$ForumFavoriteThreadTableTableOrderingComposer,
+      $$ForumFavoriteThreadTableTableAnnotationComposer,
+      $$ForumFavoriteThreadTableTableCreateCompanionBuilder,
+      $$ForumFavoriteThreadTableTableUpdateCompanionBuilder,
+      (
+        ForumFavoriteThreadRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $ForumFavoriteThreadTableTable,
+          ForumFavoriteThreadRow
+        >,
+      ),
+      ForumFavoriteThreadRow,
+      PrefetchHooks Function()
+    >;
+typedef $$LocalPostNoteTableTableCreateCompanionBuilder =
+    LocalPostNoteTableCompanion Function({
+      required String siteId,
+      required String threadId,
+      required String postId,
+      Value<int?> floor,
+      Value<int?> page,
+      required String boardId,
+      required String boardName,
+      required String threadTitle,
+      required String authorId,
+      required String authorName,
+      Value<bool> isOp,
+      required int postedAtMs,
+      required int savedAtMs,
+      required int updatedAtMs,
+      required String contentJson,
+      Value<String> rawHtml,
+      Value<int> parserVersion,
+      required String contentHash,
+      required String plainText,
+      Value<String> noteText,
+      Value<int> imageCount,
+      Value<String?> coverImageUrl,
+      Value<String?> clientTag,
+      Value<String> liveStatus,
+      Value<int?> liveCheckedAtMs,
+      Value<int> rowid,
+    });
+typedef $$LocalPostNoteTableTableUpdateCompanionBuilder =
+    LocalPostNoteTableCompanion Function({
+      Value<String> siteId,
+      Value<String> threadId,
+      Value<String> postId,
+      Value<int?> floor,
+      Value<int?> page,
+      Value<String> boardId,
+      Value<String> boardName,
+      Value<String> threadTitle,
+      Value<String> authorId,
+      Value<String> authorName,
+      Value<bool> isOp,
+      Value<int> postedAtMs,
+      Value<int> savedAtMs,
+      Value<int> updatedAtMs,
+      Value<String> contentJson,
+      Value<String> rawHtml,
+      Value<int> parserVersion,
+      Value<String> contentHash,
+      Value<String> plainText,
+      Value<String> noteText,
+      Value<int> imageCount,
+      Value<String?> coverImageUrl,
+      Value<String?> clientTag,
+      Value<String> liveStatus,
+      Value<int?> liveCheckedAtMs,
+      Value<int> rowid,
+    });
+
+class $$LocalPostNoteTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $LocalPostNoteTableTable> {
+  $$LocalPostNoteTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get postId => $composableBuilder(
+    column: $table.postId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get floor => $composableBuilder(
+    column: $table.floor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get page => $composableBuilder(
+    column: $table.page,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get boardId => $composableBuilder(
+    column: $table.boardId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get boardName => $composableBuilder(
+    column: $table.boardName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadTitle => $composableBuilder(
+    column: $table.threadTitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get authorId => $composableBuilder(
+    column: $table.authorId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get authorName => $composableBuilder(
+    column: $table.authorName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isOp => $composableBuilder(
+    column: $table.isOp,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get postedAtMs => $composableBuilder(
+    column: $table.postedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get savedAtMs => $composableBuilder(
+    column: $table.savedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get contentJson => $composableBuilder(
+    column: $table.contentJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get rawHtml => $composableBuilder(
+    column: $table.rawHtml,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get parserVersion => $composableBuilder(
+    column: $table.parserVersion,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get contentHash => $composableBuilder(
+    column: $table.contentHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get plainText => $composableBuilder(
+    column: $table.plainText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get noteText => $composableBuilder(
+    column: $table.noteText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get imageCount => $composableBuilder(
+    column: $table.imageCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get coverImageUrl => $composableBuilder(
+    column: $table.coverImageUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get clientTag => $composableBuilder(
+    column: $table.clientTag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get liveStatus => $composableBuilder(
+    column: $table.liveStatus,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get liveCheckedAtMs => $composableBuilder(
+    column: $table.liveCheckedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$LocalPostNoteTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $LocalPostNoteTableTable> {
+  $$LocalPostNoteTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get postId => $composableBuilder(
+    column: $table.postId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get floor => $composableBuilder(
+    column: $table.floor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get page => $composableBuilder(
+    column: $table.page,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get boardId => $composableBuilder(
+    column: $table.boardId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get boardName => $composableBuilder(
+    column: $table.boardName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadTitle => $composableBuilder(
+    column: $table.threadTitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get authorId => $composableBuilder(
+    column: $table.authorId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get authorName => $composableBuilder(
+    column: $table.authorName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isOp => $composableBuilder(
+    column: $table.isOp,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get postedAtMs => $composableBuilder(
+    column: $table.postedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get savedAtMs => $composableBuilder(
+    column: $table.savedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get contentJson => $composableBuilder(
+    column: $table.contentJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get rawHtml => $composableBuilder(
+    column: $table.rawHtml,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get parserVersion => $composableBuilder(
+    column: $table.parserVersion,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get contentHash => $composableBuilder(
+    column: $table.contentHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get plainText => $composableBuilder(
+    column: $table.plainText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get noteText => $composableBuilder(
+    column: $table.noteText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get imageCount => $composableBuilder(
+    column: $table.imageCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get coverImageUrl => $composableBuilder(
+    column: $table.coverImageUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get clientTag => $composableBuilder(
+    column: $table.clientTag,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get liveStatus => $composableBuilder(
+    column: $table.liveStatus,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get liveCheckedAtMs => $composableBuilder(
+    column: $table.liveCheckedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$LocalPostNoteTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $LocalPostNoteTableTable> {
+  $$LocalPostNoteTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get threadId =>
+      $composableBuilder(column: $table.threadId, builder: (column) => column);
+
+  GeneratedColumn<String> get postId =>
+      $composableBuilder(column: $table.postId, builder: (column) => column);
+
+  GeneratedColumn<int> get floor =>
+      $composableBuilder(column: $table.floor, builder: (column) => column);
+
+  GeneratedColumn<int> get page =>
+      $composableBuilder(column: $table.page, builder: (column) => column);
+
+  GeneratedColumn<String> get boardId =>
+      $composableBuilder(column: $table.boardId, builder: (column) => column);
+
+  GeneratedColumn<String> get boardName =>
+      $composableBuilder(column: $table.boardName, builder: (column) => column);
+
+  GeneratedColumn<String> get threadTitle => $composableBuilder(
+    column: $table.threadTitle,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get authorId =>
+      $composableBuilder(column: $table.authorId, builder: (column) => column);
+
+  GeneratedColumn<String> get authorName => $composableBuilder(
+    column: $table.authorName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get isOp =>
+      $composableBuilder(column: $table.isOp, builder: (column) => column);
+
+  GeneratedColumn<int> get postedAtMs => $composableBuilder(
+    column: $table.postedAtMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get savedAtMs =>
+      $composableBuilder(column: $table.savedAtMs, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get contentJson => $composableBuilder(
+    column: $table.contentJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get rawHtml =>
+      $composableBuilder(column: $table.rawHtml, builder: (column) => column);
+
+  GeneratedColumn<int> get parserVersion => $composableBuilder(
+    column: $table.parserVersion,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get contentHash => $composableBuilder(
+    column: $table.contentHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get plainText =>
+      $composableBuilder(column: $table.plainText, builder: (column) => column);
+
+  GeneratedColumn<String> get noteText =>
+      $composableBuilder(column: $table.noteText, builder: (column) => column);
+
+  GeneratedColumn<int> get imageCount => $composableBuilder(
+    column: $table.imageCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get coverImageUrl => $composableBuilder(
+    column: $table.coverImageUrl,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get clientTag =>
+      $composableBuilder(column: $table.clientTag, builder: (column) => column);
+
+  GeneratedColumn<String> get liveStatus => $composableBuilder(
+    column: $table.liveStatus,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get liveCheckedAtMs => $composableBuilder(
+    column: $table.liveCheckedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$LocalPostNoteTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $LocalPostNoteTableTable,
+          LocalPostNoteRow,
+          $$LocalPostNoteTableTableFilterComposer,
+          $$LocalPostNoteTableTableOrderingComposer,
+          $$LocalPostNoteTableTableAnnotationComposer,
+          $$LocalPostNoteTableTableCreateCompanionBuilder,
+          $$LocalPostNoteTableTableUpdateCompanionBuilder,
+          (
+            LocalPostNoteRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $LocalPostNoteTableTable,
+              LocalPostNoteRow
+            >,
+          ),
+          LocalPostNoteRow,
+          PrefetchHooks Function()
+        > {
+  $$LocalPostNoteTableTableTableManager(
+    _$DejavuDatabase db,
+    $LocalPostNoteTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LocalPostNoteTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$LocalPostNoteTableTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$LocalPostNoteTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> threadId = const Value.absent(),
+                Value<String> postId = const Value.absent(),
+                Value<int?> floor = const Value.absent(),
+                Value<int?> page = const Value.absent(),
+                Value<String> boardId = const Value.absent(),
+                Value<String> boardName = const Value.absent(),
+                Value<String> threadTitle = const Value.absent(),
+                Value<String> authorId = const Value.absent(),
+                Value<String> authorName = const Value.absent(),
+                Value<bool> isOp = const Value.absent(),
+                Value<int> postedAtMs = const Value.absent(),
+                Value<int> savedAtMs = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
+                Value<String> contentJson = const Value.absent(),
+                Value<String> rawHtml = const Value.absent(),
+                Value<int> parserVersion = const Value.absent(),
+                Value<String> contentHash = const Value.absent(),
+                Value<String> plainText = const Value.absent(),
+                Value<String> noteText = const Value.absent(),
+                Value<int> imageCount = const Value.absent(),
+                Value<String?> coverImageUrl = const Value.absent(),
+                Value<String?> clientTag = const Value.absent(),
+                Value<String> liveStatus = const Value.absent(),
+                Value<int?> liveCheckedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => LocalPostNoteTableCompanion(
+                siteId: siteId,
+                threadId: threadId,
+                postId: postId,
+                floor: floor,
+                page: page,
+                boardId: boardId,
+                boardName: boardName,
+                threadTitle: threadTitle,
+                authorId: authorId,
+                authorName: authorName,
+                isOp: isOp,
+                postedAtMs: postedAtMs,
+                savedAtMs: savedAtMs,
+                updatedAtMs: updatedAtMs,
+                contentJson: contentJson,
+                rawHtml: rawHtml,
+                parserVersion: parserVersion,
+                contentHash: contentHash,
+                plainText: plainText,
+                noteText: noteText,
+                imageCount: imageCount,
+                coverImageUrl: coverImageUrl,
+                clientTag: clientTag,
+                liveStatus: liveStatus,
+                liveCheckedAtMs: liveCheckedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String threadId,
+                required String postId,
+                Value<int?> floor = const Value.absent(),
+                Value<int?> page = const Value.absent(),
+                required String boardId,
+                required String boardName,
+                required String threadTitle,
+                required String authorId,
+                required String authorName,
+                Value<bool> isOp = const Value.absent(),
+                required int postedAtMs,
+                required int savedAtMs,
+                required int updatedAtMs,
+                required String contentJson,
+                Value<String> rawHtml = const Value.absent(),
+                Value<int> parserVersion = const Value.absent(),
+                required String contentHash,
+                required String plainText,
+                Value<String> noteText = const Value.absent(),
+                Value<int> imageCount = const Value.absent(),
+                Value<String?> coverImageUrl = const Value.absent(),
+                Value<String?> clientTag = const Value.absent(),
+                Value<String> liveStatus = const Value.absent(),
+                Value<int?> liveCheckedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => LocalPostNoteTableCompanion.insert(
+                siteId: siteId,
+                threadId: threadId,
+                postId: postId,
+                floor: floor,
+                page: page,
+                boardId: boardId,
+                boardName: boardName,
+                threadTitle: threadTitle,
+                authorId: authorId,
+                authorName: authorName,
+                isOp: isOp,
+                postedAtMs: postedAtMs,
+                savedAtMs: savedAtMs,
+                updatedAtMs: updatedAtMs,
+                contentJson: contentJson,
+                rawHtml: rawHtml,
+                parserVersion: parserVersion,
+                contentHash: contentHash,
+                plainText: plainText,
+                noteText: noteText,
+                imageCount: imageCount,
+                coverImageUrl: coverImageUrl,
+                clientTag: clientTag,
+                liveStatus: liveStatus,
+                liveCheckedAtMs: liveCheckedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$LocalPostNoteTableTable, LocalPostNoteRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $LocalPostNoteTableTable,
+                    LocalPostNoteRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$LocalPostNoteTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $LocalPostNoteTableTable,
+      LocalPostNoteRow,
+      $$LocalPostNoteTableTableFilterComposer,
+      $$LocalPostNoteTableTableOrderingComposer,
+      $$LocalPostNoteTableTableAnnotationComposer,
+      $$LocalPostNoteTableTableCreateCompanionBuilder,
+      $$LocalPostNoteTableTableUpdateCompanionBuilder,
+      (
+        LocalPostNoteRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $LocalPostNoteTableTable,
+          LocalPostNoteRow
+        >,
+      ),
+      LocalPostNoteRow,
+      PrefetchHooks Function()
+    >;
 
 class $DejavuDatabaseManager {
   final _$DejavuDatabase _db;
@@ -18297,4 +21337,11 @@ class $DejavuDatabaseManager {
       );
   $$AiLivingArtifactTableTableTableManager get aiLivingArtifactTable =>
       $$AiLivingArtifactTableTableTableManager(_db, _db.aiLivingArtifactTable);
+  $$ForumFavoriteThreadTableTableTableManager get forumFavoriteThreadTable =>
+      $$ForumFavoriteThreadTableTableTableManager(
+        _db,
+        _db.forumFavoriteThreadTable,
+      );
+  $$LocalPostNoteTableTableTableManager get localPostNoteTable =>
+      $$LocalPostNoteTableTableTableManager(_db, _db.localPostNoteTable);
 }

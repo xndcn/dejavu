@@ -1,21 +1,21 @@
 # 论坛契约与 Discuz7 适配器
 
-> 状态：M1.1 & M1.2 & 远端关键词搜索（`SearchForumAdapter`）已实现  
-> 核对日期：2026-12-04  
+> 状态：M1.1 & M1.2 & 远端关键词搜索（`SearchForumAdapter`）& 远端主题收藏（`FavoriteForumAdapter`）已实现  
+> 核对日期：2026-12-08  
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 4–5 节
 
 ## 实现锚点
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| 领域模型与分页契约 | [`models.dart`](../../packages/forum_core/lib/src/models.dart)、[`user_profile.dart`](../../packages/forum_core/lib/src/user_profile.dart)、[`forum_adapter.dart`](../../packages/forum_core/lib/src/forum_adapter.dart) | `packages/forum_core/test/forum_core_test.dart` |
+| 领域模型与分页契约 | [`models.dart`](../../packages/forum_core/lib/src/models.dart)、[`user_profile.dart`](../../packages/forum_core/lib/src/user_profile.dart)、[`favorites.dart`](../../packages/forum_core/lib/src/favorites.dart)、[`forum_adapter.dart`](../../packages/forum_core/lib/src/forum_adapter.dart) | `packages/forum_core/test/forum_core_test.dart`、`packages/forum_core/test/favorites_test.dart` |
 | 类型化论坛异常 | [`exceptions.dart`](../../packages/forum_core/lib/src/exceptions.dart) | `packages/forum_core/test/forum_core_test.dart` |
 | Canonical Content IR 与校验 | [`content.dart`](../../packages/forum_core/lib/src/content.dart)、[`content_validate.dart`](../../packages/forum_core/lib/src/content_validate.dart) | `packages/forum_core/test/forum_core_test.dart` |
 | 紧凑 JSON Codec 与纯文本 | [`content_codec.dart`](../../packages/forum_core/lib/src/content_codec.dart)、[`content_plain_text.dart`](../../packages/forum_core/lib/src/content_plain_text.dart) | `packages/forum_core/test/forum_core_test.dart` |
 | 买卖区轻量信号提取 | [`trade_signal.dart`](../../packages/forum_core/lib/src/trade_signal.dart) | `packages/forum_core/test/forum_core_test.dart` |
 | Discuz7 适配器与传输层 | [`discuz7_adapter.dart`](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart)、[`http_client_factory.dart`](../../packages/discuz7_adapter/lib/src/http_client_factory.dart)、[`page_guard.dart`](../../packages/discuz7_adapter/lib/src/page_guard.dart) | `packages/discuz7_adapter/test/discuz7_adapter_test.dart` |
 | GBK / 日期 / 内容哈希 | [`gbk.dart`](../../packages/discuz7_adapter/lib/src/gbk.dart)、[`dates.dart`](../../packages/discuz7_adapter/lib/src/dates.dart)、[`content_hash.dart`](../../packages/discuz7_adapter/lib/src/content_hash.dart) | `packages/discuz7_adapter/test/discuz7_adapter_test.dart` |
-| 列表、正文、成员空间、远端关键词搜索与外链视频解析 | [`thread_list_parser.dart`](../../packages/discuz7_adapter/lib/src/thread_list_parser.dart)、[`thread_page_parser.dart`](../../packages/discuz7_adapter/lib/src/thread_page_parser.dart)、[`user_profile_parser.dart`](../../packages/discuz7_adapter/lib/src/user_profile_parser.dart)、[`user_threads_parser.dart`](../../packages/discuz7_adapter/lib/src/user_threads_parser.dart)、[`search_parser.dart`](../../packages/discuz7_adapter/lib/src/search_parser.dart)、[`content_parser.dart`](../../packages/discuz7_adapter/lib/src/content_parser.dart)、[`video_link_recognizer.dart`](../../packages/discuz7_adapter/lib/src/video_link_recognizer.dart) | `discuz7_adapter_test.dart` + 23 份真实 GBK Fixtures |
+| 列表、正文、成员空间、远端关键词搜索、主题收藏与外链视频解析 | [`thread_list_parser.dart`](../../packages/discuz7_adapter/lib/src/thread_list_parser.dart)、[`thread_page_parser.dart`](../../packages/discuz7_adapter/lib/src/thread_page_parser.dart)、[`user_profile_parser.dart`](../../packages/discuz7_adapter/lib/src/user_profile_parser.dart)、[`user_threads_parser.dart`](../../packages/discuz7_adapter/lib/src/user_threads_parser.dart)、[`search_parser.dart`](../../packages/discuz7_adapter/lib/src/search_parser.dart)、[`favorites_parser.dart`](../../packages/discuz7_adapter/lib/src/favorites_parser.dart)、[`content_parser.dart`](../../packages/discuz7_adapter/lib/src/content_parser.dart)、[`video_link_recognizer.dart`](../../packages/discuz7_adapter/lib/src/video_link_recognizer.dart) | `discuz7_adapter_test.dart`、`favorites_test.dart` + 24 份真实 GBK Fixtures |
 | Discuz 回复头、行内楼层链接与引用来源 | [`content_parser.dart`](../../packages/discuz7_adapter/lib/src/content_parser.dart)、[`content_codec.dart`](../../packages/forum_core/lib/src/content_codec.dart) | `discuz7_adapter_test.dart` 中 29 处真实回复头及其 `rawHtml` 重解析 |
 
 ## 关键契约与边界
@@ -54,3 +54,8 @@
 - [forum_adapter.dart](../../packages/forum_core/lib/src/forum_adapter.dart) 定义 `ForumSearchQuery`、`ForumSearchPage` 与可选契约 `SearchForumAdapter`（并补充 `ForumCapability.search`）。
 - [Discuz7Adapter.searchThreads](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 与 [DiscuzSearchParser](../../packages/discuz7_adapter/lib/src/search_parser.dart) 复用 `search.php`：首次检索拉取/复用会话 `formhash`，将 `srchtxt` / `srchfid` / `srchfrom` / `orderby` 按 GBK 表单编码提交，自动跟随服务端 `meta[http-equiv="refresh"]` / `searchid` 跳转，后续分页直接沿用 `pagePath`，并在 Isolate 中解析标题、版块、作者、回复/查看、末回时间与买卖区交易信号。
 - 遇到 Discuz! 7.2 典型冷却提示（如“您在 X 秒内只能进行一次搜索”）时解析冷却秒数并抛出类型化 `RateLimitedException(retryAfter)`，遇到无匹配结果返回空 `ForumSearchPage`；绝不绕过反爬/CAPTCHA，全链路支持 `ForumCancellation` 取消。[回归测试](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart)
+
+## 远端主题收藏（`FavoriteForumAdapter`）
+
+- [favorites.dart](../../packages/forum_core/lib/src/favorites.dart) 与 [forum_adapter.dart](../../packages/forum_core/lib/src/forum_adapter.dart) 定义 `ForumCapability.favorites`、`FavoriteForumAdapter`、`FavoriteThreadEntry`、`FavoriteThreadsPage`、`LocalPostNote` 及 `LocalPostNoteLiveStatus`。
+- [Discuz7Adapter](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 与 [DiscuzFavoritesParser](../../packages/discuz7_adapter/lib/src/favorites_parser.dart) 仅对接 4D4Y 主题收藏 `my.php?item=favorites&type=thread`（不接入 `attention`）：在 Isolate 中完成 Gzip + GBK + DOM 解析并通过 `PageGuard` 校验登录态；缺失的发帖日/末回时间保持可空绝不伪造 `00:00`；添加走 `my.php?item=favorites&tid=<tid>&inajax=1`，取消优先走 `action=remove` AJAX 并支持 `formhash` + `delete[]` + `favsubmit=true` 表单 POST 降级与失效重试；基于脱敏 GBK 真实样本 `d-favorites-thread.html` 回归验证。[回归测试](../../packages/discuz7_adapter/test/favorites_test.dart)

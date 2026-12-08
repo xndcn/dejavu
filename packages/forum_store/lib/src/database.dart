@@ -28,13 +28,15 @@ part 'database.g.dart';
     AiTopicBroadsheetTable,
     AiWatchlistBriefingTable,
     AiLivingArtifactTable,
+    ForumFavoriteThreadTable,
+    LocalPostNoteTable,
   ],
 )
 class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 11;
+  int get schemaVersion => 12;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -169,6 +171,23 @@ class DejavuDatabase extends _$DejavuDatabase {
           await m.createIndex(aiLivingArtifactKindIdx);
         }
         await _migrateWatchlistTopicsToDossiers();
+      }
+      if (from < 12) {
+        final favExists = await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'forum_favorite_thread'",
+        ).get();
+        if (favExists.isEmpty) {
+          await m.createTable(forumFavoriteThreadTable);
+          await m.createIndex(forumFavoriteThreadOrderIdx);
+        }
+        final noteExists = await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'local_post_note'",
+        ).get();
+        if (noteExists.isEmpty) {
+          await m.createTable(localPostNoteTable);
+          await m.createIndex(localPostNoteThreadIdx);
+          await m.createIndex(localPostNoteSavedIdx);
+        }
       }
     },
   );

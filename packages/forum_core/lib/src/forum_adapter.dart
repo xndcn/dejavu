@@ -1,3 +1,4 @@
+import 'favorites.dart';
 import 'models.dart';
 import 'user_profile.dart';
 
@@ -152,6 +153,27 @@ final class ForumSearchPage {
 abstract interface class SearchForumAdapter implements ForumAdapter {
   Future<ForumSearchPage> searchThreads(
     ForumSearchQuery query, {
+    ForumCancellation? cancellation,
+  });
+}
+
+/// Optional remote thread favorites contract for adapters supporting
+/// forum-side thread bookmarks (e.g., Discuz! 7.2 `my.php?item=favorites`).
+abstract interface class FavoriteForumAdapter implements ForumAdapter {
+  Future<FavoriteThreadsPage> fetchFavoriteThreads({
+    int page = 1,
+    String? pagePath,
+    ForumCancellation? cancellation,
+  });
+
+  Future<void> addThreadFavorite(
+    String threadId, {
+    ForumCancellation? cancellation,
+  });
+
+  Future<void> removeThreadFavorite(
+    String threadId, {
+    String? favId,
     ForumCancellation? cancellation,
   });
 }

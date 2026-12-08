@@ -343,7 +343,7 @@ void main() {
 
       final db = DejavuDatabase(NativeDatabase(file));
       addTearDown(db.close);
-      expect(db.schemaVersion, 11);
+      expect(db.schemaVersion, 12);
 
       final store = DriftSummaryStore(db);
       final legacy = await store.load('4d4y', 't_v8');
@@ -454,9 +454,9 @@ void main() {
       await v10.customStatement('PRAGMA user_version=10');
       await v10.close();
 
-      // Upgrade to v11.
+      // Upgrade to v12 (includes v10 -> v11 watchlist migration).
       var db = DejavuDatabase(NativeDatabase(file));
-      expect(db.schemaVersion, 11);
+      expect(db.schemaVersion, 12);
       final artifactStore = DriftLivingArtifactStore(db);
       final migrated = await artifactStore.listPinnedDossiers('4d4y');
       expect(migrated, hasLength(1));

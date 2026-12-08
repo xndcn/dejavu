@@ -22,6 +22,7 @@ import '../../core/network_policy_monitor.dart';
 import '../../core/settings_state.dart';
 import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/ai_task_companion_widgets.dart';
+import '../collections/post_note_sheets.dart';
 import '../gallery/image_gallery_page.dart';
 import '../profile/member_dossier_sheet.dart';
 import 'content_view.dart';
@@ -251,6 +252,30 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   bool _dismissedInlineNudge = false;
   StreamSubscription<StoredSummary?>? _summarySub;
 
+  // Live per-thread saved post notes (`local_post_note`) & remote favorite toggle state
+  List<LocalPostNote> _threadNotes = const <LocalPostNote>[];
+  Map<String, LocalPostNote> _threadNotesByPostId =
+      const <String, LocalPostNote>{};
+  int _notesRevision = 0;
+  StreamSubscription<List<LocalPostNote>>? _threadNotesSub;
+  Set<String> _favoriteThreadIds = const <String>{};
+  StreamSubscription<Set<String>>? _favIdsSub;
+  bool _favoriteBusy = false;
+
+  // Reader non-intrusive bottom toast pill for post bookmarking / undo / add-note
+  ({
+    String message,
+    String? primaryLabel,
+    VoidCallback? onPrimary,
+    String? secondaryLabel,
+    VoidCallback? onSecondary,
+  })?
+  _bookmarkToast;
+  Timer? _bookmarkToastTimer;
+
+  // Return-to-Collections pill when entered from Collections ("收藏")
+  bool _showReturnToCollections = false;
+
   StreamSubscription<_AnchorPage>? _anchorSub;
   LlmCancelToken? _anchorCancel;
 
@@ -351,6 +376,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _entrySnapshot?.lastReadPostId,
       newReplies?.firstPostId,
       widget.selection.replyCount,
+      _notesRevision,
     );
     if (_minimapSnapshot != null && _minimapSnapshotRevision == versionKey) {
       return _minimapSnapshot!;
@@ -365,6 +391,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       knownReplyCount: widget.selection.replyCount,
       lastReadPostId: _entrySnapshot?.lastReadPostId,
       newRepliesStartPostId: newReplies?.firstPostId,
+      savedNotes: _threadNotes,
     );
     _minimapSnapshot = built;
     _minimapSnapshotRevision = versionKey;
@@ -663,7 +690,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _profileStats = ref.read(profileStatsStoreProvider);
     _scrollController.addListener(_onScroll);
     _listController.addListener(_scheduleReadingPositionUpdate);
+    _showReturnToCollections = widget.selection.returnToCollections;
     _watchThreadSummary();
+    _watchThreadNotes();
+    _favIdsSub = ref
+        .read(collectionsStoreProvider)
+        .watchFavoriteThreadIds()
+        .listen((ids) {
+          if (mounted) setState(() => _favoriteThreadIds = ids);
+        });
     unawaited(_loadSelection());
     if (widget.selection.openAiOnEnter && widget.onOpenAiSummary != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -693,6 +728,239 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         .listen((summary) {
           if (mounted) setState(() => _cachedSummary = summary);
         });
+  }
+
+  void _watchThreadNotes() {
+    unawaited(_threadNotesSub?.cancel());
+    final store = ref.read(collectionsStoreProvider);
+    final threadId = widget.selection.threadId;
+    _threadNotesSub = store.watchThreadPostNotes(threadId).listen((notes) {
+      if (!mounted || widget.selection.threadId != threadId) return;
+      if (notes.isEmpty && _threadNotes.isEmpty) return;
+      setState(() {
+        _threadNotes = notes;
+        _threadNotesByPostId = <String, LocalPostNote>{
+          for (final n in notes) n.postId: n,
+        };
+        _notesRevision++;
+        _minimapRevision++;
+      });
+    });
+  }
+
+  void _showBookmarkToast({
+    required String message,
+    String? primaryLabel,
+    VoidCallback? onPrimary,
+    String? secondaryLabel,
+    VoidCallback? onSecondary,
+  }) {
+    _bookmarkToastTimer?.cancel();
+    setState(() {
+      _bookmarkToast = (
+        message: message,
+        primaryLabel: primaryLabel,
+        onPrimary: onPrimary,
+        secondaryLabel: secondaryLabel,
+        onSecondary: onSecondary,
+      );
+    });
+    _bookmarkToastTimer = Timer(const Duration(seconds: 6), () {
+      if (mounted) setState(() => _bookmarkToast = null);
+    });
+  }
+
+  Future<void> _toggleThreadFavoriteRemote(bool currentlyFavorited) async {
+    if (_favoriteBusy) return;
+    final store = ref.read(collectionsStoreProvider);
+    if (!store.supportsRemoteFavorites) return;
+    final offline =
+        _isOffline || ref.read(appDependenciesProvider).networkPolicy.isOffline;
+    if (offline) {
+      _showBookmarkToast(message: '离线时暂不可更改 4D4Y 远端收藏');
+      return;
+    }
+    unawaited(HapticFeedback.selectionClick());
+    setState(() => _favoriteBusy = true);
+    try {
+      if (currentlyFavorited) {
+        await store.removeFavoriteThread(
+          widget.selection.threadId,
+          isOffline: offline,
+        );
+        if (mounted) {
+          _showBookmarkToast(
+            message: '已取消 4D4Y 主题收藏',
+            secondaryLabel: '撤销',
+            onSecondary: () {
+              unawaited(_toggleThreadFavoriteRemote(false));
+            },
+          );
+        }
+      } else {
+        final lastPost = _allPosts.lastOrNull;
+        await store.addFavoriteThread(
+          threadId: widget.selection.threadId,
+          title: _title,
+          boardId: _boardId,
+          boardName: ref.read(boardCatalogProvider).label(_boardId),
+          replyCount:
+              widget.selection.replyCount ??
+              (_allPosts.length - 1).clamp(0, 999999),
+          lastPostAt: lastPost?.postedAt,
+          lastPoster: lastPost?.authorName,
+          isOffline: offline,
+        );
+        if (mounted) {
+          _showBookmarkToast(message: '已收藏此主题（已同步至 4D4Y）');
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        final msg = e is ForumException ? e.message : '操作主题收藏失败，请稍后重试';
+        _showBookmarkToast(message: msg);
+      }
+    } finally {
+      if (mounted) setState(() => _favoriteBusy = false);
+    }
+  }
+
+  int? _pageNumberForPost(String postId) {
+    for (final entry in _loadedPages.entries) {
+      if (entry.value.any((p) => p.id == postId)) return entry.key;
+    }
+    return _minLoadedPage;
+  }
+
+  Future<void> _handlePostBookmarkTap(Post post) async {
+    final store = ref.read(collectionsStoreProvider);
+    final existing = _threadNotesByPostId[post.id];
+    final floorText = post.floor != null ? '#${post.floor}' : '该楼';
+
+    if (existing == null) {
+      // Unsaved -> instant <1s permanent snapshot persist without blocking modal.
+      unawaited(HapticFeedback.selectionClick());
+      final saved = await store.savePostNote(
+        threadId: widget.selection.threadId,
+        threadTitle: _title,
+        boardId: _boardId,
+        boardName: ref.read(boardCatalogProvider).label(_boardId),
+        post: post,
+        page: _pageNumberForPost(post.id),
+        isOp:
+            post.floor == 1 ||
+            (_opAuthorId != null && post.authorId == _opAuthorId),
+      );
+      if (!mounted) return;
+      _showBookmarkToast(
+        message: '已存 $floorText 为本机快照',
+        primaryLabel: '+ 写批注',
+        onPrimary: () {
+          setState(() => _bookmarkToast = null);
+          unawaited(
+            showPostNoteEditorSheet(
+              context: context,
+              store: store,
+              note: saved,
+              showDeleteGuardrail: false,
+            ),
+          );
+        },
+        secondaryLabel: '撤销',
+        onSecondary: () {
+          setState(() => _bookmarkToast = null);
+          unawaited(store.deletePostNote(saved.postId));
+        },
+      );
+      return;
+    }
+
+    if (!existing.hasNote) {
+      // Saved without note -> zero-friction instant remove + [撤销] pill.
+      unawaited(HapticFeedback.selectionClick());
+      final removed = await store.deletePostNote(post.id);
+      if (!mounted || removed == null) return;
+      _showBookmarkToast(
+        message: '已取消 $floorText 收楼',
+        secondaryLabel: '撤销',
+        onSecondary: () {
+          setState(() => _bookmarkToast = null);
+          unawaited(store.restorePostNote(removed));
+        },
+      );
+      return;
+    }
+
+    // Saved WITH note -> accidental-delete guardrail sheet.
+    await showPostNoteEditorSheet(
+      context: context,
+      store: store,
+      note: existing,
+      showDeleteGuardrail: true,
+      onDeletedWithUndo: () {
+        if (!mounted) return;
+        _showBookmarkToast(
+          message: '已移除 $floorText 快照与批注',
+          secondaryLabel: '撤销',
+          onSecondary: () {
+            setState(() => _bookmarkToast = null);
+            unawaited(store.restorePostNote(existing));
+          },
+        );
+      },
+    );
+  }
+
+  void _openPostNoteEditorDirect(LocalPostNote note) {
+    unawaited(
+      showPostNoteEditorSheet(
+        context: context,
+        store: ref.read(collectionsStoreProvider),
+        note: note,
+        showDeleteGuardrail: false,
+      ),
+    );
+  }
+
+  void _openMinimapUncachedSnapshot(LocalPostNote note) {
+    final targetPage = note.page;
+    unawaited(
+      showPostNoteSnapshotSheet(
+        context: context,
+        initialNote: note,
+        siblingNotes: _threadNotes,
+        jumpLabelOverride: targetPage != null && targetPage >= 1
+            ? '拉取第 $targetPage 页原帖'
+            : '定位原楼 ↗',
+        onJumpToLivePost: (selected) {
+          if (selected.page != null && selected.page! >= 1) {
+            _navigateToPage(PageNumber(selected.page!));
+          } else {
+            unawaited(
+              _loadAnchor(ContainingPost(selected.postId), force: false),
+            );
+          }
+        },
+      ),
+    );
+  }
+
+  void _openThreadNotesInCollections() {
+    ref
+        .read(collectionsLaunchIntentProvider.notifier)
+        .set(
+          CollectionsLaunchIntent(
+            initialTabIndex: 1,
+            focusThreadId: widget.selection.threadId,
+          ),
+        );
+    ref
+        .read(meWorkspaceSectionProvider.notifier)
+        .set(MeWorkspaceSection.collections);
+    ref.read(activeNavTabProvider.notifier).set(2);
+    if (!widget.isWide && widget.onBack != null) {
+      widget.onBack!();
+    }
   }
 
   @override
@@ -740,9 +1008,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _filterAuthorName = null;
       _jumpBackTimer?.cancel();
       _jumpBackOrigin = null;
+      _bookmarkToastTimer?.cancel();
+      _bookmarkToast = null;
+      _showReturnToCollections = widget.selection.returnToCollections;
       _cachedSummary = null;
       _dismissedInlineNudge = false;
       _watchThreadSummary();
+      _watchThreadNotes();
       _activeReadSegmentStart = null;
       _lastReadingInteraction = null;
       _pendingActiveSeconds = 0;
@@ -766,7 +1038,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _readFlushDebounce?.cancel();
     _spotlightTimer?.cancel();
     _jumpBackTimer?.cancel();
+    _bookmarkToastTimer?.cancel();
     unawaited(_summarySub?.cancel());
+    unawaited(_threadNotesSub?.cancel());
+    unawaited(_favIdsSub?.cancel());
     unawaited(_flushReadProgress());
     _readFlusher.unregister(_flushReadProgress);
     _unbindKeyboardHandle();
@@ -1781,20 +2056,27 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     );
   }
 
-  ImageFloorActions _imageFloorActions(Post post, bool aiEnabled) => (
-    floor: post.floor,
-    askAi: aiEnabled && widget.onAskFloor != null && !post.isDeleted
-        ? () => widget.onAskFloor!(post)
-        : null,
-    copyText: () => _copyFloorText(post.content.plainText()),
-    copyLink: () => _copyFloorText(
-      ref
-          .read(forumAdapterProvider)
-          .threadWebUri(widget.selection.threadId, postId: post.id)
-          .toString(),
-    ),
-    openBrowser: () => _openPostInBrowser(post.id),
-  );
+  ImageFloorActions _imageFloorActions(Post post, bool aiEnabled) {
+    final savedNote = _threadNotesByPostId[post.id];
+    return (
+      floor: post.floor,
+      askAi: aiEnabled && widget.onAskFloor != null && !post.isDeleted
+          ? () => widget.onAskFloor!(post)
+          : null,
+      isBookmarked: savedNote != null,
+      toggleBookmark: !post.isDeleted
+          ? () => unawaited(_handlePostBookmarkTap(post))
+          : null,
+      copyText: () => _copyFloorText(post.content.plainText()),
+      copyLink: () => _copyFloorText(
+        ref
+            .read(forumAdapterProvider)
+            .threadWebUri(widget.selection.threadId, postId: post.id)
+            .toString(),
+      ),
+      openBrowser: () => _openPostInBrowser(post.id),
+    );
+  }
 
   void _copyFloorText(String text) {
     unawaited(Clipboard.setData(ClipboardData(text: text)));
@@ -1950,6 +2232,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
               _spotlightPostId,
               _spotlightIsAi,
               aiEnabled,
+              _notesRevision,
             ),
             builder: (context, activeIndex) {
               if (activeIndex == null ||
@@ -1986,6 +2269,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
               final askFloor =
                   (aiEnabled && widget.onAskFloor != null && !post.isDeleted)
                   ? () => widget.onAskFloor!(post)
+                  : null;
+              final savedNote = _threadNotesByPostId[post.id];
+              final toggleBookmark = !post.isDeleted
+                  ? () => unawaited(_handlePostBookmarkTap(post))
                   : null;
               void openPostInBrowser() {
                 final uri = ref
@@ -2028,6 +2315,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                   context,
                                   details.globalPosition,
                                   onAskFloor: askFloor,
+                                  isBookmarked: savedNote != null,
+                                  onToggleBookmark: toggleBookmark,
                                   onCopyPlainText: copyPlainText,
                                   onCopyPostLink: copyPostLink,
                                   onOpenPostInBrowser: openPostInBrowser,
@@ -2040,6 +2329,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                   context,
                                   post: post,
                                   onAskFloor: askFloor,
+                                  isBookmarked: savedNote != null,
+                                  onToggleBookmark: toggleBookmark,
                                   onCopyPlainText: copyPlainText,
                                   onCopyPostLink: copyPostLink,
                                   onOpenPostInBrowser: openPostInBrowser,
@@ -2057,6 +2348,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           backgroundColor: headerBg,
                           avatarProvider: avatarProvider,
                           onTapAuthor: () => _openAuthorDossier(post),
+                          isBookmarked: savedNote != null,
+                          hasNote: savedNote?.hasNote ?? false,
+                          onToggleBookmark: toggleBookmark,
+                          isPinnedOverlay: true,
                         ),
                       ),
                     ),
@@ -2128,8 +2423,16 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                   ),
               ];
               final floorActions = _imageFloorActions(post, aiEnabled);
+              final savedNote = _threadNotesByPostId[post.id];
               final card = _FloorCard(
                 postIndex: index,
+                savedNote: savedNote,
+                onToggleBookmark: !post.isDeleted
+                    ? () => unawaited(_handlePostBookmarkTap(post))
+                    : null,
+                onEditNote: savedNote != null
+                    ? () => _openPostNoteEditorDirect(savedNote)
+                    : null,
                 hasNewRepliesDivider: newReplyStart,
                 masthead: marked || newReplyStart
                     ? Column(
@@ -2524,6 +2827,48 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                     ),
                                     const SizedBox(width: 2),
                                   ],
+                                  // Icon-only Thread Favorite trigger (4D4Y remote sync, zero text label)
+                                  if (ref
+                                      .read(collectionsStoreProvider)
+                                      .supportsRemoteFavorites)
+                                    Builder(
+                                      builder: (ctx) {
+                                        final isFav = _favoriteThreadIds
+                                            .contains(
+                                              widget.selection.threadId,
+                                            );
+                                        final offline =
+                                            _isOffline ||
+                                            ref
+                                                .read(appDependenciesProvider)
+                                                .networkPolicy
+                                                .isOffline;
+                                        final label = offline
+                                            ? '离线时暂不可更改远端收藏'
+                                            : (isFav
+                                                  ? '取消收藏此主题'
+                                                  : '收藏此主题（同步至 4D4Y）');
+                                        return EditorialBookmarkIconButton(
+                                          key: const Key(
+                                            'reader_thread_favorite_btn',
+                                          ),
+                                          saved: isFav,
+                                          busy: _favoriteBusy,
+                                          iconSize: 16,
+                                          minTargetSize: 34,
+                                          cutoutColor: tokens.bgSurface,
+                                          tooltip: label,
+                                          semanticsLabel: label,
+                                          onPressed: offline
+                                              ? null
+                                              : () => unawaited(
+                                                  _toggleThreadFavoriteRemote(
+                                                    isFav,
+                                                  ),
+                                                ),
+                                        );
+                                      },
+                                    ),
                                   // Live `Aa` Typography Popover / Sheet Trigger
                                   Tooltip(
                                     message: '排印与主题设置 (Aa)',
@@ -2702,19 +3047,43 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
             child: Stack(
               children: <Widget>[
                 Positioned.fill(
-                  child: IgnorePointer(
-                    ignoring: _positioningReply,
-                    child: Opacity(
-                      opacity: _positioningReply ? 0 : 1,
-                      child: canvas,
-                    ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      // When desktop minimap is pinned (`always`), ensure the
+                      // centered 680px reading canvas never collides with the
+                      // 62px right-edge minimap rail on medium/narrow desktop panes.
+                      final needGutter =
+                          widget.isWide &&
+                          minimapEnabled &&
+                          minimapDesktopMode ==
+                              ReaderMinimapDesktopMode.always &&
+                          (_allPosts.isNotEmpty ||
+                              _minimapCachedPages.isNotEmpty);
+                      final rightSlack =
+                          (constraints.maxWidth -
+                              DejavuThemeTokens.maxReadingWidth) /
+                          2;
+                      final rightPad = needGutter
+                          ? math.max(0.0, 68.0 - math.max(0.0, rightSlack))
+                          : 0.0;
+                      return Padding(
+                        padding: EdgeInsets.only(right: rightPad),
+                        child: IgnorePointer(
+                          ignoring: _positioningReply,
+                          child: Opacity(
+                            opacity: _positioningReply ? 0 : 1,
+                            child: canvas,
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
                 if (_positioningReply)
                   Positioned.fill(child: _buildSkeletonCanvas(tokens, type)),
 
-                // Jump-Back Context Pill (`← 返回 #X 楼`) + Mobile Return-to-AI Pill
-                if (_jumpBackOrigin != null)
+                // Jump-Back Context Pill (`← 返回 #X 楼`) + Return-to-Collections Pill + Mobile Return-to-AI Pill
+                if (_jumpBackOrigin != null || _showReturnToCollections)
                   Positioned(
                     left: 16,
                     bottom: widget.isWide ? 18 : 74,
@@ -2724,20 +3093,44 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         spacing: 8,
                         runSpacing: 8,
                         children: <Widget>[
-                          EditorialFloatingPill(
-                            key: const Key('reader_jump_back_pill'),
-                            icon: FLucideIcons.undo2,
-                            label: _jumpBackOrigin!.floor != null
-                                ? '返回 #${_jumpBackOrigin!.floor} 楼'
-                                : '返回刚才楼层',
-                            accentColor: tokens.accentPrimary,
-                            onTap: () => unawaited(_returnToJumpBackOrigin()),
-                            onDismiss: () {
-                              _jumpBackTimer?.cancel();
-                              setState(() => _jumpBackOrigin = null);
-                            },
-                          ),
+                          if (_showReturnToCollections)
+                            EditorialFloatingPill(
+                              key: const Key('reader_return_collections_pill'),
+                              icon: FLucideIcons.arrowLeft,
+                              label: '返回收藏',
+                              accentColor: tokens.accentPrimary,
+                              onTap: () {
+                                setState(
+                                  () => _showReturnToCollections = false,
+                                );
+                                ref
+                                    .read(meWorkspaceSectionProvider.notifier)
+                                    .set(MeWorkspaceSection.collections);
+                                ref.read(activeNavTabProvider.notifier).set(2);
+                                if (!widget.isWide && widget.onBack != null) {
+                                  widget.onBack!();
+                                }
+                              },
+                              onDismiss: () => setState(
+                                () => _showReturnToCollections = false,
+                              ),
+                            ),
+                          if (_jumpBackOrigin != null)
+                            EditorialFloatingPill(
+                              key: const Key('reader_jump_back_pill'),
+                              icon: FLucideIcons.undo2,
+                              label: _jumpBackOrigin!.floor != null
+                                  ? '返回 #${_jumpBackOrigin!.floor} 楼'
+                                  : '返回刚才楼层',
+                              accentColor: tokens.accentPrimary,
+                              onTap: () => unawaited(_returnToJumpBackOrigin()),
+                              onDismiss: () {
+                                _jumpBackTimer?.cancel();
+                                setState(() => _jumpBackOrigin = null);
+                              },
+                            ),
                           if (!widget.isWide &&
+                              _jumpBackOrigin != null &&
                               _jumpBackOrigin!.fromAiSummary &&
                               widget.onOpenAiSummary != null)
                             EditorialFloatingPill(
@@ -2752,6 +3145,39 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                               },
                             ),
                         ],
+                      ),
+                    ),
+                  ),
+
+                // Non-intrusive dark-ink bookmark toast pill (clears bottom dock & jump-back pill)
+                if (_bookmarkToast != null)
+                  Positioned(
+                    left: 16,
+                    right: widget.isWide ? 80 : 16,
+                    bottom: widget.isWide
+                        ? (_jumpBackOrigin != null || _showReturnToCollections
+                              ? 62
+                              : 18)
+                        : (hideChrome
+                              ? (_jumpBackOrigin != null ||
+                                        _showReturnToCollections
+                                    ? 72
+                                    : 22)
+                              : (_jumpBackOrigin != null ||
+                                        _showReturnToCollections
+                                    ? 122
+                                    : 78)),
+                    child: SafeArea(
+                      top: false,
+                      child: Center(
+                        child: _ReaderBookmarkToastPill(
+                          key: const Key('reader_bookmark_toast'),
+                          message: _bookmarkToast!.message,
+                          primaryLabel: _bookmarkToast!.primaryLabel,
+                          onPrimary: _bookmarkToast!.onPrimary,
+                          secondaryLabel: _bookmarkToast!.secondaryLabel,
+                          onSecondary: _bookmarkToast!.onSecondary,
+                        ),
                       ),
                     ),
                   ),
@@ -2910,6 +3336,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           scrollingPulse: _minimapScrollPulse,
                           onJump: _handleMinimapJump,
                           onDwellPrefetchPage: _handleMinimapDwellPrefetch,
+                          onOpenSnapshot: _openMinimapUncachedSnapshot,
+                          onOpenThreadCollections:
+                              _openThreadNotesInCollections,
                         );
                       },
                     ),
@@ -3412,6 +3841,8 @@ Future<void> _showFloorContextMenu(
   required VoidCallback onCopyPlainText,
   required VoidCallback onCopyPostLink,
   required VoidCallback onOpenPostInBrowser,
+  bool isBookmarked = false,
+  VoidCallback? onToggleBookmark,
 }) async {
   final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
   if (overlay == null) return;
@@ -3423,6 +3854,11 @@ Future<void> _showFloorContextMenu(
       Offset.zero & overlay.size,
     ),
     items: <PopupMenuEntry<String>>[
+      if (onToggleBookmark != null)
+        PopupMenuItem<String>(
+          value: 'bookmark',
+          child: Text(isBookmarked ? '编辑批注 / 取消收楼' : '收楼为本机快照'),
+        ),
       if (onAskFloor != null)
         const PopupMenuItem<String>(
           value: 'ask_ai',
@@ -3434,6 +3870,8 @@ Future<void> _showFloorContextMenu(
     ],
   );
   switch (choice) {
+    case 'bookmark':
+      onToggleBookmark?.call();
     case 'ask_ai':
       onAskFloor?.call();
     case 'copy_text':
@@ -3452,6 +3890,8 @@ Future<void> _showMobileFloorActionSheet(
   required VoidCallback onCopyPlainText,
   required VoidCallback onCopyPostLink,
   required VoidCallback onOpenPostInBrowser,
+  bool isBookmarked = false,
+  VoidCallback? onToggleBookmark,
 }) async {
   final floorLabel = post.floor != null ? '#${post.floor} 楼' : '该楼层';
   await showModalBottomSheet<void>(
@@ -3463,6 +3903,19 @@ Future<void> _showMobileFloorActionSheet(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
+          if (onToggleBookmark != null)
+            ListTile(
+              leading: EditorialBookmarkGlyph(
+                saved: isBookmarked,
+                size: 18,
+                cutoutColor: DejavuThemeTokens.of(context).bgSurface,
+              ),
+              title: Text(isBookmarked ? '编辑批注 / 取消收楼' : '收楼为本机快照'),
+              onTap: () {
+                Navigator.pop(ctx);
+                onToggleBookmark.call();
+              },
+            ),
           if (onAskFloor != null)
             ListTile(
               leading: Icon(
@@ -3533,6 +3986,10 @@ class _FloorBylineHeader extends StatelessWidget {
     required this.backgroundColor,
     required this.avatarProvider,
     this.onTapAuthor,
+    this.isBookmarked = false,
+    this.hasNote = false,
+    this.onToggleBookmark,
+    this.isPinnedOverlay = false,
   });
 
   final Post post;
@@ -3541,6 +3998,10 @@ class _FloorBylineHeader extends StatelessWidget {
   final Color backgroundColor;
   final ImageProvider<Object>? avatarProvider;
   final VoidCallback? onTapAuthor;
+  final bool isBookmarked;
+  final bool hasNote;
+  final VoidCallback? onToggleBookmark;
+  final bool isPinnedOverlay;
 
   @override
   Widget build(BuildContext context) {
@@ -3646,10 +4107,33 @@ class _FloorBylineHeader extends StatelessWidget {
           Text(
             post.floor != null ? '#${post.floor}' : '#?',
             style: type.metaMono.copyWith(
-              color: tokens.inkMuted,
-              fontWeight: FontWeight.w600,
+              color: isBookmarked ? tokens.accentPrimary : tokens.inkMuted,
+              fontWeight: isBookmarked ? FontWeight.w700 : FontWeight.w600,
             ),
           ),
+          if (onToggleBookmark != null) ...<Widget>[
+            const SizedBox(width: 2),
+            Transform.translate(
+              offset: const Offset(6, 0),
+              child: EditorialBookmarkIconButton(
+                key: ValueKey<String>(
+                  '${isPinnedOverlay ? 'pinned_' : ''}floor_bookmark_${post.id}',
+                ),
+                saved: isBookmarked,
+                hasNote: hasNote,
+                iconSize: 14.5,
+                minTargetSize: 40,
+                cutoutColor: backgroundColor,
+                tooltip: isBookmarked
+                    ? (hasNote ? '编辑此楼批注或取消收楼' : '取消收楼')
+                    : '收楼为本机永久快照',
+                semanticsLabel: isBookmarked
+                    ? (hasNote ? '已收楼且有批注，点按编辑或取消' : '已收楼，点按取消')
+                    : '收楼为本机快照',
+                onPressed: onToggleBookmark,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -3677,6 +4161,9 @@ class _FloorCard extends StatelessWidget {
     required this.onOpenPostInBrowser,
     required this.onCopyPlainText,
     required this.onCopyPostLink,
+    this.savedNote,
+    this.onToggleBookmark,
+    this.onEditNote,
     this.onAskFloor,
     this.onTapAuthor,
     this.trailing,
@@ -3701,6 +4188,9 @@ class _FloorCard extends StatelessWidget {
   final VoidCallback onOpenPostInBrowser;
   final VoidCallback onCopyPlainText;
   final VoidCallback onCopyPostLink;
+  final LocalPostNote? savedNote;
+  final VoidCallback? onToggleBookmark;
+  final VoidCallback? onEditNote;
   final VoidCallback? onAskFloor;
   final VoidCallback? onTapAuthor;
   final Widget? trailing;
@@ -3758,6 +4248,8 @@ class _FloorCard extends StatelessWidget {
                       context,
                       details.globalPosition,
                       onAskFloor: onAskFloor,
+                      isBookmarked: savedNote != null,
+                      onToggleBookmark: onToggleBookmark,
                       onCopyPlainText: onCopyPlainText,
                       onCopyPostLink: onCopyPostLink,
                       onOpenPostInBrowser: onOpenPostInBrowser,
@@ -3770,6 +4262,8 @@ class _FloorCard extends StatelessWidget {
                       context,
                       post: post,
                       onAskFloor: onAskFloor,
+                      isBookmarked: savedNote != null,
+                      onToggleBookmark: onToggleBookmark,
                       onCopyPlainText: onCopyPlainText,
                       onCopyPostLink: onCopyPostLink,
                       onOpenPostInBrowser: onOpenPostInBrowser,
@@ -3823,6 +4317,9 @@ class _FloorCard extends StatelessWidget {
                 backgroundColor: headerBg,
                 avatarProvider: avatarProvider,
                 onTapAuthor: onTapAuthor,
+                isBookmarked: savedNote != null,
+                hasNote: savedNote?.hasNote ?? false,
+                onToggleBookmark: onToggleBookmark,
               ),
               body: highlightBody(
                 Column(
@@ -3897,6 +4394,77 @@ class _FloorCard extends StatelessWidget {
                                         fontSize: 11,
                                         color: tokens.accentPrimary,
                                       ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              // Quiet warm-paper vermilion annotation strip above bottom divider
+                              // (zero height when snapshot has no annotation text).
+                              if (savedNote != null &&
+                                  savedNote!.hasNote) ...<Widget>[
+                                const SizedBox(height: 12),
+                                InkWell(
+                                  key: ValueKey<String>(
+                                    'floor_note_strip_${post.id}',
+                                  ),
+                                  onTap: onEditNote,
+                                  borderRadius: BorderRadius.circular(
+                                    DejavuThemeTokens.rSm,
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      10,
+                                      8,
+                                      10,
+                                      8,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: tokens.bgSubtle,
+                                      borderRadius: BorderRadius.circular(
+                                        DejavuThemeTokens.rSm,
+                                      ),
+                                      border: Border(
+                                        left: BorderSide(
+                                          color: tokens.accentPrimary,
+                                          width: 2,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 2,
+                                          ),
+                                          child: Icon(
+                                            FLucideIcons.penLine,
+                                            size: 13,
+                                            color: tokens.accentPrimary,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            savedNote!.noteText,
+                                            style: type.uiLabel.copyWith(
+                                              fontSize: 13,
+                                              height: 1.48,
+                                              fontWeight: FontWeight.w400,
+                                              color: tokens.inkPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          '编辑',
+                                          style: type.metaMono.copyWith(
+                                            fontSize: 11,
+                                            color: tokens.inkMuted,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
@@ -4849,6 +5417,93 @@ class _InlineAiBriefCardState extends ConsumerState<_InlineAiBriefCard> {
                   ),
                 ),
         ),
+      ),
+    );
+  }
+}
+
+class _ReaderBookmarkToastPill extends StatelessWidget {
+  const _ReaderBookmarkToastPill({
+    super.key,
+    required this.message,
+    this.primaryLabel,
+    this.onPrimary,
+    this.secondaryLabel,
+    this.onSecondary,
+  });
+
+  final String message;
+  final String? primaryLabel;
+  final VoidCallback? onPrimary;
+  final String? secondaryLabel;
+  final VoidCallback? onSecondary;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final bg = tokens.isDark ? tokens.bgActive : tokens.inkPrimary;
+    final fg = tokens.isDark ? tokens.inkPrimary : tokens.bgSurface;
+
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 480),
+      padding: const EdgeInsets.fromLTRB(14, 8, 10, 8),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+        border: Border.all(
+          color: tokens.isDark ? tokens.borderStrong : Colors.transparent,
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: tokens.floatingShadowColor,
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Flexible(
+            child: Text(
+              message,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.uiLabel.copyWith(fontSize: 12.5, color: fg),
+            ),
+          ),
+          if (primaryLabel != null && onPrimary != null) ...<Widget>[
+            const SizedBox(width: 10),
+            GestureDetector(
+              key: const Key('reader_bookmark_toast_primary'),
+              onTap: onPrimary,
+              child: Text(
+                primaryLabel!,
+                style: type.uiLabel.copyWith(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: tokens.accentPrimary,
+                ),
+              ),
+            ),
+          ],
+          if (secondaryLabel != null && onSecondary != null) ...<Widget>[
+            const SizedBox(width: 10),
+            GestureDetector(
+              key: const Key('reader_bookmark_toast_secondary'),
+              onTap: onSecondary,
+              child: Text(
+                secondaryLabel!,
+                style: type.uiLabel.copyWith(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: fg.withValues(alpha: 0.78),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

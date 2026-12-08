@@ -12,6 +12,7 @@ export 'src/content_codec.dart';
 export 'src/content_plain_text.dart';
 export 'src/content_validate.dart';
 export 'src/exceptions.dart';
+export 'src/favorites.dart';
 export 'src/forum_adapter.dart';
 export 'src/models.dart';
 export 'src/trade_signal.dart';

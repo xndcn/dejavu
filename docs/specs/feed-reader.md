@@ -1,7 +1,7 @@
 # 列表、阅读画布与媒体画廊（`feed-reader`）
 
-> 状态：M3.4–M3.5、v4.0 双端走查精修、S3-C 列表读态及 C1「净界标尺」版块增速榜已实现\
-> 核对日期：2026-12-02\
+> 状态：M3.4–M3.5、v4.0 双端走查精修、S3-C 列表读态、C1 增速榜及 B1·L1 收藏与读书笔记已实现\
+> 核对日期：2026-12-08\
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.2–6.3、[`docs/interaction-spec.md`](../interaction-spec.md) §1、§3–4
 
 ## 实现锚点
@@ -24,6 +24,7 @@
 | 共享缩略图和原图状态、「加载原图」与字节发丝线、长图展开与收起、双分区图片菜单 | [`post_image.dart`](../../apps/dejavu/lib/features/reader/post_image.dart)、[`post_image_menu.dart`](../../apps/dejavu/lib/features/reader/post_image_menu.dart) | `apps/dejavu/test/reader_test.dart` |
 | 精装档案条、连续附件索引栈、双分区附件菜单与保存反馈 | [post_attachment.dart](../../apps/dejavu/lib/features/reader/post_attachment.dart)、[post_attachment_menu.dart](../../apps/dejavu/lib/features/reader/post_attachment_menu.dart) | `reader_test.dart`、`forum_attachment_service_test.dart` |
 | 全屏暗房、Hero、捏合缩放、跟手平移、桌面滚轮与快捷键、进度环和胶片索引 | [`image_gallery_page.dart`](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart)、[`gallery_slide.dart`](../../apps/dejavu/lib/features/gallery/gallery_slide.dart)、[`gallery_chrome.dart`](../../apps/dejavu/lib/features/gallery/gallery_chrome.dart)、[`photo_hero_flight.dart`](../../apps/dejavu/lib/features/gallery/photo_hero_flight.dart) | `apps/dejavu/test/reader_test.dart` |
+| B1·L1 收藏与读书笔记（双 Tab 跨栏瞬时搜索、归册折叠/时间流、移动三段式抽屉与自适应多行批注坞、桌面 Master-Detail 680px 案头）、纯图标双端收藏与 Minimap 书签联动 | [`collections_page.dart`](../../apps/dejavu/lib/features/collections/collections_page.dart)、[`post_note_sheets.dart`](../../apps/dejavu/lib/features/collections/post_note_sheets.dart)、[`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)、[`thread_minimap_model.dart`](../../apps/dejavu/lib/features/reader/thread_minimap_model.dart)、[`thread_minimap_scrubber.dart`](../../apps/dejavu/lib/features/reader/thread_minimap_scrubber.dart) | `apps/dejavu/test/collections_test.dart` |
 
 ## 关键交互契约
 - 置顶帖在最新/热门/精华/增速四种模式下均从主列表去重过滤，顶部「置顶 N」点击后在列表顶**原位平滑展开**归档抽屉（告别生硬弹层）；Tier 2 分段控件升级为应用层 `FeedSortMode` 四段等宽结构 `最新 / 热门 / 精华 / 增速`（协议层 `ThreadListMode` 仍保持 `latest / hot / digest` 纯净语义），窄屏大字号下按可用宽度省略增速图标保留「增速」二字并在移动端向下滚动时柔和折叠。
@@ -110,3 +111,9 @@
   - 轨道保持固定总宽（桌面 `62px = 10px 宏书脊 + 52px 微图/放大镜`；移动 `50px = 8px + 42px`），快慢两档切换零跳宽；开启微图导航时阅读画布自动隐藏原生滚动条（`CustomScrollView` 传入 `scrollbars: false` 并移除外层 `Scrollbar`），关闭时自动恢复。桌面支持「常驻显示」与「默认隐藏 · 悬停唤出」双模式、悬停实时预览、单击跳楼、`Shift` 切精细放大镜与 `Esc` 取消拖拽；移动端静息隐藏，滚动显露右缘统一 `22×32px` 精装手柄（多页显示 `P1`/`P2` 等宽页码，单页退化为三线拨盘微胶囊，底层 `44×54dp` 热区），以全局坐标转换并从当前阅读位置接续拖动，拖放采用 `60ms` 抬手防漂移窗口。
   - 快速档左缘铺设与浮岛等高的磨砂宏脊日期列（仅交互激活时挂载 `BackdropFilter`），多楼概览卡紧贴微图并将被遮挡区间的宏脊日期自动淡隐；左拉越过阈值或按住 `Shift` 进入慢速精细档后，单楼详卡平滑左让，左侧毛玻璃背板随 B3 放大镜视窗 `1:1` 垂直收缩并切换为镜内精确跨日 / 3 小时整点刻度线。
   - 未缓存页在快速档绝不发请求；慢速档停顿 `500ms`（可在设置与 `Aa` 浮层同步关闭）触发单页可取消预窥（`LlmCancelToken`），滑离、切回快档、松手或切帖立即中止，拉回后原位刷新放大镜与详卡；跨度 `≥ 6` 楼跳转接入 `← 返回 #X 楼` 胶囊与 `650ms` 高亮脉冲。设置项 `readerMinimapEnabled` / `readerMinimapDesktopMode` / `readerMinimapDwellPrefetch` 在「我的 → 外观与阅读排印」与阅读器 `Aa` 浮层双向同步持久化。回归见 [thread_minimap_test.dart](../../apps/dejavu/test/thread_minimap_test.dart) 与 [settings_test.dart](../../apps/dejavu/test/settings_test.dart)。
+
+## B1 · L1 收藏与读书笔记 + Minimap 书签联动
+
+- **双处纯图标收藏触发（零可见文字）**：[ThreadReaderPane](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) 顶栏放置 `16px` `EditorialBookmarkIconButton` 对接 4D4Y 整帖收藏（同步挂载至列表行右键/长按菜单）；每楼 `#楼号` 右侧（并同步渲染进 `_SliverStickyFloorOverlay` 吸顶栏与图片/附件楼层菜单）放置 `14.5px` `EditorialBookmarkIconButton`（`≥ 40dp` 触控热区，已收楼 `#楼号` 同步转 `accentPrimary` w700）。未收楼轻点 `<1s` 无弹窗落盘并浮现 `[+ 写批注] [撤销]` 胶囊；已收无批注直接移除并附 `[撤销]`；已收且已有批注弹出 [showPostNoteEditorSheet](../../apps/dejavu/lib/features/collections/post_note_sheets.dart) 防误删护栏；有批注楼层在底分隔线之上展示静谧暖纸朱批条。
+- **Minimap 书签联动**：[thread_minimap_model.dart](../../apps/dejavu/lib/features/reader/thread_minimap_model.dart) 与 [thread_minimap_scrubber.dart](../../apps/dejavu/lib/features/reader/thread_minimap_scrubber.dart) 保持固定轨道宽零跳宽（桌面 `62px` / 移动 `50px`），采用三方位零冲突编码（左 OP、右缘 `accentPrimary` 燕尾夹签、同楼 `accentAi` 圆点垂直错位）；支持未缓存页插值夹签 + 零网络快照预览与单击打开 B1 离线抽屉；底部紧凑跳签微钮（`🔖 N` 循环跳签 + `≡` 本帖书签目录）与移动端收起态手柄角标微点。
+- **B1 书册抽屉收藏页**：[CollectionsPage](../../apps/dejavu/lib/features/collections/collections_page.dart) 提供「主题收藏（`4D4Y 同步`）」与「楼层笔记（`本机快照`）」双 Tab、0ms 跨栏瞬时搜索与对侧命中高亮/一键跳转、复用 `EditorialFeedRow` 的未缓存老收藏虚线印章降级与 `笔记 N` 跨栏定位、归册微沉眉带与时间流双视图、移动端三段式（`54% / 76% / 93%`）`PostContentView` 抽屉与自适应多行批注坞、桌面端 Master-Detail `680px` 精读案头（支持 `J/K`、`Ctrl+Enter`、`Esc` 焦点安全），以及从收藏跳入原楼后的 `← 返回收藏` 胶囊。[回归测试](../../apps/dejavu/test/collections_test.dart)

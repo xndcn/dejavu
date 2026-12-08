@@ -12,6 +12,8 @@ import '../gallery/image_progress.dart';
 typedef ImageFloorActions = ({
   int? floor,
   VoidCallback? askAi,
+  bool isBookmarked,
+  VoidCallback? toggleBookmark,
   VoidCallback copyText,
   VoidCallback copyLink,
   VoidCallback openBrowser,
@@ -137,6 +139,14 @@ Future<void> showReaderMediaMenu(
   final floors = floor == null
       ? <ReaderMediaMenuAction>[]
       : [
+          if (floor.toggleBookmark case final toggle?)
+            (
+              label: floor.isBookmarked ? '编辑批注 / 取消收楼' : '收楼为本机快照',
+              icon: FLucideIcons.bookmark,
+              run: toggle,
+              color: floor.isBookmarked ? tokens.accentPrimary : null,
+              hint: null,
+            ),
           if (floor.askAi case final ask?)
             (
               label: '✦ 问 AI 解读本楼',

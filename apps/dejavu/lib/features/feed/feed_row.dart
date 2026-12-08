@@ -65,6 +65,13 @@ class EditorialFeedRow extends StatefulWidget {
     this.onCopyLink,
     this.velocity,
     this.onInspectVelocity,
+    this.boardBadgeLabel,
+    this.uncachedRemoteMeta = false,
+    this.noteCount = 0,
+    this.onTapNoteCount,
+    this.isFavorited = false,
+    this.onToggleFavorite,
+    this.swipeEndActionOverride,
   });
 
   final ThreadSummary thread;
@@ -93,6 +100,13 @@ class EditorialFeedRow extends StatefulWidget {
   final VoidCallback? onCopyLink;
   final FeedVelocityMetric? velocity;
   final VoidCallback? onInspectVelocity;
+  final String? boardBadgeLabel;
+  final bool uncachedRemoteMeta;
+  final int noteCount;
+  final VoidCallback? onTapNoteCount;
+  final bool isFavorited;
+  final VoidCallback? onToggleFavorite;
+  final SwipeActionConfig? swipeEndActionOverride;
 
   @override
   State<EditorialFeedRow> createState() => _EditorialFeedRowState();
@@ -172,7 +186,10 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                 readState: widget.readState,
                 now: now,
                 velocity: widget.velocity,
-                imageProvider: widget.avatarUri == null
+                uncachedRemoteMeta: widget.uncachedRemoteMeta,
+                boardBadgeLabel: widget.boardBadgeLabel,
+                imageProvider:
+                    widget.avatarUri == null || widget.uncachedRemoteMeta
                     ? null
                     : AvatarImageProvider(
                         cache: widget.avatarCache,
@@ -196,6 +213,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                             ),
                       thread: widget.thread,
                       readState: widget.readState,
+                      boardBadgeLabel: widget.boardBadgeLabel,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -204,6 +222,9 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                     readState: widget.readState,
                     velocity: widget.velocity,
                     onInspectVelocity: widget.onInspectVelocity,
+                    uncachedRemoteMeta: widget.uncachedRemoteMeta,
+                    noteCount: widget.noteCount,
+                    onTapNoteCount: widget.onTapNoteCount,
                     rowSurfaceColor: widget.selected
                         ? tokens.bgActive
                         : (widget.highlighted || _hovered)
@@ -323,21 +344,23 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
 
     if (widget.enableSwipeActions && !isDesktop) {
       final isUnread = widget.readState != ThreadReadVisualState.caughtUp;
-      final endAction = isUnread && widget.onMarkRead != null
-          ? SwipeActionConfig(
-              icon: FLucideIcons.checkCheck,
-              label: '标为已读',
-              accentColor: tokens.semanticPositive,
-              onTriggered: widget.onMarkRead!,
-            )
-          : widget.onQuickAiSummary != null
-          ? SwipeActionConfig(
-              icon: FLucideIcons.sparkles,
-              label: 'AI 速览',
-              accentColor: tokens.accentAi,
-              onTriggered: widget.onQuickAiSummary!,
-            )
-          : null;
+      final endAction =
+          widget.swipeEndActionOverride ??
+          (isUnread && widget.onMarkRead != null
+              ? SwipeActionConfig(
+                  icon: FLucideIcons.checkCheck,
+                  label: '标为已读',
+                  accentColor: tokens.semanticPositive,
+                  onTriggered: widget.onMarkRead!,
+                )
+              : widget.onQuickAiSummary != null
+              ? SwipeActionConfig(
+                  icon: FLucideIcons.sparkles,
+                  label: 'AI 速览',
+                  accentColor: tokens.accentAi,
+                  onTriggered: widget.onQuickAiSummary!,
+                )
+              : null);
 
       rowContent = SwipeActionTile(
         startAction: SwipeActionConfig(
@@ -404,6 +427,13 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
               child: Text('✦ 打开帖子并展开 AI 工作室'),
             ),
         ],
+        if (widget.onToggleFavorite != null)
+          PopupMenuItem<String>(
+            value: 'toggle_favorite',
+            child: Text(
+              widget.isFavorited ? '取消收藏此主题（4D4Y）' : '收藏此主题（同步至 4D4Y）',
+            ),
+          ),
         if (widget.onMarkRead != null &&
             widget.readState != ThreadReadVisualState.caughtUp)
           const PopupMenuItem<String>(value: 'mark_read', child: Text('标记为已读')),
@@ -416,6 +446,8 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
         widget.onOpenThread();
       case 'replies':
         widget.onOpenReplies();
+      case 'toggle_favorite':
+        widget.onToggleFavorite?.call();
       case 'ai_background':
         widget.onBackgroundAiSummary?.call();
       case 'ai':
@@ -530,6 +562,21 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                       },
                     ),
                 ],
+                if (widget.onToggleFavorite != null)
+                  ListTile(
+                    leading: EditorialBookmarkGlyph(
+                      saved: widget.isFavorited,
+                      size: 18,
+                      cutoutColor: tokens.bgSurface,
+                    ),
+                    title: Text(
+                      widget.isFavorited ? '取消收藏此主题（4D4Y）' : '收藏此主题（同步至 4D4Y）',
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      widget.onToggleFavorite?.call();
+                    },
+                  ),
                 if (widget.onMarkRead != null &&
                     widget.readState != ThreadReadVisualState.caughtUp)
                   ListTile(
@@ -694,6 +741,8 @@ class _AuthorRail extends StatelessWidget {
     required this.now,
     required this.imageProvider,
     this.velocity,
+    this.uncachedRemoteMeta = false,
+    this.boardBadgeLabel,
   });
 
   final ThreadSummary thread;
@@ -701,6 +750,8 @@ class _AuthorRail extends StatelessWidget {
   final DateTime now;
   final ImageProvider? imageProvider;
   final FeedVelocityMetric? velocity;
+  final bool uncachedRemoteMeta;
+  final String? boardBadgeLabel;
 
   // Preserve luminance while reducing saturation to 65%.
   static const _caughtUpFilter = ColorFilter.matrix([
@@ -714,6 +765,50 @@ class _AuthorRail extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final caughtUp = readState == ThreadReadVisualState.caughtUp;
+    if (uncachedRemoteMeta) {
+      final board = (boardBadgeLabel ?? '').trim();
+      final abbr = board.isEmpty
+          ? '藏'
+          : board.runes.length <= 2
+          ? board
+          : String.fromCharCodes(board.runes.take(2));
+      return Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: <Widget>[
+          SizedBox(
+            width: _avatarSize,
+            height: _avatarSize,
+            child: CustomPaint(
+              painter: _DashedSealPainter(
+                borderColor: tokens.borderStrong,
+                fillColor: tokens.bgSubtle.withValues(alpha: 0.6),
+              ),
+              child: Center(
+                child: Text(
+                  abbr,
+                  maxLines: 1,
+                  style: DejavuTypography.of(context).metaMono.copyWith(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.inkMuted,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          _FeedMetadataText(
+            '未缓存',
+            semanticsLabel: '远端老收藏尚未缓存本地元数据',
+            style: DejavuTypography.of(context).metaMono.copyWith(
+              color: tokens.inkMuted,
+              fontWeight: FontWeight.w400,
+              letterSpacing: _dateLetterSpacing,
+            ),
+          ),
+        ],
+      );
+    }
     final avatar = MonogramAvatar(
       name: thread.authorName,
       seed: thread.authorId,
@@ -775,16 +870,53 @@ class _AuthorRail extends StatelessWidget {
   }
 }
 
+class _DashedSealPainter extends CustomPainter {
+  const _DashedSealPainter({
+    required this.borderColor,
+    required this.fillColor,
+  });
+
+  final Color borderColor;
+  final Color fillColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rrect = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      const Radius.circular(DejavuThemeTokens.rSm),
+    );
+    canvas.drawRRect(rrect, Paint()..color = fillColor);
+    final path = Path()..addRRect(rrect.deflate(0.6));
+    final paint = Paint()
+      ..color = borderColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+    for (final metric in path.computeMetrics()) {
+      for (var d = 0.0; d < metric.length; d += 5.5) {
+        final end = (d + 3.0).clamp(0.0, metric.length);
+        canvas.drawPath(metric.extractPath(d, end), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedSealPainter oldDelegate) =>
+      oldDelegate.borderColor != borderColor ||
+      oldDelegate.fillColor != fillColor;
+}
+
 class _ThreadHeadline extends StatelessWidget {
   const _ThreadHeadline({
     required this.thread,
     required this.readState,
     required this.trade,
+    this.boardBadgeLabel,
   });
   final TradeSignal? trade;
 
   final ThreadSummary thread;
   final ThreadReadVisualState readState;
+  final String? boardBadgeLabel;
 
   static final _cjkGlyph = RegExp(
     r'[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]',
@@ -799,6 +931,17 @@ class _ThreadHeadline extends StatelessWidget {
     final sold = trade?.kind == TradeKind.sold;
     final muted = sold || readState == ThreadReadVisualState.caughtUp;
     final tags = [
+      if (boardBadgeLabel != null && boardBadgeLabel!.trim().isNotEmpty)
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 88),
+          child: _MicroTag(
+            boardBadgeLabel!.trim(),
+            bg: tokens.bgSubtle,
+            fg: tokens.inkSecondary,
+            border: tokens.borderSubtle,
+            fontSize: 10.5,
+          ),
+        ),
       if (thread.isDigest)
         _MicroTag(
           '精',
@@ -986,6 +1129,9 @@ class _Byline extends StatelessWidget {
     required this.rowSurfaceColor,
     this.velocity,
     this.onInspectVelocity,
+    this.uncachedRemoteMeta = false,
+    this.noteCount = 0,
+    this.onTapNoteCount,
   });
 
   final ThreadSummary thread;
@@ -993,6 +1139,9 @@ class _Byline extends StatelessWidget {
   final Color rowSurfaceColor;
   final FeedVelocityMetric? velocity;
   final VoidCallback? onInspectVelocity;
+  final bool uncachedRemoteMeta;
+  final int noteCount;
+  final VoidCallback? onTapNoteCount;
 
   @override
   Widget build(BuildContext context) {
@@ -1021,7 +1170,13 @@ class _Byline extends StatelessWidget {
       );
     }
 
-    final selfReply = thread.lastPosterName == thread.authorName;
+    final authorDisplay = uncachedRemoteMeta || thread.authorName.isEmpty
+        ? '远端未缓存'
+        : thread.authorName;
+    final selfReply =
+        !uncachedRemoteMeta &&
+        thread.authorName.isNotEmpty &&
+        thread.lastPosterName == thread.authorName;
     final lastPoster = _FeedMetadataText(
       selfReply ? '楼主' : thread.lastPosterName,
       style: style,
@@ -1032,7 +1187,12 @@ class _Byline extends StatelessWidget {
       children: [
         Flexible(
           flex: 46,
-          child: _FeedMetadataText(thread.authorName, style: style),
+          child: _FeedMetadataText(
+            authorDisplay,
+            style: uncachedRemoteMeta
+                ? style.copyWith(color: tokens.inkMuted)
+                : style,
+          ),
         ),
         const SizedBox(width: 8),
         Expanded(
@@ -1040,6 +1200,40 @@ class _Byline extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
+              if (noteCount > 0) ...<Widget>[
+                Flexible(
+                  child: GestureDetector(
+                    key: ValueKey<String>('favorite_note_badge_${thread.id}'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onTapNoteCount,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.accentPrimarySoft,
+                        borderRadius: BorderRadius.circular(
+                          DejavuThemeTokens.rXs,
+                        ),
+                        border: Border.all(color: tokens.accentPrimaryBorder),
+                      ),
+                      child: Text(
+                        '笔记 $noteCount',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textScaler: TextScaler.noScaling,
+                        style: DejavuTypography.of(context).metaMono.copyWith(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.accentPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 5),
+              ],
               if (thread.replyCount <= 0)
                 Flexible(
                   child: _FeedMetadataText(
@@ -1215,8 +1409,11 @@ class _ActivityRail extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final hasNewReplies = readState == ThreadReadVisualState.hasNewReplies;
-    final time = formatLastPostTime(thread.lastPostAt, now: now);
-    final timeLabel = '末回时间：$time';
+    final hasValidTime = thread.lastPostAt.millisecondsSinceEpoch > 0;
+    final time = hasValidTime
+        ? formatLastPostTime(thread.lastPostAt, now: now)
+        : '—';
+    final timeLabel = hasValidTime ? '末回时间：$time' : '末回时间未知';
     final showAiSlot = aiRunning || aiUnreadCompleted || hasAiSummary;
 
     Widget buildAiBadge() {

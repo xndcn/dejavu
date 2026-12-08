@@ -9,6 +9,7 @@ import 'package:flutter/gestures.dart'
     show DragStartBehavior, GestureDisposition, PanGestureRecognizer;
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
+import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/settings_state.dart';
@@ -26,6 +27,10 @@ typedef MinimapJumpCallback =
 /// Callback triggered after dwelling 500ms on an uncached page in slow mode.
 typedef MinimapDwellPrefetchCallback =
     Future<void> Function(int page, LlmCancelToken cancelToken);
+
+/// Callback triggered when clicking an uncached bookmark pin or selecting an
+/// uncached saved note from the minimap bookmark directory (opens B1 offline sheet).
+typedef MinimapOpenSnapshotCallback = void Function(LocalPostNote note);
 
 /// Fixed-width macro-spine + B3 inline magnifier minimap navigator (`S1 + 随镜收缩`).
 ///
@@ -49,6 +54,8 @@ class ThreadMinimapOverlay extends StatefulWidget {
     required this.onJump,
     required this.onDwellPrefetchPage,
     super.key,
+    this.onOpenSnapshot,
+    this.onOpenThreadCollections,
     this.now,
     this.dwellDuration = const Duration(milliseconds: 500),
     this.mobileHandleHideDelay = const Duration(milliseconds: 1800),
@@ -67,6 +74,8 @@ class ThreadMinimapOverlay extends StatefulWidget {
   final ValueListenable<int> scrollingPulse;
   final MinimapJumpCallback onJump;
   final MinimapDwellPrefetchCallback onDwellPrefetchPage;
+  final MinimapOpenSnapshotCallback? onOpenSnapshot;
+  final VoidCallback? onOpenThreadCollections;
   final DateTime? now;
   final Duration dwellDuration;
   final Duration mobileHandleHideDelay;
@@ -82,6 +91,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
   static const double _mobileTrackWidth = 50;
   static const double _mobileSpineWidth = 8;
   static const double _headerHeight = 19;
+  static const double _bookmarkFooterHeight = 22;
   static const double _dateRailWidth = 45;
   static const double _fastCardGap = 8;
   static const double _slowCardGap = _dateRailWidth + 8;
@@ -137,6 +147,10 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
   Timer? _dwellTimer;
   LlmCancelToken? _prefetchCancel;
 
+  // Bookmark quick-jump & directory popover state.
+  int _lastBookmarkJumpIndex = -1;
+  bool _bookmarkDirectoryOpen = false;
+
   /// Whether a scrub drag is currently active (used by keyboard Esc handling).
   bool get isDragging => _dragging;
 
@@ -145,7 +159,10 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
   double get _spineWidth =>
       widget.isWide ? _desktopSpineWidth : _mobileSpineWidth;
   double get _leftPullThreshold => widget.isWide ? 42.0 : 30.0;
-  double get _bodyHeight => math.max(40.0, _dockHeight - _headerHeight);
+  double get _footerHeight =>
+      widget.snapshot.savedCount > 0 ? _bookmarkFooterHeight : 0.0;
+  double get _bodyHeight =>
+      math.max(40.0, _dockHeight - _headerHeight - _footerHeight);
 
   bool get _isInteractiveVisible => _dragging || _desktopHoveringRail;
 
@@ -155,8 +172,12 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     return _dragging || _desktopHoverExpanded;
   }
 
-  /// Cancels an active scrub drag (e.g. on desktop `Esc`) without jumping.
+  /// Cancels an active scrub drag or closes open bookmark directory (on `Esc`).
   bool cancelActiveScrub() {
+    if (_bookmarkDirectoryOpen) {
+      setState(() => _bookmarkDirectoryOpen = false);
+      return true;
+    }
     if (!_dragging) return false;
     _cancelDwellPrefetch();
     _lensAnimController.value = 0.0;
@@ -450,12 +471,17 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     }
 
     if (shouldCommit) {
-      widget.onJump(
-        page: finalTarget.page,
-        postId: finalTarget.post?.post.id,
-        floor: finalTarget.post?.displayFloor,
-        progress: finalTarget.progress,
-      );
+      if (finalTarget.uncachedBookmark != null &&
+          widget.onOpenSnapshot != null) {
+        widget.onOpenSnapshot!(finalTarget.uncachedBookmark!.note);
+      } else {
+        widget.onJump(
+          page: finalTarget.page,
+          postId: finalTarget.post?.post.id,
+          floor: finalTarget.post?.displayFloor,
+          progress: finalTarget.progress,
+        );
+      }
     }
     _cancelledByEsc = false;
 
@@ -587,6 +613,230 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     }
   }
 
+  void _cycleNextBookmark() {
+    final notes = widget.snapshot.savedNotes;
+    if (notes.isEmpty) return;
+    unawaited(HapticFeedback.selectionClick());
+    final nextIdx = (_lastBookmarkJumpIndex + 1) % notes.length;
+    _lastBookmarkJumpIndex = nextIdx;
+    _jumpToSavedNote(notes[nextIdx]);
+  }
+
+  void _jumpToSavedNote(LocalPostNote note) {
+    setState(() => _bookmarkDirectoryOpen = false);
+    final cachedIdx = widget.snapshot.entryIndexByPostId[note.postId];
+    if (cachedIdx != null) {
+      final entry = widget.snapshot.allCachedEntries[cachedIdx];
+      widget.onJump(
+        page: entry.page,
+        postId: entry.post.id,
+        floor: entry.displayFloor,
+        progress: entry.globalProgress,
+      );
+      return;
+    }
+    if (widget.onOpenSnapshot != null) {
+      widget.onOpenSnapshot!(note);
+    } else if (note.page != null && note.page! >= 1) {
+      widget.onJump(
+        page: note.page!,
+        postId: note.postId,
+        floor: note.floor,
+        progress: _activeProgress,
+      );
+    }
+  }
+
+  Widget _buildBookmarkDirectoryOverlay({
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required double overlayWidth,
+    required double overlayHeight,
+  }) {
+    final notes = widget.snapshot.savedNotes;
+    final panelWidth = math.min(
+      264.0,
+      math.max(180.0, overlayWidth - _trackWidth - 20),
+    );
+    final maxPanelH = math.min(280.0, math.max(120.0, overlayHeight - 36));
+    final panelBottom = math.max(
+      14.0,
+      overlayHeight - (_dockTop + _dockHeight),
+    );
+    return Stack(
+      children: <Widget>[
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => setState(() => _bookmarkDirectoryOpen = false),
+            child: const SizedBox.expand(),
+          ),
+        ),
+        Positioned(
+          key: const Key('minimap_bookmark_directory'),
+          right: _trackWidth + 8,
+          bottom: panelBottom,
+          width: panelWidth,
+          child: DejavuSurface(
+            elevated: true,
+            borderColor: tokens.borderStrong,
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxPanelH),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      EditorialBookmarkGlyph(
+                        saved: true,
+                        size: 12.5,
+                        cutoutColor: tokens.bgSurface,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '本帖书签目录 (${notes.length})',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.uiLabel.copyWith(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      if (widget.onOpenThreadCollections != null)
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            setState(() => _bookmarkDirectoryOpen = false);
+                            widget.onOpenThreadCollections!();
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 2,
+                            ),
+                            child: Text(
+                              '书册 ↗',
+                              style: type.metaMono.copyWith(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.accentPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Divider(height: 1, color: tokens.borderSubtle),
+                  const SizedBox(height: 4),
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: notes.length,
+                      separatorBuilder: (_, _) =>
+                          Divider(height: 1, color: tokens.borderSubtle),
+                      itemBuilder: (context, index) {
+                        final note = notes[index];
+                        final cached = widget.snapshot.entryIndexByPostId
+                            .containsKey(note.postId);
+                        final floorLabel = note.floor != null
+                            ? '#${note.floor}'
+                            : '#?';
+                        final snippet = note.hasNote
+                            ? note.noteText.trim()
+                            : note.plainText
+                                  .replaceAll(RegExp(r'\s+'), ' ')
+                                  .trim();
+                        return InkWell(
+                          onTap: () => _jumpToSavedNote(note),
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rXs,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 6,
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  floorLabel,
+                                  style: type.metaMono.copyWith(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: tokens.accentPrimary,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Row(
+                                        children: <Widget>[
+                                          Flexible(
+                                            child: Text(
+                                              note.authorName,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: type.uiLabel.copyWith(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                          if (!cached) ...<Widget>[
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              '快照',
+                                              style: type.metaMono.copyWith(
+                                                fontSize: 9.5,
+                                                color: tokens.inkMuted,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                      if (snippet.isNotEmpty) ...<Widget>[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          note.hasNote ? '✎ $snippet' : snippet,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: type.uiLabel.copyWith(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w400,
+                                            color: note.hasNote
+                                                ? tokens.inkPrimary
+                                                : tokens.inkSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
@@ -615,16 +865,20 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
         _fullRailHeight = availHeight;
 
         // H1 centered weighted floating island + monotonic magnifier optics.
+        final footerHeight = _footerHeight;
         final optical = MinimapOpticalLayout.compute(
           snapshot: widget.snapshot,
           topMargin: topMargin,
           availHeight: availHeight,
-          headerHeight: _headerHeight,
+          headerHeight: _headerHeight + footerHeight,
         );
         _dockTop = optical.dockTop;
         _dockHeight = optical.dockHeight;
-        final bodyTop = optical.bodyTop;
-        final bodyHeight = optical.bodyHeight;
+        final bodyTop = _dockTop + _headerHeight;
+        final bodyHeight = math.max(
+          40.0,
+          _dockHeight - _headerHeight - footerHeight,
+        );
 
         final target = widget.snapshot.resolveProgress(_activeProgress);
         final lensSlice = _slowMode
@@ -815,6 +1069,15 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                 dockAnimDuration: dockAnimDuration,
                 viewportStart: liveStart,
                 viewportEnd: liveEnd,
+              ),
+
+            // 5. Lightweight bookmark directory popover (`≡`) when toggled.
+            if (_bookmarkDirectoryOpen && widget.snapshot.savedCount > 0)
+              _buildBookmarkDirectoryOverlay(
+                tokens: tokens,
+                type: type,
+                overlayWidth: overlayWidth,
+                overlayHeight: overlayHeight,
               ),
           ],
         );
@@ -1082,6 +1345,11 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
               return;
             }
             final overlayPos = _globalToOverlayLocal(event.position);
+            // Let bottom bookmark bar buttons handle their own taps without starting scrub.
+            if (_footerHeight > 0 &&
+                overlayPos.dy >= _dockTop + _dockHeight - _footerHeight) {
+              return;
+            }
             _startScrub(overlayPos, overlayWidth);
           },
           onPointerMove: (event) {
@@ -1164,6 +1432,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
             child: _EdgeHandleCapsule(
               isSinglePage: widget.snapshot.isSinglePage,
               currentPage: widget.currentPage,
+              hasBookmarks: widget.snapshot.savedCount > 0,
               useDesktopKey: true,
             ),
           ),
@@ -1289,6 +1558,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                     child: _EdgeHandleCapsule(
                       isSinglePage: widget.snapshot.isSinglePage,
                       currentPage: widget.currentPage,
+                      hasBookmarks: widget.snapshot.savedCount > 0,
                     ),
                   ),
                 ),
@@ -1423,6 +1693,82 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                     ),
                   ),
                 ),
+                // Compact bookmark quick-jump footer (`🔖 N` + `≡`), strictly within fixed track width.
+                if (widget.snapshot.savedCount > 0)
+                  Container(
+                    key: const Key('minimap_bookmark_footer'),
+                    height: _bookmarkFooterHeight,
+                    decoration: BoxDecoration(
+                      color: tokens.accentPrimarySoft,
+                      border: Border(
+                        top: BorderSide(color: tokens.accentPrimaryBorder),
+                      ),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Tooltip(
+                            message:
+                                '循环跳至下一条已收楼 (${widget.snapshot.savedCount})',
+                            child: GestureDetector(
+                              key: const Key('minimap_bookmark_cycle_btn'),
+                              behavior: HitTestBehavior.opaque,
+                              onTap: _cycleNextBookmark,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: <Widget>[
+                                  EditorialBookmarkGlyph(
+                                    saved: true,
+                                    size: 10.5,
+                                    cutoutColor: tokens.bgSurface,
+                                  ),
+                                  const SizedBox(width: 2),
+                                  Text(
+                                    '${widget.snapshot.savedCount}',
+                                    maxLines: 1,
+                                    style: type.metaMono.copyWith(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: tokens.accentPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        Container(
+                          width: 1,
+                          height: 12,
+                          color: tokens.accentPrimaryBorder,
+                        ),
+                        Tooltip(
+                          message: '展开本帖书签目录',
+                          child: GestureDetector(
+                            key: const Key('minimap_bookmark_dir_btn'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => setState(
+                              () => _bookmarkDirectoryOpen =
+                                  !_bookmarkDirectoryOpen,
+                            ),
+                            child: SizedBox(
+                              width: 18,
+                              height: _bookmarkFooterHeight,
+                              child: Center(
+                                child: Icon(
+                                  FLucideIcons.list,
+                                  size: 11,
+                                  color: _bookmarkDirectoryOpen
+                                      ? tokens.accentPrimary
+                                      : tokens.inkSecondary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
               ],
             ),
           ],
@@ -1454,6 +1800,7 @@ class _EdgeHandleCapsule extends StatelessWidget {
   const _EdgeHandleCapsule({
     required this.isSinglePage,
     required this.currentPage,
+    this.hasBookmarks = false,
     this.useDesktopKey = false,
   });
 
@@ -1462,6 +1809,7 @@ class _EdgeHandleCapsule extends StatelessWidget {
 
   final bool isSinglePage;
   final int currentPage;
+  final bool hasBookmarks;
   final bool useDesktopKey;
 
   @override
@@ -1511,6 +1859,20 @@ class _EdgeHandleCapsule extends StatelessWidget {
                 right: 0,
                 height: 1,
                 child: ColoredBox(color: tokens.floatingTopHighlight),
+              ),
+            if (hasBookmarks)
+              Positioned(
+                key: const Key('minimap_handle_bookmark_dot'),
+                top: 3,
+                left: 3,
+                child: Container(
+                  width: 4.5,
+                  height: 4.5,
+                  decoration: BoxDecoration(
+                    color: tokens.accentPrimary,
+                    shape: BoxShape.circle,
+                  ),
+                ),
               ),
             if (isSinglePage)
               Column(
@@ -1755,6 +2117,31 @@ class _ThreadMinimapPainter extends CustomPainter {
             tokens.inkMuted.withValues(alpha: 0.75 * dimFactor),
           );
         }
+        // Uncached page bookmark pins: right-edge swallowtail clip + faint dashed leader.
+        for (final pin in slot.uncachedBookmarks) {
+          final py = (pin.progress * rect.height).clamp(y0 + 3.0, y1 - 3.0);
+          final dashPaint = Paint()
+            ..color = tokens.accentPrimary.withValues(alpha: 0.45 * dimFactor)
+            ..strokeWidth = 0.85;
+          for (
+            var dx = slotRect.left + 3.0;
+            dx < slotRect.right - 9.0;
+            dx += 4.0
+          ) {
+            canvas.drawLine(
+              Offset(dx, py),
+              Offset(math.min(slotRect.right - 9.0, dx + 2.0), py),
+              dashPaint,
+            );
+          }
+          _paintBookmarkClip(
+            canvas: canvas,
+            rightX: slotRect.right - 0.5,
+            centerY: py,
+            hasNote: pin.hasNote,
+            alpha: dimFactor,
+          );
+        }
       } else {
         for (var i = 0; i < slot.posts.length; i++) {
           final entry = slot.posts[i];
@@ -1886,6 +2273,12 @@ class _ThreadMinimapPainter extends CustomPainter {
 
     // Tier 1: Editorial miniature card (`rowH >= 15.5px`).
     if (rowH >= 15.5) {
+      if (entry.isBookmarked) {
+        fillPaint.color = tokens.accentPrimarySoft.withValues(
+          alpha: (tokens.isDark ? 0.55 : 0.65) * alpha,
+        );
+        canvas.drawRect(rowRect, fillPaint);
+      }
       if (drawBottomRule) {
         hairlinePaint.color = tokens.borderSubtle.withValues(
           alpha: 0.55 * alpha,
@@ -2016,19 +2409,53 @@ class _ThreadMinimapPainter extends CustomPainter {
       }
 
       // AI citation micro-dot at top-right corner (two-voice AI grammar).
+      // When the same floor is also bookmarked, offset AI dot downward so
+      // it never collides with the right-edge bookmark swallowtail clip.
+      if (entry.isBookmarked) {
+        _paintBookmarkClip(
+          canvas: canvas,
+          rightX: rowRect.right - 0.5,
+          centerY: contentTop + 3.2,
+          hasNote: entry.hasNote,
+          alpha: alpha,
+        );
+        if (entry.hasNote) {
+          // Short vermilion annotation stroke along bottom of miniature card.
+          fillPaint.color = tokens.accentPrimary.withValues(
+            alpha: 0.85 * alpha,
+          );
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromLTWH(
+                textLeft,
+                contentBottom - 1.5,
+                math.min(availTextW * 0.55, 16.0),
+                1.4,
+              ),
+              const Radius.circular(0.7),
+            ),
+            fillPaint,
+          );
+        }
+      }
       if (entry.isAiCited) {
         fillPaint.color = tokens.accentAi.withValues(alpha: alpha);
-        canvas.drawCircle(
-          Offset(rowRect.right - 3.0, contentTop + 2.2),
-          1.7,
-          fillPaint,
-        );
+        final aiY = entry.isBookmarked
+            ? math.min(contentBottom - 2.2, contentTop + 9.2)
+            : contentTop + 2.2;
+        canvas.drawCircle(Offset(rowRect.right - 3.0, aiY), 1.7, fillPaint);
       }
       return;
     }
 
     // Tier 2: Weighted 1–2 line micro-block (`6.5px <= rowH < 15.5px`).
     if (rowH >= 6.5) {
+      if (entry.isBookmarked) {
+        fillPaint.color = tokens.accentPrimarySoft.withValues(
+          alpha: (tokens.isDark ? 0.52 : 0.62) * alpha,
+        );
+        canvas.drawRect(rowRect, fillPaint);
+      }
       final padV = rowH * 0.16;
       final innerTop = rowRect.top + padV;
       final innerH = math.max(3.2, rowH - padV * 2);
@@ -2105,14 +2532,32 @@ class _ThreadMinimapPainter extends CustomPainter {
         );
       }
 
+      if (entry.isBookmarked) {
+        _paintBookmarkClip(
+          canvas: canvas,
+          rightX: rowRect.right - 0.5,
+          centerY: entry.isAiCited ? rowRect.top + 3.0 : cy,
+          hasNote: entry.hasNote,
+          alpha: alpha,
+        );
+      }
       if (entry.isAiCited) {
         fillPaint.color = tokens.accentAi.withValues(alpha: alpha);
-        canvas.drawCircle(Offset(rowRect.right - 2.3, cy), 1.5, fillPaint);
+        final aiY = entry.isBookmarked
+            ? math.min(rowRect.bottom - 2.0, cy + 2.6)
+            : cy;
+        canvas.drawCircle(Offset(rowRect.right - 2.3, aiY), 1.5, fillPaint);
       }
       return;
     }
 
     // Tier 3: High-density semantic ribbon (`rowH < 6.5px`).
+    if (entry.isBookmarked) {
+      fillPaint.color = tokens.accentPrimarySoft.withValues(
+        alpha: (tokens.isDark ? 0.50 : 0.60) * alpha,
+      );
+      canvas.drawRect(rowRect, fillPaint);
+    }
     final barH = math.max(1.2, rowH * 0.88);
     final cy = rowRect.top + rowH * 0.5;
 
@@ -2152,9 +2597,64 @@ class _ThreadMinimapPainter extends CustomPainter {
       );
     }
 
+    if (entry.isBookmarked) {
+      _paintBookmarkClip(
+        canvas: canvas,
+        rightX: rowRect.right - 0.5,
+        centerY: cy,
+        hasNote: entry.hasNote,
+        alpha: alpha,
+        compact: true,
+      );
+    }
+
     if (entry.isAiCited) {
       fillPaint.color = tokens.accentAi.withValues(alpha: alpha);
-      canvas.drawCircle(Offset(rowRect.right - 2.2, cy), 1.4, fillPaint);
+      final aiX = entry.isBookmarked
+          ? rowRect.right - 6.8
+          : rowRect.right - 2.2;
+      canvas.drawCircle(Offset(aiX, cy), 1.4, fillPaint);
+    }
+  }
+
+  /// Draws a right-edge vermilion swallowtail bookmark clip (`accentPrimary`),
+  /// with an inverted `inkOnAccent` micro-dot inside when `hasNote == true`.
+  void _paintBookmarkClip({
+    required Canvas canvas,
+    required double rightX,
+    required double centerY,
+    required bool hasNote,
+    required double alpha,
+    bool compact = false,
+  }) {
+    final w = compact ? 5.0 : 6.2;
+    final h = compact ? 3.8 : 5.2;
+    final top = centerY - h * 0.5;
+    final left = rightX - w;
+    final notchX = left + 1.8;
+    final path = Path()
+      ..moveTo(rightX, top)
+      ..lineTo(left, top)
+      ..lineTo(notchX, centerY)
+      ..lineTo(left, top + h)
+      ..lineTo(rightX, top + h)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = tokens.accentPrimary.withValues(alpha: alpha)
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true,
+    );
+    if (hasNote) {
+      canvas.drawCircle(
+        Offset(rightX - 1.9, centerY),
+        compact ? 0.85 : 1.05,
+        Paint()
+          ..color = tokens.inkOnAccent.withValues(alpha: alpha)
+          ..style = PaintingStyle.fill
+          ..isAntiAlias = true,
+      );
     }
   }
 
@@ -2433,6 +2933,122 @@ class _MinimapSidePreviewCard extends StatelessWidget {
     DejavuThemeTokens tokens,
     DejavuTypography type,
   ) {
+    final pin = target.uncachedBookmark;
+    if (pin != null) {
+      final note = pin.note;
+      final floorLabel = note.floor != null ? '#${note.floor}' : '#?';
+      final excerpt = note.plainText.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final notePreview = note.noteText.trim();
+      return Column(
+        key: const Key('minimap_uncached_snapshot_card'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              EditorialBookmarkGlyph(
+                saved: true,
+                hasNote: note.hasNote,
+                size: 13,
+                cutoutColor: tokens.bgSurface,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '第 ${target.page} 页未缓存 · 本机快照',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.metaMono.copyWith(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.accentPrimary,
+                  ),
+                ),
+              ),
+              Text(
+                floorLabel,
+                style: type.metaMono.copyWith(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: tokens.accentPrimary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Row(
+            children: <Widget>[
+              MonogramAvatar(
+                name: note.authorName,
+                seed: note.authorId,
+                size: 20,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  note.authorName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.uiLabel.copyWith(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (note.isOp)
+                _MicroStamp(
+                  label: 'OP',
+                  fg: tokens.accentPrimary,
+                  bg: tokens.accentPrimarySoft,
+                  border: tokens.accentPrimaryBorder,
+                ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Text(
+            excerpt.isEmpty ? '（无纯文本正文）' : excerpt,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: type.uiLabel.copyWith(
+              fontSize: 12,
+              height: 1.4,
+              fontWeight: FontWeight.w400,
+              color: tokens.inkPrimary,
+            ),
+          ),
+          if (notePreview.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
+              decoration: BoxDecoration(
+                color: tokens.bgSubtle,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                border: Border(
+                  left: BorderSide(color: tokens.accentPrimary, width: 2),
+                ),
+              ),
+              child: Text(
+                '✎ $notePreview',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: type.uiLabel.copyWith(
+                  fontSize: 11.5,
+                  height: 1.35,
+                  fontWeight: FontWeight.w400,
+                  color: tokens.inkPrimary,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 5),
+          Text(
+            '单击打开本机快照离线精读',
+            style: type.metaMono.copyWith(fontSize: 10, color: tokens.inkMuted),
+          ),
+        ],
+      );
+    }
+
     final range = target.slot.estimatedFloorRange;
     final rangeLabel = range != null
         ? '约 #${range.start}–#${range.end}'
@@ -2628,6 +3244,15 @@ class _MinimapSidePreviewCard extends StatelessWidget {
                       border: tokens.accentAiBorder,
                     ),
                   ],
+                  if (entry.isBookmarked) ...<Widget>[
+                    const SizedBox(width: 5),
+                    EditorialBookmarkGlyph(
+                      saved: true,
+                      hasNote: entry.hasNote,
+                      size: 12.5,
+                      cutoutColor: tokens.bgSurface,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -2687,6 +3312,47 @@ class _MinimapSidePreviewCard extends StatelessWidget {
             color: tokens.inkPrimary,
           ),
         ),
+        if (entry.notePreview != null &&
+            entry.notePreview!.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 7),
+          Container(
+            key: const Key('minimap_slow_card_note_preview'),
+            padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
+            decoration: BoxDecoration(
+              color: tokens.bgSubtle,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+              border: Border(
+                left: BorderSide(color: tokens.accentPrimary, width: 2),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  '✎ 我的批注',
+                  style: type.metaMono.copyWith(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.accentPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  entry.notePreview!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.uiLabel.copyWith(
+                    fontSize: 11.5,
+                    height: 1.35,
+                    fontWeight: FontWeight.w400,
+                    color: tokens.inkPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         if (entry.imageCount > 0) ...<Widget>[
           const SizedBox(height: 7),
           Row(
@@ -2815,6 +3481,15 @@ class _FastFloorRow extends StatelessWidget {
                   fontSize: 9.5,
                   color: tokens.semanticPositive,
                 ),
+              ),
+            ],
+            if (entry.isBookmarked) ...<Widget>[
+              const SizedBox(width: 4),
+              EditorialBookmarkGlyph(
+                saved: true,
+                hasNote: entry.hasNote,
+                size: 11,
+                cutoutColor: focused ? tokens.bgActive : tokens.bgSurface,
               ),
             ],
             if (entry.isAiCited) ...<Widget>[

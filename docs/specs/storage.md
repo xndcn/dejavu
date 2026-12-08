@@ -1,14 +1,15 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v11（统一活档案 `ai_living_artifact`、v10→v11 关注主题无损迁入、增量变化查询与本地记忆检索）
-> 核对日期：2026-12-07
+> 状态：Schema v12（新增 `forum_favorite_thread` 与 `local_post_note` 保护表、`CollectionsStore` 0ms 跨栏检索与防腐烂快照同步）
+> 核对日期：2026-12-08
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
 ## 实现锚点
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 20 表定义与数据库（Schema v11，支持 v1–v10 升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`packages/forum_store/test/intelligence_stores_test.dart` |
+| Drift 22 表定义与数据库（Schema v12，支持 v1–v11 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart` |
+| 主题收藏镜像与本机楼层永久快照存储（`CollectionsStore`） | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) | `packages/forum_store/test/collections_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | `ForumRepository.resolveReplyLanding` 按已存打开时间跨页找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
 | 按楼层 ID 批量读取缓存及按版本重解析 | [`ForumRepository.loadCachedPostsByIds`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart`、`apps/dejavu/test/reader_test.dart` |
@@ -84,3 +85,9 @@
   - `loadBoardDelta({boardIds, since, unreadOnly, minVelocity = 1.5, prevMaxTid, previouslyReportedReplyCounts, limit = 250})`：直接过滤置顶帖；结合 `prevMaxTid`（日内增量）与发帖日（每日首刊）拆清真·新帖，排除“未读老帖被顶”混入；双快照（`spanHours >= 0.08`）无论 `delta == 0` 或 `> 0` 均置 `measured = true` 绝不跌落估算分支，无双快照时移除 168h 上限并采用重力衰减 + `replyCount >= 5` 门槛消除老高楼误报；结合当日已报回复数做跨期增量去重/降权，并返回真实总数（`totalScanned`/`totalNew`/`totalSurging`/`totalUpdatedRead`）与 `maxObservedTid`。[增量回归](../../packages/forum_store/test/intelligence_stores_test.dart)
   - `searchLocalMemory({query, scope, days, limit})`：零网络检索 `ai_summary`、`ai_living_artifact` 与 `daily_read_log`。
   - `searchRemoteThreads(ForumSearchQuery, {cancellation})`：若 adapter 实现 `SearchForumAdapter` 则走远端搜索并与本地缓存合并去重，遇冷却或离线透明退化至本地 `searchCachedThreads` 并附带冷却秒数提示。
+
+## Schema v12 与收藏 / 读书笔记（`CollectionsStore`）
+
+- Schema v12 新增 `forum_favorite_thread`（4D4Y 远端主题收藏本地 SWR 镜像，主键 `(site_id, thread_id)`，索引 `forum_favorite_thread_order_idx`）与 `local_post_note`（独立整楼永久快照与 L1 批注表，主键 `(site_id, post_id)`，索引 `local_post_note_thread_idx`、`local_post_note_saved_idx`）；支持 v1–v11 无损迁移升级。[tables.dart](../../packages/forum_store/lib/src/tables.dart) · [database.dart](../../packages/forum_store/lib/src/database.dart)
+- **保护白名单与防腐烂快照契约**：`forum_favorite_thread` 与 `local_post_note` 均列入 `kProtectedTables`（[storage_inspector.dart](../../packages/forum_store/lib/src/storage_inspector.dart)），免疫 `CacheEvictor`（200 MiB）与 `HistoryPruner`；当 `ForumRepository._saveThreadPage` 经 `PageReconciler` 发现原楼内容哈希变化或被删除时，绝不覆盖或删除 `local_post_note` 中保存的原始 `content_json` / `plain_text` / `note_text`，仅更新 `live_status` 为 `'edited'` / `'deleted'`；读取低版本 `parser_version` 时支持按 `raw_html` 无损重解析。
+- [CollectionsStore](../../packages/forum_store/lib/src/collections_store.dart) 提供响应式流（`watchFavoriteThreadIds`、`watchFavoriteThreads` LEFT JOIN `thread_meta`/`read_state`/`ai_summary`/`local_post_note` 计数、`watchPostNotes`、`watchThreadPostNotes`、`watchCollectionCounts`）、0ms SQLite 下推跨栏瞬时搜索（`searchLocal`）、乐观增删与失败回滚、离线写操作防护，以及登出时的 `clearRemoteFavoritesMirror()` 防串号清理。[回归测试](../../packages/forum_store/test/collections_store_test.dart)

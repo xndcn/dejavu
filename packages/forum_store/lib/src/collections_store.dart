@@ -1,0 +1,1138 @@
+import 'package:drift/drift.dart';
+import 'package:forum_core/forum_core.dart';
+
+import 'database.dart';
+import 'reparser.dart';
+
+/// Read-model combining a remote `forum_favorite_thread` entry with any locally
+/// cached `thread_meta`, `read_state`, `ai_summary`, and `local_post_note` count.
+final class EnrichedFavoriteThread {
+  const EnrichedFavoriteThread({
+    required this.siteId,
+    required this.threadId,
+    required this.title,
+    required this.boardId,
+    required this.boardName,
+    required this.replyCount,
+    required this.pageOrder,
+    required this.syncedAt,
+    required this.hasLocalMeta,
+    this.favId,
+    this.lastPostAt,
+    this.lastPoster,
+    this.authorName,
+    this.authorId,
+    this.createdDate,
+    this.viewCount,
+    this.typeLabel,
+    this.hasImage = false,
+    this.hasAttachment = false,
+    this.isDigest = false,
+    this.tradeSignal,
+    this.lastReadPostId,
+    this.lastReadReplyCount,
+    this.lastOpenedAt,
+    this.hasAiSummary = false,
+    this.noteCount = 0,
+  });
+
+  final String siteId;
+  final String threadId;
+  final String? favId;
+  final String title;
+  final String boardId;
+  final String boardName;
+  final int replyCount;
+  final DateTime? lastPostAt;
+  final String? lastPoster;
+  final int pageOrder;
+  final DateTime syncedAt;
+
+  /// `true` when `thread_meta` exists locally (author, createdDate, flags known).
+  /// `false` for historical remote favorites never opened locally yet.
+  final bool hasLocalMeta;
+  final String? authorName;
+  final String? authorId;
+  final DateTime? createdDate;
+  final int? viewCount;
+  final String? typeLabel;
+  final bool hasImage;
+  final bool hasAttachment;
+  final bool isDigest;
+  final TradeSignal? tradeSignal;
+
+  final String? lastReadPostId;
+  final int? lastReadReplyCount;
+  final DateTime? lastOpenedAt;
+  final bool hasAiSummary;
+  final int noteCount;
+
+  /// Whether the user has never opened this thread locally.
+  bool get isUnread => lastOpenedAt == null;
+
+  /// Whether the thread has strictly more replies than when last read.
+  bool get hasNewReplies =>
+      lastOpenedAt != null &&
+      lastReadReplyCount != null &&
+      replyCount > lastReadReplyCount!;
+
+  /// Whether this thread is not yet caught up (unread or has new replies).
+  bool get isUncaughtUp => isUnread || hasNewReplies;
+
+  /// Builds a [ThreadSummary] suitable for rendering with `EditorialFeedRow`.
+  /// When [hasLocalMeta] is `false`, missing fields stay honest (empty authorId,
+  /// epoch-0 sentinel createdDate only as internal carrier; UI checks [hasLocalMeta]
+  /// and never renders fabricated dates).
+  ThreadSummary toThreadSummary() {
+    return ThreadSummary(
+      id: threadId,
+      boardId: boardId,
+      title: title,
+      typeLabel: typeLabel,
+      authorName: (hasLocalMeta && (authorName?.isNotEmpty ?? false))
+          ? authorName!
+          : '',
+      authorId: (hasLocalMeta && (authorId?.isNotEmpty ?? false))
+          ? authorId!
+          : '',
+      createdDate:
+          createdDate ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      replyCount: replyCount,
+      viewCount: viewCount ?? 0,
+      lastPostAt:
+          lastPostAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      lastPosterName: lastPoster ?? '',
+      hasImage: hasImage,
+      hasAttachment: hasAttachment,
+      isDigest: isDigest,
+      tradeSignal: tradeSignal,
+    );
+  }
+}
+
+/// Summary counters for the "我的 → 收藏" entry card & dual-tab badges.
+final class CollectionCounts {
+  const CollectionCounts({
+    required this.favoriteCount,
+    required this.uncaughtFavoriteCount,
+    required this.noteCount,
+    required this.annotatedNoteCount,
+  });
+
+  final int favoriteCount;
+  final int uncaughtFavoriteCount;
+  final int noteCount;
+  final int annotatedNoteCount;
+
+  int get total => favoriteCount + noteCount;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CollectionCounts &&
+      other.favoriteCount == favoriteCount &&
+      other.uncaughtFavoriteCount == uncaughtFavoriteCount &&
+      other.noteCount == noteCount &&
+      other.annotatedNoteCount == annotatedNoteCount;
+
+  @override
+  int get hashCode => Object.hash(
+    favoriteCount,
+    uncaughtFavoriteCount,
+    noteCount,
+    annotatedNoteCount,
+  );
+}
+
+/// Instant 0ms local search result across both tabs simultaneously.
+final class CollectionSearchResult {
+  const CollectionSearchResult({
+    required this.favorites,
+    required this.notes,
+    required this.favoriteMatchCount,
+    required this.noteMatchCount,
+  });
+
+  final List<EnrichedFavoriteThread> favorites;
+  final List<LocalPostNote> notes;
+  final int favoriteMatchCount;
+  final int noteMatchCount;
+}
+
+/// Sync result returned after refreshing remote 4D4Y favorites.
+final class FavoritesSyncResult {
+  const FavoritesSyncResult({
+    required this.totalSynced,
+    required this.pagesFetched,
+    required this.addedCount,
+    required this.removedCount,
+    required this.syncedAt,
+  });
+
+  final int totalSynced;
+  final int pagesFetched;
+  final int addedCount;
+  final int removedCount;
+  final DateTime syncedAt;
+
+  bool get hasChanges => addedCount > 0 || removedCount > 0;
+}
+
+/// Store for remote 4D4Y thread favorites (SWR local mirror) and permanent
+/// local post snapshots with L1 short annotations.
+class CollectionsStore {
+  CollectionsStore({
+    required this.db,
+    required this.adapter,
+    this.catalog,
+    this.reparser,
+    this.tradeEnabled,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? (() => DateTime.now().toUtc());
+
+  final DejavuDatabase db;
+  final ForumAdapter adapter;
+  final BoardCatalog? catalog;
+  final RawHtmlReparser? reparser;
+  final bool Function()? tradeEnabled;
+  final DateTime Function() _clock;
+
+  String get siteId => adapter.siteId;
+
+  bool get supportsRemoteFavorites =>
+      adapter is FavoriteForumAdapter &&
+      adapter.capabilities.contains(ForumCapability.favorites);
+
+  TradeExtension? get _trade => catalog == null
+      ? null
+      : TradeExtension(catalog!, enabled: tradeEnabled?.call() ?? true);
+
+  // ---------------------------------------------------------------------------
+  // Reactive streams
+  // ---------------------------------------------------------------------------
+
+  /// Watches the set of favorited `threadId`s for [siteId].
+  Stream<Set<String>> watchFavoriteThreadIds() {
+    final query = db.select(db.forumFavoriteThreadTable)
+      ..where((t) => t.siteId.equals(siteId));
+    return query.watch().map((rows) => rows.map((r) => r.threadId).toSet());
+  }
+
+  /// Watches enriched favorite threads (LEFT JOIN `thread_meta`, `read_state`,
+  /// `ai_summary`, and `local_post_note` count).
+  Stream<List<EnrichedFavoriteThread>> watchFavoriteThreads({
+    String? search,
+    String? boardId,
+    bool uncaughtOnly = false,
+  }) {
+    final normalizedSearch = search?.trim() ?? '';
+    final normalizedBoard = boardId?.trim();
+    final whereClauses = <String>['f.site_id = ?'];
+    final vars = <Variable<Object>>[Variable.withString(siteId)];
+
+    if (normalizedBoard != null && normalizedBoard.isNotEmpty) {
+      whereClauses.add("COALESCE(NULLIF(m.board_id, ''), f.board_id) = ?");
+      vars.add(Variable.withString(normalizedBoard));
+    }
+    if (normalizedSearch.isNotEmpty) {
+      for (final term in _splitTerms(normalizedSearch)) {
+        whereClauses.add(
+          '('
+          'instr(lower(f.title), lower(?)) > 0 OR '
+          "instr(lower(COALESCE(m.title, '')), lower(?)) > 0 OR "
+          "instr(lower(COALESCE(m.author_name, '')), lower(?)) > 0 OR "
+          "instr(lower(COALESCE(f.last_poster, '')), lower(?)) > 0 OR "
+          "instr(lower(COALESCE(m.last_poster_name, '')), lower(?)) > 0 OR "
+          'instr(lower(f.board_name), lower(?)) > 0'
+          ')',
+        );
+        for (var i = 0; i < 6; i++) {
+          vars.add(Variable.withString(term));
+        }
+      }
+    }
+
+    final sql =
+        '''
+      SELECT
+        f.site_id, f.thread_id, f.fav_id, f.title AS fav_title,
+        f.board_id AS fav_board_id, f.board_name AS fav_board_name,
+        f.reply_count AS fav_reply_count, f.last_post_at_ms AS fav_last_post_at_ms,
+        f.last_poster AS fav_last_poster, f.page_order, f.synced_at_ms,
+        m.thread_id AS meta_tid, m.board_id AS meta_board_id,
+        m.title AS meta_title, m.type_label AS meta_type_label,
+        m.author_name AS meta_author_name, m.author_id AS meta_author_id,
+        m.created_date_ms AS meta_created_date_ms,
+        m.reply_count AS meta_reply_count, m.view_count AS meta_view_count,
+        m.last_post_at_ms AS meta_last_post_at_ms,
+        m.last_poster_name AS meta_last_poster_name,
+        m.has_image AS meta_has_image, m.has_attachment AS meta_has_attachment,
+        m.is_digest AS meta_is_digest,
+        r.last_read_post_id, r.last_read_reply_count, r.last_opened_at_ms,
+        CASE WHEN s.thread_id IS NOT NULL THEN 1 ELSE 0 END AS has_ai_summary,
+        (SELECT COUNT(*) FROM local_post_note n
+         WHERE n.site_id = f.site_id AND n.thread_id = f.thread_id) AS note_count
+      FROM forum_favorite_thread f
+      LEFT JOIN thread_meta m
+        ON m.site_id = f.site_id AND m.thread_id = f.thread_id
+      LEFT JOIN read_state r
+        ON r.site_id = f.site_id AND r.thread_id = f.thread_id
+      LEFT JOIN ai_summary s
+        ON s.site_id = f.site_id AND s.thread_id = f.thread_id
+      WHERE ${whereClauses.join(' AND ')}
+      ORDER BY f.page_order ASC, COALESCE(f.last_post_at_ms, m.last_post_at_ms, 0) DESC
+    ''';
+
+    return db
+        .customSelect(
+          sql,
+          variables: vars,
+          readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+            db.forumFavoriteThreadTable,
+            db.threadMetaTable,
+            db.readStateTable,
+            db.aiSummaryTable,
+            db.localPostNoteTable,
+          },
+        )
+        .watch()
+        .map((rows) {
+          final items = rows.map(_mapEnrichedFavoriteRow).toList();
+          if (uncaughtOnly) {
+            return items.where((item) => item.isUncaughtUp).toList();
+          }
+          return items;
+        });
+  }
+
+  /// Watches all local post snapshots/notes for [siteId] with optional search
+  /// and annotation filter (SQLite-pushed literal case-insensitive substring).
+  Stream<List<LocalPostNote>> watchPostNotes({
+    String? search,
+    bool annotatedOnly = false,
+  }) {
+    final query = _buildPostNotesQuery(
+      search: search,
+      annotatedOnly: annotatedOnly,
+    );
+    return query.watch().asyncMap(_mapNoteRows);
+  }
+
+  /// Watches all local post snapshots/notes belonging to a single thread, ordered
+  /// by floor ascending (then savedAt ascending).
+  Stream<List<LocalPostNote>> watchThreadPostNotes(String threadId) {
+    final query = db.select(db.localPostNoteTable)
+      ..where((t) => t.siteId.equals(siteId) & t.threadId.equals(threadId))
+      ..orderBy([
+        (t) => OrderingTerm.asc(t.floor),
+        (t) => OrderingTerm.asc(t.savedAtMs),
+      ]);
+    return query.watch().asyncMap(_mapNoteRows);
+  }
+
+  /// Lightweight table-change notification stream (zero active Drift query
+  /// subscription) so callers can refresh counts without holding an open
+  /// Drift `watchSingle` query during test teardown.
+  Stream<void> get collectionChanges => db
+      .tableUpdates(
+        TableUpdateQuery.onAllTables([
+          db.forumFavoriteThreadTable,
+          db.localPostNoteTable,
+          db.readStateTable,
+          db.threadMetaTable,
+        ]),
+      )
+      .map((_) {});
+
+  /// One-shot query for summary counts (`favoriteCount`, `uncaughtFavoriteCount`,
+  /// `noteCount`, `annotatedNoteCount`).
+  Future<CollectionCounts> loadCollectionCounts() async {
+    const sql = '''
+      SELECT
+        (SELECT COUNT(*) FROM forum_favorite_thread f WHERE f.site_id = ?) AS fav_count,
+        (SELECT COUNT(*) FROM forum_favorite_thread f
+         LEFT JOIN thread_meta m
+           ON m.site_id = f.site_id AND m.thread_id = f.thread_id
+         LEFT JOIN read_state r
+           ON r.site_id = f.site_id AND r.thread_id = f.thread_id
+         WHERE f.site_id = ?
+           AND (
+             r.last_opened_at_ms IS NULL OR
+             (r.last_read_reply_count IS NOT NULL AND
+              MAX(f.reply_count, COALESCE(m.reply_count, 0)) > r.last_read_reply_count)
+           )
+        ) AS uncaught_count,
+        (SELECT COUNT(*) FROM local_post_note n WHERE n.site_id = ?) AS note_count,
+        (SELECT COUNT(*) FROM local_post_note n
+         WHERE n.site_id = ? AND LENGTH(TRIM(n.note_text)) > 0) AS annotated_count
+    ''';
+    final row = await db
+        .customSelect(
+          sql,
+          variables: <Variable<Object>>[
+            Variable.withString(siteId),
+            Variable.withString(siteId),
+            Variable.withString(siteId),
+            Variable.withString(siteId),
+          ],
+        )
+        .getSingle();
+    return CollectionCounts(
+      favoriteCount: row.read<int>('fav_count'),
+      uncaughtFavoriteCount: row.read<int>('uncaught_count'),
+      noteCount: row.read<int>('note_count'),
+      annotatedNoteCount: row.read<int>('annotated_count'),
+    );
+  }
+
+  /// Watches summary counts for the "我的" Collections card & tabs.
+  Stream<CollectionCounts> watchCollectionCounts() {
+    const sql = '''
+      SELECT
+        (SELECT COUNT(*) FROM forum_favorite_thread f WHERE f.site_id = ?) AS fav_count,
+        (SELECT COUNT(*) FROM forum_favorite_thread f
+         LEFT JOIN thread_meta m
+           ON m.site_id = f.site_id AND m.thread_id = f.thread_id
+         LEFT JOIN read_state r
+           ON r.site_id = f.site_id AND r.thread_id = f.thread_id
+         WHERE f.site_id = ?
+           AND (
+             r.last_opened_at_ms IS NULL OR
+             (r.last_read_reply_count IS NOT NULL AND
+              MAX(f.reply_count, COALESCE(m.reply_count, 0)) > r.last_read_reply_count)
+           )
+        ) AS uncaught_count,
+        (SELECT COUNT(*) FROM local_post_note n WHERE n.site_id = ?) AS note_count,
+        (SELECT COUNT(*) FROM local_post_note n
+         WHERE n.site_id = ? AND LENGTH(TRIM(n.note_text)) > 0) AS annotated_count
+    ''';
+    return db
+        .customSelect(
+          sql,
+          variables: <Variable<Object>>[
+            Variable.withString(siteId),
+            Variable.withString(siteId),
+            Variable.withString(siteId),
+            Variable.withString(siteId),
+          ],
+          readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+            db.forumFavoriteThreadTable,
+            db.threadMetaTable,
+            db.readStateTable,
+            db.localPostNoteTable,
+          },
+        )
+        .watchSingle()
+        .map(
+          (row) => CollectionCounts(
+            favoriteCount: row.read<int>('fav_count'),
+            uncaughtFavoriteCount: row.read<int>('uncaught_count'),
+            noteCount: row.read<int>('note_count'),
+            annotatedNoteCount: row.read<int>('annotated_count'),
+          ),
+        );
+  }
+
+  /// Zero-network 0ms instant search across both `forum_favorite_thread` and
+  /// `local_post_note`, returning items and exact match counts for both tabs.
+  Future<CollectionSearchResult> searchLocal({
+    required String query,
+    String? boardId,
+    bool uncaughtOnly = false,
+    bool annotatedOnly = false,
+  }) async {
+    final favorites = await watchFavoriteThreads(
+      search: query,
+      boardId: boardId,
+      uncaughtOnly: uncaughtOnly,
+    ).first;
+    final notes = await watchPostNotes(
+      search: query,
+      annotatedOnly: annotatedOnly,
+    ).first;
+    return CollectionSearchResult(
+      favorites: favorites,
+      notes: notes,
+      favoriteMatchCount: favorites.length,
+      noteMatchCount: notes.length,
+    );
+  }
+
+  /// Loads the latest synced timestamp for remote favorites (`null` if never synced).
+  Future<DateTime?> loadLastFavoritesSyncedAt() async {
+    final row = await db
+        .customSelect(
+          'SELECT MAX(synced_at_ms) AS max_ts FROM forum_favorite_thread WHERE site_id = ?',
+          variables: <Variable<Object>>[Variable.withString(siteId)],
+        )
+        .getSingle();
+    final ms = row.readNullable<int>('max_ts');
+    if (ms == null) return null;
+    return DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Remote 4D4Y thread favorites sync & optimistic mutations
+  // ---------------------------------------------------------------------------
+
+  /// Syncs remote 4D4Y thread favorites into `forum_favorite_thread` in a single
+  /// transaction. Follows pagination up to [maxPages] (default 10).
+  Future<FavoritesSyncResult> syncRemoteFavorites({
+    int maxPages = 10,
+    ForumCancellation? cancellation,
+  }) async {
+    final favAdapter = adapter;
+    if (favAdapter is! FavoriteForumAdapter) {
+      throw UnsupportedError('当前站点适配器不支持远端主题收藏');
+    }
+
+    final collected = <FavoriteThreadEntry>[];
+    final seenTids = <String>{};
+    String? nextPath;
+    var pagesFetched = 0;
+
+    for (var page = 1; page <= maxPages; page++) {
+      if (cancellation?.isCancelled == true) {
+        throw const NetworkException('收藏同步已取消');
+      }
+      final result = await favAdapter.fetchFavoriteThreads(
+        page: page,
+        pagePath: nextPath,
+        cancellation: cancellation,
+      );
+      pagesFetched++;
+      for (final entry in result.items) {
+        if (seenTids.add(entry.threadId)) {
+          collected.add(entry);
+        }
+      }
+      final next = result.nextPagePath?.trim();
+      if (next == null || next.isEmpty || page >= result.totalPages) {
+        break;
+      }
+      nextPath = next;
+    }
+
+    final now = _clock();
+    final nowMs = now.millisecondsSinceEpoch;
+    var added = 0;
+    var removed = 0;
+
+    await db.transaction(() async {
+      final existingRows = await (db.select(
+        db.forumFavoriteThreadTable,
+      )..where((t) => t.siteId.equals(siteId))).get();
+      final existingIds = existingRows.map((r) => r.threadId).toSet();
+      final freshIds = collected.map((e) => e.threadId).toSet();
+
+      added = freshIds.difference(existingIds).length;
+      removed = existingIds.difference(freshIds).length;
+
+      // Replace site snapshot atomically so removals on web are reflected cleanly.
+      await (db.delete(
+        db.forumFavoriteThreadTable,
+      )..where((t) => t.siteId.equals(siteId))).go();
+
+      for (var i = 0; i < collected.length; i++) {
+        final item = collected[i];
+        await db
+            .into(db.forumFavoriteThreadTable)
+            .insert(
+              ForumFavoriteThreadTableCompanion.insert(
+                siteId: siteId,
+                threadId: item.threadId,
+                favId: Value<String?>(item.favId),
+                title: item.title,
+                boardId: item.boardId,
+                boardName: item.boardName,
+                replyCount: Value<int>(item.replyCount),
+                lastPostAtMs: Value<int?>(
+                  item.lastPostAt?.toUtc().millisecondsSinceEpoch,
+                ),
+                lastPoster: Value<String?>(item.lastPoster),
+                pageOrder: Value<int>(i),
+                syncedAtMs: nowMs,
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+      }
+    });
+
+    return FavoritesSyncResult(
+      totalSynced: collected.length,
+      pagesFetched: pagesFetched,
+      addedCount: added,
+      removedCount: removed,
+      syncedAt: now,
+    );
+  }
+
+  /// Optimistically adds [threadId] to local favorites mirror, then commits to
+  /// 4D4Y. Rolls back cleanly on any failure and rethrows.
+  Future<void> addFavoriteThread({
+    required String threadId,
+    required String title,
+    String boardId = '',
+    String boardName = '',
+    int replyCount = 0,
+    DateTime? lastPostAt,
+    String? lastPoster,
+    bool isOffline = false,
+    ForumCancellation? cancellation,
+  }) async {
+    if (isOffline) {
+      throw const NetworkException('离线时暂不可更改 4D4Y 远端收藏');
+    }
+    final favAdapter = adapter;
+    if (favAdapter is! FavoriteForumAdapter) {
+      throw UnsupportedError('当前站点适配器不支持远端主题收藏');
+    }
+
+    final existing =
+        await (db.select(db.forumFavoriteThreadTable)..where(
+              (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
+            ))
+            .getSingleOrNull();
+
+    final nowMs = _clock().millisecondsSinceEpoch;
+    final resolvedBoardName = boardName.isNotEmpty
+        ? boardName
+        : _boardNameFor(boardId);
+
+    // Optimistic insert at top (pageOrder = minOrder - 1).
+    await db.transaction(() async {
+      final minRow = await db
+          .customSelect(
+            'SELECT MIN(page_order) AS min_ord FROM forum_favorite_thread WHERE site_id = ?',
+            variables: <Variable<Object>>[Variable.withString(siteId)],
+          )
+          .getSingle();
+      final nextOrder = (minRow.readNullable<int>('min_ord') ?? 0) - 1;
+      await db
+          .into(db.forumFavoriteThreadTable)
+          .insertOnConflictUpdate(
+            ForumFavoriteThreadTableCompanion.insert(
+              siteId: siteId,
+              threadId: threadId,
+              favId: Value<String?>(existing?.favId ?? threadId),
+              title: title.isNotEmpty ? title : (existing?.title ?? threadId),
+              boardId: boardId.isNotEmpty ? boardId : (existing?.boardId ?? ''),
+              boardName: resolvedBoardName.isNotEmpty
+                  ? resolvedBoardName
+                  : (existing?.boardName ?? ''),
+              replyCount: Value<int>(replyCount),
+              lastPostAtMs: Value<int?>(
+                lastPostAt?.toUtc().millisecondsSinceEpoch ??
+                    existing?.lastPostAtMs,
+              ),
+              lastPoster: Value<String?>(lastPoster ?? existing?.lastPoster),
+              pageOrder: Value<int>(existing?.pageOrder ?? nextOrder),
+              syncedAtMs: nowMs,
+            ),
+          );
+    });
+
+    try {
+      await favAdapter.addThreadFavorite(threadId, cancellation: cancellation);
+    } catch (_) {
+      // Roll back optimistic insert on error.
+      await db.transaction(() async {
+        if (existing == null) {
+          await (db.delete(db.forumFavoriteThreadTable)..where(
+                (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
+              ))
+              .go();
+        } else {
+          await db
+              .into(db.forumFavoriteThreadTable)
+              .insertOnConflictUpdate(existing.toCompanion(true));
+        }
+      });
+      rethrow;
+    }
+  }
+
+  /// Optimistically removes [threadId] from local favorites mirror, then commits
+  /// to 4D4Y. Rolls back cleanly on any failure and rethrows.
+  Future<void> removeFavoriteThread(
+    String threadId, {
+    bool isOffline = false,
+    ForumCancellation? cancellation,
+  }) async {
+    if (isOffline) {
+      throw const NetworkException('离线时暂不可更改 4D4Y 远端收藏');
+    }
+    final favAdapter = adapter;
+    if (favAdapter is! FavoriteForumAdapter) {
+      throw UnsupportedError('当前站点适配器不支持远端主题收藏');
+    }
+
+    final existing =
+        await (db.select(db.forumFavoriteThreadTable)..where(
+              (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
+            ))
+            .getSingleOrNull();
+
+    await (db.delete(db.forumFavoriteThreadTable)
+          ..where((t) => t.siteId.equals(siteId) & t.threadId.equals(threadId)))
+        .go();
+
+    try {
+      await favAdapter.removeThreadFavorite(
+        threadId,
+        favId: existing?.favId,
+        cancellation: cancellation,
+      );
+    } catch (_) {
+      if (existing != null) {
+        await db
+            .into(db.forumFavoriteThreadTable)
+            .insertOnConflictUpdate(existing.toCompanion(true));
+      }
+      rethrow;
+    }
+  }
+
+  /// Clears only the remote favorites mirror (called on logout / account switch)
+  /// while preserving local post snapshots (`local_post_note`) unless explicitly
+  /// requested otherwise.
+  Future<void> clearRemoteFavoritesMirror() async {
+    await (db.delete(
+      db.forumFavoriteThreadTable,
+    )..where((t) => t.siteId.equals(siteId))).go();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Permanent local post snapshots & L1 short notes
+  // ---------------------------------------------------------------------------
+
+  /// Saves a full permanent snapshot of [post] into `local_post_note` (immune
+  /// to `CacheEvictor` and `HistoryPruner`). Preserves existing `savedAt` and
+  /// `noteText` if already saved unless [noteText] is explicitly supplied.
+  Future<LocalPostNote> savePostNote({
+    required String threadId,
+    required String threadTitle,
+    required String boardId,
+    required Post post,
+    String? boardName,
+    int? page,
+    bool? isOp,
+    String? noteText,
+  }) async {
+    final now = _clock();
+    final nowMs = now.millisecondsSinceEpoch;
+    final images = post.content.collectImages();
+    final coverImage = images.isEmpty
+        ? null
+        : (images.first.thumbUrl?.isNotEmpty == true
+              ? images.first.thumbUrl
+              : images.first.url);
+    final plainText = post.content.plainText();
+    final parserVersion = reparser?.currentParserVersion ?? 1;
+    final resolvedBoardName = (boardName != null && boardName.trim().isNotEmpty)
+        ? boardName.trim()
+        : _boardNameFor(boardId);
+
+    final existing =
+        await (db.select(
+              db.localPostNoteTable,
+            )..where((t) => t.siteId.equals(siteId) & t.postId.equals(post.id)))
+            .getSingleOrNull();
+
+    final effectiveSavedAtMs = existing?.savedAtMs ?? nowMs;
+    final effectiveNoteText = noteText ?? existing?.noteText ?? '';
+    final effectiveIsOp = isOp ?? (post.floor == 1);
+
+    final companion = LocalPostNoteTableCompanion.insert(
+      siteId: siteId,
+      threadId: threadId,
+      postId: post.id,
+      floor: Value<int?>(post.floor ?? existing?.floor),
+      page: Value<int?>(page ?? existing?.page),
+      boardId: boardId,
+      boardName: resolvedBoardName,
+      threadTitle: threadTitle.isNotEmpty
+          ? threadTitle
+          : (existing?.threadTitle ?? ''),
+      authorId: post.authorId,
+      authorName: post.authorName,
+      isOp: Value<bool>(effectiveIsOp),
+      postedAtMs: post.postedAt.toUtc().millisecondsSinceEpoch,
+      savedAtMs: effectiveSavedAtMs,
+      updatedAtMs: nowMs,
+      contentJson: ContentCodec.encode(post.content),
+      rawHtml: Value<String>(post.rawHtml),
+      parserVersion: Value<int>(parserVersion),
+      contentHash: post.contentHash,
+      plainText: plainText,
+      noteText: Value<String>(effectiveNoteText),
+      imageCount: Value<int>(images.length),
+      coverImageUrl: Value<String?>(coverImage),
+      clientTag: Value<String?>(post.clientTag),
+      liveStatus: Value<String>(existing?.liveStatus ?? 'ok'),
+      liveCheckedAtMs: Value<int?>(existing?.liveCheckedAtMs),
+    );
+
+    await db.into(db.localPostNoteTable).insertOnConflictUpdate(companion);
+
+    return LocalPostNote(
+      siteId: siteId,
+      threadId: threadId,
+      postId: post.id,
+      floor: post.floor ?? existing?.floor,
+      page: page ?? existing?.page,
+      boardId: boardId,
+      boardName: resolvedBoardName,
+      threadTitle: threadTitle.isNotEmpty
+          ? threadTitle
+          : (existing?.threadTitle ?? ''),
+      authorId: post.authorId,
+      authorName: post.authorName,
+      isOp: effectiveIsOp,
+      postedAt: post.postedAt.toUtc(),
+      savedAt: DateTime.fromMillisecondsSinceEpoch(
+        effectiveSavedAtMs,
+        isUtc: true,
+      ),
+      updatedAt: now,
+      content: post.content,
+      plainText: plainText,
+      contentHash: post.contentHash,
+      noteText: effectiveNoteText,
+      imageCount: images.length,
+      coverImageUrl: coverImage,
+      clientTag: post.clientTag,
+      liveStatus: LocalPostNoteLiveStatus.parse(existing?.liveStatus),
+      liveEditedAt: existing?.liveCheckedAtMs == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(
+              existing!.liveCheckedAtMs!,
+              isUtc: true,
+            ),
+      rawHtml: post.rawHtml,
+      parserVersion: parserVersion,
+    );
+  }
+
+  /// Restores a previously deleted [LocalPostNote] verbatim (used by `[撤销]`).
+  Future<void> restorePostNote(LocalPostNote note) async {
+    await db
+        .into(db.localPostNoteTable)
+        .insertOnConflictUpdate(
+          LocalPostNoteTableCompanion.insert(
+            siteId: note.siteId,
+            threadId: note.threadId,
+            postId: note.postId,
+            floor: Value<int?>(note.floor),
+            page: Value<int?>(note.page),
+            boardId: note.boardId,
+            boardName: note.boardName,
+            threadTitle: note.threadTitle,
+            authorId: note.authorId,
+            authorName: note.authorName,
+            isOp: Value<bool>(note.isOp),
+            postedAtMs: note.postedAt.toUtc().millisecondsSinceEpoch,
+            savedAtMs: note.savedAt.toUtc().millisecondsSinceEpoch,
+            updatedAtMs: note.updatedAt.toUtc().millisecondsSinceEpoch,
+            contentJson: ContentCodec.encode(note.content),
+            rawHtml: Value<String>(note.rawHtml),
+            parserVersion: Value<int>(
+              note.parserVersion > 0 ? note.parserVersion : 1,
+            ),
+            contentHash: note.contentHash,
+            plainText: note.plainText,
+            noteText: Value<String>(note.noteText),
+            imageCount: Value<int>(note.imageCount),
+            coverImageUrl: Value<String?>(note.coverImageUrl),
+            clientTag: Value<String?>(note.clientTag),
+            liveStatus: Value<String>(note.liveStatus.name),
+            liveCheckedAtMs: Value<int?>(
+              note.liveEditedAt?.toUtc().millisecondsSinceEpoch,
+            ),
+          ),
+        );
+  }
+
+  /// Updates only the L1 short annotation (`noteText`) on an existing snapshot.
+  /// Passing empty/whitespace-only clears the note while keeping the snapshot.
+  Future<void> updateNoteText(String postId, String noteText) async {
+    final nowMs = _clock().millisecondsSinceEpoch;
+    await (db.update(
+      db.localPostNoteTable,
+    )..where((t) => t.siteId.equals(siteId) & t.postId.equals(postId))).write(
+      LocalPostNoteTableCompanion(
+        noteText: Value<String>(noteText.trim()),
+        updatedAtMs: Value<int>(nowMs),
+      ),
+    );
+  }
+
+  /// Removes a single local post snapshot & note. Returns the removed record so
+  /// callers can offer one-tap `[撤销]`.
+  Future<LocalPostNote?> deletePostNote(String postId) async {
+    final existing =
+        await (db.select(db.localPostNoteTable)
+              ..where((t) => t.siteId.equals(siteId) & t.postId.equals(postId)))
+            .getSingleOrNull();
+    if (existing == null) return null;
+    final mapped = await _rowToNote(existing);
+    await (db.delete(
+      db.localPostNoteTable,
+    )..where((t) => t.siteId.equals(siteId) & t.postId.equals(postId))).go();
+    return mapped;
+  }
+
+  /// Reads a single local post snapshot by [postId].
+  Future<LocalPostNote?> loadPostNote(String postId) async {
+    final row =
+        await (db.select(db.localPostNoteTable)
+              ..where((t) => t.siteId.equals(siteId) & t.postId.equals(postId)))
+            .getSingleOrNull();
+    if (row == null) return null;
+    return _rowToNote(row);
+  }
+
+  /// Loads the latest cached live post text from `post_cache` so the UI can
+  /// display an optional lightweight diff hint when `liveStatus == edited`.
+  Future<String?> loadLiveCachedPlainText(String postId) async {
+    final row =
+        await (db.select(db.postCacheTable)
+              ..where((t) => t.siteId.equals(siteId) & t.postId.equals(postId)))
+            .getSingleOrNull();
+    if (row == null || row.isDeleted) return null;
+    try {
+      final content = ContentCodec.decode(row.contentJson);
+      return content.plainText();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Internals
+  // ---------------------------------------------------------------------------
+
+  SimpleSelectStatement<$LocalPostNoteTableTable, LocalPostNoteRow>
+  _buildPostNotesQuery({String? search, bool annotatedOnly = false}) {
+    final normalizedSearch = search?.trim() ?? '';
+    return db.select(db.localPostNoteTable)
+      ..where((t) {
+        Expression<bool> expr = t.siteId.equals(siteId);
+        if (annotatedOnly) {
+          expr =
+              expr &
+              const CustomExpression<bool>('LENGTH(TRIM(note_text)) > 0');
+        }
+        if (normalizedSearch.isNotEmpty) {
+          for (final term in _splitTerms(normalizedSearch)) {
+            final floorNum = term.startsWith('#')
+                ? int.tryParse(term.substring(1))
+                : int.tryParse(term);
+            Expression<bool> termExpr =
+                t.threadTitle.lower().contains(term) |
+                t.authorName.lower().contains(term) |
+                t.boardName.lower().contains(term) |
+                t.plainText.lower().contains(term) |
+                t.noteText.lower().contains(term);
+            if (floorNum != null) {
+              termExpr = termExpr | t.floor.equals(floorNum);
+            }
+            expr = expr & termExpr;
+          }
+        }
+        return expr;
+      })
+      ..orderBy([(t) => OrderingTerm.desc(t.savedAtMs)]);
+  }
+
+  Future<List<LocalPostNote>> _mapNoteRows(List<LocalPostNoteRow> rows) async {
+    final out = <LocalPostNote>[];
+    for (final row in rows) {
+      out.add(await _rowToNote(row));
+    }
+    return out;
+  }
+
+  Future<LocalPostNote> _rowToNote(LocalPostNoteRow row) async {
+    var content = ContentCodec.decode(row.contentJson);
+    var plainText = row.plainText;
+    var parserVersion = row.parserVersion;
+
+    final activeReparser = reparser;
+    if (activeReparser != null &&
+        row.rawHtml.isNotEmpty &&
+        row.parserVersion < activeReparser.currentParserVersion) {
+      try {
+        final reparsed = await activeReparser.reparse(row.rawHtml);
+        content = reparsed.content;
+        plainText = content.plainText();
+        parserVersion = activeReparser.currentParserVersion;
+        // Write back upgraded parse representation while keeping original
+        // snapshot `contentHash`, `rawHtml`, `noteText`, and `liveStatus` intact.
+        await (db.update(db.localPostNoteTable)..where(
+              (t) =>
+                  t.siteId.equals(row.siteId) &
+                  t.postId.equals(row.postId) &
+                  t.rawHtml.equals(row.rawHtml) &
+                  t.parserVersion.equals(row.parserVersion),
+            ))
+            .write(
+              LocalPostNoteTableCompanion(
+                contentJson: Value<String>(ContentCodec.encode(content)),
+                plainText: Value<String>(plainText),
+                parserVersion: Value<int>(parserVersion),
+              ),
+            );
+      } catch (_) {
+        // Keep stored Content JSON if reparse fails.
+      }
+    }
+
+    return LocalPostNote(
+      siteId: row.siteId,
+      threadId: row.threadId,
+      postId: row.postId,
+      floor: row.floor,
+      page: row.page,
+      boardId: row.boardId,
+      boardName: row.boardName.isNotEmpty
+          ? row.boardName
+          : _boardNameFor(row.boardId),
+      threadTitle: row.threadTitle,
+      authorId: row.authorId,
+      authorName: row.authorName,
+      isOp: row.isOp,
+      postedAt: DateTime.fromMillisecondsSinceEpoch(
+        row.postedAtMs,
+        isUtc: true,
+      ),
+      savedAt: DateTime.fromMillisecondsSinceEpoch(row.savedAtMs, isUtc: true),
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(
+        row.updatedAtMs,
+        isUtc: true,
+      ),
+      content: content,
+      plainText: plainText,
+      contentHash: row.contentHash,
+      noteText: row.noteText,
+      imageCount: row.imageCount,
+      coverImageUrl: row.coverImageUrl,
+      clientTag: row.clientTag,
+      liveStatus: LocalPostNoteLiveStatus.parse(row.liveStatus),
+      liveEditedAt: row.liveCheckedAtMs == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(
+              row.liveCheckedAtMs!,
+              isUtc: true,
+            ),
+      rawHtml: row.rawHtml,
+      parserVersion: parserVersion,
+    );
+  }
+
+  EnrichedFavoriteThread _mapEnrichedFavoriteRow(QueryRow row) {
+    final siteId = row.read<String>('site_id');
+    final threadId = row.read<String>('thread_id');
+    final metaTid = row.readNullable<String>('meta_tid');
+    final hasLocalMeta = metaTid != null && metaTid.isNotEmpty;
+
+    final favBoardId = row.read<String>('fav_board_id');
+    final metaBoardId = row.readNullable<String>('meta_board_id') ?? '';
+    final boardId = metaBoardId.isNotEmpty ? metaBoardId : favBoardId;
+
+    final favBoardName = row.read<String>('fav_board_name');
+    final boardName = favBoardName.isNotEmpty
+        ? favBoardName
+        : _boardNameFor(boardId);
+
+    final favTitle = row.read<String>('fav_title');
+    final metaTitle = row.readNullable<String>('meta_title') ?? '';
+    final title = metaTitle.isNotEmpty ? metaTitle : favTitle;
+
+    final favReplies = row.read<int>('fav_reply_count');
+    final metaReplies = row.readNullable<int>('meta_reply_count') ?? 0;
+    final replyCount = favReplies >= metaReplies ? favReplies : metaReplies;
+
+    final favLastPostMs = row.readNullable<int>('fav_last_post_at_ms');
+    final metaLastPostMs = row.readNullable<int>('meta_last_post_at_ms');
+    final bestLastPostMs = _maxNullable(favLastPostMs, metaLastPostMs);
+
+    final favLastPoster = row.readNullable<String>('fav_last_poster');
+    final metaLastPoster = row.readNullable<String>('meta_last_poster_name');
+    final lastPoster = (favLastPoster != null && favLastPoster.isNotEmpty)
+        ? favLastPoster
+        : ((metaLastPoster != null && metaLastPoster.isNotEmpty)
+              ? metaLastPoster
+              : null);
+
+    final createdMs = row.readNullable<int>('meta_created_date_ms');
+    final openedMs = row.readNullable<int>('last_opened_at_ms');
+
+    final trade = _trade;
+    final tradeSignal = (trade != null && trade.applies(boardId))
+        ? TradeSignalExtractor.extract(title)
+        : null;
+
+    return EnrichedFavoriteThread(
+      siteId: siteId,
+      threadId: threadId,
+      favId: row.readNullable<String>('fav_id'),
+      title: title,
+      boardId: boardId,
+      boardName: boardName,
+      replyCount: replyCount,
+      lastPostAt: bestLastPostMs == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(bestLastPostMs, isUtc: true),
+      lastPoster: lastPoster,
+      pageOrder: row.read<int>('page_order'),
+      syncedAt: DateTime.fromMillisecondsSinceEpoch(
+        row.read<int>('synced_at_ms'),
+        isUtc: true,
+      ),
+      hasLocalMeta: hasLocalMeta,
+      authorName: row.readNullable<String>('meta_author_name'),
+      authorId: row.readNullable<String>('meta_author_id'),
+      createdDate: createdMs == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(createdMs, isUtc: true),
+      viewCount: row.readNullable<int>('meta_view_count'),
+      typeLabel: row.readNullable<String>('meta_type_label'),
+      hasImage: row.readNullable<bool>('meta_has_image') ?? false,
+      hasAttachment: row.readNullable<bool>('meta_has_attachment') ?? false,
+      isDigest: row.readNullable<bool>('meta_is_digest') ?? false,
+      tradeSignal: tradeSignal,
+      lastReadPostId: row.readNullable<String>('last_read_post_id'),
+      lastReadReplyCount: row.readNullable<int>('last_read_reply_count'),
+      lastOpenedAt: openedMs == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(openedMs, isUtc: true),
+      hasAiSummary: row.read<int>('has_ai_summary') > 0,
+      noteCount: row.read<int>('note_count'),
+    );
+  }
+
+  String _boardNameFor(String boardId) {
+    if (boardId.isEmpty) return '';
+    final cat = catalog;
+    if (cat == null) return '';
+    for (final b in cat.boards) {
+      if (b.id == boardId) return b.name;
+    }
+    return '';
+  }
+
+  static List<String> _splitTerms(String query) {
+    return query
+        .trim()
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((s) => s.isNotEmpty)
+        .toList();
+  }
+
+  static int? _maxNullable(int? a, int? b) {
+    if (a == null) return b;
+    if (b == null) return a;
+    return a >= b ? a : b;
+  }
+}

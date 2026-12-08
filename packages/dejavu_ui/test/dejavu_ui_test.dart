@@ -1719,5 +1719,60 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'EditorialBookmarkGlyph & EditorialBookmarkIconButton render all four states across Xuan Paper, Song Yan, and Xuan Qi with AA contrast',
+      (tester) async {
+        for (final tokens in DejavuThemeTokens.builtInThemes) {
+          expect(
+            contrastRatio(tokens.accentPrimary, tokens.bgSurface),
+            greaterThanOrEqualTo(4.5),
+          );
+          expect(
+            contrastRatio(tokens.inkPrimary, tokens.bgSurface),
+            greaterThanOrEqualTo(11.0),
+          );
+          var tapped = 0;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(tokens),
+              home: Scaffold(
+                body: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    const EditorialBookmarkGlyph(saved: false),
+                    const EditorialBookmarkGlyph(saved: false, hovered: true),
+                    const EditorialBookmarkGlyph(saved: true),
+                    const EditorialBookmarkGlyph(saved: true, hasNote: true),
+                    const EditorialBookmarkGlyph(saved: true, busy: true),
+                    EditorialBookmarkIconButton(
+                      key: const Key('test_bookmark_btn'),
+                      saved: false,
+                      tooltip: '收藏此主题',
+                      semanticsLabel: '收藏此主题',
+                      onPressed: () => tapped++,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          expect(find.byType(EditorialBookmarkGlyph), findsNWidgets(6));
+          // Icon-only contract: no visible text inside the icon button.
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('test_bookmark_btn')),
+              matching: find.byType(Text),
+            ),
+            findsNothing,
+          );
+          await tester.tap(find.byKey(const Key('test_bookmark_btn')));
+          await tester.pump();
+          expect(tapped, 1);
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
   });
 }

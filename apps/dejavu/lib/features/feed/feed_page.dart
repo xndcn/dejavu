@@ -77,6 +77,8 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   List<ThreadSummary> _stickyThreads = const <ThreadSummary>[];
   Map<String, ReadProgress> _readStates = const <String, ReadProgress>{};
   Set<String> _summarizedIds = const <String>{};
+  Set<String> _favoriteIds = const <String>{};
+  StreamSubscription<Set<String>>? _favIdsSub;
   late final FeedKeyboardHandle _keyboard;
 
   String? _nextSearchPath;
@@ -142,6 +144,12 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     _prefetcher = ref.read(prefetcherProvider);
     _keyboard = ref.read(feedKeyboardHandleProvider);
     _scrollController.addListener(_onScroll);
+    _favIdsSub = ref
+        .read(collectionsStoreProvider)
+        .watchFavoriteThreadIds()
+        .listen((ids) {
+          if (mounted) setState(() => _favoriteIds = ids);
+        });
     unawaited(_reload(force: false, isStartup: true));
   }
 
@@ -192,6 +200,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     unawaited(_firstPageSub?.cancel());
     unawaited(_readSub?.cancel());
     unawaited(_summarySub?.cancel());
+    unawaited(_favIdsSub?.cancel());
     _prefetcher.cancelScope(_activeScopeKey);
     _downloadFraction.dispose();
     _chromeHidden.dispose();
@@ -782,6 +791,45 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     });
   }
 
+  Future<void> _toggleThreadFavorite(
+    ThreadSummary thread, {
+    required bool currentlyFavorited,
+  }) async {
+    final store = ref.read(collectionsStoreProvider);
+    if (!store.supportsRemoteFavorites) return;
+    final offline = ref.read(appDependenciesProvider).networkPolicy.isOffline;
+    if (offline) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(const SnackBar(content: Text('离线时暂不可更改 4D4Y 远端收藏')));
+      }
+      return;
+    }
+    try {
+      if (currentlyFavorited) {
+        await store.removeFavoriteThread(thread.id, isOffline: offline);
+      } else {
+        await store.addFavoriteThread(
+          threadId: thread.id,
+          title: thread.title,
+          boardId: thread.boardId,
+          replyCount: thread.replyCount,
+          lastPostAt: thread.lastPostAt,
+          lastPoster: thread.lastPosterName,
+          isOffline: offline,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        final msg = e is ForumException ? e.message : '操作收藏失败，请稍后重试';
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(SnackBar(content: Text(msg)));
+      }
+    }
+  }
+
   Future<void> _loadNextPage() async {
     if (_isVelocityMode || _networkBusy || !_hasNextPage) return;
     final nextPage = _lastPage + 1;
@@ -1344,6 +1392,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                             );
                           }
                           final thread = visible[index];
+                          final isFavorited = _favoriteIds.contains(thread.id);
                           final readState = _visualStateFor(thread);
                           final velocityMetric = velocityByThreadId[thread.id];
                           final runningAiTask = aiState.runningTaskForThread(
@@ -1427,6 +1476,18 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                                 _openThread(thread, openReplies: true);
                               },
                               onMarkRead: () => _markThreadRead(thread),
+                              isFavorited: isFavorited,
+                              onToggleFavorite:
+                                  ref
+                                      .read(collectionsStoreProvider)
+                                      .supportsRemoteFavorites
+                                  ? () => unawaited(
+                                      _toggleThreadFavorite(
+                                        thread,
+                                        currentlyFavorited: isFavorited,
+                                      ),
+                                    )
+                                  : null,
                               onQuickAiSummary: () {
                                 _highlightedIndex = index;
                                 _openThread(thread, openAiOnEnter: true);

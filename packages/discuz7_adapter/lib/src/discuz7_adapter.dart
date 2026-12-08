@@ -10,6 +10,7 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:forum_core/forum_core.dart';
 
+import 'favorites_parser.dart';
 import 'gbk.dart';
 import 'http_client_factory.dart';
 import 'page_guard.dart';
@@ -21,7 +22,11 @@ import 'user_threads_parser.dart';
 
 /// Discuz! 7.2 adapter for 4D4Y (Discovery `fid=2` & Buy & Sell `fid=6`).
 class Discuz7Adapter
-    implements UserProfileAdapter, SearchForumAdapter, BoardCatalogSource {
+    implements
+        UserProfileAdapter,
+        SearchForumAdapter,
+        FavoriteForumAdapter,
+        BoardCatalogSource {
   Discuz7Adapter({
     BoardCatalog? catalog,
     this.tradeEnabled,
@@ -76,6 +81,7 @@ class Discuz7Adapter
     ForumCapability.digest,
     ForumCapability.userProfile,
     ForumCapability.search,
+    ForumCapability.favorites,
   };
 
   @override
@@ -453,6 +459,219 @@ class Discuz7Adapter
     _expiredNotified = false;
     return firstPass.page ??
         const ForumSearchPage(items: <ThreadSummary>[], totalCount: 0);
+  }
+
+  @override
+  Future<FavoriteThreadsPage> fetchFavoriteThreads({
+    int page = 1,
+    String? pagePath,
+    ForumCancellation? cancellation,
+  }) async {
+    final trimmedPath = pagePath?.trim();
+    if (trimmedPath == null || trimmedPath.isEmpty) {
+      if (page < 1) {
+        throw ArgumentError.value(page, 'page', 'must be >= 1');
+      }
+    }
+    final response = (trimmedPath != null && trimmedPath.isNotEmpty)
+        ? await _sendRequest(trimmedPath, cancellation: cancellation)
+        : await _sendRequest(
+            'my.php',
+            cancellation: cancellation,
+            queryParameters: <String, String>{
+              'item': 'favorites',
+              'type': 'thread',
+              if (page > 1) 'page': '$page',
+            },
+          );
+
+    final result = await _parse(response, (document, _, _) {
+      return DiscuzFavoritesParser.parseList(document, requestedPage: page);
+    });
+    _expiredNotified = false;
+    return result;
+  }
+
+  @override
+  Future<void> addThreadFavorite(
+    String threadId, {
+    ForumCancellation? cancellation,
+  }) async {
+    final normalizedTid = threadId.trim();
+    if (normalizedTid.isEmpty || int.tryParse(normalizedTid) == null) {
+      throw ArgumentError.value(threadId, 'threadId', 'must be numeric');
+    }
+    final response = await _sendRequest(
+      'my.php',
+      cancellation: cancellation,
+      queryParameters: <String, String>{
+        'item': 'favorites',
+        'tid': normalizedTid,
+        'inajax': '1',
+        'ajaxtarget': 'favorite_msg',
+      },
+    );
+    await _readAjaxMutation(response, (html) {
+      DiscuzFavoritesParser.verifyAddResponse(html);
+    });
+    _expiredNotified = false;
+  }
+
+  @override
+  Future<void> removeThreadFavorite(
+    String threadId, {
+    String? favId,
+    ForumCancellation? cancellation,
+  }) async {
+    final normalizedTid = threadId.trim();
+    if (normalizedTid.isEmpty || int.tryParse(normalizedTid) == null) {
+      throw ArgumentError.value(threadId, 'threadId', 'must be numeric');
+    }
+    final targetId = (favId != null && favId.trim().isNotEmpty)
+        ? favId.trim()
+        : normalizedTid;
+
+    // First try Discuz! 7.2 lightweight AJAX endpoint confirmed in live responses.
+    final ajaxResponse = await _sendRequest(
+      'my.php',
+      cancellation: cancellation,
+      queryParameters: <String, String>{
+        'item': 'favorites',
+        'action': 'remove',
+        'tid': normalizedTid,
+        'inajax': '1',
+        'ajaxtarget': 'favorite_msg',
+      },
+    );
+    final removedByAjax = await _readAjaxMutation<bool>(ajaxResponse, (html) {
+      if (PageGuard.isCloudflareChallenge(html)) {
+        throw const ChallengeRequiredException();
+      }
+      try {
+        return DiscuzFavoritesParser.verifyRemoveResponse(
+          html,
+          threadId: targetId,
+        );
+      } on ParseException {
+        return false;
+      }
+    });
+    if (removedByAjax) {
+      _expiredNotified = false;
+      return;
+    }
+
+    // Fallback to the standard form POST on `my.php?item=favorites&type=thread`
+    // with `formhash`, `favsubmit=true`, and `delete[]=<tid>` (retry once if formhash expired).
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (cancellation?.isCancelled == true) {
+        throw const NetworkException('取消收藏请求已取消');
+      }
+      final formhash = await _ensureFormhash(
+        forceRefresh: attempt > 0,
+        cancellation: cancellation,
+      );
+      if (formhash == null || formhash.isEmpty) {
+        throw const ParseException('无法获取收藏表单校验串 (formhash)');
+      }
+      final body = encodeGbkFormBody(<String, String>{
+        'formhash': formhash,
+        'delete[]': targetId,
+        'favsubmit': 'true',
+      });
+      final postResponse = await _sendRequest(
+        'my.php?item=favorites&type=thread',
+        method: 'POST',
+        data: body,
+        contentType: 'application/x-www-form-urlencoded',
+        cancellation: cancellation,
+      );
+      final confirmed = await _readAjaxMutation<bool>(postResponse, (html) {
+        return DiscuzFavoritesParser.verifyRemoveResponse(
+          html,
+          threadId: targetId,
+        );
+      });
+      if (confirmed) {
+        _expiredNotified = false;
+        return;
+      }
+      _cachedFormhash = null;
+    }
+    throw const ParseException('取消收藏失败：表单验证串失效');
+  }
+
+  Future<String?> _ensureFormhash({
+    bool forceRefresh = false,
+    ForumCancellation? cancellation,
+  }) async {
+    if (!forceRefresh &&
+        _cachedFormhash != null &&
+        _cachedFormhash!.isNotEmpty) {
+      return _cachedFormhash;
+    }
+    final resp = await _sendRequest(
+      'my.php?item=favorites&type=thread',
+      cancellation: cancellation,
+    );
+    final extracted = await _parse(resp, (document, _, _) {
+      final input = document.querySelector('input[name="formhash"]');
+      final value = input?.attributes['value']?.trim();
+      if (value != null && value.isNotEmpty) return value;
+      return DiscuzSearchParser.extractFormhash(document.outerHtml);
+    });
+    if (extracted != null && extracted.isNotEmpty) {
+      _cachedFormhash = extracted;
+    }
+    return extracted;
+  }
+
+  Future<T> _readAjaxMutation<T>(
+    _RawResponse response,
+    T Function(String html) inspect,
+  ) async {
+    final watch = Stopwatch()..start();
+    final bytes = response.bytes;
+    final observe = captureDiagnostics(networkObserver);
+    ({T value, int decoded, String snippet, String? formhash}) read() {
+      final payload = isGzipBytes(bytes) ? gzip.decode(bytes) : bytes;
+      final html = gbkCodec.decode(payload);
+      final snippet = observe ? _htmlSample(html) : '';
+      if (PageGuard.isCloudflareChallenge(html)) {
+        throw const ChallengeRequiredException();
+      }
+      final formhash = DiscuzSearchParser.extractFormhash(html);
+      return (
+        value: inspect(html),
+        decoded: payload.length,
+        snippet: snippet,
+        formhash: formhash,
+      );
+    }
+
+    try {
+      final result = _useIsolate ? await Isolate.run(read) : read();
+      if (result.formhash != null && result.formhash!.isNotEmpty) {
+        _cachedFormhash = result.formhash;
+      }
+      _report(
+        response,
+        parseMs: watch.elapsedMilliseconds,
+        decoded: result.decoded,
+        snippet: result.snippet,
+        guard: 'mutation',
+      );
+      return result.value;
+    } on AuthRequiredException catch (e) {
+      if (!response.probe) {
+        _notifyExpired();
+      }
+      _report(response, parseMs: watch.elapsedMilliseconds, error: e);
+      rethrow;
+    } catch (e) {
+      _report(response, parseMs: watch.elapsedMilliseconds, error: e);
+      rethrow;
+    }
   }
 
   @override

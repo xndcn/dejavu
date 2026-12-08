@@ -330,6 +330,8 @@ void main() {
             imageFloor: (
               floor: 7,
               askAi: () {},
+              isBookmarked: false,
+              toggleBookmark: null,
               copyText: () {},
               copyLink: () {},
               openBrowser: () {},
@@ -1713,6 +1715,8 @@ void main() {
                     imageFloor: (
                       floor: 99,
                       askAi: null,
+                      isBookmarked: false,
+                      toggleBookmark: null,
                       copyText: () {},
                       copyLink: () {},
                       openBrowser: () {},
@@ -2177,6 +2181,8 @@ void main() {
                     imageFloor: (
                       floor: 22,
                       askAi: () {},
+                      isBookmarked: false,
+                      toggleBookmark: null,
                       copyText: () => copied = true,
                       copyLink: () {},
                       openBrowser: () {},

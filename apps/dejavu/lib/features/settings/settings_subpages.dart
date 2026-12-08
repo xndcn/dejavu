@@ -1432,6 +1432,7 @@ class _StorageAccountSettingsPanelState
 
   Future<void> _logout() async {
     await ref.read(activeReadFlusherProvider).flushNow();
+    await ref.read(collectionsStoreProvider).clearRemoteFavoritesMirror();
     await ref.read(forumAdapterProvider).logout();
     await ref.read(currentSessionProvider.notifier).clearSession();
     widget.onLoggedOut();

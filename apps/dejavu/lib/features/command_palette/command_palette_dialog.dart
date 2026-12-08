@@ -169,6 +169,19 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         ),
       ],
       PaletteCommand(
+        id: 'nav_collections',
+        group: '导航',
+        title: '打开收藏与读书笔记',
+        keywords: 'collections favorites bookmarks notes 收藏 主题收藏 楼层笔记 书签 批注 快照',
+        icon: FLucideIcons.bookmark,
+        onRun: () {
+          ref
+              .read(meWorkspaceSectionProvider.notifier)
+              .set(MeWorkspaceSection.collections);
+          ref.read(activeNavTabProvider.notifier).set(2);
+        },
+      ),
+      PaletteCommand(
         id: 'nav_settings',
         group: '导航',
         title: '打开偏好设置与 Token 账本',

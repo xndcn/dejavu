@@ -13,6 +13,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
+import '../collections/collections_page.dart';
 import '../debug/debug_workbench_page.dart';
 import '../profile/footprint_page.dart';
 import '../profile/profile_widgets.dart';
@@ -49,6 +50,20 @@ const List<_SettingsSearchTarget> _kSearchTargets = <_SettingsSearchTarget>[
       '版块占比',
       '洞察',
       'heatmap',
+    ],
+  ),
+  _SettingsSearchTarget(
+    section: MeWorkspaceSection.collections,
+    subTabLabel: '收藏与读书笔记',
+    keywords: <String>[
+      '收藏',
+      '笔记',
+      '书签',
+      '摘录',
+      '批注',
+      'favorites',
+      'bookmarks',
+      '快照',
     ],
   ),
   _SettingsSearchTarget(
@@ -223,6 +238,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   int? _logicalCacheBytes;
   UsageTotals _monthUsage = UsageTotals.zero;
 
+  CollectionCounts _collectionCounts = const CollectionCounts(
+    favoriteCount: 0,
+    uncaughtFavoriteCount: 0,
+    noteCount: 0,
+    annotatedNoteCount: 0,
+  );
+  StreamSubscription<void>? _countsSub;
+
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
 
@@ -233,11 +256,29 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _readSub = ref.read(profileStatsStoreProvider).readingChanges.listen((_) {
       if (mounted) unawaited(_loadLocalTelemetry());
     });
+    _countsSub = ref.read(collectionsStoreProvider).collectionChanges.listen((
+      _,
+    ) {
+      if (mounted) unawaited(_loadCollectionCounts());
+    });
+    unawaited(_loadCollectionCounts());
+  }
+
+  Future<void> _loadCollectionCounts() async {
+    try {
+      final counts = await ref
+          .read(collectionsStoreProvider)
+          .loadCollectionCounts();
+      if (mounted && counts != _collectionCounts) {
+        setState(() => _collectionCounts = counts);
+      }
+    } catch (_) {}
   }
 
   @override
   void dispose() {
     unawaited(_readSub?.cancel());
+    unawaited(_countsSub?.cancel());
     _removeSectionHistory();
     _searchCtrl.dispose();
     super.dispose();
@@ -340,6 +381,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   Widget _mobileSection(MeWorkspaceSection section) {
     return switch (section) {
+      MeWorkspaceSection.collections => CollectionsPage(
+        onBack: _closeMobileSection,
+        onOpenThread: widget.onOpenThread,
+      ),
       MeWorkspaceSection.appearance => const EditorialSettingsSubpageScaffold(
         kicker: 'TYPOGRAPHY & BEHAVIOR',
         title: '排印预览与阅读行为',
@@ -507,8 +552,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     const masterWidth = 344.0;
     const detailGutter = 28.0;
-    final detailWidth = activeSection == MeWorkspaceSection.debug
-        ? 960.0
+    final detailWidth =
+        (activeSection == MeWorkspaceSection.debug ||
+            activeSection == MeWorkspaceSection.collections)
+        ? 1060.0
         : 760.0;
     return Center(
       child: ConstrainedBox(
@@ -612,7 +659,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             VerticalDivider(width: 1, color: tokens.borderSubtle),
             // Right Detail Column
             Expanded(
-              child: activeSection == MeWorkspaceSection.appearance
+              child: activeSection == MeWorkspaceSection.collections
+                  ? CollectionsPage(
+                      onOpenThread: widget.onOpenThread,
+                      embeddedInDesktopWorkbench: true,
+                    )
+                  : activeSection == MeWorkspaceSection.appearance
                   ? Padding(
                       padding: const EdgeInsets.fromLTRB(
                         detailGutter,
@@ -645,6 +697,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             child: switch (activeSection) {
                               MeWorkspaceSection.debug =>
                                 const DebugWorkbenchPage(),
+                              MeWorkspaceSection.collections => CollectionsPage(
+                                onOpenThread: widget.onOpenThread,
+                                embeddedInDesktopWorkbench: true,
+                              ),
                               MeWorkspaceSection.overview =>
                                 _buildInsightsAndFootprint(context, wide: true),
                               MeWorkspaceSection.appearance =>
@@ -762,6 +818,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   style: type.metaMono.copyWith(color: tokens.semanticWarning),
                 ),
               ],
+              const SizedBox(height: 14),
+              _buildMobileAssetPairCards(context),
               const SizedBox(height: 20),
               _buildInsightsAndFootprint(context, wide: false),
               const SizedBox(height: 22),
@@ -786,6 +844,76 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildMobileAssetPairCards(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final counts = _collectionCounts;
+    final totalThreadsRead = _insights?.totalThreadsRead ?? 0;
+    final weekThreadsOpened = _insights?.weekThreadsOpened ?? 0;
+
+    final favPart = counts.uncaughtFavoriteCount > 0
+        ? '主题 ${counts.favoriteCount} (${counts.uncaughtFavoriteCount}新)'
+        : '主题 ${counts.favoriteCount}';
+    final collectionsSub = '$favPart · 笔记 ${counts.noteCount}';
+    final footprintSub = weekThreadsOpened > 0
+        ? '本周 $weekThreadsOpened 帖 · 全部'
+        : '本地阅读记录';
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14.0;
+        final stackVertically = constraints.maxWidth < 280 * scale;
+
+        final collectionsCard = _MeAssetCard(
+          key: const Key('me_asset_card_collections'),
+          iconWidget: EditorialBookmarkGlyph(
+            saved: true,
+            size: 15,
+            cutoutColor: tokens.bgSurface,
+          ),
+          title: '收藏',
+          countLabel: '${counts.total}',
+          subtitle: collectionsSub,
+          accentColor: tokens.accentPrimary,
+          onTap: () => _selectSection(MeWorkspaceSection.collections),
+        );
+        final footprintCard = _MeAssetCard(
+          key: const Key('me_asset_card_footprint'),
+          iconWidget: Icon(
+            FLucideIcons.history,
+            size: 15,
+            color: tokens.inkSecondary,
+          ),
+          title: '阅读足迹',
+          countLabel: '$totalThreadsRead',
+          subtitle: footprintSub,
+          accentColor: tokens.inkPrimary,
+          onTap: _openFootprintPage,
+        );
+
+        if (stackVertically) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              collectionsCard,
+              const SizedBox(height: 8),
+              footprintCard,
+            ],
+          );
+        }
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Expanded(child: collectionsCard),
+              const SizedBox(width: 10),
+              Expanded(child: footprintCard),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -1454,6 +1582,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ? '热力图 · 24h 节律 · 足迹'
             : '累计 ${_insights!.totalThreadsRead} 帖 · ${_insights!.rhythmPersona}',
       );
+      final counts = _collectionCounts;
+      final favPart = counts.uncaughtFavoriteCount > 0
+          ? '主题 ${counts.favoriteCount} (${counts.uncaughtFavoriteCount}新)'
+          : '主题 ${counts.favoriteCount}';
+      addEntry(
+        key: const Key('me_menu_collections'),
+        section: MeWorkspaceSection.collections,
+        icon: FLucideIcons.bookmark,
+        iconColor: tokens.accentPrimary,
+        iconBg: tokens.accentPrimarySoft,
+        title: '收藏',
+        subtitle: '$favPart · 笔记 ${counts.noteCount}',
+      );
     }
     addEntry(
       key: const Key('me_menu_appearance'),
@@ -1772,6 +1913,95 @@ class _MiniStatPill extends StatelessWidget {
           textAlign: TextAlign.center,
         ),
       ],
+    );
+  }
+}
+
+class _MeAssetCard extends StatelessWidget {
+  const _MeAssetCard({
+    super.key,
+    required this.iconWidget,
+    required this.title,
+    required this.countLabel,
+    required this.subtitle,
+    required this.accentColor,
+    required this.onTap,
+  });
+
+  final Widget iconWidget;
+  final String title;
+  final String countLabel;
+  final String subtitle;
+  final Color accentColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+
+    return TactilePress(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+        child: DejavuSurface(
+          padding: const EdgeInsets.fromLTRB(13, 12, 12, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  iconWidget,
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.uiLabel.copyWith(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.inkPrimary,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    countLabel,
+                    style: type.metaMono.copyWith(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: accentColor,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.metaMono.copyWith(
+                        fontSize: 10.5,
+                        color: tokens.inkMuted,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    FLucideIcons.chevronRight,
+                    size: 13,
+                    color: tokens.inkMuted,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

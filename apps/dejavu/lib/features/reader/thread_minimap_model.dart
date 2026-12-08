@@ -29,6 +29,9 @@ final class MinimapPostEntry {
     required this.isNewRepliesStart,
     required this.localPostedAt,
     required this.dayKey,
+    this.isBookmarked = false,
+    this.hasNote = false,
+    this.notePreview,
   });
 
   final Post post;
@@ -62,10 +65,29 @@ final class MinimapPostEntry {
   final bool isNewRepliesStart;
   final DateTime localPostedAt;
   final String dayKey;
+  final bool isBookmarked;
+  final bool hasNote;
+  final String? notePreview;
 
   int get displayFloor =>
       post.floor ??
       ((page - 1) * math.max<int>(1, pagePostCount) + indexInPage + 1);
+}
+
+/// A saved local post snapshot located on an uncached page slot.
+final class MinimapUncachedBookmarkPin {
+  const MinimapUncachedBookmarkPin({
+    required this.note,
+    required this.page,
+    required this.progress,
+  });
+
+  final LocalPostNote note;
+  final int page;
+  final double progress;
+
+  int get displayFloor => note.floor ?? 0;
+  bool get hasNote => note.hasNote;
 }
 
 /// Summary of one page slot (`1..totalPages`) in the thread minimap.
@@ -76,6 +98,7 @@ final class MinimapPageSlot {
     required this.endProgress,
     required this.posts,
     required this.estimatedFloorRange,
+    this.uncachedBookmarks = const <MinimapUncachedBookmarkPin>[],
   });
 
   final int page;
@@ -83,6 +106,7 @@ final class MinimapPageSlot {
   final double endProgress;
   final List<MinimapPostEntry> posts;
   final ({int start, int end})? estimatedFloorRange;
+  final List<MinimapUncachedBookmarkPin> uncachedBookmarks;
 
   bool get isCached => posts.isNotEmpty;
 }
@@ -123,6 +147,7 @@ final class MinimapPointerTarget {
     required this.slot,
     this.post,
     this.indexInPage,
+    this.uncachedBookmark,
   });
 
   final double progress;
@@ -130,6 +155,7 @@ final class MinimapPointerTarget {
   final MinimapPageSlot slot;
   final MinimapPostEntry? post;
   final int? indexInPage;
+  final MinimapUncachedBookmarkPin? uncachedBookmark;
 
   bool get isCached => post != null;
 }
@@ -268,6 +294,8 @@ final class ThreadMinimapSnapshot {
     required this.hasAuthorFilter,
     required this.lastReadProgress,
     required this.newRepliesProgress,
+    required this.savedNotes,
+    required this.uncachedBookmarks,
   });
 
   /// Computes the content-volume vertical weight of a cached floor.
@@ -289,11 +317,15 @@ final class ThreadMinimapSnapshot {
     int? knownReplyCount,
     String? lastReadPostId,
     String? newRepliesStartPostId,
+    List<LocalPostNote> savedNotes = const <LocalPostNote>[],
     DateTime? now,
   }) {
     final safeTotalPages = math.max(1, totalPages);
     final referenceNow = (now ?? DateTime.now()).toLocal();
     final citedPostIds = extractCitedPostIds(summary);
+    final savedByPostId = <String, LocalPostNote>{
+      for (final n in savedNotes) n.postId: n,
+    };
     final estimatedPerPage = inferPerPage(
       cachedPages: cachedPages,
       totalPages: safeTotalPages,
@@ -425,6 +457,14 @@ final class ThreadMinimapSnapshot {
               ? _dayKey(localTime)
               : '';
 
+          final savedNote = savedByPostId[post.id];
+          final trimmedNote = savedNote?.noteText.trim() ?? '';
+          final notePreview = trimmedNote.isEmpty
+              ? null
+              : (trimmedNote.length <= 90
+                    ? trimmedNote
+                    : '${trimmedNote.substring(0, 90)}…');
+
           final entry = MinimapPostEntry(
             post: post,
             page: page,
@@ -446,6 +486,9 @@ final class ThreadMinimapSnapshot {
             isNewRepliesStart: isNewStart,
             localPostedAt: localTime,
             dayKey: dayKey,
+            isBookmarked: savedNote != null,
+            hasNote: savedNote?.hasNote ?? false,
+            notePreview: notePreview,
           );
           entryIndexByPostId[post.id] = allEntries.length;
           allEntries.add(entry);
@@ -472,6 +515,39 @@ final class ThreadMinimapSnapshot {
         }
       }
 
+      final slotUncached = <MinimapUncachedBookmarkPin>[];
+      if (preparedPosts.isEmpty && savedNotes.isNotEmpty) {
+        final perPage = math.max(1, estimatedPerPage ?? fallbackPerPage);
+        for (final note in savedNotes) {
+          if (entryIndexByPostId.containsKey(note.postId)) continue;
+          final inferredPage = note.page != null && note.page! >= 1
+              ? note.page!.clamp(1, safeTotalPages)
+              : (note.floor != null && note.floor! >= 1
+                    ? (((note.floor! - 1) ~/ perPage) + 1).clamp(
+                        1,
+                        safeTotalPages,
+                      )
+                    : null);
+          if (inferredPage != page) continue;
+          double localFrac = 0.5;
+          if (note.floor != null && range != null && range.end >= range.start) {
+            final span = math.max(1, range.end - range.start);
+            localFrac = ((note.floor! - range.start) / span)
+                .clamp(0.06, 0.94)
+                .toDouble();
+          }
+          final pinProgress = startP + (endP - startP) * localFrac;
+          slotUncached.add(
+            MinimapUncachedBookmarkPin(
+              note: note,
+              page: page,
+              progress: pinProgress,
+            ),
+          );
+        }
+        slotUncached.sort((a, b) => a.progress.compareTo(b.progress));
+      }
+
       slots.add(
         MinimapPageSlot(
           page: page,
@@ -479,9 +555,23 @@ final class ThreadMinimapSnapshot {
           endProgress: endP,
           posts: List<MinimapPostEntry>.unmodifiable(pageEntries),
           estimatedFloorRange: range,
+          uncachedBookmarks: List<MinimapUncachedBookmarkPin>.unmodifiable(
+            slotUncached,
+          ),
         ),
       );
     }
+
+    final allUncachedBookmarks = <MinimapUncachedBookmarkPin>[
+      for (final slot in slots) ...slot.uncachedBookmarks,
+    ];
+    final sortedSavedNotes = List<LocalPostNote>.of(savedNotes)
+      ..sort((a, b) {
+        final fa = a.floor ?? 1 << 20;
+        final fb = b.floor ?? 1 << 20;
+        if (fa != fb) return fa.compareTo(fb);
+        return a.savedAt.compareTo(b.savedAt);
+      });
 
     final dateMarkers = _buildMacroDateMarkers(slots: slots, now: referenceNow);
 
@@ -497,6 +587,10 @@ final class ThreadMinimapSnapshot {
       hasAuthorFilter: filterAuthorId != null,
       lastReadProgress: lastReadProgress,
       newRepliesProgress: newRepliesProgress,
+      savedNotes: List<LocalPostNote>.unmodifiable(sortedSavedNotes),
+      uncachedBookmarks: List<MinimapUncachedBookmarkPin>.unmodifiable(
+        allUncachedBookmarks,
+      ),
     );
   }
 
@@ -514,6 +608,16 @@ final class ThreadMinimapSnapshot {
   final bool hasAuthorFilter;
   final double? lastReadProgress;
   final double? newRepliesProgress;
+
+  /// All local snapshots saved for this thread (both cached & uncached pages),
+  /// sorted by floor ascending.
+  final List<LocalPostNote> savedNotes;
+
+  /// Saved snapshots located in uncached page slots, positioned by interpolated
+  /// track progress.
+  final List<MinimapUncachedBookmarkPin> uncachedBookmarks;
+
+  int get savedCount => savedNotes.length;
 
   bool get isSinglePage => totalPages <= 1;
 
@@ -543,7 +647,25 @@ final class ThreadMinimapSnapshot {
     final slot = slots[slotIdx];
     final page = slot.page;
     if (!slot.isCached) {
-      return MinimapPointerTarget(progress: p, page: page, slot: slot);
+      MinimapUncachedBookmarkPin? hitPin;
+      if (slot.uncachedBookmarks.isNotEmpty) {
+        final slotSpan = math.max(0.008, slot.endProgress - slot.startProgress);
+        final hitTolerance = math.max(0.018, math.min(0.06, slotSpan * 0.28));
+        var bestDist = double.infinity;
+        for (final pin in slot.uncachedBookmarks) {
+          final dist = (pin.progress - p).abs();
+          if (dist <= hitTolerance && dist < bestDist) {
+            bestDist = dist;
+            hitPin = pin;
+          }
+        }
+      }
+      return MinimapPointerTarget(
+        progress: p,
+        page: page,
+        slot: slot,
+        uncachedBookmark: hitPin,
+      );
     }
 
     // Binary search over weighted per-floor `[startProgress, endProgress]`.

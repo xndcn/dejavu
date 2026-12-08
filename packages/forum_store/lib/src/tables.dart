@@ -394,3 +394,68 @@ class AiLivingArtifactTable extends Table {
   @override
   Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, id};
 }
+
+@DataClassName('ForumFavoriteThreadRow')
+@TableIndex(
+  name: 'forum_favorite_thread_order_idx',
+  columns: {#siteId, #pageOrder},
+)
+class ForumFavoriteThreadTable extends Table {
+  @override
+  String get tableName => 'forum_favorite_thread';
+
+  TextColumn get siteId => text()();
+  TextColumn get threadId => text()();
+  TextColumn get favId => text().nullable()();
+  TextColumn get title => text()();
+  TextColumn get boardId => text()();
+  TextColumn get boardName => text()();
+  IntColumn get replyCount => integer().withDefault(const Constant(0))();
+  IntColumn get lastPostAtMs => integer().nullable()();
+  TextColumn get lastPoster => text().nullable()();
+  IntColumn get pageOrder => integer().withDefault(const Constant(0))();
+  IntColumn get syncedAtMs => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, threadId};
+}
+
+@DataClassName('LocalPostNoteRow')
+@TableIndex(
+  name: 'local_post_note_thread_idx',
+  columns: {#siteId, #threadId, #floor},
+)
+@TableIndex(name: 'local_post_note_saved_idx', columns: {#siteId, #savedAtMs})
+class LocalPostNoteTable extends Table {
+  @override
+  String get tableName => 'local_post_note';
+
+  TextColumn get siteId => text()();
+  TextColumn get threadId => text()();
+  TextColumn get postId => text()();
+  IntColumn get floor => integer().nullable()();
+  IntColumn get page => integer().nullable()();
+  TextColumn get boardId => text()();
+  TextColumn get boardName => text()();
+  TextColumn get threadTitle => text()();
+  TextColumn get authorId => text()();
+  TextColumn get authorName => text()();
+  BoolColumn get isOp => boolean().withDefault(const Constant(false))();
+  IntColumn get postedAtMs => integer()();
+  IntColumn get savedAtMs => integer()();
+  IntColumn get updatedAtMs => integer()();
+  TextColumn get contentJson => text()();
+  TextColumn get rawHtml => text().withDefault(const Constant(''))();
+  IntColumn get parserVersion => integer().withDefault(const Constant(1))();
+  TextColumn get contentHash => text()();
+  TextColumn get plainText => text()();
+  TextColumn get noteText => text().withDefault(const Constant(''))();
+  IntColumn get imageCount => integer().withDefault(const Constant(0))();
+  TextColumn get coverImageUrl => text().nullable()();
+  TextColumn get clientTag => text().nullable()();
+  TextColumn get liveStatus => text().withDefault(const Constant('ok'))();
+  IntColumn get liveCheckedAtMs => integer().nullable()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, postId};
+}

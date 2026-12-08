@@ -46,6 +46,7 @@ final class ThreadSelection {
     this.replyCount,
     this.openReplies = false,
     this.openAiOnEnter = false,
+    this.returnToCollections = false,
   });
 
   final String threadId;
@@ -56,6 +57,7 @@ final class ThreadSelection {
   final int? replyCount;
   final bool openReplies;
   final bool openAiOnEnter;
+  final bool returnToCollections;
 }
 
 /// Optional launch intent passed into AI Studio (e.g., jump straight into
@@ -77,7 +79,14 @@ final class AiStudioLaunchIntent {
 }
 
 /// Active section inside the "我的" Editorial Dossier & Secondary Settings hub.
-enum MeWorkspaceSection { overview, appearance, ai, storage, debug }
+enum MeWorkspaceSection {
+  overview,
+  collections,
+  appearance,
+  ai,
+  storage,
+  debug,
+}
 
 /// Sub-tabs inside "排印预览与阅读行为".
 enum AppearanceSettingsTab { typographyPreview, behaviorAndExtensions }
@@ -127,6 +136,7 @@ final class AppDependencies {
     NetworkPolicyMonitor? networkPolicy,
     ImageSaveService? imageSaveService,
     ProfileStatsStore? profileStatsStore,
+    CollectionsStore? collectionsStore,
     this.supportDirPath,
   }) : debugHub = debugHub ?? DebugHub(),
        imageStore = imageStore ?? ForumImageStore(null),
@@ -138,6 +148,15 @@ final class AppDependencies {
            ProfileStatsStore(
              database,
              catalog: repository.catalog,
+             tradeEnabled: () => tradeExtensionPreference(prefs),
+           ),
+       collectionsStore =
+           collectionsStore ??
+           CollectionsStore(
+             db: database,
+             adapter: adapter,
+             catalog: repository.catalog,
+             reparser: repository.reparser,
              tradeEnabled: () => tradeExtensionPreference(prefs),
            );
 
@@ -164,6 +183,7 @@ final class AppDependencies {
   final SharedPreferences prefs;
   final SecretStore secretStore;
   final ProfileStatsStore profileStatsStore;
+  final CollectionsStore collectionsStore;
   final String? supportDirPath;
 
   static Future<AppDependencies> createProduction() async {
@@ -364,6 +384,65 @@ final avatarCacheProvider = Provider<AvatarDiskCache>(
 
 final profileStatsStoreProvider = Provider<ProfileStatsStore>(
   (ref) => ref.watch(appDependenciesProvider).profileStatsStore,
+);
+
+final collectionsStoreProvider = Provider<CollectionsStore>(
+  (ref) => ref.watch(appDependenciesProvider).collectionsStore,
+);
+
+/// Reactive set of remotely favorited thread IDs for the active site.
+final favoriteThreadIdsProvider = StreamProvider<Set<String>>(
+  (ref) => ref.watch(collectionsStoreProvider).watchFavoriteThreadIds(),
+);
+
+/// Reactive collection counts (`favoriteCount`, `uncaughtFavoriteCount`, `noteCount`).
+final collectionCountsProvider = StreamProvider<CollectionCounts>(
+  (ref) => ref.watch(collectionsStoreProvider).watchCollectionCounts(),
+);
+
+/// Optional deep-link launch intent into Collections ("收藏") page
+/// (e.g. clicking `笔记 N` badge on a favorite thread row or minimap directory).
+final class CollectionsLaunchIntent {
+  const CollectionsLaunchIntent({
+    this.initialTabIndex = 0,
+    this.focusThreadId,
+    this.focusPostId,
+    this.expandGroupedBook = true,
+  });
+
+  /// `0` = 主题收藏, `1` = 楼层笔记.
+  final int initialTabIndex;
+  final String? focusThreadId;
+  final String? focusPostId;
+  final bool expandGroupedBook;
+}
+
+class _CollectionsLaunchIntentNotifier
+    extends Notifier<CollectionsLaunchIntent?> {
+  @override
+  CollectionsLaunchIntent? build() => null;
+  void set(CollectionsLaunchIntent? value) => state = value;
+}
+
+final collectionsLaunchIntentProvider =
+    NotifierProvider<
+      _CollectionsLaunchIntentNotifier,
+      CollectionsLaunchIntent?
+    >(
+      _CollectionsLaunchIntentNotifier.new,
+      name: 'collectionsLaunchIntentProvider',
+    );
+
+/// Keyboard/Escape handle registered by the active Collections page so global
+/// `Esc` peels back sheets -> note editor -> search focus -> return.
+final class CollectionsKeyboardHandle {
+  bool Function()? handleEscape;
+  VoidCallback? moveNext;
+  VoidCallback? movePrevious;
+}
+
+final collectionsKeyboardHandleProvider = Provider<CollectionsKeyboardHandle>(
+  (ref) => CollectionsKeyboardHandle(),
 );
 
 /// Persisted & live current authenticated session (uid + username).
