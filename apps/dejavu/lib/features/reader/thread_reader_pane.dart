@@ -34,6 +34,8 @@ import 'reply_ribbon.dart';
 import 'thread_minimap_model.dart';
 import 'thread_minimap_scrubber.dart';
 
+enum _ReaderViewFilterMode { all, op, author, saved }
+
 final class _JumpBackOrigin {
   const _JumpBackOrigin({
     required this.postId,
@@ -222,12 +224,27 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   final _chrome = ValueNotifier((showTitle: false, hidden: false));
   double _lastScrollPixels = 0;
 
-  // Live "OP Only" (只看楼主) or arbitrary "Only This Author" (本帖只看 TA) filter
+  // Live unified view filter (`all` / `op` / `author` / `saved`)
   ({String postId, int sortKey, double inset})? _filterOrigin;
   String? _opAuthorId;
   int? _resolvingOp;
   String? _filterAuthorId;
   String? _filterAuthorName;
+  bool _filterSavedOnly = false;
+  final GlobalKey _viewFilterButtonKey = GlobalKey();
+
+  _ReaderViewFilterMode get _viewFilterMode {
+    if (_filterSavedOnly) return _ReaderViewFilterMode.saved;
+    if (_filterAuthorId != null) {
+      if (_opAuthorId != null && _filterAuthorId == _opAuthorId) {
+        return _ReaderViewFilterMode.op;
+      }
+      return _ReaderViewFilterMode.author;
+    }
+    return _ReaderViewFilterMode.all;
+  }
+
+  bool get _hasActiveViewFilter => _filterSavedOnly || _filterAuthorId != null;
 
   // Discourse-style active reading duration tracker (pauses after 90s idle)
   static const Duration _readingIdleTimeout = Duration(seconds: 90);
@@ -289,10 +306,36 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   );
   List<Post> get _allPosts => _index.posts;
   List<Post> get _visiblePosts {
+    if (_filterSavedOnly) {
+      return _allPosts
+          .where((p) => _threadNotesByPostId.containsKey(p.id))
+          .toList();
+    }
     final targetId = _filterAuthorId;
     if (targetId == null) return _allPosts;
     if (targetId == _opAuthorId) return _index.opPosts;
     return _allPosts.where((p) => p.authorId == targetId).toList();
+  }
+
+  /// Items shown in `saved` mode: interleave loaded live [Post]s and uncached
+  /// [LocalPostNote] snapshots strictly ordered by floor ascending.
+  List<({Post? post, LocalPostNote? uncachedNote})>
+  get _savedViewInterleavedItems {
+    final loadedByPostId = <String, Post>{for (final p in _allPosts) p.id: p};
+    final sortedNotes = List<LocalPostNote>.of(_threadNotes)
+      ..sort((a, b) {
+        final fa = a.floor ?? 1 << 20;
+        final fb = b.floor ?? 1 << 20;
+        if (fa != fb) return fa.compareTo(fb);
+        return a.savedAt.compareTo(b.savedAt);
+      });
+    return <({Post? post, LocalPostNote? uncachedNote})>[
+      for (final note in sortedNotes)
+        if (loadedByPostId.containsKey(note.postId))
+          (post: loadedByPostId[note.postId], uncachedNote: null)
+        else
+          (post: null, uncachedNote: note),
+    ];
   }
 
   int get _minLoadedPage => _index.firstPage;
@@ -371,6 +414,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _totalPages,
       _opAuthorId,
       _filterAuthorId,
+      _filterSavedOnly,
       _cachedSummary?.createdAt,
       _cachedSummary?.citations.length,
       _entrySnapshot?.lastReadPostId,
@@ -387,6 +431,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       cachedPages: merged,
       opAuthorId: _opAuthorId,
       filterAuthorId: _filterAuthorId,
+      savedOnlyFilter: _filterSavedOnly,
       summary: _cachedSummary,
       knownReplyCount: widget.selection.replyCount,
       lastReadPostId: _entrySnapshot?.lastReadPostId,
@@ -602,14 +647,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       });
     }
 
-    // If author filter hides the jumped-to floor, clear filter smoothly (same as locatePost).
-    if (postId != null && _filterAuthorId != null) {
+    // If active view filter hides the jumped-to floor, clear filter smoothly.
+    if (postId != null && _hasActiveViewFilter) {
       final matchesFilter = _visiblePosts.any((p) => p.id == postId);
       if (!matchesFilter) {
         setState(() {
           _filterOrigin = null;
           _filterAuthorId = null;
           _filterAuthorName = null;
+          _filterSavedOnly = false;
         });
       }
     }
@@ -832,7 +878,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     return _minLoadedPage;
   }
 
-  Future<void> _handlePostBookmarkTap(Post post) async {
+  Future<void> _handlePostBookmarkTap(Post post, {Rect? anchorRect}) async {
     final store = ref.read(collectionsStoreProvider);
     final existing = _threadNotesByPostId[post.id];
     final floorText = post.floor != null ? '#${post.floor}' : '该楼';
@@ -858,11 +904,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         onPrimary: () {
           setState(() => _bookmarkToast = null);
           unawaited(
-            showPostNoteEditorSheet(
-              context: context,
-              store: store,
-              note: saved,
+            _openPostNoteEditor(
+              saved,
               showDeleteGuardrail: false,
+              anchorRect: anchorRect,
             ),
           );
         },
@@ -875,49 +920,74 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       return;
     }
 
-    if (!existing.hasNote) {
-      // Saved without note -> zero-friction instant remove + [撤销] pill.
-      unawaited(HapticFeedback.selectionClick());
-      final removed = await store.deletePostNote(post.id);
-      if (!mounted || removed == null) return;
-      _showBookmarkToast(
-        message: '已取消 $floorText 收楼',
-        secondaryLabel: '撤销',
-        onSecondary: () {
-          setState(() => _bookmarkToast = null);
-          unawaited(store.restorePostNote(removed));
-        },
-      );
-      return;
-    }
+    // Already bookmarked (with or without note): open anchored popover on
+    // desktop or adaptive sheet on mobile — never delete on secondary tap.
+    await _openPostNoteEditor(
+      existing,
+      showDeleteGuardrail: true,
+      anchorRect: anchorRect,
+    );
+  }
 
-    // Saved WITH note -> accidental-delete guardrail sheet.
+  Future<void> _openPostNoteEditor(
+    LocalPostNote note, {
+    required bool showDeleteGuardrail,
+    Rect? anchorRect,
+  }) async {
+    final store = ref.read(collectionsStoreProvider);
+    final floorText = note.floor != null ? '#${note.floor}' : '该楼';
     await showPostNoteEditorSheet(
       context: context,
       store: store,
-      note: existing,
-      showDeleteGuardrail: true,
+      note: note,
+      showDeleteGuardrail: showDeleteGuardrail,
+      anchorRect: anchorRect,
+      onSaved: (savedText) {
+        if (!mounted) return;
+        _showBookmarkToast(
+          message: savedText.isEmpty
+              ? '已清空 $floorText 批注（保留快照）'
+              : '已保存 $floorText 批注',
+        );
+      },
       onDeletedWithUndo: () {
         if (!mounted) return;
         _showBookmarkToast(
-          message: '已移除 $floorText 快照与批注',
+          message: note.hasNote ? '已移除 $floorText 快照与批注' : '已取消 $floorText 收楼',
           secondaryLabel: '撤销',
           onSecondary: () {
             setState(() => _bookmarkToast = null);
-            unawaited(store.restorePostNote(existing));
+            unawaited(store.restorePostNote(note));
           },
         );
       },
     );
   }
 
-  void _openPostNoteEditorDirect(LocalPostNote note) {
+  Future<void> _removePostBookmarkWithUndo(Post post) async {
+    final store = ref.read(collectionsStoreProvider);
+    final existing = _threadNotesByPostId[post.id];
+    if (existing == null) return;
+    final floorText = post.floor != null ? '#${post.floor}' : '该楼';
+    unawaited(HapticFeedback.selectionClick());
+    final removed = await store.deletePostNote(post.id);
+    if (!mounted || removed == null) return;
+    _showBookmarkToast(
+      message: removed.hasNote ? '已移除 $floorText 快照与批注' : '已取消 $floorText 收楼',
+      secondaryLabel: '撤销',
+      onSecondary: () {
+        setState(() => _bookmarkToast = null);
+        unawaited(store.restorePostNote(removed));
+      },
+    );
+  }
+
+  void _openPostNoteEditorDirect(LocalPostNote note, {Rect? anchorRect}) {
     unawaited(
-      showPostNoteEditorSheet(
-        context: context,
-        store: ref.read(collectionsStoreProvider),
-        note: note,
-        showDeleteGuardrail: false,
+      _openPostNoteEditor(
+        note,
+        showDeleteGuardrail: true,
+        anchorRect: anchorRect,
       ),
     );
   }
@@ -1006,6 +1076,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _filterOrigin = null;
       _filterAuthorId = null;
       _filterAuthorName = null;
+      _filterSavedOnly = false;
       _jumpBackTimer?.cancel();
       _jumpBackOrigin = null;
       _bookmarkToastTimer?.cancel();
@@ -1181,14 +1252,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     );
   }
 
-  Future<void> _toggleOpFilter() async {
-    if (_filterAuthorId != null) {
-      _setAuthorFilter(null);
-      return;
-    }
+  Future<void> _selectOpFilter() async {
     if (_opAuthorId == null) {
-      // A deep link may have neither a board listing nor the original floor.
-      // Resolve its author on demand without inserting page one in the viewport.
       final gen = _generation;
       final cancel = _anchorCancel;
       if (_resolvingOp == gen) return;
@@ -1202,7 +1267,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
               cancellation: cancel,
             )
             .first;
-        if (!mounted || gen != _generation || _filterAuthorId != null) return;
+        if (!mounted || gen != _generation) return;
         _opAuthorId = _originalPoster(first);
         _cachedIndex = null;
       } catch (_) {
@@ -1211,17 +1276,18 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         if (_resolvingOp == gen) _resolvingOp = null;
       }
       if (_opAuthorId == null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('暂时无法确认楼主，请稍后重试')));
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('暂时无法确认楼主，请稍后重试')));
+        }
         return;
       }
     }
     _setAuthorFilter(_opAuthorId);
   }
 
-  void _setAuthorFilter(String? id, {String? name}) {
-    if (_filterAuthorId == id) return;
+  void _captureFilterOriginIfNeeded() {
     if (_filterOrigin == null &&
         _listController.isAttached &&
         _scrollController.hasClients) {
@@ -1236,14 +1302,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         );
       }
     }
-    setState(() {
-      _filterAuthorId = id;
-      _filterAuthorName = name;
-    });
+  }
+
+  void _restoreFilterOriginIfCleared() {
     final origin = _filterOrigin;
-    if (id != null || origin == null) return;
+    if (_hasActiveViewFilter || origin == null) return;
     bool restoring() =>
-        mounted && _filterAuthorId == null && _filterOrigin == origin;
+        mounted && !_hasActiveViewFilter && _filterOrigin == origin;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!restoring()) return;
       final index = _allPosts.indexWhere((post) => post.id == origin.postId);
@@ -1264,6 +1329,244 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       });
       WidgetsBinding.instance.scheduleFrame();
     });
+  }
+
+  void _clearViewFilter() {
+    if (!_hasActiveViewFilter) return;
+    setState(() {
+      _filterAuthorId = null;
+      _filterAuthorName = null;
+      _filterSavedOnly = false;
+    });
+    _restoreFilterOriginIfCleared();
+  }
+
+  void _setSavedOnlyFilter(bool enabled) {
+    if (_filterSavedOnly == enabled && _filterAuthorId == null) return;
+    _captureFilterOriginIfNeeded();
+    setState(() {
+      _filterSavedOnly = enabled;
+      if (enabled) {
+        _filterAuthorId = null;
+        _filterAuthorName = null;
+      }
+    });
+    if (!enabled) _restoreFilterOriginIfCleared();
+  }
+
+  void _setAuthorFilter(String? id, {String? name}) {
+    if (_filterAuthorId == id && !_filterSavedOnly) return;
+    _captureFilterOriginIfNeeded();
+    setState(() {
+      _filterSavedOnly = false;
+      _filterAuthorId = id;
+      _filterAuthorName = name;
+    });
+    _restoreFilterOriginIfCleared();
+  }
+
+  Future<void> _loadUncachedNoteLivePage(LocalPostNote note) async {
+    final offline =
+        _isOffline || ref.read(appDependenciesProvider).networkPolicy.isOffline;
+    if (offline) {
+      _showBookmarkToast(message: '当前离线，已保留第 ${note.page ?? '?'} 页本机快照供阅读');
+      return;
+    }
+    final targetPage = note.page;
+    if (targetPage != null && targetPage >= 1) {
+      await _loadAnchor(
+        PageNumber(targetPage),
+        force: false,
+        navigate: false,
+        highlightPostId: note.postId,
+        highlightIsAi: false,
+      );
+    } else {
+      await _loadAnchor(
+        ContainingPost(note.postId),
+        force: false,
+        navigate: false,
+        highlightPostId: note.postId,
+        highlightIsAi: false,
+      );
+    }
+  }
+
+  Future<void> _showViewFilterMenu(BuildContext context) async {
+    final isWide =
+        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+    final anchorRect = editorialAnchorRectFromContext(
+      _viewFilterButtonKey.currentContext,
+    );
+    final totalLoadedCount = _allPosts.length;
+    final savedCount = _threadNotes.length;
+    final currentMode = _viewFilterMode;
+    final customAuthorId = currentMode == _ReaderViewFilterMode.author
+        ? _filterAuthorId
+        : null;
+    final customAuthorName = _filterAuthorName ?? 'TA';
+
+    Widget buildBody(VoidCallback close) {
+      final tokens = DejavuThemeTokens.of(context);
+      final type = DejavuTypography.of(context);
+      Widget buildOption({
+        required Key key,
+        required IconData icon,
+        required String label,
+        required String? countText,
+        required bool selected,
+        required bool enabled,
+        required VoidCallback onTap,
+      }) {
+        return InkWell(
+          key: key,
+          onTap: enabled
+              ? () {
+                  unawaited(HapticFeedback.selectionClick());
+                  close();
+                  onTap();
+                }
+              : null,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+          child: Opacity(
+            opacity: enabled ? 1.0 : 0.45,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: selected ? tokens.accentPrimarySoft : Colors.transparent,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    icon,
+                    size: 14.5,
+                    color: selected
+                        ? tokens.accentPrimary
+                        : tokens.inkSecondary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.uiLabel.copyWith(
+                        fontSize: 13,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: selected
+                            ? tokens.accentPrimary
+                            : tokens.inkPrimary,
+                      ),
+                    ),
+                  ),
+                  if (countText != null) ...<Widget>[
+                    const SizedBox(width: 8),
+                    Text(
+                      countText,
+                      style: type.metaMono.copyWith(
+                        fontSize: 11.5,
+                        color: selected
+                            ? tokens.accentPrimary
+                            : tokens.inkMuted,
+                      ),
+                    ),
+                  ],
+                  if (selected) ...<Widget>[
+                    const SizedBox(width: 6),
+                    Icon(
+                      FLucideIcons.check,
+                      size: 14,
+                      color: tokens.accentPrimary,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          buildOption(
+            key: const Key('reader_view_filter_option_all'),
+            icon: FLucideIcons.layers,
+            label: '全部楼层',
+            countText: totalLoadedCount > 0 ? '$totalLoadedCount' : null,
+            selected: currentMode == _ReaderViewFilterMode.all,
+            enabled: true,
+            onTap: _clearViewFilter,
+          ),
+          const SizedBox(height: 2),
+          buildOption(
+            key: const Key('reader_view_filter_option_op'),
+            icon: FLucideIcons.userCheck,
+            label: '只看楼主',
+            countText: _opAuthorId != null ? '${_index.opPosts.length}' : null,
+            selected: currentMode == _ReaderViewFilterMode.op,
+            enabled: _allPosts.isNotEmpty || _opAuthorId != null,
+            onTap: () => unawaited(_selectOpFilter()),
+          ),
+          const SizedBox(height: 2),
+          buildOption(
+            key: const Key('reader_view_filter_option_saved'),
+            icon: FLucideIcons.bookmark,
+            label: '仅看收藏楼层',
+            countText: savedCount > 0 ? '$savedCount' : '0 · 暂无收楼',
+            selected: currentMode == _ReaderViewFilterMode.saved,
+            enabled:
+                savedCount > 0 || currentMode == _ReaderViewFilterMode.saved,
+            onTap: () => _setSavedOnlyFilter(true),
+          ),
+          if (customAuthorId != null) ...<Widget>[
+            const SizedBox(height: 2),
+            buildOption(
+              key: const Key('reader_view_filter_option_author'),
+              icon: FLucideIcons.user,
+              label: '只看 $customAuthorName',
+              countText: '${_visiblePosts.length}',
+              selected: true,
+              enabled: true,
+              onTap: () =>
+                  _setAuthorFilter(customAuthorId, name: _filterAuthorName),
+            ),
+          ],
+        ],
+      );
+    }
+
+    if (isWide) {
+      await showEditorialAnchoredPopover<void>(
+        context: context,
+        anchorRect: anchorRect,
+        width: 246,
+        margin: 12,
+        gap: 6,
+        align: EditorialPopoverHorizontalAlign.right,
+        barrierLabel: '关闭视角筛选',
+        surfaceKey: const Key('reader_view_filter_popover'),
+        padding: const EdgeInsets.all(6),
+        builder: (popCtx, close) => buildBody(close),
+      );
+      return;
+    }
+
+    await showEditorialAdaptiveSheet<void>(
+      context: context,
+      builder: (sheetCtx, _) => EditorialSheetContainer(
+        title: '正文阅读视角',
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+        child: Material(
+          type: MaterialType.transparency,
+          child: buildBody(() => Navigator.of(sheetCtx).pop()),
+        ),
+      ),
+    );
   }
 
   Future<void> _flushReadProgress([ThreadSelection? selection]) async {
@@ -1707,15 +2010,20 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       });
     }
 
-    // If author filter would hide the cited floor, switch back to all floors smoothly.
-    final activeFilterId = _filterAuthorId;
-    if (activeFilterId != null) {
+    // If active view filter would hide the cited floor, switch back to all floors smoothly.
+    if (_hasActiveViewFilter) {
       final target = _index.postsById[postId];
-      if (target == null || target.authorId != activeFilterId) {
+      final stillVisible =
+          target != null &&
+          (_filterSavedOnly
+              ? _threadNotesByPostId.containsKey(postId)
+              : target.authorId == _filterAuthorId);
+      if (!stillVisible) {
         setState(() {
           _filterOrigin = null;
           _filterAuthorId = null;
           _filterAuthorName = null;
+          _filterSavedOnly = false;
         });
       }
     }
@@ -2064,8 +2372,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           ? () => widget.onAskFloor!(post)
           : null,
       isBookmarked: savedNote != null,
+      hasNote: savedNote?.hasNote ?? false,
       toggleBookmark: !post.isDeleted
           ? () => unawaited(_handlePostBookmarkTap(post))
+          : null,
+      editBookmarkNote: savedNote != null
+          ? () => _openPostNoteEditorDirect(savedNote)
+          : null,
+      removeBookmark: savedNote != null
+          ? () => unawaited(_removePostBookmarkWithUndo(post))
           : null,
       copyText: () => _copyFloorText(post.content.plainText()),
       copyLink: () => _copyFloorText(
@@ -2185,6 +2500,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         onAction: () => unawaited(_loadSelection(force: true)),
       );
     }
+    if (_filterSavedOnly && _threadNotes.isEmpty) {
+      return EditorialEmptyState(
+        icon: FLucideIcons.bookmark,
+        title: '本帖暂无收藏楼层',
+        subtitle: '在任意楼层轻点书签即可永久留存快照与批注',
+        actionLabel: '恢复全部楼层',
+        onAction: _clearViewFilter,
+      );
+    }
     if (_filterAuthorId != null && posts.isEmpty) {
       return EditorialEmptyState(
         icon: FLucideIcons.user,
@@ -2193,9 +2517,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
             : '当前已加载页暂无楼主发言',
         subtitle: '可切回全部楼层，或前往其他页查看。',
         actionLabel: '查看全部楼层',
-        onAction: () => _setAuthorFilter(null),
+        onAction: _clearViewFilter,
       );
     }
+    final savedItems = _filterSavedOnly
+        ? _savedViewInterleavedItems
+        : const <({Post? post, LocalPostNote? uncachedNote})>[];
+    final uncachedSavedCount = _filterSavedOnly
+        ? savedItems.where((e) => e.uncachedNote != null).length
+        : 0;
 
     final scrollView = CustomScrollView(
       controller: _scrollController,
@@ -2204,7 +2534,20 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           : null,
       scrollCacheExtent: const ScrollCacheExtent.viewport(1.5),
       slivers: <Widget>[
-        if (_minLoadedPage > 1)
+        if (_hasActiveViewFilter)
+          SliverToBoxAdapter(
+            child: _ReaderViewFilterBanner(
+              label: _filterSavedOnly
+                  ? (uncachedSavedCount > 0
+                        ? '仅看 ${savedItems.length} 条收藏楼层（含 $uncachedSavedCount 条未加载页快照）'
+                        : '仅看 ${savedItems.length} 条收藏楼层')
+                  : (_viewFilterMode == _ReaderViewFilterMode.op
+                        ? '仅看楼主发言（${posts.length} 楼）'
+                        : '仅看 ${_filterAuthorName ?? 'TA'} 发言（${posts.length} 楼）'),
+              onExpandAll: _clearViewFilter,
+            ),
+          ),
+        if (!_filterSavedOnly && _minLoadedPage > 1)
           SliverToBoxAdapter(
             child: Center(
               child: Padding(
@@ -2225,23 +2568,37 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           pinnedDividerColor: tokens.borderSubtle,
           header: _PinnedFloorHeaderHost(
             version: (
-              posts.length,
+              _filterSavedOnly ? savedItems.length : posts.length,
               _minLoadedPage,
               _maxLoadedPage,
               _filterAuthorId,
+              _filterSavedOnly,
               _spotlightPostId,
               _spotlightIsAi,
               aiEnabled,
               _notesRevision,
             ),
             builder: (context, activeIndex) {
-              if (activeIndex == null ||
-                  activeIndex < 0 ||
-                  activeIndex >= posts.length) {
+              if (activeIndex == null || activeIndex < 0) {
+                return const SizedBox.shrink();
+              }
+              final Post? resolvedPost;
+              if (_filterSavedOnly) {
+                if (activeIndex >= savedItems.length) {
+                  return const SizedBox.shrink();
+                }
+                resolvedPost = savedItems[activeIndex].post;
+              } else {
+                if (activeIndex >= posts.length) {
+                  return const SizedBox.shrink();
+                }
+                resolvedPost = posts[activeIndex];
+              }
+              if (resolvedPost == null) {
                 return const SizedBox.shrink();
               }
               final tokens = DejavuThemeTokens.of(context);
-              final post = posts[activeIndex];
+              final post = resolvedPost;
               final isOpHero =
                   activeIndex == 0 &&
                   (post.floor == 1 ||
@@ -2272,7 +2629,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                   : null;
               final savedNote = _threadNotesByPostId[post.id];
               final toggleBookmark = !post.isDeleted
-                  ? () => unawaited(_handlePostBookmarkTap(post))
+                  ? (Rect? anchorRect) => unawaited(
+                      _handlePostBookmarkTap(post, anchorRect: anchorRect),
+                    )
+                  : null;
+              final editBookmarkNote = savedNote != null
+                  ? () => _openPostNoteEditorDirect(savedNote)
+                  : null;
+              final removeBookmark = savedNote != null
+                  ? () => unawaited(_removePostBookmarkWithUndo(post))
                   : null;
               void openPostInBrowser() {
                 final uri = ref
@@ -2316,7 +2681,12 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                   details.globalPosition,
                                   onAskFloor: askFloor,
                                   isBookmarked: savedNote != null,
-                                  onToggleBookmark: toggleBookmark,
+                                  hasNote: savedNote?.hasNote ?? false,
+                                  onAddBookmark: toggleBookmark != null
+                                      ? () => toggleBookmark(null)
+                                      : null,
+                                  onEditNote: editBookmarkNote,
+                                  onRemoveBookmark: removeBookmark,
                                   onCopyPlainText: copyPlainText,
                                   onCopyPostLink: copyPostLink,
                                   onOpenPostInBrowser: openPostInBrowser,
@@ -2330,7 +2700,12 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                   post: post,
                                   onAskFloor: askFloor,
                                   isBookmarked: savedNote != null,
-                                  onToggleBookmark: toggleBookmark,
+                                  hasNote: savedNote?.hasNote ?? false,
+                                  onAddBookmark: toggleBookmark != null
+                                      ? () => toggleBookmark(null)
+                                      : null,
+                                  onEditNote: editBookmarkNote,
+                                  onRemoveBookmark: removeBookmark,
                                   onCopyPlainText: copyPlainText,
                                   onCopyPostLink: copyPostLink,
                                   onOpenPostInBrowser: openPostInBrowser,
@@ -2360,173 +2735,315 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
               );
             },
           ),
-          sliver: SuperSliverList.builder(
-            listController: _listController,
-            itemCount: posts.length,
-            itemBuilder: (context, index) {
-              final post = posts[index];
-              final key = _postKeys.putIfAbsent(post.id, GlobalKey.new);
-              final isOpHero =
-                  index == 0 &&
-                  (post.floor == 1 ||
-                      (post.floor == null &&
-                          _minLoadedPage == 1 &&
-                          post.id == allPosts.first.id));
-              final leadingPageStart = index == 0 ? pageStarts[post.id] : null;
-              final nextPost = index + 1 < posts.length
-                  ? posts[index + 1]
-                  : null;
-              final nextPageStart = pageStarts[nextPost?.id];
-              final marked = post.id == entryPostId;
-              final newReplyStart = post.id == newReplies?.firstPostId;
-              final nextHasMarker =
-                  nextPost != null &&
-                  (nextPost.id == entryPostId ||
-                      nextPost.id == newReplies?.firstPostId);
-              final markerPage =
-                  pageStarts[post.id] ??
-                  (post.id == allPosts.first.id && _minLoadedPage > 1
-                      ? _minLoadedPage
-                      : null);
-              final showInlineBrief =
-                  isOpHero &&
-                  aiEnabled &&
-                  widget.onOpenAiSummary != null &&
-                  (runningThreadAiTask != null ||
-                      _cachedSummary != null ||
-                      (!_dismissedInlineNudge &&
-                          isLlmConfigured &&
-                          ((widget.selection.replyCount ?? allPosts.length) >=
-                                  12 ||
-                              _totalPages >= 2)));
-              final trailingWidgets = <Widget>[
-                if (showInlineBrief)
-                  _InlineAiBriefCard(
-                    cachedSummary: _cachedSummary,
-                    runningTask: runningThreadAiTask,
-                    unreadCompletedTask: unreadThreadAiTask,
-                    replyCount: widget.selection.replyCount ?? allPosts.length,
-                    onOpenSummary: widget.onOpenAiSummary!,
-                    onOpenQa: widget.onOpenAiQa ?? widget.onOpenAiSummary!,
-                    onStopRunningTask: runningThreadAiTask != null
-                        ? () => ref
-                              .read(aiTaskOrchestratorProvider.notifier)
-                              .cancel(runningThreadAiTask.id)
-                        : null,
-                    onDismissNudge: () =>
-                        setState(() => _dismissedInlineNudge = true),
-                  ),
-                if (nextPageStart != null && !nextHasMarker)
-                  _BookFolioDivider(
-                    pageNumber: nextPageStart,
-                    startingFloor: nextPost?.floor,
-                  ),
-              ];
-              final floorActions = _imageFloorActions(post, aiEnabled);
-              final savedNote = _threadNotesByPostId[post.id];
-              final card = _FloorCard(
-                postIndex: index,
-                savedNote: savedNote,
-                onToggleBookmark: !post.isDeleted
-                    ? () => unawaited(_handlePostBookmarkTap(post))
-                    : null,
-                onEditNote: savedNote != null
-                    ? () => _openPostNoteEditorDirect(savedNote)
-                    : null,
-                hasNewRepliesDivider: newReplyStart,
-                masthead: marked || newReplyStart
-                    ? Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (marked)
-                            _LastReadMarker(
-                              key: ValueKey('last_read_${post.id}'),
-                              page: newReplyStart ? null : markerPage,
+          sliver: _filterSavedOnly
+              ? SuperSliverList.builder(
+                  listController: _listController,
+                  itemCount: savedItems.length,
+                  itemBuilder: (context, index) {
+                    final item = savedItems[index];
+                    final uncached = item.uncachedNote;
+                    if (uncached != null) {
+                      return _UncachedSavedSnapshotCard(
+                        key: ValueKey<String>(
+                          'uncached_saved_snapshot_${uncached.postId}',
+                        ),
+                        note: uncached,
+                        dimImagesInDarkMode: dimImagesInDarkMode,
+                        mergeConsecutiveImages: mergeConsecutiveImages,
+                        imageEnvironment: imageEnvironment,
+                        onEditNote: () => _openPostNoteEditorDirect(uncached),
+                        onLoadPage: () =>
+                            unawaited(_loadUncachedNoteLivePage(uncached)),
+                        onLocatePost: (pid) => unawaited(locatePost(pid)),
+                        onOpenImage: (tag, _) => _openGalleryAt(
+                          tag,
+                          <Post>[
+                            Post(
+                              id: uncached.postId,
+                              sortKey: uncached.floor ?? 0,
+                              floor: uncached.floor,
+                              authorName: uncached.authorName,
+                              authorId: uncached.authorId,
+                              postedAt: uncached.postedAt,
+                              content: uncached.content,
+                              rawHtml: '',
+                              contentHash: '',
                             ),
-                          if (newReplyStart)
-                            _NewRepliesDivider(
-                              key: ValueKey('new_replies_${post.id}'),
-                              countLabel: newReplies!.countLabel,
-                              page: markerPage,
-                            ),
-                        ],
-                      )
-                    : null,
-                showBottomBorder: !nextHasMarker,
-                post: post,
-                threadTitle: _title,
-                boardLabel: ref.read(boardCatalogProvider).label(_boardId),
-                typeLabel: _typeLabel,
-                replyCount:
-                    widget.selection.replyCount ??
-                    (allPosts.length - 1).clamp(0, 999999),
-                isOpHero: isOpHero,
-                isOpAuthor: opAuthorId != null && post.authorId == opAuthorId,
-                spotlighted: _spotlightPostId == post.id,
-                spotlightIsAi: _spotlightIsAi,
-                avatarCache: avatarCache,
-                avatarUri: adapter.avatarUri(post.authorId),
-                contentView: PostContentView(
-                  content: post.content,
-                  postId: post.id,
-                  threadId: threadId,
-                  dimImagesInDarkMode: dimImagesInDarkMode,
-                  mergeConsecutiveImages: mergeConsecutiveImages,
-                  imageEnvironment: imageEnvironment,
-                  attachmentEnvironment: attachmentEnvironment,
-                  imageFloor: floorActions,
-                  replyImageFloor: (target) =>
-                      _imageFloorActions(target, aiEnabled),
-                  replyTargets: (
-                    loaded: indexById,
-                    cached: cachedReplyTargets,
-                    previousVisiblePostId: index == 0
-                        ? null
-                        : posts[index - 1].id,
-                  ),
-                  onLocatePost: (pid) => unawaited(locatePost(pid)),
-                  onOpenThreadPost: widget.onOpenThread == null
-                      ? null
-                      : _openReferencedThread,
-                  onOpenImage: (tag, _) => _openGalleryAt(tag, allPosts),
-                  onOpenReplyImage: (tag, target, prefix) =>
-                      _openGalleryAt(tag, [target], tagPrefix: prefix),
-                  onOpenPostInBrowser: () => _openPostInBrowser(post.id),
-                  onOpenReplyInBrowser: _openPostInBrowser,
-                  imageWidgetBuilder: widget.imageWidgetBuilder,
-                ),
-                onOpenPostInBrowser: floorActions.openBrowser,
-                onCopyPlainText: floorActions.copyText,
-                onCopyPostLink: floorActions.copyLink,
-                onAskFloor: floorActions.askAi,
-                onTapAuthor: () => _openAuthorDossier(post),
-                trailing: trailingWidgets.isEmpty
-                    ? null
-                    : Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: trailingWidgets,
+                          ],
+                          tagPrefix:
+                              'reader_saved_snapshot_${uncached.postId}_',
+                        ),
+                      );
+                    }
+                    final post = item.post!;
+                    final savedNote = _threadNotesByPostId[post.id];
+                    final isOpHero =
+                        post.floor == 1 ||
+                        (opAuthorId != null && post.authorId == opAuthorId);
+                    final floorActions = _imageFloorActions(post, aiEnabled);
+                    return _FloorCard(
+                      postIndex: index,
+                      savedNote: savedNote,
+                      onToggleBookmark: !post.isDeleted
+                          ? (anchorRect) => unawaited(
+                              _handlePostBookmarkTap(
+                                post,
+                                anchorRect: anchorRect,
+                              ),
+                            )
+                          : null,
+                      onEditNote: savedNote != null
+                          ? () => _openPostNoteEditorDirect(savedNote)
+                          : null,
+                      onRemoveBookmark: savedNote != null
+                          ? () => unawaited(_removePostBookmarkWithUndo(post))
+                          : null,
+                      hasNewRepliesDivider: false,
+                      masthead: null,
+                      showBottomBorder: index < savedItems.length - 1,
+                      post: post,
+                      threadTitle: _title,
+                      boardLabel: ref
+                          .read(boardCatalogProvider)
+                          .label(_boardId),
+                      typeLabel: _typeLabel,
+                      replyCount:
+                          widget.selection.replyCount ??
+                          (allPosts.length - 1).clamp(0, 999999),
+                      isOpHero: isOpHero,
+                      isOpAuthor:
+                          opAuthorId != null && post.authorId == opAuthorId,
+                      spotlighted: _spotlightPostId == post.id,
+                      spotlightIsAi: _spotlightIsAi,
+                      avatarCache: avatarCache,
+                      avatarUri: adapter.avatarUri(post.authorId),
+                      contentView: PostContentView(
+                        content: post.content,
+                        postId: post.id,
+                        threadId: threadId,
+                        dimImagesInDarkMode: dimImagesInDarkMode,
+                        mergeConsecutiveImages: mergeConsecutiveImages,
+                        imageEnvironment: imageEnvironment,
+                        attachmentEnvironment: attachmentEnvironment,
+                        imageFloor: floorActions,
+                        replyImageFloor: (target) =>
+                            _imageFloorActions(target, aiEnabled),
+                        replyTargets: (
+                          loaded: indexById,
+                          cached: cachedReplyTargets,
+                          previousVisiblePostId: index == 0
+                              ? null
+                              : (index > 0
+                                    ? savedItems[index - 1].post?.id
+                                    : null),
+                        ),
+                        onLocatePost: (pid) => unawaited(locatePost(pid)),
+                        onOpenThreadPost: widget.onOpenThread == null
+                            ? null
+                            : _openReferencedThread,
+                        onOpenImage: (tag, _) => _openGalleryAt(tag, allPosts),
+                        onOpenReplyImage: (tag, target, prefix) =>
+                            _openGalleryAt(tag, [target], tagPrefix: prefix),
+                        onOpenPostInBrowser: () => _openPostInBrowser(post.id),
+                        onOpenReplyInBrowser: _openPostInBrowser,
+                        imageWidgetBuilder: widget.imageWidgetBuilder,
                       ),
-              );
+                      onOpenPostInBrowser: floorActions.openBrowser,
+                      onCopyPlainText: floorActions.copyText,
+                      onCopyPostLink: floorActions.copyLink,
+                      onAskFloor:
+                          (aiEnabled &&
+                              widget.onAskFloor != null &&
+                              !post.isDeleted)
+                          ? () => widget.onAskFloor!(post)
+                          : null,
+                      onTapAuthor: () => _openAuthorDossier(post),
+                    );
+                  },
+                )
+              : SuperSliverList.builder(
+                  listController: _listController,
+                  itemCount: posts.length,
+                  itemBuilder: (context, index) {
+                    final post = posts[index];
+                    final key = _postKeys.putIfAbsent(post.id, GlobalKey.new);
+                    final isOpHero =
+                        index == 0 &&
+                        (post.floor == 1 ||
+                            (post.floor == null &&
+                                _minLoadedPage == 1 &&
+                                post.id == allPosts.first.id));
+                    final leadingPageStart = index == 0
+                        ? pageStarts[post.id]
+                        : null;
+                    final nextPost = index + 1 < posts.length
+                        ? posts[index + 1]
+                        : null;
+                    final nextPageStart = pageStarts[nextPost?.id];
+                    final marked = post.id == entryPostId;
+                    final newReplyStart = post.id == newReplies?.firstPostId;
+                    final nextHasMarker =
+                        nextPost != null &&
+                        (nextPost.id == entryPostId ||
+                            nextPost.id == newReplies?.firstPostId);
+                    final markerPage =
+                        pageStarts[post.id] ??
+                        (post.id == allPosts.first.id && _minLoadedPage > 1
+                            ? _minLoadedPage
+                            : null);
+                    final showInlineBrief =
+                        isOpHero &&
+                        aiEnabled &&
+                        widget.onOpenAiSummary != null &&
+                        (runningThreadAiTask != null ||
+                            _cachedSummary != null ||
+                            (!_dismissedInlineNudge &&
+                                isLlmConfigured &&
+                                ((widget.selection.replyCount ??
+                                            allPosts.length) >=
+                                        12 ||
+                                    _totalPages >= 2)));
+                    final trailingWidgets = <Widget>[
+                      if (showInlineBrief)
+                        _InlineAiBriefCard(
+                          cachedSummary: _cachedSummary,
+                          runningTask: runningThreadAiTask,
+                          unreadCompletedTask: unreadThreadAiTask,
+                          replyCount:
+                              widget.selection.replyCount ?? allPosts.length,
+                          onOpenSummary: widget.onOpenAiSummary!,
+                          onOpenQa:
+                              widget.onOpenAiQa ?? widget.onOpenAiSummary!,
+                          onStopRunningTask: runningThreadAiTask != null
+                              ? () => ref
+                                    .read(aiTaskOrchestratorProvider.notifier)
+                                    .cancel(runningThreadAiTask.id)
+                              : null,
+                          onDismissNudge: () =>
+                              setState(() => _dismissedInlineNudge = true),
+                        ),
+                      if (nextPageStart != null && !nextHasMarker)
+                        _BookFolioDivider(
+                          pageNumber: nextPageStart,
+                          startingFloor: nextPost?.floor,
+                        ),
+                    ];
+                    final floorActions = _imageFloorActions(post, aiEnabled);
+                    final savedNote = _threadNotesByPostId[post.id];
+                    final card = _FloorCard(
+                      postIndex: index,
+                      savedNote: savedNote,
+                      onToggleBookmark: !post.isDeleted
+                          ? (anchorRect) => unawaited(
+                              _handlePostBookmarkTap(
+                                post,
+                                anchorRect: anchorRect,
+                              ),
+                            )
+                          : null,
+                      onEditNote: savedNote != null
+                          ? () => _openPostNoteEditorDirect(savedNote)
+                          : null,
+                      onRemoveBookmark: savedNote != null
+                          ? () => unawaited(_removePostBookmarkWithUndo(post))
+                          : null,
+                      hasNewRepliesDivider: newReplyStart,
+                      masthead: marked || newReplyStart
+                          ? Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (marked)
+                                  _LastReadMarker(
+                                    key: ValueKey('last_read_${post.id}'),
+                                    page: newReplyStart ? null : markerPage,
+                                  ),
+                                if (newReplyStart)
+                                  _NewRepliesDivider(
+                                    key: ValueKey('new_replies_${post.id}'),
+                                    countLabel: newReplies!.countLabel,
+                                    page: markerPage,
+                                  ),
+                              ],
+                            )
+                          : null,
+                      showBottomBorder: !nextHasMarker,
+                      post: post,
+                      threadTitle: _title,
+                      boardLabel: ref
+                          .read(boardCatalogProvider)
+                          .label(_boardId),
+                      typeLabel: _typeLabel,
+                      replyCount:
+                          widget.selection.replyCount ??
+                          (allPosts.length - 1).clamp(0, 999999),
+                      isOpHero: isOpHero,
+                      isOpAuthor:
+                          opAuthorId != null && post.authorId == opAuthorId,
+                      spotlighted: _spotlightPostId == post.id,
+                      spotlightIsAi: _spotlightIsAi,
+                      avatarCache: avatarCache,
+                      avatarUri: adapter.avatarUri(post.authorId),
+                      contentView: PostContentView(
+                        content: post.content,
+                        postId: post.id,
+                        threadId: threadId,
+                        dimImagesInDarkMode: dimImagesInDarkMode,
+                        mergeConsecutiveImages: mergeConsecutiveImages,
+                        imageEnvironment: imageEnvironment,
+                        attachmentEnvironment: attachmentEnvironment,
+                        imageFloor: floorActions,
+                        replyImageFloor: (target) =>
+                            _imageFloorActions(target, aiEnabled),
+                        replyTargets: (
+                          loaded: indexById,
+                          cached: cachedReplyTargets,
+                          previousVisiblePostId: index == 0
+                              ? null
+                              : posts[index - 1].id,
+                        ),
+                        onLocatePost: (pid) => unawaited(locatePost(pid)),
+                        onOpenThreadPost: widget.onOpenThread == null
+                            ? null
+                            : _openReferencedThread,
+                        onOpenImage: (tag, _) => _openGalleryAt(tag, allPosts),
+                        onOpenReplyImage: (tag, target, prefix) =>
+                            _openGalleryAt(tag, [target], tagPrefix: prefix),
+                        onOpenPostInBrowser: () => _openPostInBrowser(post.id),
+                        onOpenReplyInBrowser: _openPostInBrowser,
+                        imageWidgetBuilder: widget.imageWidgetBuilder,
+                      ),
+                      onOpenPostInBrowser: floorActions.openBrowser,
+                      onCopyPlainText: floorActions.copyText,
+                      onCopyPostLink: floorActions.copyLink,
+                      onAskFloor: floorActions.askAi,
+                      onTapAuthor: () => _openAuthorDossier(post),
+                      trailing: trailingWidgets.isEmpty
+                          ? null
+                          : Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: trailingWidgets,
+                            ),
+                    );
 
-              final keyedCard = KeyedSubtree(key: key, child: card);
+                    final keyedCard = KeyedSubtree(key: key, child: card);
 
-              if (leadingPageStart != null && !marked && !newReplyStart) {
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    _BookFolioDivider(
-                      pageNumber: leadingPageStart,
-                      startingFloor: post.floor,
-                    ),
-                    keyedCard,
-                  ],
-                );
-              }
-              return keyedCard;
-            },
-          ),
+                    if (leadingPageStart != null && !marked && !newReplyStart) {
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          _BookFolioDivider(
+                            pageNumber: leadingPageStart,
+                            startingFloor: post.floor,
+                          ),
+                          keyedCard,
+                        ],
+                      );
+                    }
+                    return keyedCard;
+                  },
+                ),
         ),
         SliverToBoxAdapter(child: _buildFooter(tokens, type)),
         if (_replyLandingOffset case final offset?)
@@ -2768,62 +3285,20 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                       ),
                                     ),
                                   ),
-                                  // 1-Tap OP-Only (只看楼主) or Custom Author (只看 TA) live filter chip
+                                  // Unified view-perspective dropdown capsule (`全部 / 只看楼主 / 仅看收藏楼层 / 只看 TA`)
                                   if (_allPosts.isNotEmpty ||
-                                      _filterAuthorId != null) ...<Widget>[
-                                    TactilePress(
-                                      child: InkWell(
-                                        key: const Key('reader_op_only_button'),
-                                        onTap: () {
-                                          unawaited(
-                                            HapticFeedback.selectionClick(),
-                                          );
-                                          unawaited(_toggleOpFilter());
-                                        },
-                                        borderRadius: BorderRadius.circular(
-                                          DejavuThemeTokens.rPill,
-                                        ),
-                                        child: AnimatedContainer(
-                                          duration: DejavuMotion.micro(context),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 4,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: _filterAuthorId != null
-                                                ? tokens.accentPrimarySoft
-                                                : tokens.bgSubtle,
-                                            borderRadius: BorderRadius.circular(
-                                              DejavuThemeTokens.rPill,
-                                            ),
-                                            border: Border.all(
-                                              color: _filterAuthorId != null
-                                                  ? tokens.accentPrimary
-                                                        .withValues(alpha: 0.45)
-                                                  : tokens.borderSubtle,
-                                            ),
-                                          ),
-                                          child: Text(
-                                            _filterAuthorId != null &&
-                                                    _filterAuthorId !=
-                                                        _opAuthorId
-                                                ? '只看 ${_filterAuthorName ?? 'TA'} ×'
-                                                : (compactHeader
-                                                      ? '楼主'
-                                                      : '只看楼主'),
-                                            style: type.uiLabel.copyWith(
-                                              fontSize: 11.5,
-                                              fontWeight:
-                                                  _filterAuthorId != null
-                                                  ? FontWeight.w600
-                                                  : FontWeight.w500,
-                                              color: _filterAuthorId != null
-                                                  ? tokens.accentPrimary
-                                                  : tokens.inkSecondary,
-                                            ),
-                                          ),
-                                        ),
+                                      _hasActiveViewFilter ||
+                                      _threadNotes.isNotEmpty) ...<Widget>[
+                                    _ReaderViewFilterChip(
+                                      buttonKey: _viewFilterButtonKey,
+                                      mode: _viewFilterMode,
+                                      compact: compactHeader,
+                                      savedCount: _threadNotes.length,
+                                      authorName: _filterAuthorName,
+                                      onOpenMenu: () => unawaited(
+                                        _showViewFilterMenu(context),
                                       ),
+                                      onClear: _clearViewFilter,
                                     ),
                                     const SizedBox(width: 2),
                                   ],
@@ -3339,6 +3814,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           onOpenSnapshot: _openMinimapUncachedSnapshot,
                           onOpenThreadCollections:
                               _openThreadNotesInCollections,
+                          savedOnlyFilterActive: _filterSavedOnly,
+                          onToggleSavedOnlyFilter: () =>
+                              _setSavedOnlyFilter(!_filterSavedOnly),
                         );
                       },
                     ),
@@ -3842,7 +4320,10 @@ Future<void> _showFloorContextMenu(
   required VoidCallback onCopyPostLink,
   required VoidCallback onOpenPostInBrowser,
   bool isBookmarked = false,
-  VoidCallback? onToggleBookmark,
+  bool hasNote = false,
+  VoidCallback? onAddBookmark,
+  VoidCallback? onEditNote,
+  VoidCallback? onRemoveBookmark,
 }) async {
   final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
   if (overlay == null) return;
@@ -3854,10 +4335,21 @@ Future<void> _showFloorContextMenu(
       Offset.zero & overlay.size,
     ),
     items: <PopupMenuEntry<String>>[
-      if (onToggleBookmark != null)
-        PopupMenuItem<String>(
-          value: 'bookmark',
-          child: Text(isBookmarked ? '编辑批注 / 取消收楼' : '收楼为本机快照'),
+      if (isBookmarked) ...<PopupMenuEntry<String>>[
+        if (onEditNote != null)
+          PopupMenuItem<String>(
+            value: 'edit_note',
+            child: Text(hasNote ? '编辑此楼批注' : '写一句批注'),
+          ),
+        if (onRemoveBookmark != null)
+          const PopupMenuItem<String>(
+            value: 'remove_bookmark',
+            child: Text('取消收楼'),
+          ),
+      ] else if (onAddBookmark != null)
+        const PopupMenuItem<String>(
+          value: 'add_bookmark',
+          child: Text('收楼为本机快照'),
         ),
       if (onAskFloor != null)
         const PopupMenuItem<String>(
@@ -3870,8 +4362,12 @@ Future<void> _showFloorContextMenu(
     ],
   );
   switch (choice) {
-    case 'bookmark':
-      onToggleBookmark?.call();
+    case 'add_bookmark':
+      onAddBookmark?.call();
+    case 'edit_note':
+      onEditNote?.call();
+    case 'remove_bookmark':
+      onRemoveBookmark?.call();
     case 'ask_ai':
       onAskFloor?.call();
     case 'copy_text':
@@ -3891,8 +4387,12 @@ Future<void> _showMobileFloorActionSheet(
   required VoidCallback onCopyPostLink,
   required VoidCallback onOpenPostInBrowser,
   bool isBookmarked = false,
-  VoidCallback? onToggleBookmark,
+  bool hasNote = false,
+  VoidCallback? onAddBookmark,
+  VoidCallback? onEditNote,
+  VoidCallback? onRemoveBookmark,
 }) async {
+  final tokens = DejavuThemeTokens.of(context);
   final floorLabel = post.floor != null ? '#${post.floor} 楼' : '该楼层';
   await showModalBottomSheet<void>(
     context: context,
@@ -3903,17 +4403,44 @@ Future<void> _showMobileFloorActionSheet(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          if (onToggleBookmark != null)
+          if (isBookmarked) ...<Widget>[
+            if (onEditNote != null)
+              ListTile(
+                leading: Icon(
+                  FLucideIcons.penLine,
+                  size: 18,
+                  color: tokens.accentPrimary,
+                ),
+                title: Text(hasNote ? '编辑此楼批注' : '写一句批注'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  onEditNote.call();
+                },
+              ),
+            if (onRemoveBookmark != null)
+              ListTile(
+                leading: Icon(
+                  FLucideIcons.bookmarkMinus,
+                  size: 18,
+                  color: tokens.semanticDanger,
+                ),
+                title: const Text('取消收楼'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  onRemoveBookmark.call();
+                },
+              ),
+          ] else if (onAddBookmark != null)
             ListTile(
               leading: EditorialBookmarkGlyph(
-                saved: isBookmarked,
+                saved: false,
                 size: 18,
-                cutoutColor: DejavuThemeTokens.of(context).bgSurface,
+                cutoutColor: tokens.bgSurface,
               ),
-              title: Text(isBookmarked ? '编辑批注 / 取消收楼' : '收楼为本机快照'),
+              title: const Text('收楼为本机快照'),
               onTap: () {
                 Navigator.pop(ctx);
-                onToggleBookmark.call();
+                onAddBookmark.call();
               },
             ),
           if (onAskFloor != null)
@@ -4000,7 +4527,7 @@ class _FloorBylineHeader extends StatelessWidget {
   final VoidCallback? onTapAuthor;
   final bool isBookmarked;
   final bool hasNote;
-  final VoidCallback? onToggleBookmark;
+  final ValueChanged<Rect?>? onToggleBookmark;
   final bool isPinnedOverlay;
 
   @override
@@ -4112,25 +4639,29 @@ class _FloorBylineHeader extends StatelessWidget {
             ),
           ),
           if (onToggleBookmark != null) ...<Widget>[
-            const SizedBox(width: 2),
+            const SizedBox(width: 1),
             Transform.translate(
-              offset: const Offset(6, 0),
-              child: EditorialBookmarkIconButton(
-                key: ValueKey<String>(
-                  '${isPinnedOverlay ? 'pinned_' : ''}floor_bookmark_${post.id}',
+              offset: const Offset(2, 0),
+              child: Builder(
+                builder: (btnCtx) => EditorialBookmarkIconButton(
+                  key: ValueKey<String>(
+                    '${isPinnedOverlay ? 'pinned_' : ''}floor_bookmark_${post.id}',
+                  ),
+                  saved: isBookmarked,
+                  hasNote: hasNote,
+                  iconSize: 14.5,
+                  visualSize: 20,
+                  minTargetSize: 40,
+                  cutoutColor: backgroundColor,
+                  tooltip: isBookmarked
+                      ? (hasNote ? '编辑此楼批注或移除快照' : '添加批注或移除快照')
+                      : '收楼为本机永久快照',
+                  semanticsLabel: isBookmarked
+                      ? (hasNote ? '已收楼且有批注，点按编辑批注或移除' : '已收楼，点按添加批注或移除')
+                      : '收楼为本机快照',
+                  onPressed: () =>
+                      onToggleBookmark!(editorialAnchorRectFromContext(btnCtx)),
                 ),
-                saved: isBookmarked,
-                hasNote: hasNote,
-                iconSize: 14.5,
-                minTargetSize: 40,
-                cutoutColor: backgroundColor,
-                tooltip: isBookmarked
-                    ? (hasNote ? '编辑此楼批注或取消收楼' : '取消收楼')
-                    : '收楼为本机永久快照',
-                semanticsLabel: isBookmarked
-                    ? (hasNote ? '已收楼且有批注，点按编辑或取消' : '已收楼，点按取消')
-                    : '收楼为本机快照',
-                onPressed: onToggleBookmark,
               ),
             ),
           ],
@@ -4164,6 +4695,7 @@ class _FloorCard extends StatelessWidget {
     this.savedNote,
     this.onToggleBookmark,
     this.onEditNote,
+    this.onRemoveBookmark,
     this.onAskFloor,
     this.onTapAuthor,
     this.trailing,
@@ -4189,8 +4721,9 @@ class _FloorCard extends StatelessWidget {
   final VoidCallback onCopyPlainText;
   final VoidCallback onCopyPostLink;
   final LocalPostNote? savedNote;
-  final VoidCallback? onToggleBookmark;
+  final ValueChanged<Rect?>? onToggleBookmark;
   final VoidCallback? onEditNote;
+  final VoidCallback? onRemoveBookmark;
   final VoidCallback? onAskFloor;
   final VoidCallback? onTapAuthor;
   final Widget? trailing;
@@ -4249,7 +4782,12 @@ class _FloorCard extends StatelessWidget {
                       details.globalPosition,
                       onAskFloor: onAskFloor,
                       isBookmarked: savedNote != null,
-                      onToggleBookmark: onToggleBookmark,
+                      hasNote: savedNote?.hasNote ?? false,
+                      onAddBookmark: onToggleBookmark != null
+                          ? () => onToggleBookmark!(null)
+                          : null,
+                      onEditNote: onEditNote,
+                      onRemoveBookmark: onRemoveBookmark,
                       onCopyPlainText: onCopyPlainText,
                       onCopyPostLink: onCopyPostLink,
                       onOpenPostInBrowser: onOpenPostInBrowser,
@@ -4263,7 +4801,12 @@ class _FloorCard extends StatelessWidget {
                       post: post,
                       onAskFloor: onAskFloor,
                       isBookmarked: savedNote != null,
-                      onToggleBookmark: onToggleBookmark,
+                      hasNote: savedNote?.hasNote ?? false,
+                      onAddBookmark: onToggleBookmark != null
+                          ? () => onToggleBookmark!(null)
+                          : null,
+                      onEditNote: onEditNote,
+                      onRemoveBookmark: onRemoveBookmark,
                       onCopyPlainText: onCopyPlainText,
                       onCopyPostLink: onCopyPostLink,
                       onOpenPostInBrowser: onOpenPostInBrowser,
@@ -5507,4 +6050,442 @@ class _ReaderBookmarkToastPill extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ReaderViewFilterChip extends StatelessWidget {
+  const _ReaderViewFilterChip({
+    required this.buttonKey,
+    required this.mode,
+    required this.compact,
+    required this.savedCount,
+    required this.authorName,
+    required this.onOpenMenu,
+    required this.onClear,
+  });
+
+  final GlobalKey buttonKey;
+  final _ReaderViewFilterMode mode;
+  final bool compact;
+  final int savedCount;
+  final String? authorName;
+  final VoidCallback onOpenMenu;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final active = mode != _ReaderViewFilterMode.all;
+
+    final String label = switch (mode) {
+      _ReaderViewFilterMode.all => compact ? '全部' : '全部楼层',
+      _ReaderViewFilterMode.op => compact ? '楼主' : '只看楼主',
+      _ReaderViewFilterMode.author => '只看 ${authorName ?? 'TA'}',
+      _ReaderViewFilterMode.saved => '收楼 $savedCount',
+    };
+
+    final IconData leadingIcon = mode == _ReaderViewFilterMode.saved
+        ? FLucideIcons.bookmark
+        : FLucideIcons.listFilter;
+
+    return Container(
+      key: buttonKey,
+      decoration: BoxDecoration(
+        color: active ? tokens.accentPrimarySoft : tokens.bgSubtle,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+        border: Border.all(
+          color: active ? tokens.accentPrimaryBorder : tokens.borderSubtle,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          TactilePress(
+            child: InkWell(
+              key: const Key('reader_view_filter_button'),
+              onTap: () {
+                unawaited(HapticFeedback.selectionClick());
+                onOpenMenu();
+              },
+              borderRadius: BorderRadius.horizontal(
+                left: const Radius.circular(DejavuThemeTokens.rPill),
+                right: active
+                    ? Radius.zero
+                    : const Radius.circular(DejavuThemeTokens.rPill),
+              ),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(8, 4, active ? 4 : 7, 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      leadingIcon,
+                      size: 12,
+                      color: active
+                          ? tokens.accentPrimary
+                          : tokens.inkSecondary,
+                    ),
+                    const SizedBox(width: 4),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 96),
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.uiLabel.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: active
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: active
+                              ? tokens.accentPrimary
+                              : tokens.inkSecondary,
+                        ),
+                      ),
+                    ),
+                    if (!active) ...<Widget>[
+                      const SizedBox(width: 2),
+                      Icon(
+                        FLucideIcons.chevronDown,
+                        size: 12,
+                        color: tokens.inkMuted,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (active)
+            InkWell(
+              key: const Key('reader_view_filter_clear_btn'),
+              onTap: () {
+                unawaited(HapticFeedback.selectionClick());
+                onClear();
+              },
+              borderRadius: const BorderRadius.horizontal(
+                right: Radius.circular(DejavuThemeTokens.rPill),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(2, 4, 7, 4),
+                child: Icon(
+                  FLucideIcons.x,
+                  size: 12,
+                  color: tokens.accentPrimary,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReaderViewFilterBanner extends StatelessWidget {
+  const _ReaderViewFilterBanner({
+    required this.label,
+    required this.onExpandAll,
+  });
+
+  final String label;
+  final VoidCallback onExpandAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: DejavuThemeTokens.maxReadingWidth,
+        ),
+        child: Container(
+          key: const Key('reader_view_filter_banner'),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+          decoration: BoxDecoration(
+            color: tokens.accentPrimarySoft,
+            border: Border(
+              bottom: BorderSide(color: tokens.accentPrimaryBorder),
+            ),
+          ),
+          child: Row(
+            children: <Widget>[
+              Icon(
+                FLucideIcons.listFilter,
+                size: 13.5,
+                color: tokens.accentPrimary,
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.uiLabel.copyWith(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: tokens.accentPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                key: const Key('reader_view_filter_banner_expand'),
+                behavior: HitTestBehavior.opaque,
+                onTap: onExpandAll,
+                child: Text(
+                  '展开全部',
+                  style: type.uiLabel.copyWith(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.accentPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _UncachedSavedSnapshotCard extends StatelessWidget {
+  const _UncachedSavedSnapshotCard({
+    super.key,
+    required this.note,
+    required this.dimImagesInDarkMode,
+    required this.mergeConsecutiveImages,
+    required this.imageEnvironment,
+    required this.onEditNote,
+    required this.onLoadPage,
+    required this.onLocatePost,
+    required this.onOpenImage,
+  });
+
+  final LocalPostNote note;
+  final bool dimImagesInDarkMode;
+  final bool mergeConsecutiveImages;
+  final ReaderImageEnvironment imageEnvironment;
+  final VoidCallback onEditNote;
+  final VoidCallback onLoadPage;
+  final ValueChanged<String> onLocatePost;
+  final void Function(String heroTag, ImageBlock block) onOpenImage;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final floorLabel = note.floor != null ? '#${note.floor}' : '#?';
+    final pageLabel = note.page != null ? '第 ${note.page} 页' : '未加载页';
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: DejavuThemeTokens.maxReadingWidth,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+          child: CustomPaint(
+            painter: _DashedBorderPainter(
+              color: tokens.accentPrimaryBorder,
+              radius: DejavuThemeTokens.rMd,
+            ),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              decoration: BoxDecoration(
+                color: tokens.bgSubtle,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Icon(
+                        FLucideIcons.shieldCheck,
+                        size: 13,
+                        color: tokens.accentPrimary,
+                      ),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          '本机离线快照 · $pageLabel',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.metaMono.copyWith(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.accentPrimary,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        floorLabel,
+                        style: type.metaMono.copyWith(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: tokens.accentPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: <Widget>[
+                      MonogramAvatar(
+                        name: note.authorName,
+                        seed: note.authorId,
+                        size: 24,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          note.authorName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.uiLabel.copyWith(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      if (note.isOp)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.accentPrimarySoft,
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rXs,
+                            ),
+                            border: Border.all(
+                              color: tokens.accentPrimaryBorder,
+                            ),
+                          ),
+                          child: Text(
+                            '楼主',
+                            style: type.metaMono.copyWith(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.accentPrimary,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  PostContentView(
+                    content: note.content,
+                    postId: note.postId,
+                    threadId: note.threadId,
+                    imageTagPrefix: 'reader_saved_snapshot_${note.postId}_',
+                    dimImagesInDarkMode: dimImagesInDarkMode,
+                    mergeConsecutiveImages: mergeConsecutiveImages,
+                    imageEnvironment: imageEnvironment,
+                    onLocatePost: onLocatePost,
+                    onOpenImage: onOpenImage,
+                  ),
+                  if (note.hasNote) ...<Widget>[
+                    const SizedBox(height: 10),
+                    InkWell(
+                      onTap: onEditNote,
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rSm,
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
+                        decoration: BoxDecoration(
+                          color: tokens.bgSurface,
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rSm,
+                          ),
+                          border: Border(
+                            left: BorderSide(
+                              color: tokens.accentPrimary,
+                              width: 2.5,
+                            ),
+                          ),
+                        ),
+                        child: Text(
+                          note.noteText,
+                          style: type.uiLabel.copyWith(
+                            fontSize: 13,
+                            height: 1.45,
+                            color: tokens.inkPrimary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: <Widget>[
+                      EditorialButton(
+                        key: ValueKey<String>(
+                          'uncached_snapshot_edit_${note.postId}',
+                        ),
+                        label: note.hasNote ? '编辑批注' : '写批注',
+                        icon: FLucideIcons.penLine,
+                        variant: EditorialButtonVariant.ghost,
+                        compact: true,
+                        onPressed: onEditNote,
+                      ),
+                      EditorialButton(
+                        key: ValueKey<String>(
+                          'uncached_snapshot_load_${note.postId}',
+                        ),
+                        label: note.page != null
+                            ? '拉取第 ${note.page} 页原帖 ↗'
+                            : '拉取原帖 ↗',
+                        variant: EditorialButtonVariant.subtle,
+                        compact: true,
+                        onPressed: onLoadPage,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DashedBorderPainter extends CustomPainter {
+  const _DashedBorderPainter({required this.color, required this.radius});
+
+  final Color color;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rrect = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      Radius.circular(radius),
+    );
+    final path = Path()..addRRect(rrect.deflate(0.5));
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+    for (final metric in path.computeMetrics()) {
+      for (var d = 0.0; d < metric.length; d += 7.0) {
+        final end = (d + 4.0).clamp(0.0, metric.length);
+        canvas.drawPath(metric.extractPath(d, end), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedBorderPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.radius != radius;
 }

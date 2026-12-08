@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
@@ -29,19 +28,19 @@ Future<void> showEditorialTypographySheet(
   final isWide =
       MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
   if (isWide) {
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final duration = disableAnimations
-        ? Duration.zero
-        : DejavuMotion.micro(context);
-    return showGeneralDialog<void>(
+    return showEditorialAnchoredPopover<void>(
       context: context,
-      barrierDismissible: true,
+      anchorRect: anchorRect,
+      width: 344,
+      margin: 12,
+      gap: 7,
+      align: EditorialPopoverHorizontalAlign.right,
       barrierLabel: '关闭排印浮层',
-      barrierColor: Colors.transparent,
-      transitionDuration: duration,
-      pageBuilder: (dialogCtx, _, _) => _DesktopAnchoredTypographyPopover(
-        anchorRect: anchorRect,
-        onClose: () => Navigator.of(dialogCtx).maybePop(),
+      surfaceKey: const Key('aa_desktop_popover_card'),
+      padding: const EdgeInsets.all(12),
+      builder: (dialogCtx, close) => _CompactTypographyStudioBody(
+        isDesktop: true,
+        onClose: close,
         onOpenAppearanceSettings: onOpenAppearanceSettings == null
             ? null
             : (tab) {
@@ -49,27 +48,6 @@ Future<void> showEditorialTypographySheet(
                 onOpenAppearanceSettings(tab);
               },
       ),
-      transitionBuilder: (ctx, animation, _, child) {
-        if (MediaQuery.disableAnimationsOf(ctx)) {
-          return child;
-        }
-        final curved = CurvedAnimation(
-          parent: animation,
-          curve: DejavuMotion.microCurve,
-          reverseCurve: Curves.easeInCubic,
-        );
-        return FadeTransition(
-          opacity: curved,
-          child: AnimatedBuilder(
-            animation: curved,
-            builder: (context, inner) => Transform.translate(
-              offset: Offset(0, -6 * (1 - curved.value)),
-              child: inner,
-            ),
-            child: child,
-          ),
-        );
-      },
     );
   }
 
@@ -89,178 +67,6 @@ Future<void> showEditorialTypographySheet(
             },
     ),
   );
-}
-
-class _DesktopAnchoredTypographyPopover extends StatefulWidget {
-  const _DesktopAnchoredTypographyPopover({
-    required this.anchorRect,
-    required this.onClose,
-    required this.onOpenAppearanceSettings,
-  });
-
-  final Rect? anchorRect;
-  final VoidCallback onClose;
-  final ValueChanged<AppearanceSettingsTab>? onOpenAppearanceSettings;
-
-  @override
-  State<_DesktopAnchoredTypographyPopover> createState() =>
-      _DesktopAnchoredTypographyPopoverState();
-}
-
-class _DesktopAnchoredTypographyPopoverState
-    extends State<_DesktopAnchoredTypographyPopover> {
-  @override
-  void initState() {
-    super.initState();
-    HardwareKeyboard.instance.addHandler(_handleKeyEvent);
-  }
-
-  @override
-  void dispose() {
-    HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
-    super.dispose();
-  }
-
-  bool _handleKeyEvent(KeyEvent event) {
-    if (!mounted || event is! KeyDownEvent) return false;
-    if (event.logicalKey == LogicalKeyboardKey.escape) {
-      widget.onClose();
-      return true;
-    }
-    return false;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    const radius = BorderRadius.all(Radius.circular(DejavuThemeTokens.rMd));
-    final screenSize = MediaQuery.sizeOf(context);
-    final panelWidth = math.min(344.0, math.max(240.0, screenSize.width - 24));
-
-    return CustomSingleChildLayout(
-      delegate: _AnchoredPopoverLayoutDelegate(
-        anchorRect: widget.anchorRect,
-        panelWidth: panelWidth,
-        margin: 12,
-        gap: 7,
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: SizedBox(
-          width: panelWidth,
-          child: ClipRRect(
-            key: const Key('aa_desktop_popover_card'),
-            borderRadius: radius,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: tokens.bgSurface,
-                borderRadius: radius,
-                border: Border.all(
-                  color: tokens.isDark
-                      ? tokens.borderStrong
-                      : tokens.borderSubtle,
-                ),
-                boxShadow: <BoxShadow>[
-                  BoxShadow(
-                    color: tokens.floatingShadowColor,
-                    blurRadius: tokens.isDark ? 26 : 18,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
-              ),
-              child: Stack(
-                children: <Widget>[
-                  if (tokens.isDark)
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      height: 1,
-                      child: ColoredBox(color: tokens.floatingTopHighlight),
-                    ),
-                  SingleChildScrollView(
-                    padding: const EdgeInsets.all(12),
-                    child: _CompactTypographyStudioBody(
-                      isDesktop: true,
-                      onClose: widget.onClose,
-                      onOpenAppearanceSettings: widget.onOpenAppearanceSettings,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AnchoredPopoverLayoutDelegate extends SingleChildLayoutDelegate {
-  const _AnchoredPopoverLayoutDelegate({
-    required this.anchorRect,
-    required this.panelWidth,
-    required this.margin,
-    required this.gap,
-  });
-
-  final Rect? anchorRect;
-  final double panelWidth;
-  final double margin;
-  final double gap;
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
-    final maxW = math.min(
-      panelWidth,
-      math.max(0.0, constraints.maxWidth - 2 * margin),
-    );
-    final maxH = math.max(0.0, constraints.maxHeight - 2 * margin);
-    return BoxConstraints(maxWidth: maxW, maxHeight: maxH);
-  }
-
-  @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    final anchor = anchorRect;
-    if (anchor == null) {
-      // Fallback near top-right reader action bar when invoked without anchor.
-      final dx = (size.width - childSize.width - margin)
-          .clamp(
-            margin,
-            math.max(margin, size.width - childSize.width - margin),
-          )
-          .toDouble();
-      final dy = math.min(
-        56.0,
-        math.max(margin, size.height - childSize.height - margin),
-      );
-      return Offset(dx, dy);
-    }
-
-    final maxX = math.max(margin, size.width - childSize.width - margin);
-    final dx = (anchor.right - childSize.width).clamp(margin, maxX).toDouble();
-
-    final belowY = anchor.bottom + gap;
-    final fitsBelow = belowY + childSize.height <= size.height - margin;
-    final aboveY = anchor.top - gap - childSize.height;
-    final maxY = math.max(margin, size.height - childSize.height - margin);
-    final double dy;
-    if (fitsBelow) {
-      dy = belowY.clamp(margin, maxY).toDouble();
-    } else if (aboveY >= margin) {
-      dy = aboveY;
-    } else {
-      dy = belowY.clamp(margin, maxY).toDouble();
-    }
-    return Offset(dx, dy);
-  }
-
-  @override
-  bool shouldRelayout(_AnchoredPopoverLayoutDelegate oldDelegate) =>
-      oldDelegate.anchorRect != anchorRect ||
-      oldDelegate.panelWidth != panelWidth ||
-      oldDelegate.margin != margin ||
-      oldDelegate.gap != gap;
 }
 
 class _CompactTypographyBottomSheet extends StatelessWidget {

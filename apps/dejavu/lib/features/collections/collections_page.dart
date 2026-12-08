@@ -44,14 +44,26 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
   final FocusNode _searchFocus = FocusNode();
   String _searchQuery = '';
 
-  // Tab 0 filters
+  // Tab 0 filters & sort
   bool _uncaughtOnly = false;
-  String? _selectedBoardId;
+  String? _selectedFavBoardId;
+  FavoriteThreadSort _favSort = FavoriteThreadSort.savedOrder;
 
   // Tab 1 filters & view mode
   bool _annotatedOnly = false;
+  String? _selectedNoteBoardId;
   _NoteViewMode _noteViewMode = _NoteViewMode.grouped;
   final Set<String> _collapsedThreadIds = <String>{};
+
+  // Unfiltered per-board counts so selecting one board never hides sibling boards
+  List<BoardCollectionCount> _favBoardCounts = const <BoardCollectionCount>[];
+  List<BoardCollectionCount> _noteBoardCounts = const <BoardCollectionCount>[];
+  StreamSubscription<List<BoardCollectionCount>>? _favBoardCountsSub;
+  StreamSubscription<List<BoardCollectionCount>>? _noteBoardCountsSub;
+
+  final GlobalKey _favFilterBtnKey = GlobalKey();
+  final GlobalKey _favSortBtnKey = GlobalKey();
+  final GlobalKey _noteFilterBtnKey = GlobalKey();
 
   // Selection for desktop Master-Detail & keyboard navigation
   String? _selectedNotePostId;
@@ -92,15 +104,17 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
   List<LocalPostNote> _latestNotes = const <LocalPostNote>[];
 
   void _ensureStreams(CollectionsStore store) {
-    final favKey = '$_searchQuery|${_selectedBoardId ?? ''}|$_uncaughtOnly';
+    final favKey =
+        '$_searchQuery|${_selectedFavBoardId ?? ''}|$_uncaughtOnly|${_favSort.name}';
     if (!identical(_streamStore, store) || _favStreamKey != favKey) {
       _favStreamKey = favKey;
       unawaited(_favSub?.cancel());
       _favSub = store
           .watchFavoriteThreads(
             search: _searchQuery,
-            boardId: _selectedBoardId,
+            boardId: _selectedFavBoardId,
             uncaughtOnly: _uncaughtOnly,
+            sort: _favSort,
           )
           .listen((items) {
             if (!mounted) return;
@@ -110,12 +124,17 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
             });
           });
     }
-    final noteKey = '$_searchQuery|$_annotatedOnly';
+    final noteKey =
+        '$_searchQuery|${_selectedNoteBoardId ?? ''}|$_annotatedOnly';
     if (!identical(_streamStore, store) || _noteStreamKey != noteKey) {
       _noteStreamKey = noteKey;
       unawaited(_noteSub?.cancel());
       _noteSub = store
-          .watchPostNotes(search: _searchQuery, annotatedOnly: _annotatedOnly)
+          .watchPostNotes(
+            search: _searchQuery,
+            boardId: _selectedNoteBoardId,
+            annotatedOnly: _annotatedOnly,
+          )
           .listen((items) {
             if (!mounted) return;
             setState(() {
@@ -123,6 +142,16 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
               _noteLoaded = true;
             });
           });
+    }
+    if (!identical(_streamStore, store)) {
+      unawaited(_favBoardCountsSub?.cancel());
+      _favBoardCountsSub = store.watchFavoriteBoardCounts().listen((counts) {
+        if (mounted) setState(() => _favBoardCounts = counts);
+      });
+      unawaited(_noteBoardCountsSub?.cancel());
+      _noteBoardCountsSub = store.watchNoteBoardCounts().listen((counts) {
+        if (mounted) setState(() => _noteBoardCounts = counts);
+      });
     }
     _streamStore = store;
   }
@@ -145,6 +174,8 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     unawaited(_favSub?.cancel());
     unawaited(_noteSub?.cancel());
     unawaited(_favIdsSub?.cancel());
+    unawaited(_favBoardCountsSub?.cancel());
+    unawaited(_noteBoardCountsSub?.cancel());
     _favScrollCtrl
       ..removeListener(_onFavScroll)
       ..dispose();
@@ -905,63 +936,81 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     final avatarCache = ref.watch(avatarCacheProvider);
     final trade = ref.watch(tradeExtensionProvider);
 
-    // Dynamic board pills derived from catalog roots + boards appearing in favorites.
-    final boardOptions = <({String id, String name})>[];
-    final seenBoards = <String>{};
-    for (final root in catalog.roots) {
-      if (seenBoards.add(root.id)) {
-        boardOptions.add((id: root.id, name: root.name));
+    final activeFilterCount =
+        (_uncaughtOnly ? 1 : 0) + (_selectedFavBoardId != null ? 1 : 0);
+    String favFilterLabel() {
+      if (activeFilterCount == 0) return '全部筛选';
+      if (activeFilterCount == 1) {
+        if (_uncaughtOnly) return '未追平';
+        final match = _favBoardCounts
+            .where((b) => b.boardId == _selectedFavBoardId)
+            .firstOrNull;
+        return match?.boardName ?? catalog.label(_selectedFavBoardId!);
       }
+      return '已筛选 · $activeFilterCount';
     }
-    for (final fav in _latestFavorites) {
-      if (fav.boardId.isNotEmpty && seenBoards.add(fav.boardId)) {
-        boardOptions.add((
-          id: fav.boardId,
-          name: fav.boardName.isNotEmpty ? fav.boardName : '#${fav.boardId}',
-        ));
-      }
-    }
+
+    final sortLabel = _favSort == FavoriteThreadSort.savedOrder ? '收藏序' : '末回序';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        // Filter chip bar (`未追平` + board pills)
+        // Symmetrical dual-button minimal toolbar (`[全部筛选 ▾]` | `[收藏序 ▾]`)
         Container(
-          padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+          constraints: const BoxConstraints(minHeight: 40),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           decoration: BoxDecoration(
             color: tokens.bgCanvas,
             border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
           ),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: <Widget>[
-                _FilterPill(
-                  key: const Key('collections_fav_filter_uncaught'),
-                  label: '未追平',
-                  selected: _uncaughtOnly,
-                  onTap: () => setState(() => _uncaughtOnly = !_uncaughtOnly),
-                ),
-                const SizedBox(width: 6),
-                _FilterPill(
-                  label: '全部',
-                  selected: _selectedBoardId == null,
-                  onTap: () => setState(() => _selectedBoardId = null),
-                ),
-                for (final b in boardOptions) ...<Widget>[
-                  const SizedBox(width: 6),
-                  _FilterPill(
-                    label: b.name,
-                    selected: _selectedBoardId == b.id,
-                    onTap: () => setState(
-                      () => _selectedBoardId = _selectedBoardId == b.id
-                          ? null
-                          : b.id,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: <Widget>[
+              Flexible(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Flexible(
+                      child: _ToolbarDropdownButton(
+                        key: const Key('collections_fav_filter_btn'),
+                        anchorKey: _favFilterBtnKey,
+                        icon: FLucideIcons.listFilter,
+                        label: favFilterLabel(),
+                        active: activeFilterCount > 0,
+                        onTap: () => unawaited(_showFavFilterMenu(context)),
+                      ),
                     ),
-                  ),
-                ],
-              ],
-            ),
+                    if (activeFilterCount > 0 &&
+                        MediaQuery.sizeOf(context).width >= 420) ...<Widget>[
+                      const SizedBox(width: 6),
+                      GestureDetector(
+                        key: const Key('collections_fav_filter_reset_inline'),
+                        onTap: () => setState(() {
+                          _uncaughtOnly = false;
+                          _selectedFavBoardId = null;
+                        }),
+                        child: Text(
+                          '清空',
+                          style: type.uiLabel.copyWith(
+                            fontSize: 11.5,
+                            color: tokens.inkMuted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              _ToolbarDropdownButton(
+                key: const Key('collections_fav_sort_btn'),
+                anchorKey: _favSortBtnKey,
+                icon: FLucideIcons.arrowUpDown,
+                label: sortLabel,
+                active: _favSort != FavoriteThreadSort.savedOrder,
+                onTap: () => unawaited(_showFavSortMenu(context)),
+              ),
+            ],
           ),
         ),
 
@@ -1061,6 +1110,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                           ? () => _jumpFromFavoriteNoteBadge(fav.threadId)
                           : null,
                       isFavorited: true,
+                      showFavoriteIndicator: false,
                       onToggleFavorite: offline
                           ? null
                           : () => _removeFavoriteWithUndo(fav),
@@ -1148,32 +1198,74 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
               ordered.first;
         }
 
+        final activeNoteFilterCount =
+            (_annotatedOnly ? 1 : 0) + (_selectedNoteBoardId != null ? 1 : 0);
+        String noteFilterLabel() {
+          if (activeNoteFilterCount == 0) return '全部筛选';
+          if (activeNoteFilterCount == 1) {
+            if (_annotatedOnly) return '有批注';
+            final match = _noteBoardCounts
+                .where((b) => b.boardId == _selectedNoteBoardId)
+                .firstOrNull;
+            return match?.boardName ??
+                ref.read(boardCatalogProvider).label(_selectedNoteBoardId!);
+          }
+          return '已筛选 · $activeNoteFilterCount';
+        }
+
         final listColumn = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            // Minimal L1 filter strip: left `全部 / 有批注`, right `归册 / 时间`
+            // Symmetrical dual-button minimal toolbar (`[全部筛选 ▾]` | `[归册 | 时间]`)
             Container(
-              padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+              constraints: const BoxConstraints(minHeight: 40),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
               decoration: BoxDecoration(
                 color: tokens.bgCanvas,
                 border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
               ),
               child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: <Widget>[
-                  _FilterPill(
-                    key: const Key('collections_note_filter_all'),
-                    label: '全部',
-                    selected: !_annotatedOnly,
-                    onTap: () => setState(() => _annotatedOnly = false),
+                  Flexible(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Flexible(
+                          child: _ToolbarDropdownButton(
+                            key: const Key('collections_note_filter_btn'),
+                            anchorKey: _noteFilterBtnKey,
+                            icon: FLucideIcons.listFilter,
+                            label: noteFilterLabel(),
+                            active: activeNoteFilterCount > 0,
+                            onTap: () =>
+                                unawaited(_showNoteFilterMenu(context)),
+                          ),
+                        ),
+                        if (activeNoteFilterCount > 0 &&
+                            constraints.maxWidth >= 360) ...<Widget>[
+                          const SizedBox(width: 6),
+                          GestureDetector(
+                            key: const Key(
+                              'collections_note_filter_reset_inline',
+                            ),
+                            onTap: () => setState(() {
+                              _annotatedOnly = false;
+                              _selectedNoteBoardId = null;
+                            }),
+                            child: Text(
+                              '清空',
+                              style: type.uiLabel.copyWith(
+                                fontSize: 11.5,
+                                color: tokens.inkMuted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                  const SizedBox(width: 6),
-                  _FilterPill(
-                    key: const Key('collections_note_filter_annotated'),
-                    label: '有批注',
-                    selected: _annotatedOnly,
-                    onTap: () => setState(() => _annotatedOnly = true),
-                  ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   _MiniModeSwitcher(
                     mode: _noteViewMode,
                     onChanged: (next) => setState(() => _noteViewMode = next),
@@ -1289,52 +1381,333 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       );
     }
 
-    // Grouped by thread ("归册") with full-width recessed book header bands
+    // Grouped by thread ("归册") as recessed folio cards on bgCanvas
     final groups = _groupNotesByThread(notes);
-    final entries = <Object>[];
-    for (final group in groups) {
-      entries.add(group);
-      if (!_collapsedThreadIds.contains(group.threadId)) {
-        entries.addAll(group.notes);
-      }
-    }
-
-    return ListView.builder(
-      itemCount: entries.length,
-      itemBuilder: (context, index) {
-        final item = entries[index];
-        if (item is _NoteBookGroup) {
-          final collapsed = _collapsedThreadIds.contains(item.threadId);
-          return _BookHeaderBand(
-            key: ValueKey<String>('note_book_header_${item.threadId}'),
-            group: item,
-            collapsed: collapsed,
-            isSyncedFavorite: favIds.contains(item.threadId),
-            isFirst: index == 0,
-            onToggle: () => setState(() {
-              if (collapsed) {
-                _collapsedThreadIds.remove(item.threadId);
-              } else {
-                _collapsedThreadIds.add(item.threadId);
-              }
-            }),
-          );
-        }
-        final note = item as LocalPostNote;
-        final nextIsHeader =
-            index + 1 < entries.length && entries[index + 1] is _NoteBookGroup;
-        return _CompactNoteRow(
-          note: note,
-          showSourceTitle: false,
-          showBottomBorder: !nextIsHeader,
-          selected: isMasterDetail && note.postId == selectedPostId,
-          highlightQuery: _searchQuery,
-          onTap: () => _handleTapNote(note, notes, isMasterDetail),
-          onEditNote: () => _openQuickNoteEditor(note),
-          onJumpLive: () => _jumpToNoteLiveFloor(note),
-          onDelete: () => _deleteNoteWithUndo(note),
+    return LayoutBuilder(
+      builder: (context, box) {
+        final hPad = box.maxWidth <= 340 ? 8.0 : 10.0;
+        return ListView.separated(
+          padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 10),
+          itemCount: groups.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 12),
+          itemBuilder: (context, index) {
+            final group = groups[index];
+            final collapsed = _collapsedThreadIds.contains(group.threadId);
+            return _FolioBookCard(
+              key: ValueKey<String>('note_book_card_${group.threadId}'),
+              group: group,
+              collapsed: collapsed,
+              isSyncedFavorite: favIds.contains(group.threadId),
+              onToggle: () => setState(() {
+                if (collapsed) {
+                  _collapsedThreadIds.remove(group.threadId);
+                } else {
+                  _collapsedThreadIds.add(group.threadId);
+                }
+              }),
+              rowBuilder: (note, isLast) => _CompactNoteRow(
+                note: note,
+                showSourceTitle: false,
+                showBottomBorder: !isLast,
+                selected: isMasterDetail && note.postId == selectedPostId,
+                highlightQuery: _searchQuery,
+                onTap: () => _handleTapNote(note, notes, isMasterDetail),
+                onEditNote: () => _openQuickNoteEditor(note),
+                onJumpLive: () => _jumpToNoteLiveFloor(note),
+                onDelete: () => _deleteNoteWithUndo(note),
+              ),
+            );
+          },
         );
       },
+    );
+  }
+
+  Future<void> _showFavFilterMenu(BuildContext context) async {
+    final isWide =
+        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+    final anchorRect = editorialAnchorRectFromContext(
+      _favFilterBtnKey.currentContext,
+    );
+
+    Widget buildBody(VoidCallback close) {
+      return StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final hasActive = _uncaughtOnly || _selectedFavBoardId != null;
+          return _CollectionsFilterMenuBody(
+            sectionTitle: '阅读状态',
+            statusOptions:
+                <({Key key, String label, bool selected, VoidCallback onTap})>[
+                  (
+                    key: const Key('collections_fav_filter_all_status'),
+                    label: '全部收藏',
+                    selected: !_uncaughtOnly,
+                    onTap: () {
+                      setState(() => _uncaughtOnly = false);
+                      setLocal(() {});
+                    },
+                  ),
+                  (
+                    key: const Key('collections_fav_filter_uncaught'),
+                    label: '仅看未追平（有新回复）',
+                    selected: _uncaughtOnly,
+                    onTap: () {
+                      setState(() => _uncaughtOnly = true);
+                      setLocal(() {});
+                    },
+                  ),
+                ],
+            boardCounts: _favBoardCounts,
+            selectedBoardId: _selectedFavBoardId,
+            onSelectBoard: (bid) {
+              setState(() => _selectedFavBoardId = bid);
+              setLocal(() {});
+            },
+            hasActiveFilters: hasActive,
+            onReset: () {
+              setState(() {
+                _uncaughtOnly = false;
+                _selectedFavBoardId = null;
+              });
+              close();
+            },
+          );
+        },
+      );
+    }
+
+    if (isWide) {
+      await showEditorialAnchoredPopover<void>(
+        context: context,
+        anchorRect: anchorRect,
+        width: 280,
+        margin: 12,
+        gap: 6,
+        align: EditorialPopoverHorizontalAlign.left,
+        barrierLabel: '关闭收藏筛选',
+        surfaceKey: const Key('collections_fav_filter_popover'),
+        padding: const EdgeInsets.all(12),
+        builder: (popCtx, close) => buildBody(close),
+      );
+      return;
+    }
+
+    await showEditorialAdaptiveSheet<void>(
+      context: context,
+      builder: (sheetCtx, _) => EditorialSheetContainer(
+        title: '筛选主题收藏',
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+        child: Material(
+          type: MaterialType.transparency,
+          child: buildBody(() => Navigator.of(sheetCtx).pop()),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showFavSortMenu(BuildContext context) async {
+    final isWide =
+        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+    final anchorRect = editorialAnchorRectFromContext(
+      _favSortBtnKey.currentContext,
+    );
+
+    Widget buildBody(VoidCallback close) {
+      final tokens = DejavuThemeTokens.of(context);
+      final type = DejavuTypography.of(context);
+      Widget buildItem({
+        required Key key,
+        required String label,
+        required String subtitle,
+        required bool selected,
+        required VoidCallback onTap,
+      }) {
+        return InkWell(
+          key: key,
+          onTap: () {
+            close();
+            onTap();
+          },
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: selected ? tokens.accentPrimarySoft : Colors.transparent,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            ),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        label,
+                        style: type.uiLabel.copyWith(
+                          fontSize: 13,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: selected
+                              ? tokens.accentPrimary
+                              : tokens.inkPrimary,
+                        ),
+                      ),
+                      Text(
+                        subtitle,
+                        style: type.metaMono.copyWith(
+                          fontSize: 10.5,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (selected)
+                  Icon(
+                    FLucideIcons.check,
+                    size: 14,
+                    color: tokens.accentPrimary,
+                  ),
+              ],
+            ),
+          ),
+        );
+      }
+
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          buildItem(
+            key: const Key('collections_fav_sort_saved'),
+            label: '收藏序',
+            subtitle: '按 4D4Y 收藏列表原顺序',
+            selected: _favSort == FavoriteThreadSort.savedOrder,
+            onTap: () =>
+                setState(() => _favSort = FavoriteThreadSort.savedOrder),
+          ),
+          const SizedBox(height: 2),
+          buildItem(
+            key: const Key('collections_fav_sort_reply'),
+            label: '末回序',
+            subtitle: '按最近回复时间倒序',
+            selected: _favSort == FavoriteThreadSort.lastReply,
+            onTap: () =>
+                setState(() => _favSort = FavoriteThreadSort.lastReply),
+          ),
+        ],
+      );
+    }
+
+    if (isWide) {
+      await showEditorialAnchoredPopover<void>(
+        context: context,
+        anchorRect: anchorRect,
+        width: 232,
+        margin: 12,
+        gap: 6,
+        align: EditorialPopoverHorizontalAlign.right,
+        barrierLabel: '关闭排序菜单',
+        surfaceKey: const Key('collections_fav_sort_popover'),
+        padding: const EdgeInsets.all(6),
+        builder: (popCtx, close) => buildBody(close),
+      );
+      return;
+    }
+
+    await showEditorialAdaptiveSheet<void>(
+      context: context,
+      builder: (sheetCtx, _) => EditorialSheetContainer(
+        title: '主题收藏排序',
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+        child: Material(
+          type: MaterialType.transparency,
+          child: buildBody(() => Navigator.of(sheetCtx).pop()),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showNoteFilterMenu(BuildContext context) async {
+    final isWide =
+        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+    final anchorRect = editorialAnchorRectFromContext(
+      _noteFilterBtnKey.currentContext,
+    );
+
+    Widget buildBody(VoidCallback close) {
+      return StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final hasActive = _annotatedOnly || _selectedNoteBoardId != null;
+          return _CollectionsFilterMenuBody(
+            sectionTitle: '批注状态',
+            statusOptions:
+                <({Key key, String label, bool selected, VoidCallback onTap})>[
+                  (
+                    key: const Key('collections_note_filter_all'),
+                    label: '全部楼层快照',
+                    selected: !_annotatedOnly,
+                    onTap: () {
+                      setState(() => _annotatedOnly = false);
+                      setLocal(() {});
+                    },
+                  ),
+                  (
+                    key: const Key('collections_note_filter_annotated'),
+                    label: '仅看有批注',
+                    selected: _annotatedOnly,
+                    onTap: () {
+                      setState(() => _annotatedOnly = true);
+                      setLocal(() {});
+                    },
+                  ),
+                ],
+            boardCounts: _noteBoardCounts,
+            selectedBoardId: _selectedNoteBoardId,
+            onSelectBoard: (bid) {
+              setState(() => _selectedNoteBoardId = bid);
+              setLocal(() {});
+            },
+            hasActiveFilters: hasActive,
+            onReset: () {
+              setState(() {
+                _annotatedOnly = false;
+                _selectedNoteBoardId = null;
+              });
+              close();
+            },
+          );
+        },
+      );
+    }
+
+    if (isWide) {
+      await showEditorialAnchoredPopover<void>(
+        context: context,
+        anchorRect: anchorRect,
+        width: 280,
+        margin: 12,
+        gap: 6,
+        align: EditorialPopoverHorizontalAlign.left,
+        barrierLabel: '关闭笔记筛选',
+        surfaceKey: const Key('collections_note_filter_popover'),
+        padding: const EdgeInsets.all(12),
+        builder: (popCtx, close) => buildBody(close),
+      );
+      return;
+    }
+
+    await showEditorialAdaptiveSheet<void>(
+      context: context,
+      builder: (sheetCtx, _) => EditorialSheetContainer(
+        title: '筛选楼层笔记',
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+        child: Material(
+          type: MaterialType.transparency,
+          child: buildBody(() => Navigator.of(sheetCtx).pop()),
+        ),
+      ),
     );
   }
 
@@ -1448,6 +1821,10 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       );
     }
 
+    final hasActiveFilters = isFavoritesTab
+        ? (_uncaughtOnly || _selectedFavBoardId != null)
+        : (_annotatedOnly || _selectedNoteBoardId != null);
+
     if (isFavoritesTab) {
       return Center(
         child: Padding(
@@ -1455,12 +1832,28 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              const EditorialEmptyState(
-                icon: FLucideIcons.bookmark,
-                title: '暂无主题收藏',
-                subtitle: '在读帖页顶栏轻点书签图标，即可同步收藏至 4D4Y',
+              EditorialEmptyState(
+                icon: hasActiveFilters
+                    ? FLucideIcons.listFilter
+                    : FLucideIcons.bookmark,
+                title: hasActiveFilters ? '当前筛选条件下暂无收藏' : '暂无主题收藏',
+                subtitle: hasActiveFilters
+                    ? '可清空筛选条件查看全部主题收藏'
+                    : '在读帖页顶栏轻点书签图标，即可同步收藏至 4D4Y',
               ),
-              if (!offline) ...<Widget>[
+              if (hasActiveFilters) ...<Widget>[
+                const SizedBox(height: 12),
+                EditorialButton(
+                  key: const Key('collections_fav_empty_clear_filter'),
+                  label: '清空筛选',
+                  variant: EditorialButtonVariant.subtle,
+                  compact: true,
+                  onPressed: () => setState(() {
+                    _uncaughtOnly = false;
+                    _selectedFavBoardId = null;
+                  }),
+                ),
+              ] else if (!offline) ...<Widget>[
                 const SizedBox(height: 12),
                 EditorialButton(
                   label: '从 4D4Y 同步收藏',
@@ -1476,10 +1869,37 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       );
     }
 
-    return const EditorialEmptyState(
-      icon: FLucideIcons.bookMarked,
-      title: '暂无楼层笔记',
-      subtitle: '在读帖页任意楼层 #楼号 右侧轻点书签，即可永久留存整楼快照与批注',
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            EditorialEmptyState(
+              icon: hasActiveFilters
+                  ? FLucideIcons.listFilter
+                  : FLucideIcons.bookMarked,
+              title: hasActiveFilters ? '当前筛选条件下暂无楼层笔记' : '暂无楼层笔记',
+              subtitle: hasActiveFilters
+                  ? '可清空筛选条件查看全部本机快照'
+                  : '在读帖页任意楼层 #楼号 右侧轻点书签，即可永久留存整楼快照与批注',
+            ),
+            if (hasActiveFilters) ...<Widget>[
+              const SizedBox(height: 12),
+              EditorialButton(
+                key: const Key('collections_note_empty_clear_filter'),
+                label: '清空筛选',
+                variant: EditorialButtonVariant.subtle,
+                compact: true,
+                onPressed: () => setState(() {
+                  _annotatedOnly = false;
+                  _selectedNoteBoardId = null;
+                }),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 
@@ -1507,131 +1927,177 @@ final class _NoteBookGroup {
   final DateTime latestSavedAt;
 }
 
-/// Recessed editorial book header band mirroring `_FeedDateDivider` aesthetic.
-class _BookHeaderBand extends StatelessWidget {
-  const _BookHeaderBand({
+/// Recessed independent Folio Card for grouped reading notes ("归册").
+class _FolioBookCard extends StatelessWidget {
+  const _FolioBookCard({
     super.key,
     required this.group,
     required this.collapsed,
     required this.isSyncedFavorite,
-    required this.isFirst,
     required this.onToggle,
+    required this.rowBuilder,
   });
 
   final _NoteBookGroup group;
   final bool collapsed;
   final bool isSyncedFavorite;
-  final bool isFirst;
   final VoidCallback onToggle;
+  final Widget Function(LocalPostNote note, bool isLast) rowBuilder;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final bg = tokens.isDark
-        ? Color.lerp(tokens.bgSubtle, tokens.bgActive, 0.45)!
-        : tokens.bgSubtle.withValues(alpha: 0.65);
+    const radius = BorderRadius.all(Radius.circular(10));
 
     final statsText = group.annotatedCount > 0
         ? '${group.notes.length} 楼 · ${group.annotatedCount} 批注'
         : '${group.notes.length} 楼';
 
-    return InkWell(
-      onTap: onToggle,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(14, 7, 13, 7),
-        decoration: BoxDecoration(
-          color: bg,
-          border: Border(
-            top: isFirst
-                ? BorderSide.none
-                : BorderSide(color: tokens.borderStrong),
-            bottom: BorderSide(color: tokens.borderSubtle),
-          ),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.bgSurface,
+        borderRadius: radius,
+        border: Border.all(
+          color: tokens.isDark ? tokens.borderStrong : tokens.borderSubtle,
         ),
-        child: Row(
+        boxShadow: tokens.isDark
+            ? null
+            : <BoxShadow>[
+                BoxShadow(
+                  color: tokens.floatingShadowColor,
+                  blurRadius: 10,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Stack(
           children: <Widget>[
-            Container(
-              width: 2.5,
-              height: 13,
-              decoration: BoxDecoration(
-                color: tokens.accentPrimary,
-                borderRadius: BorderRadius.circular(1),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    group.threadTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: type.uiLabel.copyWith(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.inkPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 1.5),
-                  Row(
-                    children: <Widget>[
-                      if (group.boardName.isNotEmpty) ...<Widget>[
-                        Flexible(
-                          child: Text(
-                            group.boardName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: type.metaMono.copyWith(
-                              fontSize: 10,
-                              color: tokens.inkMuted,
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                InkWell(
+                  key: ValueKey<String>('note_book_header_${group.threadId}'),
+                  onTap: onToggle,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(12, 9, 11, 9),
+                    decoration: BoxDecoration(
+                      color: tokens.bgSubtle,
+                      border: collapsed
+                          ? null
+                          : Border(
+                              bottom: BorderSide(color: tokens.borderSubtle),
                             ),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          FLucideIcons.bookMarked,
+                          size: 13.5,
+                          color: tokens.accentPrimary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                group.threadTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type.uiLabel.copyWith(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: tokens.inkPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Row(
+                                children: <Widget>[
+                                  if (group.boardName.isNotEmpty) ...<Widget>[
+                                    Flexible(
+                                      child: Text(
+                                        group.boardName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: type.metaMono.copyWith(
+                                          fontSize: 10,
+                                          color: tokens.inkMuted,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      ' · ',
+                                      style: type.metaMono.copyWith(
+                                        fontSize: 10,
+                                        color: tokens.inkMuted,
+                                      ),
+                                    ),
+                                  ],
+                                  Flexible(
+                                    flex: 2,
+                                    child: Text(
+                                      statsText,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: type.metaMono.copyWith(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                        color: tokens.inkSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isSyncedFavorite) ...<Widget>[
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      FLucideIcons.cloud,
+                                      size: 10,
+                                      color: tokens.inkMuted,
+                                    ),
+                                    const SizedBox(width: 2),
+                                    Text(
+                                      '同步',
+                                      style: type.metaMono.copyWith(
+                                        fontSize: 9.5,
+                                        color: tokens.inkMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ],
                           ),
                         ),
-                        Text(
-                          ' · ',
-                          style: type.metaMono.copyWith(
-                            fontSize: 10,
-                            color: tokens.inkMuted,
-                          ),
-                        ),
-                      ],
-                      Text(
-                        statsText,
-                        style: type.metaMono.copyWith(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: tokens.inkSecondary,
-                        ),
-                      ),
-                      if (isSyncedFavorite) ...<Widget>[
                         const SizedBox(width: 6),
                         Icon(
-                          FLucideIcons.cloud,
-                          size: 10,
+                          collapsed
+                              ? FLucideIcons.chevronRight
+                              : FLucideIcons.chevronDown,
+                          size: 14,
                           color: tokens.inkMuted,
                         ),
-                        const SizedBox(width: 2),
-                        Text(
-                          '同步',
-                          style: type.metaMono.copyWith(
-                            fontSize: 9.5,
-                            color: tokens.inkMuted,
-                          ),
-                        ),
                       ],
-                    ],
+                    ),
                   ),
-                ],
+                ),
+                if (!collapsed)
+                  for (var i = 0; i < group.notes.length; i++)
+                    rowBuilder(group.notes[i], i == group.notes.length - 1),
+              ],
+            ),
+            if (tokens.isDark)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: 1,
+                child: IgnorePointer(
+                  child: ColoredBox(color: tokens.floatingTopHighlight),
+                ),
               ),
-            ),
-            const SizedBox(width: 6),
-            Icon(
-              collapsed ? FLucideIcons.chevronRight : FLucideIcons.chevronDown,
-              size: 14,
-              color: tokens.inkMuted,
-            ),
           ],
         ),
       ),
@@ -2192,42 +2658,241 @@ class _SmallTag extends StatelessWidget {
   }
 }
 
-class _FilterPill extends StatelessWidget {
-  const _FilterPill({
+class _ToolbarDropdownButton extends StatelessWidget {
+  const _ToolbarDropdownButton({
     super.key,
+    required this.anchorKey,
+    required this.icon,
     required this.label,
-    required this.selected,
+    required this.active,
     required this.onTap,
   });
 
+  final GlobalKey anchorKey;
+  final IconData icon;
   final String label;
-  final bool selected;
+  final bool active;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    return GestureDetector(
+
+    return InkWell(
+      key: anchorKey,
       onTap: onTap,
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
         decoration: BoxDecoration(
-          color: selected ? tokens.accentPrimarySoft : tokens.bgSurface,
+          color: active ? tokens.accentPrimarySoft : tokens.bgSurface,
           borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
           border: Border.all(
-            color: selected ? tokens.accentPrimaryBorder : tokens.borderSubtle,
+            color: active ? tokens.accentPrimaryBorder : tokens.borderSubtle,
           ),
         ),
-        child: Text(
-          label,
-          style: type.uiLabel.copyWith(
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? tokens.accentPrimary : tokens.inkSecondary,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(
+              icon,
+              size: 12,
+              color: active ? tokens.accentPrimary : tokens.inkSecondary,
+            ),
+            const SizedBox(width: 5),
+            Flexible(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 140),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.uiLabel.copyWith(
+                    fontSize: 12,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                    color: active ? tokens.accentPrimary : tokens.inkSecondary,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 3),
+            Icon(
+              FLucideIcons.chevronDown,
+              size: 12,
+              color: active ? tokens.accentPrimary : tokens.inkMuted,
+            ),
+          ],
         ),
       ),
+    );
+  }
+}
+
+class _CollectionsFilterMenuBody extends StatelessWidget {
+  const _CollectionsFilterMenuBody({
+    required this.sectionTitle,
+    required this.statusOptions,
+    required this.boardCounts,
+    required this.selectedBoardId,
+    required this.onSelectBoard,
+    required this.hasActiveFilters,
+    required this.onReset,
+  });
+
+  final String sectionTitle;
+  final List<({Key key, String label, bool selected, VoidCallback onTap})>
+  statusOptions;
+  final List<BoardCollectionCount> boardCounts;
+  final String? selectedBoardId;
+  final ValueChanged<String?> onSelectBoard;
+  final bool hasActiveFilters;
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+
+    Widget buildRadioRow({
+      Key? key,
+      required String label,
+      String? trailingCount,
+      required bool selected,
+      required VoidCallback onTap,
+    }) {
+      return InkWell(
+        key: key,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6.5),
+          decoration: BoxDecoration(
+            color: selected ? tokens.accentPrimarySoft : Colors.transparent,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+          ),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.uiLabel.copyWith(
+                    fontSize: 12.5,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected ? tokens.accentPrimary : tokens.inkPrimary,
+                  ),
+                ),
+              ),
+              if (trailingCount != null) ...<Widget>[
+                const SizedBox(width: 8),
+                Text(
+                  trailingCount,
+                  style: type.metaMono.copyWith(
+                    fontSize: 11,
+                    color: selected ? tokens.accentPrimary : tokens.inkMuted,
+                  ),
+                ),
+              ],
+              if (selected) ...<Widget>[
+                const SizedBox(width: 6),
+                Icon(
+                  FLucideIcons.check,
+                  size: 13.5,
+                  color: tokens.accentPrimary,
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                sectionTitle,
+                style: type.microCaps.copyWith(
+                  fontSize: 10.5,
+                  color: tokens.inkMuted,
+                ),
+              ),
+            ),
+            TextButton(
+              key: const Key('collections_filter_reset_btn'),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                minimumSize: const Size(0, 24),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: hasActiveFilters ? onReset : null,
+              child: Text(
+                '重置',
+                style: type.uiLabel.copyWith(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: hasActiveFilters
+                      ? tokens.accentPrimary
+                      : tokens.inkMuted.withValues(alpha: 0.45),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        for (final opt in statusOptions)
+          buildRadioRow(
+            key: opt.key,
+            label: opt.label,
+            selected: opt.selected,
+            onTap: opt.onTap,
+          ),
+        if (boardCounts.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 8),
+          Divider(height: 1, color: tokens.borderSubtle),
+          const SizedBox(height: 8),
+          Text(
+            '来源版块',
+            style: type.microCaps.copyWith(
+              fontSize: 10.5,
+              color: tokens.inkMuted,
+            ),
+          ),
+          const SizedBox(height: 4),
+          buildRadioRow(
+            key: const Key('collections_filter_board_all'),
+            label: '全部版块',
+            selected: selectedBoardId == null,
+            onTap: () => onSelectBoard(null),
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 200),
+            child: ListView(
+              shrinkWrap: true,
+              children: <Widget>[
+                for (final b in boardCounts)
+                  buildRadioRow(
+                    key: ValueKey<String>(
+                      'collections_filter_board_${b.boardId}',
+                    ),
+                    label: b.boardName,
+                    trailingCount: '${b.count}',
+                    selected: selectedBoardId == b.boardId,
+                    onTap: () => onSelectBoard(
+                      selectedBoardId == b.boardId ? null : b.boardId,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

@@ -2013,7 +2013,13 @@ void main() {
 
         expect(find.text('二楼路人回复内容'), findsOneWidget);
         expect(find.text('楼主正文内容'), findsNothing);
-        if (wide) expect(find.text('只看 buskin ×'), findsOneWidget);
+        if (wide) {
+          expect(find.text('只看 buskin'), findsOneWidget);
+          expect(
+            find.byKey(const Key('reader_view_filter_clear_btn')),
+            findsOneWidget,
+          );
+        }
 
         if (wide) {
           await tester.tap(find.byKey(const ValueKey('floor_avatar_102')));

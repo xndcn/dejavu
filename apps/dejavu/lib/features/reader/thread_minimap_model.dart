@@ -292,6 +292,7 @@ final class ThreadMinimapSnapshot {
     required this.entryIndexByPostId,
     required this.dateMarkers,
     required this.hasAuthorFilter,
+    required this.savedOnlyFilter,
     required this.lastReadProgress,
     required this.newRepliesProgress,
     required this.savedNotes,
@@ -313,6 +314,7 @@ final class ThreadMinimapSnapshot {
     required Map<int, List<Post>> cachedPages,
     required String? opAuthorId,
     String? filterAuthorId,
+    bool savedOnlyFilter = false,
     StoredSummary? summary,
     int? knownReplyCount,
     String? lastReadPostId,
@@ -441,8 +443,11 @@ final class ThreadMinimapSnapshot {
                   opAuthorId.isNotEmpty &&
                   post.authorId == opAuthorId);
           final isCited = citedPostIds.contains(post.id);
-          final matchesFilter =
-              filterAuthorId == null || post.authorId == filterAuthorId;
+          final savedNote = savedByPostId[post.id];
+          final isBookmarked = savedNote != null;
+          final matchesFilter = savedOnlyFilter
+              ? isBookmarked
+              : (filterAuthorId == null || post.authorId == filterAuthorId);
           final isLastRead =
               lastReadPostId != null && post.id == lastReadPostId;
           final isNewStart =
@@ -457,7 +462,6 @@ final class ThreadMinimapSnapshot {
               ? _dayKey(localTime)
               : '';
 
-          final savedNote = savedByPostId[post.id];
           final trimmedNote = savedNote?.noteText.trim() ?? '';
           final notePreview = trimmedNote.isEmpty
               ? null
@@ -584,7 +588,8 @@ final class ThreadMinimapSnapshot {
       allCachedEntries: List<MinimapPostEntry>.unmodifiable(allEntries),
       entryIndexByPostId: Map<String, int>.unmodifiable(entryIndexByPostId),
       dateMarkers: List<MinimapDateMarker>.unmodifiable(dateMarkers),
-      hasAuthorFilter: filterAuthorId != null,
+      hasAuthorFilter: filterAuthorId != null || savedOnlyFilter,
+      savedOnlyFilter: savedOnlyFilter,
       lastReadProgress: lastReadProgress,
       newRepliesProgress: newRepliesProgress,
       savedNotes: List<LocalPostNote>.unmodifiable(sortedSavedNotes),
@@ -606,6 +611,7 @@ final class ThreadMinimapSnapshot {
   final Map<String, int> entryIndexByPostId;
   final List<MinimapDateMarker> dateMarkers;
   final bool hasAuthorFilter;
+  final bool savedOnlyFilter;
   final double? lastReadProgress;
   final double? newRepliesProgress;
 

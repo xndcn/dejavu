@@ -734,4 +734,360 @@ void main() {
       await env.close();
     },
   );
+
+  testWidgets(
+    'Collections filter dropdown hides 0-count boards, preserves sibling boards after selection, switches sort, and renders Folio cards',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 800);
+      addTearDown(tester.view.reset);
+
+      final env = await _buildTestEnv(tester);
+      final now = DateTime.utc(2026, 12, 8, 12, 0);
+      await tester.runAsync(() async {
+        env.adapter.favoritePages = <int, FavoriteThreadsPage>{
+          1: FavoriteThreadsPage(
+            page: 1,
+            totalPages: 1,
+            items: <FavoriteThreadEntry>[
+              FavoriteThreadEntry(
+                threadId: 'fav_disc',
+                favId: 'fav_disc',
+                title: 'Discovery 精装收藏',
+                boardId: '2',
+                boardName: 'Discovery',
+                replyCount: 12,
+                lastPostAt: now.subtract(const Duration(hours: 2)),
+                lastPoster: 'user_d',
+              ),
+              FavoriteThreadEntry(
+                threadId: 'fav_bs',
+                favId: 'fav_bs',
+                title: 'Buy & Sell 镜头收藏',
+                boardId: '6',
+                boardName: 'Buy & Sell',
+                replyCount: 40,
+                lastPostAt: now,
+                lastPoster: 'user_b',
+              ),
+            ],
+          ),
+        };
+        await env.store.syncRemoteFavorites();
+        await env.store.savePostNote(
+          threadId: 'fav_disc',
+          threadTitle: 'Discovery 精装收藏',
+          boardId: '2',
+          boardName: 'Discovery',
+          post: _makePost('np_disc', 2, '发现版块干货快照'),
+          page: 1,
+          noteText: '值得反复回看',
+        );
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: env.container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.songYan),
+            home: const MediaQuery(
+              data: MediaQueryData(
+                size: Size(1200, 800),
+                disableAnimations: true,
+              ),
+              child: Scaffold(
+                body: CollectionsPage(embeddedInDesktopWorkbench: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Tab 0 rows hide redundant corner favorite ribbon
+      expect(
+        find.byKey(const ValueKey<String>('feed_row_fav_ribbon_fav_disc')),
+        findsNothing,
+      );
+
+      // Open Tab 0 filter popover: only boards with count > 0 appear
+      await tester.tap(find.byKey(const Key('collections_fav_filter_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(
+        find.byKey(const Key('collections_fav_filter_popover')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('collections_filter_board_2')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('collections_filter_board_6')),
+        findsOneWidget,
+      );
+      // Unpopulated board (e.g. '7' Geek Talks) must NOT be rendered
+      expect(
+        find.byKey(const ValueKey<String>('collections_filter_board_7')),
+        findsNothing,
+      );
+
+      // Select board '2' -> sibling board '6' remains visible in dropdown!
+      await tester.tap(
+        find.byKey(const ValueKey<String>('collections_filter_board_2')),
+      );
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey<String>('collections_filter_board_6')),
+        findsOneWidget,
+      );
+
+      // Reset filters cleanly
+      await tester.tap(find.byKey(const Key('collections_filter_reset_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+
+      // Sort menu toggles savedOrder -> lastReply (fav_bs moves above fav_disc)
+      await tester.tap(find.byKey(const Key('collections_fav_sort_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.tap(find.byKey(const Key('collections_fav_sort_reply')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pump();
+      final bsTop = tester
+          .getTopLeft(find.byKey(const ValueKey<String>('favorite_row_fav_bs')))
+          .dy;
+      final discTop = tester
+          .getTopLeft(
+            find.byKey(const ValueKey<String>('favorite_row_fav_disc')),
+          )
+          .dy;
+      expect(bsTop, lessThan(discTop));
+
+      // Switch to Tab 1 (楼层笔记): grouped mode renders recessed Folio book cards
+      await tester.tap(find.byKey(const Key('collections_tab_notes')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        find.byKey(const ValueKey<String>('note_book_card_fav_disc')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await env.close();
+    },
+  );
+
+  testWidgets(
+    'Tapping a bookmarked floor without a note opens anchored popover instead of deleting, and context menu splits edit vs remove',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1100, 780);
+      addTearDown(tester.view.reset);
+
+      final env = await _buildTestEnv(tester);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: env.container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: const MediaQuery(
+              data: MediaQueryData(
+                size: Size(1100, 780),
+                disableAnimations: true,
+              ),
+              child: Scaffold(
+                body: ThreadReaderPane(
+                  selection: ThreadSelection(
+                    threadId: 't1',
+                    locator: PageNumber(1),
+                    initialTitle: '精密阅读工作台测试帖',
+                    boardId: '2',
+                  ),
+                  isWide: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+
+      // Verify #1 floor number right edge to bookmark icon left edge is tight
+      final floorOneText = find.text('#1').first;
+      final floorOneBookmark = find.byKey(
+        const ValueKey<String>('floor_bookmark_p1'),
+      );
+      final gap =
+          tester.getTopLeft(floorOneBookmark).dx -
+          tester.getTopRight(floorOneText).dx;
+      expect(gap, greaterThanOrEqualTo(0));
+      expect(gap, lessThanOrEqualTo(8));
+
+      // First tap on p2 saves immediately without opening editor
+      final p2Btn = find.byKey(const ValueKey<String>('floor_bookmark_p2'));
+      await tester.tap(p2Btn);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.byKey(const Key('post_note_anchored_popover')), findsNothing);
+      final savedBefore = await tester.runAsync(
+        () => env.store.loadPostNote('p2'),
+      );
+      expect(savedBefore, isNotNull);
+      expect(savedBefore!.hasNote, isFalse);
+
+      // Second tap on bookmarked p2 (even WITHOUT a note) opens anchored popover instead of deleting!
+      await tester.tap(p2Btn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(
+        find.byKey(const Key('post_note_anchored_popover')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('post_note_guardrail_remove')),
+        findsOneWidget,
+      );
+
+      // Snapshot still exists until user explicitly clicks "移除快照"
+      final stillSaved = await tester.runAsync(
+        () => env.store.loadPostNote('p2'),
+      );
+      expect(stillSaved, isNotNull);
+
+      // Save note from popover
+      await tester.enterText(
+        find.byKey(const Key('post_note_editor_field')),
+        '通过二次点击补写批注',
+      );
+      await tester.tap(find.byKey(const Key('post_note_editor_save')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+      final updated = await tester.runAsync(() => env.store.loadPostNote('p2'));
+      expect(updated?.noteText, '通过二次点击补写批注');
+
+      // Re-open popover and remove explicitly via "移除快照"
+      await tester.tap(p2Btn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 180));
+      await tester.tap(find.byKey(const Key('post_note_guardrail_remove')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+      expect(await tester.runAsync(() => env.store.loadPostNote('p2')), isNull);
+      expect(tester.takeException(), isNull);
+      await env.close();
+    },
+  );
+
+  testWidgets(
+    'Reader unified view filter switches saved-only mode with interleaved uncached offline snapshot card and resets via clear button',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1100, 780);
+      addTearDown(tester.view.reset);
+
+      final env = await _buildTestEnv(tester);
+      await tester.runAsync(() async {
+        // Save one cached floor (p2 on page 1) and one uncached floor (p88 on page 3)
+        await env.store.savePostNote(
+          threadId: 't1',
+          threadTitle: '精密阅读工作台测试帖',
+          boardId: '2',
+          boardName: 'Discovery',
+          post: _makePost('p2', 2, '二楼实测非常顺手', author: '读者乙'),
+          page: 1,
+          noteText: '已缓存楼层批注',
+        );
+        await env.store.savePostNote(
+          threadId: 't1',
+          threadTitle: '精密阅读工作台测试帖',
+          boardId: '2',
+          boardName: 'Discovery',
+          post: _makePost('p88', 88, '第3页未缓存离线快照正文', author: '深海读者'),
+          page: 3,
+          noteText: '离线快照仍可直读',
+        );
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: env.container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
+            home: const MediaQuery(
+              data: MediaQueryData(
+                size: Size(1100, 780),
+                disableAnimations: true,
+              ),
+              child: Scaffold(
+                body: ThreadReaderPane(
+                  selection: ThreadSelection(
+                    threadId: 't1',
+                    locator: PageNumber(1),
+                    initialTitle: '精密阅读工作台测试帖',
+                    boardId: '2',
+                  ),
+                  isWide: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+
+      // Open unified reader view filter dropdown -> select "仅看收藏楼层"
+      await tester.tap(find.byKey(const Key('reader_view_filter_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(
+        find.byKey(const Key('reader_view_filter_option_saved')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const Key('reader_view_filter_option_saved')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+
+      // Filter banner + live p2 + uncached offline snapshot p88 are shown; unsaved p1 is hidden
+      expect(
+        find.byKey(const Key('reader_view_filter_banner')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('floor_header_p2')), findsOneWidget);
+      expect(find.byKey(const Key('floor_header_p1')), findsNothing);
+      expect(
+        find.byKey(const ValueKey<String>('uncached_saved_snapshot_p88')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('本机离线快照 · 第 3 页'), findsOneWidget);
+
+      // Clear via inline `×` button restores all floors
+      await tester.tap(find.byKey(const Key('reader_view_filter_clear_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(find.byKey(const Key('floor_header_p1')), findsOneWidget);
+      expect(find.byKey(const Key('reader_view_filter_banner')), findsNothing);
+      expect(tester.takeException(), isNull);
+      await env.close();
+    },
+  );
 }

@@ -12,35 +12,276 @@ import '../../core/providers.dart';
 import '../gallery/image_gallery_page.dart';
 import '../reader/content_view.dart';
 
-/// Shows the minimal L1 single-field annotation sheet (`showEditorialAdaptiveSheet`).
+/// Shows the minimal L1 single-field annotation editor.
 ///
-/// Used both from the reader quick-toast (`[+ 写批注]`), from tapping the warm
-/// annotation strip under a post, and as the accidental-delete guardrail when
-/// tapping a bookmarked floor that already carries a written note.
+/// - On desktop/wide viewports (`>= mediumBreakpoint`) when [anchorRect] is
+///   provided, opens a lightweight anchored popover right below (or flipping
+///   above) the floor bookmark icon matching the `Aa` optical language.
+/// - On compact mobile screens (or when no anchor is supplied), opens
+///   `showEditorialAdaptiveSheet` with full IME keyboard-inset safety.
+///
+/// Used from:
+/// - Secondary click on a bookmarked floor icon (with or without existing note)
+/// - Quick-toast `[+ 写批注]`
+/// - Tapping the warm annotation strip under a post
+/// - Context / long-press menu「写一句批注 / 编辑此楼批注」
 Future<void> showPostNoteEditorSheet({
   required BuildContext context,
   required CollectionsStore store,
   required LocalPostNote note,
   required bool showDeleteGuardrail,
+  Rect? anchorRect,
   VoidCallback? onDeletedWithUndo,
   ValueChanged<String>? onSaved,
 }) async {
   final floorLabel = note.floor != null ? '#${note.floor}' : '该楼';
+  final isWide =
+      MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+  final popoverTitle = note.hasNote
+      ? '$floorLabel 本机快照 · 编辑批注'
+      : '$floorLabel 本机快照 · 添加批注';
+
+  if (isWide && anchorRect != null) {
+    await showEditorialAnchoredPopover<void>(
+      context: context,
+      anchorRect: anchorRect,
+      width: 316,
+      margin: 12,
+      gap: 6,
+      align: EditorialPopoverHorizontalAlign.right,
+      barrierLabel: '关闭批注浮层',
+      surfaceKey: const Key('post_note_anchored_popover'),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      builder: (popCtx, close) => _PostNotePopoverBody(
+        store: store,
+        note: note,
+        title: popoverTitle,
+        showRemoveButton: showDeleteGuardrail,
+        onClose: close,
+        onDeletedWithUndo: onDeletedWithUndo,
+        onSaved: onSaved,
+      ),
+    );
+    return;
+  }
+
   await showEditorialAdaptiveSheet<void>(
     context: context,
     desktopMaxWidth: 460,
     builder: (sheetCtx, _) => _PostNoteEditorSheetBody(
       store: store,
       note: note,
-      title: showDeleteGuardrail
-          ? '编辑批注 · $floorLabel（已有批注）'
-          : '批注 · $floorLabel',
+      title: note.hasNote ? '编辑批注 · $floorLabel' : '添加批注 · $floorLabel',
       subtitle: note.authorName,
       showDeleteGuardrail: showDeleteGuardrail,
       onDeletedWithUndo: onDeletedWithUndo,
       onSaved: onSaved,
     ),
   );
+}
+
+class _PostNotePopoverBody extends StatefulWidget {
+  const _PostNotePopoverBody({
+    required this.store,
+    required this.note,
+    required this.title,
+    required this.showRemoveButton,
+    required this.onClose,
+    this.onDeletedWithUndo,
+    this.onSaved,
+  });
+
+  final CollectionsStore store;
+  final LocalPostNote note;
+  final String title;
+  final bool showRemoveButton;
+  final VoidCallback onClose;
+  final VoidCallback? onDeletedWithUndo;
+  final ValueChanged<String>? onSaved;
+
+  @override
+  State<_PostNotePopoverBody> createState() => _PostNotePopoverBodyState();
+}
+
+class _PostNotePopoverBodyState extends State<_PostNotePopoverBody> {
+  late final TextEditingController _ctrl;
+  final FocusNode _focusNode = FocusNode();
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.note.noteText);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final text = _ctrl.text.trim();
+    try {
+      await widget.store.updateNoteText(widget.note.postId, text);
+      widget.onSaved?.call(text);
+      if (mounted) widget.onClose();
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _removeBookmark() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await widget.store.deletePostNote(widget.note.postId);
+      if (mounted) {
+        widget.onClose();
+        widget.onDeletedWithUndo?.call();
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): _save,
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true): _save,
+      },
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              EditorialBookmarkGlyph(
+                saved: true,
+                hasNote: widget.note.hasNote,
+                size: 13,
+                cutoutColor: tokens.bgSurface,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  widget.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.uiLabel.copyWith(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.inkPrimary,
+                  ),
+                ),
+              ),
+              IconButton(
+                key: const Key('post_note_popover_close'),
+                tooltip: '关闭 (Esc)',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                onPressed: _saving ? null : widget.onClose,
+                icon: Icon(FLucideIcons.x, size: 14, color: tokens.inkMuted),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('post_note_editor_field'),
+            controller: _ctrl,
+            focusNode: _focusNode,
+            minLines: 2,
+            maxLines: 4,
+            style: type.readingBody.copyWith(
+              fontSize: 13.5,
+              height: 1.5,
+              color: tokens.inkPrimary,
+            ),
+            decoration: InputDecoration(
+              hintText: '记一句眉批或待办…',
+              hintStyle: type.uiLabel.copyWith(
+                fontSize: 12.5,
+                color: tokens.inkMuted,
+              ),
+              filled: true,
+              fillColor: tokens.bgSubtle,
+              contentPadding: const EdgeInsets.all(9),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                borderSide: BorderSide(color: tokens.borderSubtle),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                borderSide: BorderSide(color: tokens.borderSubtle),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                borderSide: BorderSide(color: tokens.accentPrimary),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: <Widget>[
+              if (widget.showRemoveButton)
+                TextButton.icon(
+                  key: const Key('post_note_guardrail_remove'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: tokens.semanticDanger,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
+                    ),
+                    minimumSize: const Size(0, 28),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: _saving ? null : _removeBookmark,
+                  icon: const Icon(FLucideIcons.trash2, size: 13),
+                  label: Text(
+                    '移除快照',
+                    style: type.uiLabel.copyWith(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: tokens.semanticDanger,
+                    ),
+                  ),
+                )
+              else
+                const SizedBox.shrink(),
+              const Spacer(),
+              EditorialButton(
+                key: const Key('post_note_editor_cancel'),
+                label: '取消',
+                variant: EditorialButtonVariant.ghost,
+                compact: true,
+                onPressed: _saving ? null : widget.onClose,
+              ),
+              const SizedBox(width: 6),
+              EditorialButton(
+                key: const Key('post_note_editor_save'),
+                label: '保存批注',
+                variant: EditorialButtonVariant.primary,
+                compact: true,
+                onPressed: _saving ? null : _save,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _PostNoteEditorSheetBody extends StatefulWidget {
@@ -152,7 +393,8 @@ class _PostNoteEditorSheetBodyState extends State<_PostNoteEditorSheetBody> {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
-                            if (widget.showDeleteGuardrail) ...<Widget>[
+                            if (widget.showDeleteGuardrail &&
+                                widget.note.hasNote) ...<Widget>[
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 10,
@@ -168,7 +410,7 @@ class _PostNoteEditorSheetBodyState extends State<_PostNoteEditorSheetBody> {
                                   ),
                                 ),
                                 child: Text(
-                                  '此楼已写有批注，为避免误删已展开编辑；如需移除可点左下「取消收楼」。',
+                                  '此楼已写有批注，为避免误删已展开编辑；如需移除可点左下「移除快照」。',
                                   style: type.uiLabel.copyWith(
                                     fontSize: 11.5,
                                     color: tokens.inkSecondary,
@@ -189,7 +431,7 @@ class _PostNoteEditorSheetBodyState extends State<_PostNoteEditorSheetBody> {
                                 color: tokens.inkPrimary,
                               ),
                               decoration: InputDecoration(
-                                hintText: '写一句想法或摘记（留空则仅保留整楼快照）…',
+                                hintText: '记一句眉批或待办…',
                                 hintStyle: type.uiLabel.copyWith(
                                   fontSize: 13.5,
                                   color: tokens.inkMuted,
@@ -235,13 +477,27 @@ class _PostNoteEditorSheetBodyState extends State<_PostNoteEditorSheetBody> {
                       runSpacing: 6,
                       children: <Widget>[
                         if (widget.showDeleteGuardrail)
-                          EditorialButton(
+                          TextButton.icon(
                             key: const Key('post_note_guardrail_remove'),
-                            label: '取消收楼',
-                            icon: FLucideIcons.trash2,
-                            variant: EditorialButtonVariant.ghost,
-                            compact: true,
+                            style: TextButton.styleFrom(
+                              foregroundColor: tokens.semanticDanger,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 4,
+                              ),
+                              minimumSize: const Size(0, 32),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
                             onPressed: _saving ? null : _removeBookmark,
+                            icon: const Icon(FLucideIcons.trash2, size: 13.5),
+                            label: Text(
+                              '移除快照',
+                              style: type.uiLabel.copyWith(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                                color: tokens.semanticDanger,
+                              ),
+                            ),
                           )
                         else if (_ctrl.text.isNotEmpty)
                           EditorialButton(
@@ -272,7 +528,7 @@ class _PostNoteEditorSheetBodyState extends State<_PostNoteEditorSheetBody> {
                             const SizedBox(width: 8),
                             EditorialButton(
                               key: const Key('post_note_editor_save'),
-                              label: '保存',
+                              label: '保存批注',
                               variant: EditorialButtonVariant.primary,
                               compact: true,
                               onPressed: _saving ? null : _save,

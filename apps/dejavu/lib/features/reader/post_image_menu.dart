@@ -13,7 +13,10 @@ typedef ImageFloorActions = ({
   int? floor,
   VoidCallback? askAi,
   bool isBookmarked,
+  bool hasNote,
   VoidCallback? toggleBookmark,
+  VoidCallback? editBookmarkNote,
+  VoidCallback? removeBookmark,
   VoidCallback copyText,
   VoidCallback copyLink,
   VoidCallback openBrowser,
@@ -139,12 +142,29 @@ Future<void> showReaderMediaMenu(
   final floors = floor == null
       ? <ReaderMediaMenuAction>[]
       : [
-          if (floor.toggleBookmark case final toggle?)
+          if (floor.isBookmarked) ...[
+            if (floor.editBookmarkNote case final editNote?)
+              (
+                label: floor.hasNote ? '编辑此楼批注' : '写一句批注',
+                icon: FLucideIcons.penLine,
+                run: editNote,
+                color: tokens.accentPrimary,
+                hint: null,
+              ),
+            if (floor.removeBookmark case final remove?)
+              (
+                label: '取消收楼',
+                icon: FLucideIcons.bookmarkMinus,
+                run: remove,
+                color: tokens.semanticDanger,
+                hint: null,
+              ),
+          ] else if (floor.toggleBookmark case final toggle?)
             (
-              label: floor.isBookmarked ? '编辑批注 / 取消收楼' : '收楼为本机快照',
+              label: '收楼为本机快照',
               icon: FLucideIcons.bookmark,
               run: toggle,
-              color: floor.isBookmarked ? tokens.accentPrimary : null,
+              color: null,
               hint: null,
             ),
           if (floor.askAi case final ask?)

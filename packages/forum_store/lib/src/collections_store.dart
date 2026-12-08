@@ -110,6 +110,39 @@ final class EnrichedFavoriteThread {
   }
 }
 
+/// Honest sort modes for remote 4D4Y favorite threads (no fabricated timestamps).
+enum FavoriteThreadSort {
+  /// Remote 4D4Y favorites order (`page_order ASC`).
+  savedOrder,
+
+  /// Latest reply timestamp descending (`COALESCE(f.last_post_at_ms, m.last_post_at_ms, 0) DESC`).
+  lastReply,
+}
+
+/// Per-board collection count used by Collections filter menus so only boards
+/// with `count > 0` appear and selecting a board never hides sibling boards.
+final class BoardCollectionCount {
+  const BoardCollectionCount({
+    required this.boardId,
+    required this.boardName,
+    required this.count,
+  });
+
+  final String boardId;
+  final String boardName;
+  final int count;
+
+  @override
+  bool operator ==(Object other) =>
+      other is BoardCollectionCount &&
+      other.boardId == boardId &&
+      other.boardName == boardName &&
+      other.count == count;
+
+  @override
+  int get hashCode => Object.hash(boardId, boardName, count);
+}
+
 /// Summary counters for the "我的 → 收藏" entry card & dual-tab badges.
 final class CollectionCounts {
   const CollectionCounts({
@@ -223,6 +256,7 @@ class CollectionsStore {
     String? search,
     String? boardId,
     bool uncaughtOnly = false,
+    FavoriteThreadSort sort = FavoriteThreadSort.savedOrder,
   }) {
     final normalizedSearch = search?.trim() ?? '';
     final normalizedBoard = boardId?.trim();
@@ -250,6 +284,13 @@ class CollectionsStore {
         }
       }
     }
+
+    final orderByClause = switch (sort) {
+      FavoriteThreadSort.savedOrder =>
+        'f.page_order ASC, COALESCE(f.last_post_at_ms, m.last_post_at_ms, 0) DESC',
+      FavoriteThreadSort.lastReply =>
+        'COALESCE(f.last_post_at_ms, m.last_post_at_ms, 0) DESC, f.page_order ASC',
+    };
 
     final sql =
         '''
@@ -279,7 +320,7 @@ class CollectionsStore {
       LEFT JOIN ai_summary s
         ON s.site_id = f.site_id AND s.thread_id = f.thread_id
       WHERE ${whereClauses.join(' AND ')}
-      ORDER BY f.page_order ASC, COALESCE(f.last_post_at_ms, m.last_post_at_ms, 0) DESC
+      ORDER BY $orderByClause
     ''';
 
     return db
@@ -304,17 +345,139 @@ class CollectionsStore {
         });
   }
 
-  /// Watches all local post snapshots/notes for [siteId] with optional search
-  /// and annotation filter (SQLite-pushed literal case-insensitive substring).
+  /// Watches all local post snapshots/notes for [siteId] with optional search,
+  /// board, and annotation filter (SQLite-pushed literal case-insensitive substring).
   Stream<List<LocalPostNote>> watchPostNotes({
     String? search,
+    String? boardId,
     bool annotatedOnly = false,
   }) {
     final query = _buildPostNotesQuery(
       search: search,
+      boardId: boardId,
       annotatedOnly: annotatedOnly,
     );
     return query.watch().asyncMap(_mapNoteRows);
+  }
+
+  /// Watches per-thread local post note counts (`threadId -> count`) for [siteId].
+  Stream<Map<String, int>> watchNoteCountsByThread() {
+    const sql = '''
+      SELECT thread_id, COUNT(*) AS cnt
+      FROM local_post_note
+      WHERE site_id = ?
+      GROUP BY thread_id
+    ''';
+    return db
+        .customSelect(
+          sql,
+          variables: <Variable<Object>>[Variable.withString(siteId)],
+          readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+            db.localPostNoteTable,
+          },
+        )
+        .watch()
+        .map((rows) {
+          final out = <String, int>{};
+          for (final row in rows) {
+            final tid = row.read<String>('thread_id');
+            final cnt = row.read<int>('cnt');
+            if (cnt > 0) out[tid] = cnt;
+          }
+          return out;
+        });
+  }
+
+  /// Watches favorite counts per board (unfiltered by `boardId`, strictly `count > 0`)
+  /// so filter menus never lose sibling boards when one board is selected.
+  Stream<List<BoardCollectionCount>> watchFavoriteBoardCounts() {
+    const sql = '''
+      SELECT
+        COALESCE(NULLIF(m.board_id, ''), f.board_id) AS resolved_board_id,
+        MAX(f.board_name) AS fav_board_name,
+        COUNT(*) AS cnt
+      FROM forum_favorite_thread f
+      LEFT JOIN thread_meta m
+        ON m.site_id = f.site_id AND m.thread_id = f.thread_id
+      WHERE f.site_id = ?
+      GROUP BY resolved_board_id
+      HAVING cnt > 0
+      ORDER BY cnt DESC, resolved_board_id ASC
+    ''';
+    return db
+        .customSelect(
+          sql,
+          variables: <Variable<Object>>[Variable.withString(siteId)],
+          readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+            db.forumFavoriteThreadTable,
+            db.threadMetaTable,
+          },
+        )
+        .watch()
+        .map((rows) {
+          final out = <BoardCollectionCount>[];
+          for (final row in rows) {
+            final bid = row.read<String>('resolved_board_id').trim();
+            if (bid.isEmpty) continue;
+            final rawName = row.readNullable<String>('fav_board_name') ?? '';
+            final resolvedName = _boardNameFor(bid);
+            final name = resolvedName.isNotEmpty
+                ? resolvedName
+                : (rawName.isNotEmpty ? rawName : '#$bid');
+            out.add(
+              BoardCollectionCount(
+                boardId: bid,
+                boardName: name,
+                count: row.read<int>('cnt'),
+              ),
+            );
+          }
+          return out;
+        });
+  }
+
+  /// Watches local post note counts per board (unfiltered by `boardId`, strictly `count > 0`).
+  Stream<List<BoardCollectionCount>> watchNoteBoardCounts() {
+    const sql = '''
+      SELECT
+        board_id,
+        MAX(board_name) AS saved_board_name,
+        COUNT(*) AS cnt
+      FROM local_post_note
+      WHERE site_id = ?
+      GROUP BY board_id
+      HAVING cnt > 0
+      ORDER BY cnt DESC, board_id ASC
+    ''';
+    return db
+        .customSelect(
+          sql,
+          variables: <Variable<Object>>[Variable.withString(siteId)],
+          readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+            db.localPostNoteTable,
+          },
+        )
+        .watch()
+        .map((rows) {
+          final out = <BoardCollectionCount>[];
+          for (final row in rows) {
+            final bid = row.read<String>('board_id').trim();
+            if (bid.isEmpty) continue;
+            final rawName = row.readNullable<String>('saved_board_name') ?? '';
+            final resolvedName = _boardNameFor(bid);
+            final name = resolvedName.isNotEmpty
+                ? resolvedName
+                : (rawName.isNotEmpty ? rawName : '#$bid');
+            out.add(
+              BoardCollectionCount(
+                boardId: bid,
+                boardName: name,
+                count: row.read<int>('cnt'),
+              ),
+            );
+          }
+          return out;
+        });
   }
 
   /// Watches all local post snapshots/notes belonging to a single thread, ordered
@@ -912,11 +1075,19 @@ class CollectionsStore {
   // ---------------------------------------------------------------------------
 
   SimpleSelectStatement<$LocalPostNoteTableTable, LocalPostNoteRow>
-  _buildPostNotesQuery({String? search, bool annotatedOnly = false}) {
+  _buildPostNotesQuery({
+    String? search,
+    String? boardId,
+    bool annotatedOnly = false,
+  }) {
     final normalizedSearch = search?.trim() ?? '';
+    final normalizedBoard = boardId?.trim() ?? '';
     return db.select(db.localPostNoteTable)
       ..where((t) {
         Expression<bool> expr = t.siteId.equals(siteId);
+        if (normalizedBoard.isNotEmpty) {
+          expr = expr & t.boardId.equals(normalizedBoard);
+        }
         if (annotatedOnly) {
           expr =
               expr &

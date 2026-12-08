@@ -490,4 +490,149 @@ void main() {
       expect(await store.loadPostNote('p2'), isNotNull);
     },
   );
+
+  test(
+    'watchNoteCountsByThread, board-filtered watchPostNotes, FavoriteThreadSort, and board counts return accurate unfiltered summaries',
+    () async {
+      final db = DejavuDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final now = DateTime.utc(2026, 12, 8, 15, 0);
+      final adapter = _StubFavoriteAdapter(
+        pages: <int, FavoriteThreadsPage>{
+          1: FavoriteThreadsPage(
+            page: 1,
+            totalPages: 1,
+            items: <FavoriteThreadEntry>[
+              FavoriteThreadEntry(
+                threadId: 'fav_a',
+                favId: 'fav_a',
+                title: 'Discovery 收藏一（较早回复）',
+                boardId: '2',
+                boardName: 'Discovery',
+                replyCount: 10,
+                lastPostAt: now.subtract(const Duration(hours: 3)),
+                lastPoster: 'user_a',
+              ),
+              FavoriteThreadEntry(
+                threadId: 'fav_b',
+                favId: 'fav_b',
+                title: 'Buy & Sell 收藏二（最新回复）',
+                boardId: '6',
+                boardName: 'Buy & Sell',
+                replyCount: 25,
+                lastPostAt: now.subtract(const Duration(minutes: 5)),
+                lastPoster: 'user_b',
+              ),
+              FavoriteThreadEntry(
+                threadId: 'fav_c',
+                favId: 'fav_c',
+                title: 'Discovery 收藏三（居中回复）',
+                boardId: '2',
+                boardName: 'Discovery',
+                replyCount: 4,
+                lastPostAt: now.subtract(const Duration(hours: 1)),
+                lastPoster: 'user_c',
+              ),
+            ],
+          ),
+        },
+      );
+      final store = CollectionsStore(
+        db: db,
+        adapter: adapter,
+        catalog: siteBoardCatalog('4d4y'),
+        clock: () => now,
+      );
+
+      await store.syncRemoteFavorites();
+
+      // Saved order follows page_order ASC (fav_a, fav_b, fav_c)
+      final bySaved = await store
+          .watchFavoriteThreads(sort: FavoriteThreadSort.savedOrder)
+          .first;
+      expect(bySaved.map((e) => e.threadId).toList(), <String>[
+        'fav_a',
+        'fav_b',
+        'fav_c',
+      ]);
+
+      // Last reply order follows COALESCE(f.last_post_at_ms, m.last_post_at_ms, 0) DESC
+      final byLastReply = await store
+          .watchFavoriteThreads(sort: FavoriteThreadSort.lastReply)
+          .first;
+      expect(byLastReply.map((e) => e.threadId).toList(), <String>[
+        'fav_b',
+        'fav_c',
+        'fav_a',
+      ]);
+
+      // Favorite board counts only list boards with count > 0, sorted by count DESC
+      final favBoardCounts = await store.watchFavoriteBoardCounts().first;
+      expect(favBoardCounts, hasLength(2));
+      expect(favBoardCounts[0].boardId, '2');
+      expect(favBoardCounts[0].count, 2);
+      expect(favBoardCounts[1].boardId, '6');
+      expect(favBoardCounts[1].count, 1);
+
+      // Save notes across two boards and two threads
+      Post mkPost(String id, int floor) => Post(
+        id: id,
+        sortKey: floor,
+        floor: floor,
+        authorName: 'author_$floor',
+        authorId: '$floor',
+        postedAt: now,
+        content: Content(<Block>[
+          TextBlock(<Inline>[TextRun('正文 $id')]),
+        ]),
+        rawHtml: '<p>正文 $id</p>',
+        contentHash: 'h_$id',
+      );
+      await store.savePostNote(
+        threadId: 'fav_a',
+        threadTitle: 'Discovery 收藏一',
+        boardId: '2',
+        boardName: 'Discovery',
+        post: mkPost('n1', 1),
+        page: 1,
+        noteText: '重点批注',
+      );
+      await store.savePostNote(
+        threadId: 'fav_a',
+        threadTitle: 'Discovery 收藏一',
+        boardId: '2',
+        boardName: 'Discovery',
+        post: mkPost('n2', 5),
+        page: 1,
+      );
+      await store.savePostNote(
+        threadId: 'fav_b',
+        threadTitle: 'Buy & Sell 收藏二',
+        boardId: '6',
+        boardName: 'Buy & Sell',
+        post: mkPost('n3', 2),
+        page: 1,
+      );
+
+      // watchNoteCountsByThread returns exact per-thread counts
+      final noteCountsByThread = await store.watchNoteCountsByThread().first;
+      expect(noteCountsByThread, <String, int>{'fav_a': 2, 'fav_b': 1});
+
+      // watchPostNotes(boardId:) filters accurately without losing board counts
+      final bsNotes = await store.watchPostNotes(boardId: '6').first;
+      expect(bsNotes.map((n) => n.postId).toList(), <String>['n3']);
+      final annotatedDisc = await store
+          .watchPostNotes(boardId: '2', annotatedOnly: true)
+          .first;
+      expect(annotatedDisc.map((n) => n.postId).toList(), <String>['n1']);
+
+      // watchNoteBoardCounts lists only boards with notes > 0
+      final noteBoardCounts = await store.watchNoteBoardCounts().first;
+      expect(noteBoardCounts, hasLength(2));
+      expect(noteBoardCounts[0].boardId, '2');
+      expect(noteBoardCounts[0].count, 2);
+      expect(noteBoardCounts[1].boardId, '6');
+      expect(noteBoardCounts[1].count, 1);
+    },
+  );
 }

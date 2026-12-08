@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'tokens.dart';
@@ -226,6 +229,11 @@ class _BookmarkGlyphPainter extends CustomPainter {
 
 /// Icon-only bookmark trigger button with expanded touch target, crisp hover
 /// surface, Tooltip, and Semantics — strictly zero visible text label.
+///
+/// When [visualSize] is supplied, the button's layout footprint is tightly
+/// clamped to `visualSize × visualSize` (so adjacent `#floor` labels sit within
+/// `4–6px` of the glyph) while its hit-test box still expands outwards to at
+/// least [minTargetSize] (`>= 38–40dp`).
 class EditorialBookmarkIconButton extends StatefulWidget {
   const EditorialBookmarkIconButton({
     super.key,
@@ -237,6 +245,7 @@ class EditorialBookmarkIconButton extends StatefulWidget {
     this.busy = false,
     this.iconSize = 16,
     this.minTargetSize = 36,
+    this.visualSize,
     this.cutoutColor,
   });
 
@@ -248,6 +257,7 @@ class EditorialBookmarkIconButton extends StatefulWidget {
   final VoidCallback? onPressed;
   final double iconSize;
   final double minTargetSize;
+  final double? visualSize;
   final Color? cutoutColor;
 
   @override
@@ -263,6 +273,50 @@ class _EditorialBookmarkIconButtonState
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final enabled = widget.onPressed != null && !widget.busy;
+    final compactVisual = widget.visualSize;
+
+    final glyphPill = Container(
+      width: compactVisual,
+      height: compactVisual,
+      padding: compactVisual == null ? const EdgeInsets.all(6) : null,
+      alignment: compactVisual == null ? null : Alignment.center,
+      decoration: BoxDecoration(
+        color: _hovered && enabled ? tokens.bgSubtle : Colors.transparent,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+      ),
+      child: Opacity(
+        opacity: widget.onPressed == null && !widget.busy ? 0.45 : 1.0,
+        child: EditorialBookmarkGlyph(
+          saved: widget.saved,
+          hasNote: widget.hasNote,
+          hovered: _hovered && enabled,
+          busy: widget.busy,
+          size: widget.iconSize,
+          cutoutColor: widget.cutoutColor,
+        ),
+      ),
+    );
+
+    final Widget hitTarget = compactVisual != null
+        ? _ExpandedHitTestBox(
+            minHitSize: widget.minTargetSize,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: enabled ? widget.onPressed : null,
+              child: glyphPill,
+            ),
+          )
+        : GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: enabled ? widget.onPressed : null,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: widget.minTargetSize,
+                minHeight: widget.minTargetSize,
+              ),
+              child: Center(child: glyphPill),
+            ),
+          );
 
     return Semantics(
       button: true,
@@ -275,42 +329,61 @@ class _EditorialBookmarkIconButtonState
           cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
           onEnter: (_) => setState(() => _hovered = true),
           onExit: (_) => setState(() => _hovered = false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: enabled ? widget.onPressed : null,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minWidth: widget.minTargetSize,
-                minHeight: widget.minTargetSize,
-              ),
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: _hovered && enabled
-                        ? tokens.bgSubtle
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                  ),
-                  child: Opacity(
-                    opacity: widget.onPressed == null && !widget.busy
-                        ? 0.45
-                        : 1.0,
-                    child: EditorialBookmarkGlyph(
-                      saved: widget.saved,
-                      hasNote: widget.hasNote,
-                      hovered: _hovered && enabled,
-                      busy: widget.busy,
-                      size: widget.iconSize,
-                      cutoutColor: widget.cutoutColor,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          child: hitTarget,
         ),
       ),
     );
+  }
+}
+
+class _ExpandedHitTestBox extends SingleChildRenderObjectWidget {
+  const _ExpandedHitTestBox({required this.minHitSize, required super.child});
+
+  final double minHitSize;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderExpandedHitTestBox(minHitSize: minHitSize);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderExpandedHitTestBox renderObject,
+  ) {
+    renderObject.minHitSize = minHitSize;
+  }
+}
+
+class _RenderExpandedHitTestBox extends RenderProxyBox {
+  _RenderExpandedHitTestBox({required double minHitSize})
+    : _minHitSize = minHitSize;
+
+  double _minHitSize;
+  double get minHitSize => _minHitSize;
+  set minHitSize(double value) {
+    if (_minHitSize == value) return;
+    _minHitSize = value;
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    final padX = math.max(0.0, (_minHitSize - size.width) / 2);
+    final padY = math.max(0.0, (_minHitSize - size.height) / 2);
+    final expanded = Rect.fromLTRB(
+      -padX,
+      -padY,
+      size.width + padX,
+      size.height + padY,
+    );
+    if (!expanded.contains(position)) return false;
+    final clamped = Offset(
+      position.dx.clamp(0.0, math.max(0.0, size.width - 0.01)),
+      position.dy.clamp(0.0, math.max(0.0, size.height - 0.01)),
+    );
+    if (hitTestChildren(result, position: clamped) || hitTestSelf(position)) {
+      result.add(BoxHitTestEntry(this, position));
+      return true;
+    }
+    return false;
   }
 }

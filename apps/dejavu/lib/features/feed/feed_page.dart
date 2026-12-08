@@ -78,7 +78,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   Map<String, ReadProgress> _readStates = const <String, ReadProgress>{};
   Set<String> _summarizedIds = const <String>{};
   Set<String> _favoriteIds = const <String>{};
+  Map<String, int> _noteCountsByThread = const <String, int>{};
   StreamSubscription<Set<String>>? _favIdsSub;
+  StreamSubscription<Map<String, int>>? _noteCountsSub;
   late final FeedKeyboardHandle _keyboard;
 
   String? _nextSearchPath;
@@ -144,12 +146,15 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     _prefetcher = ref.read(prefetcherProvider);
     _keyboard = ref.read(feedKeyboardHandleProvider);
     _scrollController.addListener(_onScroll);
-    _favIdsSub = ref
-        .read(collectionsStoreProvider)
-        .watchFavoriteThreadIds()
-        .listen((ids) {
-          if (mounted) setState(() => _favoriteIds = ids);
-        });
+    final collectionsStore = ref.read(collectionsStoreProvider);
+    _favIdsSub = collectionsStore.watchFavoriteThreadIds().listen((ids) {
+      if (mounted) setState(() => _favoriteIds = ids);
+    });
+    _noteCountsSub = collectionsStore.watchNoteCountsByThread().listen((
+      counts,
+    ) {
+      if (mounted) setState(() => _noteCountsByThread = counts);
+    });
     unawaited(_reload(force: false, isStartup: true));
   }
 
@@ -201,6 +206,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     unawaited(_readSub?.cancel());
     unawaited(_summarySub?.cancel());
     unawaited(_favIdsSub?.cancel());
+    unawaited(_noteCountsSub?.cancel());
     _prefetcher.cancelScope(_activeScopeKey);
     _downloadFraction.dispose();
     _chromeHidden.dispose();
@@ -1393,6 +1399,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                           }
                           final thread = visible[index];
                           final isFavorited = _favoriteIds.contains(thread.id);
+                          final noteCount = _noteCountsByThread[thread.id] ?? 0;
                           final readState = _visualStateFor(thread);
                           final velocityMetric = velocityByThreadId[thread.id];
                           final runningAiTask = aiState.runningTaskForThread(
@@ -1476,6 +1483,25 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                                 _openThread(thread, openReplies: true);
                               },
                               onMarkRead: () => _markThreadRead(thread),
+                              noteCount: noteCount,
+                              onTapNoteCount: noteCount > 0
+                                  ? () {
+                                      ref
+                                          .read(
+                                            collectionsLaunchIntentProvider
+                                                .notifier,
+                                          )
+                                          .set(
+                                            CollectionsLaunchIntent(
+                                              initialTabIndex: 1,
+                                              focusThreadId: thread.id,
+                                            ),
+                                          );
+                                      ref
+                                          .read(activeNavTabProvider.notifier)
+                                          .set(1);
+                                    }
+                                  : null,
                               isFavorited: isFavorited,
                               onToggleFavorite:
                                   ref

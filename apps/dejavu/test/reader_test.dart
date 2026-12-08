@@ -331,7 +331,10 @@ void main() {
               floor: 7,
               askAi: () {},
               isBookmarked: false,
+              hasNote: false,
               toggleBookmark: null,
+              editBookmarkNote: null,
+              removeBookmark: null,
               copyText: () {},
               copyLink: () {},
               openBrowser: () {},
@@ -1029,12 +1032,15 @@ void main() {
       expect(saved?.lastReadPostId, anyOf('dated_2', 'dated_3'));
       expect(saved?.lastReadReplyCount, 15);
 
-      final filter = find.byKey(const Key('reader_op_only_button'));
-      await tester.tap(filter);
+      final filterBtn = find.byKey(const Key('reader_view_filter_button'));
+      await tester.tap(filterBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      await tester.tap(find.byKey(const Key('reader_view_filter_option_op')));
       await _pumpReaderMotion(tester);
       expect(_newRepliesDivider(3), findsNothing);
       expect(_newRepliesLabel(tester, 4).textSpan!.toPlainText(), '新回复 · 1+ 条');
-      await tester.tap(filter);
+      await tester.tap(find.byKey(const Key('reader_view_filter_clear_btn')));
       await _pumpReaderMotion(tester);
       expect(_newRepliesLabel(tester, 3).textSpan!.toPlainText(), '新回复 · 5 条');
 
@@ -1047,7 +1053,10 @@ void main() {
       await tester.runAsync(() => reader.keyboard.loadAllPosts!());
       await tester.pumpAndSettle();
       expect(_newRepliesLabel(tester, 3).textSpan!.toPlainText(), '新回复 · 3 条');
-      await tester.tap(filter);
+      await tester.tap(filterBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      await tester.tap(find.byKey(const Key('reader_view_filter_option_op')));
       await tester.pumpAndSettle();
       expect(_newRepliesLabel(tester, 4).textSpan!.toPlainText(), '新回复 · 1 条');
       await reader.close();
@@ -1716,7 +1725,10 @@ void main() {
                       floor: 99,
                       askAi: null,
                       isBookmarked: false,
+                      hasNote: false,
                       toggleBookmark: null,
+                      editBookmarkNote: null,
+                      removeBookmark: null,
                       copyText: () {},
                       copyLink: () {},
                       openBrowser: () {},
@@ -2182,7 +2194,10 @@ void main() {
                       floor: 22,
                       askAi: () {},
                       isBookmarked: false,
+                      hasNote: false,
                       toggleBookmark: null,
+                      editBookmarkNote: null,
+                      removeBookmark: null,
                       copyText: () => copied = true,
                       copyLink: () {},
                       openBrowser: () {},
@@ -2980,11 +2995,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(filtersAbove(inline), findsNothing);
 
-      // Toggle 1-tap OP-only (只看楼主) filter -> hides bob's reply, restores on second tap
-      await tester.tap(find.byKey(const Key('reader_op_only_button')));
+      // Toggle unified view filter -> Only OP hides bob's reply, clear `×` restores
+      await tester.tap(find.byKey(const Key('reader_view_filter_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('reader_view_filter_option_op')));
       await tester.pumpAndSettle();
       expect(find.text('bob'), findsNothing);
-      await tester.tap(find.byKey(const Key('reader_op_only_button')));
+      await tester.tap(find.byKey(const Key('reader_view_filter_clear_btn')));
       await tester.pumpAndSettle();
 
       // Verify loadAllPosts loads page 2 via ReaderKeyboardHandle and renders book folio divider

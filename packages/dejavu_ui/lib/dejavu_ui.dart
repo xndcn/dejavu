@@ -3,6 +3,7 @@
 library;
 
 export 'src/ai_progress_primitives.dart';
+export 'src/anchored_popover.dart';
 export 'src/bookmark_glyph.dart';
 export 'src/citation_primitives.dart';
 export 'src/color_contrast.dart';

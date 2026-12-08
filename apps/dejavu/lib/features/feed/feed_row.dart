@@ -70,6 +70,7 @@ class EditorialFeedRow extends StatefulWidget {
     this.noteCount = 0,
     this.onTapNoteCount,
     this.isFavorited = false,
+    this.showFavoriteIndicator = true,
     this.onToggleFavorite,
     this.swipeEndActionOverride,
   });
@@ -105,6 +106,7 @@ class EditorialFeedRow extends StatefulWidget {
   final int noteCount;
   final VoidCallback? onTapNoteCount;
   final bool isFavorited;
+  final bool showFavoriteIndicator;
   final VoidCallback? onToggleFavorite;
   final SwipeActionConfig? swipeEndActionOverride;
 
@@ -269,6 +271,25 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                 color: widget.readState == ThreadReadVisualState.neverRead
                     ? tokens.accentPrimary
                     : tokens.inkSecondary,
+              ),
+            if (widget.isFavorited && widget.showFavoriteIndicator)
+              Positioned(
+                key: ValueKey<String>(
+                  'feed_row_fav_ribbon_${widget.thread.id}',
+                ),
+                top: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: Semantics(
+                    label: '已收藏主题',
+                    child: CustomPaint(
+                      size: const Size(12, 12),
+                      painter: _FavoriteCornerRibbonPainter(
+                        color: tokens.accentPrimary,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             if (widget.aiRunning)
               Positioned(
@@ -670,6 +691,32 @@ class FeedRowGrid extends StatelessWidget {
       ),
     );
   }
+}
+
+class _FavoriteCornerRibbonPainter extends CustomPainter {
+  const _FavoriteCornerRibbonPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width, size.height)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _FavoriteCornerRibbonPainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 class _ReadStateSpine extends StatelessWidget {
@@ -1206,27 +1253,44 @@ class _Byline extends StatelessWidget {
                     key: ValueKey<String>('favorite_note_badge_${thread.id}'),
                     behavior: HitTestBehavior.opaque,
                     onTap: onTapNoteCount,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.accentPrimarySoft,
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rXs,
+                    child: Semantics(
+                      label: '$noteCount 条本机楼层笔记',
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4.5,
+                          vertical: 1,
                         ),
-                        border: Border.all(color: tokens.accentPrimaryBorder),
-                      ),
-                      child: Text(
-                        '笔记 $noteCount',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textScaler: TextScaler.noScaling,
-                        style: DejavuTypography.of(context).metaMono.copyWith(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: tokens.accentPrimary,
+                        decoration: BoxDecoration(
+                          color: tokens.accentPrimarySoft,
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rXs,
+                          ),
+                          border: Border.all(color: tokens.accentPrimaryBorder),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              FLucideIcons.penLine,
+                              size: 9.5,
+                              color: tokens.accentPrimary,
+                            ),
+                            const SizedBox(width: 2.5),
+                            Flexible(
+                              child: Text(
+                                '$noteCount',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textScaler: TextScaler.noScaling,
+                                style: DejavuTypography.of(context).metaMono
+                                    .copyWith(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      color: tokens.accentPrimary,
+                                    ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),

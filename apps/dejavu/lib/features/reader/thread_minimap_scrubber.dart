@@ -56,6 +56,8 @@ class ThreadMinimapOverlay extends StatefulWidget {
     super.key,
     this.onOpenSnapshot,
     this.onOpenThreadCollections,
+    this.savedOnlyFilterActive = false,
+    this.onToggleSavedOnlyFilter,
     this.now,
     this.dwellDuration = const Duration(milliseconds: 500),
     this.mobileHandleHideDelay = const Duration(milliseconds: 1800),
@@ -76,6 +78,8 @@ class ThreadMinimapOverlay extends StatefulWidget {
   final MinimapDwellPrefetchCallback onDwellPrefetchPage;
   final MinimapOpenSnapshotCallback? onOpenSnapshot;
   final VoidCallback? onOpenThreadCollections;
+  final bool savedOnlyFilterActive;
+  final VoidCallback? onToggleSavedOnlyFilter;
   final DateTime? now;
   final Duration dwellDuration;
   final Duration mobileHandleHideDelay;
@@ -87,9 +91,9 @@ class ThreadMinimapOverlay extends StatefulWidget {
 class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     with TickerProviderStateMixin {
   static const double _desktopTrackWidth = 62;
-  static const double _desktopSpineWidth = 10;
+  static const double _desktopSpineWidth = 14;
   static const double _mobileTrackWidth = 50;
-  static const double _mobileSpineWidth = 8;
+  static const double _mobileSpineWidth = 11;
   static const double _headerHeight = 19;
   static const double _bookmarkFooterHeight = 22;
   static const double _dateRailWidth = 45;
@@ -731,6 +735,68 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                     ],
                   ),
                   const SizedBox(height: 6),
+                  if (widget.onToggleSavedOnlyFilter != null) ...<Widget>[
+                    InkWell(
+                      key: const Key('minimap_directory_filter_saved_btn'),
+                      onTap: () {
+                        setState(() => _bookmarkDirectoryOpen = false);
+                        widget.onToggleSavedOnlyFilter!();
+                      },
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rXs,
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: widget.savedOnlyFilterActive
+                              ? tokens.accentPrimarySoft
+                              : tokens.bgSubtle,
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rXs,
+                          ),
+                          border: Border.all(
+                            color: widget.savedOnlyFilterActive
+                                ? tokens.accentPrimaryBorder
+                                : tokens.borderSubtle,
+                          ),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Icon(
+                              widget.savedOnlyFilterActive
+                                  ? FLucideIcons.check
+                                  : FLucideIcons.listFilter,
+                              size: 11.5,
+                              color: widget.savedOnlyFilterActive
+                                  ? tokens.accentPrimary
+                                  : tokens.inkSecondary,
+                            ),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                widget.savedOnlyFilterActive
+                                    ? '正在仅看收楼（点此恢复）'
+                                    : '在正文中仅看这 ${notes.length} 楼',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type.uiLabel.copyWith(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: widget.savedOnlyFilterActive
+                                      ? tokens.accentPrimary
+                                      : tokens.inkPrimary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                  ],
                   Divider(height: 1, color: tokens.borderSubtle),
                   const SizedBox(height: 4),
                   Flexible(
@@ -2026,22 +2092,56 @@ class _ThreadMinimapPainter extends CustomPainter {
       final slotRect = Rect.fromLTRB(rect.left, y0, rect.right, y1);
       if (!slot.isCached) {
         _paintHatch(canvas, slotRect, hatchPaint, step: 5);
+        for (final pin in slot.uncachedBookmarks) {
+          final py = (pin.progress * rect.height).clamp(y0 + 3.0, y1 - 3.0);
+          _paintLeftBookmarkClip(
+            canvas: canvas,
+            leftX: rect.left,
+            centerY: py,
+            hasNote: pin.hasNote,
+            alpha: 1.0,
+            maxHeight: 5.0,
+          );
+        }
       } else {
         for (final entry in slot.posts) {
+          final rowH = (entry.endProgress - entry.startProgress) * rect.height;
           final y = entry.globalProgress * rect.height;
           final alpha = (!snapshot.hasAuthorFilter || entry.matchesFilter)
               ? 1.0
               : 0.16;
+          if (entry.isBookmarked) {
+            _paintLeftBookmarkClip(
+              canvas: canvas,
+              leftX: rect.left,
+              centerY: y,
+              hasNote: entry.hasNote,
+              alpha: alpha,
+              maxHeight: math.max(2.6, math.min(rowH * 0.82, 5.0)),
+            );
+          }
           if (entry.isOp) {
-            opPaint.color = tokens.accentPrimary.withValues(alpha: alpha);
-            canvas.drawRect(
-              Rect.fromLTWH(rect.left + 1.5, y - 0.9, rect.width - 4.0, 1.8),
+            opPaint.color = tokens.accentPrimary.withValues(
+              alpha: (entry.isBookmarked ? 0.72 : 1.0) * alpha,
+            );
+            final opLeft = entry.isBookmarked
+                ? rect.left + 7.2
+                : rect.left + 3.8;
+            final opRight = entry.isAiCited
+                ? rect.right - 3.6
+                : rect.right - 1.5;
+            final opW = math.max(2.0, opRight - opLeft);
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                Rect.fromLTWH(opLeft, y - 0.9, opW, 1.8),
+                const Radius.circular(0.8),
+              ),
               opPaint,
             );
           }
           if (entry.isAiCited) {
             aiPaint.color = tokens.accentAi.withValues(alpha: alpha);
-            canvas.drawCircle(Offset(rect.right - 2.0, y), 1.3, aiPaint);
+            canvas.drawCircle(Offset(rect.right - 2.1, y), 1.4, aiPaint);
           }
         }
       }
@@ -2054,15 +2154,15 @@ class _ThreadMinimapPainter extends CustomPainter {
       }
     }
 
-    // Cross-day micro-notches on macro spine.
+    // Cross-day micro-notches on macro spine (middle lane, light so bookmarks stay prominent).
     final dayTickPaint = Paint()
-      ..color = tokens.borderStrong
-      ..strokeWidth = 1.0;
+      ..color = tokens.borderStrong.withValues(alpha: 0.72)
+      ..strokeWidth = 0.9;
     for (final marker in snapshot.dateMarkers) {
       final y = marker.progress * rect.height;
       canvas.drawLine(
-        Offset(rect.left, y),
-        Offset(rect.left + 3.5, y),
+        Offset(rect.left + 3.0, y),
+        Offset(rect.left + 6.5, y),
         dayTickPaint,
       );
     }
@@ -2117,30 +2217,24 @@ class _ThreadMinimapPainter extends CustomPainter {
             tokens.inkMuted.withValues(alpha: 0.75 * dimFactor),
           );
         }
-        // Uncached page bookmark pins: right-edge swallowtail clip + faint dashed leader.
+        // Uncached page bookmark pins: faint dashed leader across hatched slot
+        // pointing from the unified left-spine swallowtail clip.
         for (final pin in slot.uncachedBookmarks) {
           final py = (pin.progress * rect.height).clamp(y0 + 3.0, y1 - 3.0);
           final dashPaint = Paint()
             ..color = tokens.accentPrimary.withValues(alpha: 0.45 * dimFactor)
             ..strokeWidth = 0.85;
           for (
-            var dx = slotRect.left + 3.0;
-            dx < slotRect.right - 9.0;
+            var dx = slotRect.left + 2.5;
+            dx < slotRect.right - 3.0;
             dx += 4.0
           ) {
             canvas.drawLine(
               Offset(dx, py),
-              Offset(math.min(slotRect.right - 9.0, dx + 2.0), py),
+              Offset(math.min(slotRect.right - 3.0, dx + 2.0), py),
               dashPaint,
             );
           }
-          _paintBookmarkClip(
-            canvas: canvas,
-            rightX: slotRect.right - 0.5,
-            centerY: py,
-            hasNote: pin.hasNote,
-            alpha: dimFactor,
-          );
         }
       } else {
         for (var i = 0; i < slot.posts.length; i++) {
@@ -2292,7 +2386,7 @@ class _ThreadMinimapPainter extends CustomPainter {
 
       const padV = 2.6;
       const padL = 3.0;
-      final padR = entry.isAiCited ? 6.5 : 3.0;
+      const padR = 3.0;
       final contentTop = rowRect.top + padV;
       final contentBottom = math.max(
         contentTop + 6.0,
@@ -2408,42 +2502,21 @@ class _ThreadMinimapPainter extends CustomPainter {
         }
       }
 
-      // AI citation micro-dot at top-right corner (two-voice AI grammar).
-      // When the same floor is also bookmarked, offset AI dot downward so
-      // it never collides with the right-edge bookmark swallowtail clip.
-      if (entry.isBookmarked) {
-        _paintBookmarkClip(
-          canvas: canvas,
-          rightX: rowRect.right - 0.5,
-          centerY: contentTop + 3.2,
-          hasNote: entry.hasNote,
-          alpha: alpha,
-        );
-        if (entry.hasNote) {
-          // Short vermilion annotation stroke along bottom of miniature card.
-          fillPaint.color = tokens.accentPrimary.withValues(
-            alpha: 0.85 * alpha,
-          );
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(
-              Rect.fromLTWH(
-                textLeft,
-                contentBottom - 1.5,
-                math.min(availTextW * 0.55, 16.0),
-                1.4,
-              ),
-              const Radius.circular(0.7),
+      if (entry.isBookmarked && entry.hasNote) {
+        // Short vermilion annotation stroke along bottom of miniature card.
+        fillPaint.color = tokens.accentPrimary.withValues(alpha: 0.85 * alpha);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(
+              textLeft,
+              contentBottom - 1.5,
+              math.min(availTextW * 0.55, 16.0),
+              1.4,
             ),
-            fillPaint,
-          );
-        }
-      }
-      if (entry.isAiCited) {
-        fillPaint.color = tokens.accentAi.withValues(alpha: alpha);
-        final aiY = entry.isBookmarked
-            ? math.min(contentBottom - 2.2, contentTop + 9.2)
-            : contentTop + 2.2;
-        canvas.drawCircle(Offset(rowRect.right - 3.0, aiY), 1.7, fillPaint);
+            const Radius.circular(0.7),
+          ),
+          fillPaint,
+        );
       }
       return;
     }
@@ -2476,8 +2549,7 @@ class _ThreadMinimapPainter extends CustomPainter {
       final imgW = hasImages
           ? (4.2 + math.min(entry.imageCount, 3) * 1.15).clamp(4.5, 8.2)
           : 0.0;
-      final reservedRight =
-          (hasImages ? imgW + 3.0 : 0.0) + (entry.isAiCited ? 4.8 : 0.0) + 2.5;
+      final reservedRight = (hasImages ? imgW + 3.0 : 0.0) + 2.5;
       final maxTextW = math.max(4.0, rowRect.right - textLeft - reservedRight);
 
       fillPaint.color = isFocused
@@ -2520,7 +2592,7 @@ class _ThreadMinimapPainter extends CustomPainter {
       }
 
       if (hasImages) {
-        final imgRight = rowRect.right - (entry.isAiCited ? 5.5 : 2.5);
+        final imgRight = rowRect.right - 2.5;
         final imgH = math.min(innerH, 6.2);
         fillPaint.color = imageColor.withValues(alpha: 0.88 * alpha);
         canvas.drawRRect(
@@ -2530,23 +2602,6 @@ class _ThreadMinimapPainter extends CustomPainter {
           ),
           fillPaint,
         );
-      }
-
-      if (entry.isBookmarked) {
-        _paintBookmarkClip(
-          canvas: canvas,
-          rightX: rowRect.right - 0.5,
-          centerY: entry.isAiCited ? rowRect.top + 3.0 : cy,
-          hasNote: entry.hasNote,
-          alpha: alpha,
-        );
-      }
-      if (entry.isAiCited) {
-        fillPaint.color = tokens.accentAi.withValues(alpha: alpha);
-        final aiY = entry.isBookmarked
-            ? math.min(rowRect.bottom - 2.0, cy + 2.6)
-            : cy;
-        canvas.drawCircle(Offset(rowRect.right - 2.3, aiY), 1.5, fillPaint);
       }
       return;
     }
@@ -2569,8 +2624,7 @@ class _ThreadMinimapPainter extends CustomPainter {
 
     final textStartX = rowRect.left + 7.0;
     final hasImages = entry.imageCount > 0;
-    final reservedRight =
-        (hasImages ? 9.0 : 0.0) + (entry.isAiCited ? 4.5 : 0.0) + 2.5;
+    final reservedRight = (hasImages ? 9.0 : 0.0) + 2.5;
     final maxTextW = math.max(4.0, rowRect.right - textStartX - reservedRight);
     final textW = maxTextW * entry.textWeight;
     fillPaint.color = entry.isOp
@@ -2586,7 +2640,7 @@ class _ThreadMinimapPainter extends CustomPainter {
 
     if (hasImages) {
       final imgW = (3.5 + math.min(entry.imageCount, 4) * 1.1).clamp(4.0, 8.0);
-      final imgRight = rowRect.right - (entry.isAiCited ? 5.5 : 2.5);
+      final imgRight = rowRect.right - 2.5;
       fillPaint.color = imageColor.withValues(alpha: 0.85 * alpha);
       canvas.drawRRect(
         RRect.fromRectAndRadius(
@@ -2596,48 +2650,30 @@ class _ThreadMinimapPainter extends CustomPainter {
         fillPaint,
       );
     }
-
-    if (entry.isBookmarked) {
-      _paintBookmarkClip(
-        canvas: canvas,
-        rightX: rowRect.right - 0.5,
-        centerY: cy,
-        hasNote: entry.hasNote,
-        alpha: alpha,
-        compact: true,
-      );
-    }
-
-    if (entry.isAiCited) {
-      fillPaint.color = tokens.accentAi.withValues(alpha: alpha);
-      final aiX = entry.isBookmarked
-          ? rowRect.right - 6.8
-          : rowRect.right - 2.2;
-      canvas.drawCircle(Offset(aiX, cy), 1.4, fillPaint);
-    }
   }
 
-  /// Draws a right-edge vermilion swallowtail bookmark clip (`accentPrimary`),
-  /// with an inverted `inkOnAccent` micro-dot inside when `hasNote == true`.
-  void _paintBookmarkClip({
+  /// Draws a left-edge vermilion swallowtail bookmark clip (`accentPrimary`)
+  /// pointing inward toward the main canvas, with an inverted `inkOnAccent`
+  /// micro-dot inside when `hasNote == true`.
+  void _paintLeftBookmarkClip({
     required Canvas canvas,
-    required double rightX,
+    required double leftX,
     required double centerY,
     required bool hasNote,
     required double alpha,
-    bool compact = false,
+    double maxHeight = 5.0,
   }) {
-    final w = compact ? 5.0 : 6.2;
-    final h = compact ? 3.8 : 5.2;
+    final w = 6.4;
+    final h = maxHeight.clamp(2.6, 5.0);
     final top = centerY - h * 0.5;
-    final left = rightX - w;
-    final notchX = left + 1.8;
+    final right = leftX + w;
+    final notchX = right - 1.8;
     final path = Path()
-      ..moveTo(rightX, top)
-      ..lineTo(left, top)
+      ..moveTo(leftX, top)
+      ..lineTo(right, top)
       ..lineTo(notchX, centerY)
-      ..lineTo(left, top + h)
-      ..lineTo(rightX, top + h)
+      ..lineTo(right, top + h)
+      ..lineTo(leftX, top + h)
       ..close();
     canvas.drawPath(
       path,
@@ -2646,10 +2682,10 @@ class _ThreadMinimapPainter extends CustomPainter {
         ..style = PaintingStyle.fill
         ..isAntiAlias = true,
     );
-    if (hasNote) {
+    if (hasNote && h >= 3.2) {
       canvas.drawCircle(
-        Offset(rightX - 1.9, centerY),
-        compact ? 0.85 : 1.05,
+        Offset(leftX + 2.0, centerY),
+        h >= 4.2 ? 1.05 : 0.8,
         Paint()
           ..color = tokens.inkOnAccent.withValues(alpha: alpha)
           ..style = PaintingStyle.fill
@@ -2733,12 +2769,39 @@ class _ThreadMinimapPainter extends CustomPainter {
         );
       }
 
+      final leftSymbolLane = (entry.isBookmarked || entry.isAiCited)
+          ? 7.5
+          : 0.0;
+      if (entry.isBookmarked) {
+        _paintLeftBookmarkClip(
+          canvas: canvas,
+          leftX: lensRect.left + (isFocused ? 2.0 : 0.5),
+          centerY: y0 + rowH * (entry.isAiCited ? 0.36 : 0.5),
+          hasNote: entry.hasNote,
+          alpha: filterAlpha,
+          maxHeight: math.max(2.8, math.min(rowH * 0.45, 4.8)),
+        );
+      }
+      if (entry.isAiCited) {
+        fillPaint.color = tokens.accentAi.withValues(alpha: filterAlpha);
+        canvas.drawCircle(
+          Offset(
+            lensRect.left + (isFocused ? 4.5 : 3.5),
+            y0 + rowH * (entry.isBookmarked ? 0.72 : 0.5),
+          ),
+          1.4,
+          fillPaint,
+        );
+      }
+
+      final blockLeft =
+          lensRect.left + (isFocused ? 1.5 : 0.0) + leftSymbolLane;
       _paintFloorBlock(
         canvas: canvas,
         rowRect: Rect.fromLTWH(
-          lensRect.left + (isFocused ? 1.5 : 0.0),
+          blockLeft,
           y0,
-          math.max(0.0, lensRect.width - (isFocused ? 1.5 : 0.0)),
+          math.max(0.0, lensRect.right - blockLeft),
           rowH,
         ),
         entry: entry,

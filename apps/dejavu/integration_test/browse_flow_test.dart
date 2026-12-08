@@ -274,7 +274,7 @@ void main() {
       return (await repo.loadReadProgress('flow_101'))?.lastReadPostId;
     }
 
-    final filter = find.byKey(const Key('reader_op_only_button'));
+    final filter = find.byKey(const Key('reader_view_filter_button'));
     final scrubber = find.byKey(const Key('reader_page_scrubber_trigger'));
     await scrollToFloor(12, 300);
     if (!wide && filter.hitTestable().evaluate().isEmpty) {
@@ -289,9 +289,11 @@ void main() {
     expect(await savedFloor(), '12');
     await tester.tap(filter);
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('reader_view_filter_option_op')));
+    await tester.pumpAndSettle();
     expect(find.text('楼层 12 的正文 · 0'), findsNothing);
     expect(await savedFloor(), '12');
-    await tester.tap(filter);
+    await tester.tap(find.byKey(const Key('reader_view_filter_clear_btn')));
     await tester.pumpAndSettle();
     expect(
       tester.getTopLeft(header12).dy - tester.getTopLeft(canvas).dy,

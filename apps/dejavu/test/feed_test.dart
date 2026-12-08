@@ -2593,4 +2593,120 @@ void main() {
       await tester.runAsync(() => db.close());
     },
   );
+
+  testWidgets(
+    'EditorialFeedRow renders top-right vermilion favorite ribbon when favorited, respects showFavoriteIndicator=false, and shows local note badge',
+    (tester) async {
+      final now = DateTime.utc(2026, 12, 8, 12, 0);
+      final favThread = ThreadSummary(
+        id: 't_ribbon_1',
+        boardId: '2',
+        title: '已收藏且有楼层笔记的主题测试行',
+        authorName: 'alice',
+        authorId: '10',
+        createdDate: now,
+        replyCount: 12,
+        viewCount: 300,
+        lastPostAt: now,
+        lastPosterName: 'bob',
+      );
+      final plainThread = ThreadSummary(
+        id: 't_ribbon_2',
+        boardId: '2',
+        title: '普通未收藏主题测试行',
+        authorName: 'charlie',
+        authorId: '11',
+        createdDate: now,
+        replyCount: 4,
+        viewCount: 80,
+        lastPostAt: now,
+        lastPosterName: 'dave',
+      );
+      final tmp = Directory.systemTemp.createTempSync('dejavu_feed_ribbon_');
+      final avatarCache = AvatarDiskCache(tmp);
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      var noteTapped = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.songYan),
+          home: Scaffold(
+            body: Column(
+              children: <Widget>[
+                EditorialFeedRow(
+                  thread: favThread,
+                  readState: ThreadReadVisualState.neverRead,
+                  selected: false,
+                  highlighted: false,
+                  hasAiSummary: false,
+                  avatarCache: avatarCache,
+                  avatarUri: null,
+                  isFavorited: true,
+                  noteCount: 3,
+                  onTapNoteCount: () => noteTapped = true,
+                  onOpenThread: () {},
+                  onOpenReplies: () {},
+                  onPrefetchIntent: () {},
+                ),
+                EditorialFeedRow(
+                  thread: favThread,
+                  readState: ThreadReadVisualState.neverRead,
+                  selected: false,
+                  highlighted: false,
+                  hasAiSummary: false,
+                  avatarCache: avatarCache,
+                  avatarUri: null,
+                  isFavorited: true,
+                  showFavoriteIndicator: false,
+                  onOpenThread: () {},
+                  onOpenReplies: () {},
+                  onPrefetchIntent: () {},
+                ),
+                EditorialFeedRow(
+                  thread: plainThread,
+                  readState: ThreadReadVisualState.caughtUp,
+                  selected: false,
+                  highlighted: false,
+                  hasAiSummary: false,
+                  avatarCache: avatarCache,
+                  avatarUri: null,
+                  isFavorited: false,
+                  onOpenThread: () {},
+                  onOpenReplies: () {},
+                  onPrefetchIntent: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Only the first row renders the top-right corner favorite ribbon (second sets showFavoriteIndicator=false, third is not favorited)
+      expect(
+        find.byKey(const ValueKey<String>('feed_row_fav_ribbon_t_ribbon_1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('feed_row_fav_ribbon_t_ribbon_2')),
+        findsNothing,
+      );
+
+      // Compact pen-line + count note badge appears and fires tap callback
+      final noteBadge = find.byKey(
+        const ValueKey<String>('favorite_note_badge_t_ribbon_1'),
+      );
+      expect(noteBadge, findsOneWidget);
+      expect(
+        find.descendant(of: noteBadge, matching: find.text('3')),
+        findsOneWidget,
+      );
+      await tester.tap(noteBadge);
+      await tester.pump();
+      expect(noteTapped, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

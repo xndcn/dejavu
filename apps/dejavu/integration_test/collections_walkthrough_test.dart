@@ -263,7 +263,7 @@ void main() {
     final outDir = isAndroid
         ? Directory('/data/local/tmp/dejavu_col_walkthrough')
         : Directory(
-            '/home/xiong/.gemini/antigravity-cli/brain/022621c8-abf4-496f-8315-417c2c2e037f/scratch/walkthrough_linux',
+            '/home/xiong/.gemini/antigravity-cli/brain/93271611-95b0-42f5-9234-2abaef38c1b9/scratch/walkthrough_linux',
           );
     try {
       if (!outDir.existsSync()) outDir.createSync(recursive: true);
@@ -425,7 +425,10 @@ void main() {
     );
     await tester.pumpAndSettle(const Duration(milliseconds: 300));
 
-    // 1. Open col_101 thread -> verify icon-only thread favorite & floor bookmarks + Minimap bookmark footer
+    // 0. Capture Feed list first (#7 favorite corner ribbon + note count badge)
+    await snap('00_feed_favorite_ribbon_and_notes_xuanPaper');
+
+    // 1. Open col_101 thread -> verify #1 tight floor-bookmark gap & #2 unified left-spine Minimap
     final firstThread = find.textContaining('数字精装报刊与精密阅读工作台');
     expect(firstThread, findsWidgets);
     await tester.tap(firstThread.first);
@@ -436,7 +439,7 @@ void main() {
     await tester.tap(find.byKey(const Key('reader_thread_favorite_btn')));
     await tester.pumpAndSettle(const Duration(milliseconds: 250));
 
-    // Bookmark a visible floor (#2 on desktop; #1 or stepped #2 on Android mobile)
+    // Bookmark a visible floor (#2 on desktop; #1 on Android mobile)
     final targetPostId = isAndroid ? 'cp_1' : 'cp_2';
     final floorBookmark = find.byKey(
       ValueKey<String>('floor_bookmark_$targetPostId'),
@@ -445,21 +448,32 @@ void main() {
     await tester.pumpAndSettle(const Duration(milliseconds: 250));
     await snap('02_reader_floor_bookmarked_toast');
 
-    // Add a short annotation from toast -> warm vermilion strip under the floor
-    await tester.tap(find.byKey(const Key('reader_bookmark_toast_primary')));
+    // #5 Verify secondary click on bookmarked floor WITHOUT note opens anchored popover / adaptive sheet
+    await tester.tap(floorBookmark);
     await tester.pumpAndSettle(const Duration(milliseconds: 250));
+    await snap('03_reader_note_popover_no_note');
     await tester.enterText(
       find.byKey(const Key('post_note_editor_field')),
-      '一键收楼不弹窗，阅读心流零打断',
+      '一键收楼不弹窗，二次点按锚定编辑批注',
     );
     final saveBtn = find.byKey(const Key('post_note_editor_save'));
     await tester.ensureVisible(saveBtn);
     await tester.pumpAndSettle(const Duration(milliseconds: 150));
     await tester.tap(saveBtn);
     await tester.pumpAndSettle(const Duration(milliseconds: 300));
-    await snap('03_reader_warm_note_strip_and_minimap');
+    await snap('04_reader_warm_note_strip_and_minimap');
 
-    // Open Minimap bookmark directory on wide desktop
+    // #6 Open unified reader view filter dropdown -> switch to "仅看收藏楼层" (shows live + uncached offline snapshot)
+    await tester.tap(find.byKey(const Key('reader_view_filter_button')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 250));
+    await snap('05_reader_view_filter_menu');
+    await tester.tap(find.byKey(const Key('reader_view_filter_option_saved')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 300));
+    await snap('06_reader_saved_only_with_offline_snapshot');
+    await tester.tap(find.byKey(const Key('reader_view_filter_clear_btn')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 250));
+
+    // Open Minimap bookmark directory on wide desktop (verify left spine + quick saved-only toggle)
     if (!isAndroid &&
         find
             .byKey(const Key('minimap_bookmark_dir_btn'))
@@ -467,22 +481,10 @@ void main() {
             .isNotEmpty) {
       await tester.tap(find.byKey(const Key('minimap_bookmark_dir_btn')));
       await tester.pumpAndSettle(const Duration(milliseconds: 250));
-      await snap('04_reader_minimap_bookmark_directory');
-      // Dismiss directory via Esc
+      await snap('07_reader_minimap_bookmark_directory');
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle(const Duration(milliseconds: 200));
     }
-
-    // Verify accidental-delete guardrail when tapping already-annotated floor
-    await tester.tap(floorBookmark);
-    await tester.pumpAndSettle(const Duration(milliseconds: 250));
-    await snap('05_reader_guardrail_sheet');
-    // Close guardrail sheet cleanly (scroll cancel button into view when IME is open on Android)
-    final cancelBtn = find.byKey(const Key('post_note_editor_cancel'));
-    await tester.ensureVisible(cancelBtn);
-    await tester.pumpAndSettle(const Duration(milliseconds: 150));
-    await tester.tap(cancelBtn);
-    await tester.pumpAndSettle(const Duration(milliseconds: 300));
 
     // If on mobile pushed /thread/:id route, pop back to workspace via back button
     if (isAndroid) {
@@ -495,67 +497,68 @@ void main() {
       await tester.pumpAndSettle(const Duration(milliseconds: 350));
     }
 
-    // 2. Navigate to "我的" Tab -> capture asset pair cards (mobile) / sidebar nav (desktop)
+    // 2. Navigate to "我的" Tab -> Enter Collections ("收藏")
     container.read(activeNavTabProvider.notifier).set(2);
     await tester.pumpAndSettle(const Duration(milliseconds: 350));
-    await snap('06_me_tab_collections_entry');
 
-    // Enter Collections ("收藏")
     if (isAndroid) {
       await tester.tap(find.byKey(const Key('me_asset_card_collections')));
     } else {
       await tester.tap(find.byKey(const Key('me_menu_collections')));
     }
     await tester.pumpAndSettle(const Duration(milliseconds: 350));
-    await snap('07_collections_tab0_favorites_xuanPaper');
+    await snap('08_collections_tab0_toolbar_xuanPaper');
 
-    // Test cross-tab 0ms search (`55mm` hits Tab 1 while on Tab 0)
-    await tester.enterText(
-      find.byKey(const Key('collections_search_field')),
-      '55mm',
-    );
-    await tester.pump(const Duration(milliseconds: 120));
+    // #3 Open Tab 0 symmetrical filter dropdown (only populated boards + counts)
+    await tester.tap(find.byKey(const Key('collections_fav_filter_btn')));
     await tester.pumpAndSettle(const Duration(milliseconds: 250));
-    await snap('08_collections_cross_tab_search_highlight');
+    await snap('09_collections_tab0_filter_menu');
+    if (isAndroid) {
+      await tester.binding.handlePopRoute();
+    } else {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    }
+    await tester.pumpAndSettle(const Duration(milliseconds: 200));
 
-    // Clear search and switch to Tab 1 (楼层笔记)
-    await tester.tap(find.byKey(const Key('collections_search_clear')));
-    await tester.pumpAndSettle(const Duration(milliseconds: 250));
+    // Switch to Tab 1 (楼层笔记) -> verify #4 Folio book cards in Xuan Paper
     await tester.tap(find.byKey(const Key('collections_tab_notes')));
     await tester.pumpAndSettle(const Duration(milliseconds: 300));
-    await snap('09_collections_tab1_notes_grouped_xuanPaper');
+    await snap('10_collections_tab1_folio_xuanPaper');
 
-    // On mobile, tap compact row to open B1 3-stop bottom sheet + multiline annotation dock
-    if (isAndroid) {
-      await tester.tap(
-        find.byKey(ValueKey<String>('compact_note_row_$targetPostId')),
-      );
-      await tester.pumpAndSettle(const Duration(milliseconds: 350));
-      await snap('10_mobile_b1_sheet_xuanPaper');
-      // Expand annotation dock
-      await tester.tap(find.byKey(const Key('snapshot_annotation_strip')));
-      await tester.pumpAndSettle(const Duration(milliseconds: 250));
-      await snap('11_mobile_b1_multiline_note_editor');
-      Navigator.of(
-        tester.element(find.byKey(const Key('b1_snapshot_draggable_sheet'))),
-      ).pop();
-      await tester.pumpAndSettle(const Duration(milliseconds: 250));
-    }
-
-    // Switch to Song Yan (松烟) dark theme -> verify dark optical hierarchy & contrast
+    // Switch to Song Yan (松烟) dark theme -> verify #4 Folio card elevation + top 1px highlight
     await container
         .read(appSettingsProvider.notifier)
         .updateAppearance(themePreference: DejavuThemePreference.songYan);
     await tester.pumpAndSettle(const Duration(milliseconds: 350));
-    await snap('12_collections_notes_songYan');
+    await snap('11_collections_tab1_folio_songYan');
 
-    // Switch to Xuan Qi (玄漆) dark theme -> verify Tab 0 & reader
+    // Switch to Xuan Qi (玄漆) dark theme -> verify #4 OLED Folio cards & #3 Tab 0 toolbar
     await container
         .read(appSettingsProvider.notifier)
         .updateAppearance(themePreference: DejavuThemePreference.xuanQi);
+    await tester.pumpAndSettle(const Duration(milliseconds: 350));
+    await snap('12_collections_tab1_folio_xuanQi');
+
     await tester.tap(find.byKey(const Key('collections_tab_favorites')));
     await tester.pumpAndSettle(const Duration(milliseconds: 350));
-    await snap('13_collections_favorites_xuanQi');
+    await snap('13_collections_tab0_xuanQi');
+
+    // Also inspect Feed in Song Yan dark theme (#7 dark-mode ribbon & note badge)
+    if (isAndroid) {
+      final backBtn = find.byTooltip('返回');
+      if (backBtn.evaluate().isNotEmpty) {
+        await tester.tap(backBtn.first);
+      } else {
+        await tester.binding.handlePopRoute();
+      }
+      await tester.pumpAndSettle(const Duration(milliseconds: 300));
+    }
+    container.read(activeNavTabProvider.notifier).set(0);
+    await container
+        .read(appSettingsProvider.notifier)
+        .updateAppearance(themePreference: DejavuThemePreference.songYan);
+    await tester.pumpAndSettle(const Duration(milliseconds: 350));
+    await snap('14_feed_and_reader_songYan');
 
     expect(tester.takeException(), isNull);
   });
