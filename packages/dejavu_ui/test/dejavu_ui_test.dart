@@ -1210,5 +1210,412 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'EditorialEffortSplitButton supports M1 ai/subtle variants, independent effort well when action disabled, desktop popover + Esc + opaque barrier, compact sheet, and 320dp 1.5x zero overflow',
+      (tester) async {
+        const options = <EditorialEffortOption<String>>[
+          EditorialEffortOption(
+            value: 'auto',
+            label: '默认',
+            description: '遵循模型出厂默认',
+            speedHint: '模型自定',
+            level: EditorialEffortLevel.auto,
+          ),
+          EditorialEffortOption(
+            value: 'none',
+            label: '极速',
+            description: '关闭深度思考，秒级响应',
+            speedHint: '最快',
+            level: EditorialEffortLevel.none,
+          ),
+          EditorialEffortOption(
+            value: 'low',
+            label: '轻思',
+            description: '轻度推理',
+            speedHint: '较快',
+            level: EditorialEffortLevel.low,
+          ),
+          EditorialEffortOption(
+            value: 'medium',
+            label: '均衡',
+            description: '质量与耗时平衡',
+            speedHint: '适中',
+            level: EditorialEffortLevel.medium,
+          ),
+          EditorialEffortOption(
+            value: 'high',
+            label: '深度',
+            description: '深度推理与交叉验证',
+            speedHint: '较慢',
+            level: EditorialEffortLevel.high,
+          ),
+        ];
+
+        // 1. Desktop across all 3 traditional themes: ai + subtle variants,
+        // left effort well stays left of right execute button, Esc & opaque barrier.
+        for (final theme in DejavuThemeTokens.builtInThemes) {
+          var selected = 'auto';
+          var actionCount = 0;
+          var behindTapped = false;
+          var subtleActionCount = 0;
+          await tester.binding.setSurfaceSize(const Size(1024, 720));
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(theme),
+              home: StatefulBuilder(
+                builder: (ctx, setState) => Scaffold(
+                  body: Stack(
+                    children: <Widget>[
+                      Align(
+                        alignment: Alignment.topLeft,
+                        child: TextButton(
+                          key: const Key('split_behind_button'),
+                          onPressed: () => behindTapped = true,
+                          child: const Text('背后按钮'),
+                        ),
+                      ),
+                      Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            EditorialEffortSplitButton<String>(
+                              selected: selected,
+                              options: options,
+                              effortKey: const Key('split_ai_effort'),
+                              actionKey: const Key('split_ai_action'),
+                              label: '开始 AI 总结',
+                              icon: FLucideIcons.sparkles,
+                              variant: EditorialButtonVariant.ai,
+                              onEffortChanged: (next) =>
+                                  setState(() => selected = next),
+                              onPressed: () => actionCount++,
+                            ),
+                            const SizedBox(height: 12),
+                            EditorialEffortSplitButton<String>(
+                              selected: selected,
+                              options: options,
+                              effortKey: const Key('split_subtle_effort'),
+                              actionKey: const Key('split_subtle_action'),
+                              label: '重新生成',
+                              icon: FLucideIcons.refreshCw,
+                              compact: true,
+                              variant: EditorialButtonVariant.subtle,
+                              onEffortChanged: (next) =>
+                                  setState(() => selected = next),
+                              onPressed: () => subtleActionCount++,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+
+          // Order: left = effort well, right = execute.
+          expect(
+            tester.getCenter(find.byKey(const Key('split_ai_effort'))).dx,
+            lessThan(
+              tester.getCenter(find.byKey(const Key('split_ai_action'))).dx,
+            ),
+          );
+
+          // Picking an effort option only changes effort, never fires execute.
+          await tester.tap(find.byKey(const Key('split_ai_effort')));
+          await tester.pumpAndSettle();
+          expect(EditorialEffortSelector.hasActivePopover, isTrue);
+          expect(find.text('仅作用于当前面板'), findsOneWidget);
+          await tester.tap(find.text('深度'));
+          await tester.pumpAndSettle();
+          expect(selected, 'high');
+          expect(actionCount, 0);
+          expect(EditorialEffortSelector.hasActivePopover, isFalse);
+
+          // Clicking right execute fires action once.
+          await tester.tap(find.byKey(const Key('split_ai_action')));
+          await tester.pumpAndSettle();
+          expect(actionCount, 1);
+
+          // Subtle variant triggers independently.
+          await tester.tap(find.byKey(const Key('split_subtle_action')));
+          await tester.pumpAndSettle();
+          expect(subtleActionCount, 1);
+
+          // Opaque outside tap closes popover without leaking to behind button.
+          await tester.tap(find.byKey(const Key('split_ai_effort')));
+          await tester.pumpAndSettle();
+          expect(EditorialEffortSelector.hasActivePopover, isTrue);
+          await tester.tap(
+            find.byKey(const Key('split_behind_button')),
+            warnIfMissed: false,
+          );
+          await tester.pumpAndSettle();
+          expect(EditorialEffortSelector.hasActivePopover, isFalse);
+          expect(behindTapped, isFalse);
+
+          // Esc dismisses active popover cleanly.
+          await tester.tap(find.byKey(const Key('split_ai_effort')));
+          await tester.pumpAndSettle();
+          expect(EditorialEffortSelector.hasActivePopover, isTrue);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(EditorialEffortSelector.hasActivePopover, isFalse);
+          expect(tester.takeException(), isNull);
+        }
+
+        // 2. Partial disabled state (effortEnabled: true, actionEnabled: false):
+        // left effort well remains interactive while right action ignores taps.
+        var partialEffort = 'medium';
+        var partialActionCount = 0;
+        await tester.binding.setSurfaceSize(const Size(1024, 720));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.songYan),
+            home: StatefulBuilder(
+              builder: (ctx, setState) => Scaffold(
+                body: Center(
+                  child: EditorialEffortSplitButton<String>(
+                    selected: partialEffort,
+                    options: options,
+                    effortKey: const Key('split_partial_effort'),
+                    actionKey: const Key('split_partial_action'),
+                    label: '开始自主研究',
+                    icon: FLucideIcons.sparkles,
+                    effortEnabled: true,
+                    actionEnabled: false,
+                    onEffortChanged: (next) =>
+                        setState(() => partialEffort = next),
+                    onPressed: () => partialActionCount++,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.byKey(const Key('split_partial_action')));
+        await tester.pumpAndSettle();
+        expect(partialActionCount, 0);
+        await tester.tap(find.byKey(const Key('split_partial_effort')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('极速'));
+        await tester.pumpAndSettle();
+        expect(partialEffort, 'none');
+        expect(partialActionCount, 0);
+
+        // 3. Compact 320dp + 1.5x scale opens adaptive bottom sheet with zero overflow.
+        var compactEffort = 'low';
+        await tester.binding.setSurfaceSize(const Size(320, 720));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 720),
+                textScaler: TextScaler.linear(1.5),
+              ),
+              child: StatefulBuilder(
+                builder: (ctx, setState) => Scaffold(
+                  body: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: <Widget>[
+                        EditorialEffortSplitButton<String>(
+                          selected: compactEffort,
+                          options: options,
+                          effortKey: const Key('split_compact_effort'),
+                          actionKey: const Key('split_compact_action'),
+                          label: '检查此刻新增量',
+                          icon: FLucideIcons.sparkles,
+                          compact: true,
+                          onEffortChanged: (next) =>
+                              setState(() => compactEffort = next),
+                          onPressed: () {},
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('split_compact_effort')));
+        await tester.pumpAndSettle();
+        expect(find.text('仅影响当前任务面板，不改动全局默认设置'), findsOneWidget);
+        await tester.tap(find.text('深度'));
+        await tester.pumpAndSettle();
+        expect(compactEffort, 'high');
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'EditorialEffortSplitSendButton keeps left effort interactive when idle, lights up right arrow when ready, and morphs into Stop pill while generating',
+      (tester) async {
+        const options = <EditorialEffortOption<String>>[
+          EditorialEffortOption(
+            value: 'auto',
+            label: '默认',
+            description: '遵循模型出厂默认',
+            speedHint: '模型自定',
+            level: EditorialEffortLevel.auto,
+          ),
+          EditorialEffortOption(
+            value: 'none',
+            label: '极速',
+            description: '关闭深度思考',
+            speedHint: '最快',
+            level: EditorialEffortLevel.none,
+          ),
+          EditorialEffortOption(
+            value: 'high',
+            label: '深度',
+            description: '深度推理',
+            speedHint: '较慢',
+            level: EditorialEffortLevel.high,
+          ),
+        ];
+
+        var selected = 'auto';
+        var canSend = false;
+        var generating = false;
+        var sendCount = 0;
+        var stopCount = 0;
+        late StateSetter rebuild;
+
+        await tester.binding.setSurfaceSize(const Size(1024, 720));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: StatefulBuilder(
+              builder: (ctx, setState) {
+                rebuild = setState;
+                return Scaffold(
+                  body: Center(
+                    child: EditorialEffortSplitSendButton<String>(
+                      selected: selected,
+                      options: options,
+                      canSend: canSend,
+                      generating: generating,
+                      effortKey: const Key('split_send_effort'),
+                      sendKey: const Key('split_send_go'),
+                      stopKey: const Key('split_send_stop'),
+                      onEffortChanged: (next) =>
+                          setState(() => selected = next),
+                      onSend: () => sendCount++,
+                      onStop: () => stopCount++,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+
+        // Idle state: left effort is clickable, right send arrow is disabled and icon-only.
+        expect(
+          tester.getCenter(find.byKey(const Key('split_send_effort'))).dx,
+          lessThan(tester.getCenter(find.byKey(const Key('split_send_go'))).dx),
+        );
+        expect(find.text('发送'), findsNothing);
+        await tester.tap(find.byKey(const Key('split_send_go')));
+        await tester.pumpAndSettle();
+        expect(sendCount, 0);
+
+        await tester.tap(find.byKey(const Key('split_send_effort')));
+        await tester.pumpAndSettle();
+        expect(EditorialEffortSelector.hasActivePopover, isTrue);
+        await tester.tap(find.text('深度'));
+        await tester.pumpAndSettle();
+        expect(selected, 'high');
+        expect(sendCount, 0);
+
+        // Ready state: send arrow lights up and triggers onSend.
+        rebuild(() => canSend = true);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('split_send_go')));
+        await tester.pumpAndSettle();
+        expect(sendCount, 1);
+
+        // Generating state: morphs into compact Stop pill and triggers onStop.
+        rebuild(() => generating = true);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('split_send_stop')), findsOneWidget);
+        expect(find.byKey(const Key('split_send_go')), findsNothing);
+        expect(find.byKey(const Key('split_send_effort')), findsNothing);
+        await tester.tap(find.byKey(const Key('split_send_stop')));
+        await tester.pumpAndSettle();
+        expect(stopCount, 1);
+        expect(tester.takeException(), isNull);
+
+        // 320dp + 1.5x text scale: pill grows cleanly with text instead of clipping at 31px.
+        await tester.binding.setSurfaceSize(const Size(320, 720));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 720),
+                textScaler: TextScaler.linear(1.5),
+              ),
+              child: Scaffold(
+                body: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      EditorialEffortSplitSendButton<String>(
+                        selected: 'high',
+                        options: options,
+                        canSend: true,
+                        generating: false,
+                        effortKey: const Key('split_send_scaled_effort'),
+                        sendKey: const Key('split_send_scaled_go'),
+                        onEffortChanged: (_) {},
+                        onSend: () {},
+                        onStop: () {},
+                      ),
+                      const SizedBox(height: 8),
+                      EditorialEffortSplitSendButton<String>(
+                        selected: 'high',
+                        options: options,
+                        canSend: true,
+                        generating: true,
+                        stopKey: const Key('split_send_scaled_stop'),
+                        onEffortChanged: (_) {},
+                        onSend: () {},
+                        onStop: () {},
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final scaledButtons = find.byType(
+          EditorialEffortSplitSendButton<String>,
+        );
+        expect(scaledButtons, findsNWidgets(2));
+        expect(tester.getSize(scaledButtons.first).height, greaterThan(31));
+        expect(
+          tester.getSize(scaledButtons.last).height,
+          greaterThanOrEqualTo(31),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

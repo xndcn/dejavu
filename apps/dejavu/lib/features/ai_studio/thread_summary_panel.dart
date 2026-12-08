@@ -1562,11 +1562,6 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         summaryLimit == null &&
         !generating &&
         _cached != null;
-    final showSummaryHeaderEffort =
-        _activeTab == AiStudioTab.summary &&
-        summaryLimit == null &&
-        _cached != null &&
-        hasInAppLlm;
     return Stack(
       children: <Widget>[
         Container(
@@ -1578,53 +1573,57 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
           ),
           child: LayoutBuilder(
             builder: (context, constraints) {
+              final refreshLabel = lensDiffersFromCache
+                  ? '按此视角重析'
+                  : newFloorDelta > 0
+                  ? '+$newFloorDelta 新楼更新'
+                  : '重新生成';
+              final refreshVariant = (lensDiffersFromCache || newFloorDelta > 0)
+                  ? EditorialButtonVariant.ai
+                  : EditorialButtonVariant.subtle;
               final trailingActions = Wrap(
                 spacing: 4,
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: <Widget>[
-                  if (showSummaryHeaderEffort)
-                    AiEffortSelectorChip(
-                      key: const Key('ai_summary_header_effort_selector'),
+                  if (showSummaryRefresh && hasInAppLlm)
+                    AiEffortSplitActionButton(
                       selected: _effectiveSummaryEffort(settings),
                       isLocalOverride: _summaryEffortOverride != null,
+                      effortKey: const Key('ai_summary_header_effort_selector'),
+                      actionKey: const Key('ai_summary_refresh'),
+                      label: refreshLabel,
+                      icon: FLucideIcons.refreshCw,
                       compact: true,
-                      enabled: !generating,
-                      onChanged: (effort) => setState(
+                      variant: refreshVariant,
+                      effortEnabled: !generating,
+                      actionEnabled: !generating,
+                      onEffortChanged: (effort) => setState(
                         () => _summaryEffortOverride =
                             effort == settings.llmReasoningEffort
                             ? null
                             : effort,
                       ),
-                    ),
-                  if (showSummaryRefresh)
-                    EditorialButton(
-                      key: const Key('ai_summary_refresh'),
-                      label: lensDiffersFromCache
-                          ? '按此视角重析'
-                          : newFloorDelta > 0
-                          ? '+$newFloorDelta 新楼更新'
-                          : '重新生成',
-                      icon: FLucideIcons.refreshCw,
-                      compact: true,
-                      variant: (lensDiffersFromCache || newFloorDelta > 0)
-                          ? EditorialButtonVariant.ai
-                          : EditorialButtonVariant.subtle,
                       onPressed: () {
-                        final currentSettings = ref.read(appSettingsProvider);
-                        if (!currentSettings.isLlmConfigured &&
-                            widget.providerBuilder == null) {
-                          unawaited(
-                            _sendToExternalAi(
-                              kind: ExternalHandoffKind.threadSummary,
-                            ),
-                          );
-                          return;
-                        }
                         unawaited(
                           _generate(
                             forceRegenerate:
                                 lensDiffersFromCache || newFloorDelta == 0,
+                          ),
+                        );
+                      },
+                    )
+                  else if (showSummaryRefresh)
+                    EditorialButton(
+                      key: const Key('ai_summary_refresh'),
+                      label: refreshLabel,
+                      icon: FLucideIcons.refreshCw,
+                      compact: true,
+                      variant: refreshVariant,
+                      onPressed: () {
+                        unawaited(
+                          _sendToExternalAi(
+                            kind: ExternalHandoffKind.threadSummary,
                           ),
                         );
                       },
@@ -1925,26 +1924,38 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (settings.isLlmConfigured || widget.providerBuilder != null)
-                AiEffortSelectorChip(
-                  key: const Key('ai_summary_limit_effort_selector'),
+                AiEffortSplitActionButton(
                   selected: _effectiveSummaryEffort(settings),
                   isLocalOverride: _summaryEffortOverride != null,
-                  prefixLabel: '思考',
+                  effortKey: const Key('ai_summary_limit_effort_selector'),
+                  label: '重新生成',
+                  icon: FLucideIcons.refreshCw,
                   compact: true,
-                  enabled: !generating,
-                  onChanged: (effort) => setState(
+                  variant: EditorialButtonVariant.ai,
+                  effortEnabled: !generating,
+                  actionEnabled: !generating,
+                  onEffortChanged: (effort) => setState(
                     () => _summaryEffortOverride =
                         effort == settings.llmReasoningEffort ? null : effort,
                   ),
+                  onPressed: () => unawaited(
+                    _generate(
+                      forceRegenerate: summaryTask?.retryFullSummary ?? false,
+                    ),
+                  ),
+                )
+              else
+                EditorialButton(
+                  label: '重新生成',
+                  icon: FLucideIcons.refreshCw,
+                  compact: true,
+                  variant: EditorialButtonVariant.ai,
+                  onPressed: () => unawaited(
+                    _generate(
+                      forceRegenerate: summaryTask?.retryFullSummary ?? false,
+                    ),
+                  ),
                 ),
-              EditorialButton(
-                label: '重新生成',
-                compact: true,
-                variant: EditorialButtonVariant.ai,
-                onPressed: () => _generate(
-                  forceRegenerate: summaryTask?.retryFullSummary ?? false,
-                ),
-              ),
               if (_cached != null)
                 EditorialButton(
                   label: '查看已保存摘要',
@@ -2273,31 +2284,21 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: <Widget>[
-                  AiEffortSelectorChip(
-                    key: const Key('ai_summary_empty_effort_selector'),
-                    selected: _effectiveSummaryEffort(settings),
-                    isLocalOverride: _summaryEffortOverride != null,
-                    prefixLabel: '思考',
-                    enabled: !generating,
-                    onChanged: (effort) => setState(
-                      () => _summaryEffortOverride =
-                          effort == settings.llmReasoningEffort ? null : effort,
-                    ),
-                  ),
-                  EditorialButton(
-                    label: '开始 AI 总结',
-                    icon: FLucideIcons.sparkles,
-                    variant: EditorialButtonVariant.ai,
-                    onPressed: () =>
-                        unawaited(_generate(forceRegenerate: false)),
-                  ),
-                ],
+              AiEffortSplitActionButton(
+                selected: _effectiveSummaryEffort(settings),
+                isLocalOverride: _summaryEffortOverride != null,
+                effortKey: const Key('ai_summary_empty_effort_selector'),
+                label: '开始 AI 总结',
+                icon: FLucideIcons.sparkles,
+                variant: EditorialButtonVariant.ai,
+                compact: false,
+                effortEnabled: !generating,
+                actionEnabled: !generating,
+                onEffortChanged: (effort) => setState(
+                  () => _summaryEffortOverride =
+                      effort == settings.llmReasoningEffort ? null : effort,
+                ),
+                onPressed: () => unawaited(_generate(forceRegenerate: false)),
               ),
               const SizedBox(height: 10),
               Wrap(
@@ -3169,125 +3170,131 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                       ),
                     ),
                     Divider(height: 1, color: tokens.borderSubtle),
-                    // Row 2: Compact tool footer (effort selector + focus pill + morphing action slot)
+                    // Row 2: Compact tool footer (optional focus pill + right M1 split send/stop)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
                       child: Row(
                         children: <Widget>[
                           Expanded(
-                            child: Wrap(
-                              spacing: 6,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: <Widget>[
-                                AiEffortSelectorChip(
-                                  key: const Key('ai_qa_effort_selector'),
-                                  selected: _effectiveQaEffort(settings),
-                                  isLocalOverride: _qaEffortOverride != null,
-                                  prefixLabel: '思考',
-                                  compact: true,
-                                  enabled: !qaGenerating,
-                                  onChanged: (effort) => setState(
-                                    () => _qaEffortOverride =
-                                        effort == settings.llmReasoningEffort
-                                        ? null
-                                        : effort,
-                                  ),
-                                ),
-                                if (_focusedPostId != null) ...<Widget>[
-                                  Container(
-                                    key: const Key('ai_qa_focused_floor_pill'),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 3.5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: tokens.accentAiSoft,
-                                      borderRadius: BorderRadius.circular(
-                                        DejavuThemeTokens.rPill,
-                                      ),
-                                      border: Border.all(
-                                        color: tokens.accentAiBorder,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: <Widget>[
-                                        Text(
-                                          _focusedFloor != null
-                                              ? '聚焦 #$_focusedFloor 楼'
-                                              : '聚焦选中楼层',
-                                          style: type.metaMono.copyWith(
-                                            fontSize: 10.5,
-                                            color: tokens.accentAi,
-                                            fontWeight: FontWeight.w600,
+                            child: _focusedPostId == null
+                                ? const SizedBox.shrink()
+                                : Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: <Widget>[
+                                      Container(
+                                        key: const Key(
+                                          'ai_qa_focused_floor_pill',
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 3.5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: tokens.accentAiSoft,
+                                          borderRadius: BorderRadius.circular(
+                                            DejavuThemeTokens.rPill,
+                                          ),
+                                          border: Border.all(
+                                            color: tokens.accentAiBorder,
                                           ),
                                         ),
-                                        const SizedBox(width: 4),
-                                        GestureDetector(
-                                          onTap: () => setState(() {
-                                            _focusedPostId = null;
-                                            _focusedFloor = null;
-                                          }),
-                                          child: Icon(
-                                            FLucideIcons.x,
-                                            size: 12,
-                                            color: tokens.accentAi,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: <Widget>[
+                                            Flexible(
+                                              child: Text(
+                                                _focusedFloor != null
+                                                    ? '聚焦 #$_focusedFloor 楼'
+                                                    : '聚焦选中楼层',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: type.metaMono.copyWith(
+                                                  fontSize: 10.5,
+                                                  color: tokens.accentAi,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 4),
+                                            GestureDetector(
+                                              onTap: () => setState(() {
+                                                _focusedPostId = null;
+                                                _focusedFloor = null;
+                                              }),
+                                              child: Icon(
+                                                FLucideIcons.x,
+                                                size: 12,
+                                                color: tokens.accentAi,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      InkWell(
+                                        key: const Key(
+                                          'byok_focused_floor_external_handoff_link',
+                                        ),
+                                        borderRadius: BorderRadius.circular(
+                                          DejavuThemeTokens.rPill,
+                                        ),
+                                        onTap: _handoffBusy
+                                            ? null
+                                            : () => unawaited(
+                                                _sendToExternalAi(
+                                                  kind: ExternalHandoffKind
+                                                      .singleFloor,
+                                                ),
+                                              ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 3.5,
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: <Widget>[
+                                              Flexible(
+                                                child: Text(
+                                                  '发外部 AI 解读',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: type.metaMono.copyWith(
+                                                    fontSize: 10.5,
+                                                    color: tokens.accentAi,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 2),
+                                              Icon(
+                                                FLucideIcons.arrowUpRight,
+                                                size: 11,
+                                                color: tokens.accentAi,
+                                              ),
+                                            ],
                                           ),
                                         ),
-                                      ],
-                                    ),
-                                  ),
-                                  InkWell(
-                                    key: const Key(
-                                      'byok_focused_floor_external_handoff_link',
-                                    ),
-                                    borderRadius: BorderRadius.circular(
-                                      DejavuThemeTokens.rPill,
-                                    ),
-                                    onTap: _handoffBusy
-                                        ? null
-                                        : () => unawaited(
-                                            _sendToExternalAi(
-                                              kind: ExternalHandoffKind
-                                                  .singleFloor,
-                                            ),
-                                          ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 3.5,
                                       ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: <Widget>[
-                                          Text(
-                                            '发外部 AI 解读',
-                                            style: type.metaMono.copyWith(
-                                              fontSize: 10.5,
-                                              color: tokens.accentAi,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 2),
-                                          Icon(
-                                            FLucideIcons.arrowUpRight,
-                                            size: 11,
-                                            color: tokens.accentAi,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
+                                    ],
                                   ),
-                                ],
-                              ],
-                            ),
                           ),
                           const SizedBox(width: 8),
-                          _MorphingActionButton(
+                          AiEffortSplitSendButton(
+                            selected: _effectiveQaEffort(settings),
+                            isLocalOverride: _qaEffortOverride != null,
+                            onEffortChanged: (effort) => setState(
+                              () => _qaEffortOverride =
+                                  effort == settings.llmReasoningEffort
+                                  ? null
+                                  : effort,
+                            ),
+                            canSend: canAsk && _qaHasText,
                             generating: qaGenerating,
-                            active: canAsk && _qaHasText,
-                            enabled: canAsk && _qaHasText,
+                            effortKey: const Key('ai_qa_effort_selector'),
                             sendKey: const Key('ai_qa_send'),
                             stopKey: const Key('ai_qa_cancel'),
                             onSend: () =>
@@ -3454,8 +3461,6 @@ class _MorphingActionButton extends StatelessWidget {
     required this.enabled,
     required this.onSend,
     required this.onStop,
-    this.sendKey,
-    this.stopKey,
     super.key,
   });
 
@@ -3464,8 +3469,6 @@ class _MorphingActionButton extends StatelessWidget {
   final bool enabled;
   final VoidCallback onSend;
   final VoidCallback onStop;
-  final Key? sendKey;
-  final Key? stopKey;
 
   @override
   Widget build(BuildContext context) {
@@ -3483,7 +3486,6 @@ class _MorphingActionButton extends StatelessWidget {
             side: BorderSide(color: tokens.borderStrong),
           ),
           child: InkWell(
-            key: stopKey,
             onTap: onStop,
             borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
             child: Padding(
@@ -3526,7 +3528,6 @@ class _MorphingActionButton extends StatelessWidget {
         child: Material(
           color: Colors.transparent,
           child: InkWell(
-            key: sendKey,
             onTap: enabled ? onSend : null,
             borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
             child: Center(

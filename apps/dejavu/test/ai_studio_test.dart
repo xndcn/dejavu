@@ -17,6 +17,7 @@ import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' show FLucideIcons;
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
@@ -1649,13 +1650,13 @@ void main() {
       expect(find.byKey(const Key('ai_qa_cancel')), findsOneWidget);
       expect(find.byKey(const Key('ai_qa_send')), findsNothing);
 
-      // Tap Stop -> cleanly cancels and morphs back to Send slot.
+      // Tap Stop -> cleanly cancels and morphs back to Send slot (140ms AnimatedSwitcher).
       await tester.tap(find.byKey(const Key('ai_qa_cancel')));
       await tester.pump();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 60)),
       );
-      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump(const Duration(milliseconds: 200));
       expect(find.byKey(const Key('ai_qa_send')), findsOneWidget);
       expect(find.byKey(const Key('ai_qa_cancel')), findsNothing);
 
@@ -2769,19 +2770,25 @@ void main() {
       expect(find.text('联网'), findsNothing);
       expect(find.text('联网关'), findsNothing);
 
-      // Empty summary selector inherits global 'medium' ('均衡'), switch locally to 'high' ('深度').
+      // Empty summary split button inherits global 'medium' ('均衡'), left effort well is left of execute button.
+      final emptyEffort = find.byKey(
+        const Key('ai_summary_empty_effort_selector'),
+      );
+      expect(emptyEffort, findsOneWidget);
       expect(
-        find.byKey(const Key('ai_summary_empty_effort_selector')),
+        find.descendant(of: emptyEffort, matching: find.text('均衡')),
         findsOneWidget,
       );
-      expect(find.text('思考 · 均衡'), findsOneWidget);
-      await tester.tap(
-        find.byKey(const Key('ai_summary_empty_effort_selector')),
+      expect(
+        tester.getCenter(emptyEffort).dx,
+        lessThan(tester.getCenter(find.text('开始 AI 总结')).dx),
       );
+      await tester.tap(emptyEffort);
       await tester.pumpAndSettle();
       await tester.tap(find.text('深度'));
       await tester.pumpAndSettle();
-      // Local override must NOT pollute global setting.
+      // Picking effort only changes tier without auto-triggering execution or polluting global setting.
+      expect(recordedEfforts, isEmpty);
       expect(
         container.read(appSettingsProvider).llmReasoningEffort,
         LlmReasoningEffort.medium,
@@ -2795,7 +2802,22 @@ void main() {
       expect(recordedEfforts.last, LlmReasoningEffort.high);
       expect(recordedWebModes.last, AiWebSearchMode.off);
 
-      // Cached summary header shows effort selector ('深度') and meta line includes '思考：深度'.
+      // Summary Bridge α keeps its plain circular send button (not converted to split button).
+      final bridgeSend = find.byKey(const Key('ai_summary_bridge_send'));
+      expect(bridgeSend, findsOneWidget);
+      expect(
+        find.descendant(
+          of: bridgeSend,
+          matching: find.byIcon(FLucideIcons.arrowUp),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: bridgeSend, matching: find.text('深度')),
+        findsNothing,
+      );
+
+      // Cached summary header shows split effort button ('深度') and meta line includes '思考：深度'.
       expect(
         find.byKey(const Key('ai_summary_header_effort_selector')),
         findsOneWidget,
@@ -2816,12 +2838,22 @@ void main() {
       await tester.pumpAndSettle();
       expect(recordedEfforts.last, LlmReasoningEffort.none);
 
-      // Switch to Q&A tab -> no web toggle, effort selector starts from global 'medium'.
+      // Switch to Q&A tab -> no web toggle, split send button starts from global 'medium'.
       await tester.tap(find.text('追问本帖'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('ai_qa_web_search_toggle')), findsNothing);
-      expect(find.byKey(const Key('ai_qa_effort_selector')), findsOneWidget);
-      expect(find.text('思考 · 均衡'), findsOneWidget);
+      final qaEffort = find.byKey(const Key('ai_qa_effort_selector'));
+      expect(qaEffort, findsOneWidget);
+      expect(
+        find.descendant(of: qaEffort, matching: find.text('均衡')),
+        findsOneWidget,
+      );
+      expect(
+        tester.getCenter(qaEffort).dx,
+        lessThan(tester.getCenter(find.byKey(const Key('ai_qa_send'))).dx),
+      );
+      // Composer send zone is icon-only (no '发送' label).
+      expect(find.text('发送'), findsNothing);
 
       // Updating global default to 'low' ('轻思') syncs panels without local override.
       await container
@@ -2842,13 +2874,27 @@ void main() {
             apiKey: 'sk-test',
           );
       await tester.pumpAndSettle();
-      expect(find.text('思考 · 轻思'), findsOneWidget);
+      expect(
+        find.descendant(of: qaEffort, matching: find.text('轻思')),
+        findsOneWidget,
+      );
 
-      // Override Q&A locally to 'high' ('深度') and ask.
-      await tester.tap(find.byKey(const Key('ai_qa_effort_selector')));
+      // Even with empty Q&A input, left effort well stays interactive and switches locally to 'high' ('深度').
+      final countBeforeQaEffort = recordedEfforts.length;
+      await tester.tap(qaEffort);
       await tester.pumpAndSettle();
       await tester.tap(find.text('深度'));
       await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: qaEffort, matching: find.text('深度')),
+        findsOneWidget,
+      );
+      expect(recordedEfforts.length, countBeforeQaEffort);
+      // Tapping disabled send while empty does not fire.
+      await tester.tap(find.byKey(const Key('ai_qa_send')));
+      await tester.pumpAndSettle();
+      expect(recordedEfforts.length, countBeforeQaEffort);
+
       await tester.enterText(find.byKey(const Key('ai_qa_input')), '总结要点？');
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('ai_qa_send')));
@@ -2905,15 +2951,28 @@ void main() {
       await tester.pumpAndSettle();
       expect(recordedEfforts.last, LlmReasoningEffort.high);
 
-      // Entry 5: Composer dock effort selector -> switch to '极速' ('none') and submit.
-      expect(
-        find.byKey(const Key('hub_composer_effort_selector')),
-        findsOneWidget,
+      // Entry 5: Composer dock split send button -> even when input is empty,
+      // left effort well is interactive and switches to '极速' ('none') without sending.
+      final hubComposerEffort = find.byKey(
+        const Key('hub_composer_effort_selector'),
       );
-      await tester.tap(find.byKey(const Key('hub_composer_effort_selector')));
+      expect(hubComposerEffort, findsOneWidget);
+      expect(
+        tester.getCenter(hubComposerEffort).dx,
+        lessThan(
+          tester.getCenter(find.byKey(const Key('composer_send_btn'))).dx,
+        ),
+      );
+      final countBeforeHubEffort = recordedEfforts.length;
+      await tester.tap(hubComposerEffort);
       await tester.pumpAndSettle();
       await tester.tap(find.text('极速'));
       await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: hubComposerEffort, matching: find.text('极速')),
+        findsOneWidget,
+      );
+      expect(recordedEfforts.length, countBeforeHubEffort);
       await tester.enterText(
         find.byKey(const Key('intelligence_composer_input')),
         '社区最近热门话题是什么？',
@@ -2944,19 +3003,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(recordedEfforts.last, LlmReasoningEffort.medium);
 
-      // Entry 6: New Dossier / Global Ask adaptive sheet -> no web button, switch to '深度' ('high') and submit.
+      // Entry 6: New Dossier / Global Ask adaptive sheet -> even before typing brief
+      // (submit disabled), left effort well stays interactive and switches to '深度' ('high').
       await tester.tap(find.byKey(const Key('hub_ask_or_new_btn')));
       await tester.pumpAndSettle();
       expect(find.text('联网'), findsNothing);
       expect(find.text('联网关'), findsNothing);
-      expect(
-        find.byKey(const Key('new_dossier_effort_selector')),
-        findsOneWidget,
+      final newDossierEffort = find.byKey(
+        const Key('new_dossier_effort_selector'),
       );
-      await tester.tap(find.byKey(const Key('new_dossier_effort_selector')));
+      expect(newDossierEffort, findsOneWidget);
+      await tester.tap(newDossierEffort);
       await tester.pumpAndSettle();
       await tester.tap(find.text('深度'));
       await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: newDossierEffort, matching: find.text('深度')),
+        findsOneWidget,
+      );
       await tester.enterText(
         find.byKey(const Key('new_dossier_brief_input')),
         '研究固态硬盘散热方案对比',

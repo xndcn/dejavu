@@ -283,6 +283,7 @@ void main() {
           find.byKey(const Key('new_dossier_effort_selector')),
           findsOneWidget,
         );
+        expect(find.byKey(const Key('new_dossier_submit_btn')), findsOneWidget);
         expect(find.text('联网'), findsNothing);
         expect(find.text('联网关'), findsNothing);
       } finally {
@@ -300,10 +301,12 @@ void main() {
         find.byKey(const Key('hub_daily_effort_selector')),
         findsOneWidget,
       );
+      expect(find.byKey(const Key('daily_check_delta_btn')), findsOneWidget);
       expect(
         find.byKey(const Key('hub_composer_effort_selector')),
         findsOneWidget,
       );
+      expect(find.byKey(const Key('composer_send_btn')), findsOneWidget);
       expect(find.text('联网'), findsNothing);
       expect(find.text('联网关'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -461,8 +464,40 @@ void main() {
       expect(find.byKey(const Key('qa_followups_strip')), findsOneWidget);
       expect(find.byKey(const Key('ai_qa_input')), findsOneWidget);
       expect(find.byKey(const Key('ai_qa_effort_selector')), findsOneWidget);
+      expect(find.byKey(const Key('ai_qa_send')), findsOneWidget);
       expect(find.text('联网'), findsNothing);
       expect(find.text('联网关'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      // Also verify Q&A split send button + focused floor pill coexist at 320dp + 1.5x with zero overflow.
+      await tester.pumpWidget(
+        wrap(
+          ThreadSummaryPanel(
+            key: const Key('edge_qa_focused_panel'),
+            selection: const ThreadSelection(
+              threadId: 'edge_1',
+              locator: PageNumber(1),
+              boardId: '2',
+            ),
+            initialTab: AiStudioTab.qa,
+            initialFocusedPostId: 'ep1',
+            initialFocusedFloor: 1,
+            onLocatePost: (_) {},
+            onOpenSettings: () {},
+            providerBuilder: (_) => null,
+          ),
+        ),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ai_qa_focused_floor_pill')), findsOneWidget);
+      expect(find.byKey(const Key('ai_qa_effort_selector')), findsOneWidget);
+      expect(find.byKey(const Key('ai_qa_send')), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // Simulate soft keyboard opening in 320dp + 1.5x viewport

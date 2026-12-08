@@ -6,6 +6,7 @@ import 'package:forui/forui.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'interaction_primitives.dart';
+import 'primitives.dart' show EditorialButtonVariant;
 import 'tokens.dart';
 import 'typography.dart';
 
@@ -148,108 +149,112 @@ class EditorialEffortSelector<T> extends StatefulWidget {
   final String? tooltip;
 
   /// True while any desktop effort popover is mounted in the root overlay.
-  static bool get hasActivePopover =>
-      _EditorialEffortSelectorState.hasActivePopover;
+  static bool get hasActivePopover => _EffortPopoverRegistry.hasActivePopover;
 
   /// Dismisses the topmost open desktop effort popover (used by global `Esc`
   /// peel-back before closing modals or the AI side pane).
   static bool dismissActivePopover() =>
-      _EditorialEffortSelectorState.dismissTopmostPopover();
+      _EffortPopoverRegistry.dismissTopmostPopover();
 
   @override
   State<EditorialEffortSelector<T>> createState() =>
       _EditorialEffortSelectorState<T>();
 }
 
-class _EditorialEffortSelectorState<T>
-    extends State<EditorialEffortSelector<T>> {
-  final LayerLink _layerLink = LayerLink();
-  final GlobalKey _anchorKey = GlobalKey();
-  OverlayEntry? _popoverEntry;
-  bool _hovered = false;
-
+/// Shared root-overlay registry for desktop effort popovers opened by
+/// [EditorialEffortSelector], [EditorialEffortSplitButton], and
+/// [EditorialEffortSplitSendButton].
+abstract final class _EffortPopoverRegistry {
   static final List<VoidCallback> _activePopoverDismissers = <VoidCallback>[];
 
-  /// Returns true when any desktop [EditorialEffortSelector] popover is open.
   static bool get hasActivePopover => _activePopoverDismissers.isNotEmpty;
 
-  /// Dismisses the topmost open desktop popover and returns true if one closed.
+  static void register(VoidCallback dismiss) {
+    _activePopoverDismissers.add(dismiss);
+  }
+
+  static void unregister(VoidCallback dismiss) {
+    _activePopoverDismissers.remove(dismiss);
+  }
+
   static bool dismissTopmostPopover() {
     if (_activePopoverDismissers.isEmpty) return false;
     final dismiss = _activePopoverDismissers.last;
     dismiss();
     return true;
   }
+}
+
+/// Shared desktop anchored popover / mobile adaptive bottom sheet launcher used
+/// by all reasoning-effort selectors and M1 split buttons.
+mixin _EffortPopoverHostMixin<T, W extends StatefulWidget> on State<W> {
+  final LayerLink _layerLink = LayerLink();
+  final GlobalKey _anchorKey = GlobalKey();
+  OverlayEntry? _popoverEntry;
 
   bool get _popoverOpen => _popoverEntry != null;
 
-  EditorialEffortOption<T> get _currentOption => widget.options.firstWhere(
-    (o) => o.value == widget.selected,
-    orElse: () => widget.options.first,
-  );
+  T get _effortSelected;
+  List<EditorialEffortOption<T>> get _effortOptions;
+  ValueChanged<T> get _onEffortChanged;
+  bool get _effortPickerEnabled;
+  String get _effortSheetTitle;
 
-  bool get _isAccentActive {
-    if (widget.highlighted) return true;
-    final level = _currentOption.level;
+  EditorialEffortOption<T> get _currentEffortOption =>
+      _effortOptions.firstWhere(
+        (o) => o.value == _effortSelected,
+        orElse: () => _effortOptions.first,
+      );
+
+  bool _isExplicitEffortAccent(bool highlighted) {
+    if (highlighted) return true;
+    final level = _currentEffortOption.level;
     return level == EditorialEffortLevel.low ||
         level == EditorialEffortLevel.medium ||
         level == EditorialEffortLevel.high;
   }
 
-  @override
-  void didUpdateWidget(covariant EditorialEffortSelector<T> oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!widget.enabled && _popoverOpen) {
-      _closePopover();
-    }
-  }
-
-  @override
-  void dispose() {
-    _closePopover(notify: false);
-    super.dispose();
-  }
-
-  void _closePopover({bool notify = true}) {
+  void _closeEffortPopover({bool notify = true}) {
     final entry = _popoverEntry;
     if (entry == null) return;
     _popoverEntry = null;
-    _activePopoverDismissers.remove(_closePopover);
+    _EffortPopoverRegistry.unregister(_closeEffortPopover);
     entry.remove();
     if (notify && mounted) {
       setState(() {});
     }
   }
 
-  void _selectOption(T value) {
-    _closePopover();
+  void _selectEffortOption(T value) {
+    _closeEffortPopover();
     unawaited(HapticFeedback.selectionClick());
-    if (value != widget.selected) {
-      widget.onChanged(value);
+    if (value != _effortSelected) {
+      _onEffortChanged(value);
     }
   }
 
-  Future<void> _handleTap() async {
-    if (!widget.enabled || widget.options.isEmpty) return;
+  Future<void> _handleEffortTap() async {
+    if (!_effortPickerEnabled || _effortOptions.isEmpty) return;
+    unawaited(HapticFeedback.selectionClick());
     if (_popoverOpen) {
-      _closePopover();
+      _closeEffortPopover();
       return;
     }
 
     final isWide =
         MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
     if (!isWide) {
-      await _openCompactSheet();
+      await _openCompactEffortSheet();
       return;
     }
-    _openDesktopPopover();
+    _openDesktopEffortPopover();
   }
 
-  Future<void> _openCompactSheet() async {
+  Future<void> _openCompactEffortSheet() async {
     final picked = await showEditorialAdaptiveSheet<T>(
       context: context,
       builder: (ctx, isDialog) => EditorialSheetContainer(
-        title: widget.sheetTitle,
+        title: _effortSheetTitle,
         subtitle: '仅影响当前任务面板，不改动全局默认设置',
         isDialog: isDialog,
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
@@ -259,12 +264,12 @@ class _EditorialEffortSelectorState<T>
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                for (var i = 0; i < widget.options.length; i++) ...<Widget>[
+                for (var i = 0; i < _effortOptions.length; i++) ...<Widget>[
                   if (i > 0) const SizedBox(height: 4),
                   _EffortOptionTile<T>(
-                    option: widget.options[i],
-                    selected: widget.options[i].value == widget.selected,
-                    onTap: () => Navigator.of(ctx).pop(widget.options[i].value),
+                    option: _effortOptions[i],
+                    selected: _effortOptions[i].value == _effortSelected,
+                    onTap: () => Navigator.of(ctx).pop(_effortOptions[i].value),
                   ),
                 ],
               ],
@@ -275,18 +280,18 @@ class _EditorialEffortSelectorState<T>
     );
     if (picked != null && mounted) {
       unawaited(HapticFeedback.selectionClick());
-      if (picked != widget.selected) {
-        widget.onChanged(picked);
+      if (picked != _effortSelected) {
+        _onEffortChanged(picked);
       }
     }
   }
 
-  void _openDesktopPopover() {
+  void _openDesktopEffortPopover() {
     final overlay = Overlay.of(context, rootOverlay: true);
     final anchorBox =
         _anchorKey.currentContext?.findRenderObject() as RenderBox?;
     if (anchorBox == null || !anchorBox.hasSize) {
-      unawaited(_openCompactSheet());
+      unawaited(_openCompactEffortSheet());
       return;
     }
     final overlayBox = overlay.context.findRenderObject() as RenderBox?;
@@ -311,7 +316,6 @@ class _EditorialEffortSelectorState<T>
     final openAbove =
         spaceBelow < estimatedPopoverHeight && spaceAbove > spaceBelow;
 
-    // Horizontal alignment clamped inside the overlay viewport.
     var targetLeft = anchorTopLeft.dx;
     if (targetLeft + popoverWidth > overlaySize.width - edgeMargin) {
       targetLeft = overlaySize.width - edgeMargin - popoverWidth;
@@ -333,25 +337,59 @@ class _EditorialEffortSelectorState<T>
         verticalGap: verticalGap,
         width: popoverWidth,
         maxHeight: maxAvailableHeight,
-        title: widget.sheetTitle,
-        options: widget.options,
-        selected: widget.selected,
-        onSelect: _selectOption,
-        onDismiss: _closePopover,
+        title: _effortSheetTitle,
+        options: _effortOptions,
+        selected: _effortSelected,
+        onSelect: _selectEffortOption,
+        onDismiss: _closeEffortPopover,
       ),
     );
     _popoverEntry = entry;
-    _activePopoverDismissers.add(_closePopover);
+    _EffortPopoverRegistry.register(_closeEffortPopover);
     overlay.insert(entry);
     setState(() {});
+  }
+}
+
+class _EditorialEffortSelectorState<T> extends State<EditorialEffortSelector<T>>
+    with _EffortPopoverHostMixin<T, EditorialEffortSelector<T>> {
+  bool _hovered = false;
+
+  @override
+  T get _effortSelected => widget.selected;
+
+  @override
+  List<EditorialEffortOption<T>> get _effortOptions => widget.options;
+
+  @override
+  ValueChanged<T> get _onEffortChanged => widget.onChanged;
+
+  @override
+  bool get _effortPickerEnabled => widget.enabled;
+
+  @override
+  String get _effortSheetTitle => widget.sheetTitle;
+
+  @override
+  void didUpdateWidget(covariant EditorialEffortSelector<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled && _popoverOpen) {
+      _closeEffortPopover();
+    }
+  }
+
+  @override
+  void dispose() {
+    _closeEffortPopover(notify: false);
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final option = _currentOption;
-    final active = _isAccentActive || _popoverOpen;
+    final option = _currentEffortOption;
+    final active = _isExplicitEffortAccent(widget.highlighted) || _popoverOpen;
     final reduce = MediaQuery.disableAnimationsOf(context);
 
     final fg = !widget.enabled
@@ -402,7 +440,9 @@ class _EditorialEffortSelectorState<T>
               key: _anchorKey,
               color: Colors.transparent,
               child: InkWell(
-                onTap: widget.enabled ? () => unawaited(_handleTap()) : null,
+                onTap: widget.enabled
+                    ? () => unawaited(_handleEffortTap())
+                    : null,
                 borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
                 child: AnimatedContainer(
                   duration: reduce
@@ -463,6 +503,615 @@ class _EditorialEffortSelectorState<T>
     );
 
     return TactilePress(enabled: widget.enabled, child: capsule);
+  }
+}
+
+/// M1 Paper-Well Inlay split action button (`[effort well] | [execute]`).
+///
+/// Unified under a single `1px` outer border (`rSm = 8px`), separating the
+/// left recessed paper-well reasoning-effort selector from the right primary
+/// execution trigger. Supports [EditorialButtonVariant.ai] (solid `accentAi`
+/// trigger) and [EditorialButtonVariant.subtle] (quiet `bgSubtle` trigger).
+/// When [effortEnabled] is true while [actionEnabled] is false (e.g. an empty
+/// brief form), the left effort well stays crisp and interactive while only
+/// the right execution trigger is dimmed and disabled.
+class EditorialEffortSplitButton<T> extends StatefulWidget {
+  const EditorialEffortSplitButton({
+    required this.selected,
+    required this.options,
+    required this.onEffortChanged,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.variant = EditorialButtonVariant.ai,
+    this.compact = false,
+    this.highlighted = false,
+    this.effortEnabled = true,
+    bool? actionEnabled,
+    this.effortKey,
+    this.actionKey,
+    this.sheetTitle = '思考深度',
+    this.effortTooltip,
+    super.key,
+  }) : actionEnabled = actionEnabled ?? onPressed != null;
+
+  final T selected;
+  final List<EditorialEffortOption<T>> options;
+  final ValueChanged<T> onEffortChanged;
+  final String label;
+  final IconData? icon;
+  final VoidCallback? onPressed;
+  final EditorialButtonVariant variant;
+  final bool compact;
+  final bool highlighted;
+  final bool effortEnabled;
+  final bool actionEnabled;
+  final Key? effortKey;
+  final Key? actionKey;
+  final String sheetTitle;
+  final String? effortTooltip;
+
+  @override
+  State<EditorialEffortSplitButton<T>> createState() =>
+      _EditorialEffortSplitButtonState<T>();
+}
+
+class _EditorialEffortSplitButtonState<T>
+    extends State<EditorialEffortSplitButton<T>>
+    with _EffortPopoverHostMixin<T, EditorialEffortSplitButton<T>> {
+  @override
+  T get _effortSelected => widget.selected;
+
+  @override
+  List<EditorialEffortOption<T>> get _effortOptions => widget.options;
+
+  @override
+  ValueChanged<T> get _onEffortChanged => widget.onEffortChanged;
+
+  @override
+  bool get _effortPickerEnabled => widget.effortEnabled;
+
+  @override
+  String get _effortSheetTitle => widget.sheetTitle;
+
+  @override
+  void didUpdateWidget(covariant EditorialEffortSplitButton<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.effortEnabled && _popoverOpen) {
+      _closeEffortPopover();
+    }
+  }
+
+  @override
+  void dispose() {
+    _closeEffortPopover(notify: false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final option = _currentEffortOption;
+    final isSubtle = widget.variant == EditorialButtonVariant.subtle;
+    final accentActive =
+        _isExplicitEffortAccent(widget.highlighted) || _popoverOpen;
+
+    final canTriggerAction = widget.actionEnabled && widget.onPressed != null;
+    final wholeDisabled = !widget.effortEnabled && !canTriggerAction;
+    final actionOnlyDisabled = widget.effortEnabled && !canTriggerAction;
+
+    final outerBorderColor = isSubtle ? tokens.borderStrong : tokens.accentAi;
+    final dividerColor = isSubtle
+        ? tokens.borderStrong
+        : tokens.accentAi.withValues(alpha: 0.35);
+
+    final effortBg = tokens.bgSurface;
+    final effortFg = accentActive ? tokens.accentAi : tokens.inkSecondary;
+    final effortHover = isSubtle ? tokens.bgSubtle : tokens.accentAiSoft;
+    final effortSplash = isSubtle
+        ? tokens.inkPrimary.withValues(alpha: tokens.isDark ? 0.10 : 0.06)
+        : tokens.accentAi.withValues(alpha: tokens.isDark ? 0.20 : 0.14);
+
+    final actionBg = isSubtle ? tokens.bgSubtle : tokens.accentAi;
+    final actionFg = isSubtle ? tokens.inkPrimary : tokens.inkOnAccent;
+    final actionHover = isSubtle
+        ? tokens.bgActive
+        : tokens.inkOnAccent.withValues(alpha: 0.12);
+    final actionSplash = isSubtle
+        ? tokens.inkPrimary.withValues(alpha: tokens.isDark ? 0.14 : 0.09)
+        : tokens.inkOnAccent.withValues(alpha: 0.20);
+
+    final tooltipMessage =
+        widget.effortTooltip ??
+        '${widget.sheetTitle}：${option.label}（${option.description}）';
+
+    const outerRadius = DejavuThemeTokens.rSm;
+    const innerRadius = Radius.circular(outerRadius - 1);
+    final verticalPad = widget.compact ? 5.5 : 8.5;
+
+    final effortSegment = Semantics(
+      button: true,
+      enabled: widget.effortEnabled,
+      label: '${widget.sheetTitle}：${option.label}',
+      hint: option.description,
+      child: Tooltip(
+        message: tooltipMessage,
+        waitDuration: const Duration(milliseconds: 240),
+        child: Material(
+          color: effortBg,
+          borderRadius: const BorderRadius.horizontal(left: innerRadius),
+          child: InkWell(
+            key: widget.effortKey,
+            onTap: widget.effortEnabled
+                ? () => unawaited(_handleEffortTap())
+                : null,
+            hoverColor: effortHover,
+            splashColor: effortSplash,
+            borderRadius: const BorderRadius.horizontal(left: innerRadius),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 34),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: widget.compact ? 8 : 10,
+                  vertical: verticalPad,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    EditorialEffortBarsIcon(
+                      level: option.level,
+                      color: effortFg,
+                      size: widget.compact ? 11.5 : 13.0,
+                    ),
+                    const SizedBox(width: 4.5),
+                    Flexible(
+                      child: Text(
+                        option.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.uiLabel.copyWith(
+                          fontSize: widget.compact ? 11.5 : 12.5,
+                          fontWeight: accentActive
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: effortFg,
+                          height: 1.2,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 2.5),
+                    Icon(
+                      _popoverOpen
+                          ? FLucideIcons.chevronUp
+                          : FLucideIcons.chevronDown,
+                      size: 11.5,
+                      color: effortFg,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    Widget actionSegment = Semantics(
+      button: true,
+      enabled: canTriggerAction,
+      label: widget.label,
+      child: Material(
+        color: actionBg,
+        borderRadius: const BorderRadius.horizontal(right: innerRadius),
+        child: InkWell(
+          key: widget.actionKey,
+          onTap: canTriggerAction
+              ? () {
+                  unawaited(HapticFeedback.lightImpact());
+                  widget.onPressed?.call();
+                }
+              : null,
+          hoverColor: actionHover,
+          splashColor: actionSplash,
+          borderRadius: const BorderRadius.horizontal(right: innerRadius),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.compact ? 10 : 14,
+              vertical: verticalPad,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                if (widget.icon != null) ...<Widget>[
+                  Icon(
+                    widget.icon,
+                    size: widget.compact ? 13 : 15,
+                    color: actionFg,
+                  ),
+                  const SizedBox(width: 5.5),
+                ],
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: type.uiLabel.copyWith(
+                      color: actionFg,
+                      fontSize: widget.compact ? 12 : 13,
+                      fontWeight: FontWeight.w600,
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (actionOnlyDisabled) {
+      actionSegment = Opacity(opacity: 0.45, child: actionSegment);
+    }
+
+    final splitBody = CompositedTransformTarget(
+      link: _layerLink,
+      child: Container(
+        key: _anchorKey,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(outerRadius),
+          border: Border.all(color: outerBorderColor),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(outerRadius - 1),
+          child: IntrinsicHeight(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Flexible(flex: 0, child: effortSegment),
+                Container(width: 1, color: dividerColor),
+                Flexible(child: actionSegment),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return TactilePress(
+      enabled: !wholeDisabled,
+      child: Opacity(opacity: wholeDisabled ? 0.50 : 1.0, child: splitBody),
+    );
+  }
+}
+
+/// M1 Paper-Well Inlay composer split send button (`[effort well] | [↑]`),
+/// morphing in-place via `AnimatedSwitcher(140ms)` into a compact `[■ 停止]`
+/// pill while [generating] is true.
+///
+/// - **Empty idle (`!canSend && !generating`)**: `borderStrong` outline,
+///   left effort well stays 100% interactive on `bgSurface`, right `↑` stays
+///   quietly disabled on `bgSubtle` with `inkMuted`.
+/// - **Ready (`canSend && !generating`)**: smoothly transitions (`140ms`) to
+///   `accentAi` outline, `accentAi @ 35%` seam, crisp `bgSurface` left well,
+///   and lit solid `accentAi` + `inkOnAccent` right `↑` trigger.
+/// - **Generating (`generating == true`)**: morphs in-place to compact
+///   `semanticDanger` + `inkOnAccent` `[■ 停止]` pill preserving [stopKey].
+class EditorialEffortSplitSendButton<T> extends StatefulWidget {
+  const EditorialEffortSplitSendButton({
+    required this.selected,
+    required this.options,
+    required this.onEffortChanged,
+    required this.canSend,
+    required this.generating,
+    required this.onSend,
+    required this.onStop,
+    this.highlighted = false,
+    this.compact = true,
+    this.effortKey,
+    this.sendKey,
+    this.stopKey,
+    this.sheetTitle = '思考深度',
+    this.effortTooltip,
+    this.sendTooltip = '发送',
+    super.key,
+  });
+
+  final T selected;
+  final List<EditorialEffortOption<T>> options;
+  final ValueChanged<T> onEffortChanged;
+  final bool canSend;
+  final bool generating;
+  final VoidCallback onSend;
+  final VoidCallback onStop;
+  final bool highlighted;
+  final bool compact;
+  final Key? effortKey;
+  final Key? sendKey;
+  final Key? stopKey;
+  final String sheetTitle;
+  final String? effortTooltip;
+  final String sendTooltip;
+
+  @override
+  State<EditorialEffortSplitSendButton<T>> createState() =>
+      _EditorialEffortSplitSendButtonState<T>();
+}
+
+class _EditorialEffortSplitSendButtonState<T>
+    extends State<EditorialEffortSplitSendButton<T>>
+    with _EffortPopoverHostMixin<T, EditorialEffortSplitSendButton<T>> {
+  @override
+  T get _effortSelected => widget.selected;
+
+  @override
+  List<EditorialEffortOption<T>> get _effortOptions => widget.options;
+
+  @override
+  ValueChanged<T> get _onEffortChanged => widget.onEffortChanged;
+
+  @override
+  bool get _effortPickerEnabled => !widget.generating;
+
+  @override
+  String get _effortSheetTitle => widget.sheetTitle;
+
+  @override
+  void didUpdateWidget(covariant EditorialEffortSplitSendButton<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.generating && _popoverOpen) {
+      _closeEffortPopover();
+    }
+  }
+
+  @override
+  void dispose() {
+    _closeEffortPopover(notify: false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final morphDuration = reduce
+        ? Duration.zero
+        : const Duration(milliseconds: 140);
+
+    final Widget activeChild;
+    if (widget.generating) {
+      activeChild = TactilePress(
+        key: const ValueKey<String>('split_send_stop_mode'),
+        child: Semantics(
+          button: true,
+          label: '停止生成',
+          child: Material(
+            color: tokens.semanticDanger,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+            child: InkWell(
+              key: widget.stopKey,
+              onTap: () {
+                unawaited(HapticFeedback.lightImpact());
+                widget.onStop();
+              },
+              hoverColor: tokens.inkOnAccent.withValues(alpha: 0.12),
+              splashColor: tokens.inkOnAccent.withValues(alpha: 0.20),
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 31),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 5,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        FLucideIcons.square,
+                        size: 11,
+                        color: tokens.inkOnAccent,
+                      ),
+                      const SizedBox(width: 4.5),
+                      Text(
+                        '停止',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.uiLabel.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.inkOnAccent,
+                          height: 1.15,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    } else {
+      final option = _currentEffortOption;
+      final ready = widget.canSend;
+      final accentActive =
+          _isExplicitEffortAccent(widget.highlighted) || _popoverOpen;
+
+      final borderColor = ready ? tokens.accentAi : tokens.borderStrong;
+      final dividerColor = ready
+          ? tokens.accentAi.withValues(alpha: 0.35)
+          : tokens.borderSubtle;
+      final effortFg = accentActive ? tokens.accentAi : tokens.inkSecondary;
+      final effortHover = ready ? tokens.accentAiSoft : tokens.bgSubtle;
+      final sendBg = ready ? tokens.accentAi : tokens.bgSubtle;
+      final sendFg = ready ? tokens.inkOnAccent : tokens.inkMuted;
+      final tooltipMessage =
+          widget.effortTooltip ??
+          '${widget.sheetTitle}：${option.label}（${option.description}）';
+
+      const pillRadius = Radius.circular(DejavuThemeTokens.rPill);
+
+      activeChild = TactilePress(
+        key: const ValueKey<String>('split_send_idle_or_ready_mode'),
+        child: CompositedTransformTarget(
+          link: _layerLink,
+          child: AnimatedContainer(
+            key: _anchorKey,
+            duration: morphDuration,
+            curve: DejavuMotion.microCurve,
+            constraints: const BoxConstraints(minHeight: 31),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+              border: Border.all(color: borderColor),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+              child: IntrinsicHeight(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Flexible(
+                      child: Semantics(
+                        button: true,
+                        enabled: true,
+                        label: '${widget.sheetTitle}：${option.label}',
+                        hint: option.description,
+                        child: Tooltip(
+                          message: tooltipMessage,
+                          waitDuration: const Duration(milliseconds: 240),
+                          child: Material(
+                            color: tokens.bgSurface,
+                            borderRadius: const BorderRadius.horizontal(
+                              left: pillRadius,
+                            ),
+                            child: InkWell(
+                              key: widget.effortKey,
+                              onTap: () => unawaited(_handleEffortTap()),
+                              hoverColor: effortHover,
+                              splashColor: tokens.accentAi.withValues(
+                                alpha: tokens.isDark ? 0.18 : 0.12,
+                              ),
+                              borderRadius: const BorderRadius.horizontal(
+                                left: pillRadius,
+                              ),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(minWidth: 34),
+                                child: Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: widget.compact ? 8 : 9,
+                                    vertical: 5,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      EditorialEffortBarsIcon(
+                                        level: option.level,
+                                        color: effortFg,
+                                        size: 11.5,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Flexible(
+                                        child: Text(
+                                          option.label,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: type.uiLabel.copyWith(
+                                            fontSize: 11.5,
+                                            fontWeight: accentActive
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
+                                            color: effortFg,
+                                            height: 1.15,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 2),
+                                      Icon(
+                                        _popoverOpen
+                                            ? FLucideIcons.chevronUp
+                                            : FLucideIcons.chevronDown,
+                                        size: 11,
+                                        color: effortFg,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    AnimatedContainer(
+                      duration: morphDuration,
+                      curve: DejavuMotion.microCurve,
+                      width: 1,
+                      color: dividerColor,
+                    ),
+                    Semantics(
+                      button: true,
+                      enabled: ready,
+                      label: widget.sendTooltip,
+                      child: Tooltip(
+                        message: widget.sendTooltip,
+                        waitDuration: const Duration(milliseconds: 280),
+                        child: AnimatedContainer(
+                          duration: morphDuration,
+                          curve: DejavuMotion.microCurve,
+                          width: 34,
+                          color: sendBg,
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              key: widget.sendKey,
+                              onTap: ready
+                                  ? () {
+                                      unawaited(HapticFeedback.lightImpact());
+                                      widget.onSend();
+                                    }
+                                  : null,
+                              hoverColor: ready
+                                  ? tokens.inkOnAccent.withValues(alpha: 0.12)
+                                  : Colors.transparent,
+                              splashColor: ready
+                                  ? tokens.inkOnAccent.withValues(alpha: 0.20)
+                                  : Colors.transparent,
+                              borderRadius: const BorderRadius.horizontal(
+                                right: pillRadius,
+                              ),
+                              child: Center(
+                                child: Icon(
+                                  FLucideIcons.arrowUp,
+                                  size: 15,
+                                  color: sendFg,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return AnimatedSwitcher(
+      duration: morphDuration,
+      switchInCurve: DejavuMotion.microCurve,
+      switchOutCurve: DejavuMotion.microCurve,
+      child: activeChild,
+    );
   }
 }
 

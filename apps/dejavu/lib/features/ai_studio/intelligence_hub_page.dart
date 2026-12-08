@@ -1287,26 +1287,27 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                           variant: EditorialButtonVariant.subtle,
                           onPressed: () => unawaited(_exportArtifact(artifact)),
                         ),
-                      AiEffortSelectorChip(
-                        key: const Key('hub_daily_effort_selector'),
+                      AiEffortSplitActionButton(
                         selected: _effectiveDailyEffort(settings),
                         isLocalOverride: _dailyEffortOverride != null,
+                        effortKey: const Key('hub_daily_effort_selector'),
+                        actionKey: const Key('daily_check_delta_btn'),
+                        label: isToday
+                            ? '检查此刻新增量'
+                            : (artifact == null ? '生成该日日报' : '重新编撰'),
+                        icon: isToday || artifact == null
+                            ? FLucideIcons.sparkles
+                            : FLucideIcons.refreshCw,
                         compact: true,
-                        enabled: !dailyRunning,
-                        onChanged: (effort) => setState(
+                        variant: EditorialButtonVariant.ai,
+                        effortEnabled: !dailyRunning,
+                        actionEnabled: !dailyRunning,
+                        onEffortChanged: (effort) => setState(
                           () => _dailyEffortOverride =
                               effort == settings.llmReasoningEffort
                               ? null
                               : effort,
                         ),
-                      ),
-                      EditorialButton(
-                        key: const Key('daily_check_delta_btn'),
-                        label: isToday
-                            ? '✦ 检查此刻新增量'
-                            : (artifact == null ? '✦ 生成该日日报' : '↻ 重新编撰'),
-                        compact: true,
-                        variant: EditorialButtonVariant.ai,
                         onPressed: dailyRunning
                             ? null
                             : () => unawaited(_triggerDailyRun()),
@@ -2732,22 +2733,21 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
               variant: EditorialButtonVariant.subtle,
               onPressed: () => unawaited(_exportArtifact(dossier)),
             ),
-            AiEffortSelectorChip(
-              key: const Key('hub_dossier_effort_selector'),
+            AiEffortSplitActionButton(
               selected: _effectiveDossierEffort(settings),
               isLocalOverride: _dossierEffortOverride != null,
+              effortKey: const Key('hub_dossier_effort_selector'),
+              actionKey: const Key('dossier_refresh_btn'),
+              label: '检查新进展',
+              icon: FLucideIcons.refreshCw,
               compact: true,
-              enabled: !dossierRunning,
-              onChanged: (effort) => setState(
+              variant: EditorialButtonVariant.ai,
+              effortEnabled: !dossierRunning,
+              actionEnabled: !dossierRunning,
+              onEffortChanged: (effort) => setState(
                 () => _dossierEffortOverride =
                     effort == settings.llmReasoningEffort ? null : effort,
               ),
-            ),
-            EditorialButton(
-              key: const Key('dossier_refresh_btn'),
-              label: '↻ 检查新进展',
-              compact: true,
-              variant: EditorialButtonVariant.ai,
               onPressed: dossierRunning
                   ? null
                   : () => unawaited(_refreshSelectedDossier(dossier)),

@@ -802,91 +802,21 @@ class _IntelligenceComposerDockState extends State<IntelligenceComposerDock> {
                                 enabled: true,
                                 onTap: () => widget.onToggleGlobalMode(true),
                               ),
-                              AiEffortSelectorChip(
-                                key: const Key('hub_composer_effort_selector'),
-                                selected: widget.reasoningEffort,
-                                isLocalOverride: widget.isEffortLocalOverride,
-                                prefixLabel: '思考',
-                                compact: true,
-                                enabled: !widget.isRunning,
-                                onChanged: widget.onReasoningEffortChanged,
-                              ),
                             ],
                           ),
                         ),
                         const SizedBox(width: 6),
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 140),
-                          child: widget.isRunning
-                              ? InkWell(
-                                  key: const Key('composer_stop_btn'),
-                                  onTap: widget.onStop,
-                                  borderRadius: BorderRadius.circular(
-                                    DejavuThemeTokens.rPill,
-                                  ),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 6,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: tokens.semanticDanger,
-                                      borderRadius: BorderRadius.circular(
-                                        DejavuThemeTokens.rPill,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: <Widget>[
-                                        Icon(
-                                          FLucideIcons.square,
-                                          size: 11,
-                                          color: tokens.inkOnAccent,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          '停止',
-                                          style: type.uiLabel.copyWith(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: tokens.inkOnAccent,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                )
-                              : InkWell(
-                                  key: const Key('composer_send_btn'),
-                                  onTap: hasText ? widget.onSubmit : null,
-                                  borderRadius: BorderRadius.circular(
-                                    DejavuThemeTokens.rPill,
-                                  ),
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 140),
-                                    width: 30,
-                                    height: 30,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: hasText
-                                          ? tokens.accentAi
-                                          : tokens.bgSurface,
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: hasText
-                                            ? tokens.accentAi
-                                            : tokens.borderSubtle,
-                                      ),
-                                    ),
-                                    child: Icon(
-                                      FLucideIcons.arrowUp,
-                                      size: 15,
-                                      color: hasText
-                                          ? tokens.inkOnAccent
-                                          : tokens.inkMuted,
-                                    ),
-                                  ),
-                                ),
+                        AiEffortSplitSendButton(
+                          selected: widget.reasoningEffort,
+                          isLocalOverride: widget.isEffortLocalOverride,
+                          onEffortChanged: widget.onReasoningEffortChanged,
+                          canSend: hasText,
+                          generating: widget.isRunning,
+                          effortKey: const Key('hub_composer_effort_selector'),
+                          sendKey: const Key('composer_send_btn'),
+                          stopKey: const Key('composer_stop_btn'),
+                          onSend: widget.onSubmit,
+                          onStop: widget.onStop,
                         ),
                       ],
                     ),
@@ -1260,32 +1190,24 @@ class _NewDossierResearchSheetBodyState
                   ),
                 ],
                 const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: <Widget>[
-                    AiEffortSelectorChip(
-                      key: const Key('new_dossier_effort_selector'),
-                      selected: _effort,
-                      isLocalOverride: _effortModified,
-                      prefixLabel: '思考',
-                      onChanged: (next) => setState(() {
-                        _effort = next;
-                        _effortModified = true;
-                      }),
-                    ),
-                    EditorialButton(
-                      key: const Key('new_dossier_submit_btn'),
-                      label: _isGlobal ? '立即向全站发问' : '开始自主研究',
-                      icon: FLucideIcons.sparkles,
-                      variant: EditorialButtonVariant.ai,
-                      onPressed: _briefCtrl.text.trim().isEmpty
-                          ? null
-                          : _submit,
-                    ),
-                  ],
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: AiEffortSplitActionButton(
+                    selected: _effort,
+                    isLocalOverride: _effortModified,
+                    effortKey: const Key('new_dossier_effort_selector'),
+                    actionKey: const Key('new_dossier_submit_btn'),
+                    label: _isGlobal ? '立即向全站发问' : '开始自主研究',
+                    icon: FLucideIcons.sparkles,
+                    variant: EditorialButtonVariant.ai,
+                    effortEnabled: true,
+                    actionEnabled: _briefCtrl.text.trim().isNotEmpty,
+                    onEffortChanged: (next) => setState(() {
+                      _effort = next;
+                      _effortModified = true;
+                    }),
+                    onPressed: _briefCtrl.text.trim().isEmpty ? null : _submit,
+                  ),
                 ),
               ],
             ),

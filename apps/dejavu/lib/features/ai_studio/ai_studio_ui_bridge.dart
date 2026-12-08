@@ -66,8 +66,9 @@ List<EditorialEffortOption<LlmReasoningEffort>> buildDejavuEffortOptions() =>
     ];
 
 /// Unified Plan A reasoning-effort capsule wrapper binding [LlmReasoningEffort]
-/// to [EditorialEffortSelector] so all 6 AI task entry points share identical
-/// wording, bar meter iconography, and desktop/mobile interaction physics.
+/// to [EditorialEffortSelector]. Kept for standalone usage and backward
+/// compatibility; primary AI action triggers use [AiEffortSplitActionButton]
+/// and composers use [AiEffortSplitSendButton].
 class AiEffortSelectorChip extends StatelessWidget {
   const AiEffortSelectorChip({
     required this.selected,
@@ -113,6 +114,145 @@ class AiEffortSelectorChip extends StatelessWidget {
           tooltip ??
           '思考深度：${selected.shortLabel}（${selected.description}）'
               '${isLocalOverride ? ' · 已仅对当前面板调整' : ''}',
+    );
+  }
+}
+
+/// M1 Paper-Well Inlay split action button binding [LlmReasoningEffort] to
+/// [EditorialEffortSplitButton] (`[left effort well] | [right execute]`).
+class AiEffortSplitActionButton extends StatelessWidget {
+  const AiEffortSplitActionButton({
+    required this.selected,
+    required this.onEffortChanged,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.isLocalOverride = false,
+    this.variant = EditorialButtonVariant.ai,
+    this.compact = false,
+    this.effortEnabled = true,
+    this.actionEnabled,
+    this.effortKey,
+    this.actionKey,
+    this.sheetTitle = '思考深度',
+    this.effortTooltip,
+    super.key,
+  });
+
+  final LlmReasoningEffort selected;
+  final ValueChanged<LlmReasoningEffort> onEffortChanged;
+  final String label;
+  final IconData? icon;
+  final VoidCallback? onPressed;
+  final bool isLocalOverride;
+  final EditorialButtonVariant variant;
+  final bool compact;
+  final bool effortEnabled;
+  final bool? actionEnabled;
+  final Key? effortKey;
+  final Key? actionKey;
+  final String sheetTitle;
+  final String? effortTooltip;
+
+  static final List<EditorialEffortOption<LlmReasoningEffort>> _options =
+      buildDejavuEffortOptions();
+
+  @override
+  Widget build(BuildContext context) {
+    final highlighted =
+        isLocalOverride ||
+        selected == LlmReasoningEffort.low ||
+        selected == LlmReasoningEffort.medium ||
+        selected == LlmReasoningEffort.high;
+    return EditorialEffortSplitButton<LlmReasoningEffort>(
+      selected: selected,
+      options: _options,
+      onEffortChanged: onEffortChanged,
+      label: label,
+      icon: icon,
+      onPressed: onPressed,
+      variant: variant,
+      compact: compact,
+      highlighted: highlighted,
+      effortEnabled: effortEnabled,
+      actionEnabled: actionEnabled,
+      effortKey: effortKey,
+      actionKey: actionKey,
+      sheetTitle: sheetTitle,
+      effortTooltip:
+          effortTooltip ??
+          '思考深度：${selected.shortLabel}（${selected.description}）'
+              '${isLocalOverride ? ' · 已仅对当前面板调整' : ''}',
+    );
+  }
+}
+
+/// M1 Paper-Well Inlay composer split send button binding [LlmReasoningEffort]
+/// to [EditorialEffortSplitSendButton] (`[left effort well] | [↑]`, morphing
+/// into `[■ 停止]` while generating).
+class AiEffortSplitSendButton extends StatelessWidget {
+  const AiEffortSplitSendButton({
+    required this.selected,
+    required this.onEffortChanged,
+    required this.canSend,
+    required this.generating,
+    required this.onSend,
+    required this.onStop,
+    this.isLocalOverride = false,
+    this.compact = true,
+    this.effortKey,
+    this.sendKey,
+    this.stopKey,
+    this.sheetTitle = '思考深度',
+    this.effortTooltip,
+    this.sendTooltip = '发送',
+    super.key,
+  });
+
+  final LlmReasoningEffort selected;
+  final ValueChanged<LlmReasoningEffort> onEffortChanged;
+  final bool canSend;
+  final bool generating;
+  final VoidCallback onSend;
+  final VoidCallback onStop;
+  final bool isLocalOverride;
+  final bool compact;
+  final Key? effortKey;
+  final Key? sendKey;
+  final Key? stopKey;
+  final String sheetTitle;
+  final String? effortTooltip;
+  final String sendTooltip;
+
+  static final List<EditorialEffortOption<LlmReasoningEffort>> _options =
+      buildDejavuEffortOptions();
+
+  @override
+  Widget build(BuildContext context) {
+    final highlighted =
+        isLocalOverride ||
+        selected == LlmReasoningEffort.low ||
+        selected == LlmReasoningEffort.medium ||
+        selected == LlmReasoningEffort.high;
+    return EditorialEffortSplitSendButton<LlmReasoningEffort>(
+      selected: selected,
+      options: _options,
+      onEffortChanged: onEffortChanged,
+      canSend: canSend,
+      generating: generating,
+      onSend: onSend,
+      onStop: onStop,
+      highlighted: highlighted,
+      compact: compact,
+      effortKey: effortKey,
+      sendKey: sendKey,
+      stopKey: stopKey,
+      sheetTitle: sheetTitle,
+      effortTooltip:
+          effortTooltip ??
+          '思考深度：${selected.shortLabel}（${selected.description}）'
+              '${isLocalOverride ? ' · 已仅对当前面板调整' : ''}',
+      sendTooltip: sendTooltip,
     );
   }
 }
