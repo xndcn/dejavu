@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -397,12 +399,11 @@ class EditorialSegmentedControl<T> extends StatelessWidget {
         .indexWhere((s) => s.value == selected)
         .clamp(0, segments.length - 1);
     final lineSize = compact ? 12.0 : 12.5;
-    final height = maxLabelLines == 1
-        ? (compact ? 32.0 : 36.0)
-        : 12 +
-              MediaQuery.textScalerOf(context).scale(lineSize) *
-                  1.3 *
-                  maxLabelLines;
+    final baseHeight = compact ? 32.0 : 36.0;
+    final scaledHeight =
+        12 +
+        MediaQuery.textScalerOf(context).scale(lineSize) * 1.3 * maxLabelLines;
+    final height = math.max(baseHeight, scaledHeight);
 
     return Container(
       height: height,
@@ -1022,7 +1023,7 @@ class _EditorialRulerTicksPainter extends CustomPainter {
 }
 
 /// Miniature 4-card Chinese traditional pigment stamp swatch selector shared
-/// across the Reader `Aa` Studio Sheet and Preferences.
+/// across Appearance Preferences.
 ///
 /// Automatically transitions from a 4-column row to a 2×2 grid on narrow widths
 /// or scaled system text so Chinese captions stay crisp with zero overflow.
@@ -1324,6 +1325,97 @@ class _SwatchSpecimen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Diagonal split-color circular traditional pigment stamp dot shared between
+/// the "我的" quick-control grid and the reader `Aa` compact typography drawer.
+class EditorialThemeSwatchDot extends StatelessWidget {
+  const EditorialThemeSwatchDot({
+    required this.tooltip,
+    required this.bgColor,
+    required this.accentColor,
+    required this.selected,
+    required this.onTap,
+    this.size = 24,
+    this.semanticsLabel,
+    super.key,
+  });
+
+  final String tooltip;
+  final Color bgColor;
+  final Color accentColor;
+  final bool selected;
+  final VoidCallback onTap;
+  final double size;
+  final String? semanticsLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: semanticsLabel ?? '切换主题：$tooltip',
+      child: Tooltip(
+        message: tooltip,
+        excludeFromSemantics: true,
+        child: TactilePress(
+          pressedScale: 0.94,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: AnimatedContainer(
+              duration: DejavuMotion.micro(context),
+              curve: DejavuMotion.microCurve,
+              width: size,
+              height: size,
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: selected ? tokens.accentPrimary : tokens.borderSubtle,
+                  width: selected ? 2.0 : 1.0,
+                ),
+              ),
+              child: ClipOval(
+                child: CustomPaint(
+                  painter: _DiagonalThemeSwatchPainter(
+                    primary: bgColor,
+                    secondary: accentColor,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DiagonalThemeSwatchPainter extends CustomPainter {
+  const _DiagonalThemeSwatchPainter({
+    required this.primary,
+    required this.secondary,
+  });
+
+  final Color primary;
+  final Color secondary;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = primary);
+    final path = Path()
+      ..moveTo(size.width, 0)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(path, Paint()..color = secondary);
+  }
+
+  @override
+  bool shouldRepaint(_DiagonalThemeSwatchPainter oldDelegate) =>
+      oldDelegate.primary != primary || oldDelegate.secondary != secondary;
 }
 
 /// Classic broadsheet double-hairline editorial rule (`1.5px` + `2.5px` gap + `0.7px`).

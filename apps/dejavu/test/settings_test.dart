@@ -2747,8 +2747,9 @@ void main() {
       expect(state.readerMinimapDesktopMode, ReaderMinimapDesktopMode.always);
       expect(state.readerMinimapDwellPrefetch, isTrue);
 
-      await tester.binding.setSurfaceSize(const Size(1000, 900));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1000, 900);
+      addTearDown(tester.view.reset);
 
       await tester.pumpWidget(
         UncontrolledProviderScope(
@@ -2808,25 +2809,60 @@ void main() {
       );
       expect(prefs.getBool('readerMinimapDwellPrefetch'), isFalse);
 
-      // 2. Open Aa sheet and verify state is synced; toggle master switch off from Aa sheet.
+      // 2. Open Aa desktop popover, switch to 配图与微图 tab, verify desktop hover
+      // mode is synced, and toggle master switch off from Aa popover.
       final openBtn = find.byKey(const Key('open_aa_sheet_btn'));
       await tester.ensureVisible(openBtn);
       await tester.tap(openBtn);
       await tester.pumpAndSettle();
 
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('aa_drawer_tab_control')),
+          matching: find.text('配图与微图'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const Key('aa_minimap_desktop_mode_badge')),
+            )
+            .data,
+        '悬停',
+      );
+
+      final aaEnabledTile = find.byKey(const Key('aa_minimap_enabled_tile'));
+      await tester.ensureVisible(aaEnabledTile);
+      await tester.tap(aaEnabledTile);
+      await tester.pumpAndSettle();
+
+      expect(prefs.getBool('readerMinimapEnabled'), isFalse);
+
+      // 3. Also verify mobile compact sheet shows dwell prefetch switch synced.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('aa_desktop_popover_card')), findsNothing);
+      tester.view.physicalSize = const Size(412, 840);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(openBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(openBtn);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('aa_desktop_popover_card')), findsNothing);
+      expect(find.byKey(const Key('aa_mobile_bottom_sheet')), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('aa_drawer_tab_control')),
+          matching: find.text('配图与微图'),
+        ),
+      );
+      await tester.pumpAndSettle();
       final aaDwellSwitch = tester.widget<EditorialSwitch>(
         find.byKey(const ValueKey<String>('aa_minimap_dwell_prefetch_switch')),
       );
       expect(aaDwellSwitch.value, isFalse);
-
-      final aaEnabledSwitch = find.byKey(
-        const ValueKey<String>('aa_minimap_enabled_switch'),
-      );
-      await tester.ensureVisible(aaEnabledSwitch);
-      await tester.tap(aaEnabledSwitch);
-      await tester.pumpAndSettle();
-
-      expect(prefs.getBool('readerMinimapEnabled'), isFalse);
 
       // Reload provider from SharedPreferences to verify full persistence.
       container.invalidate(appSettingsProvider);

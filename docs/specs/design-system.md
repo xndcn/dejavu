@@ -15,7 +15,7 @@
 | 论坛 HTML 原色 WCAG AA 对比度自适应 | [`color_contrast.dart`](../../packages/dejavu_ui/lib/src/color_contrast.dart) | `dejavu_ui_test.dart` |
 | Material + Forui 双主题桥接工厂（零硬编码反白字，统一使用 `inkOnAccent`） | [`theme_bridge.dart`](../../packages/dejavu_ui/lib/src/theme_bridge.dart) | `dejavu_ui_test.dart` |
 | 出版级核心原语（Surface/Skeleton/Empty/Banner/Button/Citation[含悬浮引文预览]/KeyCap/主题微混 MonogramAvatar/Hairline） | [`primitives.dart`](../../packages/dejavu_ui/lib/src/primitives.dart) | `dejavu_ui_test.dart` |
-| 触感交互、四卡印章色卡选择器（`EditorialThemeSwatchRow`）、建筑风控件与 `showEditorialAdaptiveSheet`（桌面居中浮层卡 / 移动底部抽屉自适应） | [`interaction_primitives.dart`](../../packages/dejavu_ui/lib/src/interaction_primitives.dart) | `dejavu_ui_test.dart`、`apps/dejavu/test/shell_test.dart` |
+| 触感交互、四卡印章色卡选择器（`EditorialThemeSwatchRow`）、对角双色圆形印章色点（`EditorialThemeSwatchDot`）、建筑风控件与 `showEditorialAdaptiveSheet`（桌面居中浮层卡 / 移动底部抽屉自适应） | [`interaction_primitives.dart`](../../packages/dejavu_ui/lib/src/interaction_primitives.dart) | `dejavu_ui_test.dart`、`apps/dejavu/test/shell_test.dart` |
 | 统一思考深度刻度胶囊与 M1 精装纸槽双材质裂变钮（`EditorialEffortSelector<T>`、`EditorialEffortSplitButton<T>`、`EditorialEffortSplitSendButton<T>` / `EditorialEffortOption<T>` / `EditorialEffortBarsIcon`：统一「左深度纸槽 \| 右执行或纯 `↑` 发送」结构，桌面共享不穿透锚定浮层 + `Esc` 优先关闭注册表，移动 `showEditorialAdaptiveSheet` 自适应底栏） | [`effort_selector.dart`](../../packages/dejavu_ui/lib/src/effort_selector.dart) | `dejavu_ui_test.dart`、`apps/dejavu/test/ai_studio_test.dart`、`edge_regressions_test.dart` |
 
 ## 关键品质校验

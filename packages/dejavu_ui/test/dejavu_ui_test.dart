@@ -658,6 +658,108 @@ void main() {
       },
     );
 
+    testWidgets(
+      'EditorialThemeSwatchDot renders diagonal pigment seal, selected ring, semantics, and tap callback',
+      (tester) async {
+        final semanticsHandle = tester.ensureSemantics();
+
+        var selected = false;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: Center(
+                child: StatefulBuilder(
+                  builder: (context, setState) => EditorialThemeSwatchDot(
+                    key: const Key('test_swatch_dot'),
+                    tooltip: '松烟',
+                    bgColor: DejavuThemeTokens.songYan.bgCanvas,
+                    accentColor: DejavuThemeTokens.songYan.accentPrimary,
+                    selected: selected,
+                    size: 22,
+                    onTap: () => setState(() => selected = !selected),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final dotFinder = find.byKey(const Key('test_swatch_dot'));
+        expect(dotFinder, findsOneWidget);
+        expect(
+          tester.getSize(
+            find.descendant(
+              of: dotFinder,
+              matching: find.byType(AnimatedContainer),
+            ),
+          ),
+          const Size(22, 22),
+        );
+        expect(
+          tester.getSemantics(dotFinder),
+          matchesSemantics(
+            label: '切换主题：松烟',
+            isButton: true,
+            hasTapAction: true,
+            hasSelectedState: true,
+            isSelected: false,
+          ),
+        );
+
+        final unselectedBorder =
+            (tester
+                        .widget<AnimatedContainer>(
+                          find.descendant(
+                            of: dotFinder,
+                            matching: find.byType(AnimatedContainer),
+                          ),
+                        )
+                        .decoration!
+                    as BoxDecoration)
+                .border!
+                .top;
+        expect(
+          unselectedBorder.color,
+          DejavuThemeTokens.xuanPaper.borderSubtle,
+        );
+        expect(unselectedBorder.width, 1.0);
+
+        await tester.tap(dotFinder);
+        await tester.pumpAndSettle();
+        expect(selected, isTrue);
+        expect(
+          tester.getSemantics(dotFinder),
+          matchesSemantics(
+            label: '切换主题：松烟',
+            isButton: true,
+            hasTapAction: true,
+            hasSelectedState: true,
+            isSelected: true,
+          ),
+        );
+
+        final selectedBorder =
+            (tester
+                        .widget<AnimatedContainer>(
+                          find.descendant(
+                            of: dotFinder,
+                            matching: find.byType(AnimatedContainer),
+                          ),
+                        )
+                        .decoration!
+                    as BoxDecoration)
+                .border!
+                .top;
+        expect(selectedBorder.color, DejavuThemeTokens.xuanPaper.accentPrimary);
+        expect(selectedBorder.width, 2.0);
+        expect(tester.takeException(), isNull);
+        semanticsHandle.dispose();
+      },
+    );
+
     for (final tokens in DejavuThemeTokens.builtInThemes) {
       testWidgets(
         'EditorialAiHairline & EditorialLiveStepLedger work at 320dp 1.5x scale (${tokens.bgCanvas.toARGB32().toRadixString(16)}) and auto-collapse on streaming',

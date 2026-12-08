@@ -14,6 +14,7 @@ import 'package:dejavu/features/reader/post_image.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forum_core/forum_core.dart';
@@ -303,26 +304,20 @@ void main() {
       final anchorY = tester.getTopLeft(header).dy;
       await tester.tap(find.byKey(const Key('reader_typography_button')));
       await tester.pumpAndSettle();
-      final ruler = tester.getRect(
-        find.descendant(
-          of: find.byType(EditorialReadingRhythmControl),
-          matching: find.byType(EditorialRulerSlider),
-        ),
-      );
-      for (final point in [
-        tester.getCenter(find.text('放宽')),
-        ruler.centerRight - const Offset(1, 0),
-        tester.getCenter(find.text('A+')),
-        ruler.centerLeft + const Offset(1, 0),
+      for (final target in [
+        find.byKey(const Key('aa_rhythm_loosen_button')),
+        find.byKey(const Key('aa_rhythm_loosen_button')),
+        find.byKey(const Key('aa_font_inc_button')),
+        find.byKey(const Key('aa_rhythm_tighten_button')),
       ]) {
-        await tester.tapAt(point);
+        await tester.tap(target);
         await tester.pump();
         for (var frame = 0; frame < 16; frame++) {
           await tester.pump(const Duration(milliseconds: 16));
           expect(tester.getTopLeft(header).dy, closeTo(anchorY, .5));
         }
       }
-      await tester.tap(find.text('玄漆'));
+      await tester.tap(find.byKey(const Key('aa_theme_xuanQi')));
       await tester.pump();
       for (var i = 0; i < 20; i++) {
         await tester.pump(const Duration(milliseconds: 16));
@@ -337,7 +332,7 @@ void main() {
         (surface.decoration! as BoxDecoration).color,
         DejavuThemeTokens.xuanQi.bgCanvas,
       );
-      Navigator.of(tester.element(find.text('排印与阅读画布'))).pop();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
 
       // Near the start of a thread, reflow above the anchor can be less than

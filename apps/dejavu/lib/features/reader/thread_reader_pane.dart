@@ -88,6 +88,7 @@ class ThreadReaderPane extends ConsumerStatefulWidget {
     this.onAskFloor,
     this.onOpenThread,
     this.onOpenMemberTopics,
+    this.onOpenAppearanceSettings,
     this.imageWidgetBuilder,
     this.galleryImageBuilder,
   });
@@ -101,6 +102,7 @@ class ThreadReaderPane extends ConsumerStatefulWidget {
   final ValueChanged<Post>? onAskFloor;
   final ValueChanged<ThreadSelection>? onOpenThread;
   final ValueChanged<MemberTopics>? onOpenMemberTopics;
+  final ValueChanged<AppearanceSettingsTab>? onOpenAppearanceSettings;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
   final GalleryImageWidgetBuilder? galleryImageBuilder;
 
@@ -240,6 +242,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   String? _spotlightPostId;
   bool _spotlightIsAi = false;
   Timer? _spotlightTimer;
+
+  final GlobalKey _typographyButtonKey = GlobalKey();
+  bool _typographySheetOpen = false;
 
   // Live inline AI brief card (progressive disclosure below OP hero)
   StoredSummary? _cachedSummary;
@@ -2519,20 +2524,61 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                     ),
                                     const SizedBox(width: 2),
                                   ],
-                                  // Live `Aa` Typography Studio Sheet Trigger
-                                  IconButton(
-                                    key: const Key('reader_typography_button'),
-                                    tooltip: '排印与主题设置 (Aa)',
-                                    onPressed: () =>
-                                        _showTypographySheet(context),
-                                    visualDensity: VisualDensity.compact,
-                                    icon: Text(
-                                      'Aa',
-                                      style: type.uiLabel.copyWith(
-                                        fontFamily: DejavuFonts.serif,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 14,
-                                        color: tokens.inkSecondary,
+                                  // Live `Aa` Typography Popover / Sheet Trigger
+                                  Tooltip(
+                                    message: '排印与主题设置 (Aa)',
+                                    child: Container(
+                                      key: _typographyButtonKey,
+                                      margin: const EdgeInsets.symmetric(
+                                        horizontal: 2,
+                                      ),
+                                      child: TactilePress(
+                                        child: InkWell(
+                                          key: const Key(
+                                            'reader_typography_button',
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            DejavuThemeTokens.rSm,
+                                          ),
+                                          onTap: () => unawaited(
+                                            _showTypographySheet(context),
+                                          ),
+                                          child: AnimatedContainer(
+                                            duration: DejavuMotion.micro(
+                                              context,
+                                            ),
+                                            curve: DejavuMotion.microCurve,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 7,
+                                              vertical: 5,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: _typographySheetOpen
+                                                  ? tokens.accentPrimarySoft
+                                                  : Colors.transparent,
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    DejavuThemeTokens.rSm,
+                                                  ),
+                                              border: Border.all(
+                                                color: _typographySheetOpen
+                                                    ? tokens.accentPrimaryBorder
+                                                    : Colors.transparent,
+                                              ),
+                                            ),
+                                            child: Text(
+                                              'Aa',
+                                              style: type.uiLabel.copyWith(
+                                                fontFamily: DejavuFonts.serif,
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 14,
+                                                color: _typographySheetOpen
+                                                    ? tokens.accentPrimary
+                                                    : tokens.inkSecondary,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -2941,8 +2987,31 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     );
   }
 
-  Future<void> _showTypographySheet(BuildContext context) =>
-      showEditorialTypographySheet(context);
+  Rect? _measureTypographyAnchorRect() {
+    final anchorCtx = _typographyButtonKey.currentContext;
+    if (anchorCtx == null) return null;
+    final box = anchorCtx.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return null;
+    final origin = box.localToGlobal(Offset.zero);
+    return origin & box.size;
+  }
+
+  Future<void> _showTypographySheet(BuildContext context) async {
+    if (_typographySheetOpen) return;
+    final anchorRect = _measureTypographyAnchorRect();
+    setState(() => _typographySheetOpen = true);
+    try {
+      await showEditorialTypographySheet(
+        context,
+        anchorRect: anchorRect,
+        onOpenAppearanceSettings: widget.onOpenAppearanceSettings,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _typographySheetOpen = false);
+      }
+    }
+  }
 
   String? _pageFloorRange(int page) {
     final floors = _loadedPages[page];

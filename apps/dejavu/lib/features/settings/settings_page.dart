@@ -876,7 +876,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         spacing: 7,
         runSpacing: 6,
         children: <Widget>[
-          _ThemeSwatchDot(
+          EditorialThemeSwatchDot(
             key: const Key('quick_theme_xuanPaper'),
             tooltip: '素宣',
             bgColor: DejavuThemeTokens.xuanPaper.bgCanvas,
@@ -894,7 +894,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               );
             },
           ),
-          _ThemeSwatchDot(
+          EditorialThemeSwatchDot(
             key: const Key('quick_theme_songYan'),
             tooltip: '松烟',
             bgColor: DejavuThemeTokens.songYan.bgCanvas,
@@ -911,7 +911,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               );
             },
           ),
-          _ThemeSwatchDot(
+          EditorialThemeSwatchDot(
             key: const Key('quick_theme_xuanQi'),
             tooltip: '玄漆',
             bgColor: DejavuThemeTokens.xuanQi.bgCanvas,
@@ -928,7 +928,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               );
             },
           ),
-          _ThemeSwatchDot(
+          EditorialThemeSwatchDot(
             key: const Key('quick_theme_system'),
             tooltip: '跟随系统',
             bgColor: DejavuThemeTokens.xuanPaper.bgCanvas,
@@ -1583,84 +1583,6 @@ class _QuickTileCard extends StatelessWidget {
       ),
     );
   }
-}
-
-class _ThemeSwatchDot extends StatelessWidget {
-  const _ThemeSwatchDot({
-    required this.tooltip,
-    required this.bgColor,
-    required this.accentColor,
-    required this.selected,
-    required this.onTap,
-    super.key,
-  });
-
-  final String tooltip;
-  final Color bgColor;
-  final Color accentColor;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    return Tooltip(
-      message: tooltip,
-      child: GestureDetector(
-        onTap: onTap,
-        child: Semantics(
-          button: true,
-          selected: selected,
-          label: '切换主题：$tooltip',
-          child: Container(
-            width: 24,
-            height: 24,
-            padding: const EdgeInsets.all(2),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: selected ? tokens.accentPrimary : tokens.borderSubtle,
-                width: selected ? 1.8 : 1,
-              ),
-            ),
-            child: ClipOval(
-              child: CustomPaint(
-                painter: _DiagonalSwatchPainter(
-                  primary: bgColor,
-                  secondary: accentColor,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DiagonalSwatchPainter extends CustomPainter {
-  const _DiagonalSwatchPainter({
-    required this.primary,
-    required this.secondary,
-  });
-
-  final Color primary;
-  final Color secondary;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = primary);
-    final path = Path()
-      ..moveTo(size.width, 0)
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
-      ..close();
-    canvas.drawPath(path, Paint()..color = secondary);
-  }
-
-  @override
-  bool shouldRepaint(_DiagonalSwatchPainter oldDelegate) =>
-      oldDelegate.primary != primary || oldDelegate.secondary != secondary;
 }
 
 class _QuickStepChip extends StatelessWidget {

@@ -2256,18 +2256,29 @@ void main() {
     );
     await tester.tap(find.text('Aa'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('收紧'));
-    for (final height in ['1.66×', '1.61×', '1.55×']) {
-      await tester.tap(find.text('收紧'));
+    final tightenBtn = find.byKey(const Key('aa_rhythm_tighten_button'));
+    await tester.ensureVisible(tightenBtn);
+    for (final height in ['1.66× 行距', '1.61× 行距', '1.55× 行距']) {
+      await tester.tap(tightenBtn);
       await tester.pumpAndSettle();
       expect(find.text(height), findsOneWidget);
     }
-    await tester.ensureVisible(find.text('现代无衬线'));
-    expect(find.text('现代无衬线').hitTestable(), findsOneWidget);
-    for (final label in ['衬线杂志体', '现代无衬线']) {
-      final paragraph = tester.renderObject<RenderParagraph>(find.text(label));
-      expect(paragraph.didExceedMaxLines, isFalse);
-    }
+    final serifCard = find.byKey(const Key('aa_serif_headings_card'));
+    await tester.ensureVisible(serifCard);
+    expect(find.text('衬线标题').hitTestable(), findsOneWidget);
+    await tester.tap(serifCard);
+    await tester.pumpAndSettle();
+    expect(find.text('现代无衬线'), findsOneWidget);
+    // Switch to 配图与微图 tab and ensure zero overflow at 320dp × 1.5x.
+    final mediaTab = find.descendant(
+      of: find.byKey(const Key('aa_drawer_tab_control')),
+      matching: find.text('配图与微图'),
+    );
+    await tester.ensureVisible(mediaTab);
+    await tester.tap(mediaTab);
+    await tester.pumpAndSettle();
+    expect(find.text('微图导航'), findsOneWidget);
+    expect(find.text('多图合并'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -2887,24 +2898,24 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.byType(ImageGalleryPage), findsNothing);
 
-      // Open Aa live typography studio sheet and switch to Xuan Qi + font stepper
+      // Open Aa anchored desktop popover and switch to Xuan Qi + font/rhythm steppers
       await tester.tap(find.byKey(const Key('reader_typography_button')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('排印与阅读画布'), findsOneWidget);
-      expect(find.text('衬线杂志体'), findsOneWidget);
-      await tester.tap(find.text('玄漆'));
+      expect(find.byKey(const Key('aa_desktop_popover_card')), findsOneWidget);
+      expect(find.text('衬线标题'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('aa_theme_xuanQi')));
       await tester.pump();
       expect(
         container.read(appSettingsProvider).themePreference,
         DejavuThemePreference.xuanQi,
       );
-      await tester.tap(find.text('A+'));
+      await tester.tap(find.byKey(const Key('aa_font_inc_button')));
       await tester.pump();
       expect(container.read(appSettingsProvider).bodyFontSize, 16.0);
-      await tester.tap(find.text('放宽'));
+      await tester.tap(find.byKey(const Key('aa_rhythm_loosen_button')));
       await tester.pumpAndSettle();
-      expect(find.text('1.78×'), findsOneWidget);
+      expect(find.text('1.78× 行距'), findsOneWidget);
       expect(find.text('暗色模式柔和降低图片亮度'), findsNothing);
       final content = find.byWidgetPredicate(
         (w) => w is PostContentView && w.postId == 'p1',
@@ -2928,9 +2939,10 @@ void main() {
         padding.map((w) => w.padding),
         contains(const EdgeInsets.fromLTRB(20, 8, 20, 26)),
       );
-      Navigator.of(tester.element(find.text('排印与阅读画布'))).pop();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('aa_desktop_popover_card')), findsNothing);
 
       final inline = find.byKey(const Key('mock_inline_image'));
       Finder filtersAbove(Finder image) =>
@@ -3477,6 +3489,512 @@ void main() {
           ),
           findsNothing,
         );
+      },
+    );
+
+    testWidgets(
+      'Aa desktop popover anchors below trigger with transparent barrier, toggles all Tab 1 & Tab 2 controls, resets 6 defaults, and dismisses via outside tap or Esc',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1280, 820);
+        addTearDown(tester.view.reset);
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final db = DejavuDatabase(NativeDatabase.memory());
+        final tmp = Directory.systemTemp.createTempSync('dejavu_aa_popover_');
+        final now = DateTime.utc(2026, 12, 8, 9, 0);
+        final page1 = ThreadPage(
+          threadId: '777',
+          boardId: '2',
+          title: '极净双轨格测试帖',
+          page: 1,
+          totalPages: 1,
+          posts: <Post>[
+            Post(
+              id: 'p1',
+              sortKey: 1,
+              floor: 1,
+              authorName: 'alice',
+              authorId: '101',
+              postedAt: now,
+              rawHtml: '<p>正文</p>',
+              contentHash: 'h1',
+              content: Content(<Block>[
+                TextBlock(const <Inline>[TextRun('正文内容用于预览')]),
+              ]),
+            ),
+          ],
+        );
+        final adapter = _ReaderStubAdapter(<int, ThreadPage>{1: page1});
+        final scheduler = RequestScheduler(
+          minSpacing: Duration.zero,
+          maxSpacing: Duration.zero,
+        );
+        final repo = ForumRepository(
+          adapter: adapter,
+          db: db,
+          scheduler: scheduler,
+          reparser: const DiscuzIsolateReparser(useIsolate: false),
+        );
+        final deps = AppDependencies(
+          adapter: adapter,
+          database: db,
+          scheduler: scheduler,
+          repository: repo,
+          prefetcher: Prefetcher(repo),
+          summaryStore: DriftSummaryStore(db),
+          hotRadarStore: DriftHotRadarStore(db),
+          dailyDigestStore: DriftDailyDigestStore(db),
+          usageLedger: DriftUsageLedger(db),
+          cacheEvictor: CacheEvictor(db),
+          historyPruner: HistoryPruner(db),
+          avatarCache: AvatarDiskCache(tmp),
+          prefs: prefs,
+          secretStore: MemorySecretStore(),
+        );
+        addTearDown(() {
+          scheduler.close();
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+
+        final container = ProviderContainer(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: deps.secretStore,
+              ),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final openedTabs = <AppearanceSettingsTab>[];
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: Consumer(
+              builder: (context, ref, home) {
+                final settings = ref.watch(appSettingsProvider);
+                final tokens = switch (settings.themePreference) {
+                  DejavuThemePreference.songYan => DejavuThemeTokens.songYan,
+                  DejavuThemePreference.xuanQi => DejavuThemeTokens.xuanQi,
+                  DejavuThemePreference.xuanPaper ||
+                  DejavuThemePreference.system => DejavuThemeTokens.xuanPaper,
+                };
+                return MaterialApp(
+                  theme: DejavuThemeFactory.materialTheme(
+                    tokens,
+                    bodyFontSize: settings.bodyFontSize,
+                    readingRhythm: settings.readingRhythm,
+                    useSerifHeadings: settings.useSerifHeadings,
+                  ),
+                  home: home,
+                );
+              },
+              child: Scaffold(
+                body: ThreadReaderPane(
+                  selection: const ThreadSelection(
+                    threadId: '777',
+                    locator: PageNumber(1),
+                    initialTitle: '极净双轨格测试帖',
+                    boardId: '2',
+                  ),
+                  isWide: true,
+                  onOpenAppearanceSettings: openedTabs.add,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final aaTrigger = find.byKey(const Key('reader_typography_button'));
+        final triggerRect = tester.getRect(aaTrigger);
+        await tester.tap(aaTrigger);
+        await tester.pumpAndSettle();
+
+        final popover = find.byKey(const Key('aa_desktop_popover_card'));
+        expect(popover, findsOneWidget);
+        final popoverRect = tester.getRect(popover);
+        // Anchored directly below the top-bar Aa button (not centered in 820px viewport)
+        expect(popoverRect.top, greaterThanOrEqualTo(triggerRect.bottom));
+        expect(popoverRect.top, lessThan(triggerRect.bottom + 24));
+        expect(popoverRect.width, closeTo(344, 1));
+        expect(popoverRect.right, closeTo(triggerRect.right, 16));
+        expect(popoverRect.center.dy, lessThan(410));
+
+        // Transparent barrier (no dark modal backdrop; ModalRoute passes null or alpha == 0)
+        final modalBarriers = tester
+            .widgetList<ModalBarrier>(find.byType(ModalBarrier))
+            .toList();
+        expect(
+          modalBarriers.every((b) => b.color == null || b.color!.a == 0.0),
+          isTrue,
+        );
+
+        // Active state on Aa button while popover is open
+        final activeTriggerBox = tester.widget<AnimatedContainer>(
+          find.descendant(
+            of: aaTrigger,
+            matching: find.byType(AnimatedContainer),
+          ),
+        );
+        expect(
+          (activeTriggerBox.decoration! as BoxDecoration).color,
+          DejavuThemeTokens.xuanPaper.accentPrimarySoft,
+        );
+
+        // Tab 1: theme switching + serif switch + font boundaries (14–19) + rhythm boundaries (7 stops)
+        await tester.tap(find.byKey(const Key('aa_theme_songYan')));
+        await tester.pumpAndSettle();
+        expect(
+          container.read(appSettingsProvider).themePreference,
+          DejavuThemePreference.songYan,
+        );
+
+        await tester.tap(find.byKey(const Key('aa_serif_headings_card')));
+        await tester.pumpAndSettle();
+        expect(container.read(appSettingsProvider).useSerifHeadings, isFalse);
+        expect(find.text('现代无衬线'), findsOneWidget);
+
+        // Font lower boundary (14.0px) and upper boundary (19.0px)
+        for (var i = 0; i < 6; i++) {
+          await tester.tap(find.byKey(const Key('aa_font_dec_button')));
+          await tester.pump();
+        }
+        expect(container.read(appSettingsProvider).bodyFontSize, 14.0);
+        for (var i = 0; i < 12; i++) {
+          await tester.tap(find.byKey(const Key('aa_font_inc_button')));
+          await tester.pump();
+        }
+        expect(container.read(appSettingsProvider).bodyFontSize, 19.0);
+
+        // Rhythm lower & upper boundaries across 7 stops
+        for (var i = 0; i < 5; i++) {
+          await tester.tap(find.byKey(const Key('aa_rhythm_tighten_button')));
+          await tester.pump();
+        }
+        expect(
+          container.read(appSettingsProvider).readingRhythm,
+          DejavuReadingRhythm.compact,
+        );
+        for (var i = 0; i < 8; i++) {
+          await tester.tap(find.byKey(const Key('aa_rhythm_loosen_button')));
+          await tester.pump();
+        }
+        expect(
+          container.read(appSettingsProvider).readingRhythm,
+          DejavuReadingRhythm.airy,
+        );
+
+        // Switch to Tab 2: 配图与微图 and verify height stability + all 4 controls
+        final tab1Height = tester.getSize(popover).height;
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('aa_drawer_tab_control')),
+            matching: find.text('配图与微图'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final tab2Height = tester.getSize(popover).height;
+        expect((tab2Height - tab1Height).abs(), lessThanOrEqualTo(4.0));
+
+        // Desktop minimap mode toggles always <-> hover
+        expect(find.text('常驻'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('aa_minimap_desktop_mode_tile')));
+        await tester.pumpAndSettle();
+        expect(
+          container.read(appSettingsProvider).readerMinimapDesktopMode,
+          ReaderMinimapDesktopMode.hover,
+        );
+        expect(find.text('悬停'), findsOneWidget);
+
+        // Toggle dark dim (currently on Song Yan dark theme -> enabled) & merge images
+        await tester.tap(find.byKey(const Key('aa_dim_images_tile')));
+        await tester.pumpAndSettle();
+        expect(
+          container.read(appSettingsProvider).dimImagesInDarkMode,
+          isFalse,
+        );
+        await tester.tap(find.byKey(const Key('aa_merge_images_tile')));
+        await tester.pumpAndSettle();
+        expect(
+          container.read(appSettingsProvider).mergeConsecutiveImages,
+          isFalse,
+        );
+
+        // Toggle minimap master off -> desktop mode tile disabled
+        await tester.tap(find.byKey(const Key('aa_minimap_enabled_tile')));
+        await tester.pumpAndSettle();
+        expect(
+          container.read(appSettingsProvider).readerMinimapEnabled,
+          isFalse,
+        );
+
+        // Reset defaults button restores all 6 visual typography parameters at once
+        await tester.tap(find.byKey(const Key('aa_reset_defaults_button')));
+        await tester.pumpAndSettle();
+        final resetState = container.read(appSettingsProvider);
+        expect(resetState.themePreference, DejavuThemePreference.system);
+        expect(resetState.bodyFontSize, 15.5);
+        expect(resetState.readingRhythm, DejavuReadingRhythm.standard);
+        expect(resetState.useSerifHeadings, isTrue);
+        expect(resetState.dimImagesInDarkMode, isTrue);
+        expect(resetState.mergeConsecutiveImages, isTrue);
+
+        // On light theme (system -> xuanPaper), dim images tile is disabled
+        await tester.tap(
+          find.byKey(const Key('aa_dim_images_tile')),
+          warnIfMissed: false,
+        );
+        await tester.pumpAndSettle();
+        expect(container.read(appSettingsProvider).dimImagesInDarkMode, isTrue);
+
+        // Dismiss by tapping outside popover
+        await tester.tapAt(const Offset(40, 400));
+        await tester.pumpAndSettle();
+        expect(popover, findsNothing);
+
+        // Reopen and verify Esc closes + 完整设置 callback maps Tab 1 & Tab 2
+        await tester.tap(aaTrigger);
+        await tester.pumpAndSettle();
+        expect(popover, findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(popover, findsNothing);
+
+        await tester.tap(aaTrigger);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('aa_full_settings_button')));
+        await tester.pumpAndSettle();
+        expect(popover, findsNothing);
+        expect(openedTabs, <AppearanceSettingsTab>[
+          AppearanceSettingsTab.typographyPreview,
+        ]);
+
+        await tester.tap(aaTrigger);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('aa_drawer_tab_control')),
+            matching: find.text('配图与微图'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('aa_full_settings_button')));
+        await tester.pumpAndSettle();
+        expect(openedTabs, <AppearanceSettingsTab>[
+          AppearanceSettingsTab.typographyPreview,
+          AppearanceSettingsTab.behaviorAndExtensions,
+        ]);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(() => db.close());
+      },
+    );
+
+    testWidgets(
+      'Aa 完整设置 ↗ jumps cleanly on mobile (preserving thread route on back) and desktop, and passes 3-theme 320dp × 1.5x zero-overflow check',
+      (tester) async {
+        // 1. Mobile full-app route check: /thread/:id -> Aa -> 完整设置 -> Back returns to thread.
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(412, 840);
+        addTearDown(tester.view.reset);
+
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final db = DejavuDatabase(NativeDatabase.memory());
+        final tmp = Directory.systemTemp.createTempSync('dejavu_aa_nav_');
+        final now = DateTime.utc(2026, 12, 8, 9, 0);
+        final page1 = ThreadPage(
+          threadId: '888',
+          boardId: '2',
+          title: '移动端直达完整设置测试帖',
+          page: 1,
+          totalPages: 1,
+          posts: <Post>[
+            Post(
+              id: 'p1',
+              sortKey: 1,
+              floor: 1,
+              authorName: 'alice',
+              authorId: '101',
+              postedAt: now,
+              rawHtml: '<p>正文</p>',
+              contentHash: 'h1',
+              content: Content(<Block>[
+                TextBlock(const <Inline>[TextRun('原帖保留校验正文')]),
+              ]),
+            ),
+          ],
+        );
+        final adapter = _ReaderStubAdapter(<int, ThreadPage>{1: page1});
+        final scheduler = RequestScheduler(
+          minSpacing: Duration.zero,
+          maxSpacing: Duration.zero,
+        );
+        final repo = ForumRepository(
+          adapter: adapter,
+          db: db,
+          scheduler: scheduler,
+          reparser: const DiscuzIsolateReparser(useIsolate: false),
+        );
+        final deps = AppDependencies(
+          adapter: adapter,
+          database: db,
+          scheduler: scheduler,
+          repository: repo,
+          prefetcher: Prefetcher(repo),
+          summaryStore: DriftSummaryStore(db),
+          hotRadarStore: DriftHotRadarStore(db),
+          dailyDigestStore: DriftDailyDigestStore(db),
+          usageLedger: DriftUsageLedger(db),
+          cacheEvictor: CacheEvictor(db),
+          historyPruner: HistoryPruner(db),
+          avatarCache: AvatarDiskCache(tmp),
+          prefs: prefs,
+          secretStore: MemorySecretStore(),
+        );
+        addTearDown(() {
+          scheduler.close();
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+
+        final container = ProviderContainer(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: deps.secretStore,
+              ),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const DejavuApp(
+              initialLocation: '/thread/888',
+              enableWindowControls: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('原帖保留校验正文'), findsOneWidget);
+
+        // Open compact mobile sheet -> switch to 配图与微图 -> tap 完整设置
+        await tester.tap(find.byKey(const Key('reader_typography_button')));
+        await tester.pumpAndSettle();
+        final sheet = find.byKey(const Key('aa_mobile_bottom_sheet'));
+        expect(sheet, findsOneWidget);
+        expect(tester.getSize(sheet).height, lessThan(220));
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('aa_drawer_tab_control')),
+            matching: find.text('配图与微图'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('aa_full_settings_button')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('排印预览与阅读行为'), findsOneWidget);
+        expect(
+          container.read(appearanceSettingsTabProvider),
+          AppearanceSettingsTab.behaviorAndExtensions,
+        );
+
+        // Tap Back -> returns directly to original thread without dropping route
+        await tester.tap(find.byTooltip('Back'));
+        await tester.pumpAndSettle();
+        expect(find.text('原帖保留校验正文'), findsOneWidget);
+
+        // 2. Desktop workspace check: opening 完整设置 switches to 我的 -> 外观与阅读排印 while keeping selectedThreadProvider.
+        tester.view.physicalSize = const Size(1280, 840);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const DejavuApp(
+              key: ValueKey('desktop_aa_nav_app'),
+              initialLocation: '/',
+              enableWindowControls: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        container
+            .read(selectedThreadProvider.notifier)
+            .select(
+              const ThreadSelection(
+                threadId: '888',
+                locator: PageNumber(1),
+                initialTitle: '移动端直达完整设置测试帖',
+                boardId: '2',
+              ),
+            );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('reader_typography_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('aa_full_settings_button')));
+        await tester.pumpAndSettle();
+        expect(container.read(activeNavTabProvider), 2);
+        expect(
+          container.read(meWorkspaceSectionProvider),
+          MeWorkspaceSection.appearance,
+        );
+        expect(
+          container.read(appearanceSettingsTabProvider),
+          AppearanceSettingsTab.typographyPreview,
+        );
+        expect(container.read(selectedThreadProvider)?.threadId, '888');
+
+        // 3. Three traditional themes at 320dp × 1.5x scale across both tabs -> zero overflow.
+        tester.view.physicalSize = const Size(320, 568);
+        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        for (final tokens in DejavuThemeTokens.builtInThemes) {
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                theme: DejavuThemeFactory.materialTheme(tokens),
+                home: Scaffold(
+                  body: Builder(
+                    builder: (ctx) => TextButton(
+                      onPressed: () => showEditorialTypographySheet(
+                        ctx,
+                        onOpenAppearanceSettings: (_) {},
+                      ),
+                      child: const Text('OPEN_AA'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('OPEN_AA'));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          await tester.tap(
+            find.descendant(
+              of: find.byKey(const Key('aa_drawer_tab_control')),
+              matching: find.text('配图与微图'),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          Navigator.of(tester.element(find.text('微图导航'))).pop();
+          await tester.pumpAndSettle();
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(() => db.close());
       },
     );
   });

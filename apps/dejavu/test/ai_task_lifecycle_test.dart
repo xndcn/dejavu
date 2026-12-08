@@ -1425,6 +1425,7 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
         addTearDown(tester.view.resetPhysicalSize);
 
+        final nowUtc = DateTime.now().toUtc();
         final env = await _createDeps(
           adapter: _StubAdapter(
             threads: <ThreadSummary>[
@@ -1434,10 +1435,14 @@ void main() {
                 title: '标题 t_1',
                 authorName: 'alice',
                 authorId: '10',
-                createdDate: DateTime.utc(2026, 12, 7),
+                createdDate: DateTime.utc(
+                  nowUtc.year,
+                  nowUtc.month,
+                  nowUtc.day,
+                ),
                 replyCount: 36,
                 viewCount: 400,
-                lastPostAt: DateTime.utc(2026, 12, 7, 12),
+                lastPostAt: nowUtc.subtract(const Duration(minutes: 5)),
                 lastPosterName: 'bob',
               ),
             ],

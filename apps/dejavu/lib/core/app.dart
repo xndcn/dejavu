@@ -18,6 +18,7 @@ import '../features/command_palette/shortcuts_cheatsheet_dialog.dart';
 import '../features/feed/feed_page.dart';
 import '../features/reader/thread_reader_pane.dart';
 import '../features/settings/settings_page.dart';
+import '../features/settings/settings_subpages.dart';
 import 'adaptive_shell.dart';
 import 'ai_task_orchestrator.dart';
 import 'external_ai_handoff.dart';
@@ -403,6 +404,8 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                   isWide: false,
                   onOpenMemberTopics: (source) =>
                       _openMemberTopics(source, inDesktopPane: false),
+                  onOpenAppearanceSettings: (tab) =>
+                      _openMobileAppearanceSettings(context, tab),
                   onBack: () {
                     if (_router.canPop()) {
                       _router.pop();
@@ -523,6 +526,25 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     onBack: onBack,
   );
 
+  void _openMobileAppearanceSettings(
+    BuildContext context,
+    AppearanceSettingsTab tab,
+  ) {
+    ref.read(appearanceSettingsTabProvider.notifier).set(tab);
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => EditorialSettingsSubpageScaffold(
+            kicker: 'TYPOGRAPHY & BEHAVIOR',
+            title: '排印预览与阅读行为',
+            scrollable: false,
+            child: AppearanceSettingsPanel(fillViewport: true, initialTab: tab),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _openMemberTopics(MemberTopics member, {required bool inDesktopPane}) {
     final desktopNav = _workspaceFeedNav.currentState;
     if (inDesktopPane && desktopNav != null) {
@@ -575,6 +597,13 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         isWide: true,
         onOpenMemberTopics: (source) =>
             _openMemberTopics(source, inDesktopPane: true),
+        onOpenAppearanceSettings: (tab) {
+          ref.read(appearanceSettingsTabProvider.notifier).set(tab);
+          ref
+              .read(meWorkspaceSectionProvider.notifier)
+              .set(MeWorkspaceSection.appearance);
+          ref.read(activeNavTabProvider.notifier).set(2);
+        },
         onToggleAiSummary: () =>
             ref.read(aiSidePaneOpenProvider.notifier).toggle(),
         onOpenAiSummary: () {
