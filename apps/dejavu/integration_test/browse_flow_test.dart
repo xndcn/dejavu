@@ -346,11 +346,28 @@ void main() {
     await tester.tap(wide ? find.byTooltip('我的档案与偏好设置') : find.text('我的'));
     await tester.pumpAndSettle();
     final appearance = find.byKey(const Key('me_menu_appearance'));
-    await tester.ensureVisible(appearance);
+    if (appearance.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(
+        appearance,
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+    } else {
+      await tester.ensureVisible(appearance);
+      await tester.pumpAndSettle();
+    }
     await tester.tap(appearance);
+    await tester.pumpAndSettle();
+    final behaviorTab = find.descendant(
+      of: find.byKey(const Key('appearance_subtab_control')),
+      matching: find.text('行为、微图与扩展'),
+    );
+    await tester.tap(behaviorTab);
     await tester.pumpAndSettle();
     final toggle = find.byKey(const ValueKey('resume_reading_switch'));
     await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(prefs.getBool('resumeReadingPosition'), isFalse);
@@ -376,13 +393,32 @@ void main() {
     await tester.tap(wide ? find.byTooltip('我的档案与偏好设置') : find.text('我的'));
     await tester.pumpAndSettle();
     if (wide) {
-      final overview = find.byKey(const Key('me_menu_overview'));
-      await tester.ensureVisible(overview);
-      await tester.tap(overview);
+      final footprintMenu = find.byKey(const Key('me_menu_footprint'));
+      await tester.ensureVisible(footprintMenu);
+      await tester.pumpAndSettle();
+      await tester.tap(footprintMenu);
+      await tester.pumpAndSettle();
+    } else {
+      final footprintCard = find.byKey(const Key('me_asset_card_footprint'));
+      if (footprintCard.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(
+          footprintCard,
+          -300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+      } else {
+        await tester.ensureVisible(footprintCard);
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(footprintCard);
       await tester.pumpAndSettle();
     }
-    final recentThread = find.text('端到端流程验证帖子');
+    final recentThread = find.byKey(
+      const ValueKey<String>('footprint_row_flow_101'),
+    );
     await tester.ensureVisible(recentThread);
+    await tester.pumpAndSettle();
     await tester.tap(recentThread);
     await tester.pumpAndSettle();
     expect(
@@ -393,6 +429,11 @@ void main() {
     await scrollToFloor(18, 380);
     expect(find.byKey(const ValueKey('last_read_19')), findsOneWidget);
     await leaveReader();
+    if (!wide) {
+      // Pop back from FootprintPage to "我的" overview so bottom nav pill reappears.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
     await tester.tap(wide ? find.byTooltip('版块浏览 (1 / 2)') : find.text('版块'));
     await tester.pumpAndSettle();
     expect(scope.read(activeNavTabProvider), 0);
@@ -422,10 +463,12 @@ void main() {
     );
     await tester.tap(filter);
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('reader_view_filter_option_op')));
+    await tester.pumpAndSettle();
     expect(find.text('楼层 21 的正文 · 0'), findsNothing);
     expect(find.text('楼层 22 的正文 · 0'), findsNothing);
     expect(find.text('楼层 26 的正文 · 0').hitTestable(), findsOneWidget);
-    await tester.tap(filter);
+    await tester.tap(find.byKey(const Key('reader_view_filter_clear_btn')));
     await tester.pumpAndSettle();
     expect(await savedFloor(), '21');
 

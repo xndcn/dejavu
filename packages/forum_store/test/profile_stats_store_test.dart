@@ -610,9 +610,28 @@ void main() {
         expect(insights.currentStreakDays, 1);
         expect(insights.activeDaysInWindow, 2);
 
-        // Footprint filtering & deletion
+        // Footprint filtering, board counts, sorting & deletion
         final allFootprint = await store.loadFootprint('4d4y');
         expect(allFootprint.length, 2);
+        expect(allFootprint.first.hasLocalMeta, isTrue);
+        expect(allFootprint.first.toThreadSummary().title, isNotEmpty);
+
+        final boardCounts = await store.loadFootprintBoardCounts('4d4y');
+        expect(boardCounts.length, 2);
+        expect(boardCounts.map((b) => b.boardId).toSet(), {'2', '6'});
+        expect(boardCounts.every((b) => b.count == 1), isTrue);
+
+        final byLastReply = await store.loadFootprint(
+          '4d4y',
+          sort: FootprintSort.lastReply,
+        );
+        expect(byLastReply.length, 2);
+        final onlyNewReplies = await store.loadFootprint(
+          '4d4y',
+          hasNewRepliesOnly: true,
+        );
+        expect(onlyNewReplies.every((item) => item.hasNewReplies), isTrue);
+
         final tradeFootprint = await store.loadFootprint(
           '4d4y',
           scope: BoardScope.only(['6']),

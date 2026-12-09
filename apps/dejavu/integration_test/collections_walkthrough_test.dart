@@ -497,16 +497,63 @@ void main() {
       await tester.pumpAndSettle(const Duration(milliseconds: 350));
     }
 
-    // 2. Navigate to "我的" Tab -> Enter Collections ("收藏")
+    // 2. Navigate to "我的" Tab -> verify single Footprint entry (no duplicate bottom list)
     container.read(activeNavTabProvider.notifier).set(2);
     await tester.pumpAndSettle(const Duration(milliseconds: 350));
+    expect(find.byKey(const Key('me_open_all_footprint')), findsNothing);
+    expect(find.text('近期阅读足迹'), findsNothing);
+    await snap('08a_me_overview_xuanPaper');
 
+    // Enter Reading Footprint ("阅读足迹") -> verify Collections-aligned toolbar, filter & no delete buttons
+    final footprintEntry = isAndroid
+        ? find.byKey(const Key('me_asset_card_footprint'))
+        : find.byKey(const Key('me_menu_footprint'));
+    await tester.ensureVisible(footprintEntry);
+    await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    await tester.tap(footprintEntry);
+    await tester.pumpAndSettle(const Duration(milliseconds: 350));
+    expect(find.byKey(const Key('footprint_filter_btn')), findsOneWidget);
+    expect(find.byKey(const Key('footprint_sort_toggle')), findsOneWidget);
+    expect(find.byTooltip('移除该足迹'), findsNothing);
+    await snap('08b_footprint_xuanPaper');
+
+    // Open Footprint filter popover/sheet -> inspect populated boards & status options
+    await tester.tap(find.byKey(const Key('footprint_filter_btn')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 250));
+    await snap('08c_footprint_filter_menu');
+    if (isAndroid) {
+      await tester.binding.handlePopRoute();
+    } else {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    }
+    await tester.pumpAndSettle(const Duration(milliseconds: 200));
+
+    // Toggle Footprint sort to 末回序
+    await tester.tap(find.byKey(const Key('footprint_sort_reply')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 250));
+
+    // On mobile, return to "我的" overview before entering Collections
+    if (isAndroid) {
+      final backBtn = find.byKey(const Key('footprint_back_btn'));
+      if (backBtn.evaluate().isNotEmpty) {
+        await tester.tap(backBtn);
+      } else {
+        await tester.binding.handlePopRoute();
+      }
+      await tester.pumpAndSettle(const Duration(milliseconds: 300));
+    }
+
+    // Enter Collections ("收藏")
     if (isAndroid) {
       await tester.tap(find.byKey(const Key('me_asset_card_collections')));
     } else {
       await tester.tap(find.byKey(const Key('me_menu_collections')));
     }
     await tester.pumpAndSettle(const Duration(milliseconds: 350));
+    expect(
+      find.byKey(const Key('collections_fav_sort_toggle')),
+      findsOneWidget,
+    );
     await snap('08_collections_tab0_toolbar_xuanPaper');
 
     // #3 Open Tab 0 symmetrical filter dropdown (only populated boards + counts)

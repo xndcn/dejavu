@@ -77,4 +77,4 @@
 
 - 保持顶层 3 Tab（`版块 / 情报 / 我的`）克制架构，在 [providers.dart](../../apps/dejavu/lib/core/providers.dart) 新增 `MeWorkspaceSection.collections`、`collectionsStoreProvider`、`favoriteThreadIdsProvider`、`collectionCountsProvider`、`collectionsLaunchIntentProvider` 与 `collectionsKeyboardHandleProvider`。
 - [我的档案](../../apps/dejavu/lib/features/settings/settings_page.dart)在 Compact 窄屏（`< 840px`）的身份卡正下方、热力图上方放置「收藏 / 阅读足迹」成对高频资产卡（首屏 1 步直达，进二级页自动隐藏底栏并接入预测性返回）；宽屏（`>= 840px`）置于左侧工作台导航第 2 项并接入关键词搜索与 [命令面板](../../apps/dejavu/lib/features/command_palette/command_palette_dialog.dart)「打开收藏与读书笔记」。
-- [全局快捷键](../../apps/dejavu/lib/core/keyboard_shortcuts.dart)在收藏页接入 `Esc` 逐层退出（批注编辑 → 搜索失焦 → 清空搜索 → 返回）；[退出登录](../../apps/dejavu/lib/features/settings/settings_subpages.dart)同步清理远端收藏镜像避免串号。[回归测试](../../apps/dejavu/test/collections_test.dart)
+- [全局快捷键](../../apps/dejavu/lib/core/keyboard_shortcuts.dart)在收藏页与阅读足迹页接入 `Esc` 逐层退出（批注编辑 → 搜索失焦 → 清空搜索 → 返回）；[退出登录](../../apps/dejavu/lib/features/settings/settings_subpages.dart)同步清理远端收藏镜像避免串号。[回归测试](../../apps/dejavu/test/collections_test.dart)

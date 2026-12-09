@@ -39,11 +39,10 @@ final class _SettingsSearchTarget {
 const List<_SettingsSearchTarget> _kSearchTargets = <_SettingsSearchTarget>[
   _SettingsSearchTarget(
     section: MeWorkspaceSection.overview,
-    subTabLabel: '阅读洞察与足迹',
+    subTabLabel: '阅读洞察',
     keywords: <String>[
       '热力图',
       '节律',
-      '足迹',
       '统计',
       '连续',
       '阅读时长',
@@ -51,6 +50,11 @@ const List<_SettingsSearchTarget> _kSearchTargets = <_SettingsSearchTarget>[
       '洞察',
       'heatmap',
     ],
+  ),
+  _SettingsSearchTarget(
+    section: MeWorkspaceSection.footprint,
+    subTabLabel: '阅读足迹',
+    keywords: <String>['足迹', '历史', '已读', '浏览记录', 'footprint', 'history'],
   ),
   _SettingsSearchTarget(
     section: MeWorkspaceSection.collections,
@@ -234,7 +238,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   int _loadedHeatmapWeeks = 12;
 
   ReadingInsightsSnapshot? _insights;
-  List<FootprintItem> _recentFootprint = const <FootprintItem>[];
   int? _logicalCacheBytes;
   UsageTotals _monthUsage = UsageTotals.zero;
 
@@ -348,16 +351,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     try {
       final results = await Future.wait<Object>(<Future<Object>>[
         deps.profileStatsStore.loadReadingInsights(siteId, heatmapWeeks: weeks),
-        deps.profileStatsStore.loadFootprint(siteId, limit: 4),
         deps.cacheEvictor.computeLogicalCacheBytes(),
         deps.usageLedger.sumRange(monthStart, nowUtc),
       ]);
       if (!mounted || generation != _telemetryGeneration) return;
       setState(() {
         _insights = results[0] as ReadingInsightsSnapshot;
-        _recentFootprint = results[1] as List<FootprintItem>;
-        _logicalCacheBytes = results[2] as int;
-        _monthUsage = results[3] as UsageTotals;
+        _logicalCacheBytes = results[1] as int;
+        _monthUsage = results[2] as UsageTotals;
       });
     } catch (_) {}
   }
@@ -382,6 +383,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Widget _mobileSection(MeWorkspaceSection section) {
     return switch (section) {
       MeWorkspaceSection.collections => CollectionsPage(
+        onBack: _closeMobileSection,
+        onOpenThread: widget.onOpenThread,
+      ),
+      MeWorkspaceSection.footprint => FootprintPage(
         onBack: _closeMobileSection,
         onOpenThread: widget.onOpenThread,
       ),
@@ -447,28 +452,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _sectionHistory = entry;
       route.addLocalHistoryEntry(entry);
     }
-  }
-
-  void _openFootprintPage() {
-    unawaited(
-      Navigator.of(context)
-          .push<void>(
-            MaterialPageRoute<void>(
-              builder: (_) => FootprintPage(
-                onOpenThread: (selection) {
-                  if (MediaQuery.sizeOf(context).width >=
-                      DejavuThemeTokens.mediumBreakpoint) {
-                    Navigator.of(context, rootNavigator: true).pop();
-                  }
-                  widget.onOpenThread?.call(selection);
-                },
-              ),
-            ),
-          )
-          .whenComplete(() {
-            if (mounted) unawaited(_loadLocalTelemetry());
-          }),
-    );
   }
 
   void _openSelfSpaceInBrowser(Session? session) {
@@ -554,7 +537,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     const detailGutter = 28.0;
     final detailWidth =
         (activeSection == MeWorkspaceSection.debug ||
-            activeSection == MeWorkspaceSection.collections)
+            activeSection == MeWorkspaceSection.collections ||
+            activeSection == MeWorkspaceSection.footprint)
         ? 1060.0
         : 760.0;
     return Center(
@@ -664,6 +648,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       onOpenThread: widget.onOpenThread,
                       embeddedInDesktopWorkbench: true,
                     )
+                  : activeSection == MeWorkspaceSection.footprint
+                  ? FootprintPage(
+                      onOpenThread: widget.onOpenThread,
+                      embeddedInDesktopWorkbench: true,
+                    )
                   : activeSection == MeWorkspaceSection.appearance
                   ? Padding(
                       padding: const EdgeInsets.fromLTRB(
@@ -701,8 +690,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 onOpenThread: widget.onOpenThread,
                                 embeddedInDesktopWorkbench: true,
                               ),
-                              MeWorkspaceSection.overview =>
-                                _buildInsightsAndFootprint(context, wide: true),
+                              MeWorkspaceSection.footprint => FootprintPage(
+                                onOpenThread: widget.onOpenThread,
+                                embeddedInDesktopWorkbench: true,
+                              ),
+                              MeWorkspaceSection.overview => _buildInsights(
+                                context,
+                                wide: true,
+                              ),
                               MeWorkspaceSection.appearance =>
                                 const AppearanceSettingsPanel(),
                               MeWorkspaceSection.ai => AiEngineSettingsPanel(
@@ -821,7 +816,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               const SizedBox(height: 14),
               _buildMobileAssetPairCards(context),
               const SizedBox(height: 20),
-              _buildInsightsAndFootprint(context, wide: false),
+              _buildInsights(context, wide: false),
               const SizedBox(height: 22),
               Text('工作台偏好与设置', style: type.microCaps),
               const SizedBox(height: 8),
@@ -890,7 +885,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           countLabel: '$totalThreadsRead',
           subtitle: footprintSub,
           accentColor: tokens.inkPrimary,
-          onTap: _openFootprintPage,
+          onTap: () => _selectSection(MeWorkspaceSection.footprint),
         );
 
         if (stackVertically) {
@@ -1253,10 +1248,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  Widget _buildInsightsAndFootprint(
-    BuildContext context, {
-    required bool wide,
-  }) {
+  Widget _buildInsights(BuildContext context, {required bool wide}) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final insights = _insights;
@@ -1379,96 +1371,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
           ),
         ],
-
-        const SizedBox(height: 20),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: <Widget>[
-            Text('近期阅读足迹', style: type.microCaps),
-            InkWell(
-              key: const Key('me_open_all_footprint'),
-              onTap: _openFootprintPage,
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      insights != null && insights.totalThreadsRead > 0
-                          ? '全部 ${insights.totalThreadsRead} 帖'
-                          : '全部足迹',
-                      style: type.metaMono.copyWith(
-                        color: tokens.accentPrimary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(width: 2),
-                    Icon(
-                      FLucideIcons.chevronRight,
-                      size: 13,
-                      color: tokens.accentPrimary,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        DejavuSurface(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          child: _recentFootprint.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  child: Text(
-                    '读过的帖子会按最近打开的时间排列在这里。',
-                    style: type.quoteBody.copyWith(color: tokens.inkMuted),
-                  ),
-                )
-              : Column(
-                  children: <Widget>[
-                    for (
-                      var i = 0;
-                      i < _recentFootprint.length;
-                      i++
-                    ) ...<Widget>[
-                      if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
-                      FootprintThreadRow(
-                        title: _recentFootprint[i].title,
-                        boardLabel: ref
-                            .read(boardCatalogProvider)
-                            .label(_recentFootprint[i].boardId),
-                        isBuySell: ref
-                            .watch(tradeExtensionProvider)
-                            .applies(_recentFootprint[i].boardId),
-                        tradeSignal: _recentFootprint[i].tradeSignal,
-                        subtitle:
-                            '${_recentFootprint[i].authorName} · ${formatRelativeMoment(_recentFootprint[i].lastOpenedAt)}',
-                        onTap: () {
-                          final item = _recentFootprint[i];
-                          widget.onOpenThread?.call(
-                            ThreadSelection(
-                              threadId: item.threadId,
-                              locator: threadTitleLocator(
-                                ref,
-                                item.lastReadPostId,
-                              ),
-                              initialTitle: item.title,
-                              boardId: item.boardId,
-                              authorName: item.authorName,
-                              replyCount: item.replyCount,
-                            ),
-                          );
-                        },
-                      ),
-                    ],
-                  ],
-                ),
-        ),
       ],
     );
   }
@@ -1577,9 +1479,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         icon: FLucideIcons.barChart2,
         iconColor: tokens.accentPrimary,
         iconBg: tokens.accentPrimarySoft,
-        title: '阅读洞察与足迹',
+        title: '阅读洞察',
         subtitle: _insights == null
-            ? '热力图 · 24h 节律 · 足迹'
+            ? '热力图 · 24h 节律'
             : '累计 ${_insights!.totalThreadsRead} 帖 · ${_insights!.rhythmPersona}',
       );
       final counts = _collectionCounts;
@@ -1594,6 +1496,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         iconBg: tokens.accentPrimarySoft,
         title: '收藏',
         subtitle: '$favPart · 笔记 ${counts.noteCount}',
+      );
+      final totalThreadsRead = _insights?.totalThreadsRead ?? 0;
+      final weekThreadsOpened = _insights?.weekThreadsOpened ?? 0;
+      addEntry(
+        key: const Key('me_menu_footprint'),
+        section: MeWorkspaceSection.footprint,
+        icon: FLucideIcons.history,
+        iconColor: tokens.inkSecondary,
+        iconBg: tokens.bgSubtle,
+        title: '阅读足迹',
+        subtitle: weekThreadsOpened > 0
+            ? '累计 $totalThreadsRead 帖 · 本周 $weekThreadsOpened 帖'
+            : '累计 $totalThreadsRead 帖 · 本地阅读记录',
       );
     }
     addEntry(

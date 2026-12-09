@@ -67,6 +67,8 @@ class EditorialFeedRow extends StatefulWidget {
     this.onInspectVelocity,
     this.boardBadgeLabel,
     this.uncachedRemoteMeta = false,
+    this.uncachedMetaLabel = '远端未缓存',
+    this.uncachedSealGlyph = '藏',
     this.noteCount = 0,
     this.onTapNoteCount,
     this.isFavorited = false,
@@ -103,6 +105,8 @@ class EditorialFeedRow extends StatefulWidget {
   final VoidCallback? onInspectVelocity;
   final String? boardBadgeLabel;
   final bool uncachedRemoteMeta;
+  final String uncachedMetaLabel;
+  final String uncachedSealGlyph;
   final int noteCount;
   final VoidCallback? onTapNoteCount;
   final bool isFavorited;
@@ -189,6 +193,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                 now: now,
                 velocity: widget.velocity,
                 uncachedRemoteMeta: widget.uncachedRemoteMeta,
+                uncachedSealGlyph: widget.uncachedSealGlyph,
                 boardBadgeLabel: widget.boardBadgeLabel,
                 imageProvider:
                     widget.avatarUri == null || widget.uncachedRemoteMeta
@@ -225,6 +230,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                     velocity: widget.velocity,
                     onInspectVelocity: widget.onInspectVelocity,
                     uncachedRemoteMeta: widget.uncachedRemoteMeta,
+                    uncachedMetaLabel: widget.uncachedMetaLabel,
                     noteCount: widget.noteCount,
                     onTapNoteCount: widget.onTapNoteCount,
                     rowSurfaceColor: widget.selected
@@ -789,6 +795,7 @@ class _AuthorRail extends StatelessWidget {
     required this.imageProvider,
     this.velocity,
     this.uncachedRemoteMeta = false,
+    this.uncachedSealGlyph = '藏',
     this.boardBadgeLabel,
   });
 
@@ -798,6 +805,7 @@ class _AuthorRail extends StatelessWidget {
   final ImageProvider? imageProvider;
   final FeedVelocityMetric? velocity;
   final bool uncachedRemoteMeta;
+  final String uncachedSealGlyph;
   final String? boardBadgeLabel;
 
   // Preserve luminance while reducing saturation to 65%.
@@ -815,7 +823,7 @@ class _AuthorRail extends StatelessWidget {
     if (uncachedRemoteMeta) {
       final board = (boardBadgeLabel ?? '').trim();
       final abbr = board.isEmpty
-          ? '藏'
+          ? uncachedSealGlyph
           : board.runes.length <= 2
           ? board
           : String.fromCharCodes(board.runes.take(2));
@@ -862,7 +870,10 @@ class _AuthorRail extends StatelessWidget {
       size: _avatarSize,
       imageProvider: imageProvider,
     );
-    final createdText = formatCreatedDate(thread.createdDate, now: now);
+    final hasValidCreatedDate = thread.createdDate.millisecondsSinceEpoch > 0;
+    final createdText = hasValidCreatedDate
+        ? formatCreatedDate(thread.createdDate, now: now)
+        : '—';
     final metric = velocity;
     final String slotText;
     final String slotLabel;
@@ -872,7 +883,9 @@ class _AuthorRail extends StatelessWidget {
     if (metric != null) {
       final isTopThree = metric.rank <= 3 && !caughtUp;
       slotText = metric.rankLabel;
-      slotLabel = '第 ${metric.rank} 名 · 发帖日期：$createdText';
+      slotLabel = hasValidCreatedDate
+          ? '第 ${metric.rank} 名 · 发帖日期：$createdText'
+          : '第 ${metric.rank} 名';
       slotColor = isTopThree ? tokens.accentPrimary : tokens.inkMuted;
       slotWeight = caughtUp
           ? FontWeight.w400
@@ -881,8 +894,10 @@ class _AuthorRail extends StatelessWidget {
           : FontWeight.w500;
       slotLetterSpacing = 0;
     } else {
-      slotText = formatCompactCreatedDate(thread.createdDate, now: now);
-      slotLabel = '发帖日期：$createdText';
+      slotText = hasValidCreatedDate
+          ? formatCompactCreatedDate(thread.createdDate, now: now)
+          : '—';
+      slotLabel = hasValidCreatedDate ? '发帖日期：$createdText' : '发帖日期未知';
       slotColor = tokens.inkMuted;
       slotWeight = FontWeight.w400;
       slotLetterSpacing = _dateLetterSpacing;
@@ -1177,6 +1192,7 @@ class _Byline extends StatelessWidget {
     this.velocity,
     this.onInspectVelocity,
     this.uncachedRemoteMeta = false,
+    this.uncachedMetaLabel = '远端未缓存',
     this.noteCount = 0,
     this.onTapNoteCount,
   });
@@ -1187,6 +1203,7 @@ class _Byline extends StatelessWidget {
   final FeedVelocityMetric? velocity;
   final VoidCallback? onInspectVelocity;
   final bool uncachedRemoteMeta;
+  final String uncachedMetaLabel;
   final int noteCount;
   final VoidCallback? onTapNoteCount;
 
@@ -1218,7 +1235,7 @@ class _Byline extends StatelessWidget {
     }
 
     final authorDisplay = uncachedRemoteMeta || thread.authorName.isEmpty
-        ? '远端未缓存'
+        ? uncachedMetaLabel
         : thread.authorName;
     final selfReply =
         !uncachedRemoteMeta &&

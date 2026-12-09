@@ -10,7 +10,6 @@ import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/forum_image_store.dart';
 import 'package:dejavu/core/network_policy_monitor.dart';
 import 'package:dejavu/core/providers.dart';
-import 'package:dejavu/core/board_scope_picker.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/profile/profile_widgets.dart';
 import 'package:dejavu/core/app.dart';
@@ -1477,12 +1476,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Verify 4D4Y self profile & local telemetry
+      // Verify 4D4Y self profile & local telemetry (single footprint entry on top asset card;
+      // duplicate bottom recent-footprint section removed)
       expect(find.text('testuser'), findsOneWidget);
       expect(find.text('57'), findsOneWidget);
       expect(find.text('224h'), findsOneWidget);
       expect(find.text('24 小时阅读节律'), findsOneWidget);
-      expect(find.text('深度评测：Linux 桌面主力三年体验'), findsOneWidget);
+      expect(find.byKey(const Key('me_asset_card_footprint')), findsOneWidget);
+      expect(find.byKey(const Key('me_open_all_footprint')), findsNothing);
+      expect(find.text('近期阅读足迹'), findsNothing);
 
       final response = adapter.pendingProfile = Completer<UserProfile>();
       bool refreshDone = false;
@@ -1500,21 +1502,24 @@ void main() {
       expect(find.text('档案刷新失败'), findsOneWidget);
       expect(find.text('testuser'), findsOneWidget);
 
-      final title = find.text('深度评测：Linux 桌面主力三年体验');
+      final titleRow = find.byKey(
+        const ValueKey<String>('footprint_row_t_read_1'),
+      );
+      final market6Row = find.byKey(
+        const ValueKey<String>('footprint_row_market-6'),
+      );
+      final market63Row = find.byKey(
+        const ValueKey<String>('footprint_row_market-63'),
+      );
       Future<void> checkFootprintEntry(bool resume) async {
         await container
             .read(appSettingsProvider.notifier)
             .setResumeReadingPosition(resume);
         await tester.pumpAndSettle();
         openedSelection = null;
-        await tester.scrollUntilVisible(
-          title,
-          160,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.ensureVisible(title);
+        await tester.ensureVisible(titleRow);
         await tester.pumpAndSettle();
-        await tester.tap(title);
+        await tester.tap(titleRow);
         await tester.pumpAndSettle();
         expect(openedSelection?.threadId, 't_read_1');
         expect(
@@ -1522,9 +1527,6 @@ void main() {
           resume ? const ContainingPost('p18') : const PageNumber(1),
         );
       }
-
-      await checkFootprintEntry(true);
-      await checkFootprintEntry(false);
 
       for (final board in ['6', '63']) {
         await repo.markThreadRead(
@@ -1537,53 +1539,111 @@ void main() {
             createdDate: now,
             replyCount: 2,
             viewCount: 5,
-            lastPostAt: now,
+            lastPostAt: now.add(Duration(minutes: board == '6' ? 30 : 10)),
             lastPosterName: 'A',
           ),
         );
       }
-      // Drill down into FootprintPage and open thread
+      // Drill down into FootprintPage via the single top asset card
       await tester.ensureVisible(
-        find.byKey(const Key('me_open_all_footprint')),
+        find.byKey(const Key('me_asset_card_footprint')),
       );
-      await tester.tap(find.byKey(const Key('me_open_all_footprint')));
+      await tester.tap(find.byKey(const Key('me_asset_card_footprint')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('READING FOOTPRINT'), findsOneWidget);
+      // No delete button in footprint rows
+      expect(find.byTooltip('移除该条足迹'), findsNothing);
+      // Reuses Favorites toolbar: search + filter dropdown + dual-segment sort toggle
+      expect(find.byKey(const Key('footprint_search_field')), findsOneWidget);
+      expect(find.byKey(const Key('footprint_filter_btn')), findsOneWidget);
+      expect(find.byKey(const Key('footprint_sort_toggle')), findsOneWidget);
+
+      // Filter by board via dropdown sheet
+      await tester.tap(find.byKey(const Key('footprint_filter_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('footprint_filter_board_6')),
+      );
       await tester.pumpAndSettle();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
       await tester.pumpAndSettle();
-      expect(find.text('全部阅读足迹'), findsOneWidget);
-      Future<void> selectBoard(String label) async {
-        final option = find.descendant(
-          of: find.byType(BoardScopePicker),
-          matching: find.text(label),
-        );
-        await tester.ensureVisible(option);
-        await tester.tap(option);
-        await tester.pumpAndSettle();
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 50)),
-        );
-        await tester.pumpAndSettle();
-      }
-
-      await selectBoard('Buy & Sell');
-      expect(find.text('足迹样本 6'), findsOneWidget);
-      expect(find.text('足迹样本 63'), findsNothing);
-      await selectBoard('已完成交易');
-      expect(find.text('足迹样本 6'), findsNothing);
-      expect(find.text('足迹样本 63'), findsOneWidget);
-      await selectBoard('多选');
-      await selectBoard('Buy & Sell');
-      expect(find.text('足迹样本 6'), findsOneWidget);
-      expect(find.text('足迹样本 63'), findsOneWidget);
-      expect(title, findsNothing);
-      await selectBoard('全部版块');
-      await checkFootprintEntry(false);
-      await checkFootprintEntry(true);
-      expect(find.text('全部阅读足迹'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
+      expect(market6Row, findsOneWidget);
+      expect(market63Row, findsNothing);
+
+      // Switch to board 63 then reset filters
+      await tester.tap(find.byKey(const Key('footprint_filter_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('footprint_filter_board_63')),
+      );
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(market6Row, findsNothing);
+      expect(market63Row, findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('footprint_filter_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('footprint_filter_reset_btn')));
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      expect(market6Row, findsOneWidget);
+      expect(market63Row, findsOneWidget);
+
+      // Sort dual-segment toggle switches recentRead -> lastReply
+      await tester.tap(find.byKey(const Key('footprint_sort_reply')));
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      final board6Top = tester.getTopLeft(market6Row).dy;
+      final board63Top = tester.getTopLeft(market63Row).dy;
+      expect(board6Top, lessThan(board63Top));
+
+      // Search filters matching titles & clear button restores all
+      await tester.enterText(
+        find.byKey(const Key('footprint_search_field')),
+        'Linux',
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(titleRow, findsOneWidget);
+      expect(market6Row, findsNothing);
+      await tester.tap(find.byKey(const Key('footprint_search_clear')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+
+      await checkFootprintEntry(false);
+      await checkFootprintEntry(true);
+      expect(find.text('READING FOOTPRINT'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(
+        container.read(meWorkspaceSectionProvider),
+        MeWorkspaceSection.overview,
+      );
 
       // Drill down into Appearance secondary page on mobile
       await tester.scrollUntilVisible(
@@ -3474,7 +3534,7 @@ void main() {
         findsOneWidget,
       );
 
-      // 6. Narrow 320dp + 1.5x text scale check on mobile dossier -> zero overflow
+      // 6. Narrow 320dp + 1.5x text scale check on mobile dossier & footprint -> zero overflow
       container
           .read(meWorkspaceSectionProvider.notifier)
           .set(MeWorkspaceSection.overview);
@@ -3483,6 +3543,30 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+
+      // Navigate into FootprintPage at 320dp + 1.5x -> verify symmetrical toolbar & zero overflow
+      container
+          .read(meWorkspaceSectionProvider.notifier)
+          .set(MeWorkspaceSection.footprint);
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('footprint_filter_btn')), findsOneWidget);
+      expect(find.byKey(const Key('footprint_sort_toggle')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Open mobile adaptive filter sheet at 320dp + 1.5x -> zero overflow
+      await tester.tap(find.byKey(const Key('footprint_filter_btn')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('footprint_filter_all_status')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));

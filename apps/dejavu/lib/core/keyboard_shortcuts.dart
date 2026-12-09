@@ -124,8 +124,10 @@ class _DejavuKeyboardShortcutsLayerState
         return true;
       }
       if (ref.read(activeNavTabProvider) == 2 &&
-          ref.read(meWorkspaceSectionProvider) ==
-              MeWorkspaceSection.collections &&
+          (ref.read(meWorkspaceSectionProvider) ==
+                  MeWorkspaceSection.collections ||
+              ref.read(meWorkspaceSectionProvider) ==
+                  MeWorkspaceSection.footprint) &&
           (ref.read(collectionsKeyboardHandleProvider).handleEscape?.call() ??
               false)) {
         return true;

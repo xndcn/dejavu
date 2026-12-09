@@ -3,8 +3,18 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:forum_core/forum_core.dart';
 
+import 'collections_store.dart';
 import 'database.dart';
 import 'request_scheduler.dart';
+
+/// Sort modes for local reading footprint history.
+enum FootprintSort {
+  /// Most recently opened first (`r.last_opened_at_ms DESC`).
+  recentRead,
+
+  /// Latest reply timestamp descending (`COALESCE(m.last_post_at_ms, r.last_opened_at_ms) DESC`).
+  lastReply,
+}
 
 final class DailyReadingBucket {
   const DailyReadingBucket({
@@ -44,7 +54,19 @@ final class FootprintItem {
     required this.lastOpenedAt,
     required this.replyCount,
     this.lastReadPostId,
+    this.lastReadReplyCount,
     this.tradeSignal,
+    this.hasLocalMeta = false,
+    this.createdDate,
+    this.lastPostAt,
+    this.lastPosterName = '',
+    this.viewCount = 0,
+    this.typeLabel,
+    this.hasImage = false,
+    this.hasAttachment = false,
+    this.isDigest = false,
+    this.hasAiSummary = false,
+    this.noteCount = 0,
   });
 
   final String threadId;
@@ -55,7 +77,54 @@ final class FootprintItem {
   final DateTime lastOpenedAt;
   final int replyCount;
   final String? lastReadPostId;
+  final int? lastReadReplyCount;
   final TradeSignal? tradeSignal;
+  final bool hasLocalMeta;
+  final DateTime? createdDate;
+  final DateTime? lastPostAt;
+  final String lastPosterName;
+  final int viewCount;
+  final String? typeLabel;
+  final bool hasImage;
+  final bool hasAttachment;
+  final bool isDigest;
+  final bool hasAiSummary;
+  final int noteCount;
+
+  /// Whether the thread has strictly more replies or newer activity than when last opened.
+  bool get hasNewReplies {
+    if (lastReadReplyCount != null && replyCount > lastReadReplyCount!) {
+      return true;
+    }
+    if (lastPostAt != null &&
+        lastPostAt!.toUtc().isAfter(lastOpenedAt.toUtc())) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Builds a [ThreadSummary] suitable for rendering with `EditorialFeedRow`.
+  ThreadSummary toThreadSummary() {
+    return ThreadSummary(
+      id: threadId,
+      boardId: boardId,
+      title: title,
+      typeLabel: typeLabel,
+      authorName: authorName,
+      authorId: authorId,
+      createdDate:
+          createdDate ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      replyCount: replyCount,
+      viewCount: viewCount,
+      lastPostAt:
+          lastPostAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      lastPosterName: lastPosterName,
+      hasImage: hasImage,
+      hasAttachment: hasAttachment,
+      isDigest: isDigest,
+      tradeSignal: tradeSignal,
+    );
+  }
 }
 
 final class ReadingInsightsSnapshot {
@@ -378,13 +447,16 @@ class ProfileStatsStore {
     );
   }
 
-  /// Loads local reading footprint joined with `thread_meta`, with optional board & search filters.
+  /// Loads local reading footprint joined with `thread_meta`, `ai_summary`, and
+  /// `local_post_note` count, with optional board, search, uncaught-up, and sort filters.
   Future<List<FootprintItem>> loadFootprint(
     String siteId, {
     int limit = 100,
     int offset = 0,
     BoardScope scope = const BoardScope.all(),
     String? searchQuery,
+    bool hasNewRepliesOnly = false,
+    FootprintSort sort = FootprintSort.recentRead,
   }) async {
     final trade = TradeExtension(
       _catalog(siteId),
@@ -404,34 +476,75 @@ class ProfileStatsStore {
 
     final q = searchQuery?.trim() ?? '';
     if (q.isNotEmpty) {
-      whereParts.add(
-        "(COALESCE(m.title, '帖子 #' || r.thread_id) LIKE ? OR m.author_name LIKE ?)",
-      );
-      final pattern = '%$q%';
-      vars.add(Variable.withString(pattern));
-      vars.add(Variable.withString(pattern));
+      final terms = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+      for (final term in terms) {
+        whereParts.add(
+          '('
+          "instr(lower(COALESCE(m.title, '帖子 #' || r.thread_id)), lower(?)) > 0 OR "
+          "instr(lower(COALESCE(m.author_name, '')), lower(?)) > 0 OR "
+          "instr(lower(COALESCE(m.last_poster_name, '')), lower(?)) > 0"
+          ')',
+        );
+        vars.add(Variable.withString(term));
+        vars.add(Variable.withString(term));
+        vars.add(Variable.withString(term));
+      }
     }
+
+    if (hasNewRepliesOnly) {
+      whereParts.add(
+        '('
+        '(r.last_read_reply_count IS NOT NULL AND '
+        'CASE WHEN m.list_fetched_at_ms IS NULL THEN COALESCE(r.last_read_reply_count, m.reply_count, 0) '
+        'ELSE m.reply_count END > r.last_read_reply_count) '
+        'OR (m.last_post_at_ms IS NOT NULL AND m.last_post_at_ms > r.last_opened_at_ms)'
+        ')',
+      );
+    }
+
+    final orderByClause = switch (sort) {
+      FootprintSort.recentRead => 'r.last_opened_at_ms DESC, r.thread_id',
+      FootprintSort.lastReply =>
+        'COALESCE(m.last_post_at_ms, r.last_opened_at_ms) DESC, r.last_opened_at_ms DESC, r.thread_id',
+    };
 
     vars.add(Variable.withInt(limit));
     vars.add(Variable.withInt(offset));
 
     final rows = await _db.customSelect('''
-          SELECT r.thread_id, r.last_read_post_id, r.last_opened_at_ms,
+          SELECT r.thread_id, r.last_read_post_id, r.last_read_reply_count, r.last_opened_at_ms,
+                 m.thread_id AS meta_tid,
                  COALESCE(m.board_id, '') AS board_id, COALESCE(m.title, '帖子 #' || r.thread_id) AS title,
                  COALESCE(m.author_id, '') AS author_id, COALESCE(m.author_name, '未知作者') AS author_name,
+                 m.type_label AS type_label,
+                 m.created_date_ms AS created_date_ms,
+                 m.last_post_at_ms AS last_post_at_ms,
+                 COALESCE(m.last_poster_name, '') AS last_poster_name,
+                 COALESCE(m.view_count, 0) AS view_count,
+                 COALESCE(m.has_image, 0) AS has_image,
+                 COALESCE(m.has_attachment, 0) AS has_attachment,
+                 COALESCE(m.is_digest, 0) AS is_digest,
                  CASE WHEN m.list_fetched_at_ms IS NULL THEN COALESCE(r.last_read_reply_count, m.reply_count, 0)
-                      ELSE m.reply_count END AS reply_count
+                      ELSE m.reply_count END AS reply_count,
+                 CASE WHEN s.thread_id IS NOT NULL THEN 1 ELSE 0 END AS has_ai_summary,
+                 (SELECT COUNT(*) FROM local_post_note n
+                  WHERE n.site_id = r.site_id AND n.thread_id = r.thread_id) AS note_count
           FROM read_state r
           LEFT JOIN thread_meta m
             ON m.site_id = r.site_id AND m.thread_id = r.thread_id
+          LEFT JOIN ai_summary s
+            ON s.site_id = r.site_id AND s.thread_id = r.thread_id
           WHERE ${whereParts.join(' AND ')}
-          ORDER BY r.last_opened_at_ms DESC, r.thread_id
+          ORDER BY $orderByClause
           LIMIT ? OFFSET ?
           ''', variables: vars).get();
 
     return rows.map((row) {
       final boardId = row.read<String>('board_id');
       final title = row.read<String>('title');
+      final hasMeta = row.readNullable<String>('meta_tid') != null;
+      final createdMs = row.readNullable<int>('created_date_ms');
+      final lastPostMs = row.readNullable<int>('last_post_at_ms');
       return FootprintItem(
         threadId: row.read<String>('thread_id'),
         boardId: boardId,
@@ -439,14 +552,68 @@ class ProfileStatsStore {
         authorId: row.read<String>('author_id'),
         authorName: row.read<String>('author_name'),
         lastReadPostId: row.readNullable<String>('last_read_post_id'),
+        lastReadReplyCount: row.readNullable<int>('last_read_reply_count'),
         lastOpenedAt: DateTime.fromMillisecondsSinceEpoch(
           row.read<int>('last_opened_at_ms'),
           isUtc: true,
         ),
         replyCount: row.read<int>('reply_count'),
         tradeSignal: trade.signal(boardId, title),
+        hasLocalMeta: hasMeta,
+        createdDate: createdMs == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(createdMs, isUtc: true),
+        lastPostAt: lastPostMs == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(lastPostMs, isUtc: true),
+        lastPosterName: row.read<String>('last_poster_name'),
+        viewCount: row.read<int>('view_count'),
+        typeLabel: row.readNullable<String>('type_label'),
+        hasImage: row.read<int>('has_image') != 0,
+        hasAttachment: row.read<int>('has_attachment') != 0,
+        isDigest: row.read<int>('is_digest') != 0,
+        hasAiSummary: row.read<int>('has_ai_summary') != 0,
+        noteCount: row.read<int>('note_count'),
       );
     }).toList();
+  }
+
+  /// Loads per-board reading footprint counts (strictly `count > 0`) for filter menus.
+  Future<List<BoardCollectionCount>> loadFootprintBoardCounts(
+    String siteId,
+  ) async {
+    const sql = '''
+      SELECT
+        COALESCE(m.board_id, '') AS board_id,
+        COUNT(*) AS cnt
+      FROM read_state r
+      LEFT JOIN thread_meta m
+        ON m.site_id = r.site_id AND m.thread_id = r.thread_id
+      WHERE r.site_id = ?
+      GROUP BY COALESCE(m.board_id, '')
+      HAVING cnt > 0
+      ORDER BY cnt DESC, board_id ASC
+    ''';
+    final rows = await _db
+        .customSelect(
+          sql,
+          variables: <Variable<Object>>[Variable.withString(siteId)],
+        )
+        .get();
+    final directory = _catalog(siteId);
+    final out = <BoardCollectionCount>[];
+    for (final row in rows) {
+      final bid = row.read<String>('board_id').trim();
+      if (bid.isEmpty) continue;
+      out.add(
+        BoardCollectionCount(
+          boardId: bid,
+          boardName: directory.label(bid),
+          count: row.read<int>('cnt'),
+        ),
+      );
+    }
+    return out;
   }
 
   Future<void> deleteFootprintEntry(String siteId, String threadId) async {

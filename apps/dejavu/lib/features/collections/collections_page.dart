@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
 import '../feed/feed_row.dart';
+import 'archive_toolbar_widgets.dart';
 import 'post_note_sheets.dart';
 
 enum _NoteViewMode { grouped, timeline }
@@ -62,7 +63,6 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
   StreamSubscription<List<BoardCollectionCount>>? _noteBoardCountsSub;
 
   final GlobalKey _favFilterBtnKey = GlobalKey();
-  final GlobalKey _favSortBtnKey = GlobalKey();
   final GlobalKey _noteFilterBtnKey = GlobalKey();
 
   // Selection for desktop Master-Detail & keyboard navigation
@@ -712,57 +712,15 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
   }
 
   Widget _buildSearchBar(DejavuThemeTokens tokens, DejavuTypography type) {
-    return Container(
-      color: tokens.bgSurface,
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-      child: TextField(
-        key: const Key('collections_search_field'),
-        controller: _searchCtrl,
-        focusNode: _searchFocus,
-        onChanged: (value) => setState(() => _searchQuery = value),
-        style: type.uiLabel.copyWith(fontSize: 13.5, color: tokens.inkPrimary),
-        decoration: InputDecoration(
-          isDense: true,
-          hintText: '搜索标题、作者、版块、正文摘录、批注或 #楼号…',
-          hintStyle: type.uiLabel.copyWith(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w400,
-            color: tokens.inkMuted,
-          ),
-          prefixIcon: Icon(
-            FLucideIcons.search,
-            size: 15,
-            color: tokens.inkMuted,
-          ),
-          suffixIcon: _searchQuery.isNotEmpty
-              ? IconButton(
-                  key: const Key('collections_search_clear'),
-                  tooltip: '清空搜索',
-                  onPressed: _clearSearch,
-                  icon: Icon(FLucideIcons.x, size: 14, color: tokens.inkMuted),
-                  visualDensity: VisualDensity.compact,
-                )
-              : null,
-          filled: true,
-          fillColor: tokens.bgSubtle,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 10,
-            vertical: 8,
-          ),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-            borderSide: BorderSide(color: tokens.borderSubtle),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-            borderSide: BorderSide(color: tokens.borderSubtle),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-            borderSide: BorderSide(color: tokens.borderStrong),
-          ),
-        ),
-      ),
+    return EditorialArchiveSearchBar(
+      fieldKey: const Key('collections_search_field'),
+      clearKey: const Key('collections_search_clear'),
+      controller: _searchCtrl,
+      focusNode: _searchFocus,
+      query: _searchQuery,
+      hintText: '搜索标题、作者、版块、正文摘录、批注或 #楼号…',
+      onChanged: (value) => setState(() => _searchQuery = value),
+      onClear: _clearSearch,
     );
   }
 
@@ -950,12 +908,10 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       return '已筛选 · $activeFilterCount';
     }
 
-    final sortLabel = _favSort == FavoriteThreadSort.savedOrder ? '收藏序' : '末回序';
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        // Symmetrical dual-button minimal toolbar (`[全部筛选 ▾]` | `[收藏序 ▾]`)
+        // Symmetrical dual-button minimal toolbar (`[全部筛选 ▾]` | `[收藏序 | 末回序]`)
         Container(
           constraints: const BoxConstraints(minHeight: 40),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
@@ -971,7 +927,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     Flexible(
-                      child: _ToolbarDropdownButton(
+                      child: EditorialToolbarDropdownButton(
                         key: const Key('collections_fav_filter_btn'),
                         anchorKey: _favFilterBtnKey,
                         icon: FLucideIcons.listFilter,
@@ -1002,13 +958,16 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                 ),
               ),
               const SizedBox(width: 8),
-              _ToolbarDropdownButton(
-                key: const Key('collections_fav_sort_btn'),
-                anchorKey: _favSortBtnKey,
-                icon: FLucideIcons.arrowUpDown,
-                label: sortLabel,
-                active: _favSort != FavoriteThreadSort.savedOrder,
-                onTap: () => unawaited(_showFavSortMenu(context)),
+              EditorialDualSegmentToggle<FavoriteThreadSort>(
+                key: const Key('collections_fav_sort_toggle'),
+                value: _favSort,
+                firstValue: FavoriteThreadSort.savedOrder,
+                firstLabel: '收藏序',
+                firstKey: const Key('collections_fav_sort_saved'),
+                secondValue: FavoriteThreadSort.lastReply,
+                secondLabel: '末回序',
+                secondKey: const Key('collections_fav_sort_reply'),
+                onChanged: (next) => setState(() => _favSort = next),
               ),
             ],
           ),
@@ -1061,111 +1020,114 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
           ),
 
         Expanded(
-          child: loading
-              ? _buildSkeletonList()
-              : favorites.isEmpty
-              ? _buildEmptyOrCrossTabState(
-                  tokens: tokens,
-                  type: type,
-                  isFavoritesTab: true,
-                  hasQuery: _searchQuery.trim().isNotEmpty,
-                  oppositeMatches: oppositeMatches,
-                  offline: offline,
-                )
-              : ListView.builder(
-                  controller: _favScrollCtrl,
-                  itemCount: favorites.length,
-                  itemBuilder: (context, index) {
-                    final fav = favorites[index];
-                    final summary = fav.toThreadSummary();
-                    final readState = fav.isUnread
-                        ? ThreadReadVisualState.neverRead
-                        : (fav.hasNewReplies
-                              ? ThreadReadVisualState.hasNewReplies
-                              : ThreadReadVisualState.caughtUp);
-                    final highlighted =
-                        DejavuMotion.isDesktopPlatform() &&
-                        index == _selectedFavoriteIndex;
+          child: ColoredBox(
+            color: tokens.bgSurface,
+            child: loading
+                ? _buildSkeletonList()
+                : favorites.isEmpty
+                ? _buildEmptyOrCrossTabState(
+                    tokens: tokens,
+                    type: type,
+                    isFavoritesTab: true,
+                    hasQuery: _searchQuery.trim().isNotEmpty,
+                    oppositeMatches: oppositeMatches,
+                    offline: offline,
+                  )
+                : ListView.builder(
+                    controller: _favScrollCtrl,
+                    itemCount: favorites.length,
+                    itemBuilder: (context, index) {
+                      final fav = favorites[index];
+                      final summary = fav.toThreadSummary();
+                      final readState = fav.isUnread
+                          ? ThreadReadVisualState.neverRead
+                          : (fav.hasNewReplies
+                                ? ThreadReadVisualState.hasNewReplies
+                                : ThreadReadVisualState.caughtUp);
+                      final highlighted =
+                          DejavuMotion.isDesktopPlatform() &&
+                          index == _selectedFavoriteIndex;
 
-                    return EditorialFeedRow(
-                      key: ValueKey<String>('favorite_row_${fav.threadId}'),
-                      thread: summary,
-                      readState: readState,
-                      selected: false,
-                      highlighted: highlighted,
-                      hasAiSummary: fav.hasAiSummary,
-                      avatarCache: avatarCache,
-                      avatarUri:
-                          fav.hasLocalMeta &&
-                              (fav.authorId?.isNotEmpty ?? false)
-                          ? adapter.avatarUri(fav.authorId!)
-                          : null,
-                      tradeExtension: trade,
-                      boardBadgeLabel: fav.boardName.isNotEmpty
-                          ? fav.boardName
-                          : catalog.label(fav.boardId),
-                      uncachedRemoteMeta: !fav.hasLocalMeta,
-                      noteCount: fav.noteCount,
-                      onTapNoteCount: fav.noteCount > 0
-                          ? () => _jumpFromFavoriteNoteBadge(fav.threadId)
-                          : null,
-                      isFavorited: true,
-                      showFavoriteIndicator: false,
-                      onToggleFavorite: offline
-                          ? null
-                          : () => _removeFavoriteWithUndo(fav),
-                      enableSwipeActions: !offline,
-                      swipeEndActionOverride: offline
-                          ? null
-                          : SwipeActionConfig(
-                              icon: FLucideIcons.bookmarkMinus,
-                              label: '取消收藏',
-                              accentColor: tokens.semanticDanger,
-                              onTriggered: () => _removeFavoriteWithUndo(fav),
+                      return EditorialFeedRow(
+                        key: ValueKey<String>('favorite_row_${fav.threadId}'),
+                        thread: summary,
+                        readState: readState,
+                        selected: false,
+                        highlighted: highlighted,
+                        hasAiSummary: fav.hasAiSummary,
+                        avatarCache: avatarCache,
+                        avatarUri:
+                            fav.hasLocalMeta &&
+                                (fav.authorId?.isNotEmpty ?? false)
+                            ? adapter.avatarUri(fav.authorId!)
+                            : null,
+                        tradeExtension: trade,
+                        boardBadgeLabel: fav.boardName.isNotEmpty
+                            ? fav.boardName
+                            : catalog.label(fav.boardId),
+                        uncachedRemoteMeta: !fav.hasLocalMeta,
+                        noteCount: fav.noteCount,
+                        onTapNoteCount: fav.noteCount > 0
+                            ? () => _jumpFromFavoriteNoteBadge(fav.threadId)
+                            : null,
+                        isFavorited: true,
+                        showFavoriteIndicator: false,
+                        onToggleFavorite: offline
+                            ? null
+                            : () => _removeFavoriteWithUndo(fav),
+                        enableSwipeActions: !offline,
+                        swipeEndActionOverride: offline
+                            ? null
+                            : SwipeActionConfig(
+                                icon: FLucideIcons.bookmarkMinus,
+                                label: '取消收藏',
+                                accentColor: tokens.semanticDanger,
+                                onTriggered: () => _removeFavoriteWithUndo(fav),
+                              ),
+                        onOpenThread: () => _openThread(
+                          fav.threadId,
+                          locator: threadTitleLocator(ref, fav.lastReadPostId),
+                          title: fav.title,
+                          boardId: fav.boardId,
+                          authorName: fav.authorName,
+                          replyCount: fav.replyCount,
+                        ),
+                        onOpenReplies: () => _openThread(
+                          fav.threadId,
+                          locator: fav.replyCount > 0
+                              ? const LastPage()
+                              : const PageNumber(1),
+                          title: fav.title,
+                          boardId: fav.boardId,
+                          authorName: fav.authorName,
+                          replyCount: fav.replyCount,
+                          openReplies: true,
+                        ),
+                        onPrefetchIntent: () {},
+                        onCopyLink: () {
+                          unawaited(
+                            Clipboard.setData(
+                              ClipboardData(
+                                text: adapter
+                                    .threadWebUri(fav.threadId)
+                                    .toString(),
+                              ),
                             ),
-                      onOpenThread: () => _openThread(
-                        fav.threadId,
-                        locator: threadTitleLocator(ref, fav.lastReadPostId),
-                        title: fav.title,
-                        boardId: fav.boardId,
-                        authorName: fav.authorName,
-                        replyCount: fav.replyCount,
-                      ),
-                      onOpenReplies: () => _openThread(
-                        fav.threadId,
-                        locator: fav.replyCount > 0
-                            ? const LastPage()
-                            : const PageNumber(1),
-                        title: fav.title,
-                        boardId: fav.boardId,
-                        authorName: fav.authorName,
-                        replyCount: fav.replyCount,
-                        openReplies: true,
-                      ),
-                      onPrefetchIntent: () {},
-                      onCopyLink: () {
-                        unawaited(
-                          Clipboard.setData(
-                            ClipboardData(
-                              text: adapter
-                                  .threadWebUri(fav.threadId)
-                                  .toString(),
+                          );
+                          _showToast('已复制帖子链接');
+                        },
+                        onOpenInBrowser: () {
+                          unawaited(
+                            launchUrl(
+                              adapter.threadWebUri(fav.threadId),
+                              mode: LaunchMode.externalApplication,
                             ),
-                          ),
-                        );
-                        _showToast('已复制帖子链接');
-                      },
-                      onOpenInBrowser: () {
-                        unawaited(
-                          launchUrl(
-                            adapter.threadWebUri(fav.threadId),
-                            mode: LaunchMode.externalApplication,
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+          ),
         ),
       ],
     );
@@ -1232,7 +1194,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
                         Flexible(
-                          child: _ToolbarDropdownButton(
+                          child: EditorialToolbarDropdownButton(
                             key: const Key('collections_note_filter_btn'),
                             anchorKey: _noteFilterBtnKey,
                             icon: FLucideIcons.listFilter,
@@ -1266,8 +1228,14 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  _MiniModeSwitcher(
-                    mode: _noteViewMode,
+                  EditorialDualSegmentToggle<_NoteViewMode>(
+                    value: _noteViewMode,
+                    firstValue: _NoteViewMode.grouped,
+                    firstLabel: '归册',
+                    firstKey: const Key('collections_note_mode_grouped'),
+                    secondValue: _NoteViewMode.timeline,
+                    secondLabel: '时间',
+                    secondKey: const Key('collections_note_mode_timeline'),
                     onChanged: (next) => setState(() => _noteViewMode = next),
                   ),
                 ],
@@ -1434,7 +1402,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       return StatefulBuilder(
         builder: (ctx, setLocal) {
           final hasActive = _uncaughtOnly || _selectedFavBoardId != null;
-          return _CollectionsFilterMenuBody(
+          return EditorialArchiveFilterMenuBody(
             sectionTitle: '阅读状态',
             statusOptions:
                 <({Key key, String label, bool selected, VoidCallback onTap})>[
@@ -1505,130 +1473,6 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     );
   }
 
-  Future<void> _showFavSortMenu(BuildContext context) async {
-    final isWide =
-        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
-    final anchorRect = editorialAnchorRectFromContext(
-      _favSortBtnKey.currentContext,
-    );
-
-    Widget buildBody(VoidCallback close) {
-      final tokens = DejavuThemeTokens.of(context);
-      final type = DejavuTypography.of(context);
-      Widget buildItem({
-        required Key key,
-        required String label,
-        required String subtitle,
-        required bool selected,
-        required VoidCallback onTap,
-      }) {
-        return InkWell(
-          key: key,
-          onTap: () {
-            close();
-            onTap();
-          },
-          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: selected ? tokens.accentPrimarySoft : Colors.transparent,
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-            ),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        label,
-                        style: type.uiLabel.copyWith(
-                          fontSize: 13,
-                          fontWeight: selected
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: selected
-                              ? tokens.accentPrimary
-                              : tokens.inkPrimary,
-                        ),
-                      ),
-                      Text(
-                        subtitle,
-                        style: type.metaMono.copyWith(
-                          fontSize: 10.5,
-                          color: tokens.inkMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (selected)
-                  Icon(
-                    FLucideIcons.check,
-                    size: 14,
-                    color: tokens.accentPrimary,
-                  ),
-              ],
-            ),
-          ),
-        );
-      }
-
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          buildItem(
-            key: const Key('collections_fav_sort_saved'),
-            label: '收藏序',
-            subtitle: '按 4D4Y 收藏列表原顺序',
-            selected: _favSort == FavoriteThreadSort.savedOrder,
-            onTap: () =>
-                setState(() => _favSort = FavoriteThreadSort.savedOrder),
-          ),
-          const SizedBox(height: 2),
-          buildItem(
-            key: const Key('collections_fav_sort_reply'),
-            label: '末回序',
-            subtitle: '按最近回复时间倒序',
-            selected: _favSort == FavoriteThreadSort.lastReply,
-            onTap: () =>
-                setState(() => _favSort = FavoriteThreadSort.lastReply),
-          ),
-        ],
-      );
-    }
-
-    if (isWide) {
-      await showEditorialAnchoredPopover<void>(
-        context: context,
-        anchorRect: anchorRect,
-        width: 232,
-        margin: 12,
-        gap: 6,
-        align: EditorialPopoverHorizontalAlign.right,
-        barrierLabel: '关闭排序菜单',
-        surfaceKey: const Key('collections_fav_sort_popover'),
-        padding: const EdgeInsets.all(6),
-        builder: (popCtx, close) => buildBody(close),
-      );
-      return;
-    }
-
-    await showEditorialAdaptiveSheet<void>(
-      context: context,
-      builder: (sheetCtx, _) => EditorialSheetContainer(
-        title: '主题收藏排序',
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
-        child: Material(
-          type: MaterialType.transparency,
-          child: buildBody(() => Navigator.of(sheetCtx).pop()),
-        ),
-      ),
-    );
-  }
-
   Future<void> _showNoteFilterMenu(BuildContext context) async {
     final isWide =
         MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
@@ -1640,7 +1484,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       return StatefulBuilder(
         builder: (ctx, setLocal) {
           final hasActive = _annotatedOnly || _selectedNoteBoardId != null;
-          return _CollectionsFilterMenuBody(
+          return EditorialArchiveFilterMenuBody(
             sectionTitle: '批注状态',
             statusOptions:
                 <({Key key, String label, bool selected, VoidCallback onTap})>[
@@ -2653,305 +2497,6 @@ class _SmallTag extends StatelessWidget {
           fontWeight: FontWeight.w700,
           color: fg,
         ),
-      ),
-    );
-  }
-}
-
-class _ToolbarDropdownButton extends StatelessWidget {
-  const _ToolbarDropdownButton({
-    super.key,
-    required this.anchorKey,
-    required this.icon,
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
-
-  final GlobalKey anchorKey;
-  final IconData icon;
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-
-    return InkWell(
-      key: anchorKey,
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
-        decoration: BoxDecoration(
-          color: active ? tokens.accentPrimarySoft : tokens.bgSurface,
-          borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-          border: Border.all(
-            color: active ? tokens.accentPrimaryBorder : tokens.borderSubtle,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(
-              icon,
-              size: 12,
-              color: active ? tokens.accentPrimary : tokens.inkSecondary,
-            ),
-            const SizedBox(width: 5),
-            Flexible(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 140),
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: type.uiLabel.copyWith(
-                    fontSize: 12,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                    color: active ? tokens.accentPrimary : tokens.inkSecondary,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 3),
-            Icon(
-              FLucideIcons.chevronDown,
-              size: 12,
-              color: active ? tokens.accentPrimary : tokens.inkMuted,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CollectionsFilterMenuBody extends StatelessWidget {
-  const _CollectionsFilterMenuBody({
-    required this.sectionTitle,
-    required this.statusOptions,
-    required this.boardCounts,
-    required this.selectedBoardId,
-    required this.onSelectBoard,
-    required this.hasActiveFilters,
-    required this.onReset,
-  });
-
-  final String sectionTitle;
-  final List<({Key key, String label, bool selected, VoidCallback onTap})>
-  statusOptions;
-  final List<BoardCollectionCount> boardCounts;
-  final String? selectedBoardId;
-  final ValueChanged<String?> onSelectBoard;
-  final bool hasActiveFilters;
-  final VoidCallback onReset;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-
-    Widget buildRadioRow({
-      Key? key,
-      required String label,
-      String? trailingCount,
-      required bool selected,
-      required VoidCallback onTap,
-    }) {
-      return InkWell(
-        key: key,
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6.5),
-          decoration: BoxDecoration(
-            color: selected ? tokens.accentPrimarySoft : Colors.transparent,
-            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-          ),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: type.uiLabel.copyWith(
-                    fontSize: 12.5,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                    color: selected ? tokens.accentPrimary : tokens.inkPrimary,
-                  ),
-                ),
-              ),
-              if (trailingCount != null) ...<Widget>[
-                const SizedBox(width: 8),
-                Text(
-                  trailingCount,
-                  style: type.metaMono.copyWith(
-                    fontSize: 11,
-                    color: selected ? tokens.accentPrimary : tokens.inkMuted,
-                  ),
-                ),
-              ],
-              if (selected) ...<Widget>[
-                const SizedBox(width: 6),
-                Icon(
-                  FLucideIcons.check,
-                  size: 13.5,
-                  color: tokens.accentPrimary,
-                ),
-              ],
-            ],
-          ),
-        ),
-      );
-    }
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                sectionTitle,
-                style: type.microCaps.copyWith(
-                  fontSize: 10.5,
-                  color: tokens.inkMuted,
-                ),
-              ),
-            ),
-            TextButton(
-              key: const Key('collections_filter_reset_btn'),
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                minimumSize: const Size(0, 24),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              onPressed: hasActiveFilters ? onReset : null,
-              child: Text(
-                '重置',
-                style: type.uiLabel.copyWith(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: hasActiveFilters
-                      ? tokens.accentPrimary
-                      : tokens.inkMuted.withValues(alpha: 0.45),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        for (final opt in statusOptions)
-          buildRadioRow(
-            key: opt.key,
-            label: opt.label,
-            selected: opt.selected,
-            onTap: opt.onTap,
-          ),
-        if (boardCounts.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 8),
-          Divider(height: 1, color: tokens.borderSubtle),
-          const SizedBox(height: 8),
-          Text(
-            '来源版块',
-            style: type.microCaps.copyWith(
-              fontSize: 10.5,
-              color: tokens.inkMuted,
-            ),
-          ),
-          const SizedBox(height: 4),
-          buildRadioRow(
-            key: const Key('collections_filter_board_all'),
-            label: '全部版块',
-            selected: selectedBoardId == null,
-            onTap: () => onSelectBoard(null),
-          ),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 200),
-            child: ListView(
-              shrinkWrap: true,
-              children: <Widget>[
-                for (final b in boardCounts)
-                  buildRadioRow(
-                    key: ValueKey<String>(
-                      'collections_filter_board_${b.boardId}',
-                    ),
-                    label: b.boardName,
-                    trailingCount: '${b.count}',
-                    selected: selectedBoardId == b.boardId,
-                    onTap: () => onSelectBoard(
-                      selectedBoardId == b.boardId ? null : b.boardId,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _MiniModeSwitcher extends StatelessWidget {
-  const _MiniModeSwitcher({required this.mode, required this.onChanged});
-
-  final _NoteViewMode mode;
-  final ValueChanged<_NoteViewMode> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-
-    Widget item(_NoteViewMode target, String label, Key key) {
-      final active = mode == target;
-      return GestureDetector(
-        key: key,
-        onTap: () => onChanged(target),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-          decoration: BoxDecoration(
-            color: active ? tokens.bgSurface : Colors.transparent,
-            borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-          ),
-          child: Text(
-            label,
-            style: type.uiLabel.copyWith(
-              fontSize: 11.5,
-              fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-              color: active ? tokens.inkPrimary : tokens.inkMuted,
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: tokens.bgSubtle,
-        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          item(
-            _NoteViewMode.grouped,
-            '归册',
-            const Key('collections_note_mode_grouped'),
-          ),
-          item(
-            _NoteViewMode.timeline,
-            '时间',
-            const Key('collections_note_mode_timeline'),
-          ),
-        ],
       ),
     );
   }

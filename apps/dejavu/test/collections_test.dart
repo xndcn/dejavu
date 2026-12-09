@@ -851,10 +851,15 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
 
-      // Sort menu toggles savedOrder -> lastReply (fav_bs moves above fav_disc)
-      await tester.tap(find.byKey(const Key('collections_fav_sort_btn')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 150));
+      // Sort toggle switches savedOrder -> lastReply directly (fav_bs moves above fav_disc)
+      expect(
+        find.byKey(const Key('collections_fav_sort_toggle')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('collections_fav_sort_saved')),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const Key('collections_fav_sort_reply')));
       await tester.pump();
       await tester.runAsync(

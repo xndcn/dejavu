@@ -82,6 +82,7 @@ final class AiStudioLaunchIntent {
 enum MeWorkspaceSection {
   overview,
   collections,
+  footprint,
   appearance,
   ai,
   storage,
