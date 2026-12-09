@@ -14,6 +14,7 @@ import '../../core/ai_task_orchestrator.dart';
 import '../../core/providers.dart';
 import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/ai_task_companion_widgets.dart';
+import '../compose/editorial_composer.dart';
 import 'feed_row.dart';
 import 'feed_velocity.dart';
 import 'feed_velocity_widgets.dart';
@@ -27,6 +28,7 @@ class FeedKeyboardHandle {
   VoidCallback? refresh;
   VoidCallback? toggleUnread;
   VoidCallback? showBoard;
+  VoidCallback? openNewThread;
 }
 
 final feedKeyboardHandleProvider = Provider<FeedKeyboardHandle>(
@@ -126,6 +128,8 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   StreamSubscription<ThreadListPage>? _firstPageSub;
   StreamSubscription<Map<String, ReadProgress>>? _readSub;
   StreamSubscription<Set<String>>? _summarySub;
+  StreamSubscription<Set<String>>? _draftIdsSub;
+  Set<String> _draftThreadIds = const <String>{};
   late final Prefetcher _prefetcher;
   String _activeScopeKey = 'feed:2';
 
@@ -155,6 +159,13 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     ) {
       if (mounted) setState(() => _noteCountsByThread = counts);
     });
+    final siteId = ref.read(forumAdapterProvider).siteId;
+    _draftIdsSub = ref
+        .read(composeDraftStoreProvider)
+        .watchDraftThreadIds(siteId)
+        .listen((ids) {
+          if (mounted) setState(() => _draftThreadIds = ids);
+        });
     unawaited(_reload(force: false, isStartup: true));
   }
 
@@ -172,6 +183,31 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     handle.openHighlighted = _openKeyboardHighlighted;
     handle.refresh = () => _reload(force: true, isStartup: false);
     handle.toggleUnread = _toggleUnread;
+    if (widget.memberTopics == null) {
+      handle.openNewThread = _openNewThreadComposer;
+    }
+  }
+
+  Future<void> _openNewThreadComposer() async {
+    if (ref.read(forumAdapterProvider) is! WritableForumAdapter) return;
+    final boardId = _effectiveBoardId;
+    final boardName = ref.read(boardCatalogProvider).label(boardId);
+    final result = await openNewThreadComposerModal(
+      context,
+      boardId: boardId,
+      boardName: boardName,
+    );
+    if (result == null || !mounted) return;
+    unawaited(_reload(force: true, isStartup: false));
+    if (result.threadId.isNotEmpty) {
+      widget.onOpenThread(
+        ThreadSelection(
+          threadId: result.threadId,
+          locator: const PageNumber(1),
+          boardId: result.boardId ?? boardId,
+        ),
+      );
+    }
   }
 
   void _showBoard() {
@@ -190,6 +226,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   @override
   void deactivate() {
     if (_keyboard.showBoard == _showBoard) _keyboard.showBoard = null;
+    if (_keyboard.openNewThread == _openNewThreadComposer) {
+      _keyboard.openNewThread = null;
+    }
     if (_keyboard.toggleUnread == _toggleUnread) {
       _keyboard.moveNext = null;
       _keyboard.movePrevious = null;
@@ -207,6 +246,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     unawaited(_summarySub?.cancel());
     unawaited(_favIdsSub?.cancel());
     unawaited(_noteCountsSub?.cancel());
+    unawaited(_draftIdsSub?.cancel());
     _prefetcher.cancelScope(_activeScopeKey);
     _downloadFraction.dispose();
     _chromeHidden.dispose();
@@ -953,6 +993,30 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     );
   }
 
+  Future<void> _openThreadDraft(ThreadSummary thread) async {
+    final siteId = ref.read(forumAdapterProvider).siteId;
+    final draft = await ref
+        .read(composeDraftStoreProvider)
+        .getThreadDraft(siteId, thread.id);
+    if (!mounted) return;
+    final targetPostId = draft?.target?.postId;
+    final hasTarget = targetPostId != null && targetPostId.isNotEmpty;
+    widget.onOpenThread(
+      ThreadSelection(
+        threadId: thread.id,
+        locator: hasTarget
+            ? ContainingPost(targetPostId)
+            : threadTitleLocator(ref, _readStates[thread.id]?.lastReadPostId),
+        initialTitle: thread.title,
+        boardId: thread.boardId,
+        authorName: thread.authorName,
+        replyCount: thread.replyCount,
+        openComposerOnEnter: true,
+        spotlightOnEnter: hasTarget,
+      ),
+    );
+  }
+
   void _moveKeyboardSelection(int delta) {
     final items = _visibleThreads(
       widget.memberTopics == null
@@ -1194,6 +1258,23 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                           const SizedBox(width: 6),
                         ],
                         _unreadToggle(unreadOnly, tokens),
+                        if (ref.read(forumAdapterProvider)
+                            is WritableForumAdapter) ...<Widget>[
+                          const SizedBox(width: 6),
+                          Tooltip(
+                            message: '发布新主题 (Shift+N)',
+                            child: _MastheadActionPill(
+                              key: const Key('feed_new_thread_button'),
+                              icon: FLucideIcons.penLine,
+                              label: '发帖',
+                              active: false,
+                              onTap: () {
+                                unawaited(HapticFeedback.selectionClick());
+                                unawaited(_openNewThreadComposer());
+                              },
+                            ),
+                          ),
+                        ],
                         if (widget.isWide) ...<Widget>[
                           const SizedBox(width: 2),
                           IconButton(
@@ -1484,6 +1565,13 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                               },
                               onMarkRead: () => _markThreadRead(thread),
                               noteCount: noteCount,
+                              hasDraft: _draftThreadIds.contains(thread.id),
+                              onTapDraft: _draftThreadIds.contains(thread.id)
+                                  ? () {
+                                      _highlightedIndex = index;
+                                      unawaited(_openThreadDraft(thread));
+                                    }
+                                  : null,
                               onTapNoteCount: noteCount > 0
                                   ? () {
                                       ref

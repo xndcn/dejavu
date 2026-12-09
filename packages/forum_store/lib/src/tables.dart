@@ -459,3 +459,41 @@ class LocalPostNoteTable extends Table {
   @override
   Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, postId};
 }
+
+@DataClassName('ComposeDraftRow')
+@TableIndex(
+  name: 'compose_draft_site_updated_idx',
+  columns: {#siteId, #updatedAtMs},
+)
+@TableIndex(
+  name: 'compose_draft_lookup_idx',
+  columns: {#siteId, #kind, #threadId},
+)
+class ComposeDraftTable extends Table {
+  @override
+  String get tableName => 'compose_draft';
+
+  TextColumn get id => text()();
+  TextColumn get siteId => text()();
+  TextColumn get kind => text()();
+  TextColumn get boardId => text()();
+  TextColumn get boardName => text().withDefault(const Constant(''))();
+  TextColumn get threadId => text().nullable()();
+  TextColumn get threadTitle => text().withDefault(const Constant(''))();
+  TextColumn get typeId => text().nullable()();
+  TextColumn get subject => text().withDefault(const Constant(''))();
+  TextColumn get markdownBody => text().withDefault(const Constant(''))();
+  TextColumn get targetPostId => text().nullable()();
+  IntColumn get targetFloor => integer().nullable()();
+  TextColumn get targetAuthor => text().nullable()();
+  TextColumn get targetTimeText => text().nullable()();
+  TextColumn get targetExcerpt => text().withDefault(const Constant(''))();
+  TextColumn get targetMode => text().withDefault(const Constant('reply'))();
+  TextColumn get attachmentsJson => text().withDefault(const Constant('[]'))();
+  TextColumn get optionsJson => text().withDefault(const Constant('{}'))();
+  IntColumn get updatedAtMs => integer()();
+  IntColumn get createdAtMs => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{id};
+}

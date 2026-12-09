@@ -7,6 +7,7 @@ export 'src/site_boards.dart';
 
 export 'src/diagnostic_text.dart';
 export 'src/request_context.dart';
+export 'src/compose.dart';
 export 'src/content.dart';
 export 'src/content_codec.dart';
 export 'src/content_plain_text.dart';

@@ -5,6 +5,7 @@ export 'src/storage_inspector.dart';
 export 'src/ai_stores.dart';
 export 'src/cache_evictor.dart';
 export 'src/collections_store.dart';
+export 'src/compose_draft_store.dart';
 export 'src/database.dart';
 export 'src/forum_repository.dart';
 export 'src/page_reconciler.dart';

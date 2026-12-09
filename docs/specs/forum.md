@@ -1,7 +1,7 @@
 # 论坛契约与 Discuz7 适配器
 
-> 状态：M1.1 & M1.2 & 远端关键词搜索（`SearchForumAdapter`）& 远端主题收藏（`FavoriteForumAdapter`）已实现  
-> 核对日期：2026-12-08  
+> 状态：M1.1 & M1.2 & 远端关键词搜索（`SearchForumAdapter`）& 远端主题收藏（`FavoriteForumAdapter`）& 出版级发帖与回帖（`WritableForumAdapter` · E1+）已实现  
+> 核对日期：2026-12-09  
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 4–5 节
 
 ## 实现锚点
@@ -59,3 +59,10 @@
 
 - [favorites.dart](../../packages/forum_core/lib/src/favorites.dart) 与 [forum_adapter.dart](../../packages/forum_core/lib/src/forum_adapter.dart) 定义 `ForumCapability.favorites`、`FavoriteForumAdapter`、`FavoriteThreadEntry`、`FavoriteThreadsPage`、`LocalPostNote` 及 `LocalPostNoteLiveStatus`。
 - [Discuz7Adapter](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 与 [DiscuzFavoritesParser](../../packages/discuz7_adapter/lib/src/favorites_parser.dart) 仅对接 4D4Y 主题收藏 `my.php?item=favorites&type=thread`（不接入 `attention`）：在 Isolate 中完成 Gzip + GBK + DOM 解析并通过 `PageGuard` 校验登录态；缺失的发帖日/末回时间保持可空绝不伪造 `00:00`；添加走 `my.php?item=favorites&tid=<tid>&inajax=1`，取消优先走 `action=remove` AJAX 并支持 `formhash` + `delete[]` + `favsubmit=true` 表单 POST 降级与失效重试；基于脱敏 GBK 真实样本 `d-favorites-thread.html` 回归验证。[回归测试](../../packages/discuz7_adapter/test/favorites_test.dart)
+
+## 发帖、回帖与 E1+ Markdown 一源双出编译器（`WritableForumAdapter`）
+
+- [compose.dart](../../packages/forum_core/lib/src/compose.dart) 与 [forum_adapter.dart](../../packages/forum_core/lib/src/forum_adapter.dart) 定义 `ForumCapability.posting`、`WritableForumAdapter`（`prepareNewThread` / `prepareReply` / `uploadImage` / `createReply` / `createThread`）、`ComposeTarget`、`ReplyTargetMode`、`BoardThreadType`、`ComposeFormSpec`、`ComposeAttachment`、`UploadedAttachment`、`PostSubmitResult` 与 `ComposeOptions`；[content_validate.dart](../../packages/forum_core/lib/src/content_validate.dart) 允许本地预览 `ImageBlock` 使用 `file://` 协议。
+- [MarkdownComposeCompiler](../../packages/discuz7_adapter/lib/src/markdown_compose_compiler.dart) 基于 `package:markdown`（CommonMark + GFM）解析单份 AST，一源双出：① Canonical `Content` IR（结构化注入回复头报刊引线或引用块、`attach:<localId>` 映射本地预览图、未插入正文的附件自动追附帖尾、裸链接走 `VideoLinkRecognizer` 生成智能视频卡，且 100% 通过 `Content.validate()`）；② Discuz! 7.2 BBCode（`wysiwyg=0`，行内代码 `` `code` `` 原样保留不加粗糙标签），并提供 `replaceQuoteExcerpt` 在裁剪引用摘录时完整保留 Discuz 作者/时间与 `redirect.php` + `back.gif` 尾部元信息。
+- [gbk.dart](../../packages/discuz7_adapter/lib/src/gbk.dart) 新增 `inspectGbkCompatibility`、`stripAstralEmoji` 与 `encodeGbkFormComponentPreservingBmpEntities`：通过无损往返判定真·GBK 可编码性，将非 GBK BMP 符号（如 `⬆️`）转十进制数字实体 `&#11014;` 避免退化为 `?`，并对 Discuz! 7.2 会双重转义的 4 字节 Astral Emoji 提供识别与一键清理。
+- [DiscuzPostFormParser](../../packages/discuz7_adapter/lib/src/post_form_parser.dart) 覆盖 6 份发帖表单脱敏 GBK 样本（`d-post-newthread-fid2.html`、`d-post-newthread-fid6.html`、`d-post-reply-3479930.html`、`d-post-reppost-3479930.html`、`d-post-repquote-3479930.html`、`d-thread-3479930.html`）及 2 份真网验证采集样本（`d-swfupload-image-ok.txt` 实证 4D4Y 返回 4 段 `DISCUZUPLOAD|0|<aid>|1`、`d-thread-3479930-after-reply.html` 实证 `post.php` 302 跳转至 `viewthread.php?tid=...&pid=...&page=1#pid...` 与回读 `#23` 带图楼层），解析 `formhash`/`posttime`/`typerequired`/`select#typeid`/`postminchars`/`postmaxchars`/`seccodecheck`/`secqaacheck`/`imgattachform`（`uid`/`hash`/`maxAttachBytes`/`imgexts`）及冷却/审核/跳转结果；遇到验证码校验时明确抛出 `ChallengeRequiredException` 绝不绕过。[回归测试](../../packages/discuz7_adapter/test/compose_posting_test.dart)

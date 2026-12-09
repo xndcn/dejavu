@@ -22,6 +22,13 @@ const _expectedFixtures = <String>[
   'd-thread-3477894.html',
   'd-thread-3477930.html',
   'd-thread-3477968.html',
+  'd-thread-3479930.html',
+  'd-thread-3479930-after-reply.html',
+  'd-post-newthread-fid2.html',
+  'd-post-newthread-fid6.html',
+  'd-post-reply-3479930.html',
+  'd-post-reppost-3479930.html',
+  'd-post-repquote-3479930.html',
   'd-space-self.html',
   'd-space-141634.html',
   'd-user-threads-141634.html',
@@ -39,7 +46,10 @@ const _forbiddenBasenames = <String>{
 };
 
 final _residualFormhash = RegExp(
-  r'formhash(?:=|"\s+value=")(?!00000000)[0-9a-fA-F]{8}',
+  r'formhash(?:=|"(?:\s+id="formhash")?\s+value=")(?!00000000)[0-9a-fA-F]{8}',
+);
+final _residualUploadHash = RegExp(
+  r'name="hash"\s+value="(?!0{32})[0-9a-fA-F]{32}"',
 );
 final _residualAttachment = RegExp(
   r'attachment\.php\?aid=(?!SCRUBBED(?=["&\s<]|$))[^"&\s<]+',
@@ -85,6 +95,10 @@ Future<void> main(List<String> args) async {
     final html = const GbkCodec(allowInvalid: false).decode(bytes);
     if (_residualFormhash.hasMatch(html)) {
       stderr.writeln('Residual unscrubbed formhash in $filename');
+      failed = true;
+    }
+    if (_residualUploadHash.hasMatch(html)) {
+      stderr.writeln('Residual unscrubbed upload hash in $filename');
       failed = true;
     }
     if (_residualAttachment.hasMatch(html)) {

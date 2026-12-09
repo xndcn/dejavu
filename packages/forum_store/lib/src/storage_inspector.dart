@@ -14,6 +14,7 @@ const kProtectedTables = {
   'llm_usage_log',
   'forum_favorite_thread',
   'local_post_note',
+  'compose_draft',
 };
 const kEvictableTables = {'post_cache', 'thread_page'};
 const _cacheTables = {
@@ -38,6 +39,7 @@ const _descriptions = {
   'llm_usage_log': '模型用量账本',
   'forum_favorite_thread': '4D4Y 主题收藏镜像',
   'local_post_note': '本机楼层永久快照与批注',
+  'compose_draft': '本机发帖与回帖草稿',
 };
 
 typedef TableStorageStat = ({

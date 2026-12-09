@@ -22,6 +22,14 @@
 | `d-thread-3477540.html` | `research/site-v5/d-thread-3477540.html`（2026-11-25） | 非法 `http://data:` 图片 URL 不中止整页，24 楼 |
 | `d-thread-3477299.html` | `research/site-v5/d-thread-3477299.html`（2026-11-25） | 带 `#/job/…` fragment 的绝对链接，23 楼 |
 | `d-thread-3477968.html` | `research/site-v5/d-thread-3477968.html`（2026-11-25） | 真实 `blockcode`、复制按钮排除、代码换行和空行，6 楼 |
+| `d-thread-3479930.html` | 2026-12-09 真实登录态 `viewthread.php?tid=3479930`（已脱敏） | 验证贴正文与底部快速回复 `fastpostform` 表单、`reppost`/`repquote` 链接 |
+| `d-thread-3479930-after-reply.html` | 2026-12-09 真实发布带图回帖后的 `viewthread.php?tid=3479930`（已脱敏） | 实测客户端回帖（`#23`「美丽小废物」+ `[attachimg]` 预处理 JPG 内联附图）回读与 IR 校验 |
+| `d-swfupload-image-ok.txt` | 2026-12-09 真实 `misc.php?action=swfupload&operation=upload&simple=1&type=image` 响应 | 实证 4D4Y 返回 4 段格式 `DISCUZUPLOAD|0|<aid>|1`（gzip 压缩 GBK） |
+| `d-post-newthread-fid2.html` | 2026-12-09 真实登录态 `post.php?action=newthread&fid=2`（已脱敏） | Discovery 发新帖表单、可选分类 `typeid`、BBCode 工具栏、图片/文件 `swfupload` 上传表单与字数限制 |
+| `d-post-newthread-fid6.html` | 2026-12-09 真实登录态 `post.php?action=newthread&fid=6`（已脱敏） | Buy & Sell 发新帖表单、必填分类 `typerequired=1` 与 9 项交易分类 |
+| `d-post-reply-3479930.html` | 2026-12-09 真实登录态 `post.php?action=reply&fid=2&tid=3479930`（已脱敏） | 高级回帖表单、附件上传表单与 `noticeauthor` 空字段 |
+| `d-post-reppost-3479930.html` | 2026-12-09 真实登录态 `post.php?action=reply&...&reppost=75008004`（已脱敏） | 回复指定楼层预填：`noticeauthor=r\|...`、`noticetrimstr` 回复头与提醒摘要 |
+| `d-post-repquote-3479930.html` | 2026-12-09 真实登录态 `post.php?action=reply&...&repquote=75008004`（已脱敏） | 引用指定楼层预填：`noticeauthor=q\|...`、`[quote]...[/quote]` 预填与提醒摘要 |
 | `d-space-self.html` | 2026-11-27 真实登录态 `space.php`（已脱敏为 `testuser`/`uid=1`） | 本人空间资料、在线时长（总计/本月/升级剩余）、积分、信用评价、IP 已脱敏 |
 | `d-space-141634.html` | 2026-11-27 真实登录态 `space.php?uid=141634`（已脱敏） | 他人空间资料、发帖数级别/星标、每日均帖、页面访问量、信用评价、搜索帖子入口 |
 | `d-user-threads-141634.html` | 2026-11-27 真实登录态 `search.php?srchuid=141634`（已脱敏） | 用户主题搜索结果表、精华/图片标记、版块名与 `searchid` 分页 |

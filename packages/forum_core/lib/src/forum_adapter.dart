@@ -1,3 +1,4 @@
+import 'compose.dart';
 import 'favorites.dart';
 import 'models.dart';
 import 'user_profile.dart';
@@ -78,17 +79,33 @@ abstract interface class ForumAdapter {
   Future<void> close();
 }
 
-/// Phase-2 write contract segregated cleanly from read-only MVP adapters.
+/// Write contract for adapters that support posting replies, threads, and image uploads.
 final class ReplyRequest {
   const ReplyRequest({
     required this.threadId,
     required this.body,
+    this.boardId,
     this.replyToPostId,
+    this.target,
+    this.targetMode = ReplyTargetMode.reply,
+    this.formSpec,
+    this.attachmentDescriptions = const <String, String>{},
+    this.options = const ComposeOptions(),
+    this.subject = '',
   });
 
   final String threadId;
+  final String? boardId;
   final String body;
   final String? replyToPostId;
+  final ComposeTarget? target;
+  final ReplyTargetMode targetMode;
+  final ComposeFormSpec? formSpec;
+
+  /// Map of uploaded remote `aid` -> optional description submitted via `attachnew[aid][description]`.
+  final Map<String, String> attachmentDescriptions;
+  final ComposeOptions options;
+  final String subject;
 }
 
 final class CreateThreadRequest {
@@ -97,17 +114,51 @@ final class CreateThreadRequest {
     required this.title,
     required this.body,
     this.typeId,
+    this.formSpec,
+    this.attachmentDescriptions = const <String, String>{},
+    this.options = const ComposeOptions(),
   });
 
   final String boardId;
   final String title;
   final String body;
   final String? typeId;
+  final ComposeFormSpec? formSpec;
+
+  /// Map of uploaded remote `aid` -> optional description submitted via `attachnew[aid][description]`.
+  final Map<String, String> attachmentDescriptions;
+  final ComposeOptions options;
 }
 
 abstract interface class WritableForumAdapter implements ForumAdapter {
-  Future<Post> createReply(ReplyRequest request);
-  Future<ThreadSummary> createThread(CreateThreadRequest request);
+  Future<ComposeFormSpec> prepareNewThread(
+    String boardId, {
+    ForumCancellation? cancellation,
+  });
+
+  Future<ComposeFormSpec> prepareReply(
+    String threadId, {
+    String? boardId,
+    String? targetPostId,
+    ReplyTargetMode? mode,
+    ForumCancellation? cancellation,
+  });
+
+  Future<UploadedAttachment> uploadImage(
+    UploadImageRequest request, {
+    TransferProgressCallback? onProgress,
+    ForumCancellation? cancellation,
+  });
+
+  Future<PostSubmitResult> createReply(
+    ReplyRequest request, {
+    ForumCancellation? cancellation,
+  });
+
+  Future<PostSubmitResult> createThread(
+    CreateThreadRequest request, {
+    ForumCancellation? cancellation,
+  });
 }
 
 /// Optional profile & authored-threads read contract for adapters that support member spaces.

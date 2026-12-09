@@ -23,6 +23,7 @@ import '../../core/settings_state.dart';
 import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/ai_task_companion_widgets.dart';
 import '../collections/post_note_sheets.dart';
+import '../compose/editorial_composer.dart';
 import '../gallery/image_gallery_page.dart';
 import '../profile/member_dossier_sheet.dart';
 import 'content_view.dart';
@@ -69,6 +70,8 @@ class ReaderKeyboardHandle {
   VoidCallback? jumpFirstFloor;
   VoidCallback? jumpLastPage;
   VoidCallback? refresh;
+  VoidCallback? openReplyComposer;
+  bool Function()? handleComposerEscape;
   bool Function()? cancelMinimapScrub;
   Future<void> Function(String postId, {bool isAiCitation})? locatePost;
   Future<({String title, String boardId, List<Post> posts})> Function({
@@ -301,6 +304,17 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
   // Return-to-Collections pill when entered from Collections ("收藏")
   bool _showReturnToCollections = false;
+
+  // Scheme A reply composer dock state (A2 floating pen pill -> compact / expanded / minimized)
+  ReplyDockMode _replyDockMode = ReplyDockMode.resting;
+  double _desktopDockHeight = 320;
+  ComposeDraft? _threadDraft;
+  StreamSubscription<ComposeDraft?>? _threadDraftSub;
+  ComposeTarget? _pendingReplyTarget;
+  ReplyTargetMode _pendingReplyMode = ReplyTargetMode.reply;
+  final GlobalKey<EditorialComposerWorkspaceState> _composerKey =
+      GlobalKey<EditorialComposerWorkspaceState>();
+  String _lastSelectedText = '';
 
   StreamSubscription<_AnchorPage>? _anchorSub;
   LlmCancelToken? _anchorCancel;
@@ -748,6 +762,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _showReturnToCollections = widget.selection.returnToCollections;
     _watchThreadSummary();
     _watchThreadNotes();
+    _watchThreadDraft();
     _favIdsSub = ref
         .read(collectionsStoreProvider)
         .watchFavoriteThreadIds()
@@ -758,6 +773,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     if (widget.selection.openAiOnEnter && widget.onOpenAiSummary != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _triggerOpenAiOnEnter();
+      });
+    }
+    if (widget.selection.openComposerOnEnter) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openReplyComposer();
       });
     }
   }
@@ -801,6 +821,212 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         _minimapRevision++;
       });
     });
+  }
+
+  void _watchThreadDraft() {
+    unawaited(_threadDraftSub?.cancel());
+    final siteId = ref.read(forumAdapterProvider).siteId;
+    _threadDraftSub = ref
+        .read(composeDraftStoreProvider)
+        .watchThreadDraft(siteId, widget.selection.threadId)
+        .listen((draft) {
+          if (mounted) setState(() => _threadDraft = draft);
+        });
+  }
+
+  bool get _supportsPosting =>
+      ref.read(forumAdapterProvider) is WritableForumAdapter;
+
+  ComposeTarget _targetFromPost(Post post, {String? excerptOverride}) {
+    final plain = (excerptOverride ?? post.content.plainText())
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    final clipped = plain.length > 160 ? '${plain.substring(0, 160)}…' : plain;
+    return ComposeTarget(
+      postId: post.id,
+      floor: post.floor,
+      authorName: post.authorName,
+      authorId: post.authorId,
+      postedAt: post.postedAt,
+      timeText: _formatFullPostTimestamp(post.postedAt),
+      excerpt: clipped,
+    );
+  }
+
+  void _openReplyComposer({
+    Post? targetPost,
+    ReplyTargetMode mode = ReplyTargetMode.reply,
+    String? excerptOverride,
+  }) {
+    final target = targetPost != null
+        ? _targetFromPost(targetPost, excerptOverride: excerptOverride)
+        : null;
+    void scrollToTargetPost() {
+      if (targetPost == null) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _jumpToLoadedPost(targetPost.id, animate: true, alignment: 0.04);
+      });
+    }
+
+    if (_replyDockMode == ReplyDockMode.compact ||
+        _replyDockMode == ReplyDockMode.expanded) {
+      if (target != null) {
+        _composerKey.currentState?.setReplyTarget(target, mode: mode);
+        scrollToTargetPost();
+      } else {
+        _composerKey.currentState?.focusEditor();
+      }
+      return;
+    }
+    setState(() {
+      if (target != null) {
+        _pendingReplyTarget = target;
+        _pendingReplyMode = mode;
+      } else if (_replyDockMode == ReplyDockMode.resting) {
+        _pendingReplyTarget = null;
+        _pendingReplyMode = ReplyTargetMode.reply;
+      }
+      _replyDockMode = ReplyDockMode.compact;
+    });
+    scrollToTargetPost();
+  }
+
+  bool _handleComposerEscape() {
+    if (_replyDockMode == ReplyDockMode.expanded) {
+      setState(() => _replyDockMode = ReplyDockMode.compact);
+      return true;
+    }
+    if (_replyDockMode == ReplyDockMode.compact) {
+      unawaited(_composerKey.currentState?.flushDraftNow());
+      setState(() => _replyDockMode = ReplyDockMode.resting);
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _openReplyFullModal() async {
+    final flushed = await _composerKey.currentState?.flushDraftNow();
+    final draft =
+        flushed ??
+        await ref
+            .read(composeDraftStoreProvider)
+            .getThreadDraft(
+              ref.read(forumAdapterProvider).siteId,
+              widget.selection.threadId,
+            );
+    if (!mounted) return;
+    setState(() => _replyDockMode = ReplyDockMode.resting);
+    final boardId = _boardId.isNotEmpty
+        ? _boardId
+        : (widget.selection.boardId ?? '2');
+    final boardName = ref.read(boardCatalogProvider).label(boardId);
+    final res = await showDialog<PostSubmitResult>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.42),
+      builder: (dialogCtx) {
+        final tokens = DejavuThemeTokens.of(dialogCtx);
+        final type = DejavuTypography.of(dialogCtx);
+        final size = MediaQuery.sizeOf(dialogCtx);
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 28,
+            vertical: 28,
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 880,
+              maxHeight: (size.height * 0.86).clamp(440, 780),
+            ),
+            child: DejavuSurface(
+              elevated: true,
+              borderRadius: DejavuThemeTokens.rLg,
+              borderColor: tokens.isDark
+                  ? tokens.borderStrong
+                  : tokens.borderSubtle,
+              child: Column(
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          FLucideIcons.penLine,
+                          size: 15,
+                          color: tokens.accentPrimary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '回复：$_title',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type.uiLabel.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const KeyCapBadge('Ctrl+Enter 发送'),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: tokens.borderSubtle),
+                  Expanded(
+                    child: EditorialComposerWorkspace(
+                      kind: ComposeDraftKind.reply,
+                      boardId: boardId,
+                      boardName: boardName,
+                      threadId: widget.selection.threadId,
+                      threadTitle: _title,
+                      initialDraft: draft ?? _threadDraft,
+                      initialTarget: _pendingReplyTarget,
+                      initialTargetMode: _pendingReplyMode,
+                      compact: false,
+                      isMobile: false,
+                      allowSplit: true,
+                      isFullModal: true,
+                      onDraftSaved: (saved) {
+                        if (mounted) _threadDraft = saved;
+                      },
+                      onSubmitted: (r) => Navigator.of(dialogCtx).pop(r),
+                      onClose: () => Navigator.of(dialogCtx).pop(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    if (res != null && mounted) {
+      await _handleReplySubmitted(res);
+    }
+  }
+
+  Future<void> _handleReplySubmitted(PostSubmitResult result) async {
+    if (!mounted) return;
+    setState(() {
+      _replyDockMode = ReplyDockMode.resting;
+      _pendingReplyTarget = null;
+      _pendingReplyMode = ReplyTargetMode.reply;
+    });
+    if (result.moderated) {
+      _showBookmarkToast(message: result.message ?? '回复已提交，等待审核后显示');
+      return;
+    }
+    _showBookmarkToast(message: '回复已发送，正在刷新至最新楼层');
+    final targetLocator = result.postId != null && result.postId!.isNotEmpty
+        ? ContainingPost(result.postId!)
+        : const LastPage();
+    await _loadAnchor(
+      targetLocator,
+      force: true,
+      navigate: true,
+      highlightPostId: result.postId,
+      highlightIsAi: false,
+    );
   }
 
   void _showBookmarkToast({
@@ -1095,6 +1321,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _dismissedInlineNudge = false;
       _watchThreadSummary();
       _watchThreadNotes();
+      if (changedThread) {
+        unawaited(_composerKey.currentState?.flushDraftNow());
+      }
+      _watchThreadDraft();
+      _replyDockMode = widget.selection.openComposerOnEnter
+          ? ReplyDockMode.compact
+          : ReplyDockMode.resting;
+      _pendingReplyTarget = null;
+      _pendingReplyMode = ReplyTargetMode.reply;
       _activeReadSegmentStart = null;
       _lastReadingInteraction = null;
       _pendingActiveSeconds = 0;
@@ -1104,12 +1339,22 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           if (mounted) _triggerOpenAiOnEnter();
         });
       }
-    } else if (widget.selection.openAiOnEnter &&
-        !oldWidget.selection.openAiOnEnter &&
-        widget.onOpenAiSummary != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _triggerOpenAiOnEnter();
-      });
+    } else {
+      if (widget.selection.openAiOnEnter &&
+          !oldWidget.selection.openAiOnEnter &&
+          widget.onOpenAiSummary != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _triggerOpenAiOnEnter();
+        });
+      }
+      if (widget.selection.openComposerOnEnter &&
+          (!oldWidget.selection.openComposerOnEnter ||
+              _replyDockMode == ReplyDockMode.resting ||
+              _replyDockMode == ReplyDockMode.minimized)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openReplyComposer();
+        });
+      }
     }
   }
 
@@ -1121,6 +1366,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _bookmarkToastTimer?.cancel();
     unawaited(_summarySub?.cancel());
     unawaited(_threadNotesSub?.cancel());
+    unawaited(_threadDraftSub?.cancel());
     unawaited(_favIdsSub?.cancel());
     unawaited(_flushReadProgress());
     _readFlusher.unregister(_flushReadProgress);
@@ -1160,6 +1406,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _keyboardHandle.jumpLastPage = () => _navigateToPage(const LastPage());
     _keyboardHandle.refresh = () =>
         unawaited(_loadAnchor(PageNumber(_minLoadedPage), force: true));
+    _keyboardHandle.openReplyComposer = () {
+      if (_supportsPosting) _openReplyComposer();
+    };
+    _keyboardHandle.handleComposerEscape = _handleComposerEscape;
     _keyboardHandle.cancelMinimapScrub = () =>
         _minimapKey.currentState?.cancelActiveScrub() ?? false;
     _keyboardHandle.locatePost = locatePost;
@@ -1181,6 +1431,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _keyboardHandle.jumpFirstFloor = null;
     _keyboardHandle.jumpLastPage = null;
     _keyboardHandle.refresh = null;
+    _keyboardHandle.openReplyComposer = null;
+    _keyboardHandle.handleComposerEscape = null;
     _keyboardHandle.cancelMinimapScrub = null;
     _keyboardHandle.locatePost = null;
     _keyboardHandle.loadAllPosts = null;
@@ -2720,6 +2972,20 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                 _showFloorContextMenu(
                                   context,
                                   details.globalPosition,
+                                  onReplyFloor:
+                                      _supportsPosting && !post.isDeleted
+                                      ? () => _openReplyComposer(
+                                          targetPost: post,
+                                          mode: ReplyTargetMode.reply,
+                                        )
+                                      : null,
+                                  onQuoteFloor:
+                                      _supportsPosting && !post.isDeleted
+                                      ? () => _openReplyComposer(
+                                          targetPost: post,
+                                          mode: ReplyTargetMode.quote,
+                                        )
+                                      : null,
                                   onAskFloor: askFloor,
                                   isBookmarked: savedNote != null,
                                   hasNote: savedNote?.hasNote ?? false,
@@ -2739,6 +3005,20 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                 _showMobileFloorActionSheet(
                                   context,
                                   post: post,
+                                  onReplyFloor:
+                                      _supportsPosting && !post.isDeleted
+                                      ? () => _openReplyComposer(
+                                          targetPost: post,
+                                          mode: ReplyTargetMode.reply,
+                                        )
+                                      : null,
+                                  onQuoteFloor:
+                                      _supportsPosting && !post.isDeleted
+                                      ? () => _openReplyComposer(
+                                          targetPost: post,
+                                          mode: ReplyTargetMode.quote,
+                                        )
+                                      : null,
                                   onAskFloor: askFloor,
                                   isBookmarked: savedNote != null,
                                   hasNote: savedNote?.hasNote ?? false,
@@ -2764,6 +3044,12 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           backgroundColor: headerBg,
                           avatarProvider: avatarProvider,
                           onTapAuthor: () => _openAuthorDossier(post),
+                          onReplyFloor: _supportsPosting && !post.isDeleted
+                              ? () => _openReplyComposer(
+                                  targetPost: post,
+                                  mode: ReplyTargetMode.reply,
+                                )
+                              : null,
                           isBookmarked: savedNote != null,
                           hasNote: savedNote?.hasNote ?? false,
                           onToggleBookmark: toggleBookmark,
@@ -3075,6 +3361,18 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                       onOpenPostInBrowser: floorActions.openBrowser,
                       onCopyPlainText: floorActions.copyText,
                       onCopyPostLink: floorActions.copyLink,
+                      onReplyFloor: _supportsPosting && !post.isDeleted
+                          ? () => _openReplyComposer(
+                              targetPost: post,
+                              mode: ReplyTargetMode.reply,
+                            )
+                          : null,
+                      onQuoteFloor: _supportsPosting && !post.isDeleted
+                          ? () => _openReplyComposer(
+                              targetPost: post,
+                              mode: ReplyTargetMode.quote,
+                            )
+                          : null,
                       onAskFloor: floorActions.askAi,
                       onTapAuthor: () => _openAuthorDossier(post),
                       trailing: trailingWidgets.isEmpty
@@ -3122,6 +3420,40 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     );
 
     return SelectionArea(
+      onSelectionChanged: (content) {
+        _lastSelectedText = content?.plainText.trim() ?? '';
+      },
+      contextMenuBuilder: (ctx, selectableRegionState) {
+        final items = List<ContextMenuButtonItem>.from(
+          selectableRegionState.contextMenuButtonItems,
+        );
+        final selected = _lastSelectedText.trim();
+        if (_supportsPosting && selected.isNotEmpty) {
+          final targetPost =
+              _allPosts.where((p) => p.id == _lastVisiblePostId).firstOrNull ??
+              _allPosts.firstOrNull;
+          if (targetPost != null && !targetPost.isDeleted) {
+            items.insert(
+              0,
+              ContextMenuButtonItem(
+                label: '引用选区',
+                onPressed: () {
+                  selectableRegionState.hideToolbar();
+                  _openReplyComposer(
+                    targetPost: targetPost,
+                    mode: ReplyTargetMode.quote,
+                    excerptOverride: selected,
+                  );
+                },
+              ),
+            );
+          }
+        }
+        return AdaptiveTextSelectionToolbar.buttonItems(
+          anchors: selectableRegionState.contextMenuAnchors,
+          buttonItems: items,
+        );
+      },
       child: minimapEnabled
           ? scrollView
           : Scrollbar(controller: _scrollController, child: scrollView),
@@ -3577,311 +3909,608 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
               ),
             ),
           // Reading Canvas + Jump-Back Context Pill + Mobile Unified Thumb Capsule
+          // + Mobile/Desktop bottom-docked reply composer constrained to exact canvas height.
           Expanded(
-            child: Stack(
-              children: <Widget>[
-                Positioned.fill(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      // When desktop minimap is pinned (`always`), ensure the
-                      // centered 680px reading canvas never collides with the
-                      // 62px right-edge minimap rail on medium/narrow desktop panes.
-                      final needGutter =
-                          widget.isWide &&
-                          minimapEnabled &&
-                          minimapDesktopMode ==
-                              ReaderMinimapDesktopMode.always &&
-                          (_allPosts.isNotEmpty ||
-                              _minimapCachedPages.isNotEmpty);
-                      final rightSlack =
-                          (constraints.maxWidth -
-                              DejavuThemeTokens.maxReadingWidth) /
-                          2;
-                      final rightPad = needGutter
-                          ? math.max(0.0, 68.0 - math.max(0.0, rightSlack))
-                          : 0.0;
-                      return Padding(
-                        padding: EdgeInsets.only(right: rightPad),
-                        child: IgnorePointer(
-                          ignoring: _positioningReply,
-                          child: Opacity(
-                            opacity: _positioningReply ? 0 : 1,
-                            child: canvas,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                if (_positioningReply)
-                  Positioned.fill(child: _buildSkeletonCanvas(tokens, type)),
-
-                // Jump-Back Context Pill (`← 返回 #X 楼`) + Return-to-Collections Pill + Mobile Return-to-AI Pill
-                if (_jumpBackOrigin != null || _showReturnToCollections)
-                  Positioned(
-                    left: 16,
-                    bottom: widget.isWide ? 18 : 74,
-                    child: SafeArea(
-                      top: false,
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: <Widget>[
-                          if (_showReturnToCollections)
-                            EditorialFloatingPill(
-                              key: const Key('reader_return_collections_pill'),
-                              icon: FLucideIcons.arrowLeft,
-                              label: '返回收藏',
-                              accentColor: tokens.accentPrimary,
-                              onTap: () {
-                                setState(
-                                  () => _showReturnToCollections = false,
-                                );
-                                ref
-                                    .read(meWorkspaceSectionProvider.notifier)
-                                    .set(MeWorkspaceSection.collections);
-                                ref.read(activeNavTabProvider.notifier).set(2);
-                                if (!widget.isWide && widget.onBack != null) {
-                                  widget.onBack!();
-                                }
-                              },
-                              onDismiss: () => setState(
-                                () => _showReturnToCollections = false,
+            child: LayoutBuilder(
+              builder: (canvasCtx, bodyConstraints) {
+                final showDock =
+                    _supportsPosting &&
+                    (_replyDockMode == ReplyDockMode.compact ||
+                        _replyDockMode == ReplyDockMode.expanded);
+                final canvasStack = Stack(
+                  children: <Widget>[
+                    Positioned.fill(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          // When desktop minimap is pinned (`always`), ensure the
+                          // centered 680px reading canvas never collides with the
+                          // 62px right-edge minimap rail on medium/narrow desktop panes.
+                          final needGutter =
+                              widget.isWide &&
+                              minimapEnabled &&
+                              minimapDesktopMode ==
+                                  ReaderMinimapDesktopMode.always &&
+                              (_allPosts.isNotEmpty ||
+                                  _minimapCachedPages.isNotEmpty);
+                          final rightSlack =
+                              (constraints.maxWidth -
+                                  DejavuThemeTokens.maxReadingWidth) /
+                              2;
+                          final rightPad = needGutter
+                              ? math.max(0.0, 68.0 - math.max(0.0, rightSlack))
+                              : 0.0;
+                          return Padding(
+                            padding: EdgeInsets.only(right: rightPad),
+                            child: IgnorePointer(
+                              ignoring: _positioningReply,
+                              child: Opacity(
+                                opacity: _positioningReply ? 0 : 1,
+                                child: canvas,
                               ),
                             ),
-                          if (_jumpBackOrigin != null)
-                            EditorialFloatingPill(
-                              key: const Key('reader_jump_back_pill'),
-                              icon: FLucideIcons.undo2,
-                              label: _jumpBackOrigin!.floor != null
-                                  ? '返回 #${_jumpBackOrigin!.floor} 楼'
-                                  : '返回刚才楼层',
-                              accentColor: tokens.accentPrimary,
-                              onTap: () => unawaited(_returnToJumpBackOrigin()),
-                              onDismiss: () {
-                                _jumpBackTimer?.cancel();
-                                setState(() => _jumpBackOrigin = null);
-                              },
-                            ),
-                          if (!widget.isWide &&
-                              _jumpBackOrigin != null &&
-                              _jumpBackOrigin!.fromAiSummary &&
-                              widget.onOpenAiSummary != null)
-                            EditorialFloatingPill(
-                              key: const Key('reader_return_ai_pill'),
-                              icon: FLucideIcons.sparkles,
-                              label: '回到 AI 摘要',
-                              accentColor: tokens.accentAi,
-                              onTap: () {
-                                _jumpBackTimer?.cancel();
-                                setState(() => _jumpBackOrigin = null);
-                                widget.onOpenAiSummary!();
-                              },
-                            ),
-                        ],
+                          );
+                        },
                       ),
                     ),
-                  ),
-
-                // Non-intrusive dark-ink bookmark toast pill (clears bottom dock & jump-back pill)
-                if (_bookmarkToast != null)
-                  Positioned(
-                    left: 16,
-                    right: widget.isWide ? 80 : 16,
-                    bottom: widget.isWide
-                        ? (_jumpBackOrigin != null || _showReturnToCollections
-                              ? 62
-                              : 18)
-                        : (hideChrome
-                              ? (_jumpBackOrigin != null ||
-                                        _showReturnToCollections
-                                    ? 72
-                                    : 22)
-                              : (_jumpBackOrigin != null ||
-                                        _showReturnToCollections
-                                    ? 122
-                                    : 78)),
-                    child: SafeArea(
-                      top: false,
-                      child: Center(
-                        child: _ReaderBookmarkToastPill(
-                          key: const Key('reader_bookmark_toast'),
-                          message: _bookmarkToast!.message,
-                          primaryLabel: _bookmarkToast!.primaryLabel,
-                          onPrimary: _bookmarkToast!.onPrimary,
-                          secondaryLabel: _bookmarkToast!.secondaryLabel,
-                          onSecondary: _bookmarkToast!.onSecondary,
-                        ),
+                    if (_positioningReply)
+                      Positioned.fill(
+                        child: _buildSkeletonCanvas(tokens, type),
                       ),
-                    ),
-                  ),
 
-                // Soft bottom scrim behind mobile thumb-zone dock
-                if (!widget.isWide)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: AnimatedOpacity(
-                      duration: DejavuMotion.standard(context),
-                      opacity: hideChrome ? 0.0 : 1.0,
-                      child: const BottomChromeScrim(height: 68),
-                    ),
-                  ),
-
-                // Restrained single-line pill above floating dock when external
-                // AI reply returned while the AI sheet / pane is collapsed.
-                if (collapsedExternalAiHint != null &&
-                    openExternalAiTarget != null &&
-                    aiEnabled &&
-                    (!widget.isWide || !aiPaneOpen))
-                  Positioned(
-                    right: 16,
-                    bottom: widget.isWide ? 18 : 74,
-                    child: SafeArea(
-                      top: false,
-                      child: EditorialFloatingPill(
-                        key: const Key('reader_external_ai_return_pill'),
-                        icon: FLucideIcons.sparkles,
-                        label: collapsedExternalAiHint,
-                        accentColor: tokens.accentAi,
-                        onTap: openExternalAiTarget,
-                      ),
-                    ),
-                  ),
-
-                // Unified Mobile Thumb-Zone Bottom Dock:
-                // Left = Compact Companion Pill for OTHER background AI tasks
-                //        (never duplicates this thread's task);
-                // Right = Floor Stepper `[↓]` + `[✦ AI 摘要]` capsule.
-                // Sharing a single `Row` guarantees zero overlap at 320dp + 1.5x.
-                if (!widget.isWide)
-                  Positioned(
-                    left: 16,
-                    right: 16,
-                    bottom: 0,
-                    child: AnimatedSlide(
-                      duration: DejavuMotion.standard(context),
-                      curve: DejavuMotion.standardCurve,
-                      offset: hideChrome ? const Offset(0, 1) : Offset.zero,
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: 16),
+                    // Jump-Back Context Pill (`← 返回 #X 楼`) + Return-to-Collections Pill + Mobile Return-to-AI Pill
+                    if (_jumpBackOrigin != null || _showReturnToCollections)
+                      Positioned(
+                        left: 16,
+                        bottom: widget.isWide ? 18 : 74,
                         child: SafeArea(
                           top: false,
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
                             children: <Widget>[
-                              if (hasOtherBackgroundTasks &&
-                                  !aiState.pillCollapsed)
-                                Expanded(
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: LayoutBuilder(
-                                      builder: (ctx, constraints) {
-                                        final availW = constraints.maxWidth
-                                            .clamp(0.0, 220.0);
-                                        if (availW < 76) {
-                                          return const SizedBox.shrink();
-                                        }
-                                        return AiCompanionPill(
-                                          excludeThreadId:
-                                              widget.selection.threadId,
-                                          compactReaderDock: true,
-                                          maxWidth: availW,
-                                          onNavigateTask: (task) => ref
-                                              .read(
-                                                aiTaskNavigationHandleProvider,
-                                              )
-                                              .navigateToTask
-                                              ?.call(task),
-                                          onOpenQueue: () => ref
-                                              .read(
-                                                aiTaskNavigationHandleProvider,
-                                              )
-                                              .openQueueSheet
-                                              ?.call(),
-                                        );
-                                      },
-                                    ),
+                              if (_showReturnToCollections)
+                                EditorialFloatingPill(
+                                  key: const Key(
+                                    'reader_return_collections_pill',
                                   ),
-                                )
-                              else
-                                const Spacer(),
-                              if (hasOtherBackgroundTasks &&
-                                  !aiState.pillCollapsed)
-                                const SizedBox(width: 8),
-                              _MobileReaderCapsule(
-                                showAiButton:
-                                    aiEnabled && widget.onOpenAiSummary != null,
-                                showAiAttentionDot: hasExternalAiAttention,
-                                runningAiTask: threadStudioVisible
-                                    ? null
-                                    : runningThisThreadTask,
-                                unreadCompletedAiTask: threadStudioVisible
-                                    ? null
-                                    : unreadThisThreadTask,
-                                onNextFloor: () => _stepFloor(1),
-                                onPreviousFloor: () => _stepFloor(-1),
-                                onOpenAiSummary: () {
-                                  final activeTarget =
-                                      runningThisThreadTask ??
-                                      unreadThisThreadTask;
-                                  if (activeTarget != null &&
-                                      activeTarget.targetRoute.openQaTab &&
-                                      widget.onOpenAiQa != null) {
-                                    widget.onOpenAiQa!();
-                                  } else {
-                                    (openExternalAiTarget ??
-                                            widget.onOpenAiSummary)
-                                        ?.call();
-                                  }
-                                },
-                              ),
+                                  icon: FLucideIcons.arrowLeft,
+                                  label: '返回收藏',
+                                  accentColor: tokens.accentPrimary,
+                                  onTap: () {
+                                    setState(
+                                      () => _showReturnToCollections = false,
+                                    );
+                                    ref
+                                        .read(
+                                          meWorkspaceSectionProvider.notifier,
+                                        )
+                                        .set(MeWorkspaceSection.collections);
+                                    ref
+                                        .read(activeNavTabProvider.notifier)
+                                        .set(2);
+                                    if (!widget.isWide &&
+                                        widget.onBack != null) {
+                                      widget.onBack!();
+                                    }
+                                  },
+                                  onDismiss: () => setState(
+                                    () => _showReturnToCollections = false,
+                                  ),
+                                ),
+                              if (_jumpBackOrigin != null)
+                                EditorialFloatingPill(
+                                  key: const Key('reader_jump_back_pill'),
+                                  icon: FLucideIcons.undo2,
+                                  label: _jumpBackOrigin!.floor != null
+                                      ? '返回 #${_jumpBackOrigin!.floor} 楼'
+                                      : '返回刚才楼层',
+                                  accentColor: tokens.accentPrimary,
+                                  onTap: () =>
+                                      unawaited(_returnToJumpBackOrigin()),
+                                  onDismiss: () {
+                                    _jumpBackTimer?.cancel();
+                                    setState(() => _jumpBackOrigin = null);
+                                  },
+                                ),
+                              if (!widget.isWide &&
+                                  _jumpBackOrigin != null &&
+                                  _jumpBackOrigin!.fromAiSummary &&
+                                  widget.onOpenAiSummary != null)
+                                EditorialFloatingPill(
+                                  key: const Key('reader_return_ai_pill'),
+                                  icon: FLucideIcons.sparkles,
+                                  label: '回到 AI 摘要',
+                                  accentColor: tokens.accentAi,
+                                  onTap: () {
+                                    _jumpBackTimer?.cancel();
+                                    setState(() => _jumpBackOrigin = null);
+                                    widget.onOpenAiSummary!();
+                                  },
+                                ),
                             ],
                           ),
                         ),
                       ),
-                    ),
-                  ),
 
-                // Macro-Spine + B3 Inline Magnifier Minimap Navigator (`S1 + 随镜收缩`)
-                if (minimapEnabled &&
-                    !_positioningReply &&
-                    (_allPosts.isNotEmpty || _minimapCachedPages.isNotEmpty))
-                  Positioned.fill(
-                    child: ValueListenableBuilder(
-                      valueListenable: _minimapViewport,
-                      builder: (context, vp, _) {
-                        final visible = _visiblePosts;
-                        final newReplies = _newReplies(visible);
-                        final snapshot = _buildMinimapSnapshot(
-                          visible,
-                          newReplies,
-                        );
-                        return ThreadMinimapOverlay(
-                          key: _minimapKey,
-                          snapshot: snapshot,
-                          isWide: widget.isWide,
-                          desktopMode: minimapDesktopMode,
-                          dwellPrefetchEnabled: minimapDwellPrefetch,
-                          viewportStartProgress: vp.start,
-                          viewportEndProgress: vp.end,
-                          currentPage: vp.currentPage,
-                          scrollingPulse: _minimapScrollPulse,
-                          onJump: _handleMinimapJump,
-                          onDwellPrefetchPage: _handleMinimapDwellPrefetch,
-                          onOpenSnapshot: _openMinimapUncachedSnapshot,
-                          onOpenThreadCollections:
-                              _openThreadNotesInCollections,
-                          savedOnlyFilterActive: _filterSavedOnly,
-                          onToggleSavedOnlyFilter: () =>
-                              _setSavedOnlyFilter(!_filterSavedOnly),
-                        );
-                      },
+                    // Non-intrusive dark-ink bookmark toast pill (clears bottom dock & jump-back pill)
+                    if (_bookmarkToast != null)
+                      Positioned(
+                        left: 16,
+                        right: widget.isWide ? 80 : 16,
+                        bottom: widget.isWide
+                            ? (_jumpBackOrigin != null ||
+                                      _showReturnToCollections
+                                  ? 62
+                                  : 18)
+                            : (hideChrome
+                                  ? (_jumpBackOrigin != null ||
+                                            _showReturnToCollections
+                                        ? 72
+                                        : 22)
+                                  : (_jumpBackOrigin != null ||
+                                            _showReturnToCollections
+                                        ? 122
+                                        : 78)),
+                        child: SafeArea(
+                          top: false,
+                          child: Center(
+                            child: _ReaderBookmarkToastPill(
+                              key: const Key('reader_bookmark_toast'),
+                              message: _bookmarkToast!.message,
+                              primaryLabel: _bookmarkToast!.primaryLabel,
+                              onPrimary: _bookmarkToast!.onPrimary,
+                              secondaryLabel: _bookmarkToast!.secondaryLabel,
+                              onSecondary: _bookmarkToast!.onSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
+
+                    // Soft bottom scrim behind mobile thumb-zone dock
+                    if (!widget.isWide &&
+                        _replyDockMode != ReplyDockMode.compact &&
+                        _replyDockMode != ReplyDockMode.expanded)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: AnimatedOpacity(
+                          duration: DejavuMotion.standard(context),
+                          opacity: hideChrome ? 0.0 : 1.0,
+                          child: const BottomChromeScrim(height: 68),
+                        ),
+                      ),
+
+                    // Restrained single-line pill above floating dock when external
+                    // AI reply returned while the AI sheet / pane is collapsed.
+                    if (collapsedExternalAiHint != null &&
+                        openExternalAiTarget != null &&
+                        aiEnabled &&
+                        (!widget.isWide || !aiPaneOpen))
+                      Positioned(
+                        right: 16,
+                        bottom: widget.isWide ? 18 : 74,
+                        child: SafeArea(
+                          top: false,
+                          child: EditorialFloatingPill(
+                            key: const Key('reader_external_ai_return_pill'),
+                            icon: FLucideIcons.sparkles,
+                            label: collapsedExternalAiHint,
+                            accentColor: tokens.accentAi,
+                            onTap: openExternalAiTarget,
+                          ),
+                        ),
+                      ),
+
+                    // Unified Mobile Thumb-Zone Bottom Dock:
+                    // Left = Compact Companion Pill for OTHER background AI tasks
+                    //        (never duplicates this thread's task);
+                    // Right = Floor Stepper `[↓]` + `[✦ AI 摘要]` capsule.
+                    // Sharing a single `Row` guarantees zero overlap at 320dp + 1.5x.
+                    if (!widget.isWide &&
+                        _replyDockMode != ReplyDockMode.compact &&
+                        _replyDockMode != ReplyDockMode.expanded)
+                      Positioned(
+                        left: 16,
+                        right: 16,
+                        bottom: 0,
+                        child: AnimatedSlide(
+                          duration: DejavuMotion.standard(context),
+                          curve: DejavuMotion.standardCurve,
+                          offset: hideChrome ? const Offset(0, 1) : Offset.zero,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            child: SafeArea(
+                              top: false,
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: <Widget>[
+                                  if (hasOtherBackgroundTasks &&
+                                      !aiState.pillCollapsed)
+                                    Expanded(
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: LayoutBuilder(
+                                          builder: (ctx, constraints) {
+                                            final availW = constraints.maxWidth
+                                                .clamp(0.0, 220.0);
+                                            if (availW < 76) {
+                                              return const SizedBox.shrink();
+                                            }
+                                            return AiCompanionPill(
+                                              excludeThreadId:
+                                                  widget.selection.threadId,
+                                              compactReaderDock: true,
+                                              maxWidth: availW,
+                                              onNavigateTask: (task) => ref
+                                                  .read(
+                                                    aiTaskNavigationHandleProvider,
+                                                  )
+                                                  .navigateToTask
+                                                  ?.call(task),
+                                              onOpenQueue: () => ref
+                                                  .read(
+                                                    aiTaskNavigationHandleProvider,
+                                                  )
+                                                  .openQueueSheet
+                                                  ?.call(),
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    const Spacer(),
+                                  if (hasOtherBackgroundTasks &&
+                                      !aiState.pillCollapsed)
+                                    const SizedBox(width: 8),
+                                  _MobileReaderCapsule(
+                                    showReplyButton: _supportsPosting,
+                                    hasDraft: _threadDraft?.hasContent ?? false,
+                                    onReply: () => _openReplyComposer(),
+                                    showAiButton:
+                                        aiEnabled &&
+                                        widget.onOpenAiSummary != null,
+                                    showAiAttentionDot: hasExternalAiAttention,
+                                    runningAiTask: threadStudioVisible
+                                        ? null
+                                        : runningThisThreadTask,
+                                    unreadCompletedAiTask: threadStudioVisible
+                                        ? null
+                                        : unreadThisThreadTask,
+                                    onNextFloor: () => _stepFloor(1),
+                                    onPreviousFloor: () => _stepFloor(-1),
+                                    onOpenAiSummary: () {
+                                      final activeTarget =
+                                          runningThisThreadTask ??
+                                          unreadThisThreadTask;
+                                      if (activeTarget != null &&
+                                          activeTarget.targetRoute.openQaTab &&
+                                          widget.onOpenAiQa != null) {
+                                        widget.onOpenAiQa!();
+                                      } else {
+                                        (openExternalAiTarget ??
+                                                widget.onOpenAiSummary)
+                                            ?.call();
+                                      }
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+
+                    // Desktop A2 Floating Pen Pill (resting or minimized draft capsule)
+                    if (widget.isWide &&
+                        _supportsPosting &&
+                        (_replyDockMode == ReplyDockMode.resting ||
+                            _replyDockMode == ReplyDockMode.minimized))
+                      Positioned(
+                        left: 20,
+                        right: minimapEnabled ? 76 : 20,
+                        bottom: 20,
+                        child: Align(
+                          alignment: Alignment.bottomCenter,
+                          heightFactor: 1.0,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              maxWidth: DejavuThemeTokens.maxReadingWidth,
+                            ),
+                            child: Align(
+                              alignment: Alignment.bottomRight,
+                              heightFactor: 1.0,
+                              child: _DesktopReplyFloatingPill(
+                                draft: _threadDraft,
+                                minimized:
+                                    _replyDockMode == ReplyDockMode.minimized,
+                                onTap: () => _openReplyComposer(),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+
+                    // Macro-Spine + B3 Inline Magnifier Minimap Navigator (`S1 + 随镜收缩`)
+                    if (minimapEnabled &&
+                        !_positioningReply &&
+                        (_allPosts.isNotEmpty ||
+                            _minimapCachedPages.isNotEmpty))
+                      Positioned.fill(
+                        child: ValueListenableBuilder(
+                          valueListenable: _minimapViewport,
+                          builder: (context, vp, _) {
+                            final visible = _visiblePosts;
+                            final newReplies = _newReplies(visible);
+                            final snapshot = _buildMinimapSnapshot(
+                              visible,
+                              newReplies,
+                            );
+                            return ThreadMinimapOverlay(
+                              key: _minimapKey,
+                              snapshot: snapshot,
+                              isWide: widget.isWide,
+                              desktopMode: minimapDesktopMode,
+                              dwellPrefetchEnabled: minimapDwellPrefetch,
+                              viewportStartProgress: vp.start,
+                              viewportEndProgress: vp.end,
+                              currentPage: vp.currentPage,
+                              scrollingPulse: _minimapScrollPulse,
+                              onJump: _handleMinimapJump,
+                              onDwellPrefetchPage: _handleMinimapDwellPrefetch,
+                              onOpenSnapshot: _openMinimapUncachedSnapshot,
+                              onOpenThreadCollections:
+                                  _openThreadNotesInCollections,
+                              savedOnlyFilterActive: _filterSavedOnly,
+                              onToggleSavedOnlyFilter: () =>
+                                  _setSavedOnlyFilter(!_filterSavedOnly),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                );
+                return Column(
+                  children: <Widget>[
+                    Expanded(child: canvasStack),
+                    if (showDock)
+                      _buildDockedReplyComposer(
+                        canvasCtx,
+                        tokens,
+                        type,
+                        availableBodyHeight: bodyConstraints.maxHeight,
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDockedReplyComposer(
+    BuildContext context,
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    required double availableBodyHeight,
+  }) {
+    final media = MediaQuery.of(context);
+    final isExpanded = _replyDockMode == ReplyDockMode.expanded;
+    final boardId = _boardId.isNotEmpty
+        ? _boardId
+        : (widget.selection.boardId ?? '2');
+    final boardName = ref.read(boardCatalogProvider).label(boardId);
+    final reduce = MediaQuery.disableAnimationsOf(context);
+
+    if (!widget.isWide) {
+      // Mobile: perspective quick-reply dock pinned above IME (~40% post remains visible)
+      // or expanded sheet capped to the exact remaining body height below header & banners.
+      final maxAvail = availableBodyHeight.isFinite
+          ? math.max(0.0, availableBodyHeight)
+          : media.size.height * 0.90;
+      final compactCap = math.min(
+        maxAvail,
+        math.max(220.0, availableBodyHeight * 0.62),
+      );
+      final targetHeight = isExpanded ? maxAvail : compactCap;
+      return AnimatedContainer(
+        key: const Key('mobile_reply_dock'),
+        duration: reduce ? Duration.zero : DejavuMotion.standard(context),
+        curve: DejavuMotion.standardCurve,
+        height: isExpanded ? targetHeight : null,
+        constraints: BoxConstraints(maxHeight: targetHeight),
+        decoration: BoxDecoration(
+          color: tokens.bgSurface,
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(DejavuThemeTokens.rLg),
+          ),
+          border: Border(
+            top: BorderSide(
+              color: tokens.isDark ? tokens.borderStrong : tokens.borderSubtle,
+            ),
+          ),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: tokens.floatingShadowColor,
+              blurRadius: tokens.isDark ? 24 : 18,
+              offset: const Offset(0, -4),
+            ),
+          ],
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: isExpanded ? MainAxisSize.max : MainAxisSize.min,
+            children: <Widget>[
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onVerticalDragEnd: (details) {
+                  final v = details.primaryVelocity ?? 0;
+                  if (v < -250 && !isExpanded) {
+                    setState(() => _replyDockMode = ReplyDockMode.expanded);
+                  } else if (v > 250) {
+                    setState(() {
+                      _replyDockMode = isExpanded
+                          ? ReplyDockMode.compact
+                          : ReplyDockMode.resting;
+                    });
+                  }
+                },
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 7, bottom: 2),
+                  child: Center(
+                    child: Container(
+                      width: 34,
+                      height: 3.5,
+                      decoration: BoxDecoration(
+                        color: tokens.borderStrong,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
                     ),
                   ),
-              ],
+                ),
+              ),
+              Flexible(
+                fit: isExpanded ? FlexFit.tight : FlexFit.loose,
+                child: EditorialComposerWorkspace(
+                  key: _composerKey,
+                  kind: ComposeDraftKind.reply,
+                  boardId: boardId,
+                  boardName: boardName,
+                  threadId: widget.selection.threadId,
+                  threadTitle: _title,
+                  initialDraft: _threadDraft,
+                  initialTarget: _pendingReplyTarget,
+                  initialTargetMode: _pendingReplyMode,
+                  compact: !isExpanded,
+                  isMobile: true,
+                  allowSplit: false,
+                  isExpanded: isExpanded,
+                  onDraftSaved: (saved) {
+                    if (mounted) _threadDraft = saved;
+                  },
+                  onToggleExpand: () => setState(() {
+                    _replyDockMode = isExpanded
+                        ? ReplyDockMode.compact
+                        : ReplyDockMode.expanded;
+                  }),
+                  onClose: () =>
+                      setState(() => _replyDockMode = ReplyDockMode.resting),
+                  onSubmitted: (res) => unawaited(_handleReplySubmitted(res)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    // Desktop: Scheme A bottom-docked writing studio (compact or draggable split height)
+    final maxH = (media.size.height * 0.65).clamp(260.0, 560.0);
+    final dockHeight = isExpanded
+        ? _desktopDockHeight.clamp(260.0, maxH)
+        : null;
+
+    return Container(
+      key: const Key('desktop_reply_dock'),
+      height: dockHeight,
+      decoration: BoxDecoration(
+        color: tokens.bgSurface,
+        border: Border(
+          top: BorderSide(
+            color: tokens.isDark ? tokens.borderStrong : tokens.borderSubtle,
+          ),
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: tokens.floatingShadowColor,
+            blurRadius: tokens.isDark ? 24 : 16,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: Stack(
+        children: <Widget>[
+          if (tokens.isDark)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: 1,
+              child: ColoredBox(color: tokens.floatingTopHighlight),
             ),
+          Column(
+            mainAxisSize: isExpanded ? MainAxisSize.max : MainAxisSize.min,
+            children: <Widget>[
+              // Precision 8px vertical resize drag handle
+              MouseRegion(
+                cursor: SystemMouseCursors.resizeRow,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onVerticalDragUpdate: (details) {
+                    setState(() {
+                      if (_replyDockMode == ReplyDockMode.compact) {
+                        _replyDockMode = ReplyDockMode.expanded;
+                        _desktopDockHeight = 300;
+                      }
+                      _desktopDockHeight =
+                          (_desktopDockHeight - details.delta.dy).clamp(
+                            240.0,
+                            maxH,
+                          );
+                    });
+                  },
+                  child: SizedBox(
+                    height: 8,
+                    child: Center(
+                      child: Container(
+                        width: 32,
+                        height: 3,
+                        decoration: BoxDecoration(
+                          color: tokens.borderStrong.withValues(alpha: 0.7),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Flexible(
+                fit: isExpanded ? FlexFit.tight : FlexFit.loose,
+                child: EditorialComposerWorkspace(
+                  key: _composerKey,
+                  kind: ComposeDraftKind.reply,
+                  boardId: boardId,
+                  boardName: boardName,
+                  threadId: widget.selection.threadId,
+                  threadTitle: _title,
+                  initialDraft: _threadDraft,
+                  initialTarget: _pendingReplyTarget,
+                  initialTargetMode: _pendingReplyMode,
+                  compact: !isExpanded,
+                  isMobile: false,
+                  allowSplit: isExpanded && media.size.width >= 900,
+                  isExpanded: isExpanded,
+                  onDraftSaved: (saved) {
+                    if (mounted) _threadDraft = saved;
+                  },
+                  onMinimize: () =>
+                      setState(() => _replyDockMode = ReplyDockMode.minimized),
+                  onToggleExpand: () {
+                    if (isExpanded) {
+                      unawaited(_openReplyFullModal());
+                    } else {
+                      setState(() => _replyDockMode = ReplyDockMode.expanded);
+                    }
+                  },
+                  onClose: () =>
+                      setState(() => _replyDockMode = ReplyDockMode.resting),
+                  onSubmitted: (res) => unawaited(_handleReplySubmitted(res)),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -4223,20 +4852,103 @@ class _BookFolioDivider extends StatelessWidget {
   }
 }
 
-/// Unified mobile thumb-zone capsule: tap `[↓]` for next floor (long-press for previous),
-/// paired seamlessly with `[✦ AI 摘要]` which morphs in-place when this thread
-/// has an active background AI summary/Q&A task or an unread completed summary.
+/// Desktop A2 resting / minimized floating pen capsule aligned to the bottom-right
+/// of the 680px reading canvas (avoiding minimap rail).
+class _DesktopReplyFloatingPill extends StatelessWidget {
+  const _DesktopReplyFloatingPill({
+    required this.onTap,
+    this.draft,
+    this.minimized = false,
+  });
+
+  final ComposeDraft? draft;
+  final bool minimized;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final hasDraft = draft != null && draft!.hasContent;
+    final label = hasDraft
+        ? '继续草稿 · ${draft!.bodyCharCount}字'
+              '${draft!.attachments.isNotEmpty ? ' · ${draft!.attachments.length}图' : ''}'
+        : (minimized ? '展开回复' : '写回复');
+
+    return TactilePress(
+      child: Tooltip(
+        message: '打开回复书写坞 (Shift+R)',
+        child: DejavuSurface(
+          elevated: true,
+          borderRadius: DejavuThemeTokens.rPill,
+          color: tokens.bgSurface,
+          borderColor: hasDraft
+              ? tokens.accentPrimaryBorder
+              : tokens.borderStrong,
+          child: InkWell(
+            key: const Key('desktop_reply_floating_pill'),
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (hasDraft) ...<Widget>[
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: tokens.accentPrimary,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ] else ...<Widget>[
+                    Icon(
+                      FLucideIcons.penLine,
+                      size: 14,
+                      color: tokens.accentPrimary,
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Text(
+                    label,
+                    style: (hasDraft ? type.metaMono : type.uiLabel).copyWith(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.inkPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// M2 unified mobile thumb-zone capsule: `[✎ 回复 | ↓ | ✦ AI]` (or `[↓ | ✦ AI]`
+/// when posting is unavailable), zero-overflow even at 320dp + 1.5x text scale.
 class _MobileReaderCapsule extends StatelessWidget {
   const _MobileReaderCapsule({
     required this.showAiButton,
     required this.onNextFloor,
     required this.onPreviousFloor,
+    this.showReplyButton = false,
+    this.hasDraft = false,
+    this.onReply,
     this.showAiAttentionDot = false,
     this.runningAiTask,
     this.unreadCompletedAiTask,
     this.onOpenAiSummary,
   });
 
+  final bool showReplyButton;
+  final bool hasDraft;
+  final VoidCallback? onReply;
   final bool showAiButton;
   final bool showAiAttentionDot;
   final AiManagedTask? runningAiTask;
@@ -4249,6 +4961,9 @@ class _MobileReaderCapsule extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    final media = MediaQuery.of(context);
+    final ultraCompact =
+        media.size.width < 360 || media.textScaler.scale(14) > 18;
     final isRunning = runningAiTask != null;
     final isReady = !isRunning && unreadCompletedAiTask != null;
     final aiBg = isReady ? tokens.semanticPositive : tokens.accentAi;
@@ -4262,8 +4977,9 @@ class _MobileReaderCapsule extends StatelessWidget {
           ? '回答已就绪'
           : '摘要已就绪';
     } else {
-      aiLabel = 'AI 摘要';
+      aiLabel = (showReplyButton && ultraCompact) ? 'AI' : 'AI 摘要';
     }
+    final hasLeftReply = showReplyButton && onReply != null;
 
     return DejavuSurface(
       elevated: true,
@@ -4273,6 +4989,73 @@ class _MobileReaderCapsule extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
+          if (hasLeftReply) ...<Widget>[
+            Tooltip(
+              message: hasDraft ? '继续回复草稿' : '写回复',
+              child: TactilePress(
+                child: InkWell(
+                  key: const Key('mobile_reply_pill'),
+                  onTap: onReply,
+                  borderRadius: const BorderRadius.horizontal(
+                    left: Radius.circular(DejavuThemeTokens.rPill),
+                    right: Radius.zero,
+                  ),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      ultraCompact ? 10 : 12,
+                      10,
+                      ultraCompact ? 9 : 11,
+                      10,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: <Widget>[
+                            Icon(
+                              FLucideIcons.penLine,
+                              size: 14.5,
+                              color: tokens.accentPrimary,
+                            ),
+                            if (hasDraft)
+                              Positioned(
+                                right: -3,
+                                top: -3,
+                                child: Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: tokens.accentPrimary,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: tokens.bgSurface,
+                                      width: 1,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        if (!ultraCompact) ...<Widget>[
+                          const SizedBox(width: 5),
+                          Text(
+                            '回复',
+                            style: type.uiLabel.copyWith(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.inkPrimary,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Container(width: 1, height: 18, color: tokens.borderSubtle),
+          ],
           Tooltip(
             message: '下一楼（长按上一楼）',
             child: TactilePress(
@@ -4281,16 +5064,18 @@ class _MobileReaderCapsule extends StatelessWidget {
                 onTap: onNextFloor,
                 onLongPress: onPreviousFloor,
                 borderRadius: BorderRadius.horizontal(
-                  left: const Radius.circular(DejavuThemeTokens.rPill),
+                  left: hasLeftReply
+                      ? Radius.zero
+                      : const Radius.circular(DejavuThemeTokens.rPill),
                   right: showAiButton
                       ? Radius.zero
                       : const Radius.circular(DejavuThemeTokens.rPill),
                 ),
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
-                    13,
+                    hasLeftReply ? 10 : 13,
                     10,
-                    showAiButton ? 11 : 13,
+                    showAiButton ? 10 : 13,
                     10,
                   ),
                   child: Icon(
@@ -4317,7 +5102,12 @@ class _MobileReaderCapsule extends StatelessWidget {
                     right: Radius.circular(DejavuThemeTokens.rPill),
                   ),
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
+                    padding: EdgeInsets.fromLTRB(
+                      ultraCompact ? 9 : 12,
+                      10,
+                      ultraCompact ? 11 : 14,
+                      10,
+                    ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
@@ -4334,7 +5124,7 @@ class _MobileReaderCapsule extends StatelessWidget {
                             size: 14,
                             color: tokens.inkOnAccent,
                           ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 5),
                         Text(
                           aiLabel,
                           style: (isRunning ? type.metaMono : type.uiLabel)
@@ -4347,7 +5137,7 @@ class _MobileReaderCapsule extends StatelessWidget {
                         if (!isRunning &&
                             !isReady &&
                             showAiAttentionDot) ...<Widget>[
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 5),
                           Container(
                             key: const Key('mobile_ai_external_dot'),
                             width: 6,
@@ -4374,6 +5164,8 @@ class _MobileReaderCapsule extends StatelessWidget {
 Future<void> _showFloorContextMenu(
   BuildContext context,
   Offset globalPos, {
+  VoidCallback? onReplyFloor,
+  VoidCallback? onQuoteFloor,
   required VoidCallback? onAskFloor,
   required VoidCallback onCopyPlainText,
   required VoidCallback onCopyPostLink,
@@ -4394,6 +5186,10 @@ Future<void> _showFloorContextMenu(
       Offset.zero & overlay.size,
     ),
     items: <PopupMenuEntry<String>>[
+      if (onReplyFloor != null)
+        const PopupMenuItem<String>(value: 'reply', child: Text('回复此楼')),
+      if (onQuoteFloor != null)
+        const PopupMenuItem<String>(value: 'quote', child: Text('引用此楼')),
       if (isBookmarked) ...<PopupMenuEntry<String>>[
         if (onEditNote != null)
           PopupMenuItem<String>(
@@ -4421,6 +5217,10 @@ Future<void> _showFloorContextMenu(
     ],
   );
   switch (choice) {
+    case 'reply':
+      onReplyFloor?.call();
+    case 'quote':
+      onQuoteFloor?.call();
     case 'add_bookmark':
       onAddBookmark?.call();
     case 'edit_note':
@@ -4441,6 +5241,8 @@ Future<void> _showFloorContextMenu(
 Future<void> _showMobileFloorActionSheet(
   BuildContext context, {
   required Post post,
+  VoidCallback? onReplyFloor,
+  VoidCallback? onQuoteFloor,
   required VoidCallback? onAskFloor,
   required VoidCallback onCopyPlainText,
   required VoidCallback onCopyPostLink,
@@ -4462,6 +5264,32 @@ Future<void> _showMobileFloorActionSheet(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
+          if (onReplyFloor != null)
+            ListTile(
+              leading: Icon(
+                FLucideIcons.reply,
+                size: 18,
+                color: tokens.accentPrimary,
+              ),
+              title: const Text('回复此楼'),
+              onTap: () {
+                Navigator.pop(ctx);
+                onReplyFloor.call();
+              },
+            ),
+          if (onQuoteFloor != null)
+            ListTile(
+              leading: Icon(
+                FLucideIcons.quote,
+                size: 18,
+                color: tokens.accentPrimary,
+              ),
+              title: const Text('引用此楼'),
+              onTap: () {
+                Navigator.pop(ctx);
+                onQuoteFloor.call();
+              },
+            ),
           if (isBookmarked) ...<Widget>[
             if (onEditNote != null)
               ListTile(
@@ -4572,6 +5400,7 @@ class _FloorBylineHeader extends StatelessWidget {
     required this.backgroundColor,
     required this.avatarProvider,
     this.onTapAuthor,
+    this.onReplyFloor,
     this.isBookmarked = false,
     this.hasNote = false,
     this.onToggleBookmark,
@@ -4584,6 +5413,7 @@ class _FloorBylineHeader extends StatelessWidget {
   final Color backgroundColor;
   final ImageProvider<Object>? avatarProvider;
   final VoidCallback? onTapAuthor;
+  final VoidCallback? onReplyFloor;
   final bool isBookmarked;
   final bool hasNote;
   final ValueChanged<Rect?>? onToggleBookmark;
@@ -4689,7 +5519,43 @@ class _FloorBylineHeader extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
+          // F1: single restrained reply icon button to the left of #N (≥40dp expanded hit box)
+          if (onReplyFloor != null)
+            Semantics(
+              button: true,
+              label: post.floor != null ? '回复 #${post.floor} 楼' : '回复此楼',
+              child: Tooltip(
+                message: '回复此楼（可在底坞切换引用）',
+                child: SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: OverflowBox(
+                    maxWidth: 40,
+                    maxHeight: 40,
+                    child: InkResponse(
+                      key: ValueKey<String>(
+                        '${isPinnedOverlay ? 'pinned_' : ''}floor_reply_${post.id}',
+                      ),
+                      onTap: onReplyFloor,
+                      radius: 20,
+                      child: SizedBox(
+                        width: 40,
+                        height: 40,
+                        child: Center(
+                          child: Icon(
+                            FLucideIcons.reply,
+                            size: 14,
+                            color: tokens.inkMuted.withValues(alpha: 0.78),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          const SizedBox(width: 4),
           Text(
             post.floor != null ? '#${post.floor}' : '#?',
             style: type.metaMono.copyWith(
@@ -4755,6 +5621,8 @@ class _FloorCard extends StatelessWidget {
     this.onToggleBookmark,
     this.onEditNote,
     this.onRemoveBookmark,
+    this.onReplyFloor,
+    this.onQuoteFloor,
     this.onAskFloor,
     this.onTapAuthor,
     this.trailing,
@@ -4783,6 +5651,8 @@ class _FloorCard extends StatelessWidget {
   final ValueChanged<Rect?>? onToggleBookmark;
   final VoidCallback? onEditNote;
   final VoidCallback? onRemoveBookmark;
+  final VoidCallback? onReplyFloor;
+  final VoidCallback? onQuoteFloor;
   final VoidCallback? onAskFloor;
   final VoidCallback? onTapAuthor;
   final Widget? trailing;
@@ -4839,6 +5709,8 @@ class _FloorCard extends StatelessWidget {
                     _showFloorContextMenu(
                       context,
                       details.globalPosition,
+                      onReplyFloor: onReplyFloor,
+                      onQuoteFloor: onQuoteFloor,
                       onAskFloor: onAskFloor,
                       isBookmarked: savedNote != null,
                       hasNote: savedNote?.hasNote ?? false,
@@ -4858,6 +5730,8 @@ class _FloorCard extends StatelessWidget {
                     _showMobileFloorActionSheet(
                       context,
                       post: post,
+                      onReplyFloor: onReplyFloor,
+                      onQuoteFloor: onQuoteFloor,
                       onAskFloor: onAskFloor,
                       isBookmarked: savedNote != null,
                       hasNote: savedNote?.hasNote ?? false,
@@ -4919,6 +5793,7 @@ class _FloorCard extends StatelessWidget {
                 backgroundColor: headerBg,
                 avatarProvider: avatarProvider,
                 onTapAuthor: onTapAuthor,
+                onReplyFloor: onReplyFloor,
                 isBookmarked: savedNote != null,
                 hasNote: savedNote?.hasNote ?? false,
                 onToggleBookmark: onToggleBookmark,

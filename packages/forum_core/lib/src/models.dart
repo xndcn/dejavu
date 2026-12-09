@@ -15,6 +15,7 @@ enum ForumCapability {
   userProfile,
   search,
   favorites,
+  posting,
 }
 
 final class Board {

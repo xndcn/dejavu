@@ -53,8 +53,20 @@ const List<_SettingsSearchTarget> _kSearchTargets = <_SettingsSearchTarget>[
   ),
   _SettingsSearchTarget(
     section: MeWorkspaceSection.footprint,
-    subTabLabel: '阅读足迹',
-    keywords: <String>['足迹', '历史', '已读', '浏览记录', 'footprint', 'history'],
+    subTabLabel: '足迹与本地草稿',
+    keywords: <String>[
+      '足迹',
+      '阅读足迹',
+      '历史',
+      '已读',
+      '浏览记录',
+      'footprint',
+      'history',
+      '草稿',
+      '草稿箱',
+      'draft',
+      '发帖',
+    ],
   ),
   _SettingsSearchTarget(
     section: MeWorkspaceSection.collections,
@@ -247,6 +259,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     noteCount: 0,
     annotatedNoteCount: 0,
   );
+  int _draftCount = 0;
   StreamSubscription<void>? _countsSub;
 
   final TextEditingController _searchCtrl = TextEditingController();
@@ -265,6 +278,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       if (mounted) unawaited(_loadCollectionCounts());
     });
     unawaited(_loadCollectionCounts());
+    unawaited(_loadDraftCount());
+  }
+
+  Future<void> _loadDraftCount() async {
+    try {
+      final siteId = ref.read(forumAdapterProvider).siteId;
+      final drafts = await ref
+          .read(composeDraftStoreProvider)
+          .searchDrafts(siteId, '', limit: 1000);
+      if (mounted && drafts.length != _draftCount) {
+        setState(() => _draftCount = drafts.length);
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadCollectionCounts() async {
@@ -377,6 +403,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     ref.read(meWorkspaceSectionProvider.notifier).set(section);
     if (section == MeWorkspaceSection.overview) {
       unawaited(_loadLocalTelemetry());
+      unawaited(_loadDraftCount());
     }
   }
 
@@ -423,6 +450,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         .read(meWorkspaceSectionProvider.notifier)
         .set(MeWorkspaceSection.overview);
     unawaited(_loadLocalTelemetry());
+    unawaited(_loadDraftCount());
   }
 
   void _removeSectionHistory() {
@@ -848,13 +876,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final totalThreadsRead = _insights?.totalThreadsRead ?? 0;
     final weekThreadsOpened = _insights?.weekThreadsOpened ?? 0;
 
+    final draftCount = _draftCount;
     final favPart = counts.uncaughtFavoriteCount > 0
         ? '主题 ${counts.favoriteCount} (${counts.uncaughtFavoriteCount}新)'
         : '主题 ${counts.favoriteCount}';
     final collectionsSub = '$favPart · 笔记 ${counts.noteCount}';
-    final footprintSub = weekThreadsOpened > 0
-        ? '本周 $weekThreadsOpened 帖 · 全部'
-        : '本地阅读记录';
+    final footprintSub = draftCount > 0
+        ? (weekThreadsOpened > 0
+              ? '本周 $weekThreadsOpened 帖 · 草稿 $draftCount'
+              : '已读 $totalThreadsRead · 草稿 $draftCount')
+        : (weekThreadsOpened > 0 ? '本周 $weekThreadsOpened 帖 · 全部' : '本地阅读记录');
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -881,8 +912,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             size: 15,
             color: tokens.inkSecondary,
           ),
-          title: '阅读足迹',
-          countLabel: '$totalThreadsRead',
+          title: '足迹',
+          countLabel: '${totalThreadsRead + draftCount}',
           subtitle: footprintSub,
           accentColor: tokens.inkPrimary,
           onTap: () => _selectSection(MeWorkspaceSection.footprint),
@@ -1499,16 +1530,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       );
       final totalThreadsRead = _insights?.totalThreadsRead ?? 0;
       final weekThreadsOpened = _insights?.weekThreadsOpened ?? 0;
+      final draftPart = _draftCount > 0 ? ' · 草稿 $_draftCount' : '';
       addEntry(
         key: const Key('me_menu_footprint'),
         section: MeWorkspaceSection.footprint,
         icon: FLucideIcons.history,
         iconColor: tokens.inkSecondary,
         iconBg: tokens.bgSubtle,
-        title: '阅读足迹',
+        title: '足迹',
         subtitle: weekThreadsOpened > 0
-            ? '累计 $totalThreadsRead 帖 · 本周 $weekThreadsOpened 帖'
-            : '累计 $totalThreadsRead 帖 · 本地阅读记录',
+            ? '累计 $totalThreadsRead 帖 · 本周 $weekThreadsOpened 帖$draftPart'
+            : '累计 $totalThreadsRead 帖${draftPart.isNotEmpty ? draftPart : ' · 本地阅读记录'}',
       );
     }
     addEntry(

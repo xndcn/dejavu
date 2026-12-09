@@ -1,7 +1,7 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v12（新增 `forum_favorite_thread` 与 `local_post_note` 保护表、`CollectionsStore` 0ms 跨栏检索与防腐烂快照同步）
-> 核对日期：2026-12-08
+> 状态：Schema v13（新增受保护表 `compose_draft` 与 `ComposeDraftStore`，支撑离线草稿持久化、0ms 跨栏检索与登出防串号清理）
+> 核对日期：2026-12-09
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
 ## 实现锚点
@@ -91,3 +91,9 @@
 - Schema v12 新增 `forum_favorite_thread`（4D4Y 远端主题收藏本地 SWR 镜像，主键 `(site_id, thread_id)`，索引 `forum_favorite_thread_order_idx`）与 `local_post_note`（独立整楼永久快照与 L1 批注表，主键 `(site_id, post_id)`，索引 `local_post_note_thread_idx`、`local_post_note_saved_idx`）；支持 v1–v11 无损迁移升级。[tables.dart](../../packages/forum_store/lib/src/tables.dart) · [database.dart](../../packages/forum_store/lib/src/database.dart)
 - **保护白名单与防腐烂快照契约**：`forum_favorite_thread` 与 `local_post_note` 均列入 `kProtectedTables`（[storage_inspector.dart](../../packages/forum_store/lib/src/storage_inspector.dart)），免疫 `CacheEvictor`（200 MiB）与 `HistoryPruner`；当 `ForumRepository._saveThreadPage` 经 `PageReconciler` 发现原楼内容哈希变化或被删除时，绝不覆盖或删除 `local_post_note` 中保存的原始 `content_json` / `plain_text` / `note_text`，仅更新 `live_status` 为 `'edited'` / `'deleted'`；读取低版本 `parser_version` 时支持按 `raw_html` 无损重解析。
 - [CollectionsStore](../../packages/forum_store/lib/src/collections_store.dart) 提供响应式流（`watchFavoriteThreadIds`、`watchFavoriteThreads` LEFT JOIN `thread_meta`/`read_state`/`ai_summary`/`local_post_note` 计数并支持 `FavoriteThreadSort.savedOrder` / `lastReply` 诚实排序、`watchPostNotes` 支持 `boardId` 与 `annotatedOnly` 过滤、`watchThreadPostNotes`、`watchNoteCountsByThread` 按帖聚合笔记数供列表微标订阅、`watchFavoriteBoardCounts` / `watchNoteBoardCounts` 聚合非零版块计数、`watchCollectionCounts`）、0ms SQLite 下推跨栏瞬时搜索（`searchLocal`）、乐观增删与失败回滚、离线写操作防护，以及登出时的 `clearRemoteFavoritesMirror()` 防串号清理。[回归测试](../../packages/forum_store/test/collections_store_test.dart)
+
+## Schema v13 与本地草稿箱（`ComposeDraftStore`）
+
+- Schema v13 新增受保护表 `compose_draft`（主键 `id`，索引 `compose_draft_site_updated_idx(site_id, updated_at_ms)`、`compose_draft_lookup_idx(site_id, kind, thread_id)`），支持 v1–v12 无损升级迁移。[tables.dart](../../packages/forum_store/lib/src/tables.dart) · [database.dart](../../packages/forum_store/lib/src/database.dart)
+- **永不淘汰白名单与登出防串号**：`compose_draft` 列入 `kProtectedTables`（[storage_inspector.dart](../../packages/forum_store/lib/src/storage_inspector.dart)），免疫 `CacheEvictor`（200 MiB）与 `HistoryPruner`；登出时调用 `clearRemoteAttachmentAids(siteId)` 清空未提交草稿的远端 `remoteAid`/`uploadHash` 缓存但保留本机正文与本地暂存图。
+- [ComposeDraftStore](../../packages/forum_store/lib/src/compose_draft_store.dart) 提供 `watchAllDrafts`、`watchDraftCount`、`watchThreadDraft`、`watchDraftThreadIds`、`watchDraftBoardCounts`、`upsertDraft`、`deleteDraft` 与 `searchDrafts` 0ms SQLite 跨栏检索。[回归测试](../../packages/forum_store/test/compose_draft_store_test.dart)

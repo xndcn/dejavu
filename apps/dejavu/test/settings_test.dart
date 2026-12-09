@@ -1554,7 +1554,7 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
       await tester.pumpAndSettle();
-      expect(find.text('READING FOOTPRINT'), findsOneWidget);
+      expect(find.text('FOOTPRINT'), findsOneWidget);
       // No delete button in footprint rows
       expect(find.byTooltip('移除该条足迹'), findsNothing);
       // Reuses Favorites toolbar: search + filter dropdown + dual-segment sort toggle
@@ -1637,7 +1637,7 @@ void main() {
 
       await checkFootprintEntry(false);
       await checkFootprintEntry(true);
-      expect(find.text('READING FOOTPRINT'), findsOneWidget);
+      expect(find.text('FOOTPRINT'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(

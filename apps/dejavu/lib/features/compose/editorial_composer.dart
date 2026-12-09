@@ -1,0 +1,1867 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:discuz7_adapter/discuz7_adapter.dart';
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forui/forui.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/compose_image_processor.dart';
+import '../../core/providers.dart';
+import '../reader/content_view.dart';
+
+/// Dock presentation state for Scheme A reply composer.
+enum ReplyDockMode {
+  /// A2 / M2 resting state (floating pen capsule).
+  resting,
+
+  /// Compact quick-reply dock anchored at bottom of reading canvas.
+  compact,
+
+  /// Expanded resizable split-preview dock (desktop) or 92% drawer (mobile).
+  expanded,
+
+  /// Minimized draft pill at bottom edge allowing user to scroll/browse freely.
+  minimized,
+
+  /// Centered full broadsheet modal editor.
+  fullModal,
+}
+
+class _ComposeCancellation implements ForumCancellation {
+  bool _cancelled = false;
+  final List<void Function()> _listeners = <void Function()>[];
+
+  @override
+  bool get isCancelled => _cancelled;
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    for (final l in List<void Function()>.from(_listeners)) {
+      l();
+    }
+  }
+
+  @override
+  void Function() addListener(void Function() listener) {
+    _listeners.add(listener);
+    if (_cancelled) listener();
+    return () => _listeners.remove(listener);
+  }
+}
+
+/// Core reusable Scheme A editorial composer surface shared by:
+/// 1. Desktop bottom-docked reply composer (compact / expanded split / modal)
+/// 2. Mobile透视快回 bottom dock & 92% fullscreen sheet
+/// 3. Centered broadsheet new-thread composer modal
+class EditorialComposerWorkspace extends ConsumerStatefulWidget {
+  const EditorialComposerWorkspace({
+    required this.kind,
+    required this.boardId,
+    required this.boardName,
+    super.key,
+    this.threadId,
+    this.threadTitle = '',
+    this.initialDraft,
+    this.initialTarget,
+    this.initialTargetMode = ReplyTargetMode.reply,
+    this.compact = false,
+    this.isMobile = false,
+    this.allowSplit = false,
+    this.onSubmitted,
+    this.onDraftSaved,
+    this.onDiscardDraft,
+    this.onMinimize,
+    this.onToggleExpand,
+    this.onClose,
+    this.isExpanded = false,
+    this.isFullModal = false,
+    this.autofocus = true,
+  });
+  final ComposeDraftKind kind;
+  final String boardId;
+  final String boardName;
+  final String? threadId;
+  final String threadTitle;
+  final ComposeDraft? initialDraft;
+  final ComposeTarget? initialTarget;
+  final ReplyTargetMode initialTargetMode;
+  final bool compact;
+  final bool isMobile;
+  final bool allowSplit;
+  final ValueChanged<PostSubmitResult>? onSubmitted;
+  final ValueChanged<ComposeDraft?>? onDraftSaved;
+  final VoidCallback? onDiscardDraft;
+  final VoidCallback? onMinimize;
+  final VoidCallback? onToggleExpand;
+  final VoidCallback? onClose;
+  final bool isExpanded;
+  final bool isFullModal;
+  final bool autofocus;
+  @override
+  ConsumerState<EditorialComposerWorkspace> createState() =>
+      EditorialComposerWorkspaceState();
+}
+
+class EditorialComposerWorkspaceState
+    extends ConsumerState<EditorialComposerWorkspace> {
+  late String _draftId;
+  late String _siteId;
+  late ComposeDraftStore _draftStore;
+  late ComposeImageProcessor _imageProcessor;
+  late DateTime _createdAt;
+  late final AppLifecycleListener _lifecycleListener;
+  bool _submittedOrDiscarded = false;
+  bool _hasUnsavedChanges = false;
+  bool _persistedInStore = false;
+  String _lastSubjectText = '';
+  String _lastBodyText = '';
+  late final TextEditingController _subjectController;
+  late final MarkdownHighlightController _bodyController;
+  final UndoHistoryController _undoController = UndoHistoryController();
+  final FocusNode _bodyFocus = FocusNode();
+  final FocusNode _subjectFocus = FocusNode();
+  int _formSpecRequestGen = 0;
+  _ComposeCancellation? _formSpecCancel;
+
+  ComposeTarget? _target;
+  ReplyTargetMode _targetMode = ReplyTargetMode.reply;
+  String? _selectedTypeId;
+  List<ComposeAttachment> _attachments = <ComposeAttachment>[];
+  ComposeOptions _options = const ComposeOptions();
+
+  ComposeFormSpec? _formSpec;
+  bool _loadingForm = false;
+  String? _formError;
+  bool _isOffline = false;
+
+  ComposerViewMode _viewMode = ComposerViewMode.write;
+  bool _showCompactFormatting = false;
+  bool _optimizeImages = true;
+
+  DateTime? _lastSavedAt;
+
+  bool _submitting = false;
+  String? _submitError;
+  _ComposeCancellation? _activeCancellation;
+
+  int _cooldownSeconds = 0;
+  Timer? _cooldownTimer;
+
+  bool get isNewThread => widget.kind == ComposeDraftKind.newThread;
+
+  /// Updates the reply/quote target in-place without disturbing the user's
+  /// already-typed Markdown body.
+  void setReplyTarget(ComposeTarget? target, {ReplyTargetMode? mode}) {
+    setState(() {
+      _target = target;
+      if (mode != null) {
+        _targetMode = mode;
+      }
+      _formSpec = null; // re-fetch form spec for the new target post
+      _hasUnsavedChanges = true;
+    });
+    unawaited(_loadFormSpec());
+    if (mounted) {
+      _bodyFocus.requestFocus();
+    }
+  }
+
+  /// Appends a quoted excerpt from selected text in the reader.
+  void quoteSelection({
+    required ComposeTarget target,
+    required String selectedText,
+  }) {
+    setReplyTarget(
+      target.copyWith(excerpt: selectedText.trim()),
+      mode: ReplyTargetMode.quote,
+    );
+  }
+
+  /// Flushes the current in-memory draft to SQLite immediately (e.g. before
+  /// closing, leaving, or handing off to full modal mode).
+  Future<ComposeDraft?> flushDraftNow() async {
+    if (_submitting || _submittedOrDiscarded) return null;
+    if (!_hasUnsavedChanges) {
+      final snap = _buildDraftSnapshot();
+      return _persistedInStore && _hasPersistableContent(snap) ? snap : null;
+    }
+    await _persistDraftNow(silent: true);
+    final snap = _buildDraftSnapshot();
+    return _persistedInStore && _hasPersistableContent(snap) ? snap : null;
+  }
+
+  void focusEditor() {
+    if (mounted) _bodyFocus.requestFocus();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _siteId = ref.read(forumAdapterProvider).siteId;
+    _draftStore = ref.read(composeDraftStoreProvider);
+    _imageProcessor = ref.read(composeImageProcessorProvider);
+    _subjectController = TextEditingController();
+    _bodyController = MarkdownHighlightController();
+    _loadInitialState();
+    _subjectController.addListener(_onTextChanged);
+    _bodyController.addListener(_onTextChanged);
+    _lifecycleListener = AppLifecycleListener(
+      onPause: _persistOnLeave,
+      onHide: _persistOnLeave,
+      onDetach: _persistOnLeave,
+    );
+
+    unawaited(_loadFormSpec());
+  }
+
+  void _loadInitialState() {
+    final draft = widget.initialDraft;
+    _draftId =
+        draft?.id ??
+        (isNewThread
+            ? ComposeDraft.newThreadDraftId(_siteId, widget.boardId)
+            : ComposeDraft.replyDraftId(_siteId, widget.threadId ?? ''));
+    _createdAt = draft?.createdAt ?? DateTime.now().toUtc();
+    _submittedOrDiscarded = false;
+    _hasUnsavedChanges = false;
+    _persistedInStore = draft != null;
+    _subjectController.text = draft?.subject ?? '';
+    _bodyController.text = draft?.markdownBody ?? '';
+    _lastSubjectText = _subjectController.text;
+    _lastBodyText = _bodyController.text;
+    _target = widget.initialTarget ?? draft?.target;
+    _targetMode = widget.initialTarget != null
+        ? widget.initialTargetMode
+        : (draft?.targetMode ?? widget.initialTargetMode);
+    _selectedTypeId = draft?.typeId;
+    _attachments = List<ComposeAttachment>.from(
+      draft?.attachments ?? const <ComposeAttachment>[],
+    );
+    _options = draft?.options ?? const ComposeOptions();
+    _lastSavedAt = draft?.updatedAt;
+    _formSpec = null;
+    _formError = null;
+    _submitError = null;
+  }
+
+  @override
+  void didUpdateWidget(covariant EditorialComposerWorkspace oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.allowSplit && _viewMode == ComposerViewMode.split) {
+      _viewMode = ComposerViewMode.write;
+    }
+    final switchedScope =
+        oldWidget.kind != widget.kind ||
+        oldWidget.boardId != widget.boardId ||
+        oldWidget.threadId != widget.threadId ||
+        (oldWidget.initialDraft?.id != widget.initialDraft?.id &&
+            widget.initialDraft?.id != _draftId);
+    final hydratedLateDraft =
+        oldWidget.initialDraft == null &&
+        widget.initialDraft != null &&
+        !_hasUnsavedChanges &&
+        !_persistedInStore;
+    if (switchedScope) {
+      _persistOnLeave();
+      _loadInitialState();
+      unawaited(_loadFormSpec());
+    } else if (hydratedLateDraft) {
+      _loadInitialState();
+      unawaited(_loadFormSpec());
+    }
+  }
+
+  @override
+  void dispose() {
+    _lifecycleListener.dispose();
+    _cooldownTimer?.cancel();
+    _formSpecCancel?.cancel();
+    _activeCancellation?.cancel();
+    // Auto-save draft when closing or leaving the composer.
+    _persistOnLeave();
+    _subjectController.dispose();
+    _bodyController.dispose();
+    _undoController.dispose();
+    _bodyFocus.dispose();
+    _subjectFocus.dispose();
+    super.dispose();
+  }
+
+  bool _hasPersistableContent(ComposeDraft draft) =>
+      draft.subject.trim().isNotEmpty ||
+      draft.markdownBody.trim().isNotEmpty ||
+      draft.attachments.isNotEmpty;
+
+  void _persistOnLeave() {
+    if (_submitting || _submittedOrDiscarded || !_hasUnsavedChanges) return;
+    final snapshot = _buildDraftSnapshot();
+    _hasUnsavedChanges = false;
+    if (_hasPersistableContent(snapshot)) {
+      _persistedInStore = true;
+      _lastSavedAt = snapshot.updatedAt;
+      widget.onDraftSaved?.call(snapshot);
+      unawaited(_draftStore.upsertDraft(snapshot));
+    } else if (_persistedInStore) {
+      _persistedInStore = false;
+      _lastSavedAt = null;
+      widget.onDraftSaved?.call(null);
+      unawaited(_draftStore.deleteDraft(_draftId));
+      unawaited(_imageProcessor.cleanupDraftFiles(_draftId));
+    }
+  }
+
+  void _onTextChanged() {
+    final subjectChanged = _subjectController.text != _lastSubjectText;
+    final bodyChanged = _bodyController.text != _lastBodyText;
+    if (!subjectChanged && !bodyChanged) return;
+    _lastSubjectText = _subjectController.text;
+    _lastBodyText = _bodyController.text;
+    setState(() {
+      _hasUnsavedChanges = true;
+      if (_submitError != null) {
+        _submitError = null;
+      }
+    });
+  }
+
+  ComposeDraft _buildDraftSnapshot() {
+    final now = DateTime.now().toUtc();
+    return ComposeDraft(
+      id: _draftId,
+      siteId: _siteId,
+      kind: widget.kind,
+      boardId: widget.boardId,
+      boardName: widget.boardName,
+      threadId: widget.threadId,
+      threadTitle: widget.threadTitle,
+      typeId: _selectedTypeId,
+      subject: _subjectController.text,
+      markdownBody: _bodyController.text,
+      target: _target,
+      targetMode: _targetMode,
+      attachments: _attachments,
+      options: _options,
+      updatedAt: now,
+      createdAt: _createdAt,
+    );
+  }
+
+  Future<void> _persistDraftNow({bool silent = false}) async {
+    final snapshot = _buildDraftSnapshot();
+    if (!_hasPersistableContent(snapshot)) {
+      _hasUnsavedChanges = false;
+      if (_persistedInStore) {
+        try {
+          await _draftStore.deleteDraft(_draftId);
+          await _imageProcessor.cleanupDraftFiles(_draftId);
+        } catch (_) {
+          return;
+        }
+        _persistedInStore = false;
+        _lastSavedAt = null;
+        widget.onDraftSaved?.call(null);
+        if (!silent && mounted) {
+          setState(() {});
+        }
+      }
+      return;
+    }
+    try {
+      await _draftStore.upsertDraft(snapshot);
+    } catch (_) {
+      return;
+    }
+    _hasUnsavedChanges = false;
+    _persistedInStore = true;
+    _lastSavedAt = snapshot.updatedAt;
+    widget.onDraftSaved?.call(snapshot);
+    if (!silent && mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _loadFormSpec() async {
+    final adapter = ref.read(forumAdapterProvider);
+    if (adapter is! WritableForumAdapter) return;
+    if (!mounted) return;
+    _formSpecCancel?.cancel();
+    final gen = ++_formSpecRequestGen;
+    final cancel = _ComposeCancellation();
+    _formSpecCancel = cancel;
+    setState(() {
+      _loadingForm = true;
+      _formError = null;
+      _isOffline = false;
+    });
+    try {
+      final spec = isNewThread
+          ? await adapter.prepareNewThread(widget.boardId, cancellation: cancel)
+          : await adapter.prepareReply(
+              widget.threadId ?? '',
+              boardId: widget.boardId,
+              targetPostId: _target?.postId,
+              mode: _target != null ? _targetMode : null,
+              cancellation: cancel,
+            );
+      if (!mounted || gen != _formSpecRequestGen || cancel.isCancelled) return;
+      setState(() {
+        _formSpec = spec;
+        _loadingForm = false;
+        _isOffline = false;
+        if (isNewThread &&
+            widget.initialDraft == null &&
+            spec.defaultWatchReplies &&
+            !_options.watchReplies) {
+          _options = _options.copyWith(watchReplies: true);
+        }
+      });
+    } on NetworkException {
+      if (!mounted || gen != _formSpecRequestGen || cancel.isCancelled) return;
+      setState(() {
+        _loadingForm = false;
+        _isOffline = true;
+      });
+    } on ForumException catch (e) {
+      if (!mounted || gen != _formSpecRequestGen || cancel.isCancelled) return;
+      setState(() {
+        _loadingForm = false;
+        _formError = e.message;
+      });
+    } catch (e) {
+      if (!mounted || gen != _formSpecRequestGen || cancel.isCancelled) return;
+      setState(() {
+        _loadingForm = false;
+        _formError = '准备发帖表单失败：$e';
+      });
+    }
+  }
+
+  Future<void> _pickImages() async {
+    const typeGroup = XTypeGroup(
+      label: '图片',
+      extensions: <String>[
+        'jpg',
+        'jpeg',
+        'png',
+        'gif',
+        'webp',
+        'bmp',
+        'heic',
+        'heif',
+      ],
+    );
+    final files = await openFiles(acceptedTypeGroups: <XTypeGroup>[typeGroup]);
+    if (files.isEmpty || !mounted) return;
+
+    final processor = ref.read(composeImageProcessorProvider);
+    final maxBytes =
+        _formSpec?.maxAttachBytes ?? ComposeImageProcessor.defaultMaxBytes;
+    final allowedExts =
+        _formSpec?.allowedImageExtensions.toSet() ??
+        ComposeImageProcessor.defaultAllowedExtensions;
+
+    for (final file in files) {
+      await _stageSingleImage(
+        processor: processor,
+        sourcePath: file.path,
+        optimize: _optimizeImages,
+        maxBytes: maxBytes,
+        allowedExts: allowedExts,
+      );
+    }
+  }
+
+  Future<void> _stageSingleImage({
+    required ComposeImageProcessor processor,
+    required String sourcePath,
+    required bool optimize,
+    required int maxBytes,
+    required Set<String> allowedExts,
+  }) async {
+    try {
+      final result = await processor.prepareImage(
+        draftId: _draftId,
+        sourcePath: sourcePath,
+        optimize: optimize,
+        maxBytes: maxBytes,
+        allowedExtensions: allowedExts,
+      );
+      if (!mounted) return;
+      setState(() {
+        _attachments = <ComposeAttachment>[..._attachments, result.attachment];
+        _hasUnsavedChanges = true;
+      });
+    } on ComposeImageValidationException catch (e) {
+      if (!mounted) return;
+      if (e.canAutoConvert) {
+        final convert = await _askConvertToJpeg(e.message);
+        if (convert == true && mounted) {
+          await _stageSingleImage(
+            processor: processor,
+            sourcePath: sourcePath,
+            optimize: true,
+            maxBytes: maxBytes,
+            allowedExts: allowedExts,
+          );
+        }
+      } else {
+        setState(() => _submitError = e.message);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _submitError = '图片处理失败：$e');
+    }
+  }
+
+  Future<bool?> _askConvertToJpeg(String reason) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return showEditorialAdaptiveSheet<bool>(
+      context: context,
+      desktopMaxWidth: 420,
+      builder: (sheetCtx, isDialog) => EditorialSheetContainer(
+        title: '图片超出原图直传限制',
+        subtitle: '可一键转为干净的 JPG 并智能压缩至 8MB 内',
+        isDialog: isDialog,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              reason,
+              style: type.readingBody.copyWith(
+                fontSize: 14,
+                color: tokens.inkSecondary,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: <Widget>[
+                EditorialButton(
+                  label: '取消',
+                  variant: EditorialButtonVariant.subtle,
+                  onPressed: () => Navigator.of(sheetCtx).pop(false),
+                ),
+                const SizedBox(width: 8),
+                EditorialButton(
+                  label: '一键转 JPG 修复',
+                  icon: FLucideIcons.shieldCheck,
+                  onPressed: () => Navigator.of(sheetCtx).pop(true),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _toggleInlineAttachment(String localId) {
+    final referenced = MarkdownComposeCompiler.extractReferencedAttachmentIds(
+      _bodyController.text,
+    );
+    if (referenced.contains(localId)) {
+      _bodyController.removeAttachmentToken(localId);
+    } else {
+      final att = _attachments.where((a) => a.localId == localId).firstOrNull;
+      final alt = att?.filename.split('.').first ?? '图片';
+      _bodyController.insertAttachmentToken(localId, alt: alt);
+    }
+  }
+
+  Future<void> _removeAttachment(String localId) async {
+    final target = _attachments.where((a) => a.localId == localId).firstOrNull;
+    _bodyController.removeAttachmentToken(localId);
+    setState(() {
+      _attachments = _attachments.where((a) => a.localId != localId).toList();
+      _hasUnsavedChanges = true;
+    });
+    if (target != null) {
+      await ref
+          .read(composeImageProcessorProvider)
+          .deleteStagedFile(target.filePath);
+    }
+  }
+
+  void _startCooldown(Duration duration) {
+    _cooldownTimer?.cancel();
+    setState(() => _cooldownSeconds = duration.inSeconds.clamp(1, 600));
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_cooldownSeconds <= 1) {
+        timer.cancel();
+        setState(() => _cooldownSeconds = 0);
+      } else {
+        setState(() => _cooldownSeconds--);
+      }
+    });
+  }
+
+  void _cancelActiveSubmit() {
+    _activeCancellation?.cancel();
+    _activeCancellation = null;
+    if (mounted) {
+      setState(() {
+        _submitting = false;
+        _submitError = '已取消发送，正文与已上传图片已保留';
+      });
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_submitting || _cooldownSeconds > 0) return;
+    if (_isOffline) {
+      await _persistDraftNow();
+      return;
+    }
+
+    final adapter = ref.read(forumAdapterProvider);
+    if (adapter is! WritableForumAdapter) {
+      setState(() => _submitError = '当前论坛适配器未启用发帖能力');
+      return;
+    }
+
+    final subject = _subjectController.text.trim();
+    final markdown = _bodyController.text.trim();
+    final minChars = _formSpec?.minChars ?? 5;
+
+    if (isNewThread && subject.isEmpty) {
+      setState(() => _submitError = '请先填写主题标题');
+      _subjectFocus.requestFocus();
+      return;
+    }
+    if (isNewThread &&
+        (_formSpec?.typeRequired ?? false) &&
+        (_selectedTypeId == null || _selectedTypeId!.isEmpty)) {
+      setState(() => _submitError = '该版块必须选择主题分类后才能发布');
+      return;
+    }
+    if (markdown.runes.length < minChars && _attachments.isEmpty) {
+      setState(() => _submitError = '正文至少需要 $minChars 个字符');
+      _bodyFocus.requestFocus();
+      return;
+    }
+
+    final cancel = _ComposeCancellation();
+    _activeCancellation = cancel;
+    setState(() {
+      _submitting = true;
+      _submitError = null;
+    });
+
+    try {
+      // Ensure we have a fresh form spec matching current target.
+      var spec = _formSpec;
+      spec ??= isNewThread
+          ? await adapter.prepareNewThread(widget.boardId, cancellation: cancel)
+          : await adapter.prepareReply(
+              widget.threadId ?? '',
+              boardId: widget.boardId,
+              targetPostId: _target?.postId,
+              mode: _target != null ? _targetMode : null,
+              cancellation: cancel,
+            );
+      if (mounted) {
+        setState(() => _formSpec = spec);
+      }
+
+      // Upload any attachments not yet uploaded (preserving already-uploaded aids on retry).
+      final localToAid = <String, String>{};
+      final attachDescs = <String, String>{};
+      for (var i = 0; i < _attachments.length; i++) {
+        if (cancel.isCancelled) {
+          throw const NetworkException('上传已取消');
+        }
+        var att = _attachments[i];
+        if (att.isUploaded) {
+          localToAid[att.localId] = att.remoteAid!;
+          attachDescs[att.remoteAid!] = att.description;
+          continue;
+        }
+        if (!spec.canUploadImages) {
+          throw const ForbiddenException('当前版块或账号未开启图片上传权限');
+        }
+        _updateAttachment(
+          att.localId,
+          att.copyWith(
+            status: ComposeAttachmentStatus.uploading,
+            progress: 0.05,
+            clearError: true,
+          ),
+        );
+        final file = File(att.filePath);
+        if (!await file.exists()) {
+          throw ForbiddenException('暂存图片丢失（${att.filename}），请重新选择');
+        }
+        final bytes = await file.readAsBytes();
+        final mime = att.filename.toLowerCase().endsWith('.png')
+            ? 'image/png'
+            : att.filename.toLowerCase().endsWith('.gif')
+            ? 'image/gif'
+            : 'image/jpeg';
+        try {
+          final uploaded = await adapter.uploadImage(
+            UploadImageRequest(
+              filename: att.filename,
+              bytes: bytes,
+              mimeType: mime,
+              uploadUid: spec.uploadUid!,
+              uploadHash: spec.uploadHash!,
+              boardId: widget.boardId,
+              threadId: widget.threadId,
+            ),
+            cancellation: cancel,
+            onProgress: (sent, total) {
+              if (!mounted || total <= 0) return;
+              _updateAttachment(
+                att.localId,
+                att.copyWith(
+                  status: ComposeAttachmentStatus.uploading,
+                  progress: (sent / total).clamp(0.05, 0.99),
+                ),
+              );
+            },
+          );
+          att = att.copyWith(
+            remoteAid: uploaded.aid,
+            uploadHash: spec.uploadHash,
+            status: ComposeAttachmentStatus.uploaded,
+            progress: 1.0,
+            clearError: true,
+          );
+          _updateAttachment(att.localId, att);
+          localToAid[att.localId] = uploaded.aid;
+          attachDescs[uploaded.aid] = att.description;
+          // Persist uploaded aid immediately so any subsequent error never loses it.
+          unawaited(_persistDraftNow(silent: true));
+        } catch (uploadErr) {
+          _updateAttachment(
+            att.localId,
+            att.copyWith(
+              status: ComposeAttachmentStatus.failed,
+              errorMessage: uploadErr is ForumException
+                  ? uploadErr.message
+                  : '上传失败',
+            ),
+          );
+          rethrow;
+        }
+      }
+
+      // Compile Markdown to Discuz! 7.2 BBCode with resolved aids.
+      final compiled = MarkdownComposeCompiler.compileToBbcode(
+        markdown,
+        localIdToAid: localToAid,
+      );
+
+      final result = isNewThread
+          ? await adapter.createThread(
+              CreateThreadRequest(
+                boardId: widget.boardId,
+                title: subject,
+                body: compiled.bbcode,
+                typeId: _selectedTypeId,
+                formSpec: spec,
+                attachmentDescriptions: attachDescs,
+                options: _options,
+              ),
+              cancellation: cancel,
+            )
+          : await adapter.createReply(
+              ReplyRequest(
+                threadId: widget.threadId ?? '',
+                boardId: widget.boardId,
+                body: compiled.bbcode,
+                target: _target,
+                targetMode: _targetMode,
+                formSpec: spec,
+                attachmentDescriptions: attachDescs,
+                options: _options,
+              ),
+              cancellation: cancel,
+            );
+
+      // Success: remove draft & staged image files cleanly.
+      _submittedOrDiscarded = true;
+      _hasUnsavedChanges = false;
+      _persistedInStore = false;
+      _lastSavedAt = null;
+      widget.onDraftSaved?.call(null);
+      await _draftStore.deleteDraft(_draftId);
+      await _imageProcessor.cleanupDraftFiles(_draftId);
+      unawaited(HapticFeedback.lightImpact());
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      widget.onSubmitted?.call(result);
+    } on RateLimitedException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _submitError = e.message;
+      });
+      _startCooldown(e.retryAfter ?? const Duration(seconds: 15));
+    } on NetworkException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _isOffline = !cancel.isCancelled;
+        _submitError = cancel.isCancelled
+            ? '已取消发送，正文与已上传图片已保留'
+            : '${e.message}（草稿与已上传图片已保留，可稍后重试）';
+      });
+      unawaited(_persistDraftNow(silent: true));
+    } on ForumException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _submitError = e.message;
+      });
+      unawaited(_persistDraftNow(silent: true));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _submitError = '发送失败：$e';
+      });
+      unawaited(_persistDraftNow(silent: true));
+    } finally {
+      if (_activeCancellation == cancel) {
+        _activeCancellation = null;
+      }
+    }
+  }
+
+  void _updateAttachment(String localId, ComposeAttachment updated) {
+    if (!mounted) return;
+    setState(() {
+      _attachments = _attachments
+          .map((a) => a.localId == localId ? updated : a)
+          .toList();
+    });
+  }
+
+  Future<void> _confirmDiscard() async {
+    final hasAny = _buildDraftSnapshot().hasContent;
+    if (!hasAny) {
+      widget.onDiscardDraft?.call();
+      widget.onClose?.call();
+      return;
+    }
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final confirm = await showEditorialAdaptiveSheet<bool>(
+      context: context,
+      desktopMaxWidth: 380,
+      builder: (sheetCtx, isDialog) => EditorialSheetContainer(
+        title: '丢弃当前草稿？',
+        subtitle: '正文与本地暂存配图将被清空且无法恢复',
+        isDialog: isDialog,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              '如果稍后还想继续编辑，可直接收起书写坞，草稿会自动保存在「我的 → 足迹 → 本地草稿」。',
+              style: type.readingBody.copyWith(
+                fontSize: 13.5,
+                color: tokens.inkSecondary,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: <Widget>[
+                EditorialButton(
+                  label: '保留草稿',
+                  variant: EditorialButtonVariant.subtle,
+                  onPressed: () => Navigator.of(sheetCtx).pop(false),
+                ),
+                const SizedBox(width: 8),
+                EditorialButton(
+                  label: '确认丢弃',
+                  icon: FLucideIcons.trash2,
+                  variant: EditorialButtonVariant.primary,
+                  onPressed: () => Navigator.of(sheetCtx).pop(true),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    _submittedOrDiscarded = true;
+    _hasUnsavedChanges = false;
+    _persistedInStore = false;
+    _lastSavedAt = null;
+    widget.onDraftSaved?.call(null);
+    await _draftStore.deleteDraft(_draftId);
+    await _imageProcessor.cleanupDraftFiles(_draftId);
+    _subjectController.clear();
+    _bodyController.clear();
+    setState(() {
+      _attachments = <ComposeAttachment>[];
+      _target = null;
+    });
+    widget.onDiscardDraft?.call();
+    widget.onClose?.call();
+  }
+
+  void _openOptionsSheet() {
+    showEditorialAdaptiveSheet<void>(
+      context: context,
+      desktopMaxWidth: 380,
+      builder: (sheetCtx, isDialog) => EditorialSheetContainer(
+        title: '发帖附加选项',
+        subtitle: '随本次提交发送至 4D4Y',
+        isDialog: isDialog,
+        child: StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            void update(ComposeOptions next) {
+              setState(() {
+                _options = next;
+                _hasUnsavedChanges = true;
+              });
+              setSheetState(() {});
+            }
+
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                _OptionRow(
+                  label: '使用个人签名',
+                  value: _options.useSignature,
+                  onChanged: (v) => update(_options.copyWith(useSignature: v)),
+                ),
+                _OptionRow(
+                  label: '关注此主题的新回复',
+                  value: _options.watchReplies,
+                  onChanged: (v) => update(_options.copyWith(watchReplies: v)),
+                ),
+                if (isNewThread)
+                  _OptionRow(
+                    label: '倒序看帖',
+                    value: _options.reverseOrder,
+                    onChanged: (v) =>
+                        update(_options.copyWith(reverseOrder: v)),
+                  ),
+                _OptionRow(
+                  label: '禁用 URL 自动识别',
+                  value: _options.disableUrlParse,
+                  onChanged: (v) =>
+                      update(_options.copyWith(disableUrlParse: v)),
+                ),
+                _OptionRow(
+                  label: '禁用论坛表情解析',
+                  value: _options.disableSmilies,
+                  onChanged: (v) =>
+                      update(_options.copyWith(disableSmilies: v)),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPreviewCanvas(DejavuThemeTokens tokens, DejavuTypography type) {
+    final settings = ref.watch(appSettingsProvider);
+    final compiled = MarkdownComposeCompiler.compileToContent(
+      _bodyController.text,
+      target: _target,
+      mode: _targetMode,
+      attachments: _attachments,
+      threadId: widget.threadId,
+    );
+    if (compiled.content.isEmpty) {
+      return Center(
+        child: Text(
+          '尚无正文内容 · 切换至「撰写」开始输入 Markdown',
+          style: type.uiLabel.copyWith(color: tokens.inkMuted),
+        ),
+      );
+    }
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: DejavuThemeTokens.maxReadingWidth,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              if (isNewThread && _subjectController.text.trim().isNotEmpty) ...[
+                Text(
+                  _subjectController.text.trim(),
+                  style: type.threadHeroTitle,
+                ),
+                const SizedBox(height: 12),
+                Divider(height: 1, color: tokens.borderSubtle),
+                const SizedBox(height: 12),
+              ],
+              PostContentView(
+                content: compiled.content,
+                postId: 'compose_preview_$_draftId',
+                threadId: widget.threadId,
+                dimImagesInDarkMode: settings.dimImagesInDarkMode,
+                mergeConsecutiveImages: settings.mergeConsecutiveImages,
+                onLocatePost: (_) {},
+                onOpenImage: (_, _) {},
+                imageWidgetBuilder: (ctx, block, w, h) {
+                  if (block.url.startsWith('file://')) {
+                    final localFile = File(Uri.parse(block.url).toFilePath());
+                    Widget imgWidget = Image.file(
+                      localFile,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => ColoredBox(
+                        color: tokens.bgSubtle,
+                        child: Center(
+                          child: Icon(
+                            FLucideIcons.imageOff,
+                            size: 20,
+                            color: tokens.inkMuted,
+                          ),
+                        ),
+                      ),
+                    );
+                    if (tokens.isDark && settings.dimImagesInDarkMode) {
+                      imgWidget = ColorFiltered(
+                        colorFilter: DejavuThemeTokens.darkPhotoFilter,
+                        child: imgWidget,
+                      );
+                    }
+                    return imgWidget;
+                  }
+                  return Image.network(
+                    block.url,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => ColoredBox(
+                      color: tokens.bgSubtle,
+                      child: Center(
+                        child: Icon(
+                          FLucideIcons.imageOff,
+                          size: 20,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEditorField(DejavuThemeTokens tokens, DejavuTypography type) {
+    final hint = isNewThread
+        ? '正文支持 Markdown（加粗、引用、代码块、链接与配图）…'
+        : (_target != null
+              ? '回复 ${_target!.authorName}…（支持 Markdown）'
+              : '写下你的回复…（支持 Markdown，Ctrl+Enter 发送）');
+
+    final field = Focus(
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.enter &&
+            !HardwareKeyboard.instance.isControlPressed &&
+            !HardwareKeyboard.instance.isMetaPressed &&
+            !HardwareKeyboard.instance.isShiftPressed &&
+            !HardwareKeyboard.instance.isAltPressed &&
+            !_bodyController.value.composing.isValid) {
+          if (_bodyController.handleEnterListContinuation()) {
+            return KeyEventResult.handled;
+          }
+        }
+        return KeyEventResult.ignored;
+      },
+      child: CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.enter, control: true):
+              _submit,
+          const SingleActivator(LogicalKeyboardKey.enter, meta: true): _submit,
+          const SingleActivator(LogicalKeyboardKey.keyB, control: true): () =>
+              _bodyController.applyFormat(MarkdownFormatAction.bold),
+          const SingleActivator(LogicalKeyboardKey.keyB, meta: true): () =>
+              _bodyController.applyFormat(MarkdownFormatAction.bold),
+          const SingleActivator(LogicalKeyboardKey.keyI, control: true): () =>
+              _bodyController.applyFormat(MarkdownFormatAction.italic),
+          const SingleActivator(LogicalKeyboardKey.keyI, meta: true): () =>
+              _bodyController.applyFormat(MarkdownFormatAction.italic),
+          const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
+              _bodyController.applyFormat(MarkdownFormatAction.link),
+          const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
+              _bodyController.applyFormat(MarkdownFormatAction.link),
+          const SingleActivator(LogicalKeyboardKey.keyE, control: true): () =>
+              _bodyController.applyFormat(MarkdownFormatAction.inlineCode),
+          const SingleActivator(LogicalKeyboardKey.keyE, meta: true): () =>
+              _bodyController.applyFormat(MarkdownFormatAction.inlineCode),
+        },
+        child: Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: Theme.of(
+              context,
+            ).colorScheme.copyWith(primary: tokens.accentPrimary),
+            textSelectionTheme: TextSelectionThemeData(
+              cursorColor: tokens.accentPrimary,
+              selectionHandleColor: tokens.accentPrimary,
+              selectionColor: tokens.accentPrimary.withValues(alpha: 0.22),
+            ),
+          ),
+          child: TextField(
+            key: const Key('composer_markdown_input'),
+            controller: _bodyController,
+            undoController: _undoController,
+            focusNode: _bodyFocus,
+            autofocus: widget.autofocus && !isNewThread,
+            maxLines: null,
+            expands: !widget.compact,
+            minLines: widget.compact ? 3 : null,
+            keyboardType: TextInputType.multiline,
+            textAlignVertical: TextAlignVertical.top,
+            style: type.readingBody.copyWith(
+              color: tokens.inkPrimary,
+              height: 1.68,
+            ),
+            decoration: InputDecoration(
+              hintText: hint,
+              hintStyle: type.readingBody.copyWith(
+                color: tokens.inkMuted,
+                height: 1.68,
+              ),
+              border: InputBorder.none,
+              isCollapsed: false,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 10,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (widget.isFullModal && _viewMode == ComposerViewMode.write) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: DejavuThemeTokens.maxReadingWidth,
+          ),
+          child: field,
+        ),
+      );
+    }
+    return field;
+  }
+
+  Widget _buildTypeSelector(DejavuThemeTokens tokens, DejavuTypography type) {
+    final spec = _formSpec;
+    final types = spec?.availableTypes ?? const <BoardThreadType>[];
+    if (types.isEmpty) return const SizedBox.shrink();
+    final required = spec?.typeRequired ?? false;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          Text(
+            required ? '分类 *' : '分类',
+            style: type.uiLabel.copyWith(
+              fontSize: 12,
+              color: required && (_selectedTypeId == null)
+                  ? tokens.accentPrimary
+                  : tokens.inkMuted,
+              fontWeight: required ? FontWeight.w600 : FontWeight.w500,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: <Widget>[
+                  for (final t in types) ...<Widget>[
+                    InkWell(
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rPill,
+                      ),
+                      onTap: () {
+                        setState(() {
+                          _selectedTypeId = _selectedTypeId == t.id
+                              ? (required ? t.id : null)
+                              : t.id;
+                          _submitError = null;
+                          _hasUnsavedChanges = true;
+                        });
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _selectedTypeId == t.id
+                              ? tokens.accentPrimarySoft
+                              : tokens.bgSubtle,
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rPill,
+                          ),
+                          border: Border.all(
+                            color: _selectedTypeId == t.id
+                                ? tokens.accentPrimaryBorder
+                                : tokens.borderSubtle,
+                          ),
+                        ),
+                        child: Text(
+                          t.name,
+                          style: type.uiLabel.copyWith(
+                            fontSize: 12,
+                            color: _selectedTypeId == t.id
+                                ? tokens.accentPrimary
+                                : tokens.inkSecondary,
+                            fontWeight: _selectedTypeId == t.id
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final gbkReport = inspectGbkCompatibility(
+      '${_subjectController.text}\u000A${_bodyController.text}',
+    );
+    final referencedIds =
+        MarkdownComposeCompiler.extractReferencedAttachmentIds(
+          _bodyController.text,
+        );
+    final minChars = _formSpec?.minChars ?? 5;
+    final bodyLen = _bodyController.text.trim().runes.length;
+    final needsType =
+        isNewThread &&
+        (_formSpec?.typeRequired ?? false) &&
+        (_selectedTypeId == null || _selectedTypeId!.isEmpty);
+    final canSend =
+        !_submitting &&
+        _cooldownSeconds == 0 &&
+        !needsType &&
+        (!isNewThread || _subjectController.text.trim().isNotEmpty) &&
+        (bodyLen >= minChars || _attachments.isNotEmpty);
+
+    final trailingToolbar = <Widget>[
+      if (widget.onMinimize != null)
+        _SmallIconAction(
+          icon: FLucideIcons.minus,
+          tooltip: '最小化为草稿胶囊',
+          onTap: () {
+            _persistOnLeave();
+            widget.onMinimize!();
+          },
+        ),
+      if (widget.onToggleExpand != null)
+        _SmallIconAction(
+          icon: widget.isExpanded
+              ? FLucideIcons.minimize2
+              : FLucideIcons.maximize2,
+          tooltip: widget.isExpanded ? '还原高度' : '展开书写坞',
+          onTap: widget.onToggleExpand!,
+        ),
+      if (widget.onClose != null)
+        _SmallIconAction(
+          icon: FLucideIcons.x,
+          tooltip: '关闭（草稿自动保存）',
+          onTap: () {
+            _persistOnLeave();
+            widget.onClose!();
+          },
+        ),
+    ];
+
+    final attachmentItems = _attachments
+        .map(
+          (a) => EditorialAttachmentItem(
+            localId: a.localId,
+            filePath: a.filePath,
+            filename: a.filename,
+            sizeLabel: ComposeImageProcessor.formatBytes(a.sizeBytes),
+            insertedInBody: referencedIds.contains(a.localId),
+            optimized: a.optimized,
+            exifStripped: a.exifStripped,
+            uploading: a.status == ComposeAttachmentStatus.uploading,
+            uploaded: a.isUploaded,
+            failed: a.status == ComposeAttachmentStatus.failed,
+            progress: a.progress,
+            errorText: a.errorMessage,
+          ),
+        )
+        .toList();
+
+    final hasDraftContent =
+        _subjectController.text.trim().isNotEmpty ||
+        _bodyController.text.trim().isNotEmpty ||
+        _attachments.isNotEmpty;
+    final savedLabel = _hasUnsavedChanges
+        ? (hasDraftContent ? '离开时存草稿' : '草稿已清空')
+        : _lastSavedAt != null
+        ? '已存草稿 · ${_formatHms(_lastSavedAt!.toLocal())}'
+        : '离开时存草稿';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: widget.compact ? MainAxisSize.min : MainAxisSize.max,
+      children: <Widget>[
+        // Top toolbar (T1 single-row adaptive)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 10, 5),
+          child: EditorialComposerToolbar(
+            viewMode: _viewMode,
+            compact: widget.compact,
+            showFormatting: _showCompactFormatting,
+            onToggleFormatting: widget.compact
+                ? () => setState(
+                    () => _showCompactFormatting = !_showCompactFormatting,
+                  )
+                : null,
+            allowSplit: widget.allowSplit,
+            canAttach: _formSpec?.allowAttach ?? true,
+            attachmentCount: _attachments.length,
+            onViewModeChanged: (m) => setState(() => _viewMode = m),
+            onFormatAction: (a) {
+              _bodyController.applyFormat(a);
+              _bodyFocus.requestFocus();
+            },
+            onPickImage: _submitting ? null : _pickImages,
+            trailingActions: trailingToolbar,
+          ),
+        ),
+        Divider(height: 1, color: tokens.borderSubtle),
+
+        // New-thread subject + category row
+        if (isNewThread) ...<Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: widget.isFullModal
+                      ? DejavuThemeTokens.maxReadingWidth
+                      : double.infinity,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    TextField(
+                      key: const Key('composer_subject_input'),
+                      controller: _subjectController,
+                      focusNode: _subjectFocus,
+                      autofocus: widget.autofocus,
+                      maxLength: 80,
+                      style: type.threadHeroTitle.copyWith(fontSize: 20),
+                      decoration: InputDecoration(
+                        counterText: '',
+                        hintText: '输入主题标题…',
+                        hintStyle: type.threadHeroTitle.copyWith(
+                          fontSize: 20,
+                          color: tokens.inkMuted,
+                        ),
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                    ),
+                    _buildTypeSelector(tokens, type),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Divider(height: 1, color: tokens.borderSubtle),
+        ],
+
+        // Structured Reply ↔ Quote target bar
+        if (!isNewThread && _target != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+            child: EditorialReplyTargetBar(
+              authorName: _target!.authorName,
+              floor: _target!.floor,
+              isQuote: _targetMode == ReplyTargetMode.quote,
+              excerpt: _target!.excerpt,
+              onModeChanged: (quote) {
+                setState(() {
+                  _targetMode = quote
+                      ? ReplyTargetMode.quote
+                      : ReplyTargetMode.reply;
+                  _formSpec = null;
+                  _hasUnsavedChanges = true;
+                });
+                unawaited(_loadFormSpec());
+              },
+              onExcerptChanged: (val) {
+                setState(() {
+                  _target = _target!.copyWith(excerpt: val);
+                  _hasUnsavedChanges = true;
+                });
+              },
+              onClear: () {
+                setState(() {
+                  _target = null;
+                  _formSpec = null;
+                  _hasUnsavedChanges = true;
+                });
+                unawaited(_loadFormSpec());
+              },
+            ),
+          ),
+
+        // Status banners: offline / astral emoji warning / cooldown / errors
+        if (_isOffline)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            child: EditorialStatusBanner(
+              message: '离线撰写模式 · 内容与配图将安全保存在本地草稿箱',
+              tone: EditorialBannerTone.warn,
+              actionLabel: '重连',
+              onAction: _loadFormSpec,
+              wrapActionOnNarrow: true,
+            ),
+          ),
+        if (_formError != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            child: EditorialStatusBanner(
+              message: _formError!,
+              tone: EditorialBannerTone.danger,
+              actionLabel: '重试',
+              onAction: _loadFormSpec,
+              wrapActionOnNarrow: true,
+            ),
+          ),
+        if (gbkReport.hasAstralEmoji)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            child: EditorialStatusBanner(
+              message:
+                  '检测到 ${gbkReport.astralCount} 个 4 字节 Emoji（${gbkReport.astralChars.take(4).join()}），4D4Y 的 GBK 编码会将其转义为乱码',
+              tone: EditorialBannerTone.warn,
+              actionLabel: '一键清理',
+              wrapActionOnNarrow: true,
+              onAction: () {
+                _subjectController.text = stripAstralEmoji(
+                  _subjectController.text,
+                );
+                _bodyController.text = stripAstralEmoji(_bodyController.text);
+              },
+            ),
+          ),
+        if (_submitError != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            child: EditorialStatusBanner(
+              message: _cooldownSeconds > 0
+                  ? '发帖冷却中 · $_cooldownSeconds 秒后可一键重试（正文与已传图片已完整保留）'
+                  : _submitError!,
+              tone: _cooldownSeconds > 0
+                  ? EditorialBannerTone.warn
+                  : EditorialBannerTone.danger,
+              wrapActionOnNarrow: true,
+            ),
+          ),
+
+        // Main editor / preview / split canvas
+        if (widget.compact)
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 76, maxHeight: 152),
+            child: _viewMode == ComposerViewMode.preview
+                ? _buildPreviewCanvas(tokens, type)
+                : _buildEditorField(tokens, type),
+          )
+        else
+          Expanded(
+            child: switch (_viewMode) {
+              ComposerViewMode.write => _buildEditorField(tokens, type),
+              ComposerViewMode.preview => _buildPreviewCanvas(tokens, type),
+              ComposerViewMode.split => Row(
+                children: <Widget>[
+                  Expanded(child: _buildEditorField(tokens, type)),
+                  VerticalDivider(width: 1, color: tokens.borderSubtle),
+                  Expanded(child: _buildPreviewCanvas(tokens, type)),
+                ],
+              ),
+            },
+          ),
+
+        // Attachment strip (when attachments exist or in expanded/newThread mode)
+        if (_attachments.isNotEmpty) ...<Widget>[
+          Divider(height: 1, color: tokens.borderSubtle),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            child: EditorialAttachmentStrip(
+              items: attachmentItems,
+              optimizeEnabled: _optimizeImages,
+              onToggleOptimize: (v) => setState(() => _optimizeImages = v),
+              onInsertOrRemoveInline: _toggleInlineAttachment,
+              onRemove: _removeAttachment,
+              onRetryUpload: _submitting ? null : (_) => unawaited(_submit()),
+              dimInDarkMode: ref.watch(appSettingsProvider).dimImagesInDarkMode,
+            ),
+          ),
+        ],
+
+        // Bottom action footer
+        Divider(height: 1, color: tokens.borderSubtle),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 7, 12, 8),
+          child: LayoutBuilder(
+            builder: (context, footerConstraints) {
+              final textScale = MediaQuery.textScalerOf(context).scale(11) / 11;
+              final ultraNarrow =
+                  footerConstraints.maxWidth < 330 ||
+                  (footerConstraints.maxWidth < 390 && textScale > 1.25);
+              final compactLabel = _hasUnsavedChanges
+                  ? (hasDraftContent ? '退存草稿' : '已清空')
+                  : _lastSavedAt != null
+                  ? '已存草稿'
+                  : '退存草稿';
+              final statusText = ultraNarrow
+                  ? '$compactLabel·$bodyLen字'
+                  : '$savedLabel · $bodyLen 字${_loadingForm ? ' · 校验表单…' : ''}';
+              return Row(
+                children: <Widget>[
+                  // Draft status + char counter
+                  Container(
+                    key: const Key('composer_draft_status_dot'),
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: _hasUnsavedChanges && hasDraftContent
+                          ? tokens.semanticWarning
+                          : _lastSavedAt != null && !_hasUnsavedChanges
+                          ? tokens.semanticPositive
+                          : tokens.inkMuted,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      statusText,
+                      key: const Key('composer_draft_status_text'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.metaMono.copyWith(
+                        fontSize: 11,
+                        color: bodyLen > 0 && bodyLen < minChars
+                            ? tokens.semanticWarning
+                            : tokens.inkMuted,
+                      ),
+                    ),
+                  ),
+                  if (!widget.isMobile &&
+                      !widget.isFullModal &&
+                      !_submitting &&
+                      _cooldownSeconds == 0) ...<Widget>[
+                    const KeyCapBadge('Ctrl+Enter'),
+                    const SizedBox(width: 8),
+                  ],
+                  const SizedBox(width: 4),
+                  _SmallIconAction(
+                    icon: FLucideIcons.slidersHorizontal,
+                    tooltip: '发帖选项（签名/关注回复等）',
+                    onTap: _openOptionsSheet,
+                  ),
+                  _SmallIconAction(
+                    icon: FLucideIcons.trash2,
+                    tooltip: '丢弃草稿',
+                    onTap: _confirmDiscard,
+                  ),
+                  const SizedBox(width: 6),
+                  if (_submitting)
+                    EditorialButton(
+                      label: '取消发送',
+                      icon: FLucideIcons.square,
+                      variant: EditorialButtonVariant.subtle,
+                      compact: true,
+                      onPressed: _cancelActiveSubmit,
+                    )
+                  else
+                    EditorialButton(
+                      key: const Key('composer_submit_button'),
+                      label: _isOffline
+                          ? '暂存离线草稿'
+                          : _cooldownSeconds > 0
+                          ? '冷却 ${_cooldownSeconds}s'
+                          : (isNewThread ? '发布主题' : '发送回复'),
+                      icon: _isOffline ? FLucideIcons.save : FLucideIcons.send,
+                      compact: true,
+                      onPressed: (_isOffline || canSend) ? _submit : null,
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  static String _formatHms(DateTime dt) {
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    final s = dt.second.toString().padLeft(2, '0');
+    return '$h:$m:$s';
+  }
+}
+
+class _SmallIconAction extends StatelessWidget {
+  const _SmallIconAction({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: Icon(icon, size: 15, color: tokens.inkSecondary),
+        ),
+      ),
+    );
+  }
+}
+
+class _OptionRow extends StatelessWidget {
+  const _OptionRow({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final type = DejavuTypography.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: <Widget>[
+          Expanded(child: Text(label, style: type.uiLabel)),
+          EditorialSwitch(value: value, onChanged: onChanged),
+        ],
+      ),
+    );
+  }
+}
+
+/// Opens the centered broadsheet modal for creating a new thread (or editing a
+/// saved new-thread draft). Returns [PostSubmitResult] on successful publish.
+Future<PostSubmitResult?> openNewThreadComposerModal(
+  BuildContext context, {
+  required String boardId,
+  required String boardName,
+  ComposeDraft? initialDraft,
+}) {
+  final width = MediaQuery.sizeOf(context).width;
+  final isMobile = width < 760;
+
+  if (isMobile) {
+    return showModalBottomSheet<PostSubmitResult>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        final tokens = DejavuThemeTokens.of(sheetCtx);
+        final media = MediaQuery.of(sheetCtx);
+        return LayoutBuilder(
+          builder: (layoutCtx, constraints) {
+            final kb = media.viewInsets.bottom;
+            // `useSafeArea: true` already insets the top status bar / cutout.
+            // Keep a modest top breathing margin above the sheet while never
+            // exceeding the remaining height above the IME.
+            final maxAboveIme = (constraints.maxHeight - kb).clamp(
+              0.0,
+              constraints.maxHeight,
+            );
+            final topGap = maxAboveIme > 320 ? 12.0 : 0.0;
+            final maxSheetHeight = (maxAboveIme - topGap).clamp(
+              0.0,
+              maxAboveIme,
+            );
+            final targetHeight = (constraints.maxHeight * 0.92).clamp(
+              0.0,
+              maxSheetHeight,
+            );
+            return Padding(
+              padding: EdgeInsets.only(bottom: kb),
+              child: SizedBox(
+                key: const Key('mobile_new_thread_composer_sheet'),
+                height: targetHeight,
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(DejavuThemeTokens.rLg),
+                  ),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: tokens.bgSurface,
+                      border: Border(
+                        top: BorderSide(
+                          color: tokens.isDark
+                              ? tokens.borderStrong
+                              : tokens.borderSubtle,
+                        ),
+                      ),
+                    ),
+                    child: SafeArea(
+                      top: false,
+                      child: Column(
+                        children: <Widget>[
+                          Center(
+                            child: Container(
+                              width: 36,
+                              height: 4,
+                              margin: const EdgeInsets.only(top: 8, bottom: 2),
+                              decoration: BoxDecoration(
+                                color: tokens.borderStrong,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: EditorialComposerWorkspace(
+                              kind: ComposeDraftKind.newThread,
+                              boardId: boardId,
+                              boardName: boardName,
+                              initialDraft: initialDraft,
+                              compact: false,
+                              isMobile: true,
+                              allowSplit: false,
+                              onSubmitted: (res) =>
+                                  Navigator.of(sheetCtx).pop(res),
+                              onClose: () => Navigator.of(sheetCtx).pop(),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  return showDialog<PostSubmitResult>(
+    context: context,
+    useRootNavigator: true,
+    barrierColor: Colors.black.withValues(alpha: 0.42),
+    builder: (dialogCtx) {
+      final tokens = DejavuThemeTokens.of(dialogCtx);
+      final type = DejavuTypography.of(dialogCtx);
+      final size = MediaQuery.sizeOf(dialogCtx);
+      return Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 28),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 880,
+            maxHeight: (size.height * 0.86).clamp(460, 780),
+          ),
+          child: DejavuSurface(
+            elevated: true,
+            borderRadius: DejavuThemeTokens.rLg,
+            borderColor: tokens.isDark
+                ? tokens.borderStrong
+                : tokens.borderSubtle,
+            child: Column(
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        FLucideIcons.penLine,
+                        size: 15,
+                        color: tokens.accentPrimary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '发布新主题 · $boardName',
+                        style: type.uiLabel.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const Spacer(),
+                      const KeyCapBadge('Ctrl+Enter 发送'),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: tokens.borderSubtle),
+                Expanded(
+                  child: EditorialComposerWorkspace(
+                    kind: ComposeDraftKind.newThread,
+                    boardId: boardId,
+                    boardName: boardName,
+                    initialDraft: initialDraft,
+                    compact: false,
+                    isMobile: false,
+                    allowSplit: true,
+                    isFullModal: true,
+                    onSubmitted: (res) => Navigator.of(dialogCtx).pop(res),
+                    onClose: () => Navigator.of(dialogCtx).pop(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}

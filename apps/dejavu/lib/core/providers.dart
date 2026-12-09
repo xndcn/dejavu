@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'avatar_cache.dart';
 import 'board_directory.dart';
+import 'compose_image_processor.dart';
 import 'debug/debug_hub.dart';
 import 'discuz_reparser.dart';
 import 'forum_attachment_service.dart';
@@ -46,6 +47,7 @@ final class ThreadSelection {
     this.replyCount,
     this.openReplies = false,
     this.openAiOnEnter = false,
+    this.openComposerOnEnter = false,
     this.returnToCollections = false,
   });
 
@@ -57,6 +59,7 @@ final class ThreadSelection {
   final int? replyCount;
   final bool openReplies;
   final bool openAiOnEnter;
+  final bool openComposerOnEnter;
   final bool returnToCollections;
 }
 
@@ -138,6 +141,8 @@ final class AppDependencies {
     ImageSaveService? imageSaveService,
     ProfileStatsStore? profileStatsStore,
     CollectionsStore? collectionsStore,
+    ComposeDraftStore? composeDraftStore,
+    ComposeImageProcessor? composeImageProcessor,
     this.supportDirPath,
   }) : debugHub = debugHub ?? DebugHub(),
        imageStore = imageStore ?? ForumImageStore(null),
@@ -159,6 +164,12 @@ final class AppDependencies {
              catalog: repository.catalog,
              reparser: repository.reparser,
              tradeEnabled: () => tradeExtensionPreference(prefs),
+           ),
+       composeDraftStore = composeDraftStore ?? ComposeDraftStore(database),
+       composeImageProcessor =
+           composeImageProcessor ??
+           ComposeImageProcessor(
+             rootDirPath: supportDirPath ?? Directory.systemTemp.path,
            );
 
   final DebugHub debugHub;
@@ -185,6 +196,8 @@ final class AppDependencies {
   final SecretStore secretStore;
   final ProfileStatsStore profileStatsStore;
   final CollectionsStore collectionsStore;
+  final ComposeDraftStore composeDraftStore;
+  final ComposeImageProcessor composeImageProcessor;
   final String? supportDirPath;
 
   static Future<AppDependencies> createProduction() async {
@@ -391,6 +404,26 @@ final collectionsStoreProvider = Provider<CollectionsStore>(
   (ref) => ref.watch(appDependenciesProvider).collectionsStore,
 );
 
+final composeDraftStoreProvider = Provider<ComposeDraftStore>(
+  (ref) => ref.watch(appDependenciesProvider).composeDraftStore,
+);
+
+final composeImageProcessorProvider = Provider<ComposeImageProcessor>(
+  (ref) => ref.watch(appDependenciesProvider).composeImageProcessor,
+);
+
+/// Reactive total draft count for the active site.
+final composeDraftCountProvider = StreamProvider<int>((ref) {
+  final siteId = ref.watch(forumAdapterProvider).siteId;
+  return ref.watch(composeDraftStoreProvider).watchDraftCount(siteId);
+});
+
+/// Reactive set of thread IDs that currently have a saved reply draft.
+final draftThreadIdsProvider = StreamProvider<Set<String>>((ref) {
+  final siteId = ref.watch(forumAdapterProvider).siteId;
+  return ref.watch(composeDraftStoreProvider).watchDraftThreadIds(siteId);
+});
+
 /// Reactive set of remotely favorited thread IDs for the active site.
 final favoriteThreadIdsProvider = StreamProvider<Set<String>>(
   (ref) => ref.watch(collectionsStoreProvider).watchFavoriteThreadIds(),
@@ -432,6 +465,27 @@ final collectionsLaunchIntentProvider =
     >(
       _CollectionsLaunchIntentNotifier.new,
       name: 'collectionsLaunchIntentProvider',
+    );
+
+/// Optional deep-link launch intent into Footprint ("足迹") page
+/// (e.g. Command Palette -> 打开本地草稿箱).
+final class FootprintLaunchIntent {
+  const FootprintLaunchIntent({this.initialTabIndex = 0});
+
+  /// `0` = 阅读足迹, `1` = 本地草稿.
+  final int initialTabIndex;
+}
+
+class _FootprintLaunchIntentNotifier extends Notifier<FootprintLaunchIntent?> {
+  @override
+  FootprintLaunchIntent? build() => null;
+  void set(FootprintLaunchIntent? value) => state = value;
+}
+
+final footprintLaunchIntentProvider =
+    NotifierProvider<_FootprintLaunchIntentNotifier, FootprintLaunchIntent?>(
+      _FootprintLaunchIntentNotifier.new,
+      name: 'footprintLaunchIntentProvider',
     );
 
 /// Keyboard/Escape handle registered by the active Collections page so global

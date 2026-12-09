@@ -182,6 +182,45 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         },
       ),
       PaletteCommand(
+        id: 'nav_local_drafts',
+        group: '导航',
+        title: '打开本地草稿箱',
+        keywords: 'draft drafts compose 草稿 本地草稿箱 发帖 回帖',
+        icon: FLucideIcons.fileEdit,
+        onRun: () {
+          ref
+              .read(footprintLaunchIntentProvider.notifier)
+              .set(const FootprintLaunchIntent(initialTabIndex: 1));
+          ref
+              .read(meWorkspaceSectionProvider.notifier)
+              .set(MeWorkspaceSection.footprint);
+          ref.read(activeNavTabProvider.notifier).set(2);
+        },
+      ),
+      if (feedHandle.openNewThread != null)
+        PaletteCommand(
+          id: 'act_new_thread',
+          group: '发帖',
+          title: '在当前版块发布新主题',
+          keywords: 'new thread post compose 发帖 发新帖 新主题',
+          icon: FLucideIcons.penLine,
+          shortcutHint: 'Shift+N',
+          onRun: () {
+            ref.read(activeNavTabProvider.notifier).set(0);
+            feedHandle.openNewThread?.call();
+          },
+        ),
+      if (hasSelection && readerHandle.openReplyComposer != null)
+        PaletteCommand(
+          id: 'act_quick_reply',
+          group: '阅读',
+          title: '打开当前主题快速回复',
+          keywords: 'reply compose comment 回复 写回复 回帖',
+          icon: FLucideIcons.reply,
+          shortcutHint: 'Shift+R',
+          onRun: () => readerHandle.openReplyComposer?.call(),
+        ),
+      PaletteCommand(
         id: 'nav_settings',
         group: '导航',
         title: '打开偏好设置与 Token 账本',

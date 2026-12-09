@@ -13920,6 +13920,1137 @@ class LocalPostNoteTableCompanion extends UpdateCompanion<LocalPostNoteRow> {
   }
 }
 
+class $ComposeDraftTableTable extends ComposeDraftTable
+    with TableInfo<$ComposeDraftTableTable, ComposeDraftRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ComposeDraftTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _boardIdMeta = const VerificationMeta(
+    'boardId',
+  );
+  @override
+  late final GeneratedColumn<String> boardId = GeneratedColumn<String>(
+    'board_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _boardNameMeta = const VerificationMeta(
+    'boardName',
+  );
+  @override
+  late final GeneratedColumn<String> boardName = GeneratedColumn<String>(
+    'board_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<String> threadId = GeneratedColumn<String>(
+    'thread_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _threadTitleMeta = const VerificationMeta(
+    'threadTitle',
+  );
+  @override
+  late final GeneratedColumn<String> threadTitle = GeneratedColumn<String>(
+    'thread_title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _typeIdMeta = const VerificationMeta('typeId');
+  @override
+  late final GeneratedColumn<String> typeId = GeneratedColumn<String>(
+    'type_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _subjectMeta = const VerificationMeta(
+    'subject',
+  );
+  @override
+  late final GeneratedColumn<String> subject = GeneratedColumn<String>(
+    'subject',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _markdownBodyMeta = const VerificationMeta(
+    'markdownBody',
+  );
+  @override
+  late final GeneratedColumn<String> markdownBody = GeneratedColumn<String>(
+    'markdown_body',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _targetPostIdMeta = const VerificationMeta(
+    'targetPostId',
+  );
+  @override
+  late final GeneratedColumn<String> targetPostId = GeneratedColumn<String>(
+    'target_post_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _targetFloorMeta = const VerificationMeta(
+    'targetFloor',
+  );
+  @override
+  late final GeneratedColumn<int> targetFloor = GeneratedColumn<int>(
+    'target_floor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _targetAuthorMeta = const VerificationMeta(
+    'targetAuthor',
+  );
+  @override
+  late final GeneratedColumn<String> targetAuthor = GeneratedColumn<String>(
+    'target_author',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _targetTimeTextMeta = const VerificationMeta(
+    'targetTimeText',
+  );
+  @override
+  late final GeneratedColumn<String> targetTimeText = GeneratedColumn<String>(
+    'target_time_text',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _targetExcerptMeta = const VerificationMeta(
+    'targetExcerpt',
+  );
+  @override
+  late final GeneratedColumn<String> targetExcerpt = GeneratedColumn<String>(
+    'target_excerpt',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _targetModeMeta = const VerificationMeta(
+    'targetMode',
+  );
+  @override
+  late final GeneratedColumn<String> targetMode = GeneratedColumn<String>(
+    'target_mode',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('reply'),
+  );
+  static const VerificationMeta _attachmentsJsonMeta = const VerificationMeta(
+    'attachmentsJson',
+  );
+  @override
+  late final GeneratedColumn<String> attachmentsJson = GeneratedColumn<String>(
+    'attachments_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _optionsJsonMeta = const VerificationMeta(
+    'optionsJson',
+  );
+  @override
+  late final GeneratedColumn<String> optionsJson = GeneratedColumn<String>(
+    'options_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _updatedAtMsMeta = const VerificationMeta(
+    'updatedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtMs = GeneratedColumn<int>(
+    'updated_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMsMeta = const VerificationMeta(
+    'createdAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> createdAtMs = GeneratedColumn<int>(
+    'created_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    siteId,
+    kind,
+    boardId,
+    boardName,
+    threadId,
+    threadTitle,
+    typeId,
+    subject,
+    markdownBody,
+    targetPostId,
+    targetFloor,
+    targetAuthor,
+    targetTimeText,
+    targetExcerpt,
+    targetMode,
+    attachmentsJson,
+    optionsJson,
+    updatedAtMs,
+    createdAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'compose_draft';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ComposeDraftRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('board_id')) {
+      context.handle(
+        _boardIdMeta,
+        boardId.isAcceptableOrUnknown(data['board_id']!, _boardIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_boardIdMeta);
+    }
+    if (data.containsKey('board_name')) {
+      context.handle(
+        _boardNameMeta,
+        boardName.isAcceptableOrUnknown(data['board_name']!, _boardNameMeta),
+      );
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    }
+    if (data.containsKey('thread_title')) {
+      context.handle(
+        _threadTitleMeta,
+        threadTitle.isAcceptableOrUnknown(
+          data['thread_title']!,
+          _threadTitleMeta,
+        ),
+      );
+    }
+    if (data.containsKey('type_id')) {
+      context.handle(
+        _typeIdMeta,
+        typeId.isAcceptableOrUnknown(data['type_id']!, _typeIdMeta),
+      );
+    }
+    if (data.containsKey('subject')) {
+      context.handle(
+        _subjectMeta,
+        subject.isAcceptableOrUnknown(data['subject']!, _subjectMeta),
+      );
+    }
+    if (data.containsKey('markdown_body')) {
+      context.handle(
+        _markdownBodyMeta,
+        markdownBody.isAcceptableOrUnknown(
+          data['markdown_body']!,
+          _markdownBodyMeta,
+        ),
+      );
+    }
+    if (data.containsKey('target_post_id')) {
+      context.handle(
+        _targetPostIdMeta,
+        targetPostId.isAcceptableOrUnknown(
+          data['target_post_id']!,
+          _targetPostIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('target_floor')) {
+      context.handle(
+        _targetFloorMeta,
+        targetFloor.isAcceptableOrUnknown(
+          data['target_floor']!,
+          _targetFloorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('target_author')) {
+      context.handle(
+        _targetAuthorMeta,
+        targetAuthor.isAcceptableOrUnknown(
+          data['target_author']!,
+          _targetAuthorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('target_time_text')) {
+      context.handle(
+        _targetTimeTextMeta,
+        targetTimeText.isAcceptableOrUnknown(
+          data['target_time_text']!,
+          _targetTimeTextMeta,
+        ),
+      );
+    }
+    if (data.containsKey('target_excerpt')) {
+      context.handle(
+        _targetExcerptMeta,
+        targetExcerpt.isAcceptableOrUnknown(
+          data['target_excerpt']!,
+          _targetExcerptMeta,
+        ),
+      );
+    }
+    if (data.containsKey('target_mode')) {
+      context.handle(
+        _targetModeMeta,
+        targetMode.isAcceptableOrUnknown(data['target_mode']!, _targetModeMeta),
+      );
+    }
+    if (data.containsKey('attachments_json')) {
+      context.handle(
+        _attachmentsJsonMeta,
+        attachmentsJson.isAcceptableOrUnknown(
+          data['attachments_json']!,
+          _attachmentsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('options_json')) {
+      context.handle(
+        _optionsJsonMeta,
+        optionsJson.isAcceptableOrUnknown(
+          data['options_json']!,
+          _optionsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updated_at_ms')) {
+      context.handle(
+        _updatedAtMsMeta,
+        updatedAtMs.isAcceptableOrUnknown(
+          data['updated_at_ms']!,
+          _updatedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMsMeta);
+    }
+    if (data.containsKey('created_at_ms')) {
+      context.handle(
+        _createdAtMsMeta,
+        createdAtMs.isAcceptableOrUnknown(
+          data['created_at_ms']!,
+          _createdAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ComposeDraftRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ComposeDraftRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      boardId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}board_id'],
+      )!,
+      boardName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}board_name'],
+      )!,
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_id'],
+      ),
+      threadTitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_title'],
+      )!,
+      typeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}type_id'],
+      ),
+      subject: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}subject'],
+      )!,
+      markdownBody: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}markdown_body'],
+      )!,
+      targetPostId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_post_id'],
+      ),
+      targetFloor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}target_floor'],
+      ),
+      targetAuthor: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_author'],
+      ),
+      targetTimeText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_time_text'],
+      ),
+      targetExcerpt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_excerpt'],
+      )!,
+      targetMode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_mode'],
+      )!,
+      attachmentsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}attachments_json'],
+      )!,
+      optionsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}options_json'],
+      )!,
+      updatedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_ms'],
+      )!,
+      createdAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $ComposeDraftTableTable createAlias(String alias) {
+    return $ComposeDraftTableTable(attachedDatabase, alias);
+  }
+}
+
+class ComposeDraftRow extends DataClass implements Insertable<ComposeDraftRow> {
+  final String id;
+  final String siteId;
+  final String kind;
+  final String boardId;
+  final String boardName;
+  final String? threadId;
+  final String threadTitle;
+  final String? typeId;
+  final String subject;
+  final String markdownBody;
+  final String? targetPostId;
+  final int? targetFloor;
+  final String? targetAuthor;
+  final String? targetTimeText;
+  final String targetExcerpt;
+  final String targetMode;
+  final String attachmentsJson;
+  final String optionsJson;
+  final int updatedAtMs;
+  final int createdAtMs;
+  const ComposeDraftRow({
+    required this.id,
+    required this.siteId,
+    required this.kind,
+    required this.boardId,
+    required this.boardName,
+    this.threadId,
+    required this.threadTitle,
+    this.typeId,
+    required this.subject,
+    required this.markdownBody,
+    this.targetPostId,
+    this.targetFloor,
+    this.targetAuthor,
+    this.targetTimeText,
+    required this.targetExcerpt,
+    required this.targetMode,
+    required this.attachmentsJson,
+    required this.optionsJson,
+    required this.updatedAtMs,
+    required this.createdAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['site_id'] = Variable<String>(siteId);
+    map['kind'] = Variable<String>(kind);
+    map['board_id'] = Variable<String>(boardId);
+    map['board_name'] = Variable<String>(boardName);
+    if (!nullToAbsent || threadId != null) {
+      map['thread_id'] = Variable<String>(threadId);
+    }
+    map['thread_title'] = Variable<String>(threadTitle);
+    if (!nullToAbsent || typeId != null) {
+      map['type_id'] = Variable<String>(typeId);
+    }
+    map['subject'] = Variable<String>(subject);
+    map['markdown_body'] = Variable<String>(markdownBody);
+    if (!nullToAbsent || targetPostId != null) {
+      map['target_post_id'] = Variable<String>(targetPostId);
+    }
+    if (!nullToAbsent || targetFloor != null) {
+      map['target_floor'] = Variable<int>(targetFloor);
+    }
+    if (!nullToAbsent || targetAuthor != null) {
+      map['target_author'] = Variable<String>(targetAuthor);
+    }
+    if (!nullToAbsent || targetTimeText != null) {
+      map['target_time_text'] = Variable<String>(targetTimeText);
+    }
+    map['target_excerpt'] = Variable<String>(targetExcerpt);
+    map['target_mode'] = Variable<String>(targetMode);
+    map['attachments_json'] = Variable<String>(attachmentsJson);
+    map['options_json'] = Variable<String>(optionsJson);
+    map['updated_at_ms'] = Variable<int>(updatedAtMs);
+    map['created_at_ms'] = Variable<int>(createdAtMs);
+    return map;
+  }
+
+  ComposeDraftTableCompanion toCompanion(bool nullToAbsent) {
+    return ComposeDraftTableCompanion(
+      id: Value(id),
+      siteId: Value(siteId),
+      kind: Value(kind),
+      boardId: Value(boardId),
+      boardName: Value(boardName),
+      threadId: threadId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(threadId),
+      threadTitle: Value(threadTitle),
+      typeId: typeId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(typeId),
+      subject: Value(subject),
+      markdownBody: Value(markdownBody),
+      targetPostId: targetPostId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(targetPostId),
+      targetFloor: targetFloor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(targetFloor),
+      targetAuthor: targetAuthor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(targetAuthor),
+      targetTimeText: targetTimeText == null && nullToAbsent
+          ? const Value.absent()
+          : Value(targetTimeText),
+      targetExcerpt: Value(targetExcerpt),
+      targetMode: Value(targetMode),
+      attachmentsJson: Value(attachmentsJson),
+      optionsJson: Value(optionsJson),
+      updatedAtMs: Value(updatedAtMs),
+      createdAtMs: Value(createdAtMs),
+    );
+  }
+
+  factory ComposeDraftRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ComposeDraftRow(
+      id: serializer.fromJson<String>(json['id']),
+      siteId: serializer.fromJson<String>(json['siteId']),
+      kind: serializer.fromJson<String>(json['kind']),
+      boardId: serializer.fromJson<String>(json['boardId']),
+      boardName: serializer.fromJson<String>(json['boardName']),
+      threadId: serializer.fromJson<String?>(json['threadId']),
+      threadTitle: serializer.fromJson<String>(json['threadTitle']),
+      typeId: serializer.fromJson<String?>(json['typeId']),
+      subject: serializer.fromJson<String>(json['subject']),
+      markdownBody: serializer.fromJson<String>(json['markdownBody']),
+      targetPostId: serializer.fromJson<String?>(json['targetPostId']),
+      targetFloor: serializer.fromJson<int?>(json['targetFloor']),
+      targetAuthor: serializer.fromJson<String?>(json['targetAuthor']),
+      targetTimeText: serializer.fromJson<String?>(json['targetTimeText']),
+      targetExcerpt: serializer.fromJson<String>(json['targetExcerpt']),
+      targetMode: serializer.fromJson<String>(json['targetMode']),
+      attachmentsJson: serializer.fromJson<String>(json['attachmentsJson']),
+      optionsJson: serializer.fromJson<String>(json['optionsJson']),
+      updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
+      createdAtMs: serializer.fromJson<int>(json['createdAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'siteId': serializer.toJson<String>(siteId),
+      'kind': serializer.toJson<String>(kind),
+      'boardId': serializer.toJson<String>(boardId),
+      'boardName': serializer.toJson<String>(boardName),
+      'threadId': serializer.toJson<String?>(threadId),
+      'threadTitle': serializer.toJson<String>(threadTitle),
+      'typeId': serializer.toJson<String?>(typeId),
+      'subject': serializer.toJson<String>(subject),
+      'markdownBody': serializer.toJson<String>(markdownBody),
+      'targetPostId': serializer.toJson<String?>(targetPostId),
+      'targetFloor': serializer.toJson<int?>(targetFloor),
+      'targetAuthor': serializer.toJson<String?>(targetAuthor),
+      'targetTimeText': serializer.toJson<String?>(targetTimeText),
+      'targetExcerpt': serializer.toJson<String>(targetExcerpt),
+      'targetMode': serializer.toJson<String>(targetMode),
+      'attachmentsJson': serializer.toJson<String>(attachmentsJson),
+      'optionsJson': serializer.toJson<String>(optionsJson),
+      'updatedAtMs': serializer.toJson<int>(updatedAtMs),
+      'createdAtMs': serializer.toJson<int>(createdAtMs),
+    };
+  }
+
+  ComposeDraftRow copyWith({
+    String? id,
+    String? siteId,
+    String? kind,
+    String? boardId,
+    String? boardName,
+    Value<String?> threadId = const Value.absent(),
+    String? threadTitle,
+    Value<String?> typeId = const Value.absent(),
+    String? subject,
+    String? markdownBody,
+    Value<String?> targetPostId = const Value.absent(),
+    Value<int?> targetFloor = const Value.absent(),
+    Value<String?> targetAuthor = const Value.absent(),
+    Value<String?> targetTimeText = const Value.absent(),
+    String? targetExcerpt,
+    String? targetMode,
+    String? attachmentsJson,
+    String? optionsJson,
+    int? updatedAtMs,
+    int? createdAtMs,
+  }) => ComposeDraftRow(
+    id: id ?? this.id,
+    siteId: siteId ?? this.siteId,
+    kind: kind ?? this.kind,
+    boardId: boardId ?? this.boardId,
+    boardName: boardName ?? this.boardName,
+    threadId: threadId.present ? threadId.value : this.threadId,
+    threadTitle: threadTitle ?? this.threadTitle,
+    typeId: typeId.present ? typeId.value : this.typeId,
+    subject: subject ?? this.subject,
+    markdownBody: markdownBody ?? this.markdownBody,
+    targetPostId: targetPostId.present ? targetPostId.value : this.targetPostId,
+    targetFloor: targetFloor.present ? targetFloor.value : this.targetFloor,
+    targetAuthor: targetAuthor.present ? targetAuthor.value : this.targetAuthor,
+    targetTimeText: targetTimeText.present
+        ? targetTimeText.value
+        : this.targetTimeText,
+    targetExcerpt: targetExcerpt ?? this.targetExcerpt,
+    targetMode: targetMode ?? this.targetMode,
+    attachmentsJson: attachmentsJson ?? this.attachmentsJson,
+    optionsJson: optionsJson ?? this.optionsJson,
+    updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+    createdAtMs: createdAtMs ?? this.createdAtMs,
+  );
+  ComposeDraftRow copyWithCompanion(ComposeDraftTableCompanion data) {
+    return ComposeDraftRow(
+      id: data.id.present ? data.id.value : this.id,
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      boardId: data.boardId.present ? data.boardId.value : this.boardId,
+      boardName: data.boardName.present ? data.boardName.value : this.boardName,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      threadTitle: data.threadTitle.present
+          ? data.threadTitle.value
+          : this.threadTitle,
+      typeId: data.typeId.present ? data.typeId.value : this.typeId,
+      subject: data.subject.present ? data.subject.value : this.subject,
+      markdownBody: data.markdownBody.present
+          ? data.markdownBody.value
+          : this.markdownBody,
+      targetPostId: data.targetPostId.present
+          ? data.targetPostId.value
+          : this.targetPostId,
+      targetFloor: data.targetFloor.present
+          ? data.targetFloor.value
+          : this.targetFloor,
+      targetAuthor: data.targetAuthor.present
+          ? data.targetAuthor.value
+          : this.targetAuthor,
+      targetTimeText: data.targetTimeText.present
+          ? data.targetTimeText.value
+          : this.targetTimeText,
+      targetExcerpt: data.targetExcerpt.present
+          ? data.targetExcerpt.value
+          : this.targetExcerpt,
+      targetMode: data.targetMode.present
+          ? data.targetMode.value
+          : this.targetMode,
+      attachmentsJson: data.attachmentsJson.present
+          ? data.attachmentsJson.value
+          : this.attachmentsJson,
+      optionsJson: data.optionsJson.present
+          ? data.optionsJson.value
+          : this.optionsJson,
+      updatedAtMs: data.updatedAtMs.present
+          ? data.updatedAtMs.value
+          : this.updatedAtMs,
+      createdAtMs: data.createdAtMs.present
+          ? data.createdAtMs.value
+          : this.createdAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ComposeDraftRow(')
+          ..write('id: $id, ')
+          ..write('siteId: $siteId, ')
+          ..write('kind: $kind, ')
+          ..write('boardId: $boardId, ')
+          ..write('boardName: $boardName, ')
+          ..write('threadId: $threadId, ')
+          ..write('threadTitle: $threadTitle, ')
+          ..write('typeId: $typeId, ')
+          ..write('subject: $subject, ')
+          ..write('markdownBody: $markdownBody, ')
+          ..write('targetPostId: $targetPostId, ')
+          ..write('targetFloor: $targetFloor, ')
+          ..write('targetAuthor: $targetAuthor, ')
+          ..write('targetTimeText: $targetTimeText, ')
+          ..write('targetExcerpt: $targetExcerpt, ')
+          ..write('targetMode: $targetMode, ')
+          ..write('attachmentsJson: $attachmentsJson, ')
+          ..write('optionsJson: $optionsJson, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
+          ..write('createdAtMs: $createdAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    siteId,
+    kind,
+    boardId,
+    boardName,
+    threadId,
+    threadTitle,
+    typeId,
+    subject,
+    markdownBody,
+    targetPostId,
+    targetFloor,
+    targetAuthor,
+    targetTimeText,
+    targetExcerpt,
+    targetMode,
+    attachmentsJson,
+    optionsJson,
+    updatedAtMs,
+    createdAtMs,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ComposeDraftRow &&
+          other.id == this.id &&
+          other.siteId == this.siteId &&
+          other.kind == this.kind &&
+          other.boardId == this.boardId &&
+          other.boardName == this.boardName &&
+          other.threadId == this.threadId &&
+          other.threadTitle == this.threadTitle &&
+          other.typeId == this.typeId &&
+          other.subject == this.subject &&
+          other.markdownBody == this.markdownBody &&
+          other.targetPostId == this.targetPostId &&
+          other.targetFloor == this.targetFloor &&
+          other.targetAuthor == this.targetAuthor &&
+          other.targetTimeText == this.targetTimeText &&
+          other.targetExcerpt == this.targetExcerpt &&
+          other.targetMode == this.targetMode &&
+          other.attachmentsJson == this.attachmentsJson &&
+          other.optionsJson == this.optionsJson &&
+          other.updatedAtMs == this.updatedAtMs &&
+          other.createdAtMs == this.createdAtMs);
+}
+
+class ComposeDraftTableCompanion extends UpdateCompanion<ComposeDraftRow> {
+  final Value<String> id;
+  final Value<String> siteId;
+  final Value<String> kind;
+  final Value<String> boardId;
+  final Value<String> boardName;
+  final Value<String?> threadId;
+  final Value<String> threadTitle;
+  final Value<String?> typeId;
+  final Value<String> subject;
+  final Value<String> markdownBody;
+  final Value<String?> targetPostId;
+  final Value<int?> targetFloor;
+  final Value<String?> targetAuthor;
+  final Value<String?> targetTimeText;
+  final Value<String> targetExcerpt;
+  final Value<String> targetMode;
+  final Value<String> attachmentsJson;
+  final Value<String> optionsJson;
+  final Value<int> updatedAtMs;
+  final Value<int> createdAtMs;
+  final Value<int> rowid;
+  const ComposeDraftTableCompanion({
+    this.id = const Value.absent(),
+    this.siteId = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.boardId = const Value.absent(),
+    this.boardName = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.threadTitle = const Value.absent(),
+    this.typeId = const Value.absent(),
+    this.subject = const Value.absent(),
+    this.markdownBody = const Value.absent(),
+    this.targetPostId = const Value.absent(),
+    this.targetFloor = const Value.absent(),
+    this.targetAuthor = const Value.absent(),
+    this.targetTimeText = const Value.absent(),
+    this.targetExcerpt = const Value.absent(),
+    this.targetMode = const Value.absent(),
+    this.attachmentsJson = const Value.absent(),
+    this.optionsJson = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
+    this.createdAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ComposeDraftTableCompanion.insert({
+    required String id,
+    required String siteId,
+    required String kind,
+    required String boardId,
+    this.boardName = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.threadTitle = const Value.absent(),
+    this.typeId = const Value.absent(),
+    this.subject = const Value.absent(),
+    this.markdownBody = const Value.absent(),
+    this.targetPostId = const Value.absent(),
+    this.targetFloor = const Value.absent(),
+    this.targetAuthor = const Value.absent(),
+    this.targetTimeText = const Value.absent(),
+    this.targetExcerpt = const Value.absent(),
+    this.targetMode = const Value.absent(),
+    this.attachmentsJson = const Value.absent(),
+    this.optionsJson = const Value.absent(),
+    required int updatedAtMs,
+    required int createdAtMs,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       siteId = Value(siteId),
+       kind = Value(kind),
+       boardId = Value(boardId),
+       updatedAtMs = Value(updatedAtMs),
+       createdAtMs = Value(createdAtMs);
+  static Insertable<ComposeDraftRow> custom({
+    Expression<String>? id,
+    Expression<String>? siteId,
+    Expression<String>? kind,
+    Expression<String>? boardId,
+    Expression<String>? boardName,
+    Expression<String>? threadId,
+    Expression<String>? threadTitle,
+    Expression<String>? typeId,
+    Expression<String>? subject,
+    Expression<String>? markdownBody,
+    Expression<String>? targetPostId,
+    Expression<int>? targetFloor,
+    Expression<String>? targetAuthor,
+    Expression<String>? targetTimeText,
+    Expression<String>? targetExcerpt,
+    Expression<String>? targetMode,
+    Expression<String>? attachmentsJson,
+    Expression<String>? optionsJson,
+    Expression<int>? updatedAtMs,
+    Expression<int>? createdAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (siteId != null) 'site_id': siteId,
+      if (kind != null) 'kind': kind,
+      if (boardId != null) 'board_id': boardId,
+      if (boardName != null) 'board_name': boardName,
+      if (threadId != null) 'thread_id': threadId,
+      if (threadTitle != null) 'thread_title': threadTitle,
+      if (typeId != null) 'type_id': typeId,
+      if (subject != null) 'subject': subject,
+      if (markdownBody != null) 'markdown_body': markdownBody,
+      if (targetPostId != null) 'target_post_id': targetPostId,
+      if (targetFloor != null) 'target_floor': targetFloor,
+      if (targetAuthor != null) 'target_author': targetAuthor,
+      if (targetTimeText != null) 'target_time_text': targetTimeText,
+      if (targetExcerpt != null) 'target_excerpt': targetExcerpt,
+      if (targetMode != null) 'target_mode': targetMode,
+      if (attachmentsJson != null) 'attachments_json': attachmentsJson,
+      if (optionsJson != null) 'options_json': optionsJson,
+      if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
+      if (createdAtMs != null) 'created_at_ms': createdAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ComposeDraftTableCompanion copyWith({
+    Value<String>? id,
+    Value<String>? siteId,
+    Value<String>? kind,
+    Value<String>? boardId,
+    Value<String>? boardName,
+    Value<String?>? threadId,
+    Value<String>? threadTitle,
+    Value<String?>? typeId,
+    Value<String>? subject,
+    Value<String>? markdownBody,
+    Value<String?>? targetPostId,
+    Value<int?>? targetFloor,
+    Value<String?>? targetAuthor,
+    Value<String?>? targetTimeText,
+    Value<String>? targetExcerpt,
+    Value<String>? targetMode,
+    Value<String>? attachmentsJson,
+    Value<String>? optionsJson,
+    Value<int>? updatedAtMs,
+    Value<int>? createdAtMs,
+    Value<int>? rowid,
+  }) {
+    return ComposeDraftTableCompanion(
+      id: id ?? this.id,
+      siteId: siteId ?? this.siteId,
+      kind: kind ?? this.kind,
+      boardId: boardId ?? this.boardId,
+      boardName: boardName ?? this.boardName,
+      threadId: threadId ?? this.threadId,
+      threadTitle: threadTitle ?? this.threadTitle,
+      typeId: typeId ?? this.typeId,
+      subject: subject ?? this.subject,
+      markdownBody: markdownBody ?? this.markdownBody,
+      targetPostId: targetPostId ?? this.targetPostId,
+      targetFloor: targetFloor ?? this.targetFloor,
+      targetAuthor: targetAuthor ?? this.targetAuthor,
+      targetTimeText: targetTimeText ?? this.targetTimeText,
+      targetExcerpt: targetExcerpt ?? this.targetExcerpt,
+      targetMode: targetMode ?? this.targetMode,
+      attachmentsJson: attachmentsJson ?? this.attachmentsJson,
+      optionsJson: optionsJson ?? this.optionsJson,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+      createdAtMs: createdAtMs ?? this.createdAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (boardId.present) {
+      map['board_id'] = Variable<String>(boardId.value);
+    }
+    if (boardName.present) {
+      map['board_name'] = Variable<String>(boardName.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<String>(threadId.value);
+    }
+    if (threadTitle.present) {
+      map['thread_title'] = Variable<String>(threadTitle.value);
+    }
+    if (typeId.present) {
+      map['type_id'] = Variable<String>(typeId.value);
+    }
+    if (subject.present) {
+      map['subject'] = Variable<String>(subject.value);
+    }
+    if (markdownBody.present) {
+      map['markdown_body'] = Variable<String>(markdownBody.value);
+    }
+    if (targetPostId.present) {
+      map['target_post_id'] = Variable<String>(targetPostId.value);
+    }
+    if (targetFloor.present) {
+      map['target_floor'] = Variable<int>(targetFloor.value);
+    }
+    if (targetAuthor.present) {
+      map['target_author'] = Variable<String>(targetAuthor.value);
+    }
+    if (targetTimeText.present) {
+      map['target_time_text'] = Variable<String>(targetTimeText.value);
+    }
+    if (targetExcerpt.present) {
+      map['target_excerpt'] = Variable<String>(targetExcerpt.value);
+    }
+    if (targetMode.present) {
+      map['target_mode'] = Variable<String>(targetMode.value);
+    }
+    if (attachmentsJson.present) {
+      map['attachments_json'] = Variable<String>(attachmentsJson.value);
+    }
+    if (optionsJson.present) {
+      map['options_json'] = Variable<String>(optionsJson.value);
+    }
+    if (updatedAtMs.present) {
+      map['updated_at_ms'] = Variable<int>(updatedAtMs.value);
+    }
+    if (createdAtMs.present) {
+      map['created_at_ms'] = Variable<int>(createdAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ComposeDraftTableCompanion(')
+          ..write('id: $id, ')
+          ..write('siteId: $siteId, ')
+          ..write('kind: $kind, ')
+          ..write('boardId: $boardId, ')
+          ..write('boardName: $boardName, ')
+          ..write('threadId: $threadId, ')
+          ..write('threadTitle: $threadTitle, ')
+          ..write('typeId: $typeId, ')
+          ..write('subject: $subject, ')
+          ..write('markdownBody: $markdownBody, ')
+          ..write('targetPostId: $targetPostId, ')
+          ..write('targetFloor: $targetFloor, ')
+          ..write('targetAuthor: $targetAuthor, ')
+          ..write('targetTimeText: $targetTimeText, ')
+          ..write('targetExcerpt: $targetExcerpt, ')
+          ..write('targetMode: $targetMode, ')
+          ..write('attachmentsJson: $attachmentsJson, ')
+          ..write('optionsJson: $optionsJson, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
+          ..write('createdAtMs: $createdAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$DejavuDatabase extends GeneratedDatabase {
   _$DejavuDatabase(QueryExecutor e) : super(e);
   $DejavuDatabaseManager get managers => $DejavuDatabaseManager(this);
@@ -13968,6 +15099,8 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
       $ForumFavoriteThreadTableTable(this);
   late final $LocalPostNoteTableTable localPostNoteTable =
       $LocalPostNoteTableTable(this);
+  late final $ComposeDraftTableTable composeDraftTable =
+      $ComposeDraftTableTable(this);
   late final Index postCacheThreadIdx = Index(
     'post_cache_thread_idx',
     'CREATE INDEX post_cache_thread_idx ON post_cache (site_id, thread_id, sort_key)',
@@ -14000,6 +15133,14 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     'local_post_note_saved_idx',
     'CREATE INDEX local_post_note_saved_idx ON local_post_note (site_id, saved_at_ms)',
   );
+  late final Index composeDraftSiteUpdatedIdx = Index(
+    'compose_draft_site_updated_idx',
+    'CREATE INDEX compose_draft_site_updated_idx ON compose_draft (site_id, updated_at_ms)',
+  );
+  late final Index composeDraftLookupIdx = Index(
+    'compose_draft_lookup_idx',
+    'CREATE INDEX compose_draft_lookup_idx ON compose_draft (site_id, kind, thread_id)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -14027,6 +15168,7 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     aiLivingArtifactTable,
     forumFavoriteThreadTable,
     localPostNoteTable,
+    composeDraftTable,
     postCacheThreadIdx,
     aiHotRadarLookupIdx,
     llmUsageLogTsIdx,
@@ -14035,6 +15177,8 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     forumFavoriteThreadOrderIdx,
     localPostNoteThreadIdx,
     localPostNoteSavedIdx,
+    composeDraftSiteUpdatedIdx,
+    composeDraftLookupIdx,
   ];
 }
 
@@ -21281,6 +22425,537 @@ typedef $$LocalPostNoteTableTableProcessedTableManager =
       LocalPostNoteRow,
       PrefetchHooks Function()
     >;
+typedef $$ComposeDraftTableTableCreateCompanionBuilder =
+    ComposeDraftTableCompanion Function({
+      required String id,
+      required String siteId,
+      required String kind,
+      required String boardId,
+      Value<String> boardName,
+      Value<String?> threadId,
+      Value<String> threadTitle,
+      Value<String?> typeId,
+      Value<String> subject,
+      Value<String> markdownBody,
+      Value<String?> targetPostId,
+      Value<int?> targetFloor,
+      Value<String?> targetAuthor,
+      Value<String?> targetTimeText,
+      Value<String> targetExcerpt,
+      Value<String> targetMode,
+      Value<String> attachmentsJson,
+      Value<String> optionsJson,
+      required int updatedAtMs,
+      required int createdAtMs,
+      Value<int> rowid,
+    });
+typedef $$ComposeDraftTableTableUpdateCompanionBuilder =
+    ComposeDraftTableCompanion Function({
+      Value<String> id,
+      Value<String> siteId,
+      Value<String> kind,
+      Value<String> boardId,
+      Value<String> boardName,
+      Value<String?> threadId,
+      Value<String> threadTitle,
+      Value<String?> typeId,
+      Value<String> subject,
+      Value<String> markdownBody,
+      Value<String?> targetPostId,
+      Value<int?> targetFloor,
+      Value<String?> targetAuthor,
+      Value<String?> targetTimeText,
+      Value<String> targetExcerpt,
+      Value<String> targetMode,
+      Value<String> attachmentsJson,
+      Value<String> optionsJson,
+      Value<int> updatedAtMs,
+      Value<int> createdAtMs,
+      Value<int> rowid,
+    });
+
+class $$ComposeDraftTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $ComposeDraftTableTable> {
+  $$ComposeDraftTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get boardId => $composableBuilder(
+    column: $table.boardId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get boardName => $composableBuilder(
+    column: $table.boardName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadTitle => $composableBuilder(
+    column: $table.threadTitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get typeId => $composableBuilder(
+    column: $table.typeId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get subject => $composableBuilder(
+    column: $table.subject,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get markdownBody => $composableBuilder(
+    column: $table.markdownBody,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get targetPostId => $composableBuilder(
+    column: $table.targetPostId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get targetFloor => $composableBuilder(
+    column: $table.targetFloor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get targetAuthor => $composableBuilder(
+    column: $table.targetAuthor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get targetTimeText => $composableBuilder(
+    column: $table.targetTimeText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get targetExcerpt => $composableBuilder(
+    column: $table.targetExcerpt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get targetMode => $composableBuilder(
+    column: $table.targetMode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get attachmentsJson => $composableBuilder(
+    column: $table.attachmentsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get optionsJson => $composableBuilder(
+    column: $table.optionsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ComposeDraftTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $ComposeDraftTableTable> {
+  $$ComposeDraftTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get boardId => $composableBuilder(
+    column: $table.boardId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get boardName => $composableBuilder(
+    column: $table.boardName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadTitle => $composableBuilder(
+    column: $table.threadTitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get typeId => $composableBuilder(
+    column: $table.typeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get subject => $composableBuilder(
+    column: $table.subject,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get markdownBody => $composableBuilder(
+    column: $table.markdownBody,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get targetPostId => $composableBuilder(
+    column: $table.targetPostId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get targetFloor => $composableBuilder(
+    column: $table.targetFloor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get targetAuthor => $composableBuilder(
+    column: $table.targetAuthor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get targetTimeText => $composableBuilder(
+    column: $table.targetTimeText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get targetExcerpt => $composableBuilder(
+    column: $table.targetExcerpt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get targetMode => $composableBuilder(
+    column: $table.targetMode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get attachmentsJson => $composableBuilder(
+    column: $table.attachmentsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get optionsJson => $composableBuilder(
+    column: $table.optionsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ComposeDraftTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $ComposeDraftTableTable> {
+  $$ComposeDraftTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get boardId =>
+      $composableBuilder(column: $table.boardId, builder: (column) => column);
+
+  GeneratedColumn<String> get boardName =>
+      $composableBuilder(column: $table.boardName, builder: (column) => column);
+
+  GeneratedColumn<String> get threadId =>
+      $composableBuilder(column: $table.threadId, builder: (column) => column);
+
+  GeneratedColumn<String> get threadTitle => $composableBuilder(
+    column: $table.threadTitle,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get typeId =>
+      $composableBuilder(column: $table.typeId, builder: (column) => column);
+
+  GeneratedColumn<String> get subject =>
+      $composableBuilder(column: $table.subject, builder: (column) => column);
+
+  GeneratedColumn<String> get markdownBody => $composableBuilder(
+    column: $table.markdownBody,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get targetPostId => $composableBuilder(
+    column: $table.targetPostId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get targetFloor => $composableBuilder(
+    column: $table.targetFloor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get targetAuthor => $composableBuilder(
+    column: $table.targetAuthor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get targetTimeText => $composableBuilder(
+    column: $table.targetTimeText,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get targetExcerpt => $composableBuilder(
+    column: $table.targetExcerpt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get targetMode => $composableBuilder(
+    column: $table.targetMode,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get attachmentsJson => $composableBuilder(
+    column: $table.attachmentsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get optionsJson => $composableBuilder(
+    column: $table.optionsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$ComposeDraftTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $ComposeDraftTableTable,
+          ComposeDraftRow,
+          $$ComposeDraftTableTableFilterComposer,
+          $$ComposeDraftTableTableOrderingComposer,
+          $$ComposeDraftTableTableAnnotationComposer,
+          $$ComposeDraftTableTableCreateCompanionBuilder,
+          $$ComposeDraftTableTableUpdateCompanionBuilder,
+          (
+            ComposeDraftRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $ComposeDraftTableTable,
+              ComposeDraftRow
+            >,
+          ),
+          ComposeDraftRow,
+          PrefetchHooks Function()
+        > {
+  $$ComposeDraftTableTableTableManager(
+    _$DejavuDatabase db,
+    $ComposeDraftTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ComposeDraftTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ComposeDraftTableTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ComposeDraftTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> siteId = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<String> boardId = const Value.absent(),
+                Value<String> boardName = const Value.absent(),
+                Value<String?> threadId = const Value.absent(),
+                Value<String> threadTitle = const Value.absent(),
+                Value<String?> typeId = const Value.absent(),
+                Value<String> subject = const Value.absent(),
+                Value<String> markdownBody = const Value.absent(),
+                Value<String?> targetPostId = const Value.absent(),
+                Value<int?> targetFloor = const Value.absent(),
+                Value<String?> targetAuthor = const Value.absent(),
+                Value<String?> targetTimeText = const Value.absent(),
+                Value<String> targetExcerpt = const Value.absent(),
+                Value<String> targetMode = const Value.absent(),
+                Value<String> attachmentsJson = const Value.absent(),
+                Value<String> optionsJson = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
+                Value<int> createdAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ComposeDraftTableCompanion(
+                id: id,
+                siteId: siteId,
+                kind: kind,
+                boardId: boardId,
+                boardName: boardName,
+                threadId: threadId,
+                threadTitle: threadTitle,
+                typeId: typeId,
+                subject: subject,
+                markdownBody: markdownBody,
+                targetPostId: targetPostId,
+                targetFloor: targetFloor,
+                targetAuthor: targetAuthor,
+                targetTimeText: targetTimeText,
+                targetExcerpt: targetExcerpt,
+                targetMode: targetMode,
+                attachmentsJson: attachmentsJson,
+                optionsJson: optionsJson,
+                updatedAtMs: updatedAtMs,
+                createdAtMs: createdAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String siteId,
+                required String kind,
+                required String boardId,
+                Value<String> boardName = const Value.absent(),
+                Value<String?> threadId = const Value.absent(),
+                Value<String> threadTitle = const Value.absent(),
+                Value<String?> typeId = const Value.absent(),
+                Value<String> subject = const Value.absent(),
+                Value<String> markdownBody = const Value.absent(),
+                Value<String?> targetPostId = const Value.absent(),
+                Value<int?> targetFloor = const Value.absent(),
+                Value<String?> targetAuthor = const Value.absent(),
+                Value<String?> targetTimeText = const Value.absent(),
+                Value<String> targetExcerpt = const Value.absent(),
+                Value<String> targetMode = const Value.absent(),
+                Value<String> attachmentsJson = const Value.absent(),
+                Value<String> optionsJson = const Value.absent(),
+                required int updatedAtMs,
+                required int createdAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => ComposeDraftTableCompanion.insert(
+                id: id,
+                siteId: siteId,
+                kind: kind,
+                boardId: boardId,
+                boardName: boardName,
+                threadId: threadId,
+                threadTitle: threadTitle,
+                typeId: typeId,
+                subject: subject,
+                markdownBody: markdownBody,
+                targetPostId: targetPostId,
+                targetFloor: targetFloor,
+                targetAuthor: targetAuthor,
+                targetTimeText: targetTimeText,
+                targetExcerpt: targetExcerpt,
+                targetMode: targetMode,
+                attachmentsJson: attachmentsJson,
+                optionsJson: optionsJson,
+                updatedAtMs: updatedAtMs,
+                createdAtMs: createdAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ComposeDraftTableTable, ComposeDraftRow>(table),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $ComposeDraftTableTable,
+                    ComposeDraftRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ComposeDraftTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $ComposeDraftTableTable,
+      ComposeDraftRow,
+      $$ComposeDraftTableTableFilterComposer,
+      $$ComposeDraftTableTableOrderingComposer,
+      $$ComposeDraftTableTableAnnotationComposer,
+      $$ComposeDraftTableTableCreateCompanionBuilder,
+      $$ComposeDraftTableTableUpdateCompanionBuilder,
+      (
+        ComposeDraftRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $ComposeDraftTableTable,
+          ComposeDraftRow
+        >,
+      ),
+      ComposeDraftRow,
+      PrefetchHooks Function()
+    >;
 
 class $DejavuDatabaseManager {
   final _$DejavuDatabase _db;
@@ -21344,4 +23019,6 @@ class $DejavuDatabaseManager {
       );
   $$LocalPostNoteTableTableTableManager get localPostNoteTable =>
       $$LocalPostNoteTableTableTableManager(_db, _db.localPostNoteTable);
+  $$ComposeDraftTableTableTableManager get composeDraftTable =>
+      $$ComposeDraftTableTableTableManager(_db, _db.composeDraftTable);
 }

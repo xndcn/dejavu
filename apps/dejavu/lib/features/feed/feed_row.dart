@@ -70,6 +70,8 @@ class EditorialFeedRow extends StatefulWidget {
     this.uncachedMetaLabel = '远端未缓存',
     this.uncachedSealGlyph = '藏',
     this.noteCount = 0,
+    this.hasDraft = false,
+    this.onTapDraft,
     this.onTapNoteCount,
     this.isFavorited = false,
     this.showFavoriteIndicator = true,
@@ -108,12 +110,13 @@ class EditorialFeedRow extends StatefulWidget {
   final String uncachedMetaLabel;
   final String uncachedSealGlyph;
   final int noteCount;
+  final bool hasDraft;
+  final VoidCallback? onTapDraft;
   final VoidCallback? onTapNoteCount;
   final bool isFavorited;
   final bool showFavoriteIndicator;
   final VoidCallback? onToggleFavorite;
   final SwipeActionConfig? swipeEndActionOverride;
-
   @override
   State<EditorialFeedRow> createState() => _EditorialFeedRowState();
 }
@@ -232,6 +235,8 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                     uncachedRemoteMeta: widget.uncachedRemoteMeta,
                     uncachedMetaLabel: widget.uncachedMetaLabel,
                     noteCount: widget.noteCount,
+                    hasDraft: widget.hasDraft,
+                    onTapDraft: widget.onTapDraft,
                     onTapNoteCount: widget.onTapNoteCount,
                     rowSurfaceColor: widget.selected
                         ? tokens.bgActive
@@ -1194,6 +1199,8 @@ class _Byline extends StatelessWidget {
     this.uncachedRemoteMeta = false,
     this.uncachedMetaLabel = '远端未缓存',
     this.noteCount = 0,
+    this.hasDraft = false,
+    this.onTapDraft,
     this.onTapNoteCount,
   });
 
@@ -1205,6 +1212,8 @@ class _Byline extends StatelessWidget {
   final bool uncachedRemoteMeta;
   final String uncachedMetaLabel;
   final int noteCount;
+  final bool hasDraft;
+  final VoidCallback? onTapDraft;
   final VoidCallback? onTapNoteCount;
 
   @override
@@ -1264,6 +1273,41 @@ class _Byline extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
+              if (hasDraft) ...<Widget>[
+                GestureDetector(
+                  key: ValueKey<String>('feed_draft_badge_${thread.id}'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onTapDraft,
+                  child: Semantics(
+                    button: onTapDraft != null,
+                    label: '继续编辑本帖草稿',
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4.5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.accentPrimarySoft,
+                        borderRadius: BorderRadius.circular(
+                          DejavuThemeTokens.rXs,
+                        ),
+                        border: Border.all(color: tokens.accentPrimaryBorder),
+                      ),
+                      child: Text(
+                        '草稿',
+                        maxLines: 1,
+                        textScaler: TextScaler.noScaling,
+                        style: DejavuTypography.of(context).metaMono.copyWith(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.accentPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
               if (noteCount > 0) ...<Widget>[
                 Flexible(
                   child: GestureDetector(

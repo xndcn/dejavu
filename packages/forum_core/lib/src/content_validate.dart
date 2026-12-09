@@ -34,10 +34,10 @@ void _validateBlocks(
         }
         _validateInlines(inlines, issues, loc);
       case ImageBlock(:final url, :final thumbUrl):
-        if (!_hasValidUrlScheme(url)) {
+        if (!_hasValidImageUrlScheme(url)) {
           issues.add('$loc: invalid image url "$url"');
         }
-        if (thumbUrl != null && !_hasValidUrlScheme(thumbUrl)) {
+        if (thumbUrl != null && !_hasValidImageUrlScheme(thumbUrl)) {
           issues.add('$loc: invalid image thumbUrl "$thumbUrl"');
         }
       case QuoteBlock(:final blocks):
@@ -164,4 +164,10 @@ bool _hasValidUrlScheme(String raw) {
   final uri = Uri.tryParse(raw);
   if (uri == null || uri.scheme.isEmpty) return false;
   return uri.scheme == 'http' || uri.scheme == 'https';
+}
+
+bool _hasValidImageUrlScheme(String raw) {
+  final uri = Uri.tryParse(raw);
+  if (uri == null || uri.scheme.isEmpty) return false;
+  return uri.scheme == 'http' || uri.scheme == 'https' || uri.scheme == 'file';
 }

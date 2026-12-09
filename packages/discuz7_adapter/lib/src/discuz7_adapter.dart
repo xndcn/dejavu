@@ -13,7 +13,9 @@ import 'package:forum_core/forum_core.dart';
 import 'favorites_parser.dart';
 import 'gbk.dart';
 import 'http_client_factory.dart';
+import 'markdown_compose_compiler.dart';
 import 'page_guard.dart';
+import 'post_form_parser.dart';
 import 'search_parser.dart';
 import 'thread_list_parser.dart';
 import 'thread_page_parser.dart';
@@ -23,6 +25,7 @@ import 'user_threads_parser.dart';
 /// Discuz! 7.2 adapter for 4D4Y (Discovery `fid=2` & Buy & Sell `fid=6`).
 class Discuz7Adapter
     implements
+        WritableForumAdapter,
         UserProfileAdapter,
         SearchForumAdapter,
         FavoriteForumAdapter,
@@ -82,6 +85,7 @@ class Discuz7Adapter
     ForumCapability.userProfile,
     ForumCapability.search,
     ForumCapability.favorites,
+    ForumCapability.posting,
   };
 
   @override
@@ -601,6 +605,312 @@ class Discuz7Adapter
     throw const ParseException('取消收藏失败：表单验证串失效');
   }
 
+  @override
+  Future<ComposeFormSpec> prepareNewThread(
+    String boardId, {
+    ForumCancellation? cancellation,
+  }) async {
+    final normalizedFid = boardId.trim();
+    if (normalizedFid.isEmpty || int.tryParse(normalizedFid) == null) {
+      throw ArgumentError.value(boardId, 'boardId', 'must be numeric');
+    }
+    final response = await _sendRequest(
+      'post.php',
+      cancellation: cancellation,
+      queryParameters: <String, String>{
+        'action': 'newthread',
+        'fid': normalizedFid,
+      },
+    );
+    final spec = await _parse(response, (document, _, _) {
+      return DiscuzPostFormParser.parseForm(
+        document,
+        fallbackBoardId: normalizedFid,
+      );
+    });
+    if (spec.requiresVerification) {
+      throw const ChallengeRequiredException(
+        '该版块当前要求填写验证码或验证问答，暂不支持客户端直发，请在浏览器中发帖',
+      );
+    }
+    _expiredNotified = false;
+    return spec;
+  }
+
+  @override
+  Future<ComposeFormSpec> prepareReply(
+    String threadId, {
+    String? boardId,
+    String? targetPostId,
+    ReplyTargetMode? mode,
+    ForumCancellation? cancellation,
+  }) async {
+    final normalizedTid = threadId.trim();
+    if (normalizedTid.isEmpty || int.tryParse(normalizedTid) == null) {
+      throw ArgumentError.value(threadId, 'threadId', 'must be numeric');
+    }
+    final query = <String, String>{
+      'action': 'reply',
+      if (boardId != null && boardId.trim().isNotEmpty) 'fid': boardId.trim(),
+      'tid': normalizedTid,
+    };
+    final pid = targetPostId?.trim();
+    if (pid != null && pid.isNotEmpty) {
+      if (mode == ReplyTargetMode.quote) {
+        query['repquote'] = pid;
+      } else {
+        query['reppost'] = pid;
+      }
+    }
+    final response = await _sendRequest(
+      'post.php',
+      cancellation: cancellation,
+      queryParameters: query,
+    );
+    final spec = await _parse(response, (document, _, _) {
+      return DiscuzPostFormParser.parseForm(
+        document,
+        fallbackBoardId: boardId,
+        fallbackThreadId: normalizedTid,
+      );
+    });
+    if (spec.requiresVerification) {
+      throw const ChallengeRequiredException(
+        '当前回帖需要填写验证码或验证问答，暂不支持客户端直发，请在浏览器中回复',
+      );
+    }
+    _expiredNotified = false;
+    return spec;
+  }
+
+  @override
+  Future<UploadedAttachment> uploadImage(
+    UploadImageRequest request, {
+    TransferProgressCallback? onProgress,
+    ForumCancellation? cancellation,
+  }) async {
+    if (request.bytes.isEmpty) {
+      throw ArgumentError.value(request.bytes, 'bytes', 'must not be empty');
+    }
+    if (request.uploadUid.trim().isEmpty || request.uploadHash.trim().isEmpty) {
+      throw const ForbiddenException('当前页面未提供图片上传凭证，请刷新表单后重试');
+    }
+    final formData = FormData.fromMap(<String, Object?>{
+      'uid': request.uploadUid.trim(),
+      'hash': request.uploadHash.trim(),
+      'Filedata': MultipartFile.fromBytes(
+        request.bytes,
+        filename: request.filename,
+        contentType: DioMediaType.parse(request.mimeType),
+      ),
+    });
+    final response = await _sendRequest(
+      'misc.php',
+      method: 'POST',
+      queryParameters: const <String, String>{
+        'action': 'swfupload',
+        'operation': 'upload',
+        'simple': '1',
+        'type': 'image',
+      },
+      data: formData,
+      followRedirects: false,
+      cancellation: cancellation,
+      onSendProgress: onProgress,
+    );
+    final uploaded = await _readAjaxMutation<UploadedAttachment>(response, (
+      body,
+    ) {
+      if (RegExp(r'(?:请先|尚未|没有|未|重新)登[录陆]|登录后').hasMatch(body) &&
+          !body.contains('DISCUZUPLOAD|')) {
+        throw const AuthRequiredException();
+      }
+      return DiscuzPostFormParser.parseUploadResponse(body);
+    });
+    _expiredNotified = false;
+    return uploaded;
+  }
+
+  @override
+  Future<PostSubmitResult> createReply(
+    ReplyRequest request, {
+    ForumCancellation? cancellation,
+  }) async {
+    final normalizedTid = request.threadId.trim();
+    if (normalizedTid.isEmpty || int.tryParse(normalizedTid) == null) {
+      throw ArgumentError.value(
+        request.threadId,
+        'threadId',
+        'must be numeric',
+      );
+    }
+    final targetPid = request.target?.postId ?? request.replyToPostId;
+    final spec =
+        request.formSpec ??
+        await prepareReply(
+          normalizedTid,
+          boardId: request.boardId,
+          targetPostId: targetPid,
+          mode: targetPid != null ? request.targetMode : null,
+          cancellation: cancellation,
+        );
+    if (spec.requiresVerification) {
+      throw const ChallengeRequiredException(
+        '当前回帖需要填写验证码或验证问答，暂不支持客户端直发，请在浏览器中回复',
+      );
+    }
+
+    final effectiveBoardId = spec.boardId ?? request.boardId ?? '';
+    final prefix = (targetPid != null && targetPid.isNotEmpty)
+        ? MarkdownComposeCompiler.buildNoticePrefix(
+            mode: request.targetMode,
+            serverNoticeTrimStr: spec.noticeTrimStr,
+            target: request.target,
+            threadId: normalizedTid,
+            baseUri: baseUri,
+          )
+        : '';
+    final fullMessage = '$prefix${request.body}'.trim();
+
+    final fields = <String, String>{
+      'formhash': spec.formhash,
+      'posttime': spec.posttime,
+      'wysiwyg': '0',
+      'noticeauthor': spec.noticeAuthor ?? '',
+      'noticetrimstr': spec.noticeTrimStr ?? '',
+      'noticeauthormsg': spec.noticeAuthorMsg ?? '',
+      'subject': request.subject,
+      'message': fullMessage,
+      if (request.options.useSignature) 'usesig': '1',
+      if (request.options.watchReplies) 'attention_add': '1',
+      if (request.options.disableUrlParse) 'parseurloff': '1',
+      if (request.options.disableSmilies) 'smileyoff': '1',
+    };
+    for (final entry in request.attachmentDescriptions.entries) {
+      final aid = entry.key.trim();
+      if (aid.isEmpty) continue;
+      fields['attachnew[$aid][description]'] = entry.value;
+    }
+
+    final actionPath = (spec.actionUrl != null && spec.actionUrl!.isNotEmpty)
+        ? spec.actionUrl!
+        : 'post.php?action=reply'
+              '${effectiveBoardId.isNotEmpty ? '&fid=$effectiveBoardId' : ''}'
+              '&tid=$normalizedTid&extra=&replysubmit=yes';
+
+    final response = await _sendRequest(
+      actionPath,
+      method: 'POST',
+      data: encodeGbkFormBody(fields, preserveBmpEntities: true),
+      contentType: 'application/x-www-form-urlencoded',
+      followRedirects: false,
+      cancellation: cancellation,
+    );
+
+    final result = await _parseSubmitResult(
+      response,
+      fallbackThreadId: normalizedTid,
+      fallbackBoardId: effectiveBoardId.isNotEmpty ? effectiveBoardId : null,
+    );
+    _expiredNotified = false;
+    return result;
+  }
+
+  @override
+  Future<PostSubmitResult> createThread(
+    CreateThreadRequest request, {
+    ForumCancellation? cancellation,
+  }) async {
+    final normalizedFid = request.boardId.trim();
+    if (normalizedFid.isEmpty || int.tryParse(normalizedFid) == null) {
+      throw ArgumentError.value(request.boardId, 'boardId', 'must be numeric');
+    }
+    final trimmedTitle = request.title.trim();
+    if (trimmedTitle.isEmpty) {
+      throw const ForbiddenException('请输入主题标题');
+    }
+    final spec =
+        request.formSpec ??
+        await prepareNewThread(normalizedFid, cancellation: cancellation);
+    if (spec.requiresVerification) {
+      throw const ChallengeRequiredException(
+        '该版块当前要求填写验证码或验证问答，暂不支持客户端直发，请在浏览器中发帖',
+      );
+    }
+    final selectedType = request.typeId?.trim() ?? '';
+    if (spec.typeRequired && (selectedType.isEmpty || selectedType == '0')) {
+      throw const ForbiddenException('该版块要求选择主题分类后才能发布');
+    }
+
+    final fields = <String, String>{
+      'formhash': spec.formhash,
+      'posttime': spec.posttime,
+      'wysiwyg': '0',
+      'typeid': selectedType.isEmpty ? '0' : selectedType,
+      'subject': trimmedTitle,
+      'message': request.body.trim(),
+      if (request.options.useSignature) 'usesig': '1',
+      if (request.options.watchReplies) 'attention_add': '1',
+      if (request.options.reverseOrder) 'ordertype': '1',
+      if (request.options.disableUrlParse) 'parseurloff': '1',
+      if (request.options.disableSmilies) 'smileyoff': '1',
+    };
+    for (final entry in request.attachmentDescriptions.entries) {
+      final aid = entry.key.trim();
+      if (aid.isEmpty) continue;
+      fields['attachnew[$aid][description]'] = entry.value;
+    }
+
+    final actionPath = (spec.actionUrl != null && spec.actionUrl!.isNotEmpty)
+        ? spec.actionUrl!
+        : 'post.php?action=newthread&fid=$normalizedFid&extra=&topicsubmit=yes';
+
+    final response = await _sendRequest(
+      actionPath,
+      method: 'POST',
+      data: encodeGbkFormBody(fields, preserveBmpEntities: true),
+      contentType: 'application/x-www-form-urlencoded',
+      followRedirects: false,
+      cancellation: cancellation,
+    );
+
+    final result = await _parseSubmitResult(
+      response,
+      fallbackBoardId: normalizedFid,
+    );
+    _expiredNotified = false;
+    return result;
+  }
+
+  Future<PostSubmitResult> _parseSubmitResult(
+    _RawResponse response, {
+    String? fallbackThreadId,
+    String? fallbackBoardId,
+  }) async {
+    final location = response.location;
+    if ((response.statusCode == 301 || response.statusCode == 302) &&
+        location != null &&
+        location.isNotEmpty) {
+      _report(response, guard: 'redirect');
+      return DiscuzPostFormParser.parseSubmitResponse(
+        document: null,
+        locationHeader: location,
+        finalUri: response.uri.toString(),
+        fallbackThreadId: fallbackThreadId,
+        fallbackBoardId: fallbackBoardId,
+      );
+    }
+    return _parse(response, (document, _, _) {
+      return DiscuzPostFormParser.parseSubmitResponse(
+        document: document,
+        locationHeader: location,
+        finalUri: response.uri.toString(),
+        fallbackThreadId: fallbackThreadId,
+        fallbackBoardId: fallbackBoardId,
+      );
+    });
+  }
+
   Future<String?> _ensureFormhash({
     bool forceRefresh = false,
     ForumCancellation? cancellation,
@@ -926,6 +1236,7 @@ class Discuz7Adapter
     bool probe = false,
     ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
+    TransferProgressCallback? onSendProgress,
   }) async {
     final watch = Stopwatch()..start();
     final raw = _RawResponse(
@@ -949,6 +1260,11 @@ class Discuz7Adapter
           followRedirects: followRedirects,
           validateStatus: (_) => true,
         ),
+        onSendProgress: onSendProgress == null
+            ? null
+            : (sent, total) {
+                if (total > 0) onSendProgress(sent, total);
+              },
         onReceiveProgress: onProgress == null
             ? null
             : (received, total) {

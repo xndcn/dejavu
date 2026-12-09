@@ -76,5 +76,10 @@
 ## 收藏工作台入口与快捷键
 
 - 保持顶层 3 Tab（`版块 / 情报 / 我的`）克制架构，在 [providers.dart](../../apps/dejavu/lib/core/providers.dart) 新增 `MeWorkspaceSection.collections`、`collectionsStoreProvider`、`favoriteThreadIdsProvider`、`collectionCountsProvider`、`collectionsLaunchIntentProvider` 与 `collectionsKeyboardHandleProvider`。
-- [我的档案](../../apps/dejavu/lib/features/settings/settings_page.dart)在 Compact 窄屏（`< 840px`）的身份卡正下方、热力图上方放置「收藏 / 阅读足迹」成对高频资产卡（首屏 1 步直达，进二级页自动隐藏底栏并接入预测性返回）；宽屏（`>= 840px`）置于左侧工作台导航第 2 项并接入关键词搜索与 [命令面板](../../apps/dejavu/lib/features/command_palette/command_palette_dialog.dart)「打开收藏与读书笔记」。
-- [全局快捷键](../../apps/dejavu/lib/core/keyboard_shortcuts.dart)在收藏页与阅读足迹页接入 `Esc` 逐层退出（批注编辑 → 搜索失焦 → 清空搜索 → 返回）；[退出登录](../../apps/dejavu/lib/features/settings/settings_subpages.dart)同步清理远端收藏镜像避免串号。[回归测试](../../apps/dejavu/test/collections_test.dart)
+- [我的档案](../../apps/dejavu/lib/features/settings/settings_page.dart)在 Compact 窄屏（`< 840px`）的身份卡正下方、热力图上方放置「收藏 / 足迹」成对高频资产卡（首屏 1 步直达，进二级页自动隐藏底栏并接入预测性返回）；宽屏（`>= 840px`）置于左侧工作台导航第 2–3 项并接入关键词搜索与 [命令面板](../../apps/dejavu/lib/features/command_palette/command_palette_dialog.dart)「打开收藏与读书笔记」「打开本地草稿箱」（通过 `footprintLaunchIntentProvider` 直达「足迹 → 本地草稿」）。
+- [全局快捷键](../../apps/dejavu/lib/core/keyboard_shortcuts.dart)在收藏页与足迹页接入 `Esc` 逐层退出（批注编辑 → 搜索失焦 → 清空搜索 → 返回）；[退出登录](../../apps/dejavu/lib/features/settings/settings_subpages.dart)同步清理远端收藏镜像避免串号。[回归测试](../../apps/dejavu/test/collections_test.dart)
+
+## 发帖/回帖快捷键、命令面板与本地草稿集成
+
+- [组合根](../../apps/dejavu/lib/core/providers.dart) 注入 `composeDraftStoreProvider`、`composeImageProcessorProvider`、`composeDraftCountProvider` 与 `draftThreadIdsProvider`，并在 [退出登录](../../apps/dejavu/lib/features/settings/settings_subpages.dart) 清理未提交草稿的远端 `aid`/`uploadHash` 防串号。
+- [全局快捷键](../../apps/dejavu/lib/core/keyboard_shortcuts.dart) 新增 `Shift+R` 打开快速回复底坞、`Shift+N` 在当前版块发布新主题，并将书写坞收起接入 `Esc` 逐层退出链（编辑器内支持 `Ctrl/Cmd+Enter` 发送与 `Ctrl/Cmd+B/I/K/E` 格式化）；[命令面板](../../apps/dejavu/lib/features/command_palette/command_palette_dialog.dart) 与 [快捷键速查](../../apps/dejavu/lib/features/command_palette/shortcuts_cheatsheet_dialog.dart) 同步增加「打开本地草稿箱」「在当前版块发布新主题」「打开当前主题快速回复」。[回归测试](../../apps/dejavu/test/compose_test.dart)

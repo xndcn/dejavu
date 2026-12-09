@@ -1,7 +1,7 @@
 # 出版级设计系统（Design System）
 
 > 状态：v4.1 15-Token 中国传统色三主题精修（素宣 / 松烟 / 玄漆，全站零原生 Material Slider/Switch，全主题 WCAG 2.2 × APCA-W3 双标门禁，桌面/移动自适应弹窗）  
-> 核对日期：2026-12-08  
+> 核对日期：2026-12-09  
 > 上游设计：[`docs/ui-design.md`](../ui-design.md)、[`docs/interaction-spec.md`](../interaction-spec.md)、[`docs/specs/color-themes.md`](color-themes.md)
 
 ## 实现锚点
@@ -19,6 +19,7 @@
 | 桌面共享锚定轻弹层原语（`showEditorialAnchoredPopover` / `editorialAnchorRectFromContext`：透明遮罩 + 暗色 `borderStrong` 与顶边 `1px` 微高光 + 亮色 `borderSubtle` 与纸面落影 + `Esc` 关闭，供 `Aa` 排印、批注编辑、阅读器视角筛选与收藏筛选下拉复用） | [`anchored_popover.dart`](../../packages/dejavu_ui/lib/src/anchored_popover.dart) | `apps/dejavu/test/reader_test.dart`、`collections_test.dart` |
 | 触感交互、四卡印章色卡选择器（`EditorialThemeSwatchRow`）、对角双色圆形印章色点（`EditorialThemeSwatchDot`）、建筑风控件与 `showEditorialAdaptiveSheet`（桌面居中浮层卡 / 移动底部抽屉自适应） | [`interaction_primitives.dart`](../../packages/dejavu_ui/lib/src/interaction_primitives.dart) | `dejavu_ui_test.dart`、`apps/dejavu/test/shell_test.dart` |
 | 统一思考深度刻度胶囊与 M1 精装纸槽双材质裂变钮（`EditorialEffortSelector<T>`、`EditorialEffortSplitButton<T>`、`EditorialEffortSplitSendButton<T>` / `EditorialEffortOption<T>` / `EditorialEffortBarsIcon`：统一「左深度纸槽 \| 右执行或纯 `↑` 发送」结构，桌面共享不穿透锚定浮层 + `Esc` 优先关闭注册表，移动 `showEditorialAdaptiveSheet` 自适应底栏） | [`effort_selector.dart`](../../packages/dejavu_ui/lib/src/effort_selector.dart) | `dejavu_ui_test.dart`、`apps/dejavu/test/ai_studio_test.dart`、`edge_regressions_test.dart` |
+| 出版级 Markdown 轻着色控制器与书写原语（`MarkdownHighlightController` 零跳行 IME 安全着色 + 列表续写/粘贴 URL 封装/附件令牌、`EditorialReplyTargetBar` 结构化回复↔引用目标条与原位裁剪引文卡、`EditorialComposerToolbar` T1 单行自适应工具条、`EditorialAttachmentStrip` 2px 进度发丝线与 `压缩·去EXIF` ⇄ `原图直传` 开关） | [`markdown_highlight_controller.dart`](../../packages/dejavu_ui/lib/src/markdown_highlight_controller.dart)、[`composer_primitives.dart`](../../packages/dejavu_ui/lib/src/composer_primitives.dart) | `packages/dejavu_ui/test/composer_primitives_test.dart` |
 
 ## 关键品质校验
 - 打包 12 份 OFL 字体资产：`DejavuSerif`（`LiberationSerif` 西文）配合内置 `DejavuSerifCJK`（[`NotoSerifSC-SemiBold.otf`](../../apps/dejavu/assets/fonts/NotoSerifSC-SemiBold.otf)，覆盖 GB2312 一二级、应用内中文、常见港台用字与全套中文标点，置于 `serifFallback` 首位），确保 Android 与 Linux 双端离线一致渲染中文衬线主标题，不依赖系统预装宋体；`useSerifHeadings` 同步控制 `masthead`、`threadHeroTitle` 与 `sectionHeading`（`feedTitle` 维持无衬线以保证列表扫读效率）。

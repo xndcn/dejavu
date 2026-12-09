@@ -30,13 +30,14 @@ part 'database.g.dart';
     AiLivingArtifactTable,
     ForumFavoriteThreadTable,
     LocalPostNoteTable,
+    ComposeDraftTable,
   ],
 )
 class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 12;
+  int get schemaVersion => 13;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -187,6 +188,40 @@ class DejavuDatabase extends _$DejavuDatabase {
           await m.createTable(localPostNoteTable);
           await m.createIndex(localPostNoteThreadIdx);
           await m.createIndex(localPostNoteSavedIdx);
+        }
+      }
+      if (from < 13) {
+        final draftExists = await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'compose_draft'",
+        ).get();
+        if (draftExists.isEmpty) {
+          await m.createTable(composeDraftTable);
+          await m.createIndex(composeDraftSiteUpdatedIdx);
+          await m.createIndex(composeDraftLookupIdx);
+        }
+      }
+    },
+    beforeOpen: (details) async {
+      // Defensive repair: ensure v12/v13 protected tables exist even if an
+      // earlier dev branch wrote user_version=12 with different table names.
+      if (!details.wasCreated) {
+        final existing = (await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table'",
+        ).get()).map((r) => r.read<String>('name')).toSet();
+        final m = createMigrator();
+        if (!existing.contains('forum_favorite_thread')) {
+          await m.createTable(forumFavoriteThreadTable);
+          await m.createIndex(forumFavoriteThreadOrderIdx);
+        }
+        if (!existing.contains('local_post_note')) {
+          await m.createTable(localPostNoteTable);
+          await m.createIndex(localPostNoteThreadIdx);
+          await m.createIndex(localPostNoteSavedIdx);
+        }
+        if (!existing.contains('compose_draft')) {
+          await m.createTable(composeDraftTable);
+          await m.createIndex(composeDraftSiteUpdatedIdx);
+          await m.createIndex(composeDraftLookupIdx);
         }
       }
     },

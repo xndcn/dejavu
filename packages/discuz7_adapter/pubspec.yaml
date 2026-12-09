@@ -16,6 +16,7 @@ dependencies:
   forum_core:
     path: ../forum_core
   html: ^0.15.6
+  markdown: ^7.3.0
 
 dev_dependencies:
   coverage: ^1.15.0

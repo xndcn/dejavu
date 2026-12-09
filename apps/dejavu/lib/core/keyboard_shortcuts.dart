@@ -113,7 +113,18 @@ class _DejavuKeyboardShortcutsLayerState
       }
       if (isEditableTextFocused()) {
         FocusManager.instance.primaryFocus?.unfocus();
+        if (ref
+                .read(readerKeyboardHandleProvider)
+                .handleComposerEscape
+                ?.call() ??
+            false) {
+          return true;
+        }
         return false;
+      }
+      if (ref.read(readerKeyboardHandleProvider).handleComposerEscape?.call() ??
+          false) {
+        return true;
       }
       if (ref.read(activeNavTabProvider) == 1 &&
           (ref
@@ -212,8 +223,16 @@ class _DejavuKeyboardShortcutsLayerState
       return true;
     }
     if (key == LogicalKeyboardKey.keyR && activeTab == 0) {
+      if (shift && ref.read(selectedThreadProvider) != null) {
+        reader.openReplyComposer?.call();
+        return true;
+      }
       feed.refresh?.call();
       reader.refresh?.call();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyN && shift && activeTab == 0) {
+      feed.openNewThread?.call();
       return true;
     }
     if ((key == LogicalKeyboardKey.keyJ ||

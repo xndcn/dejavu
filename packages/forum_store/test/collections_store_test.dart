@@ -128,7 +128,7 @@ void main() {
 
       final v12 = DejavuDatabase(NativeDatabase(file));
       addTearDown(v12.close);
-      expect(v12.schemaVersion, 12);
+      expect(v12.schemaVersion, 13);
 
       final tables = await v12
           .customSelect(
