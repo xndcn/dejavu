@@ -1456,6 +1456,224 @@ void main() {
     await settleReader();
   });
 
+  testWidgets(
+    'reply jump-back pill names the tapped floor even when an earlier floor sits at viewport top',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(900, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final temp = Directory.systemTemp.createTempSync('dejavu_jump_origin_');
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+
+      final posts = <Post>[
+        await _replyTestPost('101', 1, '首楼正文'),
+        await _replyTestPost('102', 2, '二楼正文'),
+        await _replyTestPost('103', 3, '三楼正文'),
+        await _replyTestPost('104', 4, '四楼正文'),
+        await _replyTestPost('105', 5, '五楼正文'),
+        await _replyTestPost('106', 6, '六楼正文，停在视口顶部'),
+        await _replyTestPost('107', 7, '七楼简短回复'),
+        await _replyTestPost(
+          '108',
+          8,
+          '<strong>回复 <a href="redirect.php?goto=findpost&amp;pid=102&amp;ptid=77">2#</a> <i>作者102</i></strong><br>八楼正文',
+        ),
+        await _replyTestPost(
+          '109',
+          9,
+          '<strong>回复 <a href="redirect.php?goto=findpost&amp;pid=101&amp;ptid=77">1#</a> <i>作者101</i></strong><br>九楼正文',
+        ),
+        await _replyTestPost(
+          '110',
+          10,
+          List.filled(24, '十楼填充文本用于支撑滚动高度').join('<br>'),
+        ),
+      ];
+      final page1 = ThreadPage(
+        threadId: '77',
+        title: '短楼层跳转回溯测试',
+        boardId: '2',
+        page: 1,
+        totalPages: 1,
+        posts: posts,
+      );
+      final adapter = _ReaderStubAdapter({1: page1});
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(temp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        scheduler.close();
+        await db.close();
+        temp.deleteSync(recursive: true);
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: const Scaffold(
+              body: ThreadReaderPane(
+                selection: ThreadSelection(
+                  threadId: '77',
+                  locator: ContainingPost('106'),
+                ),
+                isWide: true,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      Future<void> settle() async {
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await settle();
+
+      // Floor 6 sits at viewport top while floors 8 and 9 are visible below.
+      expect(find.text('六楼正文，停在视口顶部'), findsOneWidget);
+      expect(find.text('八楼正文'), findsOneWidget);
+      expect(find.text('九楼正文'), findsOneWidget);
+
+      final scroll = tester
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!;
+      final offsetAtFloor6 = scroll.offset;
+
+      // Tap locate on floor 8's reply ribbon -> pill must say `返回 #8 楼`, not `返回 #6 楼`.
+      final floor8Ribbon = find.ancestor(
+        of: find.text('回复 #2  作者102'),
+        matching: find.byType(ReplyRibbon),
+      );
+      await tester.tap(
+        find.descendant(of: floor8Ribbon, matching: find.text('定位')),
+      );
+      await settle();
+      expect(find.text('返回 #8 楼'), findsOneWidget);
+      expect(find.text('返回 #6 楼'), findsNothing);
+
+      // Tapping the jump-back pill restores the viewport back to the exact pre-jump offset.
+      await tester.tap(find.text('返回 #8 楼'));
+      await settle();
+      expect(scroll.offset, closeTo(offsetAtFloor6, 1.0));
+      expect(find.byKey(const Key('reader_jump_back_pill')), findsNothing);
+
+      // Tap locate on floor 9's reply ribbon -> pill must say `返回 #9 楼`, not `返回 #6 楼`.
+      final floor9Ribbon = find.ancestor(
+        of: find.text('回复 #1  作者101'),
+        matching: find.byType(ReplyRibbon),
+      );
+      await tester.tap(
+        find.descendant(of: floor9Ribbon, matching: find.text('定位')),
+      );
+      await settle();
+      expect(find.text('返回 #9 楼'), findsOneWidget);
+      expect(find.text('返回 #6 楼'), findsNothing);
+
+      // Also verify returning from floor 9 restores the exact viewport position.
+      await tester.tap(find.text('返回 #9 楼'));
+      await settle();
+      expect(scroll.offset, closeTo(offsetAtFloor6, 1.0));
+
+      // Verify jumping to floor 6 (the viewport-top floor) from floor 8 still shows `返回 #8 楼`.
+      final postsWithReplyTo6 = List<Post>.of(posts)
+        ..[7] = await _replyTestPost(
+          '108',
+          8,
+          '<strong>回复 <a href="redirect.php?goto=findpost&amp;pid=106&amp;ptid=77">6#</a> <i>作者106</i></strong><br>八楼正文',
+        );
+      adapter.pages[1] = ThreadPage(
+        threadId: '77',
+        title: '短楼层跳转回溯测试',
+        boardId: '2',
+        page: 1,
+        totalPages: 1,
+        posts: postsWithReplyTo6,
+      );
+      await tester.runAsync(
+        () => repo.refreshThreadPage('77', const PageNumber(1)),
+      );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: const Scaffold(
+              body: ThreadReaderPane(
+                key: ValueKey('reloaded_floor6_target'),
+                selection: ThreadSelection(
+                  threadId: '77',
+                  locator: ContainingPost('106'),
+                ),
+                isWide: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await settle();
+      final floor8To6Ribbon = find.ancestor(
+        of: find.text('回复 #6  作者106'),
+        matching: find.byType(ReplyRibbon),
+      );
+      await tester.tap(
+        find.descendant(of: floor8To6Ribbon, matching: find.text('定位')),
+      );
+      await settle();
+      expect(find.text('返回 #8 楼'), findsOneWidget);
+      expect(find.text('返回 #6 楼'), findsNothing);
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await settle();
+    },
+  );
+
   testWidgets('page scrubber actions fit at 320dp with large text', (
     tester,
   ) async {

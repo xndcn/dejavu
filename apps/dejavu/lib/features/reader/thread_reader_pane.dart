@@ -42,12 +42,21 @@ final class _JumpBackOrigin {
     required this.floor,
     required this.fromAiSummary,
     required this.inset,
+    this.viewportPostId,
+    this.viewportInset,
   });
 
+  /// The post the user initiated the jump from (displayed in the pill).
   final String postId;
   final int? floor;
   final bool fromAiSummary;
   final double inset;
+
+  /// When jumping from a floor that is visible further down in the viewport
+  /// (not the topmost floor), record the viewport's topmost floor and inset so
+  /// returning restores the exact scroll position.
+  final String? viewportPostId;
+  final double? viewportInset;
 }
 
 /// Imperative handle exposed by the active [ThreadReaderPane] for keyboard
@@ -1983,25 +1992,45 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
   /// Locates [postId] in loaded pages or sparse-reanchors via [ContainingPost],
   /// records a Jump-Back origin pill when jumping away, and plays the 650ms spotlight pulse.
+  ///
+  /// When triggered from a specific floor's content (reply ribbon, quote header,
+  /// or inline `PostRefInline`), pass [sourcePostId] so the jump-back pill
+  /// accurately names that floor instead of whichever floor happens to sit at
+  /// the top of the viewport.
   Future<void> locatePost(
     String postId, {
     bool isAiCitation = false,
     double? restoreInset,
+    String? sourcePostId,
+    int? sourceFloor,
+    String? spotlightPostId,
   }) async {
     unawaited(HapticFeedback.selectionClick());
 
     // Capture origin so reader can effortlessly bounce back to where they were.
-    final currentPostId = _lastVisiblePostId;
+    final topPostId = _lastVisiblePostId;
+    final originPostId = sourcePostId ?? topPostId;
     if (restoreInset == null &&
-        currentPostId != null &&
-        currentPostId != postId) {
+        originPostId != null &&
+        originPostId != postId) {
+      final originFloor = sourcePostId != null
+          ? (sourceFloor ?? _index.postsById[sourcePostId]?.floor)
+          : _readingPosition.value.floor;
+      final useViewportAnchor =
+          sourcePostId != null &&
+          topPostId != null &&
+          topPostId != sourcePostId;
       _jumpBackTimer?.cancel();
       setState(() {
         _jumpBackOrigin = _JumpBackOrigin(
-          postId: currentPostId,
-          floor: _readingPosition.value.floor,
+          postId: originPostId,
+          floor: originFloor,
           fromAiSummary: isAiCitation,
-          inset: math.max(0, _floorInset(currentPostId)),
+          inset: math.max(0, _floorInset(originPostId)),
+          viewportPostId: useViewportAnchor ? topPostId : null,
+          viewportInset: useViewportAnchor
+              ? math.max(0, _floorInset(topPostId))
+              : null,
         );
         _revealChrome();
       });
@@ -2037,7 +2066,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         alignment: restoreInset == null ? 0.08 : 0,
         inset: restoreInset,
       );
-      _triggerSpotlight(postId, isAi: isAiCitation);
+      _triggerSpotlight(spotlightPostId ?? postId, isAi: isAiCitation);
       return;
     }
     await _loadAnchor(
@@ -2054,6 +2083,18 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     if (origin == null) return;
     _jumpBackTimer?.cancel();
     setState(() => _jumpBackOrigin = null);
+    final viewportPostId = origin.viewportPostId;
+    final viewportInset = origin.viewportInset;
+    if (viewportPostId != null &&
+        viewportInset != null &&
+        _visiblePosts.any((p) => p.id == viewportPostId)) {
+      await locatePost(
+        viewportPostId,
+        restoreInset: viewportInset,
+        spotlightPostId: origin.postId,
+      );
+      return;
+    }
     await locatePost(origin.postId, restoreInset: origin.inset);
   }
 
@@ -2754,7 +2795,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         onEditNote: () => _openPostNoteEditorDirect(uncached),
                         onLoadPage: () =>
                             unawaited(_loadUncachedNoteLivePage(uncached)),
-                        onLocatePost: (pid) => unawaited(locatePost(pid)),
+                        onLocatePost: (pid) => unawaited(
+                          locatePost(
+                            pid,
+                            sourcePostId: uncached.postId,
+                            sourceFloor: uncached.floor,
+                          ),
+                        ),
                         onOpenImage: (tag, _) => _openGalleryAt(
                           tag,
                           <Post>[
@@ -2837,7 +2884,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                     ? savedItems[index - 1].post?.id
                                     : null),
                         ),
-                        onLocatePost: (pid) => unawaited(locatePost(pid)),
+                        onLocatePost: (pid) => unawaited(
+                          locatePost(
+                            pid,
+                            sourcePostId: post.id,
+                            sourceFloor: post.floor,
+                          ),
+                        ),
                         onOpenThreadPost: widget.onOpenThread == null
                             ? null
                             : _openReferencedThread,
@@ -3002,7 +3055,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                               ? null
                               : posts[index - 1].id,
                         ),
-                        onLocatePost: (pid) => unawaited(locatePost(pid)),
+                        onLocatePost: (pid) => unawaited(
+                          locatePost(
+                            pid,
+                            sourcePostId: post.id,
+                            sourceFloor: post.floor,
+                          ),
+                        ),
                         onOpenThreadPost: widget.onOpenThread == null
                             ? null
                             : _openReferencedThread,

@@ -79,7 +79,7 @@
   - [阅读画布](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)按节奏设置楼底留白，在排印动画的每次布局中按首个可见楼层校正滚动偏移，只忽略浮点计算误差，避免逐帧亚像素位移在连续换档后累积；吸顶作者栏跟随画布主题色逐帧更新。[锚点逐帧回归](../../apps/dejavu/test/scroll_perf_and_anchor_test.dart) · [双端 Popover/跳转/320dp 回归](../../apps/dejavu/test/reader_test.dart)
 - [正文渲染](../../apps/dejavu/lib/features/reader/content_view.dart)使用主题的正文和引用段距。[长引用](../../apps/dejavu/lib/features/reader/collapsible_quote_body.dart)按实际宽度布局一次，正文高度超过「缩放后的引用行高 × 4.5 + 22px」时提供原位折叠。来源眉标始终可点，嵌套引用共用最外层展开动作，展开后可选字、打开链接及图片。在超过一屏的引文末尾收起时，视口随正文缩短而回移，使操作行留在原处。
 - 楼层正文开头连续的纯 `PostRefInline` 文本块显示报刊引线。原楼先查已加载楼层索引，再按 ID 批量补读本地缓存。紧邻关系按当前筛选后的可见楼层顺序判断。远距命中显示压缩空白后的单行纯文本摘录（含图片、附件标记），删除楼显示「该楼层已删除」。楼号优先使用原楼实际楼号，再规范化链接标签。
-- 点引线主体切换原位预览，超长内容复用 `CollapsibleQuoteBody`，预览内的楼层引用只提供定位。预览图片以独立 Hero 标识打开该原楼画廊。右端「定位」、未缓存时的整条引线及混排正文里的站内链接沿用 `ContainingPost`、定位高亮和回溯胶囊。回溯恢复离开前的楼层及楼内偏移，跨页返回也以该楼更新阅读断点。跨帖链接直接打开应用内对应主题和楼层。[引线回归](../../apps/dejavu/test/reader_test.dart)
+- 点引线主体切换原位预览，超长内容复用 `CollapsibleQuoteBody`，预览内的楼层引用只提供定位。预览图片以独立 Hero 标识打开该原楼画廊。右端「定位」、未缓存时的整条引线及混排正文里的站内链接沿用 `ContainingPost`、定位高亮和回溯胶囊。从具体楼层内触发跳楼时，回溯胶囊显示触发点击的楼层号（而非视口顶部楼层号），同页返回优先恢复离开前的视口位置并高亮原触发楼层，跨页返回恢复该楼及楼内偏移并更新阅读断点。跨帖链接直接打开应用内对应主题和楼层。[引线回归](../../apps/dejavu/test/reader_test.dart)
 - Obsidian 正文单图与多图拼版瓦片对已解码图片应用与[设置预览](../../apps/dejavu/lib/features/settings/settings_subpages.dart)共享的降亮矩阵，RGB 通道缩放至 82%，保留 Alpha。Hero 固定起飞时已解码的一帧，裁切跟随几何展开，亮度连续恢复，[全屏画廊](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart)以原始颜色显示图片。[阅读器与画廊回归](../../apps/dejavu/test/reader_test.dart)
 
 ## 正文配图与暗房
