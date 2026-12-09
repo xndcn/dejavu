@@ -30,6 +30,7 @@ part 'database.g.dart';
     AiLivingArtifactTable,
     ForumFavoriteThreadTable,
     LocalPostNoteTable,
+    LocalPostHighlightTable,
     ComposeDraftTable,
   ],
 )
@@ -37,7 +38,7 @@ class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 13;
+  int get schemaVersion => 14;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -200,6 +201,28 @@ class DejavuDatabase extends _$DejavuDatabase {
           await m.createIndex(composeDraftLookupIdx);
         }
       }
+      if (from < 14) {
+        final noteExists = await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'local_post_note'",
+        ).get();
+        if (noteExists.isNotEmpty) {
+          await _addColumnIfMissing(
+            m,
+            'local_post_note',
+            localPostNoteTable,
+            localPostNoteTable.explicitBookmark,
+            'explicit_bookmark',
+          );
+        }
+        final hlExists = await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'local_post_highlight'",
+        ).get();
+        if (hlExists.isEmpty) {
+          await m.createTable(localPostHighlightTable);
+          await m.createIndex(localPostHighlightPostIdx);
+          await m.createIndex(localPostHighlightThreadIdx);
+        }
+      }
     },
     beforeOpen: (details) async {
       // Defensive repair: ensure v12/v13 protected tables exist even if an
@@ -222,6 +245,18 @@ class DejavuDatabase extends _$DejavuDatabase {
           await m.createTable(composeDraftTable);
           await m.createIndex(composeDraftSiteUpdatedIdx);
           await m.createIndex(composeDraftLookupIdx);
+        }
+        await _addColumnIfMissing(
+          m,
+          'local_post_note',
+          localPostNoteTable,
+          localPostNoteTable.explicitBookmark,
+          'explicit_bookmark',
+        );
+        if (!existing.contains('local_post_highlight')) {
+          await m.createTable(localPostHighlightTable);
+          await m.createIndex(localPostHighlightPostIdx);
+          await m.createIndex(localPostHighlightThreadIdx);
         }
       }
     },

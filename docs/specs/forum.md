@@ -9,6 +9,7 @@
 | 行为 | 源码 | 验证 |
 |---|---|---|
 | 领域模型与分页契约 | [`models.dart`](../../packages/forum_core/lib/src/models.dart)、[`user_profile.dart`](../../packages/forum_core/lib/src/user_profile.dart)、[`favorites.dart`](../../packages/forum_core/lib/src/favorites.dart)、[`forum_adapter.dart`](../../packages/forum_core/lib/src/forum_adapter.dart) | `packages/forum_core/test/forum_core_test.dart`、`packages/forum_core/test/favorites_test.dart` |
+| 多色句级划线模型、W3C `TextQuoteSelector` 重锚与 M3-A 纯净 Markdown 导出器 | [`highlights.dart`](../../packages/forum_core/lib/src/highlights.dart)、[`notes_markdown_exporter.dart`](../../packages/forum_core/lib/src/notes_markdown_exporter.dart)、[`favorites.dart`](../../packages/forum_core/lib/src/favorites.dart) | `packages/forum_core/test/highlights_test.dart` |
 | 类型化论坛异常 | [`exceptions.dart`](../../packages/forum_core/lib/src/exceptions.dart) | `packages/forum_core/test/forum_core_test.dart` |
 | Canonical Content IR 与校验 | [`content.dart`](../../packages/forum_core/lib/src/content.dart)、[`content_validate.dart`](../../packages/forum_core/lib/src/content_validate.dart) | `packages/forum_core/test/forum_core_test.dart` |
 | 紧凑 JSON Codec 与纯文本 | [`content_codec.dart`](../../packages/forum_core/lib/src/content_codec.dart)、[`content_plain_text.dart`](../../packages/forum_core/lib/src/content_plain_text.dart) | `packages/forum_core/test/forum_core_test.dart` |
@@ -60,6 +61,12 @@
 - [favorites.dart](../../packages/forum_core/lib/src/favorites.dart) 与 [forum_adapter.dart](../../packages/forum_core/lib/src/forum_adapter.dart) 定义 `ForumCapability.favorites`、`FavoriteForumAdapter`、`FavoriteThreadEntry`、`FavoriteThreadsPage`、`LocalPostNote` 及 `LocalPostNoteLiveStatus`。
 - [Discuz7Adapter](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 与 [DiscuzFavoritesParser](../../packages/discuz7_adapter/lib/src/favorites_parser.dart) 仅对接 4D4Y 主题收藏 `my.php?item=favorites&type=thread`（不接入 `attention`）：在 Isolate 中完成 Gzip + GBK + DOM 解析并通过 `PageGuard` 校验登录态；缺失的发帖日/末回时间保持可空绝不伪造 `00:00`；添加走 `my.php?item=favorites&tid=<tid>&inajax=1`，取消优先走 `action=remove` AJAX 并支持 `formhash` + `delete[]` + `favsubmit=true` 表单 POST 降级与失效重试；基于脱敏 GBK 真实样本 `d-favorites-thread.html` 回归验证。[回归测试](../../packages/discuz7_adapter/test/favorites_test.dart)
 
+
+## 多色朱批划线、防腐重锚与纯净 Markdown 导出（M3-A）
+
+- [highlights.dart](../../packages/forum_core/lib/src/highlights.dart) 定义纯 Dart `HighlightColor`（`c1`..`c4`，零预设语义词，固定映射 `🟡`/`🔴`/`🟢`/`🔵`）、`LocalPostHighlight` 与 `AnchoredHighlight`；[favorites.dart](../../packages/forum_core/lib/src/favorites.dart) 为 `LocalPostNote` 新增 `explicitBookmark`（默认 `true`），区分显式整楼收藏与因划线自动创建的隐式防删改底托快照。
+- `reanchorHighlight` / `anchorPostHighlights` 实现 W3C `TextQuoteSelector` 三级纯函数定位：① 优先精确核对 `(blockIndex, startOffset, endOffset)`；② 偏移或编辑后结合 32 字符 `prefix`/`suffix` 在同块及相邻块打分重锚；③ 兜底全文唯一精确匹配，无法定位时返回 `HighlightAnchorStatus.unanchored` 绝不静默丢弃用户数据。
+- [notes_markdown_exporter.dart](../../packages/forum_core/lib/src/notes_markdown_exporter.dart) 提供全站唯一的 M3-A（去 `==`、普通缩进子项 `  - `）纯净 Markdown 导出器与文件名净化规则（`YYYY-MM-DD-<净化标题>.md`），完整覆盖 4 种楼层状态、YAML 特殊字符安全转义与已删原楼本机快照轻注。[回归测试](../../packages/forum_core/test/highlights_test.dart)
 ## 发帖、回帖与 E1+ Markdown 一源双出编译器（`WritableForumAdapter`）
 
 - [compose.dart](../../packages/forum_core/lib/src/compose.dart) 与 [forum_adapter.dart](../../packages/forum_core/lib/src/forum_adapter.dart) 定义 `ForumCapability.posting`、`WritableForumAdapter`（`prepareNewThread` / `prepareReply` / `uploadImage` / `createReply` / `createThread`）、`ComposeTarget`、`ReplyTargetMode`、`BoardThreadType`、`ComposeFormSpec`、`ComposeAttachment`、`UploadedAttachment`、`PostSubmitResult` 与 `ComposeOptions`；[content_validate.dart](../../packages/forum_core/lib/src/content_validate.dart) 允许本地预览 `ImageBlock` 使用 `file://` 协议。

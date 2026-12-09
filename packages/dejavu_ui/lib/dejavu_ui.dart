@@ -9,6 +9,7 @@ export 'src/citation_primitives.dart';
 export 'src/color_contrast.dart';
 export 'src/composer_primitives.dart';
 export 'src/effort_selector.dart';
+export 'src/highlight_primitives.dart';
 export 'src/interaction_primitives.dart';
 export 'src/markdown_highlight_controller.dart';
 export 'src/primitives.dart';

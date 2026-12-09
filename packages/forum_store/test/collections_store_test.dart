@@ -128,7 +128,7 @@ void main() {
 
       final v12 = DejavuDatabase(NativeDatabase(file));
       addTearDown(v12.close);
-      expect(v12.schemaVersion, 13);
+      expect(v12.schemaVersion, 14);
 
       final tables = await v12
           .customSelect(
@@ -633,6 +633,238 @@ void main() {
       expect(noteBoardCounts[0].count, 2);
       expect(noteBoardCounts[1].boardId, '6');
       expect(noteBoardCounts[1].count, 1);
+    },
+  );
+
+  test(
+    'v13 to v14 migration adds explicit_bookmark (default true for legacy rows) and local_post_highlight table & indices',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('dejavu_v14_migrate_');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/v13.sqlite');
+
+      // Seed a legacy v13 database with an existing local_post_note row lacking explicit_bookmark.
+      final v13 = DejavuDatabase(NativeDatabase(file));
+      await v13.customStatement('DROP TABLE local_post_highlight');
+      await v13.customStatement('DROP TABLE local_post_note');
+      await v13.customStatement('''
+        CREATE TABLE local_post_note (
+          site_id TEXT NOT NULL,
+          thread_id TEXT NOT NULL,
+          post_id TEXT NOT NULL,
+          floor INTEGER NULL,
+          page INTEGER NULL,
+          board_id TEXT NOT NULL,
+          board_name TEXT NOT NULL,
+          thread_title TEXT NOT NULL,
+          author_id TEXT NOT NULL,
+          author_name TEXT NOT NULL,
+          is_op INTEGER NOT NULL DEFAULT 0,
+          posted_at_ms INTEGER NOT NULL,
+          saved_at_ms INTEGER NOT NULL,
+          updated_at_ms INTEGER NOT NULL,
+          content_json TEXT NOT NULL,
+          raw_html TEXT NOT NULL DEFAULT '',
+          parser_version INTEGER NOT NULL DEFAULT 1,
+          content_hash TEXT NOT NULL,
+          plain_text TEXT NOT NULL,
+          note_text TEXT NOT NULL DEFAULT '',
+          image_count INTEGER NOT NULL DEFAULT 0,
+          cover_image_url TEXT NULL,
+          client_tag TEXT NULL,
+          live_status TEXT NOT NULL DEFAULT 'ok',
+          live_checked_at_ms INTEGER NULL,
+          PRIMARY KEY (site_id, post_id)
+        )
+      ''');
+      final contentJson = ContentCodec.encode(
+        Content(<Block>[
+          TextBlock(<Inline>[const TextRun('老版本收藏正文')]),
+        ]),
+      );
+      await v13.customStatement(
+        '''
+        INSERT INTO local_post_note (
+          site_id, thread_id, post_id, floor, page, board_id, board_name,
+          thread_title, author_id, author_name, is_op, posted_at_ms,
+          saved_at_ms, updated_at_ms, content_json, content_hash, plain_text
+        ) VALUES (
+          '4d4y', 't_old', 'p_old', 1, 1, '2', 'Discovery', '旧帖',
+          'u1', '老王', 1, 1700000000000, 1700000000000, 1700000000000,
+          ?, 'h_old', '老版本收藏正文'
+        )
+        ''',
+        <Object>[contentJson],
+      );
+      await v13.customStatement('PRAGMA user_version = 13');
+      await v13.close();
+
+      final v14 = DejavuDatabase(NativeDatabase(file));
+      addTearDown(v14.close);
+      expect(v14.schemaVersion, 14);
+
+      final store = CollectionsStore(db: v14, adapter: _StubFavoriteAdapter());
+      final legacy = await store.loadPostNote('p_old');
+      expect(legacy, isNotNull);
+      expect(legacy!.explicitBookmark, isTrue);
+      expect(legacy.plainText, '老版本收藏正文');
+
+      final indices = await v14
+          .customSelect(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('local_post_highlight_post_idx', 'local_post_highlight_thread_idx')",
+          )
+          .get();
+      expect(indices.map((r) => r.read<String>('name')).toSet(), const {
+        'local_post_highlight_post_idx',
+        'local_post_highlight_thread_idx',
+      });
+      expect(kProtectedTables, contains('local_post_highlight'));
+    },
+  );
+
+  test(
+    'local_post_highlight CRUD, implicit/explicit snapshot transaction, 0ms cross-table search, color/explicit filters, and CacheEvictor immunity',
+    () async {
+      final db = DejavuDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final now = DateTime.utc(2026, 12, 9, 10, 0);
+      final adapter = _StubFavoriteAdapter();
+      final store = CollectionsStore(
+        db: db,
+        adapter: adapter,
+        clock: () => now,
+      );
+
+      Post makePost(String id, int floor, String text) => Post(
+        id: id,
+        sortKey: floor,
+        floor: floor,
+        authorId: 'u$floor',
+        authorName: '作者$floor',
+        postedAt: now,
+        content: Content(<Block>[
+          TextBlock(<Inline>[TextRun(text)]),
+        ]),
+        rawHtml: '<p>$text</p>',
+        contentHash: 'hash-$id',
+      );
+
+      // 1. Highlighting an unbookmarked floor creates an implicit snapshot (`explicitBookmark == false`).
+      final p1 = makePost('p1', 1, '第一楼正文包含关键参数与实测续航表现。');
+      final hl1 = await store.upsertHighlight(
+        id: 'hl-1',
+        threadId: 't1',
+        threadTitle: '相机长测',
+        boardId: '2',
+        boardName: 'Discovery',
+        post: p1,
+        color: HighlightColor.c2,
+        blockIndex: 0,
+        startOffset: 6,
+        endOffset: 10,
+        exactText: '关键参数',
+        prefix: '第一楼正文包含',
+        suffix: '与实测续航表现。',
+        noteText: '待和上代对比',
+        page: 1,
+      );
+      expect(hl1.color, HighlightColor.c2);
+      final implicitNote = await store.loadPostNote('p1');
+      expect(implicitNote, isNotNull);
+      expect(implicitNote!.explicitBookmark, isFalse);
+      expect(implicitNote.noteText, isEmpty);
+
+      // 2. Highlighting an already explicit-bookmarked floor keeps `explicitBookmark == true` and floor `noteText`.
+      final p2 = makePost('p2', 2, '第二楼正文给出详细拆解步骤与避坑提示。');
+      await store.savePostNote(
+        threadId: 't1',
+        threadTitle: '相机长测',
+        boardId: '2',
+        boardName: 'Discovery',
+        post: p2,
+        noteText: '整楼总评',
+        page: 1,
+      );
+      await store.upsertHighlight(
+        id: 'hl-2',
+        threadId: 't1',
+        threadTitle: '相机长测',
+        boardId: '2',
+        boardName: 'Discovery',
+        post: p2,
+        color: HighlightColor.c3,
+        blockIndex: 0,
+        startOffset: 7,
+        endOffset: 13,
+        exactText: '详细拆解步骤',
+        page: 1,
+      );
+      final explicitNote = await store.loadPostNote('p2');
+      expect(explicitNote!.explicitBookmark, isTrue);
+      expect(explicitNote.noteText, '整楼总评');
+
+      // 3. Color update and sentence note update work atomically.
+      await store.updateHighlightColor('hl-2', HighlightColor.c4);
+      await store.updateHighlightNote('hl-2', '拆解图很清晰');
+      final threadHighlights = await store.watchHighlightsForThread('t1').first;
+      expect(threadHighlights, hasLength(2));
+      expect(
+        threadHighlights.firstWhere((h) => h.id == 'hl-2').color,
+        HighlightColor.c4,
+      );
+      expect(
+        threadHighlights.firstWhere((h) => h.id == 'hl-2').noteText,
+        '拆解图很清晰',
+      );
+
+      // 4. Rail counts & 0ms cross-table search (matching highlight noteText & exactText).
+      final rail = await store.watchNoteHighlightRailCounts().first;
+      expect(rail.totalFloors, 2);
+      expect(rail.explicitBookmarkFloors, 1);
+      expect(rail.totalHighlights, 2);
+      expect(rail.countForColor(HighlightColor.c2), 1);
+      expect(rail.countForColor(HighlightColor.c4), 1);
+      expect(rail.countForColor(HighlightColor.c1), 0);
+
+      final bySentenceNote = await store
+          .watchNotesWithHighlights(search: '和上代对比')
+          .first;
+      expect(bySentenceNote.map((e) => e.note.postId), <String>['p1']);
+
+      final byExplicitOnly = await store
+          .watchNotesWithHighlights(explicitBookmarkOnly: true)
+          .first;
+      expect(byExplicitOnly.map((e) => e.note.postId), <String>['p2']);
+
+      final byColor = await store
+          .watchNotesWithHighlights(highlightColor: HighlightColor.c4)
+          .first;
+      expect(byColor.map((e) => e.note.postId), <String>['p2']);
+
+      // 5. CacheEvictor & HistoryPruner MUST never touch local_post_highlight.
+      await CacheEvictor(db, maxBytes: 0).clearPostCache();
+      await HistoryPruner(db).prune(now.add(const Duration(days: 400)));
+      expect(await store.watchHighlightsForPost('p1').first, hasLength(1));
+      expect(await store.watchHighlightsForPost('p2').first, hasLength(1));
+
+      // 6. Deleting the last highlight on an implicit snapshot flags `implicitSnapshotBecameEmpty`.
+      final del = await store.deleteHighlight(
+        'hl-1',
+        cleanupEmptyImplicitSnapshot: true,
+      );
+      expect(del, isNotNull);
+      expect(del!.implicitSnapshotBecameEmpty, isTrue);
+      expect(await store.loadPostNote('p1'), isNull);
+
+      // Undo restores both snapshot and highlight.
+      await store.restoreHighlight(del.highlight, fallbackNote: implicitNote);
+      expect(await store.loadPostNote('p1'), isNotNull);
+      expect(await store.watchHighlightsForPost('p1').first, hasLength(1));
+
+      // Explicit bookmark can be toggled off without dropping highlights.
+      await store.setExplicitBookmark('p2', false);
+      expect((await store.loadPostNote('p2'))!.explicitBookmark, isFalse);
+      expect(await store.watchHighlightsForPost('p2').first, hasLength(1));
     },
   );
 }

@@ -126,6 +126,13 @@ class _DejavuKeyboardShortcutsLayerState
           false) {
         return true;
       }
+      if (ref
+              .read(readerKeyboardHandleProvider)
+              .handleHighlightEscape
+              ?.call() ??
+          false) {
+        return true;
+      }
       if (ref.read(activeNavTabProvider) == 1 &&
           (ref
                   .read(intelligenceHubKeyboardHandleProvider)
@@ -189,16 +196,31 @@ class _DejavuKeyboardShortcutsLayerState
     final reader = ref.read(readerKeyboardHandleProvider);
     final activeTab = ref.read(activeNavTabProvider);
 
-    if (key == LogicalKeyboardKey.digit1 || key == LogicalKeyboardKey.digit2) {
-      final roots = ref.read(boardCatalogProvider).roots;
-      final index = key == LogicalKeyboardKey.digit1 ? 0 : 1;
-      if (index >= roots.length) return false;
-      openWorkspaceBoard(ref, roots[index].id);
-      return true;
-    }
-    if (key == LogicalKeyboardKey.digit3) {
-      ref.read(activeNavTabProvider.notifier).set(1);
-      return true;
+    if (key == LogicalKeyboardKey.digit1 ||
+        key == LogicalKeyboardKey.digit2 ||
+        key == LogicalKeyboardKey.digit3 ||
+        key == LogicalKeyboardKey.digit4) {
+      final digit = switch (key) {
+        LogicalKeyboardKey.digit1 => 1,
+        LogicalKeyboardKey.digit2 => 2,
+        LogicalKeyboardKey.digit3 => 3,
+        _ => 4,
+      };
+      if (reader.handleSelectionHighlightShortcut?.call(digit) ?? false) {
+        return true;
+      }
+      if (digit == 1 || digit == 2) {
+        final roots = ref.read(boardCatalogProvider).roots;
+        final index = digit - 1;
+        if (index >= roots.length) return false;
+        openWorkspaceBoard(ref, roots[index].id);
+        return true;
+      }
+      if (digit == 3) {
+        ref.read(activeNavTabProvider.notifier).set(1);
+        return true;
+      }
+      return false;
     }
     if (key == LogicalKeyboardKey.keyT) {
       final isDark = DejavuThemeTokens.of(context).isDark;

@@ -13,6 +13,7 @@ import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/settings_state.dart';
+import 'highlight_widgets.dart';
 import 'thread_minimap_model.dart';
 
 /// Callback triggered when the user finishes scrubbing or clicks on the minimap.
@@ -31,6 +32,12 @@ typedef MinimapDwellPrefetchCallback =
 /// Callback triggered when clicking an uncached bookmark pin or selecting an
 /// uncached saved note from the minimap bookmark directory (opens B1 offline sheet).
 typedef MinimapOpenSnapshotCallback = void Function(LocalPostNote note);
+
+/// Callback triggered when selecting a specific sentence highlight inside the
+/// minimap directory (jumps to floor + expands that highlight's inline drawer,
+/// or opens the offline snapshot sheet if uncached).
+typedef MinimapOpenHighlightCallback =
+    void Function(LocalPostNote note, LocalPostHighlight highlight);
 
 /// Fixed-width macro-spine + B3 inline magnifier minimap navigator (`S1 + 随镜收缩`).
 ///
@@ -58,6 +65,9 @@ class ThreadMinimapOverlay extends StatefulWidget {
     this.onOpenThreadCollections,
     this.savedOnlyFilterActive = false,
     this.onToggleSavedOnlyFilter,
+    this.highlightColorFilter,
+    this.onSelectHighlightColorFilter,
+    this.onSelectHighlight,
     this.now,
     this.dwellDuration = const Duration(milliseconds: 500),
     this.mobileHandleHideDelay = const Duration(milliseconds: 1800),
@@ -80,6 +90,9 @@ class ThreadMinimapOverlay extends StatefulWidget {
   final VoidCallback? onOpenThreadCollections;
   final bool savedOnlyFilterActive;
   final VoidCallback? onToggleSavedOnlyFilter;
+  final HighlightColor? highlightColorFilter;
+  final ValueChanged<HighlightColor?>? onSelectHighlightColorFilter;
+  final MinimapOpenHighlightCallback? onSelectHighlight;
   final DateTime? now;
   final Duration dwellDuration;
   final Duration mobileHandleHideDelay;
@@ -174,6 +187,13 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     if (!widget.isWide) return _dragging;
     if (widget.desktopMode == ReaderMinimapDesktopMode.always) return true;
     return _dragging || _desktopHoverExpanded;
+  }
+
+  /// Opens the minimap bookmark / highlight directory overlay programmatically
+  /// (used on compact mobile screens from the reader view-perspective menu).
+  void openBookmarkDirectory() {
+    if (widget.snapshot.savedCount <= 0) return;
+    setState(() => _bookmarkDirectoryOpen = true);
   }
 
   /// Cancels an active scrub drag or closes open bookmark directory (on `Esc`).
@@ -618,7 +638,13 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
   }
 
   void _cycleNextBookmark() {
-    final notes = widget.snapshot.savedNotes;
+    final colorFilter = widget.highlightColorFilter;
+    final notes = colorFilter == null
+        ? widget.snapshot.savedNotes
+        : widget.snapshot.savedNotes.where((n) {
+            final hls = widget.snapshot.highlightsByPostId[n.postId];
+            return hls != null && hls.any((h) => h.color == colorFilter);
+          }).toList();
     if (notes.isEmpty) return;
     unawaited(HapticFeedback.selectionClick());
     final nextIdx = (_lastBookmarkJumpIndex + 1) % notes.length;
@@ -626,8 +652,12 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     _jumpToSavedNote(notes[nextIdx]);
   }
 
-  void _jumpToSavedNote(LocalPostNote note) {
+  void _jumpToSavedNote(LocalPostNote note, {LocalPostHighlight? highlight}) {
     setState(() => _bookmarkDirectoryOpen = false);
+    if (highlight != null && widget.onSelectHighlight != null) {
+      widget.onSelectHighlight!(note, highlight);
+      return;
+    }
     final cachedIdx = widget.snapshot.entryIndexByPostId[note.postId];
     if (cachedIdx != null) {
       final entry = widget.snapshot.allCachedEntries[cachedIdx];
@@ -657,16 +687,29 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     required double overlayWidth,
     required double overlayHeight,
   }) {
-    final notes = widget.snapshot.savedNotes;
+    final activeColor = widget.highlightColorFilter;
+    final allNotes = widget.snapshot.savedNotes;
+    final hasAnyHighlights = widget.snapshot.totalHighlightsCount > 0;
+    final notes = activeColor == null
+        ? allNotes
+        : allNotes.where((n) {
+            final hls = widget.snapshot.highlightsByPostId[n.postId];
+            return hls != null && hls.any((h) => h.color == activeColor);
+          }).toList();
+
     final panelWidth = math.min(
-      264.0,
-      math.max(180.0, overlayWidth - _trackWidth - 20),
+      284.0,
+      math.max(196.0, overlayWidth - _trackWidth - 20),
     );
-    final maxPanelH = math.min(280.0, math.max(120.0, overlayHeight - 36));
+    final maxPanelH = math.min(340.0, math.max(140.0, overlayHeight - 36));
     final panelBottom = math.max(
       14.0,
       overlayHeight - (_dockTop + _dockHeight),
     );
+    final titleText = hasAnyHighlights
+        ? '本帖划线与书签 (${notes.length})'
+        : '本帖书签目录 (${notes.length})';
+
     return Stack(
       children: <Widget>[
         Positioned.fill(
@@ -678,8 +721,8 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
         ),
         Positioned(
           key: const Key('minimap_bookmark_directory'),
-          right: _trackWidth + 8,
-          bottom: panelBottom,
+          right: widget.isWide ? _trackWidth + 8 : 12,
+          bottom: widget.isWide ? panelBottom : 74,
           width: panelWidth,
           child: DejavuSurface(
             elevated: true,
@@ -701,7 +744,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          '本帖书签目录 (${notes.length})',
+                          titleText,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: type.uiLabel.copyWith(
@@ -734,6 +777,51 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                         ),
                     ],
                   ),
+                  // 4 pure color quick-filter dots (`全色` + 4 color count pills, zero semantic labels)
+                  if (hasAnyHighlights &&
+                      widget.onSelectHighlightColorFilter != null) ...<Widget>[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      key: const Key('minimap_directory_color_filter_bar'),
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: <Widget>[
+                        _MinimapColorFilterChip(
+                          key: const Key('minimap_dir_color_all'),
+                          label: '全色',
+                          count: widget.snapshot.totalHighlightsCount,
+                          dotColor: null,
+                          selected: activeColor == null,
+                          onTap: () =>
+                              widget.onSelectHighlightColorFilter!(null),
+                        ),
+                        for (final color in HighlightColor.values)
+                          if ((widget.snapshot.highlightCountsByColor[color] ??
+                                  0) >
+                              0)
+                            _MinimapColorFilterChip(
+                              key: Key('minimap_dir_color_${color.key}'),
+                              tooltip: resolveHighlightTraditionalName(
+                                tokens,
+                                color,
+                              ),
+                              count:
+                                  widget
+                                      .snapshot
+                                      .highlightCountsByColor[color] ??
+                                  0,
+                              dotColor: resolveHighlightBrushColor(
+                                tokens,
+                                color,
+                              ),
+                              selected: activeColor == color,
+                              onTap: () => widget.onSelectHighlightColorFilter!(
+                                activeColor == color ? null : color,
+                              ),
+                            ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 6),
                   if (widget.onToggleSavedOnlyFilter != null) ...<Widget>[
                     InkWell(
@@ -779,7 +867,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                               child: Text(
                                 widget.savedOnlyFilterActive
                                     ? '正在仅看收楼（点此恢复）'
-                                    : '在正文中仅看这 ${notes.length} 楼',
+                                    : '在正文中仅看这 ${allNotes.length} 楼',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: type.uiLabel.copyWith(
@@ -799,101 +887,204 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                   ],
                   Divider(height: 1, color: tokens.borderSubtle),
                   const SizedBox(height: 4),
-                  Flexible(
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      itemCount: notes.length,
-                      separatorBuilder: (_, _) =>
-                          Divider(height: 1, color: tokens.borderSubtle),
-                      itemBuilder: (context, index) {
-                        final note = notes[index];
-                        final cached = widget.snapshot.entryIndexByPostId
-                            .containsKey(note.postId);
-                        final floorLabel = note.floor != null
-                            ? '#${note.floor}'
-                            : '#?';
-                        final snippet = note.hasNote
-                            ? note.noteText.trim()
-                            : note.plainText
-                                  .replaceAll(RegExp(r'\s+'), ' ')
-                                  .trim();
-                        return InkWell(
-                          onTap: () => _jumpToSavedNote(note),
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rXs,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                              vertical: 6,
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Text(
-                                  floorLabel,
-                                  style: type.metaMono.copyWith(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: tokens.accentPrimary,
-                                  ),
+                  if (notes.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Text(
+                        '当前筛选无匹配划线',
+                        textAlign: TextAlign.center,
+                        style: type.metaMono.copyWith(
+                          fontSize: 11,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                    )
+                  else
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: notes.length,
+                        separatorBuilder: (_, _) =>
+                            Divider(height: 1, color: tokens.borderSubtle),
+                        itemBuilder: (context, index) {
+                          final note = notes[index];
+                          final cached = widget.snapshot.entryIndexByPostId
+                              .containsKey(note.postId);
+                          final floorLabel = note.floor != null
+                              ? '#${note.floor}'
+                              : '#?';
+                          final allFloorHls =
+                              widget.snapshot.highlightsByPostId[note.postId] ??
+                              const <LocalPostHighlight>[];
+                          final visibleHls = activeColor == null
+                              ? allFloorHls
+                              : allFloorHls
+                                    .where((h) => h.color == activeColor)
+                                    .toList();
+                          final snippet = note.hasNote
+                              ? note.noteText.trim()
+                              : note.plainText
+                                    .replaceAll(RegExp(r'\s+'), ' ')
+                                    .trim();
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              InkWell(
+                                onTap: () => _jumpToSavedNote(note),
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rXs,
                                 ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Column(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 5,
+                                  ),
+                                  child: Row(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: <Widget>[
-                                      Row(
+                                      Text(
+                                        floorLabel,
+                                        style: type.metaMono.copyWith(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: tokens.accentPrimary,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: <Widget>[
+                                            Row(
+                                              children: <Widget>[
+                                                Flexible(
+                                                  child: Text(
+                                                    note.authorName,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: type.uiLabel
+                                                        .copyWith(
+                                                          fontSize: 11.5,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                        ),
+                                                  ),
+                                                ),
+                                                if (!cached) ...<Widget>[
+                                                  const SizedBox(width: 4),
+                                                  Text(
+                                                    '快照',
+                                                    style: type.metaMono
+                                                        .copyWith(
+                                                          fontSize: 9.5,
+                                                          color:
+                                                              tokens.inkMuted,
+                                                        ),
+                                                  ),
+                                                ],
+                                              ],
+                                            ),
+                                            if (visibleHls.isEmpty &&
+                                                snippet.isNotEmpty) ...<Widget>[
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                note.hasNote
+                                                    ? '✎ $snippet'
+                                                    : snippet,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: type.uiLabel.copyWith(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w400,
+                                                  color: note.hasNote
+                                                      ? tokens.inkPrimary
+                                                      : tokens.inkSecondary,
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              for (final hl in visibleHls)
+                                InkWell(
+                                  key: Key('minimap_dir_hl_${hl.id}'),
+                                  onTap: () =>
+                                      _jumpToSavedNote(note, highlight: hl),
+                                  borderRadius: BorderRadius.circular(
+                                    DejavuThemeTokens.rXs,
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      14,
+                                      3,
+                                      4,
+                                      4,
+                                    ),
+                                    child: Container(
+                                      padding: const EdgeInsets.only(left: 6),
+                                      decoration: BoxDecoration(
+                                        border: Border(
+                                          left: BorderSide(
+                                            color: resolveHighlightBrushColor(
+                                              tokens,
+                                              hl.color,
+                                            ),
+                                            width: 2,
+                                          ),
+                                        ),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: <Widget>[
-                                          Flexible(
-                                            child: Text(
-                                              note.authorName,
+                                          Text(
+                                            hl.exactText
+                                                .replaceAll(RegExp(r'\s+'), ' ')
+                                                .trim(),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: type.uiLabel.copyWith(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w400,
+                                              color: tokens.inkPrimary,
+                                            ),
+                                          ),
+                                          if (hl.hasNote) ...<Widget>[
+                                            const SizedBox(height: 1),
+                                            Text(
+                                              hl.noteText
+                                                  .replaceAll(
+                                                    RegExp(r'\s+'),
+                                                    ' ',
+                                                  )
+                                                  .trim(),
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: type.uiLabel.copyWith(
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                          if (!cached) ...<Widget>[
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              '快照',
-                                              style: type.metaMono.copyWith(
-                                                fontSize: 9.5,
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w400,
                                                 color: tokens.inkMuted,
                                               ),
                                             ),
                                           ],
                                         ],
                                       ),
-                                      if (snippet.isNotEmpty) ...<Widget>[
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          note.hasNote ? '✎ $snippet' : snippet,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: type.uiLabel.copyWith(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w400,
-                                            color: note.hasNote
-                                                ? tokens.inkPrimary
-                                                : tokens.inkSecondary,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
+                                    ),
                                   ),
                                 ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
+                            ],
+                          );
+                        },
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -2094,14 +2285,29 @@ class _ThreadMinimapPainter extends CustomPainter {
         _paintHatch(canvas, slotRect, hatchPaint, step: 5);
         for (final pin in slot.uncachedBookmarks) {
           final py = (pin.progress * rect.height).clamp(y0 + 3.0, y1 - 3.0);
+          final pinAlpha = pin.matchesColorFilter ? 1.0 : 0.20;
+          final clipColor = pin.highlightColors.length == 1
+              ? resolveHighlightBrushColor(tokens, pin.highlightColors.first)
+              : tokens.accentPrimary;
           _paintLeftBookmarkClip(
             canvas: canvas,
             leftX: rect.left,
             centerY: py,
+            clipColor: clipColor,
             hasNote: pin.hasNote,
-            alpha: 1.0,
+            alpha: pinAlpha,
             maxHeight: 5.0,
           );
+          if (pin.highlightColors.length >= 2) {
+            _paintMultiColorSpineDots(
+              canvas: canvas,
+              leftX: rect.left + 1.2,
+              topY: py + 3.8,
+              maxBottomY: math.min(rect.bottom - 1.0, y1 - 1.0),
+              colors: pin.highlightColors,
+              alpha: pinAlpha,
+            );
+          }
         }
       } else {
         for (final entry in slot.posts) {
@@ -2109,16 +2315,34 @@ class _ThreadMinimapPainter extends CustomPainter {
           final y = entry.globalProgress * rect.height;
           final alpha = (!snapshot.hasAuthorFilter || entry.matchesFilter)
               ? 1.0
-              : 0.16;
-          if (entry.isBookmarked) {
+              : 0.24;
+          if (entry.hasSavedOrHighlighted) {
+            final clipColor = entry.highlightColors.length == 1
+                ? resolveHighlightBrushColor(
+                    tokens,
+                    entry.highlightColors.first,
+                  )
+                : tokens.accentPrimary;
+            final clipH = math.max(2.6, math.min(rowH * 0.82, 5.0));
             _paintLeftBookmarkClip(
               canvas: canvas,
               leftX: rect.left,
               centerY: y,
-              hasNote: entry.hasNote,
+              clipColor: clipColor,
+              hasNote: entry.hasAnyNote,
               alpha: alpha,
-              maxHeight: math.max(2.6, math.min(rowH * 0.82, 5.0)),
+              maxHeight: clipH,
             );
+            if (entry.highlightColors.length >= 2) {
+              _paintMultiColorSpineDots(
+                canvas: canvas,
+                leftX: rect.left + 1.2,
+                topY: y + clipH * 0.5 + 1.6,
+                maxBottomY: rect.bottom - 1.0,
+                colors: entry.highlightColors,
+                alpha: alpha,
+              );
+            }
           }
           if (entry.isOp) {
             opPaint.color = tokens.accentPrimary.withValues(
@@ -2244,7 +2468,7 @@ class _ThreadMinimapPainter extends CustomPainter {
           final rowH = math.max(0.5, rowBottom - rowTop);
           final filterAlpha = (!snapshot.hasAuthorFilter || entry.matchesFilter)
               ? 1.0
-              : 0.14;
+              : 0.26;
           final alpha = filterAlpha * dimFactor;
           _paintFloorBlock(
             canvas: canvas,
@@ -2451,11 +2675,11 @@ class _ThreadMinimapPainter extends CustomPainter {
           ? tokens.inkPrimary.withValues(alpha: 0.68 * alpha)
           : entry.isOp
           ? tokens.accentPrimary.withValues(alpha: 0.46 * alpha)
-          : tokens.inkMuted.withValues(alpha: 0.36 * alpha);
-      fillPaint.color = baseLineColor;
+          : tokens.borderStrong.withValues(alpha: 0.56 * alpha);
 
       // Subtle deterministic width variation so lines read like real broadsheet
-      // typesetting rather than identical mechanical bars.
+      // typesetting rather than identical mechanical bars; lines containing
+      // highlights take a crisp ~0.90 tint of their highlight brush color.
       final seed = entry.displayFloor;
       for (var l = 0; l < lineCount; l++) {
         final isLast = l == lineCount - 1;
@@ -2469,6 +2693,13 @@ class _ThreadMinimapPainter extends CustomPainter {
         }
         final y = blockStartY + l * lineStep;
         if (y + lineH > contentBottom + 0.2) break;
+        final hlColor = entry.paragraphHighlightColors[l];
+        fillPaint.color = hlColor != null
+            ? resolveHighlightBrushColor(
+                tokens,
+                hlColor,
+              ).withValues(alpha: 0.90 * alpha)
+            : baseLineColor;
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             Rect.fromLTWH(textLeft, y, availTextW * ratio, lineH),
@@ -2552,11 +2783,17 @@ class _ThreadMinimapPainter extends CustomPainter {
       final reservedRight = (hasImages ? imgW + 3.0 : 0.0) + 2.5;
       final maxTextW = math.max(4.0, rowRect.right - textLeft - reservedRight);
 
-      fillPaint.color = isFocused
+      final tier2BaseColor = isFocused
           ? tokens.inkPrimary.withValues(alpha: 0.66 * alpha)
           : entry.isOp
           ? tokens.accentPrimary.withValues(alpha: 0.44 * alpha)
-          : tokens.inkMuted.withValues(alpha: 0.34 * alpha);
+          : tokens.borderStrong.withValues(alpha: 0.52 * alpha);
+      final primaryHl = entry.highlightColors.isNotEmpty
+          ? resolveHighlightBrushColor(
+              tokens,
+              entry.highlightColors.first,
+            ).withValues(alpha: 0.90 * alpha)
+          : null;
 
       if (rowH >= 8.5) {
         final lineH = (innerH * 0.34).clamp(1.6, 2.3);
@@ -2565,6 +2802,17 @@ class _ThreadMinimapPainter extends CustomPainter {
         final startY = cy - totalLinesH * 0.5;
         final line1W = maxTextW * (0.48 + 0.52 * entry.textWeight);
         final line2W = maxTextW * (0.28 + 0.46 * entry.textWeight);
+        final line0Hl = entry.paragraphHighlightColors[0];
+        final line1Hl =
+            entry.paragraphHighlightColors[1] ??
+            entry.paragraphHighlightColors[2] ??
+            entry.paragraphHighlightColors[3];
+        fillPaint.color = line0Hl != null
+            ? resolveHighlightBrushColor(
+                tokens,
+                line0Hl,
+              ).withValues(alpha: 0.90 * alpha)
+            : (primaryHl ?? tier2BaseColor);
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             Rect.fromLTWH(textLeft, startY, line1W, lineH),
@@ -2572,6 +2820,12 @@ class _ThreadMinimapPainter extends CustomPainter {
           ),
           fillPaint,
         );
+        fillPaint.color = line1Hl != null
+            ? resolveHighlightBrushColor(
+                tokens,
+                line1Hl,
+              ).withValues(alpha: 0.90 * alpha)
+            : tier2BaseColor;
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             Rect.fromLTWH(textLeft, startY + lineH + lineGap, line2W, lineH),
@@ -2582,6 +2836,7 @@ class _ThreadMinimapPainter extends CustomPainter {
       } else {
         final lineH = (innerH * 0.56).clamp(1.8, 2.8);
         final lineW = maxTextW * (0.36 + 0.64 * entry.textWeight);
+        fillPaint.color = primaryHl ?? tier2BaseColor;
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             Rect.fromLTWH(textLeft, cy - lineH * 0.5, lineW, lineH),
@@ -2627,9 +2882,14 @@ class _ThreadMinimapPainter extends CustomPainter {
     final reservedRight = (hasImages ? 9.0 : 0.0) + 2.5;
     final maxTextW = math.max(4.0, rowRect.right - textStartX - reservedRight);
     final textW = maxTextW * entry.textWeight;
-    fillPaint.color = entry.isOp
-        ? tokens.accentPrimary.withValues(alpha: 0.42 * alpha)
-        : tokens.inkMuted.withValues(alpha: 0.28 * alpha);
+    fillPaint.color = entry.highlightColors.isNotEmpty
+        ? resolveHighlightBrushColor(
+            tokens,
+            entry.highlightColors.first,
+          ).withValues(alpha: 0.90 * alpha)
+        : (entry.isOp
+              ? tokens.accentPrimary.withValues(alpha: 0.42 * alpha)
+              : tokens.borderStrong.withValues(alpha: 0.45 * alpha));
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromLTWH(textStartX, cy - barH * 0.36, textW, barH * 0.72),
@@ -2659,6 +2919,7 @@ class _ThreadMinimapPainter extends CustomPainter {
     required Canvas canvas,
     required double leftX,
     required double centerY,
+    required Color clipColor,
     required bool hasNote,
     required double alpha,
     double maxHeight = 5.0,
@@ -2678,7 +2939,7 @@ class _ThreadMinimapPainter extends CustomPainter {
     canvas.drawPath(
       path,
       Paint()
-        ..color = tokens.accentPrimary.withValues(alpha: alpha)
+        ..color = clipColor.withValues(alpha: alpha)
         ..style = PaintingStyle.fill
         ..isAntiAlias = true,
     );
@@ -2691,6 +2952,39 @@ class _ThreadMinimapPainter extends CustomPainter {
           ..style = PaintingStyle.fill
           ..isAntiAlias = true,
       );
+    }
+  }
+
+  /// Draws up to 4 compact multi-color micro-dots (`3.3px` diameter, arranged
+  /// inside the fixed macro-spine width without widening the track) directly
+  /// below the swallowtail clip when a floor has 2+ highlight colors.
+  void _paintMultiColorSpineDots({
+    required Canvas canvas,
+    required double leftX,
+    required double topY,
+    required double maxBottomY,
+    required List<HighlightColor> colors,
+    required double alpha,
+  }) {
+    const dotDiameter = 3.3;
+    const radius = dotDiameter * 0.5;
+    final colGap = spineWidth >= 12.0 ? 4.2 : 3.7;
+    const rowGap = 4.0;
+    final paint = Paint()
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
+    final count = math.min(4, colors.length);
+    for (var i = 0; i < count; i++) {
+      final col = i % 2;
+      final row = i ~/ 2;
+      final cx = leftX + radius + col * colGap;
+      final cy = topY + radius + row * rowGap;
+      if (cy + radius > maxBottomY) break;
+      paint.color = resolveHighlightBrushColor(
+        tokens,
+        colors[i],
+      ).withValues(alpha: alpha);
+      canvas.drawCircle(Offset(cx, cy), radius, paint);
     }
   }
 
@@ -2772,12 +3066,16 @@ class _ThreadMinimapPainter extends CustomPainter {
       final leftSymbolLane = (entry.isBookmarked || entry.isAiCited)
           ? 7.5
           : 0.0;
-      if (entry.isBookmarked) {
+      if (entry.hasSavedOrHighlighted) {
+        final clipColor = entry.highlightColors.length == 1
+            ? resolveHighlightBrushColor(tokens, entry.highlightColors.first)
+            : tokens.accentPrimary;
         _paintLeftBookmarkClip(
           canvas: canvas,
           leftX: lensRect.left + (isFocused ? 2.0 : 0.5),
           centerY: y0 + rowH * (entry.isAiCited ? 0.36 : 0.5),
-          hasNote: entry.hasNote,
+          clipColor: clipColor,
+          hasNote: entry.hasAnyNote,
           alpha: filterAlpha,
           maxHeight: math.max(2.8, math.min(rowH * 0.45, 4.8)),
         );
@@ -3103,6 +3401,13 @@ class _MinimapSidePreviewCard extends StatelessWidget {
               ),
             ),
           ],
+          if (pin.highlightPreviews.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 6),
+            _MinimapHighlightPreviewBlock(
+              previews: pin.highlightPreviews,
+              totalCount: pin.totalHighlightCount,
+            ),
+          ],
           const SizedBox(height: 5),
           Text(
             '单击打开本机快照离线精读',
@@ -3416,6 +3721,14 @@ class _MinimapSidePreviewCard extends StatelessWidget {
             ),
           ),
         ],
+        if (entry.highlightPreviews.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 6),
+          _MinimapHighlightPreviewBlock(
+            key: const Key('minimap_slow_card_highlight_previews'),
+            previews: entry.highlightPreviews,
+            totalCount: entry.totalHighlightCount,
+          ),
+        ],
         if (entry.imageCount > 0) ...<Widget>[
           const SizedBox(height: 7),
           Row(
@@ -3604,6 +3917,169 @@ class _MicroStamp extends StatelessWidget {
           color: fg,
         ),
       ),
+    );
+  }
+}
+
+class _MinimapColorFilterChip extends StatelessWidget {
+  const _MinimapColorFilterChip({
+    super.key,
+    this.label,
+    this.tooltip,
+    required this.count,
+    required this.dotColor,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String? label;
+  final String? tooltip;
+  final int count;
+  final Color? dotColor;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final borderColor = selected
+        ? (dotColor ?? tokens.accentPrimary)
+        : tokens.borderSubtle;
+    final bgColor = selected
+        ? (dotColor != null
+              ? dotColor!.withValues(alpha: tokens.isDark ? 0.22 : 0.14)
+              : tokens.accentPrimarySoft)
+        : tokens.bgSubtle;
+
+    final chip = InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+          border: Border.all(color: borderColor),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (dotColor != null) ...<Widget>[
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: dotColor,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
+            if (label != null) ...<Widget>[
+              Text(
+                label!,
+                style: type.uiLabel.copyWith(
+                  fontSize: 10.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? tokens.accentPrimary : tokens.inkSecondary,
+                ),
+              ),
+              const SizedBox(width: 3),
+            ],
+            Text(
+              '$count',
+              style: type.metaMono.copyWith(
+                fontSize: 10,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? tokens.inkPrimary : tokens.inkMuted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (tooltip == null) return chip;
+    return Tooltip(message: tooltip!, child: chip);
+  }
+}
+
+class _MinimapHighlightPreviewBlock extends StatelessWidget {
+  const _MinimapHighlightPreviewBlock({
+    super.key,
+    required this.previews,
+    required this.totalCount,
+  });
+
+  final List<({HighlightColor color, String excerpt, String? note})> previews;
+  final int totalCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final extra = totalCount - previews.length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        for (final item in previews) ...<Widget>[
+          Container(
+            margin: const EdgeInsets.only(bottom: 4),
+            padding: const EdgeInsets.fromLTRB(7, 4, 6, 4),
+            decoration: BoxDecoration(
+              color: tokens.bgSubtle,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+              border: Border(
+                left: BorderSide(
+                  color: resolveHighlightBrushColor(tokens, item.color),
+                  width: 2,
+                ),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  item.excerpt,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.uiLabel.copyWith(
+                    fontSize: 11,
+                    height: 1.35,
+                    fontWeight: FontWeight.w500,
+                    color: tokens.inkPrimary,
+                  ),
+                ),
+                if (item.note != null && item.note!.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 1),
+                  Text(
+                    item.note!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: type.uiLabel.copyWith(
+                      fontSize: 10.5,
+                      height: 1.3,
+                      fontWeight: FontWeight.w400,
+                      color: tokens.inkMuted,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+        if (extra > 0)
+          Text(
+            '另有 $extra 条划线',
+            style: type.metaMono.copyWith(
+              fontSize: 9.5,
+              color: tokens.inkMuted,
+            ),
+          ),
+      ],
     );
   }
 }

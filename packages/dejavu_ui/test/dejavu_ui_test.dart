@@ -1774,5 +1774,55 @@ void main() {
         }
       },
     );
+
+    test(
+      'all 3 themes × 4 pure highlight brushes keep inkPrimary >= 11:1 (WCAG 2.2 AAA) over resting wash',
+      () {
+        for (final tokens in DejavuThemeTokens.builtInThemes) {
+          for (final slot in EditorialHighlightSlot.values) {
+            final wash = EditorialHighlightStyle.washColor(tokens, slot);
+            final blendedCanvas = Color.alphaBlend(wash, tokens.bgCanvas);
+            final blendedSurface = Color.alphaBlend(wash, tokens.bgSurface);
+            final ratioCanvas = contrastRatio(tokens.inkPrimary, blendedCanvas);
+            final ratioSurface = contrastRatio(
+              tokens.inkPrimary,
+              blendedSurface,
+            );
+            expect(
+              ratioCanvas,
+              greaterThanOrEqualTo(11.0),
+              reason: '${tokens.brightness} $slot on bgCanvas ($ratioCanvas)',
+            );
+            expect(
+              ratioSurface,
+              greaterThanOrEqualTo(11.0),
+              reason: '${tokens.brightness} $slot on bgSurface ($ratioSurface)',
+            );
+            expect(
+              EditorialHighlightStyle.traditionalColorName(tokens, slot),
+              isNotEmpty,
+            );
+          }
+        }
+      },
+    );
+
+    test(
+      'EditorialHighlightStyle uses single solid underline for pure highlights and double underline for annotated highlights',
+      () {
+        final pure = EditorialHighlightStyle.underlineMetrics(hasNote: false);
+        expect(pure.style, TextDecorationStyle.solid);
+        expect(pure.thickness, EditorialHighlightStyle.underlineThickness);
+
+        final annotated = EditorialHighlightStyle.underlineMetrics(
+          hasNote: true,
+        );
+        expect(annotated.style, TextDecorationStyle.double);
+        expect(
+          annotated.thickness,
+          EditorialHighlightStyle.annotatedUnderlineThickness,
+        );
+      },
+    );
   });
 }

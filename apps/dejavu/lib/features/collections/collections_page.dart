@@ -8,11 +8,13 @@ import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:super_sliver_list/super_sliver_list.dart';
 import 'package:url_launcher/url_launcher.dart';
-
 import '../../core/providers.dart';
 import '../feed/feed_row.dart';
 import 'archive_toolbar_widgets.dart';
+import '../reader/highlight_widgets.dart';
+import 'notes_markdown_export_sheet.dart';
 import 'post_note_sheets.dart';
 
 enum _NoteViewMode { grouped, timeline }
@@ -27,11 +29,13 @@ class CollectionsPage extends ConsumerStatefulWidget {
   const CollectionsPage({
     super.key,
     this.onBack,
+    this.onReturnToFeed,
     this.onOpenThread,
     this.embeddedInDesktopWorkbench = false,
   });
 
   final VoidCallback? onBack;
+  final VoidCallback? onReturnToFeed;
   final ValueChanged<ThreadSelection>? onOpenThread;
   final bool embeddedInDesktopWorkbench;
 
@@ -54,6 +58,16 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
   bool _annotatedOnly = false;
   String? _selectedNoteBoardId;
   _NoteViewMode _noteViewMode = _NoteViewMode.grouped;
+  bool _explicitBookmarkOnly = false;
+  HighlightColor? _selectedHighlightColor;
+  String? _selectedInitialHighlightId;
+  NoteHighlightRailCounts _railCounts = const NoteHighlightRailCounts(
+    totalFloors: 0,
+    explicitBookmarkFloors: 0,
+    totalHighlights: 0,
+    colorHighlightCounts: <HighlightColor, int>{},
+  );
+  StreamSubscription<NoteHighlightRailCounts>? _railCountsSub;
   final Set<String> _collapsedThreadIds = <String>{};
 
   // Unfiltered per-board counts so selecting one board never hides sibling boards
@@ -76,15 +90,18 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
   bool _hasScrolledFavorites = false;
   List<EnrichedFavoriteThread>? _frozenFavorites;
   final ScrollController _favScrollCtrl = ScrollController();
+  final ScrollController _groupedNotesScrollCtrl = ScrollController();
+  final ListController _groupedNotesListCtrl = ListController();
+  String? _pendingScrollToThreadId;
+  CollectionsReturnTarget? _returnTarget;
 
-  // Cached Drift stream subscriptions (avoid StreamBuilder widget rebuild hangs
   // and keep the latest values synchronous for J/K & cross-tab counts).
   CollectionsStore? _streamStore;
   String? _favStreamKey;
   StreamSubscription<List<EnrichedFavoriteThread>>? _favSub;
   bool _favLoaded = false;
   String? _noteStreamKey;
-  StreamSubscription<List<LocalPostNote>>? _noteSub;
+  StreamSubscription<List<LocalPostNoteWithHighlights>>? _noteSub;
   bool _noteLoaded = false;
   Set<String> _favoriteIds = const <String>{};
   StreamSubscription<Set<String>>? _favIdsSub;
@@ -101,7 +118,8 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
   // Latest streamed lists for J/K keyboard stepping
   List<EnrichedFavoriteThread> _latestFavorites =
       const <EnrichedFavoriteThread>[];
-  List<LocalPostNote> _latestNotes = const <LocalPostNote>[];
+  List<LocalPostNoteWithHighlights> _latestNotes =
+      const <LocalPostNoteWithHighlights>[];
 
   void _ensureStreams(CollectionsStore store) {
     final favKey =
@@ -125,22 +143,34 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
           });
     }
     final noteKey =
-        '$_searchQuery|${_selectedNoteBoardId ?? ''}|$_annotatedOnly';
+        '$_searchQuery|${_selectedNoteBoardId ?? ''}|$_annotatedOnly|$_explicitBookmarkOnly|${_selectedHighlightColor?.key ?? ''}';
     if (!identical(_streamStore, store) || _noteStreamKey != noteKey) {
       _noteStreamKey = noteKey;
       unawaited(_noteSub?.cancel());
       _noteSub = store
-          .watchPostNotes(
+          .watchNotesWithHighlights(
             search: _searchQuery,
             boardId: _selectedNoteBoardId,
             annotatedOnly: _annotatedOnly,
+            explicitBookmarkOnly: _explicitBookmarkOnly,
+            highlightColor: _selectedHighlightColor,
           )
           .listen((items) {
             if (!mounted) return;
             setState(() {
               _latestNotes = items;
               _noteLoaded = true;
+              if (_pendingScrollToThreadId != null &&
+                  _selectedNotePostId == null) {
+                final match = items
+                    .where((e) => e.note.threadId == _pendingScrollToThreadId)
+                    .firstOrNull;
+                if (match != null) {
+                  _selectedNotePostId = match.note.postId;
+                }
+              }
             });
+            _scheduleScrollToPendingThread();
           });
     }
     if (!identical(_streamStore, store)) {
@@ -151,6 +181,10 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       unawaited(_noteBoardCountsSub?.cancel());
       _noteBoardCountsSub = store.watchNoteBoardCounts().listen((counts) {
         if (mounted) setState(() => _noteBoardCounts = counts);
+      });
+      unawaited(_railCountsSub?.cancel());
+      _railCountsSub = store.watchNoteHighlightRailCounts().listen((counts) {
+        if (mounted) setState(() => _railCounts = counts);
       });
     }
     _streamStore = store;
@@ -176,9 +210,12 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     unawaited(_favIdsSub?.cancel());
     unawaited(_favBoardCountsSub?.cancel());
     unawaited(_noteBoardCountsSub?.cancel());
+    unawaited(_railCountsSub?.cancel());
     _favScrollCtrl
       ..removeListener(_onFavScroll)
       ..dispose();
+    _groupedNotesScrollCtrl.dispose();
+    _groupedNotesListCtrl.dispose();
     _searchCtrl.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -217,11 +254,63 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       _clearSearch();
       return true;
     }
-    if (widget.onBack != null) {
-      widget.onBack!();
+    final backHandler = _effectiveBackHandler();
+    if (backHandler != null) {
+      backHandler();
       return true;
     }
     return false;
+  }
+
+  VoidCallback? _effectiveBackHandler() {
+    if (_returnTarget != null && widget.onReturnToFeed != null) {
+      return () {
+        _returnTarget = null;
+        widget.onReturnToFeed!();
+      };
+    }
+    return widget.onBack;
+  }
+
+  VoidCallback? _resolveBackCallback() {
+    // In desktop workbench mode, only show the explicit back arrow when the
+    // user deep-linked in from Feed or Reader so Back takes them straight back.
+    if (widget.embeddedInDesktopWorkbench) {
+      if (_returnTarget != null && widget.onReturnToFeed != null) {
+        return _effectiveBackHandler();
+      }
+      return null;
+    }
+    return _effectiveBackHandler();
+  }
+
+  void _scheduleScrollToPendingThread({int attempt = 0}) {
+    final targetTid = _pendingScrollToThreadId;
+    if (targetTid == null || !_noteLoaded || _activeTab != 1) return;
+    if (_noteViewMode != _NoteViewMode.grouped) return;
+    final groups = _groupNotesByThread(_latestNotes);
+    final idx = groups.indexWhere((g) => g.threadId == targetTid);
+    if (idx < 0) {
+      _pendingScrollToThreadId = null;
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pendingScrollToThreadId != targetTid) return;
+      if (_groupedNotesListCtrl.isAttached &&
+          _groupedNotesScrollCtrl.hasClients &&
+          idx < _groupedNotesListCtrl.numberOfItems) {
+        _pendingScrollToThreadId = null;
+        _groupedNotesListCtrl.jumpToItem(
+          index: idx,
+          scrollController: _groupedNotesScrollCtrl,
+          alignment: 0.0,
+        );
+        return;
+      }
+      if (attempt < 6) {
+        _scheduleScrollToPendingThread(attempt: attempt + 1);
+      }
+    });
   }
 
   void _stepSelection(int delta) {
@@ -233,11 +322,16 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       if (_latestNotes.isEmpty) return;
       final ordered = _orderedNotesForDisplay(_latestNotes);
       if (ordered.isEmpty) return;
-      final curIdx = ordered.indexWhere((n) => n.postId == _selectedNotePostId);
+      final curIdx = ordered.indexWhere(
+        (e) => e.note.postId == _selectedNotePostId,
+      );
       final nextIdx = curIdx < 0
           ? 0
           : (curIdx + delta).clamp(0, ordered.length - 1);
-      setState(() => _selectedNotePostId = ordered[nextIdx].postId);
+      setState(() {
+        _selectedNotePostId = ordered[nextIdx].note.postId;
+        _selectedInitialHighlightId = null;
+      });
     } else {
       if (_latestFavorites.isEmpty) return;
       setState(() {
@@ -253,9 +347,18 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     final intent = ref.read(collectionsLaunchIntentProvider);
     if (intent == null) return;
     _activeTab = intent.initialTabIndex.clamp(0, 1);
+    _returnTarget = intent.returnTarget;
     if (intent.focusThreadId != null) {
       _noteViewMode = _NoteViewMode.grouped;
       _collapsedThreadIds.remove(intent.focusThreadId);
+      _pendingScrollToThreadId = intent.focusThreadId;
+      // Reset active filters that might hide the target thread book.
+      _searchQuery = '';
+      _searchCtrl.clear();
+      _annotatedOnly = false;
+      _selectedNoteBoardId = null;
+      _explicitBookmarkOnly = false;
+      _selectedHighlightColor = null;
     }
     if (intent.focusPostId != null) {
       _selectedNotePostId = intent.focusPostId;
@@ -263,6 +366,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         ref.read(collectionsLaunchIntentProvider.notifier).set(null);
+        _scheduleScrollToPendingThread();
       }
     });
   }
@@ -436,18 +540,25 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     }
   }
 
-  Future<void> _deleteNoteWithUndo(LocalPostNote note) async {
+  Future<void> _deleteNoteWithUndo(LocalPostNoteWithHighlights entry) async {
+    final note = entry.note;
+    final highlights = entry.highlights;
     final store = ref.read(collectionsStoreProvider);
     final removed = await store.deletePostNote(note.postId);
     if (!mounted || removed == null) return;
     if (_selectedNotePostId == note.postId) {
-      setState(() => _selectedNotePostId = null);
+      setState(() {
+        _selectedNotePostId = null;
+        _selectedInitialHighlightId = null;
+      });
     }
     final floorText = note.floor != null ? '#${note.floor}' : '该楼';
     _showToast(
-      '已移除 $floorText 快照',
+      highlights.isNotEmpty
+          ? '已移除 $floorText 快照与 ${highlights.length} 条划线'
+          : '已移除 $floorText 快照',
       onUndo: () {
-        unawaited(store.restorePostNote(removed));
+        unawaited(store.restorePostNoteWithHighlights(removed, highlights));
       },
     );
   }
@@ -457,42 +568,70 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       _activeTab = 1;
       _noteViewMode = _NoteViewMode.grouped;
       _collapsedThreadIds.remove(threadId);
+      _pendingScrollToThreadId = threadId;
+      _annotatedOnly = false;
+      _selectedNoteBoardId = null;
+      _explicitBookmarkOnly = false;
+      _selectedHighlightColor = null;
     });
-    final match = _latestNotes.where((n) => n.threadId == threadId).firstOrNull;
+    final match = _latestNotes
+        .where((e) => e.note.threadId == threadId)
+        .firstOrNull;
     if (match != null) {
-      setState(() => _selectedNotePostId = match.postId);
+      setState(() {
+        _selectedNotePostId = match.note.postId;
+        _selectedInitialHighlightId = null;
+      });
     }
+    _scheduleScrollToPendingThread();
   }
 
-  List<LocalPostNote> _orderedNotesForDisplay(List<LocalPostNote> notes) {
-    if (_noteViewMode == _NoteViewMode.timeline) return notes;
-    final grouped = _groupNotesByThread(notes);
-    return <LocalPostNote>[
+  List<LocalPostNoteWithHighlights> _orderedNotesForDisplay(
+    List<LocalPostNoteWithHighlights> entries,
+  ) {
+    if (_noteViewMode == _NoteViewMode.timeline) return entries;
+    final grouped = _groupNotesByThread(entries);
+    return <LocalPostNoteWithHighlights>[
       for (final book in grouped)
-        if (!_collapsedThreadIds.contains(book.threadId)) ...book.notes,
+        if (!_collapsedThreadIds.contains(book.threadId)) ...book.entries,
     ];
   }
 
-  List<_NoteBookGroup> _groupNotesByThread(List<LocalPostNote> notes) {
-    final byThread = <String, List<LocalPostNote>>{};
-    for (final note in notes) {
-      (byThread[note.threadId] ??= <LocalPostNote>[]).add(note);
+  List<_NoteBookGroup> _groupNotesByThread(
+    List<LocalPostNoteWithHighlights> entries,
+  ) {
+    final byThread = <String, List<LocalPostNoteWithHighlights>>{};
+    for (final item in entries) {
+      (byThread[item.note.threadId] ??= <LocalPostNoteWithHighlights>[]).add(
+        item,
+      );
     }
     final groups = <_NoteBookGroup>[];
     for (final entry in byThread.entries) {
-      final list = List<LocalPostNote>.of(entry.value)
+      final list = List<LocalPostNoteWithHighlights>.of(entry.value)
         ..sort((a, b) {
-          final fa = a.floor ?? 1 << 20;
-          final fb = b.floor ?? 1 << 20;
+          final fa = a.note.floor ?? 1 << 20;
+          final fb = b.note.floor ?? 1 << 20;
           if (fa != fb) return fa.compareTo(fb);
-          return a.savedAt.compareTo(b.savedAt);
+          return a.note.savedAt.compareTo(b.note.savedAt);
         });
       final latestSaved = list.fold<DateTime>(
-        list.first.savedAt,
-        (best, item) => item.savedAt.isAfter(best) ? item.savedAt : best,
+        list.first.note.savedAt,
+        (best, item) =>
+            item.note.savedAt.isAfter(best) ? item.note.savedAt : best,
       );
-      final annotatedCount = list.where((n) => n.hasNote).length;
-      final first = list.first;
+      final annotatedCount = list.where((e) => e.hasAnyNote).length;
+      final colorCounts = <HighlightColor, int>{
+        for (final c in HighlightColor.values) c: 0,
+      };
+      var totalHl = 0;
+      for (final item in list) {
+        for (final hl in item.highlights) {
+          colorCounts[hl.color] = (colorCounts[hl.color] ?? 0) + 1;
+          totalHl++;
+        }
+      }
+      final first = list.first.note;
       groups.add(
         _NoteBookGroup(
           threadId: entry.key,
@@ -500,8 +639,10 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
               ? first.threadTitle
               : '主题 #${entry.key}',
           boardName: first.boardName,
-          notes: list,
+          entries: list,
           annotatedCount: annotatedCount,
+          totalHighlights: totalHl,
+          colorCounts: colorCounts,
           latestSavedAt: latestSaved,
         ),
       );
@@ -519,15 +660,35 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
         if (!mounted) return;
         setState(() {
           _activeTab = pendingIntent.initialTabIndex.clamp(0, 1);
+          _returnTarget = pendingIntent.returnTarget;
           if (pendingIntent.focusThreadId != null) {
             _noteViewMode = _NoteViewMode.grouped;
             _collapsedThreadIds.remove(pendingIntent.focusThreadId);
+            _pendingScrollToThreadId = pendingIntent.focusThreadId;
+            _searchQuery = '';
+            _searchCtrl.clear();
+            _annotatedOnly = false;
+            _selectedNoteBoardId = null;
+            _explicitBookmarkOnly = false;
+            _selectedHighlightColor = null;
+            if (pendingIntent.focusPostId == null) {
+              final match = _latestNotes
+                  .where((e) => e.note.threadId == pendingIntent.focusThreadId)
+                  .firstOrNull;
+              if (match != null) {
+                _selectedNotePostId = match.note.postId;
+                _selectedInitialHighlightId = null;
+              } else {
+                _selectedNotePostId = null;
+              }
+            }
           }
           if (pendingIntent.focusPostId != null) {
             _selectedNotePostId = pendingIntent.focusPostId;
           }
         });
         ref.read(collectionsLaunchIntentProvider.notifier).set(null);
+        _scheduleScrollToPendingThread();
       });
     }
 
@@ -637,11 +798,15 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       ),
       child: Row(
         children: <Widget>[
-          if (widget.onBack != null) ...<Widget>[
+          if (_resolveBackCallback() case final onBack?) ...<Widget>[
             IconButton(
               key: const Key('collections_back_btn'),
-              tooltip: '返回',
-              onPressed: widget.onBack,
+              tooltip: _returnTarget == CollectionsReturnTarget.reader
+                  ? '返回帖子正文'
+                  : _returnTarget == CollectionsReturnTarget.feed
+                  ? '返回版块'
+                  : '返回',
+              onPressed: onBack,
               icon: Icon(
                 FLucideIcons.arrowLeft,
                 size: 18,
@@ -740,18 +905,22 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     }) {
       final selected = _activeTab == index;
       final highlightOpposite = hasQuery && !selected && count > 0;
+      final tabKey = index == 0
+          ? 'collections_tab_favorites'
+          : 'collections_tab_notes';
+      final countKey = index == 0
+          ? 'collections_tab_fav_count'
+          : 'collections_tab_note_count';
 
       return Expanded(
         child: InkWell(
-          key: Key(
-            index == 0 ? 'collections_tab_favorites' : 'collections_tab_notes',
-          ),
+          key: Key(tabKey),
           onTap: () {
             _searchFocus.unfocus();
             setState(() => _activeTab = index);
           },
           child: Container(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+            padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
             decoration: BoxDecoration(
               border: Border(
                 bottom: BorderSide(
@@ -772,7 +941,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: type.uiLabel.copyWith(
-                          fontSize: 13.5,
+                          fontSize: 13,
                           fontWeight: selected
                               ? FontWeight.w600
                               : FontWeight.w500,
@@ -782,15 +951,11 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 4),
                     Container(
-                      key: Key(
-                        index == 0
-                            ? 'collections_tab_fav_count'
-                            : 'collections_tab_note_count',
-                      ),
+                      key: Key(countKey),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
+                        horizontal: 5,
                         vertical: 1,
                       ),
                       decoration: BoxDecoration(
@@ -813,7 +978,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                       child: Text(
                         '$count',
                         style: type.metaMono.copyWith(
-                          fontSize: 10.5,
+                          fontSize: 10,
                           fontWeight: FontWeight.w700,
                           color: highlightOpposite
                               ? tokens.inkOnAccent
@@ -829,15 +994,15 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: <Widget>[
-                    Icon(subIcon, size: 10.5, color: tokens.inkMuted),
-                    const SizedBox(width: 4),
+                    Icon(subIcon, size: 10, color: tokens.inkMuted),
+                    const SizedBox(width: 3),
                     Flexible(
                       child: Text(
                         subtitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: type.metaMono.copyWith(
-                          fontSize: 10,
+                          fontSize: 9.5,
                           color: tokens.inkMuted,
                         ),
                       ),
@@ -1140,7 +1305,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
   Widget _buildNotesTab({
     required DejavuThemeTokens tokens,
     required DejavuTypography type,
-    required List<LocalPostNote> notes,
+    required List<LocalPostNoteWithHighlights> notes,
     required bool loading,
     required Set<String> favIds,
     required int oppositeMatches,
@@ -1151,15 +1316,15 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
         final ordered = _orderedNotesForDisplay(notes);
 
         // Keep desktop right-hand reading desk synced to a valid selection.
-        LocalPostNote? selectedNote;
+        LocalPostNoteWithHighlights? selectedEntry;
         if (isMasterDetail && ordered.isNotEmpty) {
-          selectedNote =
+          selectedEntry =
               ordered
-                  .where((n) => n.postId == _selectedNotePostId)
+                  .where((e) => e.note.postId == _selectedNotePostId)
                   .firstOrNull ??
               ordered.first;
         }
-
+        final selectedNote = selectedEntry?.note;
         final activeNoteFilterCount =
             (_annotatedOnly ? 1 : 0) + (_selectedNoteBoardId != null ? 1 : 0);
         String noteFilterLabel() {
@@ -1242,6 +1407,30 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
               ),
             ),
 
+            // Ultra-slim "Type × 4 Pure Colors" quick-filter rail (shown only when highlights exist).
+            if (_railCounts.totalHighlights > 0)
+              _NotesColorQuickFilterRail(
+                counts: _railCounts,
+                explicitBookmarkOnly: _explicitBookmarkOnly,
+                selectedColor: _selectedHighlightColor,
+                onSelectAll: () => setState(() {
+                  _explicitBookmarkOnly = false;
+                  _selectedHighlightColor = null;
+                }),
+                onSelectExplicitOnly: () => setState(() {
+                  _explicitBookmarkOnly = !_explicitBookmarkOnly;
+                  if (_explicitBookmarkOnly) _selectedHighlightColor = null;
+                }),
+                onSelectColor: (color) => setState(() {
+                  _selectedHighlightColor = _selectedHighlightColor == color
+                      ? null
+                      : color;
+                  if (_selectedHighlightColor != null) {
+                    _explicitBookmarkOnly = false;
+                  }
+                }),
+              ),
+
             Expanded(
               child: loading
                   ? _buildSkeletonList()
@@ -1273,13 +1462,16 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
         final leftWidth = (constraints.maxWidth * 0.38).clamp(320.0, 380.0);
         final siblings = selectedNote == null
             ? const <LocalPostNote>[]
-            : (notes.where((n) => n.threadId == selectedNote!.threadId).toList()
+            : (notes
+                  .where((e) => e.note.threadId == selectedNote.threadId)
+                  .map((e) => e.note)
+                  .toList()
                 ..sort(
                   (a, b) => (a.floor ?? 1 << 20).compareTo(b.floor ?? 1 << 20),
                 ));
         final selectedIdx = selectedNote == null
             ? -1
-            : ordered.indexWhere((n) => n.postId == selectedNote!.postId);
+            : ordered.indexWhere((e) => e.note.postId == selectedNote.postId);
 
         return Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1297,20 +1489,25 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                       key: _detailPaneKey,
                       initialNote: selectedNote,
                       siblingNotes: siblings,
-                      onSelectSibling: (sib) =>
-                          setState(() => _selectedNotePostId = sib.postId),
+                      initialExpandedHighlightId: _selectedInitialHighlightId,
+                      onSelectSibling: (sib) => setState(() {
+                        _selectedNotePostId = sib.postId;
+                        _selectedInitialHighlightId = null;
+                      }),
                       onPreviousItem: selectedIdx > 0
-                          ? () => setState(
-                              () => _selectedNotePostId =
-                                  ordered[selectedIdx - 1].postId,
-                            )
+                          ? () => setState(() {
+                              _selectedNotePostId =
+                                  ordered[selectedIdx - 1].note.postId;
+                              _selectedInitialHighlightId = null;
+                            })
                           : null,
                       onNextItem:
                           selectedIdx >= 0 && selectedIdx < ordered.length - 1
-                          ? () => setState(
-                              () => _selectedNotePostId =
-                                  ordered[selectedIdx + 1].postId,
-                            )
+                          ? () => setState(() {
+                              _selectedNotePostId =
+                                  ordered[selectedIdx + 1].note.postId;
+                              _selectedInitialHighlightId = null;
+                            })
                           : null,
                       onJumpToLivePost: _jumpToNoteLiveFloor,
                       isSheet: false,
@@ -1325,7 +1522,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
   Widget _buildNotesList({
     required DejavuThemeTokens tokens,
     required DejavuTypography type,
-    required List<LocalPostNote> notes,
+    required List<LocalPostNoteWithHighlights> notes,
     required Set<String> favIds,
     required bool isMasterDetail,
     required String? selectedPostId,
@@ -1334,34 +1531,47 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       return ListView.builder(
         itemCount: notes.length,
         itemBuilder: (context, index) {
-          final note = notes[index];
+          final entry = notes[index];
           return _CompactNoteRow(
-            note: note,
+            entry: entry,
+            focusedHighlightColor: _selectedHighlightColor,
             showSourceTitle: true,
-            selected: isMasterDetail && note.postId == selectedPostId,
+            selected: isMasterDetail && entry.note.postId == selectedPostId,
             highlightQuery: _searchQuery,
-            onTap: () => _handleTapNote(note, notes, isMasterDetail),
-            onEditNote: () => _openQuickNoteEditor(note),
-            onJumpLive: () => _jumpToNoteLiveFloor(note),
-            onDelete: () => _deleteNoteWithUndo(note),
+            onTap: () => _handleTapNote(entry, notes, isMasterDetail),
+            onTapHighlight: (hl) => _handleTapNote(
+              entry,
+              notes,
+              isMasterDetail,
+              initialHighlightId: hl.id,
+            ),
+            onEditNote: () => _openQuickNoteEditor(entry.note),
+            onJumpLive: () => _jumpToNoteLiveFloor(entry.note),
+            onDelete: () => _deleteNoteWithUndo(entry),
           );
         },
       );
     }
 
-    // Grouped by thread ("归册") as recessed folio cards on bgCanvas
+    // Grouped by thread ("归册") as recessed folio cards on bgCanvas.
+    // Uses SuperListView.builder (not .separated, which interleaves separators
+    // at odd child indices and breaks 1:1 ListController.jumpToItem indices!)
+    // so deep links from Feed note badges and Reader minimap directory jump
+    // accurately and pin the target thread book to the top edge of the list.
     final groups = _groupNotesByThread(notes);
     return LayoutBuilder(
       builder: (context, box) {
         final hPad = box.maxWidth <= 340 ? 8.0 : 10.0;
-        return ListView.separated(
+        return SuperListView.builder(
+          key: const Key('collections_grouped_notes_list'),
+          controller: _groupedNotesScrollCtrl,
+          listController: _groupedNotesListCtrl,
           padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 10),
           itemCount: groups.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 12),
           itemBuilder: (context, index) {
             final group = groups[index];
             final collapsed = _collapsedThreadIds.contains(group.threadId);
-            return _FolioBookCard(
+            final card = _FolioBookCard(
               key: ValueKey<String>('note_book_card_${group.threadId}'),
               group: group,
               collapsed: collapsed,
@@ -1373,17 +1583,38 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                   _collapsedThreadIds.add(group.threadId);
                 }
               }),
-              rowBuilder: (note, isLast) => _CompactNoteRow(
-                note: note,
+              onExportMarkdown: () => unawaited(
+                showThreadNotesMarkdownExportSheet(
+                  context: context,
+                  ref: ref,
+                  threadId: group.threadId,
+                  threadTitle: group.threadTitle,
+                  boardName: group.boardName,
+                ),
+              ),
+              rowBuilder: (entry, isLast) => _CompactNoteRow(
+                entry: entry,
+                focusedHighlightColor: _selectedHighlightColor,
                 showSourceTitle: false,
                 showBottomBorder: !isLast,
-                selected: isMasterDetail && note.postId == selectedPostId,
+                selected: isMasterDetail && entry.note.postId == selectedPostId,
                 highlightQuery: _searchQuery,
-                onTap: () => _handleTapNote(note, notes, isMasterDetail),
-                onEditNote: () => _openQuickNoteEditor(note),
-                onJumpLive: () => _jumpToNoteLiveFloor(note),
-                onDelete: () => _deleteNoteWithUndo(note),
+                onTap: () => _handleTapNote(entry, notes, isMasterDetail),
+                onTapHighlight: (hl) => _handleTapNote(
+                  entry,
+                  notes,
+                  isMasterDetail,
+                  initialHighlightId: hl.id,
+                ),
+                onEditNote: () => _openQuickNoteEditor(entry.note),
+                onJumpLive: () => _jumpToNoteLiveFloor(entry.note),
+                onDelete: () => _deleteNoteWithUndo(entry),
               ),
+            );
+            if (index == groups.length - 1) return card;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: card,
             );
           },
         );
@@ -1556,20 +1787,30 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
   }
 
   void _handleTapNote(
-    LocalPostNote note,
-    List<LocalPostNote> allNotes,
-    bool isMasterDetail,
-  ) {
-    setState(() => _selectedNotePostId = note.postId);
+    LocalPostNoteWithHighlights entry,
+    List<LocalPostNoteWithHighlights> allEntries,
+    bool isMasterDetail, {
+    String? initialHighlightId,
+  }) {
+    final note = entry.note;
+    setState(() {
+      _selectedNotePostId = note.postId;
+      _selectedInitialHighlightId = initialHighlightId;
+    });
     if (isMasterDetail) return;
 
-    final siblings = allNotes.where((n) => n.threadId == note.threadId).toList()
-      ..sort((a, b) => (a.floor ?? 1 << 20).compareTo(b.floor ?? 1 << 20));
+    final siblings =
+        allEntries
+            .where((e) => e.note.threadId == note.threadId)
+            .map((e) => e.note)
+            .toList()
+          ..sort((a, b) => (a.floor ?? 1 << 20).compareTo(b.floor ?? 1 << 20));
     unawaited(
       showPostNoteSnapshotSheet(
         context: context,
         initialNote: note,
         siblingNotes: siblings,
+        initialExpandedHighlightId: initialHighlightId,
         onJumpToLivePost: _jumpToNoteLiveFloor,
         onDeleted: () => _showToast('已移除楼层快照'),
       ),
@@ -1667,7 +1908,10 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
 
     final hasActiveFilters = isFavoritesTab
         ? (_uncaughtOnly || _selectedFavBoardId != null)
-        : (_annotatedOnly || _selectedNoteBoardId != null);
+        : (_annotatedOnly ||
+              _selectedNoteBoardId != null ||
+              _explicitBookmarkOnly ||
+              _selectedHighlightColor != null);
 
     if (isFavoritesTab) {
       return Center(
@@ -1738,6 +1982,8 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                 onPressed: () => setState(() {
                   _annotatedOnly = false;
                   _selectedNoteBoardId = null;
+                  _explicitBookmarkOnly = false;
+                  _selectedHighlightColor = null;
                 }),
               ),
             ],
@@ -1758,20 +2004,26 @@ final class _NoteBookGroup {
     required this.threadId,
     required this.threadTitle,
     required this.boardName,
-    required this.notes,
+    required this.entries,
     required this.annotatedCount,
+    required this.totalHighlights,
+    required this.colorCounts,
     required this.latestSavedAt,
   });
 
   final String threadId;
   final String threadTitle;
   final String boardName;
-  final List<LocalPostNote> notes;
+  final List<LocalPostNoteWithHighlights> entries;
   final int annotatedCount;
+  final int totalHighlights;
+  final Map<HighlightColor, int> colorCounts;
   final DateTime latestSavedAt;
 }
 
-/// Recessed independent Folio Card for grouped reading notes ("归册").
+/// Recessed independent Folio Card for grouped reading notes ("归册") with
+/// a 2.5px 4-color highlight spectrum hairline along the top edge and an
+/// unobtrusive `导出 .md` micro-button.
 class _FolioBookCard extends StatelessWidget {
   const _FolioBookCard({
     super.key,
@@ -1779,6 +2031,7 @@ class _FolioBookCard extends StatelessWidget {
     required this.collapsed,
     required this.isSyncedFavorite,
     required this.onToggle,
+    required this.onExportMarkdown,
     required this.rowBuilder,
   });
 
@@ -1786,7 +2039,9 @@ class _FolioBookCard extends StatelessWidget {
   final bool collapsed;
   final bool isSyncedFavorite;
   final VoidCallback onToggle;
-  final Widget Function(LocalPostNote note, bool isLast) rowBuilder;
+  final VoidCallback onExportMarkdown;
+  final Widget Function(LocalPostNoteWithHighlights entry, bool isLast)
+  rowBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -1794,9 +2049,13 @@ class _FolioBookCard extends StatelessWidget {
     final type = DejavuTypography.of(context);
     const radius = BorderRadius.all(Radius.circular(10));
 
-    final statsText = group.annotatedCount > 0
-        ? '${group.notes.length} 楼 · ${group.annotatedCount} 批注'
-        : '${group.notes.length} 楼';
+    final statsParts = <String>['${group.entries.length} 楼'];
+    if (group.totalHighlights > 0) {
+      statsParts.add('${group.totalHighlights} 划');
+    } else if (group.annotatedCount > 0) {
+      statsParts.add('${group.annotatedCount} 批注');
+    }
+    final statsText = statsParts.join(' · ');
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -1823,11 +2082,35 @@ class _FolioBookCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
+                // 2.5px four-color proportional highlight spectrum hairline
+                if (group.totalHighlights > 0)
+                  SizedBox(
+                    key: ValueKey<String>(
+                      'note_book_spectrum_${group.threadId}',
+                    ),
+                    height: 2.5,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        for (final color in HighlightColor.values)
+                          if ((group.colorCounts[color] ?? 0) > 0)
+                            Expanded(
+                              flex: group.colorCounts[color]!,
+                              child: ColoredBox(
+                                color: resolveHighlightBrushColor(
+                                  tokens,
+                                  color,
+                                ),
+                              ),
+                            ),
+                      ],
+                    ),
+                  ),
                 InkWell(
                   key: ValueKey<String>('note_book_header_${group.threadId}'),
                   onTap: onToggle,
                   child: Container(
-                    padding: const EdgeInsets.fromLTRB(12, 9, 11, 9),
+                    padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
                     decoration: BoxDecoration(
                       color: tokens.bgSubtle,
                       border: collapsed
@@ -1916,6 +2199,40 @@ class _FolioBookCard extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 6),
+                        Tooltip(
+                          message: '导出 Markdown',
+                          child: InkWell(
+                            key: ValueKey<String>(
+                              'note_book_export_md_${group.threadId}',
+                            ),
+                            onTap: onExportMarkdown,
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rXs,
+                            ),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.bgSurface,
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rXs,
+                                ),
+                                border: Border.all(color: tokens.borderSubtle),
+                              ),
+                              child: Text(
+                                '导出 .md',
+                                style: type.metaMono.copyWith(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                  color: tokens.inkSecondary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
                         Icon(
                           collapsed
                               ? FLucideIcons.chevronRight
@@ -1928,8 +2245,8 @@ class _FolioBookCard extends StatelessWidget {
                   ),
                 ),
                 if (!collapsed)
-                  for (var i = 0; i < group.notes.length; i++)
-                    rowBuilder(group.notes[i], i == group.notes.length - 1),
+                  for (var i = 0; i < group.entries.length; i++)
+                    rowBuilder(group.entries[i], i == group.entries.length - 1),
               ],
             ),
             if (tokens.isDark)
@@ -1949,10 +2266,14 @@ class _FolioBookCard extends StatelessWidget {
   }
 }
 
-/// High-density unified compact note row (6–7 rows scannable per mobile screen).
+/// D1 Floor Mother Card supporting all 4 floor states:
+/// 1. Explicit bookmark + floor note + highlights (all coexisting cleanly);
+/// 2. Sentence highlights only (implicit snapshot -> shows highlight sub-rows without repeating body lead);
+/// 3. Whole-floor bookmark + floor note (2-line excerpt + floor note bar);
+/// 4. Pure whole-floor bookmark (2-line excerpt).
 class _CompactNoteRow extends StatefulWidget {
   const _CompactNoteRow({
-    required this.note,
+    required this.entry,
     required this.showSourceTitle,
     required this.selected,
     required this.highlightQuery,
@@ -1960,14 +2281,18 @@ class _CompactNoteRow extends StatefulWidget {
     required this.onEditNote,
     required this.onJumpLive,
     required this.onDelete,
+    this.focusedHighlightColor,
+    this.onTapHighlight,
     this.showBottomBorder = true,
   });
 
-  final LocalPostNote note;
+  final LocalPostNoteWithHighlights entry;
+  final HighlightColor? focusedHighlightColor;
   final bool showSourceTitle;
   final bool selected;
   final String highlightQuery;
   final VoidCallback onTap;
+  final ValueChanged<LocalPostHighlight>? onTapHighlight;
   final VoidCallback onEditNote;
   final VoidCallback onJumpLive;
   final VoidCallback onDelete;
@@ -1999,7 +2324,7 @@ class _CompactNoteRowState extends State<_CompactNoteRow> {
       items: <PopupMenuEntry<String>>[
         PopupMenuItem<String>(
           value: 'edit',
-          child: Text(widget.note.hasNote ? '修改批注' : '写一句批注'),
+          child: Text(widget.entry.note.hasNote ? '修改批注' : '写一句批注'),
         ),
         const PopupMenuItem<String>(value: 'jump', child: Text('跳回原楼')),
         const PopupMenuItem<String>(value: 'delete', child: Text('移除楼层快照')),
@@ -2016,16 +2341,15 @@ class _CompactNoteRowState extends State<_CompactNoteRow> {
   }
 
   Future<void> _showMobileMenu(BuildContext context) async {
-    final floorText = widget.note.floor != null
-        ? '#${widget.note.floor}'
-        : '楼层快照';
+    final note = widget.entry.note;
+    final floorText = note.floor != null ? '#${note.floor}' : '楼层快照';
     await showModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => EditorialSheetContainer(
-        title: '$floorText · ${widget.note.authorName}',
-        subtitle: widget.note.threadTitle,
+        title: '$floorText · ${note.authorName}',
+        subtitle: note.threadTitle,
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
         child: Material(
           type: MaterialType.transparency,
@@ -2034,7 +2358,7 @@ class _CompactNoteRowState extends State<_CompactNoteRow> {
             children: <Widget>[
               ListTile(
                 leading: const Icon(FLucideIcons.penLine, size: 18),
-                title: Text(widget.note.hasNote ? '修改批注' : '写一句批注'),
+                title: Text(note.hasNote ? '修改批注' : '写一句批注'),
                 onTap: () {
                   Navigator.pop(ctx);
                   widget.onEditNote();
@@ -2072,12 +2396,18 @@ class _CompactNoteRowState extends State<_CompactNoteRow> {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final isDesktop = DejavuMotion.isDesktopPlatform();
-    final note = widget.note;
+    final note = widget.entry.note;
+    final allHighlights = widget.entry.highlights;
+    final visibleHighlights = widget.focusedHighlightColor == null
+        ? allHighlights
+        : allHighlights
+              .where((h) => h.color == widget.focusedHighlightColor)
+              .toList();
+    final hasHighlights = visibleHighlights.isNotEmpty;
     final floorText = note.floor != null ? '#${note.floor}' : '#?';
     final excerpt = note.plainText.replaceAll(RegExp(r'\s+'), ' ').trim();
     final hasCover =
         note.coverImageUrl != null && note.coverImageUrl!.isNotEmpty;
-
     Widget content = AnimatedContainer(
       duration: DejavuMotion.micro(context),
       decoration: BoxDecoration(
@@ -2109,66 +2439,89 @@ class _CompactNoteRowState extends State<_CompactNoteRow> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    // Top meta row: `#floor` + author + OP + live status + saved date
+                    // Top meta row: `#floor` + author + OP + live status + saved date (wrap-safe at 320dp + 1.5x)
                     Row(
                       children: <Widget>[
-                        Text(
-                          floorText,
-                          style: type.metaMono.copyWith(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: tokens.accentPrimary,
+                        Expanded(
+                          child: Wrap(
+                            spacing: 5,
+                            runSpacing: 3,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: <Widget>[
+                              Text(
+                                floorText,
+                                style: type.metaMono.copyWith(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: tokens.accentPrimary,
+                                ),
+                              ),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 120,
+                                ),
+                                child: Text(
+                                  note.authorName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: type.uiLabel.copyWith(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: tokens.inkSecondary,
+                                  ),
+                                ),
+                              ),
+                              if (note.isOp)
+                                _SmallTag(
+                                  label: '楼主',
+                                  fg: tokens.accentPrimary,
+                                  bg: tokens.accentPrimarySoft,
+                                  border: tokens.accentPrimaryBorder,
+                                ),
+                              if (note.liveStatus ==
+                                  LocalPostNoteLiveStatus.edited)
+                                _SmallTag(
+                                  label: '已编',
+                                  fg: tokens.semanticWarning,
+                                  bg: tokens.semanticWarningSoft,
+                                  border: tokens.semanticWarningBorder,
+                                )
+                              else if (note.liveStatus ==
+                                  LocalPostNoteLiveStatus.deleted)
+                                _SmallTag(
+                                  label: '已删',
+                                  fg: tokens.semanticDanger,
+                                  bg: tokens.semanticDangerSoft,
+                                  border: tokens.semanticDangerBorder,
+                                ),
+                              if (!hasHighlights)
+                                _SmallTag(
+                                  label: '整楼快照',
+                                  fg: tokens.inkMuted,
+                                  bg: tokens.bgSubtle,
+                                  border: tokens.borderSubtle,
+                                ),
+                              Text(
+                                _formatCompactSavedDate(note.savedAt),
+                                style: type.metaMono.copyWith(
+                                  fontSize: 10.5,
+                                  color: tokens.inkMuted,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            note.authorName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: type.uiLabel.copyWith(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: tokens.inkSecondary,
-                            ),
-                          ),
-                        ),
-                        if (note.isOp) ...<Widget>[
-                          const SizedBox(width: 5),
-                          _SmallTag(
-                            label: '楼主',
-                            fg: tokens.accentPrimary,
-                            bg: tokens.accentPrimarySoft,
-                            border: tokens.accentPrimaryBorder,
+                        if (note.explicitBookmark) ...<Widget>[
+                          const SizedBox(width: 6),
+                          EditorialBookmarkGlyph(
+                            saved: true,
+                            hasNote: note.hasNote,
+                            size: 11.5,
+                            cutoutColor: widget.selected
+                                ? tokens.bgActive
+                                : tokens.bgSurface,
                           ),
                         ],
-                        if (note.liveStatus ==
-                            LocalPostNoteLiveStatus.edited) ...<Widget>[
-                          const SizedBox(width: 5),
-                          _SmallTag(
-                            label: '已编',
-                            fg: tokens.semanticWarning,
-                            bg: tokens.semanticWarningSoft,
-                            border: tokens.semanticWarningBorder,
-                          ),
-                        ] else if (note.liveStatus ==
-                            LocalPostNoteLiveStatus.deleted) ...<Widget>[
-                          const SizedBox(width: 5),
-                          _SmallTag(
-                            label: '已删',
-                            fg: tokens.semanticDanger,
-                            bg: tokens.semanticDangerSoft,
-                            border: tokens.semanticDangerBorder,
-                          ),
-                        ],
-                        const SizedBox(width: 6),
-                        Text(
-                          _formatCompactSavedDate(note.savedAt),
-                          style: type.metaMono.copyWith(
-                            fontSize: 10.5,
-                            color: tokens.inkMuted,
-                          ),
-                        ),
                       ],
                     ),
 
@@ -2201,61 +2554,180 @@ class _CompactNoteRowState extends State<_CompactNoteRow> {
                       ),
                     ],
 
-                    // Body excerpt (max 2 lines) with soft query highlight
-                    const SizedBox(height: 4),
-                    _HighlightedText(
-                      text: excerpt.isEmpty ? '（无纯文本正文）' : excerpt,
-                      query: widget.highlightQuery,
-                      maxLines: 2,
-                      style: type.uiLabel.copyWith(
-                        fontSize: 13,
-                        height: 1.42,
-                        fontWeight: FontWeight.w400,
-                        color: tokens.inkPrimary,
-                      ),
-                    ),
-
-                    // Optional 1-line vermilion annotation preview (0 extra height when empty)
-                    if (note.hasNote) ...<Widget>[
-                      const SizedBox(height: 5),
-                      Container(
-                        padding: const EdgeInsets.fromLTRB(7, 3, 6, 3),
-                        decoration: BoxDecoration(
-                          color: tokens.bgSubtle,
+                    if (hasHighlights) ...<Widget>[
+                      // State 1 & State 2: Floor-level note (if any) first, then nested colored highlight sub-rows.
+                      if (note.hasNote) ...<Widget>[
+                        const SizedBox(height: 5),
+                        Container(
+                          key: ValueKey<String>(
+                            'd1_floor_note_bar_${note.postId}',
+                          ),
+                          padding: const EdgeInsets.fromLTRB(7, 3, 6, 3),
+                          decoration: BoxDecoration(
+                            color: tokens.bgSubtle,
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rXs,
+                            ),
+                            border: Border(
+                              left: BorderSide(
+                                color: tokens.accentPrimary,
+                                width: 2,
+                              ),
+                            ),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Text(
+                                '整楼',
+                                style: type.metaMono.copyWith(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: tokens.accentPrimary,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: _HighlightedText(
+                                  text: note.noteText,
+                                  query: widget.highlightQuery,
+                                  maxLines: 1,
+                                  style: type.uiLabel.copyWith(
+                                    fontSize: 12,
+                                    height: 1.3,
+                                    fontWeight: FontWeight.w500,
+                                    color: tokens.inkPrimary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      for (final hl in visibleHighlights) ...<Widget>[
+                        const SizedBox(height: 5),
+                        InkWell(
+                          key: ValueKey<String>('d1_highlight_subrow_${hl.id}'),
+                          onTap: () => widget.onTapHighlight != null
+                              ? widget.onTapHighlight!(hl)
+                              : widget.onTap(),
                           borderRadius: BorderRadius.circular(
                             DejavuThemeTokens.rXs,
                           ),
-                          border: Border(
-                            left: BorderSide(
-                              color: tokens.accentPrimary,
-                              width: 2,
-                            ),
-                          ),
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            Icon(
-                              FLucideIcons.penLine,
-                              size: 10.5,
-                              color: tokens.accentPrimary,
-                            ),
-                            const SizedBox(width: 5),
-                            Expanded(
-                              child: _HighlightedText(
-                                text: note.noteText,
-                                query: widget.highlightQuery,
-                                maxLines: 1,
-                                style: type.uiLabel.copyWith(
-                                  fontSize: 12,
-                                  height: 1.3,
-                                  fontWeight: FontWeight.w500,
-                                  color: tokens.inkPrimary,
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(8, 4, 6, 4),
+                            decoration: BoxDecoration(
+                              color: resolveHighlightWashColor(
+                                tokens,
+                                hl.color,
+                              ),
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rXs,
+                              ),
+                              border: Border(
+                                left: BorderSide(
+                                  color: resolveHighlightBrushColor(
+                                    tokens,
+                                    hl.color,
+                                  ),
+                                  width: 2.5,
                                 ),
                               ),
                             ),
-                          ],
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                _HighlightedText(
+                                  text: hl.exactText
+                                      .replaceAll(RegExp(r'\s+'), ' ')
+                                      .trim(),
+                                  query: widget.highlightQuery,
+                                  maxLines: 2,
+                                  style: type.readingBody.copyWith(
+                                    fontFamily: DejavuFonts.serif,
+                                    fontFamilyFallback:
+                                        DejavuFonts.serifFallback,
+                                    fontSize: 12.5,
+                                    height: 1.42,
+                                    fontWeight: FontWeight.w400,
+                                    color: tokens.inkPrimary,
+                                  ),
+                                ),
+                                if (hl.hasNote) ...<Widget>[
+                                  const SizedBox(height: 2.5),
+                                  _HighlightedText(
+                                    text: hl.noteText
+                                        .replaceAll(RegExp(r'\s+'), ' ')
+                                        .trim(),
+                                    query: widget.highlightQuery,
+                                    maxLines: 1,
+                                    style: type.uiLabel.copyWith(
+                                      fontSize: 11.5,
+                                      height: 1.32,
+                                      fontWeight: FontWeight.w400,
+                                      color: tokens.inkMuted,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ] else ...<Widget>[
+                      // State 3 & State 4: Pure whole-floor bookmark (with or without floor note).
+                      const SizedBox(height: 4),
+                      _HighlightedText(
+                        text: excerpt.isEmpty ? '（无纯文本正文）' : excerpt,
+                        query: widget.highlightQuery,
+                        maxLines: 2,
+                        style: type.uiLabel.copyWith(
+                          fontSize: 13,
+                          height: 1.42,
+                          fontWeight: FontWeight.w400,
+                          color: tokens.inkPrimary,
                         ),
                       ),
+                      if (note.hasNote) ...<Widget>[
+                        const SizedBox(height: 5),
+                        Container(
+                          padding: const EdgeInsets.fromLTRB(7, 3, 6, 3),
+                          decoration: BoxDecoration(
+                            color: tokens.bgSubtle,
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rXs,
+                            ),
+                            border: Border(
+                              left: BorderSide(
+                                color: tokens.accentPrimary,
+                                width: 2,
+                              ),
+                            ),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Icon(
+                                FLucideIcons.penLine,
+                                size: 10.5,
+                                color: tokens.accentPrimary,
+                              ),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: _HighlightedText(
+                                  text: note.noteText,
+                                  query: widget.highlightQuery,
+                                  maxLines: 1,
+                                  style: type.uiLabel.copyWith(
+                                    fontSize: 12,
+                                    height: 1.3,
+                                    fontWeight: FontWeight.w500,
+                                    color: tokens.inkPrimary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
                   ],
                 ),
@@ -2564,6 +3036,188 @@ class _CollectionsToastPill extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Ultra-slim "Type × 4 Pure Colors" quick-filter rail directly below the
+/// Notes toolbar (`全部` · `🔖 整楼 N` | `● N` `● N` `● N` `● N`).
+class _NotesColorQuickFilterRail extends StatelessWidget {
+  const _NotesColorQuickFilterRail({
+    required this.counts,
+    required this.explicitBookmarkOnly,
+    required this.selectedColor,
+    required this.onSelectAll,
+    required this.onSelectExplicitOnly,
+    required this.onSelectColor,
+  });
+
+  final NoteHighlightRailCounts counts;
+  final bool explicitBookmarkOnly;
+  final HighlightColor? selectedColor;
+  final VoidCallback onSelectAll;
+  final VoidCallback onSelectExplicitOnly;
+  final ValueChanged<HighlightColor> onSelectColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final isAll = !explicitBookmarkOnly && selectedColor == null;
+
+    return Container(
+      key: const Key('collections_notes_quick_filter_rail'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: tokens.bgCanvas,
+        border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: <Widget>[
+            _RailPill(
+              key: const Key('notes_rail_all'),
+              selected: isAll,
+              onTap: onSelectAll,
+              child: Text(
+                '全部',
+                style: type.uiLabel.copyWith(
+                  fontSize: 11.5,
+                  fontWeight: isAll ? FontWeight.w600 : FontWeight.w500,
+                  color: isAll ? tokens.accentPrimary : tokens.inkSecondary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            _RailPill(
+              key: const Key('notes_rail_explicit'),
+              selected: explicitBookmarkOnly,
+              onTap: onSelectExplicitOnly,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  EditorialBookmarkGlyph(
+                    saved: true,
+                    size: 10,
+                    cutoutColor: explicitBookmarkOnly
+                        ? tokens.accentPrimarySoft
+                        : tokens.bgSurface,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '整楼',
+                    style: type.uiLabel.copyWith(
+                      fontSize: 11.5,
+                      fontWeight: explicitBookmarkOnly
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                      color: explicitBookmarkOnly
+                          ? tokens.accentPrimary
+                          : tokens.inkSecondary,
+                    ),
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    '${counts.explicitBookmarkFloors}',
+                    style: type.metaMono.copyWith(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: explicitBookmarkOnly
+                          ? tokens.accentPrimary
+                          : tokens.inkMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              width: 1,
+              height: 14,
+              margin: const EdgeInsets.symmetric(horizontal: 8),
+              color: tokens.borderSubtle,
+            ),
+            for (final color in HighlightColor.values) ...<Widget>[
+              Tooltip(
+                message: resolveHighlightTraditionalName(tokens, color),
+                child: _RailPill(
+                  key: Key('notes_rail_color_${color.key}'),
+                  selected: selectedColor == color,
+                  accentOverride: resolveHighlightBrushColor(tokens, color),
+                  onTap: () => onSelectColor(color),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: resolveHighlightBrushColor(tokens, color),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${counts.countForColor(color)}',
+                        style: type.metaMono.copyWith(
+                          fontSize: 10.5,
+                          fontWeight: selectedColor == color
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: selectedColor == color
+                              ? tokens.inkPrimary
+                              : tokens.inkSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 5),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RailPill extends StatelessWidget {
+  const _RailPill({
+    super.key,
+    required this.selected,
+    required this.onTap,
+    required this.child,
+    this.accentOverride,
+  });
+
+  final bool selected;
+  final VoidCallback onTap;
+  final Widget child;
+  final Color? accentOverride;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final accent = accentOverride ?? tokens.accentPrimary;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+        decoration: BoxDecoration(
+          color: selected
+              ? accent.withValues(alpha: tokens.isDark ? 0.20 : 0.12)
+              : tokens.bgSurface,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+          border: Border.all(
+            color: selected
+                ? accent.withValues(alpha: tokens.isDark ? 0.45 : 0.38)
+                : tokens.borderSubtle,
+          ),
+        ),
+        child: child,
       ),
     );
   }

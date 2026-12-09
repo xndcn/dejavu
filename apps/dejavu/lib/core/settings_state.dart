@@ -14,6 +14,11 @@ enum SecretFallbackMode { secure, memoryOnly, file0600 }
 /// Desktop presentation mode for the reader's right-edge semantic minimap rail.
 enum ReaderMinimapDesktopMode { always, hover }
 
+/// Default resting visibility of sentence-level highlight notes beneath paragraphs.
+/// - [hidden]: zero vertical footprint below paragraphs; annotated highlights show double underline.
+/// - [peek]: N5 compact single-line hairline preview strip beneath paragraphs with notes.
+enum ReaderInlineNoteDisplayMode { hidden, peek }
+
 abstract interface class SecretStore {
   Future<String?> readApiKey();
   Future<void> writeApiKey(String value);
@@ -148,6 +153,8 @@ class AppSettings {
     this.readerMinimapDwellPrefetch = true,
     this.tradeExtensionEnabled = true,
     this.resumeReadingPosition = true,
+    this.readerInlineNoteDisplayMode = ReaderInlineNoteDisplayMode.hidden,
+    this.lastHighlightColorKey = 'c2',
     this.masterPaneWidth = 384,
     this.aiPaneWidth = 392,
     this.developerDebugEnabled = false,
@@ -189,6 +196,8 @@ class AppSettings {
   final bool readerMinimapDwellPrefetch;
   final bool tradeExtensionEnabled;
   final bool resumeReadingPosition;
+  final ReaderInlineNoteDisplayMode readerInlineNoteDisplayMode;
+  final String lastHighlightColorKey;
   final double masterPaneWidth;
   final double aiPaneWidth;
 
@@ -260,6 +269,8 @@ class AppSettings {
     bool? readerMinimapDwellPrefetch,
     bool? tradeExtensionEnabled,
     bool? resumeReadingPosition,
+    ReaderInlineNoteDisplayMode? readerInlineNoteDisplayMode,
+    String? lastHighlightColorKey,
     double? masterPaneWidth,
     double? aiPaneWidth,
     bool? developerDebugEnabled,
@@ -308,6 +319,10 @@ class AppSettings {
           tradeExtensionEnabled ?? this.tradeExtensionEnabled,
       resumeReadingPosition:
           resumeReadingPosition ?? this.resumeReadingPosition,
+      readerInlineNoteDisplayMode:
+          readerInlineNoteDisplayMode ?? this.readerInlineNoteDisplayMode,
+      lastHighlightColorKey:
+          lastHighlightColorKey ?? this.lastHighlightColorKey,
       masterPaneWidth: masterPaneWidth ?? this.masterPaneWidth,
       aiPaneWidth: aiPaneWidth ?? this.aiPaneWidth,
       developerDebugEnabled:
@@ -541,6 +556,12 @@ class AppSettingsController extends Notifier<AppSettings> {
           prefs.getBool('readerMinimapDwellPrefetch') ?? true,
       tradeExtensionEnabled: tradeExtensionPreference(prefs),
       resumeReadingPosition: prefs.getBool('resumeReadingPosition') ?? true,
+      readerInlineNoteDisplayMode: ReaderInlineNoteDisplayMode.values
+          .firstWhere(
+            (m) => m.name == prefs.getString('readerInlineNoteDisplayMode'),
+            orElse: () => ReaderInlineNoteDisplayMode.hidden,
+          ),
+      lastHighlightColorKey: prefs.getString('lastHighlightColorKey') ?? 'c2',
       masterPaneWidth: (prefs.getDouble('masterPaneWidth') ?? 384).clamp(
         320.0,
         480.0,
@@ -670,6 +691,7 @@ class AppSettingsController extends Notifier<AppSettings> {
     bool? readerMinimapEnabled,
     ReaderMinimapDesktopMode? readerMinimapDesktopMode,
     bool? readerMinimapDwellPrefetch,
+    ReaderInlineNoteDisplayMode? readerInlineNoteDisplayMode,
   }) async {
     final next = state.copyWith(
       themePreference: themePreference,
@@ -682,6 +704,7 @@ class AppSettingsController extends Notifier<AppSettings> {
       readerMinimapEnabled: readerMinimapEnabled,
       readerMinimapDesktopMode: readerMinimapDesktopMode,
       readerMinimapDwellPrefetch: readerMinimapDwellPrefetch,
+      readerInlineNoteDisplayMode: readerInlineNoteDisplayMode,
     );
     state = next;
     await Future.wait([
@@ -700,6 +723,11 @@ class AppSettingsController extends Notifier<AppSettings> {
         ),
       if (readerMinimapDwellPrefetch != null)
         prefs.setBool('readerMinimapDwellPrefetch', readerMinimapDwellPrefetch),
+      if (readerInlineNoteDisplayMode != null)
+        prefs.setString(
+          'readerInlineNoteDisplayMode',
+          readerInlineNoteDisplayMode.name,
+        ),
       if (readingRhythm != null)
         prefs.setString('readingRhythm', readingRhythm.name),
       if (dimImagesInDarkMode != null)
@@ -719,6 +747,18 @@ class AppSettingsController extends Notifier<AppSettings> {
   Future<void> setResumeReadingPosition(bool enabled) async {
     state = state.copyWith(resumeReadingPosition: enabled);
     await prefs.setBool('resumeReadingPosition', enabled);
+  }
+
+  Future<void> setReaderInlineNoteDisplayMode(
+    ReaderInlineNoteDisplayMode mode,
+  ) async {
+    state = state.copyWith(readerInlineNoteDisplayMode: mode);
+    await prefs.setString('readerInlineNoteDisplayMode', mode.name);
+  }
+
+  Future<void> setLastHighlightColorKey(String colorKey) async {
+    state = state.copyWith(lastHighlightColorKey: colorKey);
+    await prefs.setString('lastHighlightColorKey', colorKey);
   }
 
   Future<void> setAiEnabled(bool enabled) async {

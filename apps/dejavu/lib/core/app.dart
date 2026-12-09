@@ -13,6 +13,7 @@ import '../features/ai_studio/ai_task_companion_widgets.dart';
 import '../features/ai_studio/intelligence_hub_page.dart';
 import '../features/ai_studio/thread_summary_panel.dart';
 import '../features/auth/login_page.dart';
+import '../features/collections/collections_page.dart';
 import '../features/command_palette/command_palette_dialog.dart';
 import '../features/command_palette/shortcuts_cheatsheet_dialog.dart';
 import '../features/feed/feed_page.dart';
@@ -406,6 +407,8 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                       _openMemberTopics(source, inDesktopPane: false),
                   onOpenAppearanceSettings: (tab) =>
                       _openMobileAppearanceSettings(context, tab),
+                  onOpenCollections: (intent) =>
+                      _openMobileCollections(context, intent),
                   onBack: () {
                     if (_router.canPop()) {
                       _router.pop();
@@ -545,6 +548,29 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     );
   }
 
+  void _openMobileCollections(
+    BuildContext context,
+    CollectionsLaunchIntent intent,
+  ) {
+    ref.read(collectionsLaunchIntentProvider.notifier).set(intent);
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (routeCtx) => Scaffold(
+            body: CollectionsPage(
+              onBack: () => Navigator.of(routeCtx).maybePop(),
+              onOpenThread: (next) {
+                unawaited(
+                  _router.push('/thread/${next.threadId}', extra: next),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _openMemberTopics(MemberTopics member, {required bool inDesktopPane}) {
     final desktopNav = _workspaceFeedNav.currentState;
     if (inDesktopPane && desktopNav != null) {
@@ -602,6 +628,13 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
           ref
               .read(meWorkspaceSectionProvider.notifier)
               .set(MeWorkspaceSection.appearance);
+          ref.read(activeNavTabProvider.notifier).set(2);
+        },
+        onOpenCollections: (intent) {
+          ref.read(collectionsLaunchIntentProvider.notifier).set(intent);
+          ref
+              .read(meWorkspaceSectionProvider.notifier)
+              .set(MeWorkspaceSection.collections);
           ref.read(activeNavTabProvider.notifier).set(2);
         },
         onToggleAiSummary: () =>

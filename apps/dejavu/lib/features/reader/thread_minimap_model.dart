@@ -30,8 +30,15 @@ final class MinimapPostEntry {
     required this.localPostedAt,
     required this.dayKey,
     this.isBookmarked = false,
+    this.explicitBookmark = false,
     this.hasNote = false,
     this.notePreview,
+    this.highlightColors = const <HighlightColor>[],
+    this.paragraphHighlightColors = const <int, HighlightColor>{},
+    this.highlightPreviews =
+        const <({HighlightColor color, String excerpt, String? note})>[],
+    this.totalHighlightCount = 0,
+    this.highlightNoteCount = 0,
   });
 
   final Post post;
@@ -66,8 +73,29 @@ final class MinimapPostEntry {
   final DateTime localPostedAt;
   final String dayKey;
   final bool isBookmarked;
+  final bool explicitBookmark;
   final bool hasNote;
   final String? notePreview;
+
+  /// Distinct highlight colors present on this floor in canonical `c1..c4` order.
+  final List<HighlightColor> highlightColors;
+
+  /// Mapping from miniature paragraph line index (`0..3`) to its primary highlight color.
+  final Map<int, HighlightColor> paragraphHighlightColors;
+
+  /// Up to 2 highlight previews for the side preview card.
+  final List<({HighlightColor color, String excerpt, String? note})>
+  highlightPreviews;
+
+  /// Total highlights on this floor (to show `+ 另有 N 条` when > 2).
+  final int totalHighlightCount;
+
+  /// Number of highlights on this floor carrying non-empty sentence notes.
+  final int highlightNoteCount;
+
+  bool get hasAnyNote => hasNote || highlightNoteCount > 0;
+  bool get hasHighlights => highlightColors.isNotEmpty;
+  bool get hasSavedOrHighlighted => isBookmarked || highlightColors.isNotEmpty;
 
   int get displayFloor =>
       post.floor ??
@@ -80,14 +108,26 @@ final class MinimapUncachedBookmarkPin {
     required this.note,
     required this.page,
     required this.progress,
+    this.highlightColors = const <HighlightColor>[],
+    this.highlightPreviews =
+        const <({HighlightColor color, String excerpt, String? note})>[],
+    this.totalHighlightCount = 0,
+    this.highlightNoteCount = 0,
+    this.matchesColorFilter = true,
   });
 
   final LocalPostNote note;
   final int page;
   final double progress;
+  final List<HighlightColor> highlightColors;
+  final List<({HighlightColor color, String excerpt, String? note})>
+  highlightPreviews;
+  final int totalHighlightCount;
+  final int highlightNoteCount;
+  final bool matchesColorFilter;
 
   int get displayFloor => note.floor ?? 0;
-  bool get hasNote => note.hasNote;
+  bool get hasNote => note.hasNote || highlightNoteCount > 0;
 }
 
 /// Summary of one page slot (`1..totalPages`) in the thread minimap.
@@ -297,6 +337,10 @@ final class ThreadMinimapSnapshot {
     required this.newRepliesProgress,
     required this.savedNotes,
     required this.uncachedBookmarks,
+    required this.highlightColorFilter,
+    required this.highlightsByPostId,
+    required this.totalHighlightsCount,
+    required this.highlightCountsByColor,
   });
 
   /// Computes the content-volume vertical weight of a cached floor.
@@ -320,6 +364,8 @@ final class ThreadMinimapSnapshot {
     String? lastReadPostId,
     String? newRepliesStartPostId,
     List<LocalPostNote> savedNotes = const <LocalPostNote>[],
+    List<LocalPostHighlight> highlights = const <LocalPostHighlight>[],
+    HighlightColor? highlightColorFilter,
     DateTime? now,
   }) {
     final safeTotalPages = math.max(1, totalPages);
@@ -328,6 +374,17 @@ final class ThreadMinimapSnapshot {
     final savedByPostId = <String, LocalPostNote>{
       for (final n in savedNotes) n.postId: n,
     };
+    final highlightsByPostId = <String, List<LocalPostHighlight>>{};
+    final highlightCountsByColor = <HighlightColor, int>{
+      for (final c in HighlightColor.values) c: 0,
+    };
+    for (final hl in highlights) {
+      highlightsByPostId
+          .putIfAbsent(hl.postId, () => <LocalPostHighlight>[])
+          .add(hl);
+      highlightCountsByColor[hl.color] =
+          (highlightCountsByColor[hl.color] ?? 0) + 1;
+    }
     final estimatedPerPage = inferPerPage(
       cachedPages: cachedPages,
       totalPages: safeTotalPages,
@@ -444,10 +501,20 @@ final class ThreadMinimapSnapshot {
                   post.authorId == opAuthorId);
           final isCited = citedPostIds.contains(post.id);
           final savedNote = savedByPostId[post.id];
-          final isBookmarked = savedNote != null;
-          final matchesFilter = savedOnlyFilter
+          final postHighlights =
+              highlightsByPostId[post.id] ?? const <LocalPostHighlight>[];
+          final postColors = <HighlightColor>[
+            for (final c in HighlightColor.values)
+              if (postHighlights.any((h) => h.color == c)) c,
+          ];
+          final isBookmarked = savedNote != null || postHighlights.isNotEmpty;
+          final matchesBaseFilter = savedOnlyFilter
               ? isBookmarked
               : (filterAuthorId == null || post.authorId == filterAuthorId);
+          final matchesColorFilter =
+              highlightColorFilter == null ||
+              postColors.contains(highlightColorFilter);
+          final matchesFilter = matchesBaseFilter && matchesColorFilter;
           final isLastRead =
               lastReadPostId != null && post.id == lastReadPostId;
           final isNewStart =
@@ -468,6 +535,23 @@ final class ThreadMinimapSnapshot {
               : (trimmedNote.length <= 90
                     ? trimmedNote
                     : '${trimmedNote.substring(0, 90)}…');
+
+          final paraColors = _mapParagraphHighlightColors(
+            post.content,
+            postHighlights,
+          );
+          final hlPreviews =
+              <({HighlightColor color, String excerpt, String? note})>[
+                for (final hl in postHighlights.take(2))
+                  (
+                    color: hl.color,
+                    excerpt: _clipHighlightText(hl.exactText, 64),
+                    note: hl.hasNote
+                        ? _clipHighlightText(hl.noteText, 72)
+                        : null,
+                  ),
+              ];
+          final hlNoteCount = postHighlights.where((h) => h.hasNote).length;
 
           final entry = MinimapPostEntry(
             post: post,
@@ -490,9 +574,17 @@ final class ThreadMinimapSnapshot {
             isNewRepliesStart: isNewStart,
             localPostedAt: localTime,
             dayKey: dayKey,
-            isBookmarked: savedNote != null,
+            isBookmarked: isBookmarked,
+            explicitBookmark: savedNote?.explicitBookmark ?? false,
             hasNote: savedNote?.hasNote ?? false,
             notePreview: notePreview,
+            highlightColors: List<HighlightColor>.unmodifiable(postColors),
+            paragraphHighlightColors: Map<int, HighlightColor>.unmodifiable(
+              paraColors,
+            ),
+            highlightPreviews: hlPreviews,
+            totalHighlightCount: postHighlights.length,
+            highlightNoteCount: hlNoteCount,
           );
           entryIndexByPostId[post.id] = allEntries.length;
           allEntries.add(entry);
@@ -541,11 +633,35 @@ final class ThreadMinimapSnapshot {
                 .toDouble();
           }
           final pinProgress = startP + (endP - startP) * localFrac;
+          final pinHighlights =
+              highlightsByPostId[note.postId] ?? const <LocalPostHighlight>[];
+          final pinColors = <HighlightColor>[
+            for (final c in HighlightColor.values)
+              if (pinHighlights.any((h) => h.color == c)) c,
+          ];
+          final pinPreviews =
+              <({HighlightColor color, String excerpt, String? note})>[
+                for (final hl in pinHighlights.take(2))
+                  (
+                    color: hl.color,
+                    excerpt: _clipHighlightText(hl.exactText, 64),
+                    note: hl.hasNote
+                        ? _clipHighlightText(hl.noteText, 72)
+                        : null,
+                  ),
+              ];
           slotUncached.add(
             MinimapUncachedBookmarkPin(
               note: note,
               page: page,
               progress: pinProgress,
+              highlightColors: List<HighlightColor>.unmodifiable(pinColors),
+              highlightPreviews: pinPreviews,
+              totalHighlightCount: pinHighlights.length,
+              highlightNoteCount: pinHighlights.where((h) => h.hasNote).length,
+              matchesColorFilter:
+                  highlightColorFilter == null ||
+                  pinColors.contains(highlightColorFilter),
             ),
           );
         }
@@ -588,8 +704,20 @@ final class ThreadMinimapSnapshot {
       allCachedEntries: List<MinimapPostEntry>.unmodifiable(allEntries),
       entryIndexByPostId: Map<String, int>.unmodifiable(entryIndexByPostId),
       dateMarkers: List<MinimapDateMarker>.unmodifiable(dateMarkers),
-      hasAuthorFilter: filterAuthorId != null || savedOnlyFilter,
+      hasAuthorFilter:
+          filterAuthorId != null ||
+          savedOnlyFilter ||
+          highlightColorFilter != null,
       savedOnlyFilter: savedOnlyFilter,
+      highlightColorFilter: highlightColorFilter,
+      highlightsByPostId: Map<String, List<LocalPostHighlight>>.unmodifiable({
+        for (final e in highlightsByPostId.entries)
+          e.key: List<LocalPostHighlight>.unmodifiable(e.value),
+      }),
+      totalHighlightsCount: highlights.length,
+      highlightCountsByColor: Map<HighlightColor, int>.unmodifiable(
+        highlightCountsByColor,
+      ),
       lastReadProgress: lastReadProgress,
       newRepliesProgress: newRepliesProgress,
       savedNotes: List<LocalPostNote>.unmodifiable(sortedSavedNotes),
@@ -622,6 +750,10 @@ final class ThreadMinimapSnapshot {
   /// Saved snapshots located in uncached page slots, positioned by interpolated
   /// track progress.
   final List<MinimapUncachedBookmarkPin> uncachedBookmarks;
+  final HighlightColor? highlightColorFilter;
+  final Map<String, List<LocalPostHighlight>> highlightsByPostId;
+  final int totalHighlightsCount;
+  final Map<HighlightColor, int> highlightCountsByColor;
 
   int get savedCount => savedNotes.length;
 
@@ -1127,6 +1259,43 @@ final class ThreadMinimapSnapshot {
       }
     }
     return null;
+  }
+
+  static Map<int, HighlightColor> _mapParagraphHighlightColors(
+    Content content,
+    List<LocalPostHighlight> postHighlights,
+  ) {
+    if (postHighlights.isEmpty) return const <int, HighlightColor>{};
+    final textBlockIndices = <int>[];
+    for (var i = 0; i < content.blocks.length; i++) {
+      if (content.blocks[i] is TextBlock) {
+        textBlockIndices.add(i);
+      }
+    }
+    if (textBlockIndices.isEmpty) {
+      return <int, HighlightColor>{0: postHighlights.first.color};
+    }
+    final anchored = anchorPostHighlights(content, postHighlights);
+    final result = <int, HighlightColor>{};
+    final totalBlocks = textBlockIndices.length;
+    for (final entry in anchored.byBlock.entries) {
+      final rank = textBlockIndices.indexOf(entry.key);
+      if (rank < 0 || entry.value.isEmpty) continue;
+      final lineSlot = totalBlocks <= 1
+          ? 0
+          : ((rank * 4) ~/ totalBlocks).clamp(0, 3);
+      result.putIfAbsent(lineSlot, () => entry.value.first.highlight.color);
+    }
+    if (result.isEmpty) {
+      result[0] = postHighlights.first.color;
+    }
+    return result;
+  }
+
+  static String _clipHighlightText(String raw, int maxChars) {
+    final cleaned = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (cleaned.runes.length <= maxChars) return cleaned;
+    return '${String.fromCharCodes(cleaned.runes.take(maxChars))}…';
   }
 }
 

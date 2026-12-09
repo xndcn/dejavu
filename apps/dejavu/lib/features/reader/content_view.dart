@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show SelectionStatus;
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/settings_state.dart';
+import 'highlight_widgets.dart';
 import 'collapsible_quote_body.dart';
 import 'reply_ribbon.dart';
 import 'post_attachment.dart';
@@ -57,8 +60,20 @@ class PostContentView extends StatelessWidget {
     this.attachmentEnvironment,
     this.imageFloor,
     this.replyImageFloor,
+    this.highlights = const <LocalPostHighlight>[],
+    this.inlineNoteDisplayMode = ReaderInlineNoteDisplayMode.hidden,
+    this.expandedHighlightId,
+    this.editingHighlightId,
+    this.quickActionHighlightId,
+    this.selectionTracker,
+    this.onTapHighlight,
+    this.onChangeHighlightColor,
+    this.onSaveHighlightNote,
+    this.onCopyHighlight,
+    this.onDeleteHighlight,
+    this.onOpenHighlightAnnotate,
+    this.onCollapseHighlightOverlay,
   });
-
   final Content content;
   final String postId;
   final ValueChanged<String> onLocatePost;
@@ -82,7 +97,21 @@ class PostContentView extends StatelessWidget {
   final ReaderAttachmentEnvironment? attachmentEnvironment;
   final ImageFloorActions? imageFloor;
   final ImageFloorActions Function(Post target)? replyImageFloor;
-
+  final List<LocalPostHighlight> highlights;
+  final ReaderInlineNoteDisplayMode inlineNoteDisplayMode;
+  final String? expandedHighlightId;
+  final String? editingHighlightId;
+  final String? quickActionHighlightId;
+  final HighlightSelectionTracker? selectionTracker;
+  final ValueChanged<LocalPostHighlight>? onTapHighlight;
+  final void Function(LocalPostHighlight hl, HighlightColor color)?
+  onChangeHighlightColor;
+  final Future<void> Function(LocalPostHighlight hl, String noteText)?
+  onSaveHighlightNote;
+  final ValueChanged<LocalPostHighlight>? onCopyHighlight;
+  final ValueChanged<LocalPostHighlight>? onDeleteHighlight;
+  final ValueChanged<LocalPostHighlight>? onOpenHighlightAnnotate;
+  final VoidCallback? onCollapseHighlightOverlay;
   static const double maxInlineImageHeight = PostImage.maxInlineHeight;
 
   @override
@@ -97,6 +126,12 @@ class PostContentView extends StatelessWidget {
     final ribbonBlockCount = isInsideQuote
         ? 0
         : leadingReplyBlocks(content).length;
+    final anchored = (!isInsideQuote && highlights.isNotEmpty)
+        ? anchorPostHighlights(content, highlights)
+        : (
+            byBlock: const <int, List<AnchoredHighlight>>{},
+            unanchored: const <LocalPostHighlight>[],
+          );
 
     var i = 0;
     while (i < blocks.length) {
@@ -157,7 +192,9 @@ class PostContentView extends StatelessWidget {
               children.add(_buildReplyRibbon(inline, '${i}_$index'));
             }
           } else {
-            children.add(_buildTextBlock(context, block));
+            final blockHighlights =
+                anchored.byBlock[i] ?? const <AnchoredHighlight>[];
+            children.add(_buildTextBlock(context, block, i, blockHighlights));
           }
         case ImageBlock():
           final tag = '$tagPrefix$imageCounter';
@@ -199,6 +236,23 @@ class PostContentView extends StatelessWidget {
           );
       }
       i++;
+    }
+    if (!isInsideQuote && anchored.unanchored.isNotEmpty) {
+      children.add(
+        SelectionContainer.disabled(
+          child: UnanchoredHighlightsFallbackCard(
+            highlights: anchored.unanchored,
+            onChangeColor: (hl, color) =>
+                onChangeHighlightColor?.call(hl, color),
+            onSaveNote: (hl, text) async {
+              if (onSaveHighlightNote != null) {
+                await onSaveHighlightNote!(hl, text);
+              }
+            },
+            onDelete: (hl) => onDeleteHighlight?.call(hl),
+          ),
+        ),
+      );
     }
 
     return Column(
@@ -284,7 +338,12 @@ class PostContentView extends StatelessWidget {
     }
   }
 
-  Widget _buildTextBlock(BuildContext context, TextBlock block) {
+  Widget _buildTextBlock(
+    BuildContext context,
+    TextBlock block,
+    int blockIndex,
+    List<AnchoredHighlight> blockHighlights,
+  ) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final baseStyle = isInsideQuote ? type.quoteBody : type.readingBody;
@@ -310,12 +369,19 @@ class PostContentView extends StatelessWidget {
     };
 
     Widget textWidget = _ManagedInlineRichText(
+      postId: postId,
+      blockIndex: blockIndex,
+      canonicalBlockText: textBlockRawPlainText(block),
+      selectionTracker: isInsideQuote ? null : selectionTracker,
       inlines: block.inlines,
       baseStyle: blockStyle,
       textAlign: textAlign,
       isInsideQuote: isInsideQuote,
       imageWidgetBuilder: imageWidgetBuilder,
       singleLine: isInsideQuote && isReplyBlock(block),
+      blockHighlights: blockHighlights,
+      expandedHighlightId: expandedHighlightId,
+      onTapHighlight: onTapHighlight,
       describeReference: (reference) => (
         label: replyFloorLabel(
           reference.label,
@@ -328,7 +394,6 @@ class PostContentView extends StatelessWidget {
       ),
       onLaunchUrl: _launchUrl,
     );
-
     if (block.list != null) {
       final indent = (block.list!.level.clamp(0, 4) * 16.0) + 4.0;
       textWidget = Padding(
@@ -336,13 +401,15 @@ class PostContentView extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.only(top: 2, right: 8),
-              child: Text(
-                block.list!.ordered ? '•' : '·',
-                style: blockStyle.copyWith(
-                  color: tokens.accentPrimary,
-                  fontWeight: FontWeight.w700,
+            SelectionContainer.disabled(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 2, right: 8),
+                child: Text(
+                  block.list!.ordered ? '•' : '·',
+                  style: blockStyle.copyWith(
+                    color: tokens.accentPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ),
@@ -352,7 +419,94 @@ class PostContentView extends StatelessWidget {
       );
     }
 
-    return textWidget;
+    if (isInsideQuote || blockHighlights.isEmpty) {
+      return textWidget;
+    }
+
+    final belowParagraphWidgets = <Widget>[];
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+
+    // 1. N5 resting single-line hairline peek strips for annotated highlights
+    //    that are not currently expanded.
+    if (inlineNoteDisplayMode == ReaderInlineNoteDisplayMode.peek) {
+      for (final ah in blockHighlights) {
+        final hl = ah.highlight;
+        if (hl.hasNote && hl.id != expandedHighlightId) {
+          belowParagraphWidgets.add(
+            HighlightInlinePeekStrip(
+              highlight: hl,
+              onTap: () => onTapHighlight?.call(hl),
+            ),
+          );
+        }
+      }
+    }
+
+    // 2. Pure-highlight quick action strip (if a pure highlight in this block is active).
+    final quickMatch = blockHighlights
+        .where((ah) => ah.highlight.id == quickActionHighlightId)
+        .firstOrNull;
+    if (quickMatch != null && quickMatch.highlight.id != expandedHighlightId) {
+      final hl = quickMatch.highlight;
+      belowParagraphWidgets.add(
+        HighlightQuickActionStrip(
+          highlight: hl,
+          onChangeColor: (color) => onChangeHighlightColor?.call(hl, color),
+          onAnnotate: () => onOpenHighlightAnnotate?.call(hl),
+          onCopy: () => onCopyHighlight?.call(hl),
+          onDelete: () => onDeleteHighlight?.call(hl),
+          onClose: () => onCollapseHighlightOverlay?.call(),
+        ),
+      );
+    }
+
+    // 3. A2 in-place expandable paragraph-below annotation drawer.
+    final expandedMatch = blockHighlights
+        .where((ah) => ah.highlight.id == expandedHighlightId)
+        .firstOrNull;
+    if (expandedMatch != null) {
+      final hl = expandedMatch.highlight;
+      belowParagraphWidgets.add(
+        AnimatedSize(
+          duration: reduceMotion ? Duration.zero : DejavuMotion.micro(context),
+          curve: DejavuMotion.microCurve,
+          alignment: Alignment.topCenter,
+          child: HighlightInlineAnnotationDrawer(
+            highlight: hl,
+            startInEditMode: editingHighlightId == hl.id,
+            onChangeColor: (color) => onChangeHighlightColor?.call(hl, color),
+            onSaveNote: (text) async {
+              if (onSaveHighlightNote != null) {
+                await onSaveHighlightNote!(hl, text);
+              }
+            },
+            onCopyWithNote: () => onCopyHighlight?.call(hl),
+            onDelete: () => onDeleteHighlight?.call(hl),
+            onCollapse: () => onCollapseHighlightOverlay?.call(),
+          ),
+        ),
+      );
+    }
+
+    if (belowParagraphWidgets.isEmpty) {
+      return textWidget;
+    }
+
+    return Column(
+      key: ValueKey<String>('text_block_wrap_${postId}_$blockIndex'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        textWidget,
+        SelectionContainer.disabled(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: belowParagraphWidgets,
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildQuoteBlock(
@@ -840,6 +994,9 @@ class _FallbackBlockView extends StatelessWidget {
 /// instances created for linked [TextRun] nodes across widget rebuilds.
 class _ManagedInlineRichText extends StatefulWidget {
   const _ManagedInlineRichText({
+    required this.postId,
+    required this.blockIndex,
+    required this.canonicalBlockText,
     required this.inlines,
     required this.baseStyle,
     required this.textAlign,
@@ -847,9 +1004,16 @@ class _ManagedInlineRichText extends StatefulWidget {
     required this.describeReference,
     required this.singleLine,
     required this.onLaunchUrl,
+    this.selectionTracker,
     this.imageWidgetBuilder,
+    this.blockHighlights = const <AnchoredHighlight>[],
+    this.expandedHighlightId,
+    this.onTapHighlight,
   });
 
+  final String postId;
+  final int blockIndex;
+  final String canonicalBlockText;
   final List<Inline> inlines;
   final TextStyle baseStyle;
   final TextAlign textAlign;
@@ -858,7 +1022,11 @@ class _ManagedInlineRichText extends StatefulWidget {
   describeReference;
   final bool singleLine;
   final ValueChanged<String> onLaunchUrl;
+  final HighlightSelectionTracker? selectionTracker;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
+  final List<AnchoredHighlight> blockHighlights;
+  final String? expandedHighlightId;
+  final ValueChanged<LocalPostHighlight>? onTapHighlight;
 
   @override
   State<_ManagedInlineRichText> createState() => _ManagedInlineRichTextState();
@@ -866,6 +1034,62 @@ class _ManagedInlineRichText extends StatefulWidget {
 
 class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
   final List<TapGestureRecognizer> _recognizers = <TapGestureRecognizer>[];
+  SelectionListenerNotifier? _selectionNotifier;
+  List<HighlightRenderSpanSegment> _renderSegments =
+      const <HighlightRenderSpanSegment>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _syncSelectionNotifier();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ManagedInlineRichText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectionTracker != widget.selectionTracker ||
+        oldWidget.postId != widget.postId ||
+        oldWidget.blockIndex != widget.blockIndex) {
+      oldWidget.selectionTracker?.clearBlock(
+        oldWidget.postId,
+        oldWidget.blockIndex,
+      );
+      _syncSelectionNotifier();
+    }
+  }
+
+  void _syncSelectionNotifier() {
+    if (widget.selectionTracker != null) {
+      _selectionNotifier ??= SelectionListenerNotifier()
+        ..addListener(_onBlockSelectionChanged);
+    } else if (_selectionNotifier != null) {
+      _selectionNotifier!
+        ..removeListener(_onBlockSelectionChanged)
+        ..dispose();
+      _selectionNotifier = null;
+    }
+  }
+
+  void _onBlockSelectionChanged() {
+    final tracker = widget.selectionTracker;
+    final notifier = _selectionNotifier;
+    if (tracker == null || notifier == null || !notifier.registered) return;
+    final details = notifier.selection;
+    final range = details.range;
+    if (details.status != SelectionStatus.uncollapsed || range == null) {
+      tracker.reportBlockSelection(widget.postId, widget.blockIndex, null);
+      return;
+    }
+    final mapped = mapRenderSelectionToCanonicalBlock(
+      postId: widget.postId,
+      blockIndex: widget.blockIndex,
+      canonicalBlockText: widget.canonicalBlockText,
+      segments: _renderSegments,
+      rawStart: range.startOffset,
+      rawEnd: range.endOffset,
+    );
+    tracker.reportBlockSelection(widget.postId, widget.blockIndex, mapped);
+  }
 
   void _disposeRecognizers() {
     for (final r in _recognizers) {
@@ -876,6 +1100,13 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
 
   @override
   void dispose() {
+    widget.selectionTracker?.clearBlock(widget.postId, widget.blockIndex);
+    if (_selectionNotifier != null) {
+      _selectionNotifier!
+        ..removeListener(_onBlockSelectionChanged)
+        ..dispose();
+      _selectionNotifier = null;
+    }
     _disposeRecognizers();
     super.dispose();
   }
@@ -886,17 +1117,295 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
 
-    final spans = <InlineSpan>[
-      for (final inline in widget.inlines)
-        _buildInlineSpan(inline, tokens, type),
-    ];
+    final built = widget.blockHighlights.isEmpty
+        ? _buildPlainSpansWithMap(tokens, type)
+        : _buildHighlightedSpansWithMap(tokens, type);
+    _renderSegments = built.segments;
 
-    return Text.rich(
-      TextSpan(style: widget.baseStyle, children: spans),
+    Widget richText = Text.rich(
+      TextSpan(style: widget.baseStyle, children: built.spans),
       textAlign: widget.textAlign,
       maxLines: widget.singleLine ? 1 : null,
       overflow: widget.singleLine ? TextOverflow.ellipsis : null,
     );
+
+    if (_selectionNotifier != null &&
+        SelectionContainer.maybeOf(context) != null) {
+      richText = SelectionListener(
+        selectionNotifier: _selectionNotifier!,
+        child: richText,
+      );
+    }
+    return richText;
+  }
+
+  ({List<InlineSpan> spans, List<HighlightRenderSpanSegment> segments})
+  _buildPlainSpansWithMap(DejavuThemeTokens tokens, DejavuTypography type) {
+    final spans = <InlineSpan>[];
+    final segments = <HighlightRenderSpanSegment>[];
+    var canonCursor = 0;
+    var renderCursor = 0;
+
+    for (final inline in widget.inlines) {
+      if (inline is EmojiInline) {
+        spans.add(_buildInlineSpan(inline, tokens, type));
+        // WidgetSpan occupies 1 U+FFFC code unit in RenderParagraph, 0 in canonical text.
+        renderCursor += 1;
+        continue;
+      }
+      final span = _buildInlineSpan(inline, tokens, type);
+      spans.add(span);
+      final rawText = _plainTextOfInline(inline);
+      final renderedLen = span is TextSpan ? (span.text?.length ?? 0) : 1;
+      if (rawText.isNotEmpty) {
+        segments.add((
+          renderStart: renderCursor,
+          renderEnd: renderCursor + renderedLen,
+          canonicalStart: canonCursor,
+          canonicalEnd: canonCursor + rawText.length,
+        ));
+      }
+      canonCursor += rawText.length;
+      renderCursor += renderedLen;
+    }
+    return (spans: spans, segments: segments);
+  }
+
+  ({List<InlineSpan> spans, List<HighlightRenderSpanSegment> segments})
+  _buildHighlightedSpansWithMap(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+  ) {
+    final spans = <InlineSpan>[];
+    final segments = <HighlightRenderSpanSegment>[];
+    var cursor = 0;
+    var renderCursor = 0;
+
+    for (final inline in widget.inlines) {
+      if (inline is EmojiInline) {
+        spans.add(_buildInlineSpan(inline, tokens, type));
+        renderCursor += 1;
+        continue;
+      }
+
+      final rawText = _plainTextOfInline(inline);
+      final runStart = cursor;
+      final runEnd = cursor + rawText.length;
+      cursor = runEnd;
+
+      if (rawText.isEmpty) continue;
+
+      final base = _buildStyledTextSpanParts(inline, tokens, type);
+      // Collect split points within [runStart, runEnd].
+      final cuts = <int>{runStart, runEnd};
+      for (final ah in widget.blockHighlights) {
+        final s = ah.startOffset!;
+        final e = ah.endOffset!;
+        if (e <= runStart || s >= runEnd) continue;
+        if (s > runStart && s < runEnd) cuts.add(s);
+        if (e > runStart && e < runEnd) cuts.add(e);
+      }
+      final sortedCuts = cuts.toList()..sort();
+
+      for (var ci = 0; ci < sortedCuts.length - 1; ci++) {
+        final segStart = sortedCuts[ci];
+        final segEnd = sortedCuts[ci + 1];
+        if (segEnd <= segStart) continue;
+        final segText = rawText.substring(
+          segStart - runStart,
+          segEnd - runStart,
+        );
+
+        final covering = _primaryCoveringHighlight(segStart, segEnd);
+        if (covering == null) {
+          spans.add(
+            TextSpan(
+              text: segText,
+              style: base.style,
+              recognizer: base.onTap == null ? null : _newTap(base.onTap!),
+              mouseCursor: base.mouseCursor,
+            ),
+          );
+          segments.add((
+            renderStart: renderCursor,
+            renderEnd: renderCursor + segText.length,
+            canonicalStart: segStart,
+            canonicalEnd: segEnd,
+          ));
+          renderCursor += segText.length;
+          continue;
+        }
+
+        final hl = covering.highlight;
+        final isExpanded = widget.expandedHighlightId == hl.id;
+        final brushColor = resolveHighlightBrushColor(tokens, hl.color);
+        final washColor = resolveHighlightWashColor(
+          tokens,
+          hl.color,
+          expanded: isExpanded,
+        );
+        final onTap = widget.onTapHighlight != null
+            ? () => widget.onTapHighlight!(hl)
+            : base.onTap;
+
+        final underline = EditorialHighlightStyle.underlineMetrics(
+          hasNote: hl.hasNote,
+        );
+        final hlStyle = base.style.copyWith(
+          backgroundColor: washColor,
+          decoration: TextDecoration.underline,
+          decorationStyle: underline.style,
+          decorationColor: brushColor,
+          decorationThickness: underline.thickness,
+        );
+
+        spans.add(
+          TextSpan(
+            text: segText,
+            style: hlStyle,
+            recognizer: onTap == null ? null : _newTap(onTap),
+            mouseCursor: onTap == null ? null : SystemMouseCursors.click,
+          ),
+        );
+        segments.add((
+          renderStart: renderCursor,
+          renderEnd: renderCursor + segText.length,
+          canonicalStart: segStart,
+          canonicalEnd: segEnd,
+        ));
+        renderCursor += segText.length;
+      }
+    }
+
+    return (spans: spans, segments: segments);
+  }
+
+  AnchoredHighlight? _primaryCoveringHighlight(int segStart, int segEnd) {
+    AnchoredHighlight? match;
+    for (final ah in widget.blockHighlights) {
+      if (ah.startOffset! <= segStart && ah.endOffset! >= segEnd) {
+        // Prefer the expanded highlight if overlapping, else latest created.
+        if (match == null ||
+            ah.highlight.id == widget.expandedHighlightId ||
+            (match.highlight.id != widget.expandedHighlightId &&
+                ah.highlight.createdAt.isAfter(match.highlight.createdAt))) {
+          match = ah;
+        }
+      }
+    }
+    return match;
+  }
+
+  TapGestureRecognizer _newTap(VoidCallback onTap) {
+    final r = TapGestureRecognizer()..onTap = onTap;
+    _recognizers.add(r);
+    return r;
+  }
+
+  String _plainTextOfInline(Inline inline) {
+    switch (inline) {
+      case TextRun(:final text):
+        return text;
+      case EmojiInline():
+        return '';
+      case PostRefInline(:final label, :final authorName):
+        return authorName == null || authorName.isEmpty
+            ? label
+            : '$label $authorName';
+      case MentionInline(:final name):
+        return '@$name';
+      case FallbackInline(:final text):
+        return text;
+    }
+  }
+
+  ({TextStyle style, VoidCallback? onTap, MouseCursor? mouseCursor})
+  _buildStyledTextSpanParts(
+    Inline inline,
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+  ) {
+    final baseStyle = widget.baseStyle;
+    switch (inline) {
+      case TextRun():
+        final hasBold = (inline.marks & Marks.bold) != 0;
+        final hasItalic = (inline.marks & Marks.italic) != 0;
+        final hasUnderline = (inline.marks & Marks.underline) != 0;
+        final hasStrike = (inline.marks & Marks.strike) != 0;
+        final hasCode = (inline.marks & Marks.code) != 0;
+        final hasSupOrSub = (inline.marks & (Marks.sup | Marks.sub)) != 0;
+        final decorations = <TextDecoration>[
+          if (hasUnderline || inline.href != null) TextDecoration.underline,
+          if (hasStrike) TextDecoration.lineThrough,
+        ];
+        final fontScale = switch (inline.size) {
+          TextSize.small => 0.86,
+          TextSize.normal => 1.0,
+          TextSize.large => 1.15,
+          TextSize.xLarge => 1.30,
+        };
+        Color? color;
+        if (inline.href != null) {
+          color = tokens.accentPrimary;
+        } else if (inline.color != null) {
+          color = adaptForumColor(
+            Color(inline.color!),
+            widget.isInsideQuote ? tokens.bgSubtle : tokens.bgCanvas,
+          );
+        }
+        final style = baseStyle.copyWith(
+          fontFamily: hasCode ? DejavuFonts.mono : baseStyle.fontFamily,
+          fontSize:
+              (baseStyle.fontSize ?? 15.5) *
+              fontScale *
+              (hasSupOrSub ? 0.8 : 1.0),
+          fontWeight: hasBold ? FontWeight.w600 : baseStyle.fontWeight,
+          fontStyle: hasItalic ? FontStyle.italic : baseStyle.fontStyle,
+          decoration: decorations.isEmpty
+              ? null
+              : TextDecoration.combine(decorations),
+          decorationColor: color?.withValues(alpha: 0.65),
+          color: color,
+          backgroundColor: hasCode ? tokens.bgSubtle : null,
+        );
+        return (
+          style: style,
+          onTap: inline.href == null
+              ? null
+              : () => widget.onLaunchUrl(inline.href!),
+          mouseCursor: inline.href == null ? null : SystemMouseCursors.click,
+        );
+      case PostRefInline():
+        final (label: _, :onTap) = widget.describeReference(inline);
+        return (
+          style: type.metaMono.copyWith(
+            color: tokens.accentPrimary,
+            fontWeight: FontWeight.w600,
+          ),
+          onTap: onTap,
+          mouseCursor: onTap == null ? null : SystemMouseCursors.click,
+        );
+      case MentionInline():
+        return (
+          style: baseStyle.copyWith(
+            color: tokens.accentPrimary,
+            fontWeight: FontWeight.w500,
+          ),
+          onTap: null,
+          mouseCursor: null,
+        );
+      case FallbackInline():
+        return (
+          style: type.metaMono.copyWith(
+            color: tokens.inkSecondary,
+            backgroundColor: tokens.bgSubtle,
+          ),
+          onTap: null,
+          mouseCursor: null,
+        );
+      case EmojiInline():
+        return (style: baseStyle, onTap: null, mouseCursor: null);
+    }
   }
 
   InlineSpan _buildInlineSpan(
@@ -968,40 +1477,44 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
       case EmojiInline():
         return WidgetSpan(
           alignment: PlaceholderAlignment.middle,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: inline.url == null || widget.imageWidgetBuilder != null
-                ? Text(
-                    '[${inline.code}]',
-                    style: type.metaMono.copyWith(color: tokens.inkMuted),
-                  )
-                : SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: ExtendedImage.network(
-                      inline.url!,
+          child: SelectionContainer.disabled(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: inline.url == null || widget.imageWidgetBuilder != null
+                  ? Text(
+                      '[${inline.code}]',
+                      style: type.metaMono.copyWith(color: tokens.inkMuted),
+                    )
+                  : SizedBox(
                       width: 20,
                       height: 20,
-                      cache: true,
-                      cacheWidth: 64,
-                      fit: BoxFit.contain,
-                      loadStateChanged: (state) {
-                        if (state.extendedImageLoadState == LoadState.failed) {
-                          return Text(
-                            '[${inline.code}]',
-                            style: type.metaMono.copyWith(
-                              fontSize: 10,
-                              color: tokens.inkMuted,
-                            ),
-                          );
-                        }
-                        if (state.extendedImageLoadState == LoadState.loading) {
-                          return const SizedBox(width: 20, height: 20);
-                        }
-                        return null;
-                      },
+                      child: ExtendedImage.network(
+                        inline.url!,
+                        width: 20,
+                        height: 20,
+                        cache: true,
+                        cacheWidth: 64,
+                        fit: BoxFit.contain,
+                        loadStateChanged: (state) {
+                          if (state.extendedImageLoadState ==
+                              LoadState.failed) {
+                            return Text(
+                              '[${inline.code}]',
+                              style: type.metaMono.copyWith(
+                                fontSize: 10,
+                                color: tokens.inkMuted,
+                              ),
+                            );
+                          }
+                          if (state.extendedImageLoadState ==
+                              LoadState.loading) {
+                            return const SizedBox(width: 20, height: 20);
+                          }
+                          return null;
+                        },
+                      ),
                     ),
-                  ),
+            ),
           ),
         );
 

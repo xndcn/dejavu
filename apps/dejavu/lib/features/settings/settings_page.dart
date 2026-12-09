@@ -411,6 +411,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     return switch (section) {
       MeWorkspaceSection.collections => CollectionsPage(
         onBack: _closeMobileSection,
+        onReturnToFeed: _returnFromCollectionsToFeed,
         onOpenThread: widget.onOpenThread,
       ),
       MeWorkspaceSection.footprint => FootprintPage(
@@ -453,6 +454,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     unawaited(_loadDraftCount());
   }
 
+  void _returnFromCollectionsToFeed() {
+    ref
+        .read(meWorkspaceSectionProvider.notifier)
+        .set(MeWorkspaceSection.overview);
+    ref.read(activeNavTabProvider.notifier).set(0);
+  }
+
+  void _handleMobileSectionSystemBack() {
+    final section = ref.read(meWorkspaceSectionProvider);
+    if (section == MeWorkspaceSection.collections) {
+      final handled =
+          ref.read(collectionsKeyboardHandleProvider).handleEscape?.call() ??
+          false;
+      if (handled) return;
+    }
+    _closeMobileSection();
+  }
+
   void _removeSectionHistory() {
     final previous = _sectionHistory;
     _sectionHistory = null;
@@ -474,7 +493,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         onRemove: () {
           if (!mounted || _sectionHistory != entry) return;
           _sectionHistory = null;
-          _closeMobileSection();
+          _handleMobileSectionSystemBack();
         },
       );
       _sectionHistory = entry;
@@ -532,7 +551,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               return PopScope<Object?>(
                 canPop: false,
                 onPopInvokedWithResult: (didPop, _) {
-                  if (!didPop && !hudHandlesBack) _closeMobileSection();
+                  if (!didPop && !hudHandlesBack) {
+                    _handleMobileSectionSystemBack();
+                  }
                 },
                 child: _mobileSection(activeSection),
               );
@@ -673,6 +694,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             Expanded(
               child: activeSection == MeWorkspaceSection.collections
                   ? CollectionsPage(
+                      onReturnToFeed: _returnFromCollectionsToFeed,
                       onOpenThread: widget.onOpenThread,
                       embeddedInDesktopWorkbench: true,
                     )
@@ -715,6 +737,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               MeWorkspaceSection.debug =>
                                 const DebugWorkbenchPage(),
                               MeWorkspaceSection.collections => CollectionsPage(
+                                onReturnToFeed: _returnFromCollectionsToFeed,
                                 onOpenThread: widget.onOpenThread,
                                 embeddedInDesktopWorkbench: true,
                               ),

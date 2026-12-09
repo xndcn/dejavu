@@ -11,6 +11,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/providers.dart';
 import '../gallery/image_gallery_page.dart';
 import '../reader/content_view.dart';
+import '../reader/highlight_widgets.dart';
+import 'notes_markdown_export_sheet.dart';
 
 /// Shows the minimal L1 single-field annotation editor.
 ///
@@ -30,8 +32,10 @@ Future<void> showPostNoteEditorSheet({
   required CollectionsStore store,
   required LocalPostNote note,
   required bool showDeleteGuardrail,
+  int highlightCount = 0,
   Rect? anchorRect,
   VoidCallback? onDeletedWithUndo,
+  VoidCallback? onUnbookmarkedKeepingHighlights,
   ValueChanged<String>? onSaved,
 }) async {
   final floorLabel = note.floor != null ? '#${note.floor}' : '该楼';
@@ -40,7 +44,6 @@ Future<void> showPostNoteEditorSheet({
   final popoverTitle = note.hasNote
       ? '$floorLabel 本机快照 · 编辑批注'
       : '$floorLabel 本机快照 · 添加批注';
-
   if (isWide && anchorRect != null) {
     await showEditorialAnchoredPopover<void>(
       context: context,
@@ -57,8 +60,10 @@ Future<void> showPostNoteEditorSheet({
         note: note,
         title: popoverTitle,
         showRemoveButton: showDeleteGuardrail,
+        highlightCount: highlightCount,
         onClose: close,
         onDeletedWithUndo: onDeletedWithUndo,
+        onUnbookmarkedKeepingHighlights: onUnbookmarkedKeepingHighlights,
         onSaved: onSaved,
       ),
     );
@@ -74,7 +79,9 @@ Future<void> showPostNoteEditorSheet({
       title: note.hasNote ? '编辑批注 · $floorLabel' : '添加批注 · $floorLabel',
       subtitle: note.authorName,
       showDeleteGuardrail: showDeleteGuardrail,
+      highlightCount: highlightCount,
       onDeletedWithUndo: onDeletedWithUndo,
+      onUnbookmarkedKeepingHighlights: onUnbookmarkedKeepingHighlights,
       onSaved: onSaved,
     ),
   );
@@ -86,8 +93,10 @@ class _PostNotePopoverBody extends StatefulWidget {
     required this.note,
     required this.title,
     required this.showRemoveButton,
+    required this.highlightCount,
     required this.onClose,
     this.onDeletedWithUndo,
+    this.onUnbookmarkedKeepingHighlights,
     this.onSaved,
   });
 
@@ -95,10 +104,11 @@ class _PostNotePopoverBody extends StatefulWidget {
   final LocalPostNote note;
   final String title;
   final bool showRemoveButton;
+  final int highlightCount;
   final VoidCallback onClose;
   final VoidCallback? onDeletedWithUndo;
+  final VoidCallback? onUnbookmarkedKeepingHighlights;
   final ValueChanged<String>? onSaved;
-
   @override
   State<_PostNotePopoverBody> createState() => _PostNotePopoverBodyState();
 }
@@ -141,10 +151,18 @@ class _PostNotePopoverBodyState extends State<_PostNotePopoverBody> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      await widget.store.deletePostNote(widget.note.postId);
-      if (mounted) {
-        widget.onClose();
-        widget.onDeletedWithUndo?.call();
+      if (widget.highlightCount > 0) {
+        await widget.store.setExplicitBookmark(widget.note.postId, false);
+        if (mounted) {
+          widget.onClose();
+          widget.onUnbookmarkedKeepingHighlights?.call();
+        }
+      } else {
+        await widget.store.deletePostNote(widget.note.postId);
+        if (mounted) {
+          widget.onClose();
+          widget.onDeletedWithUndo?.call();
+        }
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -248,9 +266,14 @@ class _PostNotePopoverBodyState extends State<_PostNotePopoverBody> {
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
                   onPressed: _saving ? null : _removeBookmark,
-                  icon: const Icon(FLucideIcons.trash2, size: 13),
+                  icon: Icon(
+                    widget.highlightCount > 0
+                        ? FLucideIcons.bookmarkMinus
+                        : FLucideIcons.trash2,
+                    size: 13,
+                  ),
                   label: Text(
-                    '移除快照',
+                    widget.highlightCount > 0 ? '取消整楼书签' : '移除快照',
                     style: type.uiLabel.copyWith(
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
@@ -291,7 +314,9 @@ class _PostNoteEditorSheetBody extends StatefulWidget {
     required this.title,
     required this.subtitle,
     required this.showDeleteGuardrail,
+    required this.highlightCount,
     this.onDeletedWithUndo,
+    this.onUnbookmarkedKeepingHighlights,
     this.onSaved,
   });
 
@@ -300,9 +325,10 @@ class _PostNoteEditorSheetBody extends StatefulWidget {
   final String title;
   final String subtitle;
   final bool showDeleteGuardrail;
+  final int highlightCount;
   final VoidCallback? onDeletedWithUndo;
+  final VoidCallback? onUnbookmarkedKeepingHighlights;
   final ValueChanged<String>? onSaved;
-
   @override
   State<_PostNoteEditorSheetBody> createState() =>
       _PostNoteEditorSheetBodyState();
@@ -346,10 +372,18 @@ class _PostNoteEditorSheetBodyState extends State<_PostNoteEditorSheetBody> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      await widget.store.deletePostNote(widget.note.postId);
-      if (mounted) {
-        Navigator.of(context).pop();
-        widget.onDeletedWithUndo?.call();
+      if (widget.highlightCount > 0) {
+        await widget.store.setExplicitBookmark(widget.note.postId, false);
+        if (mounted) {
+          Navigator.of(context).pop();
+          widget.onUnbookmarkedKeepingHighlights?.call();
+        }
+      } else {
+        await widget.store.deletePostNote(widget.note.postId);
+        if (mounted) {
+          Navigator.of(context).pop();
+          widget.onDeletedWithUndo?.call();
+        }
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -394,7 +428,8 @@ class _PostNoteEditorSheetBodyState extends State<_PostNoteEditorSheetBody> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
                             if (widget.showDeleteGuardrail &&
-                                widget.note.hasNote) ...<Widget>[
+                                (widget.note.hasNote ||
+                                    widget.highlightCount > 0)) ...<Widget>[
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 10,
@@ -410,7 +445,9 @@ class _PostNoteEditorSheetBodyState extends State<_PostNoteEditorSheetBody> {
                                   ),
                                 ),
                                 child: Text(
-                                  '此楼已写有批注，为避免误删已展开编辑；如需移除可点左下「移除快照」。',
+                                  widget.highlightCount > 0
+                                      ? '此楼含 ${widget.highlightCount} 条句级划线，取消整楼书签将保留全部划线与批注。'
+                                      : '此楼已写有批注，为避免误删已展开编辑；如需移除可点左下「移除快照」。',
                                   style: type.uiLabel.copyWith(
                                     fontSize: 11.5,
                                     color: tokens.inkSecondary,
@@ -489,9 +526,14 @@ class _PostNoteEditorSheetBodyState extends State<_PostNoteEditorSheetBody> {
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
                             onPressed: _saving ? null : _removeBookmark,
-                            icon: const Icon(FLucideIcons.trash2, size: 13.5),
+                            icon: Icon(
+                              widget.highlightCount > 0
+                                  ? FLucideIcons.bookmarkMinus
+                                  : FLucideIcons.trash2,
+                              size: 13.5,
+                            ),
                             label: Text(
-                              '移除快照',
+                              widget.highlightCount > 0 ? '取消整楼书签' : '移除快照',
                               style: type.uiLabel.copyWith(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w500,
@@ -561,6 +603,7 @@ Future<void> showPostNoteSnapshotSheet({
   required ValueChanged<LocalPostNote> onJumpToLivePost,
   String? jumpLabelOverride,
   VoidCallback? onDeleted,
+  String? initialExpandedHighlightId,
 }) async {
   final isWide = MediaQuery.sizeOf(context).width >= 760;
   if (isWide) {
@@ -572,6 +615,7 @@ Future<void> showPostNoteSnapshotSheet({
         child: PostNoteSnapshotDetailPane(
           initialNote: initialNote,
           siblingNotes: siblingNotes,
+          initialExpandedHighlightId: initialExpandedHighlightId,
           onJumpToLivePost: (note) {
             Navigator.of(ctx).pop();
             onJumpToLivePost(note);
@@ -601,6 +645,7 @@ Future<void> showPostNoteSnapshotSheet({
       final detailPane = PostNoteSnapshotDetailPane(
         initialNote: initialNote,
         siblingNotes: siblingNotes,
+        initialExpandedHighlightId: initialExpandedHighlightId,
         onJumpToLivePost: (note) {
           Navigator.of(ctx).pop();
           onJumpToLivePost(note);
@@ -641,6 +686,7 @@ Future<void> showPostNoteSnapshotSheet({
                     initialNote: initialNote,
                     siblingNotes: siblingNotes,
                     scrollController: scrollController,
+                    initialExpandedHighlightId: initialExpandedHighlightId,
                     onJumpToLivePost: (note) {
                       Navigator.of(ctx).pop();
                       onJumpToLivePost(note);
@@ -679,6 +725,8 @@ class PostNoteSnapshotDetailPane extends ConsumerStatefulWidget {
     this.onPreviousItem,
     this.onNextItem,
     this.isSheet = false,
+    this.initialExpandedHighlightId,
+    this.onExportMarkdown,
   });
 
   final LocalPostNote initialNote;
@@ -692,6 +740,8 @@ class PostNoteSnapshotDetailPane extends ConsumerStatefulWidget {
   final VoidCallback? onPreviousItem;
   final VoidCallback? onNextItem;
   final bool isSheet;
+  final String? initialExpandedHighlightId;
+  final VoidCallback? onExportMarkdown;
 
   @override
   ConsumerState<PostNoteSnapshotDetailPane> createState() =>
@@ -707,17 +757,34 @@ class PostNoteSnapshotDetailPaneState
   String? _liveCachedText;
   final TextEditingController _noteCtrl = TextEditingController();
   final FocusNode _noteFocus = FocusNode();
-
+  List<LocalPostHighlight> _threadHighlights = const <LocalPostHighlight>[];
+  StreamSubscription<List<LocalPostHighlight>>? _threadHighlightsSub;
+  String? _expandedHighlightId;
+  String? _editingHighlightId;
+  String? _quickActionHighlightId;
+  String _selectedText = '';
+  final HighlightSelectionTracker _selectionTracker =
+      HighlightSelectionTracker();
   bool get isEditingNote => _editingNote;
 
   bool cancelEditingIfActive() {
-    if (!_editingNote) return false;
-    setState(() {
-      _editingNote = false;
-      _noteCtrl.text = _activeNote.noteText;
-    });
-    _noteFocus.unfocus();
-    return true;
+    if (_editingNote) {
+      setState(() {
+        _editingNote = false;
+        _noteCtrl.text = _activeNote.noteText;
+      });
+      _noteFocus.unfocus();
+      return true;
+    }
+    if (_expandedHighlightId != null || _quickActionHighlightId != null) {
+      setState(() {
+        _expandedHighlightId = null;
+        _editingHighlightId = null;
+        _quickActionHighlightId = null;
+      });
+      return true;
+    }
+    return false;
   }
 
   @override
@@ -725,35 +792,153 @@ class PostNoteSnapshotDetailPaneState
     super.initState();
     _activeNote = widget.initialNote;
     _noteCtrl.text = _activeNote.noteText;
+    _expandedHighlightId = widget.initialExpandedHighlightId;
+    _watchThreadHighlights();
     _maybeLoadLiveText();
   }
 
   @override
   void didUpdateWidget(covariant PostNoteSnapshotDetailPane oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final threadChanged =
+        oldWidget.initialNote.threadId != widget.initialNote.threadId;
     if (oldWidget.initialNote.postId != widget.initialNote.postId) {
       _activeNote = widget.initialNote;
       _editingNote = false;
       _showLiveDiff = false;
       _liveCachedText = null;
       _noteCtrl.text = _activeNote.noteText;
+      _expandedHighlightId = widget.initialExpandedHighlightId;
+      _editingHighlightId = null;
+      _quickActionHighlightId = null;
+      _selectedText = '';
+      _selectionTracker.clearAll();
+      if (threadChanged) _watchThreadHighlights();
       _maybeLoadLiveText();
-    } else if (oldWidget.initialNote.noteText != widget.initialNote.noteText &&
-        !_editingNote) {
-      _activeNote = widget.initialNote;
-      _noteCtrl.text = _activeNote.noteText;
-    } else if (oldWidget.initialNote.liveStatus !=
-        widget.initialNote.liveStatus) {
-      _activeNote = widget.initialNote;
-      _maybeLoadLiveText();
+    } else {
+      if (oldWidget.initialExpandedHighlightId !=
+              widget.initialExpandedHighlightId &&
+          widget.initialExpandedHighlightId != null) {
+        _expandedHighlightId = widget.initialExpandedHighlightId;
+        _editingHighlightId = null;
+        _quickActionHighlightId = null;
+      }
+      if (oldWidget.initialNote.noteText != widget.initialNote.noteText &&
+          !_editingNote) {
+        _activeNote = widget.initialNote;
+        _noteCtrl.text = _activeNote.noteText;
+      } else if (oldWidget.initialNote.liveStatus !=
+          widget.initialNote.liveStatus) {
+        _activeNote = widget.initialNote;
+        _maybeLoadLiveText();
+      }
     }
   }
 
   @override
   void dispose() {
+    unawaited(_threadHighlightsSub?.cancel());
     _noteCtrl.dispose();
     _noteFocus.dispose();
     super.dispose();
+  }
+
+  void _watchThreadHighlights() {
+    unawaited(_threadHighlightsSub?.cancel());
+    final store = ref.read(collectionsStoreProvider);
+    final threadId = _activeNote.threadId;
+    _threadHighlightsSub = store.watchHighlightsForThread(threadId).listen((
+      items,
+    ) {
+      if (!mounted || _activeNote.threadId != threadId) return;
+      setState(() => _threadHighlights = items);
+    });
+  }
+
+  HighlightColor get _lastBrushColor =>
+      HighlightColor.parse(ref.read(appSettingsProvider).lastHighlightColorKey);
+
+  Future<void> _createHighlightOnSnapshot({
+    required HighlightColor color,
+    required bool openNoteEditor,
+    required String selectedText,
+    ExactBlockHighlightSelection? exactOverride,
+  }) async {
+    final exact =
+        exactOverride ??
+        _selectionTracker.primarySelectionForPost(_activeNote.postId);
+    final int blockIndex;
+    final int startOffset;
+    final int endOffset;
+    final String exactText;
+    final String prefix;
+    final String suffix;
+
+    if (exact != null) {
+      blockIndex = exact.blockIndex;
+      startOffset = exact.startOffset;
+      endOffset = exact.endOffset;
+      exactText = exact.exactText;
+      prefix = exact.prefix;
+      suffix = exact.suffix;
+    } else {
+      final resolved = resolveHighlightSelectionInContent(
+        _activeNote.content,
+        selectedText,
+      );
+      if (resolved == null) return;
+      blockIndex = resolved.blockIndex;
+      startOffset = resolved.startOffset;
+      endOffset = resolved.endOffset;
+      exactText = resolved.exactText;
+      prefix = resolved.prefix;
+      suffix = resolved.suffix;
+    }
+    unawaited(HapticFeedback.selectionClick());
+    unawaited(
+      ref
+          .read(appSettingsProvider.notifier)
+          .setLastHighlightColorKey(color.key),
+    );
+    final created = await ref
+        .read(collectionsStoreProvider)
+        .upsertHighlightOnSnapshot(
+          id: generateLocalHighlightId(_activeNote.postId),
+          note: _activeNote,
+          color: color,
+          blockIndex: blockIndex,
+          startOffset: startOffset,
+          endOffset: endOffset,
+          exactText: exactText,
+          prefix: prefix,
+          suffix: suffix,
+        );
+    if (!mounted) return;
+    setState(() {
+      _selectedText = '';
+      _selectionTracker.clearAll();
+      if (openNoteEditor) {
+        _expandedHighlightId = created.id;
+        _editingHighlightId = created.id;
+        _quickActionHighlightId = null;
+      }
+    });
+  }
+
+  void _openExportSheet() {
+    if (widget.onExportMarkdown != null) {
+      widget.onExportMarkdown!();
+      return;
+    }
+    unawaited(
+      showThreadNotesMarkdownExportSheet(
+        context: context,
+        ref: ref,
+        threadId: _activeNote.threadId,
+        threadTitle: _activeNote.threadTitle,
+        boardName: _activeNote.boardName,
+      ),
+    );
   }
 
   Future<void> _maybeLoadLiveText() async {
@@ -773,6 +958,10 @@ class PostNoteSnapshotDetailPaneState
       _showLiveDiff = false;
       _liveCachedText = null;
       _noteCtrl.text = sibling.noteText;
+      _expandedHighlightId = null;
+      _editingHighlightId = null;
+      _quickActionHighlightId = null;
+      _selectedText = '';
     });
     widget.onSelectSibling?.call(sibling);
     unawaited(_maybeLoadLiveText());
@@ -890,22 +1079,26 @@ class PostNoteSnapshotDetailPaneState
                     Row(
                       children: <Widget>[
                         if (note.boardName.isNotEmpty) ...<Widget>[
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.bgSubtle,
-                              borderRadius: BorderRadius.circular(
-                                DejavuThemeTokens.rXs,
+                          Flexible(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1.5,
                               ),
-                            ),
-                            child: Text(
-                              note.boardName,
-                              style: type.metaMono.copyWith(
-                                fontSize: 10,
-                                color: tokens.inkSecondary,
+                              decoration: BoxDecoration(
+                                color: tokens.bgSubtle,
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rXs,
+                                ),
+                              ),
+                              child: Text(
+                                note.boardName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type.metaMono.copyWith(
+                                  fontSize: 10,
+                                  color: tokens.inkSecondary,
+                                ),
                               ),
                             ),
                           ),
@@ -919,7 +1112,7 @@ class PostNoteSnapshotDetailPaneState
                             color: tokens.accentPrimary,
                           ),
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 5),
                         Icon(
                           FLucideIcons.shieldCheck,
                           size: 11.5,
@@ -955,55 +1148,89 @@ class PostNoteSnapshotDetailPaneState
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              if (!widget.isSheet &&
-                  (widget.onPreviousItem != null ||
-                      widget.onNextItem != null)) ...<Widget>[
-                IconButton(
-                  tooltip: '上一条 (K)',
-                  onPressed: widget.onPreviousItem,
-                  icon: Icon(
-                    FLucideIcons.chevronUp,
-                    size: 16,
-                    color: widget.onPreviousItem != null
-                        ? tokens.inkSecondary
-                        : tokens.inkMuted.withValues(alpha: 0.35),
-                  ),
-                  visualDensity: VisualDensity.compact,
-                ),
-                IconButton(
-                  tooltip: '下一条 (J)',
-                  onPressed: widget.onNextItem,
-                  icon: Icon(
-                    FLucideIcons.chevronDown,
-                    size: 16,
-                    color: widget.onNextItem != null
-                        ? tokens.inkSecondary
-                        : tokens.inkMuted.withValues(alpha: 0.35),
-                  ),
-                  visualDensity: VisualDensity.compact,
-                ),
-              ],
-              EditorialButton(
-                key: const Key('snapshot_jump_live_btn'),
-                label: jumpLabel,
-                variant: EditorialButtonVariant.subtle,
-                compact: true,
-                onPressed: () => widget.onJumpToLivePost(note),
+              const SizedBox(width: 6),
+              Builder(
+                builder: (headerCtx) {
+                  final narrowHeader =
+                      MediaQuery.sizeOf(headerCtx).width < 420 ||
+                      MediaQuery.textScalerOf(headerCtx).scale(14) > 17;
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      if (!widget.isSheet &&
+                          (widget.onPreviousItem != null ||
+                              widget.onNextItem != null)) ...<Widget>[
+                        IconButton(
+                          tooltip: '上一条 (K)',
+                          onPressed: widget.onPreviousItem,
+                          icon: Icon(
+                            FLucideIcons.chevronUp,
+                            size: 16,
+                            color: widget.onPreviousItem != null
+                                ? tokens.inkSecondary
+                                : tokens.inkMuted.withValues(alpha: 0.35),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        IconButton(
+                          tooltip: '下一条 (J)',
+                          onPressed: widget.onNextItem,
+                          icon: Icon(
+                            FLucideIcons.chevronDown,
+                            size: 16,
+                            color: widget.onNextItem != null
+                                ? tokens.inkSecondary
+                                : tokens.inkMuted.withValues(alpha: 0.35),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ],
+                      if (narrowHeader)
+                        IconButton(
+                          key: const Key('snapshot_export_md_btn'),
+                          tooltip: '导出 .md',
+                          onPressed: _openExportSheet,
+                          icon: Icon(
+                            FLucideIcons.download,
+                            size: 15,
+                            color: tokens.inkSecondary,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                        )
+                      else
+                        EditorialButton(
+                          key: const Key('snapshot_export_md_btn'),
+                          label: '导出 .md',
+                          icon: FLucideIcons.download,
+                          variant: EditorialButtonVariant.subtle,
+                          compact: true,
+                          onPressed: _openExportSheet,
+                        ),
+                      const SizedBox(width: 4),
+                      EditorialButton(
+                        key: const Key('snapshot_jump_live_btn'),
+                        label: jumpLabel,
+                        variant: EditorialButtonVariant.subtle,
+                        compact: true,
+                        onPressed: () => widget.onJumpToLivePost(note),
+                      ),
+                      if (widget.onClose != null) ...<Widget>[
+                        const SizedBox(width: 2),
+                        IconButton(
+                          tooltip: '关闭',
+                          onPressed: widget.onClose,
+                          icon: Icon(
+                            FLucideIcons.x,
+                            size: 17,
+                            color: tokens.inkSecondary,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ],
+                    ],
+                  );
+                },
               ),
-              if (widget.onClose != null) ...<Widget>[
-                const SizedBox(width: 4),
-                IconButton(
-                  tooltip: '关闭',
-                  onPressed: widget.onClose,
-                  icon: Icon(
-                    FLucideIcons.x,
-                    size: 17,
-                    color: tokens.inkSecondary,
-                  ),
-                  visualDensity: VisualDensity.compact,
-                ),
-              ],
             ],
           ),
         ),
@@ -1024,6 +1251,13 @@ class PostNoteSnapshotDetailPaneState
                   for (final sib in siblings) ...<Widget>[
                     _SiblingFloorChip(
                       note: sib,
+                      highlightColors: <HighlightColor>[
+                        for (final c in HighlightColor.values)
+                          if (_threadHighlights.any(
+                            (h) => h.postId == sib.postId && h.color == c,
+                          ))
+                            c,
+                      ],
                       selected: sib.postId == note.postId,
                       onTap: () => _switchSibling(sib),
                     ),
@@ -1242,8 +1476,86 @@ class PostNoteSnapshotDetailPaneState
                     ),
                     const SizedBox(height: 14),
 
-                    // 100% reused PostContentView with SelectionArea
+                    // 100% reused PostContentView with SelectionArea + full highlight editing
                     SelectionArea(
+                      onSelectionChanged: (content) {
+                        final next = content?.plainText.trim() ?? '';
+                        _selectedText = next;
+                        if (next.isEmpty) {
+                          _selectionTracker.clearAll();
+                        }
+                      },
+                      contextMenuBuilder: (ctx, selectableRegionState) {
+                        final exact = _selectionTracker.primarySelectionForPost(
+                          note.postId,
+                        );
+                        final selected =
+                            exact?.exactText ?? _selectedText.trim();
+                        final canHighlight =
+                            exact != null ||
+                            (selected.isNotEmpty &&
+                                resolveHighlightSelectionInContent(
+                                      note.content,
+                                      selected,
+                                    ) !=
+                                    null);
+                        if (selected.isNotEmpty && canHighlight) {
+                          final anchors =
+                              selectableRegionState.contextMenuAnchors;
+                          return TextSelectionToolbar(
+                            anchorAbove: anchors.primaryAnchor,
+                            anchorBelow:
+                                anchors.secondaryAnchor ??
+                                anchors.primaryAnchor,
+                            toolbarBuilder: (_, child) => child,
+                            children: <Widget>[
+                              HighlightSelectionFloatingBar(
+                                activeColor: _lastBrushColor,
+                                onPickColor: (color) {
+                                  selectableRegionState.hideToolbar();
+                                  selectableRegionState.clearSelection();
+                                  unawaited(
+                                    _createHighlightOnSnapshot(
+                                      color: color,
+                                      openNoteEditor: false,
+                                      selectedText: selected,
+                                      exactOverride: exact,
+                                    ),
+                                  );
+                                },
+                                onAnnotate: () {
+                                  selectableRegionState.hideToolbar();
+                                  selectableRegionState.clearSelection();
+                                  unawaited(
+                                    _createHighlightOnSnapshot(
+                                      color: _lastBrushColor,
+                                      openNoteEditor: true,
+                                      selectedText: selected,
+                                      exactOverride: exact,
+                                    ),
+                                  );
+                                },
+                                onCopy: () {
+                                  unawaited(
+                                    Clipboard.setData(
+                                      ClipboardData(text: selected),
+                                    ),
+                                  );
+                                  selectableRegionState.hideToolbar();
+                                  selectableRegionState.clearSelection();
+                                  _selectedText = '';
+                                  _selectionTracker.clearAll();
+                                },
+                              ),
+                            ],
+                          );
+                        }
+                        return AdaptiveTextSelectionToolbar.buttonItems(
+                          anchors: selectableRegionState.contextMenuAnchors,
+                          buttonItems:
+                              selectableRegionState.contextMenuButtonItems,
+                        );
+                      },
                       child: PostContentView(
                         content: note.content,
                         postId: note.postId,
@@ -1251,6 +1563,77 @@ class PostNoteSnapshotDetailPaneState
                         imageTagPrefix: 'snapshot_${note.postId}_',
                         dimImagesInDarkMode: settings.dimImagesInDarkMode,
                         mergeConsecutiveImages: settings.mergeConsecutiveImages,
+                        highlights: _threadHighlights
+                            .where((h) => h.postId == note.postId)
+                            .toList(),
+                        inlineNoteDisplayMode:
+                            settings.readerInlineNoteDisplayMode,
+                        expandedHighlightId: _expandedHighlightId,
+                        editingHighlightId: _editingHighlightId,
+                        quickActionHighlightId: _quickActionHighlightId,
+                        selectionTracker: _selectionTracker,
+                        onTapHighlight: (hl) => setState(() {
+                          if (hl.hasNote) {
+                            if (_expandedHighlightId == hl.id &&
+                                _editingHighlightId != hl.id) {
+                              _expandedHighlightId = null;
+                              _editingHighlightId = null;
+                            } else {
+                              _expandedHighlightId = hl.id;
+                              _editingHighlightId = null;
+                              _quickActionHighlightId = null;
+                            }
+                          } else {
+                            if (_quickActionHighlightId == hl.id) {
+                              _quickActionHighlightId = null;
+                            } else {
+                              _quickActionHighlightId = hl.id;
+                              _expandedHighlightId = null;
+                              _editingHighlightId = null;
+                            }
+                          }
+                        }),
+                        onChangeHighlightColor: (hl, color) => unawaited(
+                          ref
+                              .read(collectionsStoreProvider)
+                              .updateHighlightColor(hl.id, color),
+                        ),
+                        onSaveHighlightNote: (hl, text) async {
+                          await ref
+                              .read(collectionsStoreProvider)
+                              .updateHighlightNote(hl.id, text);
+                          if (mounted) {
+                            setState(() {
+                              _editingHighlightId = null;
+                              if (text.trim().isEmpty) {
+                                _expandedHighlightId = null;
+                              }
+                            });
+                          }
+                        },
+                        onCopyHighlight: (hl) {
+                          final txt = hl.hasNote
+                              ? '${hl.exactText}\n\n${hl.noteText}'
+                              : hl.exactText;
+                          unawaited(
+                            Clipboard.setData(ClipboardData(text: txt)),
+                          );
+                        },
+                        onDeleteHighlight: (hl) => unawaited(
+                          ref
+                              .read(collectionsStoreProvider)
+                              .deleteHighlight(hl.id),
+                        ),
+                        onOpenHighlightAnnotate: (hl) => setState(() {
+                          _expandedHighlightId = hl.id;
+                          _editingHighlightId = hl.id;
+                          _quickActionHighlightId = null;
+                        }),
+                        onCollapseHighlightOverlay: () => setState(() {
+                          _expandedHighlightId = null;
+                          _editingHighlightId = null;
+                          _quickActionHighlightId = null;
+                        }),
                         imageEnvironment: (
                           store: deps.imageStore,
                           saver: deps.imageSaveService,
@@ -1499,9 +1882,11 @@ class _SiblingFloorChip extends StatelessWidget {
     required this.note,
     required this.selected,
     required this.onTap,
+    this.highlightColors = const <HighlightColor>[],
   });
 
   final LocalPostNote note;
+  final List<HighlightColor> highlightColors;
   final bool selected;
   final VoidCallback onTap;
 
@@ -1533,15 +1918,28 @@ class _SiblingFloorChip extends StatelessWidget {
                 color: selected ? tokens.accentPrimary : tokens.inkSecondary,
               ),
             ),
-            if (note.hasNote) ...<Widget>[
-              const SizedBox(width: 3),
-              Container(
-                width: 4.5,
-                height: 4.5,
-                decoration: BoxDecoration(
-                  color: tokens.accentPrimary,
-                  shape: BoxShape.circle,
+            if (highlightColors.isNotEmpty) ...<Widget>[
+              const SizedBox(width: 4),
+              for (final color in highlightColors) ...<Widget>[
+                Container(
+                  width: 4.5,
+                  height: 4.5,
+                  margin: const EdgeInsets.only(right: 2),
+                  decoration: BoxDecoration(
+                    color: resolveHighlightBrushColor(tokens, color),
+                    shape: BoxShape.circle,
+                  ),
                 ),
+              ],
+            ] else if (note.explicitBookmark) ...<Widget>[
+              const SizedBox(width: 4),
+              EditorialBookmarkGlyph(
+                saved: true,
+                hasNote: note.hasNote,
+                size: 10,
+                cutoutColor: selected
+                    ? tokens.accentPrimarySoft
+                    : tokens.bgSurface,
               ),
             ],
           ],

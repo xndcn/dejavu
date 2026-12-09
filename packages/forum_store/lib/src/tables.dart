@@ -450,6 +450,8 @@ class LocalPostNoteTable extends Table {
   TextColumn get contentHash => text()();
   TextColumn get plainText => text()();
   TextColumn get noteText => text().withDefault(const Constant(''))();
+  BoolColumn get explicitBookmark =>
+      boolean().withDefault(const Constant(true))();
   IntColumn get imageCount => integer().withDefault(const Constant(0))();
   TextColumn get coverImageUrl => text().nullable()();
   TextColumn get clientTag => text().nullable()();
@@ -458,6 +460,35 @@ class LocalPostNoteTable extends Table {
 
   @override
   Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, postId};
+}
+
+@DataClassName('LocalPostHighlightRow')
+@TableIndex(name: 'local_post_highlight_post_idx', columns: {#siteId, #postId})
+@TableIndex(
+  name: 'local_post_highlight_thread_idx',
+  columns: {#siteId, #threadId},
+)
+class LocalPostHighlightTable extends Table {
+  @override
+  String get tableName => 'local_post_highlight';
+
+  TextColumn get id => text()();
+  TextColumn get siteId => text()();
+  TextColumn get threadId => text()();
+  TextColumn get postId => text()();
+  TextColumn get color => text()();
+  IntColumn get blockIndex => integer()();
+  IntColumn get startOffset => integer()();
+  IntColumn get endOffset => integer()();
+  TextColumn get exactText => text()();
+  TextColumn get prefix => text().withDefault(const Constant(''))();
+  TextColumn get suffix => text().withDefault(const Constant(''))();
+  TextColumn get noteText => text().withDefault(const Constant(''))();
+  IntColumn get createdAtMs => integer()();
+  IntColumn get updatedAtMs => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{id};
 }
 
 @DataClassName('ComposeDraftRow')

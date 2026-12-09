@@ -1,6 +1,6 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v13（新增受保护表 `compose_draft` 与 `ComposeDraftStore`，支撑离线草稿持久化、0ms 跨栏检索与登出防串号清理）
+> 状态：Schema v14（新增受保护表 `local_post_highlight` 与 `local_post_note.explicit_bookmark`，支撑多色句级划线、隐式/显式快照共存与 0ms 跨表检索）
 > 核对日期：2026-12-09
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
@@ -8,8 +8,8 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 22 表定义与数据库（Schema v12，支持 v1–v11 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart` |
-| 主题收藏镜像与本机楼层永久快照存储（`CollectionsStore`） | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) | `packages/forum_store/test/collections_store_test.dart` |
+| Drift 24 表定义与数据库（Schema v14，支持 v1–v13 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart` |
+| 主题收藏镜像、本机楼层永久快照与多色划线存储（`CollectionsStore`） | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) | `packages/forum_store/test/collections_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | `ForumRepository.resolveReplyLanding` 按已存打开时间跨页找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
 | 按楼层 ID 批量读取缓存及按版本重解析 | [`ForumRepository.loadCachedPostsByIds`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart`、`apps/dejavu/test/reader_test.dart` |
@@ -97,3 +97,9 @@
 - Schema v13 新增受保护表 `compose_draft`（主键 `id`，索引 `compose_draft_site_updated_idx(site_id, updated_at_ms)`、`compose_draft_lookup_idx(site_id, kind, thread_id)`），支持 v1–v12 无损升级迁移。[tables.dart](../../packages/forum_store/lib/src/tables.dart) · [database.dart](../../packages/forum_store/lib/src/database.dart)
 - **永不淘汰白名单与登出防串号**：`compose_draft` 列入 `kProtectedTables`（[storage_inspector.dart](../../packages/forum_store/lib/src/storage_inspector.dart)），免疫 `CacheEvictor`（200 MiB）与 `HistoryPruner`；登出时调用 `clearRemoteAttachmentAids(siteId)` 清空未提交草稿的远端 `remoteAid`/`uploadHash` 缓存但保留本机正文与本地暂存图。
 - [ComposeDraftStore](../../packages/forum_store/lib/src/compose_draft_store.dart) 提供 `watchAllDrafts`、`watchDraftCount`、`watchThreadDraft`、`watchDraftThreadIds`、`watchDraftBoardCounts`、`upsertDraft`、`deleteDraft` 与 `searchDrafts` 0ms SQLite 跨栏检索。[回归测试](../../packages/forum_store/test/compose_draft_store_test.dart)
+
+## Schema v14 与多色朱批划线（`local_post_highlight`）
+
+- Schema v14 新增受保护表 `local_post_highlight`（主键 `id`，索引 `local_post_highlight_post_idx(site_id, post_id)`、`local_post_highlight_thread_idx(site_id, thread_id)`），并在 `local_post_note` 新增默认 `true` 的 `explicit_bookmark` 列；v1–v13 → v14 无损升级迁移使所有老版楼层快照保持 `explicit_bookmark = 1`。[tables.dart](../../packages/forum_store/lib/src/tables.dart) · [database.dart](../../packages/forum_store/lib/src/database.dart)
+- **永不淘汰白名单与只读保护**：`local_post_highlight` 列入 `kProtectedTables`（[storage_inspector.dart](../../packages/forum_store/lib/src/storage_inspector.dart)），免疫 `CacheEvictor`（200 MiB）与 `HistoryPruner` 并在调试台只读标注为「本机楼层多色划线与句级批注」。
+- [CollectionsStore](../../packages/forum_store/lib/src/collections_store.dart) 全部划线写入走单事务：`upsertHighlight` 在目标楼尚无快照时同事务创建 `explicitBookmark = false` 隐式防删改快照，已有快照时保持 `explicitBookmark` 与 `noteText` 不变；提供 `updateHighlightColor`、`updateHighlightNote`、`deleteHighlight`（返回 `DeletedHighlightResult` 标明隐式空快照供撤销或清理）、`setExplicitBookmark`、`watchHighlightsForThread`、`watchHighlightsForPost`、`watchNoteHighlightRailCounts` 与 `watchNotesWithHighlights`（0ms SQLite 跨表检索同时命中 `local_post_note` 与 `local_post_highlight` 的 `exact_text`/`note_text`，支持版块/有批注/仅整楼/4 纯色筛选）。[回归测试](../../packages/forum_store/test/collections_store_test.dart)

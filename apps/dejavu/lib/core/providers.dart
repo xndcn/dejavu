@@ -434,14 +434,20 @@ final collectionCountsProvider = StreamProvider<CollectionCounts>(
   (ref) => ref.watch(collectionsStoreProvider).watchCollectionCounts(),
 );
 
+/// Where the user jumped into Collections ("收藏") from, so Back returns
+/// directly to the originating surface instead of dropping into Me overview.
+enum CollectionsReturnTarget { feed, reader }
+
 /// Optional deep-link launch intent into Collections ("收藏") page
-/// (e.g. clicking `笔记 N` badge on a favorite thread row or minimap directory).
+/// (e.g. clicking `笔记 N` badge on a feed/favorite thread row or `书册 ↗`
+/// in the reader minimap directory).
 final class CollectionsLaunchIntent {
   const CollectionsLaunchIntent({
     this.initialTabIndex = 0,
     this.focusThreadId,
     this.focusPostId,
     this.expandGroupedBook = true,
+    this.returnTarget,
   });
 
   /// `0` = 主题收藏, `1` = 楼层笔记.
@@ -449,6 +455,7 @@ final class CollectionsLaunchIntent {
   final String? focusThreadId;
   final String? focusPostId;
   final bool expandGroupedBook;
+  final CollectionsReturnTarget? returnTarget;
 }
 
 class _CollectionsLaunchIntentNotifier

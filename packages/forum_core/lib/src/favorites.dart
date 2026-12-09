@@ -134,6 +134,7 @@ final class LocalPostNote {
     this.floor,
     this.page,
     this.noteText = '',
+    this.explicitBookmark = true,
     this.imageCount = 0,
     this.coverImageUrl,
     this.clientTag,
@@ -143,7 +144,6 @@ final class LocalPostNote {
     this.rawHtml = '',
     this.parserVersion = 0,
   });
-
   final String siteId;
   final String threadId;
   final String postId;
@@ -162,6 +162,7 @@ final class LocalPostNote {
   final String plainText;
   final String contentHash;
   final String noteText;
+  final bool explicitBookmark;
   final int imageCount;
   final String? coverImageUrl;
   final String? clientTag;
@@ -189,6 +190,7 @@ final class LocalPostNote {
     String? plainText,
     String? contentHash,
     String? noteText,
+    bool? explicitBookmark,
     int? imageCount,
     String? coverImageUrl,
     bool clearCoverImageUrl = false,
@@ -219,6 +221,7 @@ final class LocalPostNote {
       plainText: plainText ?? this.plainText,
       contentHash: contentHash ?? this.contentHash,
       noteText: noteText ?? this.noteText,
+      explicitBookmark: explicitBookmark ?? this.explicitBookmark,
       imageCount: imageCount ?? this.imageCount,
       coverImageUrl: clearCoverImageUrl
           ? null
@@ -253,6 +256,7 @@ final class LocalPostNote {
       other.plainText == plainText &&
       other.contentHash == contentHash &&
       other.noteText == noteText &&
+      other.explicitBookmark == explicitBookmark &&
       other.imageCount == imageCount &&
       other.coverImageUrl == coverImageUrl &&
       other.clientTag == clientTag &&
@@ -282,6 +286,7 @@ final class LocalPostNote {
     plainText,
     contentHash,
     noteText,
+    explicitBookmark,
     imageCount,
     coverImageUrl,
     clientTag,

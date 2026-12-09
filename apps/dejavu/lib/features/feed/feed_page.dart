@@ -1583,11 +1583,19 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                                             CollectionsLaunchIntent(
                                               initialTabIndex: 1,
                                               focusThreadId: thread.id,
+                                              returnTarget:
+                                                  CollectionsReturnTarget.feed,
                                             ),
                                           );
                                       ref
+                                          .read(
+                                            meWorkspaceSectionProvider.notifier,
+                                          )
+                                          .set(MeWorkspaceSection.collections);
+                                      ref
                                           .read(activeNavTabProvider.notifier)
-                                          .set(1);
+                                          .set(2);
+                                      widget.onExitMemberTopics?.call();
                                     }
                                   : null,
                               isFavorited: isFavorited,

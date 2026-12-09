@@ -40,8 +40,8 @@ void main() {
         "INSERT INTO read_state(site_id,thread_id,last_opened_at_ms) VALUES ('A','t',1)",
       );
       final stats = await inspect.listTableStats();
-      expect(stats, hasLength(15));
-      expect(stats.where((t) => t.category == 'protected'), hasLength(9));
+      expect(stats, hasLength(16));
+      expect(stats.where((t) => t.category == 'protected'), hasLength(10));
       expect(stats.first.estimatedBytes, greaterThan(0));
       final result = await inspect.queryTableRows(
         'post_cache',

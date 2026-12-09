@@ -12775,6 +12775,21 @@ class $LocalPostNoteTableTable extends LocalPostNoteTable
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _explicitBookmarkMeta = const VerificationMeta(
+    'explicitBookmark',
+  );
+  @override
+  late final GeneratedColumn<bool> explicitBookmark = GeneratedColumn<bool>(
+    'explicit_bookmark',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("explicit_bookmark" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
   static const VerificationMeta _imageCountMeta = const VerificationMeta(
     'imageCount',
   );
@@ -12854,6 +12869,7 @@ class $LocalPostNoteTableTable extends LocalPostNoteTable
     contentHash,
     plainText,
     noteText,
+    explicitBookmark,
     imageCount,
     coverImageUrl,
     clientTag,
@@ -13038,6 +13054,15 @@ class $LocalPostNoteTableTable extends LocalPostNoteTable
         noteText.isAcceptableOrUnknown(data['note_text']!, _noteTextMeta),
       );
     }
+    if (data.containsKey('explicit_bookmark')) {
+      context.handle(
+        _explicitBookmarkMeta,
+        explicitBookmark.isAcceptableOrUnknown(
+          data['explicit_bookmark']!,
+          _explicitBookmarkMeta,
+        ),
+      );
+    }
     if (data.containsKey('image_count')) {
       context.handle(
         _imageCountMeta,
@@ -13163,6 +13188,10 @@ class $LocalPostNoteTableTable extends LocalPostNoteTable
         DriftSqlType.string,
         data['${effectivePrefix}note_text'],
       )!,
+      explicitBookmark: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}explicit_bookmark'],
+      )!,
       imageCount: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}image_count'],
@@ -13214,6 +13243,7 @@ class LocalPostNoteRow extends DataClass
   final String contentHash;
   final String plainText;
   final String noteText;
+  final bool explicitBookmark;
   final int imageCount;
   final String? coverImageUrl;
   final String? clientTag;
@@ -13240,6 +13270,7 @@ class LocalPostNoteRow extends DataClass
     required this.contentHash,
     required this.plainText,
     required this.noteText,
+    required this.explicitBookmark,
     required this.imageCount,
     this.coverImageUrl,
     this.clientTag,
@@ -13273,6 +13304,7 @@ class LocalPostNoteRow extends DataClass
     map['content_hash'] = Variable<String>(contentHash);
     map['plain_text'] = Variable<String>(plainText);
     map['note_text'] = Variable<String>(noteText);
+    map['explicit_bookmark'] = Variable<bool>(explicitBookmark);
     map['image_count'] = Variable<int>(imageCount);
     if (!nullToAbsent || coverImageUrl != null) {
       map['cover_image_url'] = Variable<String>(coverImageUrl);
@@ -13311,6 +13343,7 @@ class LocalPostNoteRow extends DataClass
       contentHash: Value(contentHash),
       plainText: Value(plainText),
       noteText: Value(noteText),
+      explicitBookmark: Value(explicitBookmark),
       imageCount: Value(imageCount),
       coverImageUrl: coverImageUrl == null && nullToAbsent
           ? const Value.absent()
@@ -13351,6 +13384,7 @@ class LocalPostNoteRow extends DataClass
       contentHash: serializer.fromJson<String>(json['contentHash']),
       plainText: serializer.fromJson<String>(json['plainText']),
       noteText: serializer.fromJson<String>(json['noteText']),
+      explicitBookmark: serializer.fromJson<bool>(json['explicitBookmark']),
       imageCount: serializer.fromJson<int>(json['imageCount']),
       coverImageUrl: serializer.fromJson<String?>(json['coverImageUrl']),
       clientTag: serializer.fromJson<String?>(json['clientTag']),
@@ -13382,6 +13416,7 @@ class LocalPostNoteRow extends DataClass
       'contentHash': serializer.toJson<String>(contentHash),
       'plainText': serializer.toJson<String>(plainText),
       'noteText': serializer.toJson<String>(noteText),
+      'explicitBookmark': serializer.toJson<bool>(explicitBookmark),
       'imageCount': serializer.toJson<int>(imageCount),
       'coverImageUrl': serializer.toJson<String?>(coverImageUrl),
       'clientTag': serializer.toJson<String?>(clientTag),
@@ -13411,6 +13446,7 @@ class LocalPostNoteRow extends DataClass
     String? contentHash,
     String? plainText,
     String? noteText,
+    bool? explicitBookmark,
     int? imageCount,
     Value<String?> coverImageUrl = const Value.absent(),
     Value<String?> clientTag = const Value.absent(),
@@ -13437,6 +13473,7 @@ class LocalPostNoteRow extends DataClass
     contentHash: contentHash ?? this.contentHash,
     plainText: plainText ?? this.plainText,
     noteText: noteText ?? this.noteText,
+    explicitBookmark: explicitBookmark ?? this.explicitBookmark,
     imageCount: imageCount ?? this.imageCount,
     coverImageUrl: coverImageUrl.present
         ? coverImageUrl.value
@@ -13483,6 +13520,9 @@ class LocalPostNoteRow extends DataClass
           : this.contentHash,
       plainText: data.plainText.present ? data.plainText.value : this.plainText,
       noteText: data.noteText.present ? data.noteText.value : this.noteText,
+      explicitBookmark: data.explicitBookmark.present
+          ? data.explicitBookmark.value
+          : this.explicitBookmark,
       imageCount: data.imageCount.present
           ? data.imageCount.value
           : this.imageCount,
@@ -13522,6 +13562,7 @@ class LocalPostNoteRow extends DataClass
           ..write('contentHash: $contentHash, ')
           ..write('plainText: $plainText, ')
           ..write('noteText: $noteText, ')
+          ..write('explicitBookmark: $explicitBookmark, ')
           ..write('imageCount: $imageCount, ')
           ..write('coverImageUrl: $coverImageUrl, ')
           ..write('clientTag: $clientTag, ')
@@ -13553,6 +13594,7 @@ class LocalPostNoteRow extends DataClass
     contentHash,
     plainText,
     noteText,
+    explicitBookmark,
     imageCount,
     coverImageUrl,
     clientTag,
@@ -13583,6 +13625,7 @@ class LocalPostNoteRow extends DataClass
           other.contentHash == this.contentHash &&
           other.plainText == this.plainText &&
           other.noteText == this.noteText &&
+          other.explicitBookmark == this.explicitBookmark &&
           other.imageCount == this.imageCount &&
           other.coverImageUrl == this.coverImageUrl &&
           other.clientTag == this.clientTag &&
@@ -13611,6 +13654,7 @@ class LocalPostNoteTableCompanion extends UpdateCompanion<LocalPostNoteRow> {
   final Value<String> contentHash;
   final Value<String> plainText;
   final Value<String> noteText;
+  final Value<bool> explicitBookmark;
   final Value<int> imageCount;
   final Value<String?> coverImageUrl;
   final Value<String?> clientTag;
@@ -13638,6 +13682,7 @@ class LocalPostNoteTableCompanion extends UpdateCompanion<LocalPostNoteRow> {
     this.contentHash = const Value.absent(),
     this.plainText = const Value.absent(),
     this.noteText = const Value.absent(),
+    this.explicitBookmark = const Value.absent(),
     this.imageCount = const Value.absent(),
     this.coverImageUrl = const Value.absent(),
     this.clientTag = const Value.absent(),
@@ -13666,6 +13711,7 @@ class LocalPostNoteTableCompanion extends UpdateCompanion<LocalPostNoteRow> {
     required String contentHash,
     required String plainText,
     this.noteText = const Value.absent(),
+    this.explicitBookmark = const Value.absent(),
     this.imageCount = const Value.absent(),
     this.coverImageUrl = const Value.absent(),
     this.clientTag = const Value.absent(),
@@ -13707,6 +13753,7 @@ class LocalPostNoteTableCompanion extends UpdateCompanion<LocalPostNoteRow> {
     Expression<String>? contentHash,
     Expression<String>? plainText,
     Expression<String>? noteText,
+    Expression<bool>? explicitBookmark,
     Expression<int>? imageCount,
     Expression<String>? coverImageUrl,
     Expression<String>? clientTag,
@@ -13735,6 +13782,7 @@ class LocalPostNoteTableCompanion extends UpdateCompanion<LocalPostNoteRow> {
       if (contentHash != null) 'content_hash': contentHash,
       if (plainText != null) 'plain_text': plainText,
       if (noteText != null) 'note_text': noteText,
+      if (explicitBookmark != null) 'explicit_bookmark': explicitBookmark,
       if (imageCount != null) 'image_count': imageCount,
       if (coverImageUrl != null) 'cover_image_url': coverImageUrl,
       if (clientTag != null) 'client_tag': clientTag,
@@ -13765,6 +13813,7 @@ class LocalPostNoteTableCompanion extends UpdateCompanion<LocalPostNoteRow> {
     Value<String>? contentHash,
     Value<String>? plainText,
     Value<String>? noteText,
+    Value<bool>? explicitBookmark,
     Value<int>? imageCount,
     Value<String?>? coverImageUrl,
     Value<String?>? clientTag,
@@ -13793,6 +13842,7 @@ class LocalPostNoteTableCompanion extends UpdateCompanion<LocalPostNoteRow> {
       contentHash: contentHash ?? this.contentHash,
       plainText: plainText ?? this.plainText,
       noteText: noteText ?? this.noteText,
+      explicitBookmark: explicitBookmark ?? this.explicitBookmark,
       imageCount: imageCount ?? this.imageCount,
       coverImageUrl: coverImageUrl ?? this.coverImageUrl,
       clientTag: clientTag ?? this.clientTag,
@@ -13865,6 +13915,9 @@ class LocalPostNoteTableCompanion extends UpdateCompanion<LocalPostNoteRow> {
     if (noteText.present) {
       map['note_text'] = Variable<String>(noteText.value);
     }
+    if (explicitBookmark.present) {
+      map['explicit_bookmark'] = Variable<bool>(explicitBookmark.value);
+    }
     if (imageCount.present) {
       map['image_count'] = Variable<int>(imageCount.value);
     }
@@ -13909,11 +13962,817 @@ class LocalPostNoteTableCompanion extends UpdateCompanion<LocalPostNoteRow> {
           ..write('contentHash: $contentHash, ')
           ..write('plainText: $plainText, ')
           ..write('noteText: $noteText, ')
+          ..write('explicitBookmark: $explicitBookmark, ')
           ..write('imageCount: $imageCount, ')
           ..write('coverImageUrl: $coverImageUrl, ')
           ..write('clientTag: $clientTag, ')
           ..write('liveStatus: $liveStatus, ')
           ..write('liveCheckedAtMs: $liveCheckedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $LocalPostHighlightTableTable extends LocalPostHighlightTable
+    with TableInfo<$LocalPostHighlightTableTable, LocalPostHighlightRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LocalPostHighlightTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<String> threadId = GeneratedColumn<String>(
+    'thread_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _postIdMeta = const VerificationMeta('postId');
+  @override
+  late final GeneratedColumn<String> postId = GeneratedColumn<String>(
+    'post_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _colorMeta = const VerificationMeta('color');
+  @override
+  late final GeneratedColumn<String> color = GeneratedColumn<String>(
+    'color',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _blockIndexMeta = const VerificationMeta(
+    'blockIndex',
+  );
+  @override
+  late final GeneratedColumn<int> blockIndex = GeneratedColumn<int>(
+    'block_index',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _startOffsetMeta = const VerificationMeta(
+    'startOffset',
+  );
+  @override
+  late final GeneratedColumn<int> startOffset = GeneratedColumn<int>(
+    'start_offset',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _endOffsetMeta = const VerificationMeta(
+    'endOffset',
+  );
+  @override
+  late final GeneratedColumn<int> endOffset = GeneratedColumn<int>(
+    'end_offset',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _exactTextMeta = const VerificationMeta(
+    'exactText',
+  );
+  @override
+  late final GeneratedColumn<String> exactText = GeneratedColumn<String>(
+    'exact_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _prefixMeta = const VerificationMeta('prefix');
+  @override
+  late final GeneratedColumn<String> prefix = GeneratedColumn<String>(
+    'prefix',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _suffixMeta = const VerificationMeta('suffix');
+  @override
+  late final GeneratedColumn<String> suffix = GeneratedColumn<String>(
+    'suffix',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _noteTextMeta = const VerificationMeta(
+    'noteText',
+  );
+  @override
+  late final GeneratedColumn<String> noteText = GeneratedColumn<String>(
+    'note_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _createdAtMsMeta = const VerificationMeta(
+    'createdAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> createdAtMs = GeneratedColumn<int>(
+    'created_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMsMeta = const VerificationMeta(
+    'updatedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtMs = GeneratedColumn<int>(
+    'updated_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    siteId,
+    threadId,
+    postId,
+    color,
+    blockIndex,
+    startOffset,
+    endOffset,
+    exactText,
+    prefix,
+    suffix,
+    noteText,
+    createdAtMs,
+    updatedAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'local_post_highlight';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<LocalPostHighlightRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_threadIdMeta);
+    }
+    if (data.containsKey('post_id')) {
+      context.handle(
+        _postIdMeta,
+        postId.isAcceptableOrUnknown(data['post_id']!, _postIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_postIdMeta);
+    }
+    if (data.containsKey('color')) {
+      context.handle(
+        _colorMeta,
+        color.isAcceptableOrUnknown(data['color']!, _colorMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_colorMeta);
+    }
+    if (data.containsKey('block_index')) {
+      context.handle(
+        _blockIndexMeta,
+        blockIndex.isAcceptableOrUnknown(data['block_index']!, _blockIndexMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_blockIndexMeta);
+    }
+    if (data.containsKey('start_offset')) {
+      context.handle(
+        _startOffsetMeta,
+        startOffset.isAcceptableOrUnknown(
+          data['start_offset']!,
+          _startOffsetMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_startOffsetMeta);
+    }
+    if (data.containsKey('end_offset')) {
+      context.handle(
+        _endOffsetMeta,
+        endOffset.isAcceptableOrUnknown(data['end_offset']!, _endOffsetMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_endOffsetMeta);
+    }
+    if (data.containsKey('exact_text')) {
+      context.handle(
+        _exactTextMeta,
+        exactText.isAcceptableOrUnknown(data['exact_text']!, _exactTextMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_exactTextMeta);
+    }
+    if (data.containsKey('prefix')) {
+      context.handle(
+        _prefixMeta,
+        prefix.isAcceptableOrUnknown(data['prefix']!, _prefixMeta),
+      );
+    }
+    if (data.containsKey('suffix')) {
+      context.handle(
+        _suffixMeta,
+        suffix.isAcceptableOrUnknown(data['suffix']!, _suffixMeta),
+      );
+    }
+    if (data.containsKey('note_text')) {
+      context.handle(
+        _noteTextMeta,
+        noteText.isAcceptableOrUnknown(data['note_text']!, _noteTextMeta),
+      );
+    }
+    if (data.containsKey('created_at_ms')) {
+      context.handle(
+        _createdAtMsMeta,
+        createdAtMs.isAcceptableOrUnknown(
+          data['created_at_ms']!,
+          _createdAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMsMeta);
+    }
+    if (data.containsKey('updated_at_ms')) {
+      context.handle(
+        _updatedAtMsMeta,
+        updatedAtMs.isAcceptableOrUnknown(
+          data['updated_at_ms']!,
+          _updatedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  LocalPostHighlightRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LocalPostHighlightRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_id'],
+      )!,
+      postId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}post_id'],
+      )!,
+      color: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}color'],
+      )!,
+      blockIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}block_index'],
+      )!,
+      startOffset: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}start_offset'],
+      )!,
+      endOffset: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}end_offset'],
+      )!,
+      exactText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}exact_text'],
+      )!,
+      prefix: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}prefix'],
+      )!,
+      suffix: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}suffix'],
+      )!,
+      noteText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}note_text'],
+      )!,
+      createdAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at_ms'],
+      )!,
+      updatedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $LocalPostHighlightTableTable createAlias(String alias) {
+    return $LocalPostHighlightTableTable(attachedDatabase, alias);
+  }
+}
+
+class LocalPostHighlightRow extends DataClass
+    implements Insertable<LocalPostHighlightRow> {
+  final String id;
+  final String siteId;
+  final String threadId;
+  final String postId;
+  final String color;
+  final int blockIndex;
+  final int startOffset;
+  final int endOffset;
+  final String exactText;
+  final String prefix;
+  final String suffix;
+  final String noteText;
+  final int createdAtMs;
+  final int updatedAtMs;
+  const LocalPostHighlightRow({
+    required this.id,
+    required this.siteId,
+    required this.threadId,
+    required this.postId,
+    required this.color,
+    required this.blockIndex,
+    required this.startOffset,
+    required this.endOffset,
+    required this.exactText,
+    required this.prefix,
+    required this.suffix,
+    required this.noteText,
+    required this.createdAtMs,
+    required this.updatedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['site_id'] = Variable<String>(siteId);
+    map['thread_id'] = Variable<String>(threadId);
+    map['post_id'] = Variable<String>(postId);
+    map['color'] = Variable<String>(color);
+    map['block_index'] = Variable<int>(blockIndex);
+    map['start_offset'] = Variable<int>(startOffset);
+    map['end_offset'] = Variable<int>(endOffset);
+    map['exact_text'] = Variable<String>(exactText);
+    map['prefix'] = Variable<String>(prefix);
+    map['suffix'] = Variable<String>(suffix);
+    map['note_text'] = Variable<String>(noteText);
+    map['created_at_ms'] = Variable<int>(createdAtMs);
+    map['updated_at_ms'] = Variable<int>(updatedAtMs);
+    return map;
+  }
+
+  LocalPostHighlightTableCompanion toCompanion(bool nullToAbsent) {
+    return LocalPostHighlightTableCompanion(
+      id: Value(id),
+      siteId: Value(siteId),
+      threadId: Value(threadId),
+      postId: Value(postId),
+      color: Value(color),
+      blockIndex: Value(blockIndex),
+      startOffset: Value(startOffset),
+      endOffset: Value(endOffset),
+      exactText: Value(exactText),
+      prefix: Value(prefix),
+      suffix: Value(suffix),
+      noteText: Value(noteText),
+      createdAtMs: Value(createdAtMs),
+      updatedAtMs: Value(updatedAtMs),
+    );
+  }
+
+  factory LocalPostHighlightRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LocalPostHighlightRow(
+      id: serializer.fromJson<String>(json['id']),
+      siteId: serializer.fromJson<String>(json['siteId']),
+      threadId: serializer.fromJson<String>(json['threadId']),
+      postId: serializer.fromJson<String>(json['postId']),
+      color: serializer.fromJson<String>(json['color']),
+      blockIndex: serializer.fromJson<int>(json['blockIndex']),
+      startOffset: serializer.fromJson<int>(json['startOffset']),
+      endOffset: serializer.fromJson<int>(json['endOffset']),
+      exactText: serializer.fromJson<String>(json['exactText']),
+      prefix: serializer.fromJson<String>(json['prefix']),
+      suffix: serializer.fromJson<String>(json['suffix']),
+      noteText: serializer.fromJson<String>(json['noteText']),
+      createdAtMs: serializer.fromJson<int>(json['createdAtMs']),
+      updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'siteId': serializer.toJson<String>(siteId),
+      'threadId': serializer.toJson<String>(threadId),
+      'postId': serializer.toJson<String>(postId),
+      'color': serializer.toJson<String>(color),
+      'blockIndex': serializer.toJson<int>(blockIndex),
+      'startOffset': serializer.toJson<int>(startOffset),
+      'endOffset': serializer.toJson<int>(endOffset),
+      'exactText': serializer.toJson<String>(exactText),
+      'prefix': serializer.toJson<String>(prefix),
+      'suffix': serializer.toJson<String>(suffix),
+      'noteText': serializer.toJson<String>(noteText),
+      'createdAtMs': serializer.toJson<int>(createdAtMs),
+      'updatedAtMs': serializer.toJson<int>(updatedAtMs),
+    };
+  }
+
+  LocalPostHighlightRow copyWith({
+    String? id,
+    String? siteId,
+    String? threadId,
+    String? postId,
+    String? color,
+    int? blockIndex,
+    int? startOffset,
+    int? endOffset,
+    String? exactText,
+    String? prefix,
+    String? suffix,
+    String? noteText,
+    int? createdAtMs,
+    int? updatedAtMs,
+  }) => LocalPostHighlightRow(
+    id: id ?? this.id,
+    siteId: siteId ?? this.siteId,
+    threadId: threadId ?? this.threadId,
+    postId: postId ?? this.postId,
+    color: color ?? this.color,
+    blockIndex: blockIndex ?? this.blockIndex,
+    startOffset: startOffset ?? this.startOffset,
+    endOffset: endOffset ?? this.endOffset,
+    exactText: exactText ?? this.exactText,
+    prefix: prefix ?? this.prefix,
+    suffix: suffix ?? this.suffix,
+    noteText: noteText ?? this.noteText,
+    createdAtMs: createdAtMs ?? this.createdAtMs,
+    updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+  );
+  LocalPostHighlightRow copyWithCompanion(
+    LocalPostHighlightTableCompanion data,
+  ) {
+    return LocalPostHighlightRow(
+      id: data.id.present ? data.id.value : this.id,
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      postId: data.postId.present ? data.postId.value : this.postId,
+      color: data.color.present ? data.color.value : this.color,
+      blockIndex: data.blockIndex.present
+          ? data.blockIndex.value
+          : this.blockIndex,
+      startOffset: data.startOffset.present
+          ? data.startOffset.value
+          : this.startOffset,
+      endOffset: data.endOffset.present ? data.endOffset.value : this.endOffset,
+      exactText: data.exactText.present ? data.exactText.value : this.exactText,
+      prefix: data.prefix.present ? data.prefix.value : this.prefix,
+      suffix: data.suffix.present ? data.suffix.value : this.suffix,
+      noteText: data.noteText.present ? data.noteText.value : this.noteText,
+      createdAtMs: data.createdAtMs.present
+          ? data.createdAtMs.value
+          : this.createdAtMs,
+      updatedAtMs: data.updatedAtMs.present
+          ? data.updatedAtMs.value
+          : this.updatedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalPostHighlightRow(')
+          ..write('id: $id, ')
+          ..write('siteId: $siteId, ')
+          ..write('threadId: $threadId, ')
+          ..write('postId: $postId, ')
+          ..write('color: $color, ')
+          ..write('blockIndex: $blockIndex, ')
+          ..write('startOffset: $startOffset, ')
+          ..write('endOffset: $endOffset, ')
+          ..write('exactText: $exactText, ')
+          ..write('prefix: $prefix, ')
+          ..write('suffix: $suffix, ')
+          ..write('noteText: $noteText, ')
+          ..write('createdAtMs: $createdAtMs, ')
+          ..write('updatedAtMs: $updatedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    siteId,
+    threadId,
+    postId,
+    color,
+    blockIndex,
+    startOffset,
+    endOffset,
+    exactText,
+    prefix,
+    suffix,
+    noteText,
+    createdAtMs,
+    updatedAtMs,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LocalPostHighlightRow &&
+          other.id == this.id &&
+          other.siteId == this.siteId &&
+          other.threadId == this.threadId &&
+          other.postId == this.postId &&
+          other.color == this.color &&
+          other.blockIndex == this.blockIndex &&
+          other.startOffset == this.startOffset &&
+          other.endOffset == this.endOffset &&
+          other.exactText == this.exactText &&
+          other.prefix == this.prefix &&
+          other.suffix == this.suffix &&
+          other.noteText == this.noteText &&
+          other.createdAtMs == this.createdAtMs &&
+          other.updatedAtMs == this.updatedAtMs);
+}
+
+class LocalPostHighlightTableCompanion
+    extends UpdateCompanion<LocalPostHighlightRow> {
+  final Value<String> id;
+  final Value<String> siteId;
+  final Value<String> threadId;
+  final Value<String> postId;
+  final Value<String> color;
+  final Value<int> blockIndex;
+  final Value<int> startOffset;
+  final Value<int> endOffset;
+  final Value<String> exactText;
+  final Value<String> prefix;
+  final Value<String> suffix;
+  final Value<String> noteText;
+  final Value<int> createdAtMs;
+  final Value<int> updatedAtMs;
+  final Value<int> rowid;
+  const LocalPostHighlightTableCompanion({
+    this.id = const Value.absent(),
+    this.siteId = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.postId = const Value.absent(),
+    this.color = const Value.absent(),
+    this.blockIndex = const Value.absent(),
+    this.startOffset = const Value.absent(),
+    this.endOffset = const Value.absent(),
+    this.exactText = const Value.absent(),
+    this.prefix = const Value.absent(),
+    this.suffix = const Value.absent(),
+    this.noteText = const Value.absent(),
+    this.createdAtMs = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  LocalPostHighlightTableCompanion.insert({
+    required String id,
+    required String siteId,
+    required String threadId,
+    required String postId,
+    required String color,
+    required int blockIndex,
+    required int startOffset,
+    required int endOffset,
+    required String exactText,
+    this.prefix = const Value.absent(),
+    this.suffix = const Value.absent(),
+    this.noteText = const Value.absent(),
+    required int createdAtMs,
+    required int updatedAtMs,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       siteId = Value(siteId),
+       threadId = Value(threadId),
+       postId = Value(postId),
+       color = Value(color),
+       blockIndex = Value(blockIndex),
+       startOffset = Value(startOffset),
+       endOffset = Value(endOffset),
+       exactText = Value(exactText),
+       createdAtMs = Value(createdAtMs),
+       updatedAtMs = Value(updatedAtMs);
+  static Insertable<LocalPostHighlightRow> custom({
+    Expression<String>? id,
+    Expression<String>? siteId,
+    Expression<String>? threadId,
+    Expression<String>? postId,
+    Expression<String>? color,
+    Expression<int>? blockIndex,
+    Expression<int>? startOffset,
+    Expression<int>? endOffset,
+    Expression<String>? exactText,
+    Expression<String>? prefix,
+    Expression<String>? suffix,
+    Expression<String>? noteText,
+    Expression<int>? createdAtMs,
+    Expression<int>? updatedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (siteId != null) 'site_id': siteId,
+      if (threadId != null) 'thread_id': threadId,
+      if (postId != null) 'post_id': postId,
+      if (color != null) 'color': color,
+      if (blockIndex != null) 'block_index': blockIndex,
+      if (startOffset != null) 'start_offset': startOffset,
+      if (endOffset != null) 'end_offset': endOffset,
+      if (exactText != null) 'exact_text': exactText,
+      if (prefix != null) 'prefix': prefix,
+      if (suffix != null) 'suffix': suffix,
+      if (noteText != null) 'note_text': noteText,
+      if (createdAtMs != null) 'created_at_ms': createdAtMs,
+      if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  LocalPostHighlightTableCompanion copyWith({
+    Value<String>? id,
+    Value<String>? siteId,
+    Value<String>? threadId,
+    Value<String>? postId,
+    Value<String>? color,
+    Value<int>? blockIndex,
+    Value<int>? startOffset,
+    Value<int>? endOffset,
+    Value<String>? exactText,
+    Value<String>? prefix,
+    Value<String>? suffix,
+    Value<String>? noteText,
+    Value<int>? createdAtMs,
+    Value<int>? updatedAtMs,
+    Value<int>? rowid,
+  }) {
+    return LocalPostHighlightTableCompanion(
+      id: id ?? this.id,
+      siteId: siteId ?? this.siteId,
+      threadId: threadId ?? this.threadId,
+      postId: postId ?? this.postId,
+      color: color ?? this.color,
+      blockIndex: blockIndex ?? this.blockIndex,
+      startOffset: startOffset ?? this.startOffset,
+      endOffset: endOffset ?? this.endOffset,
+      exactText: exactText ?? this.exactText,
+      prefix: prefix ?? this.prefix,
+      suffix: suffix ?? this.suffix,
+      noteText: noteText ?? this.noteText,
+      createdAtMs: createdAtMs ?? this.createdAtMs,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<String>(threadId.value);
+    }
+    if (postId.present) {
+      map['post_id'] = Variable<String>(postId.value);
+    }
+    if (color.present) {
+      map['color'] = Variable<String>(color.value);
+    }
+    if (blockIndex.present) {
+      map['block_index'] = Variable<int>(blockIndex.value);
+    }
+    if (startOffset.present) {
+      map['start_offset'] = Variable<int>(startOffset.value);
+    }
+    if (endOffset.present) {
+      map['end_offset'] = Variable<int>(endOffset.value);
+    }
+    if (exactText.present) {
+      map['exact_text'] = Variable<String>(exactText.value);
+    }
+    if (prefix.present) {
+      map['prefix'] = Variable<String>(prefix.value);
+    }
+    if (suffix.present) {
+      map['suffix'] = Variable<String>(suffix.value);
+    }
+    if (noteText.present) {
+      map['note_text'] = Variable<String>(noteText.value);
+    }
+    if (createdAtMs.present) {
+      map['created_at_ms'] = Variable<int>(createdAtMs.value);
+    }
+    if (updatedAtMs.present) {
+      map['updated_at_ms'] = Variable<int>(updatedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalPostHighlightTableCompanion(')
+          ..write('id: $id, ')
+          ..write('siteId: $siteId, ')
+          ..write('threadId: $threadId, ')
+          ..write('postId: $postId, ')
+          ..write('color: $color, ')
+          ..write('blockIndex: $blockIndex, ')
+          ..write('startOffset: $startOffset, ')
+          ..write('endOffset: $endOffset, ')
+          ..write('exactText: $exactText, ')
+          ..write('prefix: $prefix, ')
+          ..write('suffix: $suffix, ')
+          ..write('noteText: $noteText, ')
+          ..write('createdAtMs: $createdAtMs, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -15099,6 +15958,8 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
       $ForumFavoriteThreadTableTable(this);
   late final $LocalPostNoteTableTable localPostNoteTable =
       $LocalPostNoteTableTable(this);
+  late final $LocalPostHighlightTableTable localPostHighlightTable =
+      $LocalPostHighlightTableTable(this);
   late final $ComposeDraftTableTable composeDraftTable =
       $ComposeDraftTableTable(this);
   late final Index postCacheThreadIdx = Index(
@@ -15132,6 +15993,14 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
   late final Index localPostNoteSavedIdx = Index(
     'local_post_note_saved_idx',
     'CREATE INDEX local_post_note_saved_idx ON local_post_note (site_id, saved_at_ms)',
+  );
+  late final Index localPostHighlightPostIdx = Index(
+    'local_post_highlight_post_idx',
+    'CREATE INDEX local_post_highlight_post_idx ON local_post_highlight (site_id, post_id)',
+  );
+  late final Index localPostHighlightThreadIdx = Index(
+    'local_post_highlight_thread_idx',
+    'CREATE INDEX local_post_highlight_thread_idx ON local_post_highlight (site_id, thread_id)',
   );
   late final Index composeDraftSiteUpdatedIdx = Index(
     'compose_draft_site_updated_idx',
@@ -15168,6 +16037,7 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     aiLivingArtifactTable,
     forumFavoriteThreadTable,
     localPostNoteTable,
+    localPostHighlightTable,
     composeDraftTable,
     postCacheThreadIdx,
     aiHotRadarLookupIdx,
@@ -15177,6 +16047,8 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     forumFavoriteThreadOrderIdx,
     localPostNoteThreadIdx,
     localPostNoteSavedIdx,
+    localPostHighlightPostIdx,
+    localPostHighlightThreadIdx,
     composeDraftSiteUpdatedIdx,
     composeDraftLookupIdx,
   ];
@@ -21821,6 +22693,7 @@ typedef $$LocalPostNoteTableTableCreateCompanionBuilder =
       required String contentHash,
       required String plainText,
       Value<String> noteText,
+      Value<bool> explicitBookmark,
       Value<int> imageCount,
       Value<String?> coverImageUrl,
       Value<String?> clientTag,
@@ -21850,6 +22723,7 @@ typedef $$LocalPostNoteTableTableUpdateCompanionBuilder =
       Value<String> contentHash,
       Value<String> plainText,
       Value<String> noteText,
+      Value<bool> explicitBookmark,
       Value<int> imageCount,
       Value<String?> coverImageUrl,
       Value<String?> clientTag,
@@ -21964,6 +22838,11 @@ class $$LocalPostNoteTableTableFilterComposer
 
   ColumnFilters<String> get noteText => $composableBuilder(
     column: $table.noteText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get explicitBookmark => $composableBuilder(
+    column: $table.explicitBookmark,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -22102,6 +22981,11 @@ class $$LocalPostNoteTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get explicitBookmark => $composableBuilder(
+    column: $table.explicitBookmark,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get imageCount => $composableBuilder(
     column: $table.imageCount,
     builder: (column) => ColumnOrderings(column),
@@ -22211,6 +23095,11 @@ class $$LocalPostNoteTableTableAnnotationComposer
   GeneratedColumn<String> get noteText =>
       $composableBuilder(column: $table.noteText, builder: (column) => column);
 
+  GeneratedColumn<bool> get explicitBookmark => $composableBuilder(
+    column: $table.explicitBookmark,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<int> get imageCount => $composableBuilder(
     column: $table.imageCount,
     builder: (column) => column,
@@ -22295,6 +23184,7 @@ class $$LocalPostNoteTableTableTableManager
                 Value<String> contentHash = const Value.absent(),
                 Value<String> plainText = const Value.absent(),
                 Value<String> noteText = const Value.absent(),
+                Value<bool> explicitBookmark = const Value.absent(),
                 Value<int> imageCount = const Value.absent(),
                 Value<String?> coverImageUrl = const Value.absent(),
                 Value<String?> clientTag = const Value.absent(),
@@ -22322,6 +23212,7 @@ class $$LocalPostNoteTableTableTableManager
                 contentHash: contentHash,
                 plainText: plainText,
                 noteText: noteText,
+                explicitBookmark: explicitBookmark,
                 imageCount: imageCount,
                 coverImageUrl: coverImageUrl,
                 clientTag: clientTag,
@@ -22351,6 +23242,7 @@ class $$LocalPostNoteTableTableTableManager
                 required String contentHash,
                 required String plainText,
                 Value<String> noteText = const Value.absent(),
+                Value<bool> explicitBookmark = const Value.absent(),
                 Value<int> imageCount = const Value.absent(),
                 Value<String?> coverImageUrl = const Value.absent(),
                 Value<String?> clientTag = const Value.absent(),
@@ -22378,6 +23270,7 @@ class $$LocalPostNoteTableTableTableManager
                 contentHash: contentHash,
                 plainText: plainText,
                 noteText: noteText,
+                explicitBookmark: explicitBookmark,
                 imageCount: imageCount,
                 coverImageUrl: coverImageUrl,
                 clientTag: clientTag,
@@ -22423,6 +23316,416 @@ typedef $$LocalPostNoteTableTableProcessedTableManager =
         >,
       ),
       LocalPostNoteRow,
+      PrefetchHooks Function()
+    >;
+typedef $$LocalPostHighlightTableTableCreateCompanionBuilder =
+    LocalPostHighlightTableCompanion Function({
+      required String id,
+      required String siteId,
+      required String threadId,
+      required String postId,
+      required String color,
+      required int blockIndex,
+      required int startOffset,
+      required int endOffset,
+      required String exactText,
+      Value<String> prefix,
+      Value<String> suffix,
+      Value<String> noteText,
+      required int createdAtMs,
+      required int updatedAtMs,
+      Value<int> rowid,
+    });
+typedef $$LocalPostHighlightTableTableUpdateCompanionBuilder =
+    LocalPostHighlightTableCompanion Function({
+      Value<String> id,
+      Value<String> siteId,
+      Value<String> threadId,
+      Value<String> postId,
+      Value<String> color,
+      Value<int> blockIndex,
+      Value<int> startOffset,
+      Value<int> endOffset,
+      Value<String> exactText,
+      Value<String> prefix,
+      Value<String> suffix,
+      Value<String> noteText,
+      Value<int> createdAtMs,
+      Value<int> updatedAtMs,
+      Value<int> rowid,
+    });
+
+class $$LocalPostHighlightTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $LocalPostHighlightTableTable> {
+  $$LocalPostHighlightTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get postId => $composableBuilder(
+    column: $table.postId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get color => $composableBuilder(
+    column: $table.color,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get blockIndex => $composableBuilder(
+    column: $table.blockIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get startOffset => $composableBuilder(
+    column: $table.startOffset,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get endOffset => $composableBuilder(
+    column: $table.endOffset,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get exactText => $composableBuilder(
+    column: $table.exactText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get prefix => $composableBuilder(
+    column: $table.prefix,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get suffix => $composableBuilder(
+    column: $table.suffix,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get noteText => $composableBuilder(
+    column: $table.noteText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$LocalPostHighlightTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $LocalPostHighlightTableTable> {
+  $$LocalPostHighlightTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get postId => $composableBuilder(
+    column: $table.postId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get color => $composableBuilder(
+    column: $table.color,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get blockIndex => $composableBuilder(
+    column: $table.blockIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get startOffset => $composableBuilder(
+    column: $table.startOffset,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get endOffset => $composableBuilder(
+    column: $table.endOffset,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get exactText => $composableBuilder(
+    column: $table.exactText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get prefix => $composableBuilder(
+    column: $table.prefix,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get suffix => $composableBuilder(
+    column: $table.suffix,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get noteText => $composableBuilder(
+    column: $table.noteText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$LocalPostHighlightTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $LocalPostHighlightTableTable> {
+  $$LocalPostHighlightTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get threadId =>
+      $composableBuilder(column: $table.threadId, builder: (column) => column);
+
+  GeneratedColumn<String> get postId =>
+      $composableBuilder(column: $table.postId, builder: (column) => column);
+
+  GeneratedColumn<String> get color =>
+      $composableBuilder(column: $table.color, builder: (column) => column);
+
+  GeneratedColumn<int> get blockIndex => $composableBuilder(
+    column: $table.blockIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get startOffset => $composableBuilder(
+    column: $table.startOffset,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get endOffset =>
+      $composableBuilder(column: $table.endOffset, builder: (column) => column);
+
+  GeneratedColumn<String> get exactText =>
+      $composableBuilder(column: $table.exactText, builder: (column) => column);
+
+  GeneratedColumn<String> get prefix =>
+      $composableBuilder(column: $table.prefix, builder: (column) => column);
+
+  GeneratedColumn<String> get suffix =>
+      $composableBuilder(column: $table.suffix, builder: (column) => column);
+
+  GeneratedColumn<String> get noteText =>
+      $composableBuilder(column: $table.noteText, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$LocalPostHighlightTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $LocalPostHighlightTableTable,
+          LocalPostHighlightRow,
+          $$LocalPostHighlightTableTableFilterComposer,
+          $$LocalPostHighlightTableTableOrderingComposer,
+          $$LocalPostHighlightTableTableAnnotationComposer,
+          $$LocalPostHighlightTableTableCreateCompanionBuilder,
+          $$LocalPostHighlightTableTableUpdateCompanionBuilder,
+          (
+            LocalPostHighlightRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $LocalPostHighlightTableTable,
+              LocalPostHighlightRow
+            >,
+          ),
+          LocalPostHighlightRow,
+          PrefetchHooks Function()
+        > {
+  $$LocalPostHighlightTableTableTableManager(
+    _$DejavuDatabase db,
+    $LocalPostHighlightTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LocalPostHighlightTableTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$LocalPostHighlightTableTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$LocalPostHighlightTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> siteId = const Value.absent(),
+                Value<String> threadId = const Value.absent(),
+                Value<String> postId = const Value.absent(),
+                Value<String> color = const Value.absent(),
+                Value<int> blockIndex = const Value.absent(),
+                Value<int> startOffset = const Value.absent(),
+                Value<int> endOffset = const Value.absent(),
+                Value<String> exactText = const Value.absent(),
+                Value<String> prefix = const Value.absent(),
+                Value<String> suffix = const Value.absent(),
+                Value<String> noteText = const Value.absent(),
+                Value<int> createdAtMs = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => LocalPostHighlightTableCompanion(
+                id: id,
+                siteId: siteId,
+                threadId: threadId,
+                postId: postId,
+                color: color,
+                blockIndex: blockIndex,
+                startOffset: startOffset,
+                endOffset: endOffset,
+                exactText: exactText,
+                prefix: prefix,
+                suffix: suffix,
+                noteText: noteText,
+                createdAtMs: createdAtMs,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String siteId,
+                required String threadId,
+                required String postId,
+                required String color,
+                required int blockIndex,
+                required int startOffset,
+                required int endOffset,
+                required String exactText,
+                Value<String> prefix = const Value.absent(),
+                Value<String> suffix = const Value.absent(),
+                Value<String> noteText = const Value.absent(),
+                required int createdAtMs,
+                required int updatedAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => LocalPostHighlightTableCompanion.insert(
+                id: id,
+                siteId: siteId,
+                threadId: threadId,
+                postId: postId,
+                color: color,
+                blockIndex: blockIndex,
+                startOffset: startOffset,
+                endOffset: endOffset,
+                exactText: exactText,
+                prefix: prefix,
+                suffix: suffix,
+                noteText: noteText,
+                createdAtMs: createdAtMs,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $LocalPostHighlightTableTable,
+                    LocalPostHighlightRow
+                  >(table),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $LocalPostHighlightTableTable,
+                    LocalPostHighlightRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$LocalPostHighlightTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $LocalPostHighlightTableTable,
+      LocalPostHighlightRow,
+      $$LocalPostHighlightTableTableFilterComposer,
+      $$LocalPostHighlightTableTableOrderingComposer,
+      $$LocalPostHighlightTableTableAnnotationComposer,
+      $$LocalPostHighlightTableTableCreateCompanionBuilder,
+      $$LocalPostHighlightTableTableUpdateCompanionBuilder,
+      (
+        LocalPostHighlightRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $LocalPostHighlightTableTable,
+          LocalPostHighlightRow
+        >,
+      ),
+      LocalPostHighlightRow,
       PrefetchHooks Function()
     >;
 typedef $$ComposeDraftTableTableCreateCompanionBuilder =
@@ -23019,6 +24322,11 @@ class $DejavuDatabaseManager {
       );
   $$LocalPostNoteTableTableTableManager get localPostNoteTable =>
       $$LocalPostNoteTableTableTableManager(_db, _db.localPostNoteTable);
+  $$LocalPostHighlightTableTableTableManager get localPostHighlightTable =>
+      $$LocalPostHighlightTableTableTableManager(
+        _db,
+        _db.localPostHighlightTable,
+      );
   $$ComposeDraftTableTableTableManager get composeDraftTable =>
       $$ComposeDraftTableTableTableManager(_db, _db.composeDraftTable);
 }

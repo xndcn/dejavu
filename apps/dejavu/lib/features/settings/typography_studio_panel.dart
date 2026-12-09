@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/network_policy_monitor.dart';
 import '../../core/providers.dart';
+import '../../core/settings_state.dart';
 import '../reader/reader_sheets.dart' show ReaderMinimapSettingsSection;
 
 enum _TypographyDrawerTab { theme, fontAndRhythm, mediaLayout }
@@ -1089,6 +1090,46 @@ class _BehaviorAndExtensionsBody extends ConsumerWidget {
                   ),
                 ],
               ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Text('划线与批注', style: type.microCaps),
+          const SizedBox(height: 8),
+          DejavuSurface(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text('正文划线批注默认展示', style: type.uiLabel),
+                const SizedBox(height: 8),
+                EditorialSegmentedControl<ReaderInlineNoteDisplayMode>(
+                  key: const Key('reader_inline_note_display_mode'),
+                  maxLabelLines: 2,
+                  segments:
+                      const <EditorialSegment<ReaderInlineNoteDisplayMode>>[
+                        EditorialSegment(
+                          value: ReaderInlineNoteDisplayMode.hidden,
+                          label: '默认隐藏',
+                        ),
+                        EditorialSegment(
+                          value: ReaderInlineNoteDisplayMode.peek,
+                          label: '段下缩略微露',
+                        ),
+                      ],
+                  selected: settings.readerInlineNoteDisplayMode,
+                  onChanged: ref
+                      .read(appSettingsProvider.notifier)
+                      .setReaderInlineNoteDisplayMode,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  settings.readerInlineNoteDisplayMode ==
+                          ReaderInlineNoteDisplayMode.hidden
+                      ? '正文保持零段下占位，含批注的划线以双下划线标识，点击原地展开。'
+                      : '含批注的划线保持双下划线，并在段落下微露一行淡墨缩略预览，点击原地展开。',
+                  style: type.uiLabel.copyWith(color: tokens.inkSecondary),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 18),

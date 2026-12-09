@@ -191,6 +191,54 @@ final class CollectionSearchResult {
   final int noteMatchCount;
 }
 
+/// Pair of a saved [LocalPostNote] snapshot and its sentence-level highlights
+/// (ordered by blockIndex, startOffset, createdAt).
+final class LocalPostNoteWithHighlights {
+  const LocalPostNoteWithHighlights({
+    required this.note,
+    this.highlights = const <LocalPostHighlight>[],
+  });
+
+  final LocalPostNote note;
+  final List<LocalPostHighlight> highlights;
+
+  bool get hasAnyNote => note.hasNote || highlights.any((h) => h.hasNote);
+  bool get hasHighlights => highlights.isNotEmpty;
+}
+
+/// Outcome returned by [CollectionsStore.deleteHighlight] so callers can offer
+/// `[撤销]` and optionally clean up an empty implicit snapshot.
+final class DeletedHighlightResult {
+  const DeletedHighlightResult({
+    required this.highlight,
+    required this.implicitSnapshotBecameEmpty,
+  });
+
+  final LocalPostHighlight highlight;
+
+  /// True when the owning `local_post_note` was implicit (`!explicitBookmark`),
+  /// has no floor-level note, and now has zero remaining highlights.
+  final bool implicitSnapshotBecameEmpty;
+}
+
+/// Summary counts powering the Collections Tab 1 quick-filter rail
+/// (`全部` / `整楼 N` / 4 highlight colors `N`).
+final class NoteHighlightRailCounts {
+  const NoteHighlightRailCounts({
+    required this.totalFloors,
+    required this.explicitBookmarkFloors,
+    required this.totalHighlights,
+    required this.colorHighlightCounts,
+  });
+
+  final int totalFloors;
+  final int explicitBookmarkFloors;
+  final int totalHighlights;
+  final Map<HighlightColor, int> colorHighlightCounts;
+
+  int countForColor(HighlightColor color) => colorHighlightCounts[color] ?? 0;
+}
+
 /// Sync result returned after refreshing remote 4D4Y favorites.
 final class FavoritesSyncResult {
   const FavoritesSyncResult({
@@ -352,12 +400,11 @@ class CollectionsStore {
     String? boardId,
     bool annotatedOnly = false,
   }) {
-    final query = _buildPostNotesQuery(
+    return watchNotesWithHighlights(
       search: search,
       boardId: boardId,
       annotatedOnly: annotatedOnly,
-    );
-    return query.watch().asyncMap(_mapNoteRows);
+    ).map((items) => items.map((e) => e.note).toList());
   }
 
   /// Watches per-thread local post note counts (`threadId -> count`) for [siteId].
@@ -500,6 +547,7 @@ class CollectionsStore {
         TableUpdateQuery.onAllTables([
           db.forumFavoriteThreadTable,
           db.localPostNoteTable,
+          db.localPostHighlightTable,
           db.readStateTable,
           db.threadMetaTable,
         ]),
@@ -526,7 +574,13 @@ class CollectionsStore {
         ) AS uncaught_count,
         (SELECT COUNT(*) FROM local_post_note n WHERE n.site_id = ?) AS note_count,
         (SELECT COUNT(*) FROM local_post_note n
-         WHERE n.site_id = ? AND LENGTH(TRIM(n.note_text)) > 0) AS annotated_count
+         WHERE n.site_id = ? AND (
+           LENGTH(TRIM(n.note_text)) > 0 OR EXISTS (
+             SELECT 1 FROM local_post_highlight h
+             WHERE h.site_id = n.site_id AND h.post_id = n.post_id
+               AND LENGTH(TRIM(h.note_text)) > 0
+           )
+         )) AS annotated_count
     ''';
     final row = await db
         .customSelect(
@@ -566,7 +620,13 @@ class CollectionsStore {
         ) AS uncaught_count,
         (SELECT COUNT(*) FROM local_post_note n WHERE n.site_id = ?) AS note_count,
         (SELECT COUNT(*) FROM local_post_note n
-         WHERE n.site_id = ? AND LENGTH(TRIM(n.note_text)) > 0) AS annotated_count
+         WHERE n.site_id = ? AND (
+           LENGTH(TRIM(n.note_text)) > 0 OR EXISTS (
+             SELECT 1 FROM local_post_highlight h
+             WHERE h.site_id = n.site_id AND h.post_id = n.post_id
+               AND LENGTH(TRIM(h.note_text)) > 0
+           )
+         )) AS annotated_count
     ''';
     return db
         .customSelect(
@@ -582,6 +642,7 @@ class CollectionsStore {
             db.threadMetaTable,
             db.readStateTable,
             db.localPostNoteTable,
+            db.localPostHighlightTable,
           },
         )
         .watchSingle()
@@ -880,6 +941,7 @@ class CollectionsStore {
     int? page,
     bool? isOp,
     String? noteText,
+    bool explicitBookmark = true,
   }) async {
     final now = _clock();
     final nowMs = now.millisecondsSinceEpoch;
@@ -904,6 +966,10 @@ class CollectionsStore {
     final effectiveSavedAtMs = existing?.savedAtMs ?? nowMs;
     final effectiveNoteText = noteText ?? existing?.noteText ?? '';
     final effectiveIsOp = isOp ?? (post.floor == 1);
+    final effectiveExplicit =
+        explicitBookmark ||
+        (existing?.explicitBookmark ?? false) ||
+        effectiveNoteText.trim().isNotEmpty;
 
     final companion = LocalPostNoteTableCompanion.insert(
       siteId: siteId,
@@ -928,6 +994,7 @@ class CollectionsStore {
       contentHash: post.contentHash,
       plainText: plainText,
       noteText: Value<String>(effectiveNoteText),
+      explicitBookmark: Value<bool>(effectiveExplicit),
       imageCount: Value<int>(images.length),
       coverImageUrl: Value<String?>(coverImage),
       clientTag: Value<String?>(post.clientTag),
@@ -961,6 +1028,7 @@ class CollectionsStore {
       plainText: plainText,
       contentHash: post.contentHash,
       noteText: effectiveNoteText,
+      explicitBookmark: effectiveExplicit,
       imageCount: images.length,
       coverImageUrl: coverImage,
       clientTag: post.clientTag,
@@ -1004,6 +1072,7 @@ class CollectionsStore {
             contentHash: note.contentHash,
             plainText: note.plainText,
             noteText: Value<String>(note.noteText),
+            explicitBookmark: Value<bool>(note.explicitBookmark),
             imageCount: Value<int>(note.imageCount),
             coverImageUrl: Value<String?>(note.coverImageUrl),
             clientTag: Value<String?>(note.clientTag),
@@ -1019,11 +1088,29 @@ class CollectionsStore {
   /// Passing empty/whitespace-only clears the note while keeping the snapshot.
   Future<void> updateNoteText(String postId, String noteText) async {
     final nowMs = _clock().millisecondsSinceEpoch;
+    final trimmed = noteText.trim();
     await (db.update(
       db.localPostNoteTable,
     )..where((t) => t.siteId.equals(siteId) & t.postId.equals(postId))).write(
       LocalPostNoteTableCompanion(
-        noteText: Value<String>(noteText.trim()),
+        noteText: Value<String>(trimmed),
+        explicitBookmark: trimmed.isNotEmpty
+            ? const Value<bool>(true)
+            : const Value<bool>.absent(),
+        updatedAtMs: Value<int>(nowMs),
+      ),
+    );
+  }
+
+  /// Explicitly toggles `explicit_bookmark` on an existing floor snapshot
+  /// without removing sentence highlights.
+  Future<void> setExplicitBookmark(String postId, bool explicit) async {
+    final nowMs = _clock().millisecondsSinceEpoch;
+    await (db.update(
+      db.localPostNoteTable,
+    )..where((t) => t.siteId.equals(siteId) & t.postId.equals(postId))).write(
+      LocalPostNoteTableCompanion(
+        explicitBookmark: Value<bool>(explicit),
         updatedAtMs: Value<int>(nowMs),
       ),
     );
@@ -1032,16 +1119,573 @@ class CollectionsStore {
   /// Removes a single local post snapshot & note. Returns the removed record so
   /// callers can offer one-tap `[撤销]`.
   Future<LocalPostNote?> deletePostNote(String postId) async {
-    final existing =
+    return db.transaction(() async {
+      final existing =
+          await (db.select(db.localPostNoteTable)..where(
+                (t) => t.siteId.equals(siteId) & t.postId.equals(postId),
+              ))
+              .getSingleOrNull();
+      if (existing == null) return null;
+      final mapped = await _rowToNote(existing);
+      await (db.delete(
+        db.localPostHighlightTable,
+      )..where((t) => t.siteId.equals(siteId) & t.postId.equals(postId))).go();
+      await (db.delete(
+        db.localPostNoteTable,
+      )..where((t) => t.siteId.equals(siteId) & t.postId.equals(postId))).go();
+      return mapped;
+    });
+  }
+
+  /// Restores a previously deleted snapshot together with its highlights
+  /// atomically inside a single transaction (used by `[撤销]`).
+  Future<void> restorePostNoteWithHighlights(
+    LocalPostNote note,
+    List<LocalPostHighlight> highlights,
+  ) async {
+    await db.transaction(() async {
+      await restorePostNote(note);
+      for (final hl in highlights) {
+        await _insertHighlightRow(hl);
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Multi-color sentence highlights & inline notes (`local_post_highlight`)
+  // ---------------------------------------------------------------------------
+
+  /// Creates or updates a sentence highlight inside a single transaction.
+  /// If the target post has no `local_post_note` snapshot yet, automatically
+  /// creates a permanent anti-rot snapshot with `explicitBookmark = false`;
+  /// if a snapshot already exists, preserves its `explicitBookmark` and
+  /// `noteText` untouched.
+  Future<LocalPostHighlight> upsertHighlight({
+    required String id,
+    required String threadId,
+    required String threadTitle,
+    required String boardId,
+    required Post post,
+    required HighlightColor color,
+    required int blockIndex,
+    required int startOffset,
+    required int endOffset,
+    required String exactText,
+    String prefix = '',
+    String suffix = '',
+    String noteText = '',
+    String? boardName,
+    int? page,
+    bool? isOp,
+  }) async {
+    final now = _clock();
+    final nowMs = now.millisecondsSinceEpoch;
+    final normalizedNote = noteText.trim();
+    final resolvedBoardName = (boardName != null && boardName.trim().isNotEmpty)
+        ? boardName.trim()
+        : _boardNameFor(boardId);
+
+    return db.transaction(() async {
+      final existingNote =
+          await (db.select(db.localPostNoteTable)..where(
+                (t) => t.siteId.equals(siteId) & t.postId.equals(post.id),
+              ))
+              .getSingleOrNull();
+
+      if (existingNote == null) {
+        final images = post.content.collectImages();
+        final coverImage = images.isEmpty
+            ? null
+            : (images.first.thumbUrl?.isNotEmpty == true
+                  ? images.first.thumbUrl
+                  : images.first.url);
+        final plainText = post.content.plainText();
+        final parserVersion = reparser?.currentParserVersion ?? 1;
+        final effectiveIsOp = isOp ?? (post.floor == 1);
+        await db
+            .into(db.localPostNoteTable)
+            .insertOnConflictUpdate(
+              LocalPostNoteTableCompanion.insert(
+                siteId: siteId,
+                threadId: threadId,
+                postId: post.id,
+                floor: Value<int?>(post.floor),
+                page: Value<int?>(page),
+                boardId: boardId,
+                boardName: resolvedBoardName,
+                threadTitle: threadTitle,
+                authorId: post.authorId,
+                authorName: post.authorName,
+                isOp: Value<bool>(effectiveIsOp),
+                postedAtMs: post.postedAt.toUtc().millisecondsSinceEpoch,
+                savedAtMs: nowMs,
+                updatedAtMs: nowMs,
+                contentJson: ContentCodec.encode(post.content),
+                rawHtml: Value<String>(post.rawHtml),
+                parserVersion: Value<int>(parserVersion),
+                contentHash: post.contentHash,
+                plainText: plainText,
+                noteText: const Value<String>(''),
+                explicitBookmark: const Value<bool>(false),
+                imageCount: Value<int>(images.length),
+                coverImageUrl: Value<String?>(coverImage),
+                clientTag: Value<String?>(post.clientTag),
+                liveStatus: const Value<String>('ok'),
+                liveCheckedAtMs: const Value<int?>(null),
+              ),
+            );
+      } else {
+        // Keep existing explicitBookmark, noteText, and saved snapshot intact;
+        // bump updatedAtMs so recent activity surfaces cleanly.
+        await (db.update(
+              db.localPostNoteTable,
+            )..where((t) => t.siteId.equals(siteId) & t.postId.equals(post.id)))
+            .write(LocalPostNoteTableCompanion(updatedAtMs: Value<int>(nowMs)));
+      }
+
+      final existingHl = await (db.select(
+        db.localPostHighlightTable,
+      )..where((t) => t.id.equals(id))).getSingleOrNull();
+      final createdAtMs = existingHl?.createdAtMs ?? nowMs;
+
+      final hl = LocalPostHighlight(
+        id: id,
+        siteId: siteId,
+        threadId: threadId,
+        postId: post.id,
+        color: color,
+        blockIndex: blockIndex,
+        startOffset: startOffset,
+        endOffset: endOffset,
+        exactText: exactText,
+        prefix: prefix,
+        suffix: suffix,
+        noteText: normalizedNote,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(
+          createdAtMs,
+          isUtc: true,
+        ),
+        updatedAt: now,
+      );
+      await _insertHighlightRow(hl);
+      return hl;
+    });
+  }
+
+  /// Upserts a highlight directly onto an already-saved [LocalPostNote] snapshot
+  /// (for highlighting inside the offline snapshot desk / sheet).
+  Future<LocalPostHighlight> upsertHighlightOnSnapshot({
+    required String id,
+    required LocalPostNote note,
+    required HighlightColor color,
+    required int blockIndex,
+    required int startOffset,
+    required int endOffset,
+    required String exactText,
+    String prefix = '',
+    String suffix = '',
+    String noteText = '',
+  }) async {
+    final now = _clock();
+    final nowMs = now.millisecondsSinceEpoch;
+    final normalizedNote = noteText.trim();
+    return db.transaction(() async {
+      final existingHl = await (db.select(
+        db.localPostHighlightTable,
+      )..where((t) => t.id.equals(id))).getSingleOrNull();
+      final createdAtMs = existingHl?.createdAtMs ?? nowMs;
+      final hl = LocalPostHighlight(
+        id: id,
+        siteId: note.siteId,
+        threadId: note.threadId,
+        postId: note.postId,
+        color: color,
+        blockIndex: blockIndex,
+        startOffset: startOffset,
+        endOffset: endOffset,
+        exactText: exactText,
+        prefix: prefix,
+        suffix: suffix,
+        noteText: normalizedNote,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(
+          createdAtMs,
+          isUtc: true,
+        ),
+        updatedAt: now,
+      );
+      await _insertHighlightRow(hl);
+      await (db.update(db.localPostNoteTable)..where(
+            (t) => t.siteId.equals(note.siteId) & t.postId.equals(note.postId),
+          ))
+          .write(LocalPostNoteTableCompanion(updatedAtMs: Value<int>(nowMs)));
+      return hl;
+    });
+  }
+
+  /// Restores a previously deleted highlight (used by `[撤销]`). If its owning
+  /// snapshot is missing and [fallbackNote] is provided, restores both cleanly.
+  Future<void> restoreHighlight(
+    LocalPostHighlight highlight, {
+    LocalPostNote? fallbackNote,
+  }) async {
+    await db.transaction(() async {
+      if (fallbackNote != null) {
+        final exists =
+            await (db.select(db.localPostNoteTable)..where(
+                  (t) =>
+                      t.siteId.equals(fallbackNote.siteId) &
+                      t.postId.equals(fallbackNote.postId),
+                ))
+                .getSingleOrNull();
+        if (exists == null) {
+          await restorePostNote(fallbackNote);
+        }
+      }
+      await _insertHighlightRow(highlight);
+    });
+  }
+
+  /// Changes the color of an existing highlight inside a single transaction.
+  Future<void> updateHighlightColor(String id, HighlightColor color) async {
+    final nowMs = _clock().millisecondsSinceEpoch;
+    await db.transaction(() async {
+      await (db.update(
+        db.localPostHighlightTable,
+      )..where((t) => t.siteId.equals(siteId) & t.id.equals(id))).write(
+        LocalPostHighlightTableCompanion(
+          color: Value<String>(color.key),
+          updatedAtMs: Value<int>(nowMs),
+        ),
+      );
+    });
+  }
+
+  /// Updates the sentence-level note text of a highlight (passing empty/blank
+  /// clears the sentence note while keeping the highlight intact).
+  Future<void> updateHighlightNote(String id, String noteText) async {
+    final nowMs = _clock().millisecondsSinceEpoch;
+    await db.transaction(() async {
+      await (db.update(
+        db.localPostHighlightTable,
+      )..where((t) => t.siteId.equals(siteId) & t.id.equals(id))).write(
+        LocalPostHighlightTableCompanion(
+          noteText: Value<String>(noteText.trim()),
+          updatedAtMs: Value<int>(nowMs),
+        ),
+      );
+    });
+  }
+
+  /// Deletes a single highlight and reports whether its owning snapshot was
+  /// implicit (`!explicitBookmark && !hasNote`) and now has zero remaining
+  /// highlights. When [cleanupEmptyImplicitSnapshot] is true, removes that
+  /// orphaned implicit snapshot in the same transaction.
+  Future<DeletedHighlightResult?> deleteHighlight(
+    String id, {
+    bool cleanupEmptyImplicitSnapshot = false,
+  }) async {
+    return db.transaction(() async {
+      final row =
+          await (db.select(db.localPostHighlightTable)
+                ..where((t) => t.siteId.equals(siteId) & t.id.equals(id)))
+              .getSingleOrNull();
+      if (row == null) return null;
+      final mapped = _rowToHighlight(row);
+
+      await (db.delete(
+        db.localPostHighlightTable,
+      )..where((t) => t.siteId.equals(siteId) & t.id.equals(id))).go();
+
+      final remainingRow = await db
+          .customSelect(
+            'SELECT COUNT(*) AS cnt FROM local_post_highlight '
+            'WHERE site_id = ? AND post_id = ?',
+            variables: <Variable<Object>>[
+              Variable.withString(siteId),
+              Variable.withString(row.postId),
+            ],
+          )
+          .getSingle();
+      final remaining = remainingRow.read<int>('cnt');
+      var implicitEmpty = false;
+      if (remaining == 0) {
+        final noteRow =
+            await (db.select(db.localPostNoteTable)..where(
+                  (t) => t.siteId.equals(siteId) & t.postId.equals(row.postId),
+                ))
+                .getSingleOrNull();
+        if (noteRow != null &&
+            !noteRow.explicitBookmark &&
+            noteRow.noteText.trim().isEmpty) {
+          implicitEmpty = true;
+          if (cleanupEmptyImplicitSnapshot) {
+            await (db.delete(db.localPostNoteTable)..where(
+                  (t) => t.siteId.equals(siteId) & t.postId.equals(row.postId),
+                ))
+                .go();
+          }
+        }
+      }
+      return DeletedHighlightResult(
+        highlight: mapped,
+        implicitSnapshotBecameEmpty: implicitEmpty,
+      );
+    });
+  }
+
+  /// Watches all highlights in a thread, ordered by block, offset, createdAt.
+  Stream<List<LocalPostHighlight>> watchHighlightsForThread(String threadId) {
+    final query = db.select(db.localPostHighlightTable)
+      ..where((t) => t.siteId.equals(siteId) & t.threadId.equals(threadId))
+      ..orderBy([
+        (t) => OrderingTerm.asc(t.blockIndex),
+        (t) => OrderingTerm.asc(t.startOffset),
+        (t) => OrderingTerm.asc(t.createdAtMs),
+      ]);
+    return query.watch().map((rows) => rows.map(_rowToHighlight).toList());
+  }
+
+  /// Watches all highlights for a single post.
+  Stream<List<LocalPostHighlight>> watchHighlightsForPost(String postId) {
+    final query = db.select(db.localPostHighlightTable)
+      ..where((t) => t.siteId.equals(siteId) & t.postId.equals(postId))
+      ..orderBy([
+        (t) => OrderingTerm.asc(t.blockIndex),
+        (t) => OrderingTerm.asc(t.startOffset),
+        (t) => OrderingTerm.asc(t.createdAtMs),
+      ]);
+    return query.watch().map((rows) => rows.map(_rowToHighlight).toList());
+  }
+
+  /// One-shot load of highlights for a single post.
+  Future<List<LocalPostHighlight>> loadHighlightsForPost(String postId) async {
+    final rows =
+        await (db.select(db.localPostHighlightTable)
+              ..where((t) => t.siteId.equals(siteId) & t.postId.equals(postId))
+              ..orderBy([
+                (t) => OrderingTerm.asc(t.blockIndex),
+                (t) => OrderingTerm.asc(t.startOffset),
+                (t) => OrderingTerm.asc(t.createdAtMs),
+              ]))
+            .get();
+    return rows.map(_rowToHighlight).toList();
+  }
+
+  /// One-shot load of all notes & highlights belonging to a single thread
+  /// (used for Markdown export so filtered views still export the full thread).
+  Future<List<LocalPostNoteWithHighlights>> loadThreadNotesWithHighlights(
+    String threadId,
+  ) async {
+    final noteRows =
         await (db.select(db.localPostNoteTable)
-              ..where((t) => t.siteId.equals(siteId) & t.postId.equals(postId)))
-            .getSingleOrNull();
-    if (existing == null) return null;
-    final mapped = await _rowToNote(existing);
-    await (db.delete(
-      db.localPostNoteTable,
-    )..where((t) => t.siteId.equals(siteId) & t.postId.equals(postId))).go();
-    return mapped;
+              ..where(
+                (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
+              )
+              ..orderBy([
+                (t) => OrderingTerm.asc(t.floor),
+                (t) => OrderingTerm.asc(t.savedAtMs),
+              ]))
+            .get();
+    final hlRows =
+        await (db.select(db.localPostHighlightTable)
+              ..where(
+                (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
+              )
+              ..orderBy([
+                (t) => OrderingTerm.asc(t.blockIndex),
+                (t) => OrderingTerm.asc(t.startOffset),
+                (t) => OrderingTerm.asc(t.createdAtMs),
+              ]))
+            .get();
+    final hlByPost = <String, List<LocalPostHighlight>>{};
+    for (final row in hlRows) {
+      hlByPost
+          .putIfAbsent(row.postId, () => <LocalPostHighlight>[])
+          .add(_rowToHighlight(row));
+    }
+    final notes = await _mapNoteRows(noteRows);
+    return <LocalPostNoteWithHighlights>[
+      for (final n in notes)
+        LocalPostNoteWithHighlights(
+          note: n,
+          highlights: hlByPost[n.postId] ?? const <LocalPostHighlight>[],
+        ),
+    ];
+  }
+
+  /// Watches summary counts for the Collections Tab 1 quick-filter rail
+  /// (`全部` / `整楼 N` / 4 highlight colors `N`).
+  Stream<NoteHighlightRailCounts> watchNoteHighlightRailCounts() {
+    const sql = '''
+      SELECT
+        (SELECT COUNT(*) FROM local_post_note WHERE site_id = ?) AS total_floors,
+        (SELECT COUNT(*) FROM local_post_note
+         WHERE site_id = ? AND explicit_bookmark = 1) AS explicit_floors,
+        (SELECT COUNT(*) FROM local_post_highlight WHERE site_id = ?) AS total_hl,
+        (SELECT COUNT(*) FROM local_post_highlight
+         WHERE site_id = ? AND color = 'c1') AS c1_cnt,
+        (SELECT COUNT(*) FROM local_post_highlight
+         WHERE site_id = ? AND color = 'c2') AS c2_cnt,
+        (SELECT COUNT(*) FROM local_post_highlight
+         WHERE site_id = ? AND color = 'c3') AS c3_cnt,
+        (SELECT COUNT(*) FROM local_post_highlight
+         WHERE site_id = ? AND color = 'c4') AS c4_cnt
+    ''';
+    return db
+        .customSelect(
+          sql,
+          variables: List<Variable<Object>>.filled(
+            7,
+            Variable.withString(siteId),
+          ),
+          readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+            db.localPostNoteTable,
+            db.localPostHighlightTable,
+          },
+        )
+        .watchSingle()
+        .map(
+          (row) => NoteHighlightRailCounts(
+            totalFloors: row.read<int>('total_floors'),
+            explicitBookmarkFloors: row.read<int>('explicit_floors'),
+            totalHighlights: row.read<int>('total_hl'),
+            colorHighlightCounts: <HighlightColor, int>{
+              HighlightColor.c1: row.read<int>('c1_cnt'),
+              HighlightColor.c2: row.read<int>('c2_cnt'),
+              HighlightColor.c3: row.read<int>('c3_cnt'),
+              HighlightColor.c4: row.read<int>('c4_cnt'),
+            },
+          ),
+        );
+  }
+
+  /// Watches aggregated floor snapshots paired with their sentence highlights.
+  /// Supports 0ms SQLite-pushed search across `local_post_note` AND
+  /// `local_post_highlight` (`exact_text` / `note_text`), plus board,
+  /// annotated-only (floor note OR sentence note), explicit-bookmark-only,
+  /// and highlight-color filters.
+  Stream<List<LocalPostNoteWithHighlights>> watchNotesWithHighlights({
+    String? search,
+    String? boardId,
+    bool annotatedOnly = false,
+    bool explicitBookmarkOnly = false,
+    HighlightColor? highlightColor,
+  }) {
+    final normalizedSearch = search?.trim() ?? '';
+    final normalizedBoard = boardId?.trim() ?? '';
+    final whereClauses = <String>['n.site_id = ?'];
+    final vars = <Variable<Object>>[Variable.withString(siteId)];
+
+    if (normalizedBoard.isNotEmpty) {
+      whereClauses.add('n.board_id = ?');
+      vars.add(Variable.withString(normalizedBoard));
+    }
+    if (explicitBookmarkOnly) {
+      whereClauses.add('n.explicit_bookmark = 1');
+    }
+    if (highlightColor != null) {
+      whereClauses.add(
+        'EXISTS (SELECT 1 FROM local_post_highlight h '
+        'WHERE h.site_id = n.site_id AND h.post_id = n.post_id AND h.color = ?)',
+      );
+      vars.add(Variable.withString(highlightColor.key));
+    }
+    if (annotatedOnly) {
+      whereClauses.add(
+        '(LENGTH(TRIM(n.note_text)) > 0 OR EXISTS ('
+        'SELECT 1 FROM local_post_highlight h '
+        'WHERE h.site_id = n.site_id AND h.post_id = n.post_id '
+        'AND LENGTH(TRIM(h.note_text)) > 0))',
+      );
+    }
+    if (normalizedSearch.isNotEmpty) {
+      for (final term in _splitTerms(normalizedSearch)) {
+        final floorNum = term.startsWith('#')
+            ? int.tryParse(term.substring(1))
+            : int.tryParse(term);
+        final termParts = <String>[
+          'instr(lower(n.thread_title), lower(?)) > 0',
+          'instr(lower(n.author_name), lower(?)) > 0',
+          'instr(lower(n.board_name), lower(?)) > 0',
+          'instr(lower(n.plain_text), lower(?)) > 0',
+          'instr(lower(n.note_text), lower(?)) > 0',
+          'EXISTS (SELECT 1 FROM local_post_highlight h '
+              'WHERE h.site_id = n.site_id AND h.post_id = n.post_id '
+              'AND (instr(lower(h.exact_text), lower(?)) > 0 '
+              'OR instr(lower(h.note_text), lower(?)) > 0))',
+        ];
+        for (var i = 0; i < 7; i++) {
+          vars.add(Variable.withString(term));
+        }
+        if (floorNum != null) {
+          termParts.add('n.floor = ?');
+          vars.add(Variable.withInt(floorNum));
+        }
+        whereClauses.add('(${termParts.join(' OR ')})');
+      }
+    }
+
+    final sql =
+        '''
+      SELECT n.post_id
+      FROM local_post_note n
+      WHERE ${whereClauses.join(' AND ')}
+      ORDER BY n.saved_at_ms DESC
+    ''';
+
+    return db
+        .customSelect(
+          sql,
+          variables: vars,
+          readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+            db.localPostNoteTable,
+            db.localPostHighlightTable,
+          },
+        )
+        .watch()
+        .asyncMap((idRows) async {
+          if (idRows.isEmpty) return const <LocalPostNoteWithHighlights>[];
+          final orderedPostIds = <String>[
+            for (final r in idRows) r.read<String>('post_id'),
+          ];
+          final noteRows =
+              await (db.select(db.localPostNoteTable)..where(
+                    (t) =>
+                        t.siteId.equals(siteId) & t.postId.isIn(orderedPostIds),
+                  ))
+                  .get();
+          final hlRows =
+              await (db.select(db.localPostHighlightTable)
+                    ..where(
+                      (t) =>
+                          t.siteId.equals(siteId) &
+                          t.postId.isIn(orderedPostIds),
+                    )
+                    ..orderBy([
+                      (t) => OrderingTerm.asc(t.blockIndex),
+                      (t) => OrderingTerm.asc(t.startOffset),
+                      (t) => OrderingTerm.asc(t.createdAtMs),
+                    ]))
+                  .get();
+          final noteById = <String, LocalPostNote>{};
+          for (final row in noteRows) {
+            noteById[row.postId] = await _rowToNote(row);
+          }
+          final hlByPost = <String, List<LocalPostHighlight>>{};
+          for (final row in hlRows) {
+            hlByPost
+                .putIfAbsent(row.postId, () => <LocalPostHighlight>[])
+                .add(_rowToHighlight(row));
+          }
+          return <LocalPostNoteWithHighlights>[
+            for (final pid in orderedPostIds)
+              if (noteById[pid] case final note?)
+                LocalPostNoteWithHighlights(
+                  note: note,
+                  highlights: hlByPost[pid] ?? const <LocalPostHighlight>[],
+                ),
+          ];
+        });
   }
 
   /// Reads a single local post snapshot by [postId].
@@ -1074,45 +1718,52 @@ class CollectionsStore {
   // Internals
   // ---------------------------------------------------------------------------
 
-  SimpleSelectStatement<$LocalPostNoteTableTable, LocalPostNoteRow>
-  _buildPostNotesQuery({
-    String? search,
-    String? boardId,
-    bool annotatedOnly = false,
-  }) {
-    final normalizedSearch = search?.trim() ?? '';
-    final normalizedBoard = boardId?.trim() ?? '';
-    return db.select(db.localPostNoteTable)
-      ..where((t) {
-        Expression<bool> expr = t.siteId.equals(siteId);
-        if (normalizedBoard.isNotEmpty) {
-          expr = expr & t.boardId.equals(normalizedBoard);
-        }
-        if (annotatedOnly) {
-          expr =
-              expr &
-              const CustomExpression<bool>('LENGTH(TRIM(note_text)) > 0');
-        }
-        if (normalizedSearch.isNotEmpty) {
-          for (final term in _splitTerms(normalizedSearch)) {
-            final floorNum = term.startsWith('#')
-                ? int.tryParse(term.substring(1))
-                : int.tryParse(term);
-            Expression<bool> termExpr =
-                t.threadTitle.lower().contains(term) |
-                t.authorName.lower().contains(term) |
-                t.boardName.lower().contains(term) |
-                t.plainText.lower().contains(term) |
-                t.noteText.lower().contains(term);
-            if (floorNum != null) {
-              termExpr = termExpr | t.floor.equals(floorNum);
-            }
-            expr = expr & termExpr;
-          }
-        }
-        return expr;
-      })
-      ..orderBy([(t) => OrderingTerm.desc(t.savedAtMs)]);
+  Future<void> _insertHighlightRow(LocalPostHighlight hl) async {
+    await db
+        .into(db.localPostHighlightTable)
+        .insertOnConflictUpdate(
+          LocalPostHighlightTableCompanion.insert(
+            id: hl.id,
+            siteId: hl.siteId,
+            threadId: hl.threadId,
+            postId: hl.postId,
+            color: hl.color.key,
+            blockIndex: hl.blockIndex,
+            startOffset: hl.startOffset,
+            endOffset: hl.endOffset,
+            exactText: hl.exactText,
+            prefix: Value<String>(hl.prefix),
+            suffix: Value<String>(hl.suffix),
+            noteText: Value<String>(hl.noteText),
+            createdAtMs: hl.createdAt.toUtc().millisecondsSinceEpoch,
+            updatedAtMs: hl.updatedAt.toUtc().millisecondsSinceEpoch,
+          ),
+        );
+  }
+
+  LocalPostHighlight _rowToHighlight(LocalPostHighlightRow row) {
+    return LocalPostHighlight(
+      id: row.id,
+      siteId: row.siteId,
+      threadId: row.threadId,
+      postId: row.postId,
+      color: HighlightColor.parse(row.color),
+      blockIndex: row.blockIndex,
+      startOffset: row.startOffset,
+      endOffset: row.endOffset,
+      exactText: row.exactText,
+      prefix: row.prefix,
+      suffix: row.suffix,
+      noteText: row.noteText,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(
+        row.createdAtMs,
+        isUtc: true,
+      ),
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(
+        row.updatedAtMs,
+        isUtc: true,
+      ),
+    );
   }
 
   Future<List<LocalPostNote>> _mapNoteRows(List<LocalPostNoteRow> rows) async {
@@ -1185,6 +1836,7 @@ class CollectionsStore {
       plainText: plainText,
       contentHash: row.contentHash,
       noteText: row.noteText,
+      explicitBookmark: row.explicitBookmark,
       imageCount: row.imageCount,
       coverImageUrl: row.coverImageUrl,
       clientTag: row.clientTag,
