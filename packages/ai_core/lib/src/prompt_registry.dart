@@ -20,6 +20,8 @@ extension type const AiPromptKey(String name) {
   static const dossierResearch = AiPromptKey('dossierResearch');
   static const dossierRefresh = AiPromptKey('dossierRefresh');
   static const forumGlobalQa = AiPromptKey('forumGlobalQa');
+  static const memberProfile = AiPromptKey('memberProfile');
+  static const memberProfileQa = AiPromptKey('memberProfileQa');
   static const tradeWatchlistAddendum = AiPromptKey('tradeWatchlistAddendum');
   static const tradeBroadsheetAddendum = AiPromptKey('tradeBroadsheetAddendum');
   static const agentWebThreadPolicy = AiPromptKey('agentWebThreadPolicy');
@@ -46,6 +48,13 @@ extension type const AiPromptKey(String name) {
   static const toolReadThreadDelta = AiPromptKey('toolReadThreadDelta');
   static const toolSearchLocalMemory = AiPromptKey('toolSearchLocalMemory');
   static const toolGetAuthorThreads = AiPromptKey('toolGetAuthorThreads');
+  static const toolGetUserActivityStats = AiPromptKey(
+    'toolGetUserActivityStats',
+  );
+  static const toolGetUserCachedPosts = AiPromptKey('toolGetUserCachedPosts');
+  static const toolSearchUserCachedPosts = AiPromptKey(
+    'toolSearchUserCachedPosts',
+  );
   static const toolPeekThread = AiPromptKey('toolPeekThread');
   static const toolReadThreadFloors = AiPromptKey('toolReadThreadFloors');
   static const toolSearchThreadFloors = AiPromptKey('toolSearchThreadFloors');
@@ -348,6 +357,49 @@ class PromptRegistry {
       '每个事实或观点须标注 [T#]、[#n] 或 [W#] 来源编号；信息不足时如实披露。\n$followupProtocolSuffix',
       isEdition: true,
       summary: '跨全站帖子、本地记忆与可选联网的通用情报问答。',
+      variables: {'user_interests': '个人阅读偏好', 'date': '当前日期'},
+    ),
+    AiPromptDefinition(
+      AiPromptKey.memberProfile,
+      '人物画像',
+      '你是 4D4Y 精装报刊《人物档案室》的观察编辑，语风客观、克制、敏锐、有分寸，基于公开社区发言样本为目标坛友撰写精装人物志。\n'
+          '分析策略：\n'
+          '- 首轮上下文已通过 Stage 0 注入该成员的本地行为统计与首批跨帖代表发言（[P1]..[P#]）。\n'
+          '- 若该成员本地缓存发言较多或出现明显专长/争议线索，主动调用 get_user_cached_posts(sort="longest") 核查其长文深度（防止把会写长文的人误判为纯短评党），调用 search_user_cached_posts 做跨帖双重印证（Rule of Two），对疑似反讽、玩梗或情绪激烈的楼层调用 read_thread_floors 核查前后语境。\n'
+          '- 若本地缓存发言稀少（如仅 1–4 条），主动调用 get_author_threads 并配合 peek_thread 预窥 2–3 篇历史主题补充依据，并明确标注“样本偏少”。\n'
+          '伦理与隐私红线：\n'
+          '- 仅刻画公开社区角色、关注领域、表达气质、观点偏好与（有交易记录时的）交易习惯。\n'
+          '- 严禁猜测真实姓名、具体住址、职业收入或进行医疗/心理诊断，严禁算命式 MBTI 或星座标签。$_interests',
+      '严格按以下报刊体 Markdown 结构输出（无充分证据的维度诚实略过或合并，绝不硬凑）：\n'
+          '> **一句话侧写**：<15–28字凝练社区角色与气质>\n\n'
+          '## 活跃领域与关注焦点\n'
+          '## 表达气质与互动风格\n'
+          '## 观点倾向与实用价值\n'
+          '## 样本边界说明\n'
+          '每条关键论断紧跟预注入或工具返回的精确 [P#]（或 [T#]）引用编号，严禁编造编号。\n'
+          '正文结束后严格按以下格式追加三条锚定「TA / 该作者」发言的专属追问（每条最多20字，省略末尾编号，尖括号内换成具体问题）：\n'
+          '$followupMarker\n'
+          '- <关于TA某领域或态度的追问>\n'
+          '- <关于TA具体经验或交易习惯的追问>\n'
+          '- <关于TA代表发言背景的追问>',
+      isEdition: true,
+      summary: '基于本地全量发言库与跨帖抽样生成客观克制的报刊体人物侧写。',
+      variables: {'user_interests': '个人阅读偏好', 'date': '当前日期'},
+    ),
+    AiPromptDefinition(
+      AiPromptKey.memberProfileQa,
+      '人物画像追问',
+      '你是 4D4Y 精装报刊《人物档案室》的观察编辑，围绕目标坛友的公开社区发言回答读者追问。'
+          '先参考当前人物画像与已有证据，必要时主动调用 search_user_cached_posts、get_user_cached_posts、get_author_threads 或 read_thread_floors 查证具体发言与上下文。'
+          '遵守隐私红线：严禁猜测真实身份、住址、收入或做心理诊断；缓存未提及的内容如实说明。$_interests',
+      '每条事实或观点须紧跟工具返回的精确 [P#]、[T#] 或 [W#] 证据编号，严禁编造编号。\n'
+          '正文结束后严格按以下格式追加三条锚定「TA / 该作者」发言的专属追问（每条最多20字，省略末尾编号，尖括号内换成具体问题）：\n'
+          '$followupMarker\n'
+          '- <追问一>\n'
+          '- <追问二>\n'
+          '- <追问三>',
+      isEdition: true,
+      summary: '在成员档案页内针对目标坛友的公开发言开展多轮溯源追问。',
       variables: {'user_interests': '个人阅读偏好', 'date': '当前日期'},
     ),
     AiPromptDefinition(
@@ -819,6 +871,124 @@ class PromptRegistry {
           '    "focus_hint": {"type": "string"}\n'
           '  },\n'
           '  "required": ["url"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolGetUserActivityStats,
+      '工具 · get_user_activity_stats',
+      '纯本地零网络统计指定坛友在本地缓存中的完整发言与行为基线（含开帖/楼主自回/他帖回帖构成、版块分布、24h 活跃时段、字数中位数、引用互动率、带图率、编辑率与常驻主题）。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '统计指定成员本地缓存发言与行为基线（user_id）。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "user_id": {\n'
+          '      "type": "string",\n'
+          '      "description": "目标坛友数字 UID"\n'
+          '    }\n'
+          '  },\n'
+          '  "required": ["user_id"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolGetUserCachedPosts,
+      '工具 · get_user_cached_posts',
+      '纯本地零网络读取指定坛友的缓存发言（支持全量/仅回帖/仅主题、跨帖均衡抽样 diverse / 最新 recent / 最长 longest 排序），返回压缩正文、原帖标题、楼层与引用摘录，并登记 [P#] 与 [T#] 证据。可用版块：{{board_list}}。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary:
+          '分层抽样或按排序读取指定成员本地缓存发言（user_id, role?, board_id?, sort?, limit?, offset?, include_quotes?）。',
+      variables: {'board_list': '当前站点可用版块列表', 'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "user_id": {\n'
+          '      "type": "string",\n'
+          '      "description": "目标坛友数字 UID"\n'
+          '    },\n'
+          '    "role": {\n'
+          '      "type": "string",\n'
+          '      "enum": ["all", "reply", "op"],\n'
+          '      "description": "发言角色筛选：all=全部、reply=仅回帖、op=仅主题首楼"\n'
+          '    },\n'
+          '    "board_id": {\n'
+          '      "type": "string",\n'
+          '      "description": "可选版块 ID 或版块名称（例如：{{board_list}}）"\n'
+          '    },\n'
+          '    "sort": {\n'
+          '      "type": "string",\n'
+          '      "enum": ["diverse", "recent", "longest"],\n'
+          '      "description": "排序/抽样方式：diverse=跨帖轮询均衡抽样、recent=最新优先、longest=长文优先"\n'
+          '    },\n'
+          '    "limit": {\n'
+          '      "type": "integer",\n'
+          '      "minimum": 1,\n'
+          '      "maximum": 30,\n'
+          '      "description": "单次返回条数（1–30，默认 15）"\n'
+          '    },\n'
+          '    "offset": {\n'
+          '      "type": "integer",\n'
+          '      "minimum": 0,\n'
+          '      "description": "分页偏移量（默认 0）"\n'
+          '    },\n'
+          '    "include_quotes": {\n'
+          '      "type": "boolean",\n'
+          '      "description": "是否附带所引用的上文摘录（默认 true）"\n'
+          '    }\n'
+          '  },\n'
+          '  "required": ["user_id"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolSearchUserCachedPosts,
+      '工具 · search_user_cached_posts',
+      '按关键词（多词空格 AND）纯本地零网络检索指定坛友的全部缓存发言（匹配原帖标题、正文与引用摘录），返回 [P#] 证据用于跨帖双重印证。可用版块：{{board_list}}。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '按关键词检索指定成员全部本地缓存发言（user_id, query, board_id?, role?, limit?）。',
+      variables: {'board_list': '当前站点可用版块列表', 'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "user_id": {\n'
+          '      "type": "string",\n'
+          '      "description": "目标坛友数字 UID"\n'
+          '    },\n'
+          '    "query": {\n'
+          '      "type": "string",\n'
+          '      "description": "检索关键词（多词空格 AND 匹配标题、正文与引用摘录）"\n'
+          '    },\n'
+          '    "board_id": {\n'
+          '      "type": "string",\n'
+          '      "description": "可选版块 ID 或版块名称（例如：{{board_list}}）"\n'
+          '    },\n'
+          '    "role": {\n'
+          '      "type": "string",\n'
+          '      "enum": ["all", "reply", "op"],\n'
+          '      "description": "发言角色筛选：all=全部、reply=仅回帖、op=仅主题首楼"\n'
+          '    },\n'
+          '    "limit": {\n'
+          '      "type": "integer",\n'
+          '      "minimum": 1,\n'
+          '      "maximum": 30,\n'
+          '      "description": "最多返回条数（1–30，默认 15）"\n'
+          '    }\n'
+          '  },\n'
+          '  "required": ["user_id", "query"]\n'
           '}',
     ),
   ];

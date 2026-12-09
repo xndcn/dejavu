@@ -5,6 +5,10 @@ import 'package:drift/drift.dart';
   name: 'post_cache_thread_idx',
   columns: {#siteId, #threadId, #sortKey},
 )
+@TableIndex(
+  name: 'post_cache_author_idx',
+  columns: {#siteId, #authorId, #postedAtMs},
+)
 class PostCacheTable extends Table {
   @override
   String get tableName => 'post_cache';

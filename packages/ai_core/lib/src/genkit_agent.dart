@@ -415,6 +415,22 @@ defaultToolStartMeta(String toolName, Object? input) {
       runningDetail: '核对停留时长与追更增量',
       canSkip: false,
     ),
+    'get_user_activity_stats' => (
+      runningTitle: '正在统计本地行为基线',
+      runningDetail: 'UID ${map['user_id'] ?? ''} · 纯本地零网络统计',
+      canSkip: false,
+    ),
+    'get_user_cached_posts' => (
+      runningTitle:
+          '正在抽样跨帖发言（${map['sort'] ?? 'diverse'} · ${map['role'] ?? 'all'}）',
+      runningDetail: 'UID ${map['user_id'] ?? ''} · 读取本地缓存原文',
+      canSkip: false,
+    ),
+    'search_user_cached_posts' => (
+      runningTitle: '正在检索该用户发言「${map['query'] ?? ''}」',
+      runningDetail: '跨帖双重印证关键词',
+      canSkip: false,
+    ),
     'web_search' => (
       runningTitle: '正在联网查证「${map['query'] ?? ''}」',
       runningDetail: '端侧免 Key 检索瀑布流',

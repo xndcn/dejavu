@@ -24,6 +24,7 @@ enum AiFeature {
   dailyChronicle,
   livingDossier,
   forumGlobalQa,
+  memberProfile,
   debugProbe,
 }
 

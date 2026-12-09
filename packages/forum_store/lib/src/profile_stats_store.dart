@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
@@ -198,6 +199,158 @@ final class LocalUserIntersection {
   final List<ThreadSummary> cachedThreads;
   final int cachedPostCount;
   final Map<String, int> tradeThreadsByBoard;
+}
+
+/// Role of a cached member post relative to its thread.
+enum MemberPostRole {
+  /// Thread starter first floor (`floor == 1`).
+  starterOp,
+
+  /// Reply by the thread starter inside their own thread (`floor > 1 && threadMeta.authorId == post.authorId`).
+  opReply,
+
+  /// Reply inside another member's thread (`floor > 1 && threadMeta.authorId != post.authorId`).
+  otherReply,
+}
+
+/// Role filter for querying cached member posts.
+enum MemberPostRoleFilter { all, op, reply }
+
+/// Sort/sampling strategy for [ProfileStatsStore.loadMemberCachedPosts].
+enum MemberPostSort {
+  /// Newest posts first (`posted_at_ms DESC`).
+  recent,
+
+  /// Longest posts first (`charCount DESC`, then `postedAt DESC`).
+  longest,
+
+  /// Cross-thread stratified round-robin sampling.
+  diverse,
+}
+
+/// A single locally cached post (OP or reply) authored by a forum member.
+final class CachedMemberPost {
+  const CachedMemberPost({
+    required this.postId,
+    required this.threadId,
+    required this.boardId,
+    required this.boardName,
+    required this.threadTitle,
+    required this.floor,
+    required this.role,
+    required this.postedAt,
+    this.editedAt,
+    this.clientTag,
+    required this.plainText,
+    this.quotedAuthor,
+    this.quotedExcerpt,
+    required this.imageCount,
+    required this.charCount,
+  });
+
+  final String postId;
+  final String threadId;
+  final String boardId;
+  final String boardName;
+  final String threadTitle;
+  final int? floor;
+  final MemberPostRole role;
+  final DateTime postedAt;
+  final DateTime? editedAt;
+  final String? clientTag;
+  final String plainText;
+  final String? quotedAuthor;
+  final String? quotedExcerpt;
+  final int imageCount;
+  final int charCount;
+}
+
+/// Per-board post count breakdown for a member's local cache.
+final class MemberBoardBreakdown {
+  const MemberBoardBreakdown({
+    required this.boardId,
+    required this.boardName,
+    required this.totalPosts,
+    required this.starterOpCount,
+    required this.replyCount,
+  });
+
+  final String boardId;
+  final String boardName;
+  final int totalPosts;
+  final int starterOpCount;
+  final int replyCount;
+}
+
+/// Top thread participated in by a member (cached posts).
+final class MemberParticipatedThread {
+  const MemberParticipatedThread({
+    required this.threadId,
+    required this.boardId,
+    required this.boardName,
+    required this.threadTitle,
+    required this.postCount,
+    required this.latestPostAt,
+    required this.isAuthorOp,
+  });
+
+  final String threadId;
+  final String boardId;
+  final String boardName;
+  final String threadTitle;
+  final int postCount;
+  final DateTime latestPostAt;
+  final bool isAuthorOp;
+}
+
+/// Pure-local statistical portrait baseline aggregated from `post_cache` and
+/// optional cached `user_profile_cache`.
+final class MemberActivityStats {
+  const MemberActivityStats({
+    required this.userId,
+    this.profile,
+    required this.cachedTotalPosts,
+    required this.starterOpCount,
+    required this.opReplyCount,
+    required this.otherReplyCount,
+    required this.distinctThreadCount,
+    this.coverageRatio,
+    this.earliestPostAt,
+    this.latestPostAt,
+    required this.boardBreakdown,
+    required this.hourlyCounts,
+    required this.avgChars,
+    required this.medianChars,
+    required this.quoteReplyRatio,
+    required this.imagePostRatio,
+    required this.editRatio,
+    required this.topClients,
+    required this.topParticipatedThreads,
+    required this.latestCachedPostAtMs,
+  });
+
+  final String userId;
+  final UserProfile? profile;
+  final int cachedTotalPosts;
+  final int starterOpCount;
+  final int opReplyCount;
+  final int otherReplyCount;
+  final int distinctThreadCount;
+  final double? coverageRatio;
+  final DateTime? earliestPostAt;
+  final DateTime? latestPostAt;
+  final List<MemberBoardBreakdown> boardBreakdown;
+  final List<int> hourlyCounts;
+  final double avgChars;
+  final int medianChars;
+  final double quoteReplyRatio;
+  final double imagePostRatio;
+  final double editRatio;
+  final List<({String client, int count})> topClients;
+  final List<MemberParticipatedThread> topParticipatedThreads;
+  final int latestCachedPostAtMs;
+
+  int get totalReplyCount => opReplyCount + otherReplyCount;
 }
 
 /// Manages local reading telemetry (`reading_activity`), footprint history,
@@ -797,4 +950,560 @@ class ProfileStatsStore {
     await saveCachedProfile(siteId, fresh);
     yield fresh;
   }
+
+  /// Pure-local member activity & behavioral statistics computed solely from
+  /// `post_cache LEFT JOIN thread_meta` (excluding `is_deleted = 1`) and
+  /// optional cached `user_profile_cache`.
+  Future<MemberActivityStats> loadMemberActivityStats(
+    String siteId,
+    String userId,
+  ) async {
+    final profile = await readCachedProfile(siteId, userId);
+    final rawPosts = await _loadAllMemberPostsRaw(siteId, userId);
+
+    if (rawPosts.isEmpty) {
+      return MemberActivityStats(
+        userId: userId,
+        profile: profile,
+        cachedTotalPosts: 0,
+        starterOpCount: 0,
+        opReplyCount: 0,
+        otherReplyCount: 0,
+        distinctThreadCount: 0,
+        coverageRatio: _computeCoverageRatio(0, profile),
+        boardBreakdown: const <MemberBoardBreakdown>[],
+        hourlyCounts: List<int>.filled(24, 0),
+        avgChars: 0,
+        medianChars: 0,
+        quoteReplyRatio: 0,
+        imagePostRatio: 0,
+        editRatio: 0,
+        topClients: const <({String client, int count})>[],
+        topParticipatedThreads: const <MemberParticipatedThread>[],
+        latestCachedPostAtMs: 0,
+      );
+    }
+
+    var starterOpCount = 0;
+    var opReplyCount = 0;
+    var otherReplyCount = 0;
+    var replyDenominator = 0;
+    var quoteReplyNumerator = 0;
+    var imagePosts = 0;
+    var editedPosts = 0;
+    var totalChars = 0;
+    final charCounts = <int>[];
+    final hourlyCounts = List<int>.filled(24, 0);
+    final clientCounts = <String, int>{};
+    final boardMap = <String, _BoardAcc>{};
+    final threadMap = <String, _ThreadAcc>{};
+
+    DateTime? earliest;
+    DateTime? latest;
+    var latestMs = 0;
+
+    for (final entry in rawPosts) {
+      final p = entry.post;
+      switch (p.role) {
+        case MemberPostRole.starterOp:
+          starterOpCount++;
+        case MemberPostRole.opReply:
+          opReplyCount++;
+        case MemberPostRole.otherReply:
+          otherReplyCount++;
+      }
+
+      final isReplyFloor = p.floor != null && p.floor! > 1;
+      if (isReplyFloor) {
+        replyDenominator++;
+        if (entry.hasQuoteBlock) {
+          quoteReplyNumerator++;
+        }
+      }
+
+      if (p.imageCount > 0) imagePosts++;
+      if (p.editedAt != null) editedPosts++;
+
+      totalChars += p.charCount;
+      charCounts.add(p.charCount);
+
+      final localDt = p.postedAt.toLocal();
+      hourlyCounts[localDt.hour.clamp(0, 23)]++;
+
+      final ms = p.postedAt.toUtc().millisecondsSinceEpoch;
+      if (earliest == null || p.postedAt.isBefore(earliest)) {
+        earliest = p.postedAt;
+      }
+      if (latest == null || p.postedAt.isAfter(latest)) {
+        latest = p.postedAt;
+      }
+      if (ms > latestMs) latestMs = ms;
+
+      final client = p.clientTag?.trim();
+      if (client != null && client.isNotEmpty) {
+        clientCounts[client] = (clientCounts[client] ?? 0) + 1;
+      }
+
+      final bAcc = boardMap.putIfAbsent(
+        p.boardId,
+        () => _BoardAcc(boardId: p.boardId, boardName: p.boardName),
+      );
+      bAcc.total++;
+      if (p.role == MemberPostRole.starterOp) {
+        bAcc.starterOp++;
+      } else {
+        bAcc.reply++;
+      }
+
+      final tAcc = threadMap.putIfAbsent(
+        p.threadId,
+        () => _ThreadAcc(
+          threadId: p.threadId,
+          boardId: p.boardId,
+          boardName: p.boardName,
+          threadTitle: p.threadTitle,
+          latestPostAt: p.postedAt,
+          isAuthorOp:
+              p.role == MemberPostRole.starterOp ||
+              p.role == MemberPostRole.opReply,
+        ),
+      );
+      tAcc.count++;
+      if (p.postedAt.isAfter(tAcc.latestPostAt)) {
+        tAcc.latestPostAt = p.postedAt;
+      }
+      if (p.role == MemberPostRole.starterOp ||
+          p.role == MemberPostRole.opReply) {
+        tAcc.isAuthorOp = true;
+      }
+    }
+
+    charCounts.sort();
+    final medianChars = charCounts.length.isOdd
+        ? charCounts[charCounts.length ~/ 2]
+        : ((charCounts[charCounts.length ~/ 2 - 1] +
+                      charCounts[charCounts.length ~/ 2]) /
+                  2)
+              .round();
+
+    final boardBreakdown =
+        boardMap.values
+            .map(
+              (b) => MemberBoardBreakdown(
+                boardId: b.boardId,
+                boardName: b.boardName,
+                totalPosts: b.total,
+                starterOpCount: b.starterOp,
+                replyCount: b.reply,
+              ),
+            )
+            .toList()
+          ..sort((a, b) {
+            final c = b.totalPosts.compareTo(a.totalPosts);
+            if (c != 0) return c;
+            return a.boardId.compareTo(b.boardId);
+          });
+
+    final topClients =
+        clientCounts.entries
+            .map((e) => (client: e.key, count: e.value))
+            .toList()
+          ..sort((a, b) {
+            final c = b.count.compareTo(a.count);
+            if (c != 0) return c;
+            return a.client.compareTo(b.client);
+          });
+
+    final topThreads =
+        threadMap.values
+            .map(
+              (t) => MemberParticipatedThread(
+                threadId: t.threadId,
+                boardId: t.boardId,
+                boardName: t.boardName,
+                threadTitle: t.threadTitle,
+                postCount: t.count,
+                latestPostAt: t.latestPostAt,
+                isAuthorOp: t.isAuthorOp,
+              ),
+            )
+            .toList()
+          ..sort((a, b) {
+            final c = b.postCount.compareTo(a.postCount);
+            if (c != 0) return c;
+            return b.latestPostAt.compareTo(a.latestPostAt);
+          });
+
+    final total = rawPosts.length;
+    return MemberActivityStats(
+      userId: userId,
+      profile: profile,
+      cachedTotalPosts: total,
+      starterOpCount: starterOpCount,
+      opReplyCount: opReplyCount,
+      otherReplyCount: otherReplyCount,
+      distinctThreadCount: threadMap.length,
+      coverageRatio: _computeCoverageRatio(total, profile),
+      earliestPostAt: earliest,
+      latestPostAt: latest,
+      boardBreakdown: boardBreakdown,
+      hourlyCounts: hourlyCounts,
+      avgChars: totalChars / total,
+      medianChars: medianChars,
+      quoteReplyRatio: replyDenominator == 0
+          ? 0
+          : quoteReplyNumerator / replyDenominator,
+      imagePostRatio: imagePosts / total,
+      editRatio: editedPosts / total,
+      topClients: topClients.take(5).toList(),
+      topParticipatedThreads: topThreads.take(8).toList(),
+      latestCachedPostAtMs: latestMs,
+    );
+  }
+
+  /// Loads locally cached posts authored by [userId] with optional role,
+  /// board, multi-term keyword search, and sort/sampling strategy.
+  Future<List<CachedMemberPost>> loadMemberCachedPosts(
+    String siteId,
+    String userId, {
+    MemberPostRoleFilter role = MemberPostRoleFilter.all,
+    String? boardId,
+    MemberPostSort sort = MemberPostSort.recent,
+    String? query,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    if (limit <= 0) return const <CachedMemberPost>[];
+    final safeOffset = offset < 0 ? 0 : offset;
+    final rawPosts = await _loadAllMemberPostsRaw(
+      siteId,
+      userId,
+      boardId: boardId,
+    );
+
+    final terms = (query ?? '')
+        .trim()
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+
+    final filtered = <CachedMemberPost>[];
+    for (final entry in rawPosts) {
+      final p = entry.post;
+      if (role == MemberPostRoleFilter.op &&
+          p.role != MemberPostRole.starterOp) {
+        continue;
+      }
+      if (role == MemberPostRoleFilter.reply &&
+          p.role == MemberPostRole.starterOp) {
+        continue;
+      }
+      if (terms.isNotEmpty) {
+        final hay =
+            '${p.threadTitle}\n${p.plainText}\n${p.quotedAuthor ?? ''}\n${p.quotedExcerpt ?? ''}'
+                .toLowerCase();
+        if (!terms.every(hay.contains)) {
+          continue;
+        }
+      }
+      filtered.add(p);
+    }
+
+    if (filtered.isEmpty) return const <CachedMemberPost>[];
+
+    final List<CachedMemberPost> ordered;
+    switch (sort) {
+      case MemberPostSort.recent:
+        ordered = filtered
+          ..sort((a, b) {
+            final c = b.postedAt.compareTo(a.postedAt);
+            if (c != 0) return c;
+            return b.postId.compareTo(a.postId);
+          });
+      case MemberPostSort.longest:
+        ordered = filtered
+          ..sort((a, b) {
+            final c = b.charCount.compareTo(a.charCount);
+            if (c != 0) return c;
+            return b.postedAt.compareTo(a.postedAt);
+          });
+      case MemberPostSort.diverse:
+        ordered = _sampleDiverseMemberPosts(filtered);
+    }
+
+    if (safeOffset >= ordered.length) return const <CachedMemberPost>[];
+    return ordered.skip(safeOffset).take(limit).toList(growable: false);
+  }
+
+  /// Counts locally cached posts by [userId] posted strictly after [sinceMs].
+  Future<int> countNewMemberPostsSince(
+    String siteId,
+    String userId,
+    int sinceMs,
+  ) async {
+    final row = await _db
+        .customSelect(
+          '''
+          SELECT COUNT(*) AS cnt
+          FROM post_cache
+          WHERE site_id = ?
+            AND author_id = ?
+            AND is_deleted = 0
+            AND posted_at_ms > ?
+          ''',
+          variables: <Variable<Object>>[
+            Variable.withString(siteId),
+            Variable.withString(userId),
+            Variable.withInt(sinceMs),
+          ],
+        )
+        .getSingle();
+    return row.read<int>('cnt');
+  }
+
+  Future<List<({CachedMemberPost post, bool hasQuoteBlock})>>
+  _loadAllMemberPostsRaw(
+    String siteId,
+    String userId, {
+    String? boardId,
+  }) async {
+    final trimmedBoard = boardId?.trim();
+    final filterBoard = trimmedBoard != null && trimmedBoard.isNotEmpty;
+    final vars = <Variable<Object>>[
+      Variable.withString(siteId),
+      Variable.withString(userId),
+      if (filterBoard) Variable.withString(trimmedBoard),
+    ];
+    final rows = await _db.customSelect('''
+          SELECT p.post_id,
+                 p.thread_id,
+                 p.floor,
+                 p.author_id,
+                 p.posted_at_ms,
+                 p.edited_at_ms,
+                 p.client_tag,
+                 p.content_json,
+                 COALESCE(m.board_id, '') AS board_id,
+                 COALESCE(m.title, '帖子 #' || p.thread_id) AS thread_title,
+                 COALESCE(m.author_id, '') AS thread_author_id
+          FROM post_cache p
+          LEFT JOIN thread_meta m
+            ON m.site_id = p.site_id AND m.thread_id = p.thread_id
+          WHERE p.site_id = ?
+            AND p.author_id = ?
+            AND p.is_deleted = 0
+            ${filterBoard ? "AND COALESCE(m.board_id, '') = ?" : ''}
+          ORDER BY p.posted_at_ms DESC, p.post_id DESC
+          ''', variables: vars).get();
+
+    final directory = _catalog(siteId);
+    final out = <({CachedMemberPost post, bool hasQuoteBlock})>[];
+    for (final row in rows) {
+      final postId = row.read<String>('post_id');
+      final threadId = row.read<String>('thread_id');
+      final floor = row.readNullable<int>('floor');
+      final authorId = row.read<String>('author_id');
+      final postedAt = DateTime.fromMillisecondsSinceEpoch(
+        row.read<int>('posted_at_ms'),
+        isUtc: true,
+      );
+      final editedMs = row.readNullable<int>('edited_at_ms');
+      final editedAt = editedMs == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(editedMs, isUtc: true);
+      final clientTag = row.readNullable<String>('client_tag');
+      final bid = row.read<String>('board_id');
+      final boardName = bid.isEmpty ? '未知版块' : directory.label(bid);
+      final threadTitle = row.read<String>('thread_title');
+      final threadAuthorId = row.read<String>('thread_author_id');
+      final contentJson = row.read<String>('content_json');
+
+      final parsed = _extractMemberPostContent(contentJson);
+      final MemberPostRole role;
+      if (floor == 1) {
+        role = MemberPostRole.starterOp;
+      } else if (threadAuthorId.isNotEmpty && threadAuthorId == authorId) {
+        role = MemberPostRole.opReply;
+      } else {
+        role = MemberPostRole.otherReply;
+      }
+
+      out.add((
+        post: CachedMemberPost(
+          postId: postId,
+          threadId: threadId,
+          boardId: bid,
+          boardName: boardName,
+          threadTitle: threadTitle,
+          floor: floor,
+          role: role,
+          postedAt: postedAt,
+          editedAt: editedAt,
+          clientTag: clientTag,
+          plainText: parsed.plainText,
+          quotedAuthor: parsed.quotedAuthor,
+          quotedExcerpt: parsed.quotedExcerpt,
+          imageCount: parsed.imageCount,
+          charCount: parsed.plainText.runes.length,
+        ),
+        hasQuoteBlock: parsed.hasQuoteBlock,
+      ));
+    }
+    return out;
+  }
+
+  static double? _computeCoverageRatio(int cachedTotal, UserProfile? profile) {
+    final totalPosts = profile?.postCount;
+    if (totalPosts == null || totalPosts <= 0) return null;
+    return (cachedTotal / totalPosts).clamp(0.0, 1.0);
+  }
+
+  static ({
+    String plainText,
+    String? quotedAuthor,
+    String? quotedExcerpt,
+    int imageCount,
+    bool hasQuoteBlock,
+  })
+  _extractMemberPostContent(String contentJson) {
+    try {
+      final content = ContentCodec.decode(contentJson);
+      String? quotedAuthor;
+      String? quotedExcerpt;
+      var hasQuoteBlock = false;
+      var imageCount = 0;
+      final bodyBlocks = <Block>[];
+
+      for (final block in content.blocks) {
+        if (block is QuoteBlock) {
+          hasQuoteBlock = true;
+          if (quotedExcerpt == null) {
+            quotedAuthor = block.authorName?.trim();
+            if (quotedAuthor != null && quotedAuthor.isEmpty) {
+              quotedAuthor = null;
+            }
+            final rawQuote = Content(
+              block.blocks,
+            ).plainText().replaceAll(RegExp(r'\s+'), ' ').trim();
+            if (rawQuote.isNotEmpty) {
+              quotedExcerpt = _clipRunes(rawQuote, 70);
+            }
+          }
+        } else {
+          if (block is ImageBlock) imageCount++;
+          bodyBlocks.add(block);
+        }
+      }
+
+      final bodyText = Content(bodyBlocks).plainText().trim();
+      return (
+        plainText: bodyText,
+        quotedAuthor: quotedAuthor,
+        quotedExcerpt: quotedExcerpt,
+        imageCount: imageCount,
+        hasQuoteBlock: hasQuoteBlock,
+      );
+    } catch (_) {
+      return (
+        plainText: '',
+        quotedAuthor: null,
+        quotedExcerpt: null,
+        imageCount: 0,
+        hasQuoteBlock: false,
+      );
+    }
+  }
+
+  /// Cross-thread stratified round-robin sampling:
+  /// 1. Group posts by `threadId`.
+  /// 2. Within each group, prioritize substantial posts (`charCount >= 10`),
+  ///    ordered by `min(charCount, 400)` DESC then `postedAt` DESC.
+  /// 3. Order thread groups by their latest post time DESC.
+  /// 4. Round-robin pick one post per thread group per pass so a single heated
+  ///    thread cannot crowd out cross-thread diversity.
+  static List<CachedMemberPost> _sampleDiverseMemberPosts(
+    List<CachedMemberPost> posts,
+  ) {
+    final groups = <String, List<CachedMemberPost>>{};
+    final groupLatest = <String, DateTime>{};
+    for (final p in posts) {
+      groups.putIfAbsent(p.threadId, () => <CachedMemberPost>[]).add(p);
+      final prev = groupLatest[p.threadId];
+      if (prev == null || p.postedAt.isAfter(prev)) {
+        groupLatest[p.threadId] = p.postedAt;
+      }
+    }
+
+    int compareWithinGroup(CachedMemberPost a, CachedMemberPost b) {
+      final aSub = a.charCount >= 10 ? 1 : 0;
+      final bSub = b.charCount >= 10 ? 1 : 0;
+      if (aSub != bSub) return bSub.compareTo(aSub);
+      final aWeight = math.min(a.charCount, 400);
+      final bWeight = math.min(b.charCount, 400);
+      if (aWeight != bWeight) return bWeight.compareTo(aWeight);
+      return b.postedAt.compareTo(a.postedAt);
+    }
+
+    final orderedThreadIds = groups.keys.toList()
+      ..sort((a, b) {
+        final c = groupLatest[b]!.compareTo(groupLatest[a]!);
+        if (c != 0) return c;
+        return b.compareTo(a);
+      });
+    for (final list in groups.values) {
+      list.sort(compareWithinGroup);
+    }
+
+    final result = <CachedMemberPost>[];
+    var round = 0;
+    var added = true;
+    while (added) {
+      added = false;
+      for (final tid in orderedThreadIds) {
+        final list = groups[tid]!;
+        if (round < list.length) {
+          result.add(list[round]);
+          added = true;
+        }
+      }
+      round++;
+    }
+    return result;
+  }
+
+  static String _clipRunes(String text, int maxRunes) {
+    final runes = text.runes.toList();
+    if (runes.length <= maxRunes) return text;
+    return '${String.fromCharCodes(runes.take(maxRunes))}…';
+  }
+}
+
+final class _BoardAcc {
+  _BoardAcc({required this.boardId, required this.boardName});
+
+  final String boardId;
+  final String boardName;
+  int total = 0;
+  int starterOp = 0;
+  int reply = 0;
+}
+
+final class _ThreadAcc {
+  _ThreadAcc({
+    required this.threadId,
+    required this.boardId,
+    required this.boardName,
+    required this.threadTitle,
+    required this.latestPostAt,
+    required this.isAuthorOp,
+  });
+
+  final String threadId;
+  final String boardId;
+  final String boardName;
+  final String threadTitle;
+  DateTime latestPostAt;
+  bool isAuthorOp;
+  int count = 0;
 }

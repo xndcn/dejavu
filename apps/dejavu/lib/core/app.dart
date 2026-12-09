@@ -17,6 +17,7 @@ import '../features/collections/collections_page.dart';
 import '../features/command_palette/command_palette_dialog.dart';
 import '../features/command_palette/shortcuts_cheatsheet_dialog.dart';
 import '../features/feed/feed_page.dart';
+import '../features/profile/member_dossier_sheet.dart';
 import '../features/reader/thread_reader_pane.dart';
 import '../features/settings/settings_page.dart';
 import '../features/settings/settings_subpages.dart';
@@ -216,6 +217,41 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         MediaQuery.sizeOf(navContext).width >=
             DejavuThemeTokens.mediumBreakpoint;
     ref.read(aiTaskOrchestratorProvider.notifier).markTaskRead(task.id);
+    if (task.kind.isMemberProfileTask) {
+      final uid = task.targetRoute.userId;
+      if (uid == null || uid.isEmpty || navContext == null) return;
+      final uname = task.targetRoute.username ?? 'UID $uid';
+      _dismissTopModals();
+      final ctx = _rootNavKey.currentContext;
+      if (ctx == null || !mounted) return;
+      unawaited(
+        showMemberDossier(
+          ctx,
+          userId: uid,
+          username: uname,
+          initialTab: MemberDossierTab.aiProfile,
+          onOpenThread: (selection) {
+            if (isWide) {
+              _returnToWorkspace();
+              ref.read(activeNavTabProvider.notifier).set(0);
+              ref.read(selectedThreadProvider.notifier).select(selection);
+            } else {
+              unawaited(
+                _router.push('/thread/${selection.threadId}', extra: selection),
+              );
+            }
+          },
+          onOpenSettings: () {
+            _returnToWorkspace();
+            ref
+                .read(meWorkspaceSectionProvider.notifier)
+                .set(MeWorkspaceSection.ai);
+            ref.read(activeNavTabProvider.notifier).set(2);
+          },
+        ),
+      );
+      return;
+    }
     if (task.kind.isThreadTask) {
       final tid = task.targetRoute.threadId;
       if (tid == null || tid.isEmpty) return;

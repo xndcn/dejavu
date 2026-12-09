@@ -470,9 +470,11 @@ void main() {
           cancelToken: token,
         );
 
-        expect(toolset.allTools().length, 14);
-        expect(toolset.forIntelligence(webEnabled: true).length, 14);
-        expect(toolset.forIntelligence(webEnabled: false).length, 12);
+        expect(toolset.allTools().length, 17);
+        expect(toolset.forIntelligence(webEnabled: true).length, 17);
+        expect(toolset.forIntelligence(webEnabled: false).length, 15);
+        expect(toolset.forMemberProfile(webEnabled: true).length, 9);
+        expect(toolset.forMemberProfile(webEnabled: false).length, 7);
 
         // 1. get_board_delta
         final deltaRes = (await toolset.getBoardDeltaTool()(<String, dynamic>{
@@ -1192,6 +1194,240 @@ void main() {
         );
       },
     );
+
+    test(
+      'member profile tools validate inputs, register idempotent [P#], and runMemberProfile handles Stage 0, zero-cache short-circuit, sparse hint, cancellation, and multi-turn QA',
+      () async {
+        final citations = AiCitationCollector();
+        final p1 = citations.registerMemberPost(
+          postId: 'post_10',
+          threadId: 't_10',
+          threadTitle: '咖啡机评测',
+          floor: 4,
+          excerpt: '辣妈 Micra 预热很快',
+          meta: 'Discovery · 他帖回帖 · 2026-12-01',
+        );
+        final p1Again = citations.registerMemberPost(
+          postId: 'post_10',
+          threadId: 't_10',
+          threadTitle: '咖啡机评测',
+          floor: 4,
+          excerpt: '辣妈 Micra 预热很快，而且蒸汽强劲',
+          meta: 'Discovery · 他帖回帖 · 2026-12-01',
+        );
+        expect(p1.key, 'P1');
+        expect(p1Again.key, 'P1');
+        expect(p1Again.excerpt, contains('蒸汽强劲'));
+
+        final forum = _MemberProfileForumContext(
+          stats: AgentMemberActivityStats(
+            userId: '141634',
+            profile: UserProfile(
+              userId: '141634',
+              username: 'hummer',
+              fetchedAt: DateTime.utc(2026, 12, 8),
+              postCount: 200,
+              digestCount: 3,
+              postLevelTitle: '老司机',
+            ),
+            cachedTotalPosts: 8,
+            starterOpCount: 2,
+            opReplyCount: 1,
+            otherReplyCount: 5,
+            distinctThreadCount: 4,
+            coverageRatio: 0.04,
+            earliestPostAt: DateTime.utc(2026, 10, 1),
+            latestPostAt: DateTime.utc(2026, 12, 7),
+            boardBreakdown: const <AgentMemberBoardStat>[
+              AgentMemberBoardStat(
+                boardId: '2',
+                boardName: 'Discovery',
+                totalPosts: 6,
+                starterOpCount: 2,
+                replyCount: 4,
+              ),
+            ],
+            hourlyCounts: List<int>.generate(24, (h) => h == 22 ? 5 : 0),
+            avgChars: 120,
+            medianChars: 96,
+            quoteReplyRatio: 0.5,
+            imagePostRatio: 0.25,
+            editRatio: 0.125,
+            topClients: const <({String client, int count})>[
+              (client: 'iPhone', count: 6),
+            ],
+            latestCachedPostAtMs: DateTime.utc(
+              2026,
+              12,
+              7,
+            ).millisecondsSinceEpoch,
+          ),
+          posts: <AgentMemberCachedPost>[
+            AgentMemberCachedPost(
+              postId: 'mp_1',
+              threadId: 't_coffee',
+              boardId: '2',
+              boardName: 'Discovery',
+              threadTitle: '家用半自动咖啡机推荐',
+              floor: 12,
+              role: 'otherReply',
+              postedAt: DateTime.utc(2026, 12, 7, 22, 0),
+              plainText: '用了两年辣妈，维护省心但价格偏贵。',
+              quotedAuthor: 'op_user',
+              quotedExcerpt: '预算两万以内推荐哪款？',
+              imageCount: 0,
+              charCount: 18,
+            ),
+          ],
+        );
+
+        final toolset = DejavuAgentToolset(
+          forum: forum,
+          citations: AiCitationCollector(),
+          cancelToken: LlmCancelToken(),
+        );
+        // Invalid UID rejected cleanly
+        final badStats = (await toolset.getUserActivityStatsTool()({
+          'user_id': 'not_a_uid',
+        })).output;
+        expect(badStats['ok'], isFalse);
+        final goodStats = (await toolset.getUserActivityStatsTool()({
+          'user_id': '141634',
+        })).output;
+        expect(goodStats['ok'], isTrue);
+        expect(goodStats['cached_total_posts'], 8);
+
+        final cachedOut = (await toolset.getUserCachedPostsTool()({
+          'user_id': '141634',
+          'sort': 'diverse',
+          'role': 'all',
+          'limit': 10,
+        })).output;
+        expect(cachedOut['ok'], isTrue);
+        expect(cachedOut['count'], 1);
+        final firstItem = (cachedOut['posts'] as List).first as Map;
+        expect(firstItem['citation_key'], '[P1]');
+
+        final badSearch = (await toolset.searchUserCachedPostsTool()({
+          'user_id': '141634',
+          'query': '',
+        })).output;
+        expect(badSearch['ok'], isFalse);
+
+        final searchOut = (await toolset.searchUserCachedPostsTool()({
+          'user_id': '141634',
+          'query': '咖啡',
+        })).output;
+        expect(searchOut['ok'], isTrue);
+        expect(searchOut['count'], 1);
+        // Same post_id reuses [P1] idempotently!
+        final searchFirst = (searchOut['posts'] as List).first as Map;
+        expect(searchFirst['citation_key'], '[P1]');
+
+        // 1. Run normal Stage 0 member profile generation
+        final store = _InMemoryLivingStore();
+        final ledger = _InMemoryUsageLedger();
+        final provider = _StubLlmProvider(<String>[
+          '> **一句话侧写**：偏爱咖啡与实测分享的温和理性老友。\n\n'
+              '## 活跃领域与关注焦点\n'
+              '长期活跃于 Discovery 版块，热衷讨论咖啡器具体验 [P1]。\n\n'
+              '## 样本边界说明\n'
+              '基于本地 8 条缓存发言分析。\n'
+              '$followupMarker\n'
+              '- TA推荐过哪些咖啡器具\n'
+              '- TA在交易区风格如何\n'
+              '- TA还关注哪些数码话题',
+          '根据 [P1]，TA 认为辣妈用起来省心但价格偏贵。\n'
+              '$followupMarker\n'
+              '- TA还聊过磨豆机吗\n'
+              '- TA对国产咖啡机怎么看\n'
+              '- TA有出过闲置吗',
+        ]);
+        final agent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: provider,
+            usageLedger: ledger,
+            model: 'stub-model',
+          ),
+          store: store,
+          forum: forum,
+        );
+        final deltas = <String>[];
+        final profileArt = await agent.runMemberProfile(
+          userId: '141634',
+          username: 'hummer',
+          onDelta: deltas.add,
+        );
+        expect(profileArt.id, 'member:141634');
+        expect(profileArt.kind, LivingArtifactKind.memberProfile);
+        expect(profileArt.payload.portraitOneLiner, '偏爱咖啡与实测分享的温和理性老友。');
+        expect(profileArt.payload.suggestedFollowups, hasLength(3));
+        expect(profileArt.payload.sources.any((s) => s.key == 'P1'), isTrue);
+        expect(profileArt.watermarkMs, forum.stats.latestCachedPostAtMs);
+        expect(deltas.join(), isNot(contains(followupMarker)));
+
+        // 2. Follow-up Q&A preserves main profile & appends qaTurn
+        final qaArt = await agent.runMemberProfileQa(
+          userId: '141634',
+          username: 'hummer',
+          question: 'TA 对辣妈咖啡机评价如何？',
+          existingProfile: profileArt,
+        );
+        expect(qaArt.qaTurns, hasLength(1));
+        expect(qaArt.payload.summaryMd, profileArt.payload.summaryMd);
+        expect(qaArt.qaTurns.single.answerMd, contains('[P1]'));
+
+        // 3. Cancellation preserves existing artifact untouched
+        final cancelledToken = LlmCancelToken()..cancel();
+        await expectLater(
+          () => agent.runMemberProfile(
+            userId: '141634',
+            username: 'hummer',
+            cancelToken: cancelledToken,
+          ),
+          throwsA(isA<LlmCancelledException>()),
+        );
+        final storedAfterCancel = await store.load('4d4y', 'member:141634');
+        expect(storedAfterCancel?.qaTurns.length, 1);
+
+        // 4. Zero-cache + zero-remote short-circuits at zero tokens
+        final emptyForum = _MemberProfileForumContext(
+          stats: const AgentMemberActivityStats(userId: '7777'),
+          posts: const <AgentMemberCachedPost>[],
+          remoteThreads: const <UserThreadItem>[],
+        );
+        final zeroCallsBefore = provider.calls;
+        final emptyAgent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: provider,
+            usageLedger: ledger,
+            model: 'stub-model',
+          ),
+          store: store,
+          forum: emptyForum,
+        );
+        final emptyArt = await emptyAgent.runMemberProfile(
+          userId: '7777',
+          username: 'ghost',
+        );
+        expect(provider.calls, zeroCallsBefore);
+        expect(emptyArt.payload.summaryMd, contains('暂无足够公开记录'));
+
+        // 5. Full prompt preview for memberProfile & memberProfileQa
+        final preview = composeFullSystemPromptPreview(
+          registry: const PromptRegistry(),
+          scenarioKey: AiPromptKey.memberProfile,
+        );
+        expect(
+          preview.tools.map((t) => t.name),
+          containsAll(<String>[
+            'get_user_activity_stats',
+            'get_user_cached_posts',
+            'search_user_cached_posts',
+          ]),
+        );
+      },
+    );
   });
 }
 
@@ -1394,4 +1630,56 @@ class _BulkDeltaForumContext extends _RichAgentForumContext {
       maxObservedTid: maxTid,
     );
   }
+}
+
+class _MemberProfileForumContext extends _RichAgentForumContext {
+  _MemberProfileForumContext({
+    required this.stats,
+    required this.posts,
+    this.remoteThreads,
+  });
+
+  final AgentMemberActivityStats stats;
+  final List<AgentMemberCachedPost> posts;
+  final List<UserThreadItem>? remoteThreads;
+
+  @override
+  Future<AgentMemberActivityStats> getUserActivityStats(String userId) async =>
+      stats;
+
+  @override
+  Future<List<AgentMemberCachedPost>> getUserCachedPosts(
+    String userId, {
+    String role = 'all',
+    String? boardId,
+    String sort = 'diverse',
+    int limit = 15,
+    int offset = 0,
+  }) async => posts.skip(offset).take(limit).toList();
+
+  @override
+  Future<List<AgentMemberCachedPost>> searchUserCachedPosts(
+    String userId, {
+    required String query,
+    String? boardId,
+    String role = 'all',
+    int limit = 15,
+  }) async {
+    final q = query.toLowerCase();
+    return posts
+        .where(
+          (p) =>
+              p.threadTitle.toLowerCase().contains(q) ||
+              p.plainText.toLowerCase().contains(q),
+        )
+        .take(limit)
+        .toList();
+  }
+
+  @override
+  Future<List<UserThreadItem>> getAuthorThreads(
+    String userId, {
+    int limit = 10,
+    LlmCancelToken? cancelToken,
+  }) async => remoteThreads ?? super.getAuthorThreads(userId, limit: limit);
 }

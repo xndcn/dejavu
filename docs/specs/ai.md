@@ -1,7 +1,7 @@
 # AI 核心引擎（`ai_core`）
 
 > 状态：M2 & v3.0 & v5.1 统一 AI-Native 情报研究内核（两阶段粗筛-精写日报漏斗 + Run 级全链路调试追踪）已规格化并实现  
-> 核对日期：2026-12-07  
+> 核对日期：2026-12-09
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 7 节、[`docs/interaction-spec.md`](../interaction-spec.md)
 
 ## 实现锚点
@@ -10,7 +10,7 @@
 |---|---|---|
 | `LlmProvider` 契约、取消令牌与预设 | [`llm_provider.dart`](../../packages/ai_core/lib/src/llm_provider.dart) | `packages/ai_core/test/openai_compatible_provider_test.dart` |
 | OpenAI 兼容协议与参数协商 | [`openai_compatible_provider.dart`](../../packages/ai_core/lib/src/openai_compatible_provider.dart) | `openai_compatible_provider_test.dart` |
-| 存储与账本抽象契约（4 种 `SummaryMode`、含 `threadQa` 的 `AiFeature`） | [`stores.dart`](../../packages/ai_core/lib/src/stores.dart) | `thread_summary_service_test.dart` |
+| 存储与账本抽象契约（4 种 `SummaryMode`、含 `threadQa` / `memberProfile` 的 `AiFeature`） | [`stores.dart`](../../packages/ai_core/lib/src/stores.dart) | `thread_summary_service_test.dart`、`forum_research_agent_test.dart` |
 | 无损压缩与 CJK Token 估算 | [`post_compressor.dart`](../../packages/ai_core/lib/src/post_compressor.dart)、[`token_estimator.dart`](../../packages/ai_core/lib/src/token_estimator.dart) | `thread_summary_service_test.dart`（含真实 34 楼样本） |
 | 单帖总结（流式/增量/分段/4 大分析视角：综合脉络、争议与正反方、干货清单、买卖验机估价） | [`thread_summary_service.dart`](../../packages/ai_core/lib/src/thread_summary_service.dart) | `thread_summary_service_test.dart` |
 | 追问本帖（`ThreadQaService`：多轮上下文、预算护栏、流式带 `[n]` 来源锚点回答与语境推荐问题） | [`thread_qa_service.dart`](../../packages/ai_core/lib/src/thread_qa_service.dart) | `packages/ai_core/test/thread_qa_service_test.dart` |
@@ -18,7 +18,7 @@
 | 历史每日简报兼容 | [`daily_digest_service.dart`](../../packages/ai_core/lib/src/daily_digest_service.dart) | `daily_digest_service_test.dart` |
 | Drift AI 存储与用量账本 / CSV 导出 | [`ai_stores.dart`](../../packages/forum_store/lib/src/ai_stores.dart) | `packages/forum_store/test/ai_stores_test.dart` |
 | 纯 Dart AI 用量统计聚合引擎（`UsageAnalyticsAggregator` / `UsageAnalyticsSnapshot`：今日/近 7 天/本月分桶、14 日堆叠序列、Prompt Cache 命中率与估值节省、按功能与按模型分组） | [`usage_analytics.dart`](../../packages/ai_core/lib/src/usage_analytics.dart) | `packages/ai_core/test/usage_analytics_test.dart` |
-| 统一 AI-Native 情报研究引擎与活档案模型（`ForumResearchAgent`、`LivingArtifact`、今日多期独立轨迹增量、历史日条件个人回顾、深度专题与持续追踪刷新、档案/全站追问、Obsidian Markdown 导出） | [`forum_research_agent.dart`](../../packages/ai_core/lib/src/forum_research_agent.dart)、[`living_artifact.dart`](../../packages/ai_core/lib/src/living_artifact.dart) | `packages/ai_core/test/forum_research_agent_test.dart` |
+| 统一 AI-Native 情报研究引擎与活档案模型（`ForumResearchAgent`、`LivingArtifact`、今日多期独立轨迹增量、历史日条件个人回顾、深度专题与持续追踪刷新、成员档案 AI 人物画像与多轮追问、档案/全站追问、Obsidian Markdown 导出） | [`forum_research_agent.dart`](../../packages/ai_core/lib/src/forum_research_agent.dart)、[`living_artifact.dart`](../../packages/ai_core/lib/src/living_artifact.dart) | `packages/ai_core/test/forum_research_agent_test.dart` |
 | 外部 AI 接力打包与剪贴板回流识别（`ExternalHandoffBuilder` / `ExternalReplyDetector` / `normalizeFloorCitations`：10,000 字自动双轨分流、单帖/单楼打包、15 分钟窗口识别与 `[#n]`/`#n`/`n楼`/`第n楼` 归一化为 `[n]`） | [`external_handoff.dart`](../../packages/ai_core/lib/src/external_handoff.dart) | `packages/ai_core/test/external_handoff_test.dart` |
 
 ## 关键契约
@@ -92,3 +92,11 @@
 - [ExternalHandoffBuilder](../../packages/ai_core/lib/src/external_handoff.dart) 复用 `PostCompressor` 与 `PromptRegistry` 为**单帖总结**（全视角含版块扩展）与**单楼解读**（聚焦楼层 + OP + 引用楼 + 相邻楼）打包结构化 Prompt，并自动剥离内部 `<!--DEJAVU_FOLLOWUPS-->` 协议尾标。按 `kExternalHandoffTextCharLimit = 10000` 字自动分流：`≤ 10,000` 字走 `inlineText` 并整包写入剪贴板双保险；`> 10,000` 字自动转 `markdownFile`（带非法字符清洗的安全 `.md` 文件名），同时将简短分析指令写入剪贴板以防目标 App 接附件时忽略 `EXTRA_TEXT`。
 - [ExternalReplyDetector](../../packages/ai_core/lib/src/external_handoff.dart) 仅在 15 分钟活跃窗口（`kExternalHandoffWindow`）内匹配剪贴板新内容，自动拦截过期、空文本、与外发 `outboundHash` 相同、过短（单帖 `< 60` 字 / 单楼 `< 40` 字）、纯 URL 及无句读单行片段；`normalizeFloorCitations` 跳过围栏代码块、行内代码与 URL，将合法楼层号的 `[#n]`、`#n`、`n楼`、`第n楼` 归一化为 `[n]` 原生芯片语法。
 - `SummaryStore` 补充 `delete(siteId, threadId)`（[stores.dart](../../packages/ai_core/lib/src/stores.dart)、[ai_stores.dart](../../packages/forum_store/lib/src/ai_stores.dart)），零表结构迁移，用于自动直入归档后的 `[撤销]` 回滚；外部归档记录以 `model = '外部归档 · <App>'`（或 `'外部归档'`）与 `auditSummary = '来自外部 AI 归档'` 落盘，不计入 Token 用量账本。
+
+## 成员档案 AI 人物画像（Stage 0 预注入与 `[P#]` 跨帖原话溯源）
+
+- [AiFeature](../../packages/ai_core/lib/src/stores.dart) 新增 `memberProfile`；[LivingArtifactKind](../../packages/ai_core/lib/src/living_artifact.dart) 新增 `memberProfile`（ID 规则 `LivingArtifact.memberProfileId(userId) => 'member:$userId'`），`LivingArtifactPayload` 零迁移扩展 `portraitOneLiner` 与 `portraitTags`，`watermarkMs` 记录生成时的 `latestCachedPostAtMs` 供增量提示。
+- [AiCitationCollector](../../packages/ai_core/lib/src/citations.dart) 新增 `registerMemberPost`：按 `postId` 幂等分配稳定自增键 `P1`、`P2`…，存储 `AiCitationKind.floor`、`postId`、`threadId`、`#$floor · $threadTitle` 与引文+正文摘录。
+- [DejavuAgentToolset](../../packages/ai_core/lib/src/agent_tools.dart) 新增 3 个纯 Dart 正交成员工具（全部注册至 `allTools()`、`forIntelligence()`、`forThreadQa()` 与 `forMemberProfile()`，总计 17 个工具；[PromptRegistry](../../packages/ai_core/lib/src/prompt_registry.dart) 新增 `memberProfile`、`memberProfileQa` 及 3 项工具 Schema，总计 46 项 / 关交易扩展 43 项）：
+  - `get_user_activity_stats(user_id)`、`get_user_cached_posts(user_id, role?, board_id?, sort?, limit?, offset?, include_quotes?)`、`search_user_cached_posts(user_id, query, board_id?, role?, limit?)`。
+- [ForumResearchAgent.runMemberProfile](../../packages/ai_core/lib/src/forum_research_agent.dart) 采用 Stage 0 零 Token 预注入（读取 `space.php` 缓存资料 + 本地行为统计 + 预抽样 15 条 `diverse` 跨帖代表发言并登记 `[P1]..[P15]`）；本地 0 条且远端无主题时短路零 Token 诚实披露；稀疏样本引导补调 `get_author_threads` + `peek_thread`；遵循报刊结构（`> **一句话侧写**：` + 维度二级标题 + `## 样本边界说明`）与 `<!--DEJAVU_FOLLOWUPS-->` 同流尾标协议，严格执行隐私红线（禁止猜测真实身份、住址、收入、心理诊断与 MBTI/星座标签）。`runMemberProfileQa` 复用 `qaTurns` 实现多轮带 `[P#]` 溯源追问，失败或取消完整保留既有画像与会话。[回归测试](../../packages/ai_core/test/forum_research_agent_test.dart)

@@ -419,13 +419,27 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
   );
 
   final toolEntries = <(String, AiPromptKey)>[
-    if (scenarioKey == AiPromptKey.threadQa) ...[
+    if (scenarioKey == AiPromptKey.memberProfile ||
+        scenarioKey == AiPromptKey.memberProfileQa) ...[
+      ('get_user_activity_stats', AiPromptKey.toolGetUserActivityStats),
+      ('get_user_cached_posts', AiPromptKey.toolGetUserCachedPosts),
+      ('search_user_cached_posts', AiPromptKey.toolSearchUserCachedPosts),
+      ('get_author_threads', AiPromptKey.toolGetAuthorThreads),
+      ('peek_thread', AiPromptKey.toolPeekThread),
+      ('read_thread_floors', AiPromptKey.toolReadThreadFloors),
+      ('search_local_memory', AiPromptKey.toolSearchLocalMemory),
+      if (webEnabled && !useNative) ('web_search', AiPromptKey.toolWebSearch),
+      if (webEnabled) ('fetch_url', AiPromptKey.toolFetchUrl),
+    ] else if (scenarioKey == AiPromptKey.threadQa) ...[
       ('read_thread_floors', AiPromptKey.toolReadThreadFloors),
       ('search_thread_floors', AiPromptKey.toolSearchThreadFloors),
       ('get_thread_links', AiPromptKey.toolGetThreadLinks),
       ('search_forum_cache', AiPromptKey.toolSearchForumCache),
       ('search_local_memory', AiPromptKey.toolSearchLocalMemory),
       ('get_author_threads', AiPromptKey.toolGetAuthorThreads),
+      ('get_user_activity_stats', AiPromptKey.toolGetUserActivityStats),
+      ('get_user_cached_posts', AiPromptKey.toolGetUserCachedPosts),
+      ('search_user_cached_posts', AiPromptKey.toolSearchUserCachedPosts),
       ('peek_thread', AiPromptKey.toolPeekThread),
       if (webEnabled) ('fetch_url', AiPromptKey.toolFetchUrl),
       if (webEnabled && !useNative) ('web_search', AiPromptKey.toolWebSearch),
@@ -443,6 +457,9 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
       ('search_thread_floors', AiPromptKey.toolSearchThreadFloors),
       ('search_local_memory', AiPromptKey.toolSearchLocalMemory),
       ('get_author_threads', AiPromptKey.toolGetAuthorThreads),
+      ('get_user_activity_stats', AiPromptKey.toolGetUserActivityStats),
+      ('get_user_cached_posts', AiPromptKey.toolGetUserCachedPosts),
+      ('search_user_cached_posts', AiPromptKey.toolSearchUserCachedPosts),
       ('get_reading_footprint', AiPromptKey.toolGetReadingFootprint),
       ('search_forum_cache', AiPromptKey.toolSearchForumCache),
       ('list_board_threads', AiPromptKey.toolListBoardThreads),

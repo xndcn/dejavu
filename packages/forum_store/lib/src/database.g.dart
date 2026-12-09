@@ -15966,6 +15966,10 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     'post_cache_thread_idx',
     'CREATE INDEX post_cache_thread_idx ON post_cache (site_id, thread_id, sort_key)',
   );
+  late final Index postCacheAuthorIdx = Index(
+    'post_cache_author_idx',
+    'CREATE INDEX post_cache_author_idx ON post_cache (site_id, author_id, posted_at_ms)',
+  );
   late final Index aiHotRadarLookupIdx = Index(
     'ai_hot_radar_lookup_idx',
     'CREATE INDEX ai_hot_radar_lookup_idx ON ai_hot_radar (site_id, board_scope, generated_at_ms)',
@@ -16040,6 +16044,7 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     localPostHighlightTable,
     composeDraftTable,
     postCacheThreadIdx,
+    postCacheAuthorIdx,
     aiHotRadarLookupIdx,
     llmUsageLogTsIdx,
     dailyReadLogDateIdx,

@@ -17,6 +17,7 @@ class AiEditorialMarkdownView extends StatefulWidget {
     this.onTapFloorCitation,
     this.citationPreviewBuilder,
     this.onTapThreadTag,
+    this.onTapMemberPostTag,
     this.onTapWebCitation,
     this.citationsByKey = const <String, EditorialCitationData>{},
     this.isStreaming = false,
@@ -28,6 +29,7 @@ class AiEditorialMarkdownView extends StatefulWidget {
   final void Function(int sequenceNumber)? onTapFloorCitation;
   final String? Function(int sequenceNumber)? citationPreviewBuilder;
   final void Function(String tag)? onTapThreadTag;
+  final void Function(String tag)? onTapMemberPostTag;
   final void Function(String key, EditorialCitationData? citation)?
   onTapWebCitation;
 
@@ -54,6 +56,7 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
       widget.isStreaming &&
       widget.onTapFloorCitation == null &&
       widget.onTapThreadTag == null &&
+      widget.onTapMemberPostTag == null &&
       widget.onTapWebCitation == null &&
       widget.citationPreviewBuilder == null &&
       widget.onSelectCitation == null &&
@@ -79,7 +82,7 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
   }
 
   static final RegExp _tokenRegex = RegExp(
-    r'(\*\*[^*]+\*\*|`[^`]+`|\[([^\]]+)\]\((https?://[^\s)]+)\)|\[(\d+)\]|\[(T\d+)\]|\[(W\d+)\])',
+    r'(\*\*[^*]+\*\*|`[^`]+`|\[([^\]]+)\]\((https?://[^\s)]+)\)|\[(\d+)\]|\[(T\d+)\]|\[(W\d+)\]|\[(P\d+)\])',
   );
 
   EditorialCitationData? _findCitationByUrl(String url) {
@@ -98,7 +101,8 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     final seen = <String>{};
     final ordered = <EditorialCitationData>[];
     for (final match in _tokenRegex.allMatches(widget.markdown)) {
-      final key = match.group(4) ?? match.group(5) ?? match.group(6);
+      final key =
+          match.group(4) ?? match.group(5) ?? match.group(6) ?? match.group(7);
       if (key != null) {
         if (!seen.add(key)) continue;
         final data = widget.citationsByKey[key];
@@ -301,6 +305,38 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
       );
       return;
     }
+    if (trimmed.startsWith('> ')) {
+      final quoteContent = trimmed.substring(2).trim();
+      widgets.add(
+        Container(
+          margin: const EdgeInsets.only(top: 4, bottom: 10),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          decoration: BoxDecoration(
+            color: tokens.accentAiSoft,
+            border: Border(
+              left: BorderSide(color: tokens.accentAi, width: 2.5),
+            ),
+          ),
+          child: Text.rich(
+            TextSpan(
+              style: type.readingBody.copyWith(
+                fontSize: (type.bodyFontSize - 0.5).clamp(13.5, 17.5),
+                height: 1.65,
+                color: tokens.inkPrimary,
+              ),
+              children: _parseInlines(
+                quoteContent,
+                tokens,
+                type,
+                orderedCitations,
+                useDesktopPopover,
+              ),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
 
     widgets.add(
       Padding(
@@ -398,6 +434,7 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
       final floorSeqStr = match.group(4);
       final threadTag = match.group(5);
       final webTag = match.group(6);
+      final memberPostTag = match.group(7);
 
       if (linkLabel != null && linkUrl != null) {
         final matched = _findCitationByUrl(linkUrl);
@@ -517,6 +554,27 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
                 fallbackLabel: '[$webTag]',
                 fallbackVoice: EditorialCitationVoice.web,
                 directAction: () => widget.onTapWebCitation?.call(webTag, data),
+                orderedCitations: orderedCitations,
+                useDesktopPopover: useDesktopPopover,
+              ),
+            ),
+          ),
+        );
+      } else if (memberPostTag != null &&
+          (widget.onTapMemberPostTag != null ||
+              widget.onSelectCitation != null ||
+              widget.citationsByKey.containsKey(memberPostTag))) {
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: _buildCitationChip(
+                keyId: memberPostTag,
+                fallbackLabel: '[$memberPostTag]',
+                fallbackVoice: EditorialCitationVoice.floor,
+                directAction: () =>
+                    widget.onTapMemberPostTag?.call(memberPostTag),
                 orderedCitations: orderedCitations,
                 useDesktopPopover: useDesktopPopover,
               ),

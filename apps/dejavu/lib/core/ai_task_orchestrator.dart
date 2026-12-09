@@ -26,7 +26,9 @@ enum AiTaskKind {
   globalQa,
   threadSummary,
   threadQa,
-  threadFollowups;
+  threadFollowups,
+  memberProfile,
+  memberProfileQa;
 
   bool get isIntelligenceHubTask => switch (this) {
     AiTaskKind.dailyDelta ||
@@ -50,6 +52,9 @@ enum AiTaskKind {
     AiTaskKind.threadFollowups => true,
     _ => false,
   };
+
+  bool get isMemberProfileTask =>
+      this == AiTaskKind.memberProfile || this == AiTaskKind.memberProfileQa;
 }
 
 /// Lifecycle state of an [AiManagedTask].
@@ -77,6 +82,8 @@ final class AiTaskTargetRoute {
     this.summaryMode,
     this.focusedPostId,
     this.focusedFloor,
+    this.userId,
+    this.username,
   });
 
   final String? dateKey;
@@ -88,6 +95,8 @@ final class AiTaskTargetRoute {
   final SummaryMode? summaryMode;
   final String? focusedPostId;
   final int? focusedFloor;
+  final String? userId;
+  final String? username;
 
   Map<String, Object?> toJson() => <String, Object?>{
     if (dateKey != null) 'dateKey': dateKey,
@@ -99,6 +108,8 @@ final class AiTaskTargetRoute {
     if (summaryMode != null) 'summaryMode': summaryMode!.name,
     if (focusedPostId != null) 'focusedPostId': focusedPostId,
     if (focusedFloor != null) 'focusedFloor': focusedFloor,
+    if (userId != null) 'userId': userId,
+    if (username != null) 'username': username,
   };
 
   factory AiTaskTargetRoute.fromJson(Map<String, dynamic> json) {
@@ -117,6 +128,8 @@ final class AiTaskTargetRoute {
       summaryMode: mode,
       focusedPostId: json['focusedPostId'] as String?,
       focusedFloor: (json['focusedFloor'] as num?)?.toInt(),
+      userId: json['userId'] as String?,
+      username: json['username'] as String?,
     );
   }
 }
@@ -139,6 +152,8 @@ final class AiTaskReplayPayload {
     this.summaryMode,
     this.forceRegenerate = false,
     this.effort = LlmReasoningEffort.auto,
+    this.userId,
+    this.username,
   });
 
   final String? dateKey;
@@ -154,6 +169,8 @@ final class AiTaskReplayPayload {
   final SummaryMode? summaryMode;
   final bool forceRegenerate;
   final LlmReasoningEffort effort;
+  final String? userId;
+  final String? username;
 
   Map<String, Object?> toJson() => <String, Object?>{
     if (dateKey != null) 'dateKey': dateKey,
@@ -169,6 +186,8 @@ final class AiTaskReplayPayload {
     if (summaryMode != null) 'summaryMode': summaryMode!.name,
     if (forceRegenerate) 'forceRegenerate': forceRegenerate,
     'effort': effort.name,
+    if (userId != null) 'userId': userId,
+    if (username != null) 'username': username,
   };
 
   factory AiTaskReplayPayload.fromJson(Map<String, dynamic> json) {
@@ -195,6 +214,8 @@ final class AiTaskReplayPayload {
         (e) => e.name == effortName,
         orElse: () => LlmReasoningEffort.auto,
       ),
+      userId: json['userId'] as String?,
+      username: json['username'] as String?,
     );
   }
 }
@@ -308,6 +329,8 @@ final class AiManagedTask {
       AiTaskKind.threadSummary => '正在整理全帖脉络…',
       AiTaskKind.threadQa => '正在整理追问回答…',
       AiTaskKind.threadFollowups => '正在刷新推荐追问…',
+      AiTaskKind.memberProfile => '正在统计本地发言与撰写人物志…',
+      AiTaskKind.memberProfileQa => '正在检索成员发言并核验回答…',
     };
   }
 
@@ -579,6 +602,24 @@ final class AiOrchestratorState {
     return null;
   }
 
+  AiManagedTask? runningTaskForMember(String userId) {
+    final profile = tasks[AiTaskOrchestrator.memberProfileKey(userId)];
+    if (profile != null && profile.isRunning) return profile;
+    final qa = tasks[AiTaskOrchestrator.memberProfileQaKey(userId)];
+    if (qa != null && qa.isRunning) return qa;
+    return null;
+  }
+
+  AiManagedTask? latestTaskForMember(String userId) {
+    final profile = tasks[AiTaskOrchestrator.memberProfileKey(userId)];
+    final qa = tasks[AiTaskOrchestrator.memberProfileQaKey(userId)];
+    if (profile == null) return qa;
+    if (qa == null) return profile;
+    if (profile.isRunning && !qa.isRunning) return profile;
+    if (qa.isRunning && !profile.isRunning) return qa;
+    return qa.updatedAtMs >= profile.updatedAtMs ? qa : profile;
+  }
+
   AiOrchestratorState copyWith({
     Map<String, AiManagedTask>? tasks,
     bool? pillCollapsed,
@@ -731,6 +772,9 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   static String threadQaKey(String threadId) => 'thread_qa:$threadId';
   static String threadFollowupsKey(String threadId) =>
       'thread_followups:$threadId';
+  static String memberProfileKey(String userId) => 'member_profile:$userId';
+  static String memberProfileQaKey(String userId) =>
+      'member_profile_qa:$userId';
 
   final Map<String, _ActiveTaskRuntime> _runtimes =
       <String, _ActiveTaskRuntime>{};
@@ -740,6 +784,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   DateTime? _lastProgressPushAt;
   DateTime? _lastDraftSaveAt;
   AiActiveViewContext _viewContext = const AiActiveViewContext();
+  String? _openMemberDossierUserId;
 
   DateTime Function() get _clock => DateTime.now;
   int get _nowMs => _clock().toUtc().millisecondsSinceEpoch;
@@ -836,6 +881,10 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   bool _isUserViewingTask(AiManagedTask task) {
     if (_isBackgrounded) return false;
     final v = _viewContext;
+    if (task.kind.isMemberProfileTask) {
+      return _openMemberDossierUserId != null &&
+          _openMemberDossierUserId == task.targetRoute.userId;
+    }
     if (task.kind.isThreadTask) {
       return v.activeThreadId == task.targetRoute.threadId &&
           v.threadStudioOpen;
@@ -887,6 +936,14 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       hubDossierId: _viewContext.hubDossierId,
       hubTabIsDossiers: _viewContext.hubTabIsDossiers,
     );
+  }
+
+  void setOpenMemberDossier(String? userId) {
+    if (_disposed || !ref.mounted) return;
+    _openMemberDossierUserId = userId;
+    if (userId != null) {
+      _clearUnreadMatchingView();
+    }
   }
 
   void collapsePill() {
@@ -1250,6 +1307,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     final forumCtx = ForumAgentContext(
       repository: repo,
       intelligenceSource: intelSource,
+      profileStatsStore: ref.read(profileStatsStoreProvider),
     );
     return ForumResearchAgent(
       request: EditorialRequest(
@@ -1868,6 +1926,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         final agentForum = ForumAgentContext(
           repository: repo,
           intelligenceSource: intelSource,
+          profileStatsStore: ref.read(profileStatsStoreProvider),
           currentThreadId: threadId,
           currentThreadPosts: loaded.posts,
           currentPostIdsBySequence: seqMap,
@@ -2031,6 +2090,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         final agentForum = ForumAgentContext(
           repository: repo,
           intelligenceSource: intelSource,
+          profileStatsStore: ref.read(profileStatsStoreProvider),
           currentThreadId: threadId,
           currentThreadPosts: loaded.posts,
           currentPostIdsBySequence: seqMap,
@@ -2179,6 +2239,148 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     return slot;
   }
 
+  AiTaskStartResult startMemberProfile({
+    required String userId,
+    required String username,
+    LlmReasoningEffort? effort,
+    LlmProviderBuilder? providerBuilder,
+  }) {
+    final taskId = memberProfileKey(userId);
+    final slot = _checkSlotAndDedup(taskId);
+    if (slot.status != AiTaskStartStatus.started) return slot;
+
+    final settings = ref.read(appSettingsProvider);
+    final effectiveEffort = effort ?? settings.llmReasoningEffort;
+    final provider = _createProvider(
+      settings,
+      featureTag: 'memberProfile',
+      effort: effectiveEffort,
+      providerBuilder: providerBuilder,
+    );
+    if (provider == null) {
+      return const AiTaskStartResult(
+        status: AiTaskStartStatus.unconfigured,
+        message: '尚未配置 AI 模型密钥，请前往「设置 → AI 引擎」完成配置。',
+      );
+    }
+
+    final displayName = username.trim().isEmpty
+        ? 'UID $userId'
+        : username.trim();
+    final task = _createInitialTask(
+      id: taskId,
+      kind: AiTaskKind.memberProfile,
+      title: '人物画像 · $displayName',
+      shortTitle: _clipTitle(displayName, 10),
+      targetRoute: AiTaskTargetRoute(userId: userId, username: displayName),
+      effort: effectiveEffort,
+      initialHeadline: '正在统计本地发言与抽样分析…',
+      replayPayload: AiTaskReplayPayload(
+        userId: userId,
+        username: displayName,
+        effort: effectiveEffort,
+      ),
+    );
+    _launchTask(
+      task: task,
+      provider: provider,
+      runner: (runtime) async {
+        final agent = _buildResearchAgent(settings, provider: provider);
+        final webOn = settings.toWebSearchConfig().isEnabled;
+        final artifact = await agent.runMemberProfile(
+          userId: userId,
+          username: displayName,
+          webSearchEnabled: webOn,
+          cancelToken: runtime.cancelToken,
+          onLedger: (s) => _onLedger(taskId, s, effectiveEffort),
+          onDelta: (d) {
+            _ensureStreamingPhase(taskId, '正在撰写人物志…', effectiveEffort);
+            _onStreamDelta(taskId, d);
+          },
+          onToolSkipRequested: runtime.skippedTools.contains,
+        );
+        _completeTask(taskId, resultArtifact: artifact);
+      },
+    );
+    return slot;
+  }
+
+  AiTaskStartResult startMemberProfileQa({
+    required String userId,
+    required String username,
+    required String question,
+    LivingArtifact? existingProfile,
+    LlmReasoningEffort? effort,
+    LlmProviderBuilder? providerBuilder,
+  }) {
+    final q = question.trim();
+    if (q.isEmpty) {
+      return const AiTaskStartResult(status: AiTaskStartStatus.unconfigured);
+    }
+    final taskId = memberProfileQaKey(userId);
+    final slot = _checkSlotAndDedup(taskId);
+    if (slot.status != AiTaskStartStatus.started) return slot;
+
+    final settings = ref.read(appSettingsProvider);
+    final effectiveEffort = effort ?? settings.llmReasoningEffort;
+    final provider = _createProvider(
+      settings,
+      featureTag: 'memberProfileQa',
+      effort: effectiveEffort,
+      providerBuilder: providerBuilder,
+    );
+    if (provider == null) {
+      return const AiTaskStartResult(
+        status: AiTaskStartStatus.unconfigured,
+        message: '尚未配置 AI 模型密钥，请前往「设置 → AI 引擎」完成配置。',
+      );
+    }
+
+    final displayName = username.trim().isEmpty
+        ? 'UID $userId'
+        : username.trim();
+    final task = _createInitialTask(
+      id: taskId,
+      kind: AiTaskKind.memberProfileQa,
+      title: '追问 $displayName：${_clipTitle(q, 14)}',
+      shortTitle: _clipTitle(displayName, 10),
+      targetRoute: AiTaskTargetRoute(userId: userId, username: displayName),
+      effort: effectiveEffort,
+      initialHeadline: '正在检索该成员发言并核验回答…',
+      activeQuestion: q,
+      replayPayload: AiTaskReplayPayload(
+        userId: userId,
+        username: displayName,
+        question: q,
+        effort: effectiveEffort,
+      ),
+    );
+    _launchTask(
+      task: task,
+      provider: provider,
+      runner: (runtime) async {
+        final agent = _buildResearchAgent(settings, provider: provider);
+        final webOn = settings.toWebSearchConfig().isEnabled;
+        final updated = await agent.runMemberProfileQa(
+          userId: userId,
+          username: displayName,
+          question: q,
+          existingProfile: existingProfile,
+          webSearchEnabled: webOn,
+          cancelToken: runtime.cancelToken,
+          onLedger: (s) => _onLedger(taskId, s, effectiveEffort),
+          onDelta: (d) {
+            _ensureStreamingPhase(taskId, '正在整理溯源回答…', effectiveEffort);
+            _onStreamDelta(taskId, d);
+          },
+          onToolSkipRequested: runtime.skippedTools.contains,
+        );
+        _completeTask(taskId, resultArtifact: updated);
+      },
+    );
+    return slot;
+  }
+
   /// Re-runs an interrupted task from its persisted [AiTaskReplayPayload].
   Future<AiTaskStartResult> replayInterruptedTask(
     String taskId, {
@@ -2293,6 +2495,21 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           threadId: payload.threadId ?? task.targetRoute.threadId ?? '',
           threadTitle: payload.threadTitle ?? task.title,
           boardId: payload.boardId ?? task.targetRoute.boardId,
+          providerBuilder: providerBuilder,
+        );
+      case AiTaskKind.memberProfile:
+        return startMemberProfile(
+          userId: payload.userId ?? task.targetRoute.userId ?? '',
+          username: payload.username ?? task.targetRoute.username ?? '',
+          effort: payload.effort,
+          providerBuilder: providerBuilder,
+        );
+      case AiTaskKind.memberProfileQa:
+        return startMemberProfileQa(
+          userId: payload.userId ?? task.targetRoute.userId ?? '',
+          username: payload.username ?? task.targetRoute.username ?? '',
+          question: payload.question ?? '',
+          effort: payload.effort,
           providerBuilder: providerBuilder,
         );
     }

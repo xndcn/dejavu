@@ -11,6 +11,7 @@ class ForumAgentContext extends AgentForumContext {
   ForumAgentContext({
     required this.repository,
     required this.intelligenceSource,
+    this.profileStatsStore,
     this.currentThreadId,
     this.currentThreadPosts = const <Post>[],
     this.currentPostIdsBySequence = const <int, String>{},
@@ -18,7 +19,7 @@ class ForumAgentContext extends AgentForumContext {
 
   final ForumRepository repository;
   final ForumIntelligenceSource intelligenceSource;
-
+  final ProfileStatsStore? profileStatsStore;
   @override
   final String? currentThreadId;
 
@@ -530,4 +531,136 @@ class ForumAgentContext extends AgentForumContext {
       rethrow;
     }
   }
+
+  @override
+  Future<AgentMemberActivityStats> getUserActivityStats(String userId) async {
+    final store = profileStatsStore;
+    if (store == null) return AgentMemberActivityStats(userId: userId);
+    final stats = await store.loadMemberActivityStats(siteId, userId);
+    return AgentMemberActivityStats(
+      userId: stats.userId,
+      profile: stats.profile,
+      cachedTotalPosts: stats.cachedTotalPosts,
+      starterOpCount: stats.starterOpCount,
+      opReplyCount: stats.opReplyCount,
+      otherReplyCount: stats.otherReplyCount,
+      distinctThreadCount: stats.distinctThreadCount,
+      coverageRatio: stats.coverageRatio,
+      earliestPostAt: stats.earliestPostAt,
+      latestPostAt: stats.latestPostAt,
+      boardBreakdown: <AgentMemberBoardStat>[
+        for (final b in stats.boardBreakdown)
+          AgentMemberBoardStat(
+            boardId: b.boardId,
+            boardName: b.boardName,
+            totalPosts: b.totalPosts,
+            starterOpCount: b.starterOpCount,
+            replyCount: b.replyCount,
+          ),
+      ],
+      hourlyCounts: stats.hourlyCounts,
+      avgChars: stats.avgChars,
+      medianChars: stats.medianChars,
+      quoteReplyRatio: stats.quoteReplyRatio,
+      imagePostRatio: stats.imagePostRatio,
+      editRatio: stats.editRatio,
+      topClients: stats.topClients,
+      topParticipatedThreads: <AgentMemberThreadStat>[
+        for (final t in stats.topParticipatedThreads)
+          AgentMemberThreadStat(
+            threadId: t.threadId,
+            boardId: t.boardId,
+            boardName: t.boardName,
+            threadTitle: t.threadTitle,
+            postCount: t.postCount,
+            latestPostAt: t.latestPostAt,
+            isAuthorOp: t.isAuthorOp,
+          ),
+      ],
+      latestCachedPostAtMs: stats.latestCachedPostAtMs,
+    );
+  }
+
+  @override
+  Future<List<AgentMemberCachedPost>> getUserCachedPosts(
+    String userId, {
+    String role = 'all',
+    String? boardId,
+    String sort = 'diverse',
+    int limit = 15,
+    int offset = 0,
+  }) async {
+    final store = profileStatsStore;
+    if (store == null) return const <AgentMemberCachedPost>[];
+    final roleFilter = switch (role) {
+      'op' => MemberPostRoleFilter.op,
+      'reply' => MemberPostRoleFilter.reply,
+      _ => MemberPostRoleFilter.all,
+    };
+    final sortMode = switch (sort) {
+      'recent' => MemberPostSort.recent,
+      'longest' => MemberPostSort.longest,
+      _ => MemberPostSort.diverse,
+    };
+    final posts = await store.loadMemberCachedPosts(
+      siteId,
+      userId,
+      role: roleFilter,
+      boardId: boardId,
+      sort: sortMode,
+      limit: limit,
+      offset: offset,
+    );
+    return _mapMemberPosts(posts);
+  }
+
+  @override
+  Future<List<AgentMemberCachedPost>> searchUserCachedPosts(
+    String userId, {
+    required String query,
+    String? boardId,
+    String role = 'all',
+    int limit = 15,
+  }) async {
+    final store = profileStatsStore;
+    if (store == null) return const <AgentMemberCachedPost>[];
+    final roleFilter = switch (role) {
+      'op' => MemberPostRoleFilter.op,
+      'reply' => MemberPostRoleFilter.reply,
+      _ => MemberPostRoleFilter.all,
+    };
+    final posts = await store.loadMemberCachedPosts(
+      siteId,
+      userId,
+      role: roleFilter,
+      boardId: boardId,
+      sort: MemberPostSort.recent,
+      query: query,
+      limit: limit,
+    );
+    return _mapMemberPosts(posts);
+  }
+
+  static List<AgentMemberCachedPost> _mapMemberPosts(
+    List<CachedMemberPost> posts,
+  ) => <AgentMemberCachedPost>[
+    for (final p in posts)
+      AgentMemberCachedPost(
+        postId: p.postId,
+        threadId: p.threadId,
+        boardId: p.boardId,
+        boardName: p.boardName,
+        threadTitle: p.threadTitle,
+        floor: p.floor,
+        role: p.role.name,
+        postedAt: p.postedAt,
+        editedAt: p.editedAt,
+        clientTag: p.clientTag,
+        plainText: p.plainText,
+        quotedAuthor: p.quotedAuthor,
+        quotedExcerpt: p.quotedExcerpt,
+        imageCount: p.imageCount,
+        charCount: p.charCount,
+      ),
+  ];
 }

@@ -42,6 +42,7 @@ String _featureLabel(AiFeature feature) => switch (feature) {
   AiFeature.dailyChronicle => '每日活版时间轴',
   AiFeature.livingDossier => '深度专题研究',
   AiFeature.forumGlobalQa => '全站随手问',
+  AiFeature.memberProfile => '人物画像',
   AiFeature.dailyRecap => '历史个人回顾',
   AiFeature.watchlistRadar => '关注雷达（归档）',
   AiFeature.topicBroadsheet => '社区专题（归档）',

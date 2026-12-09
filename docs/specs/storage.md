@@ -1,6 +1,6 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v14（新增受保护表 `local_post_highlight` 与 `local_post_note.explicit_bookmark`，支撑多色句级划线、隐式/显式快照共存与 0ms 跨表检索）
+> 状态：Schema v15（为 `post_cache` 补建 `(site_id, author_id, posted_at_ms)` 作者查询索引，新增纯本地成员发言与行为统计查询）
 > 核对日期：2026-12-09
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
@@ -8,13 +8,13 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 24 表定义与数据库（Schema v14，支持 v1–v13 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart` |
+| Drift 24 表定义与数据库（Schema v15，支持 v1–v14 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart` |
 | 主题收藏镜像、本机楼层永久快照与多色划线存储（`CollectionsStore`） | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) | `packages/forum_store/test/collections_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | `ForumRepository.resolveReplyLanding` 按已存打开时间跨页找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
 | 按楼层 ID 批量读取缓存及按版本重解析 | [`ForumRepository.loadCachedPostsByIds`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart`、`apps/dejavu/test/reader_test.dart` |
 | 按页号一次性读取主题全部本地稀疏缓存页（零网络、删楼过滤、重叠按新页覆盖） | [`ForumRepository.loadCachedThreadPages`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
-| 本地阅读洞察、足迹、成员本地交集与档案 SWR 缓存 | [`profile_stats_store.dart`](../../packages/forum_store/lib/src/profile_stats_store.dart) | `packages/forum_store/test/profile_stats_store_test.dart` |
+| 本地阅读洞察、足迹、成员全量发言库/行为统计、成员本地交集与档案 SWR 缓存 | [`profile_stats_store.dart`](../../packages/forum_store/lib/src/profile_stats_store.dart) | `packages/forum_store/test/profile_stats_store_test.dart` |
 | 编辑/删除区间校正与免网重解析 | [`page_reconciler.dart`](../../packages/forum_store/lib/src/page_reconciler.dart)、[`reparser.dart`](../../packages/forum_store/lib/src/reparser.dart) | `forum_store_test.dart` |
 | 并发调度与统一预取 | [`request_scheduler.dart`](../../packages/forum_store/lib/src/request_scheduler.dart)、[`prefetcher.dart`](../../packages/forum_store/lib/src/prefetcher.dart) | `forum_store_test.dart` |
 | 容量淘汰与历史清理 | [`cache_evictor.dart`](../../packages/forum_store/lib/src/cache_evictor.dart) | `forum_store_test.dart` |
@@ -103,3 +103,12 @@
 - Schema v14 新增受保护表 `local_post_highlight`（主键 `id`，索引 `local_post_highlight_post_idx(site_id, post_id)`、`local_post_highlight_thread_idx(site_id, thread_id)`），并在 `local_post_note` 新增默认 `true` 的 `explicit_bookmark` 列；v1–v13 → v14 无损升级迁移使所有老版楼层快照保持 `explicit_bookmark = 1`。[tables.dart](../../packages/forum_store/lib/src/tables.dart) · [database.dart](../../packages/forum_store/lib/src/database.dart)
 - **永不淘汰白名单与只读保护**：`local_post_highlight` 列入 `kProtectedTables`（[storage_inspector.dart](../../packages/forum_store/lib/src/storage_inspector.dart)），免疫 `CacheEvictor`（200 MiB）与 `HistoryPruner` 并在调试台只读标注为「本机楼层多色划线与句级批注」。
 - [CollectionsStore](../../packages/forum_store/lib/src/collections_store.dart) 全部划线写入走单事务：`upsertHighlight` 在目标楼尚无快照时同事务创建 `explicitBookmark = false` 隐式防删改快照，已有快照时保持 `explicitBookmark` 与 `noteText` 不变；提供 `updateHighlightColor`、`updateHighlightNote`、`deleteHighlight`（返回 `DeletedHighlightResult` 标明隐式空快照供撤销或清理）、`setExplicitBookmark`、`watchHighlightsForThread`、`watchHighlightsForPost`、`watchNoteHighlightRailCounts` 与 `watchNotesWithHighlights`（0ms SQLite 跨表检索同时命中 `local_post_note` 与 `local_post_highlight` 的 `exact_text`/`note_text`，支持版块/有批注/仅整楼/4 纯色筛选）。[回归测试](../../packages/forum_store/test/collections_store_test.dart)
+
+## Schema v15 与成员本地全量发言库（`ProfileStatsStore`）
+
+- Schema v15 为 `post_cache` 补建复合索引 `post_cache_author_idx(site_id, author_id, posted_at_ms)`（`onUpgrade(from < 15)` 与 `beforeOpen` 均幂等执行 `CREATE INDEX IF NOT EXISTS`），支撑按作者毫秒级扫描全部本地缓存发帖与回帖；`CacheEvictor` 仍仅淘汰 `post_cache` 与 `thread_page`，`ai_living_artifact` 中的成员画像（`member:<userId>`）永久受保护。[tables.dart](../../packages/forum_store/lib/src/tables.dart) · [database.dart](../../packages/forum_store/lib/src/database.dart)
+- [ProfileStatsStore](../../packages/forum_store/lib/src/profile_stats_store.dart) 新增纯本地成员发言与统计接口（严禁网络调用，排除 `is_deleted = 1`）：
+  - **三分类口径**：`starterOp`（`floor == 1`）、`opReply`（`floor > 1 && threadMeta.authorId == post.authorId`）、`otherReply`（`floor > 1 && threadMeta.authorId != post.authorId`）；`quoteReplyRatio` 分母使用全部 `floor > 1`（含楼主自回与他帖回帖），分子统计含 `QuoteBlock` 的条数。
+  - `loadMemberActivityStats(siteId, userId)` 聚合缓存总数、三分类计数、跨帖数、相对 `space.php` 总发帖覆盖率、时间跨度、版块分布、24h 本地小时分布、平均/中位字数、引用互动率/带图率/编辑率、常用终端、高频参与主题与 `latestCachedPostAtMs` 增量水位。
+  - `loadMemberCachedPosts(siteId, userId, {role, boardId, sort, query, limit, offset})` 支持 `recent`、`longest` 与 `diverse`（按 `threadId` 分组、组内优先 `charCount >= 10` 并按 `min(charCount, 400)` 降序、各组按最新时间倒序后跨组 Round-Robin 轮询抽样，防单帖吵架回复淹没画像）及多词空格 AND 搜索（匹配标题、正文与引用摘录）。
+  - `countNewMemberPostsSince(siteId, userId, sinceMs)` 支撑成员档案页增量更新提示。[回归测试](../../packages/forum_store/test/profile_stats_store_test.dart)

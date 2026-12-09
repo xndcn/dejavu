@@ -134,6 +134,133 @@ final class AgentMemoryEntry {
   final String? artifactId;
 }
 
+/// Pure-Dart representation of a cached member post exposed to agent tools
+/// without coupling `ai_core` to `forum_store`.
+final class AgentMemberCachedPost {
+  const AgentMemberCachedPost({
+    required this.postId,
+    required this.threadId,
+    required this.boardId,
+    required this.boardName,
+    required this.threadTitle,
+    required this.floor,
+    required this.role,
+    required this.postedAt,
+    this.editedAt,
+    this.clientTag,
+    required this.plainText,
+    this.quotedAuthor,
+    this.quotedExcerpt,
+    required this.imageCount,
+    required this.charCount,
+  });
+
+  final String postId;
+  final String threadId;
+  final String boardId;
+  final String boardName;
+  final String threadTitle;
+  final int? floor;
+
+  /// One of `'starterOp'`, `'opReply'`, `'otherReply'`.
+  final String role;
+  final DateTime postedAt;
+  final DateTime? editedAt;
+  final String? clientTag;
+  final String plainText;
+  final String? quotedAuthor;
+  final String? quotedExcerpt;
+  final int imageCount;
+  final int charCount;
+}
+
+/// Per-board breakdown inside [AgentMemberActivityStats].
+final class AgentMemberBoardStat {
+  const AgentMemberBoardStat({
+    required this.boardId,
+    required this.boardName,
+    required this.totalPosts,
+    required this.starterOpCount,
+    required this.replyCount,
+  });
+
+  final String boardId;
+  final String boardName;
+  final int totalPosts;
+  final int starterOpCount;
+  final int replyCount;
+}
+
+/// Top participated thread entry inside [AgentMemberActivityStats].
+final class AgentMemberThreadStat {
+  const AgentMemberThreadStat({
+    required this.threadId,
+    required this.boardId,
+    required this.boardName,
+    required this.threadTitle,
+    required this.postCount,
+    required this.latestPostAt,
+    required this.isAuthorOp,
+  });
+
+  final String threadId;
+  final String boardId;
+  final String boardName;
+  final String threadTitle;
+  final int postCount;
+  final DateTime latestPostAt;
+  final bool isAuthorOp;
+}
+
+/// Pure-Dart local behavioral statistics summary for a forum member.
+final class AgentMemberActivityStats {
+  const AgentMemberActivityStats({
+    required this.userId,
+    this.profile,
+    this.cachedTotalPosts = 0,
+    this.starterOpCount = 0,
+    this.opReplyCount = 0,
+    this.otherReplyCount = 0,
+    this.distinctThreadCount = 0,
+    this.coverageRatio,
+    this.earliestPostAt,
+    this.latestPostAt,
+    this.boardBreakdown = const <AgentMemberBoardStat>[],
+    this.hourlyCounts = const <int>[],
+    this.avgChars = 0,
+    this.medianChars = 0,
+    this.quoteReplyRatio = 0,
+    this.imagePostRatio = 0,
+    this.editRatio = 0,
+    this.topClients = const <({String client, int count})>[],
+    this.topParticipatedThreads = const <AgentMemberThreadStat>[],
+    this.latestCachedPostAtMs = 0,
+  });
+
+  final String userId;
+  final UserProfile? profile;
+  final int cachedTotalPosts;
+  final int starterOpCount;
+  final int opReplyCount;
+  final int otherReplyCount;
+  final int distinctThreadCount;
+  final double? coverageRatio;
+  final DateTime? earliestPostAt;
+  final DateTime? latestPostAt;
+  final List<AgentMemberBoardStat> boardBreakdown;
+  final List<int> hourlyCounts;
+  final double avgChars;
+  final int medianChars;
+  final double quoteReplyRatio;
+  final double imagePostRatio;
+  final double editRatio;
+  final List<({String client, int count})> topClients;
+  final List<AgentMemberThreadStat> topParticipatedThreads;
+  final int latestCachedPostAtMs;
+
+  int get totalReplyCount => opReplyCount + otherReplyCount;
+}
+
 abstract class AgentForumContext {
   String get siteId;
   BoardCatalog get catalog;
@@ -273,6 +400,29 @@ abstract class AgentForumContext {
     })
   >
   readingFootprint(String dateKey, {int minReplyDelta = 5});
+
+  /// Pure-local member activity & behavioral statistics from cached posts.
+  Future<AgentMemberActivityStats> getUserActivityStats(String userId) async =>
+      AgentMemberActivityStats(userId: userId);
+
+  /// Pure-local cached posts (OP + replies) authored by [userId].
+  Future<List<AgentMemberCachedPost>> getUserCachedPosts(
+    String userId, {
+    String role = 'all',
+    String? boardId,
+    String sort = 'diverse',
+    int limit = 15,
+    int offset = 0,
+  }) async => const <AgentMemberCachedPost>[];
+
+  /// Pure-local keyword search across all cached posts authored by [userId].
+  Future<List<AgentMemberCachedPost>> searchUserCachedPosts(
+    String userId, {
+    required String query,
+    String? boardId,
+    String role = 'all',
+    int limit = 15,
+  }) async => const <AgentMemberCachedPost>[];
 }
 
 /// Extracted link / embed item from Content IR (`TextRun.href` / `EmbedBlock.url`).
@@ -495,6 +645,9 @@ class DejavuAgentToolset {
     searchForumCacheTool(),
     searchLocalMemoryTool(),
     getAuthorThreadsTool(),
+    getUserActivityStatsTool(),
+    getUserCachedPostsTool(),
+    searchUserCachedPostsTool(),
     peekThreadTool(),
     if (webEnabled) fetchUrlTool(),
     if (webEnabled) webSearchTool(),
@@ -513,7 +666,7 @@ class DejavuAgentToolset {
     if (webEnabled) webSearchTool(),
   ];
 
-  /// Full 11-group orthogonal toolset assembled for unified `ForumResearchAgent`
+  /// Full orthogonal toolset assembled for unified `ForumResearchAgent`
   /// (Daily Chronicle, Historical Recap, Living Dossiers, Global Forum Q&A).
   List<gk.Tool<dynamic, dynamic>> forIntelligence({required bool webEnabled}) =>
       [
@@ -524,6 +677,9 @@ class DejavuAgentToolset {
         searchThreadFloorsTool(),
         searchLocalMemoryTool(),
         getAuthorThreadsTool(),
+        getUserActivityStatsTool(),
+        getUserCachedPostsTool(),
+        searchUserCachedPostsTool(),
         getReadingFootprintTool(),
         searchForumCacheTool(),
         listBoardThreadsTool(),
@@ -532,6 +688,21 @@ class DejavuAgentToolset {
         if (webEnabled) webSearchTool(),
         if (webEnabled) fetchUrlTool(),
       ];
+
+  /// Focused toolset assembled for Member Dossier AI Profile & Q&A.
+  List<gk.Tool<dynamic, dynamic>> forMemberProfile({
+    required bool webEnabled,
+  }) => [
+    getUserActivityStatsTool(),
+    getUserCachedPostsTool(),
+    searchUserCachedPostsTool(),
+    getAuthorThreadsTool(),
+    peekThreadTool(),
+    readThreadFloorsTool(),
+    searchLocalMemoryTool(),
+    if (webEnabled) webSearchTool(),
+    if (webEnabled) fetchUrlTool(),
+  ];
 
   /// All registered orthogonal tools (useful for testing & inspection).
   List<gk.Tool<dynamic, dynamic>> allTools() => [
@@ -542,6 +713,9 @@ class DejavuAgentToolset {
     searchThreadFloorsTool(),
     searchLocalMemoryTool(),
     getAuthorThreadsTool(),
+    getUserActivityStatsTool(),
+    getUserCachedPostsTool(),
+    searchUserCachedPostsTool(),
     getReadingFootprintTool(),
     searchForumCacheTool(),
     listBoardThreadsTool(),
@@ -2057,6 +2231,393 @@ class DejavuAgentToolset {
         }
       },
     );
+  }
+
+  // 15. get_user_activity_stats(user_id)
+  gk.Tool<Map<String, dynamic>, Map<String, dynamic>>
+  getUserActivityStatsTool() {
+    final spec = _toolSpec(
+      AiPromptKey.toolGetUserActivityStats,
+      '纯本地零网络统计指定坛友在本地缓存中的完整发言与行为基线（含开帖/楼主自回/他帖回帖构成、版块分布、24h 活跃时段、字数中位数、引用互动率、带图率、编辑率与常驻主题）。',
+      <String, Object?>{
+        'user_id': <String, Object?>{
+          'type': 'string',
+          'description': '目标坛友数字 UID',
+        },
+      },
+      required: const <String>['user_id'],
+    );
+    return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
+      name: 'get_user_activity_stats',
+      description: spec.description,
+      inputSchema: spec.schema,
+      fn: (input, ctx) async {
+        cancelToken.throwIfCancelled();
+        final userId = input['user_id']?.toString().trim() ?? '';
+        if (userId.isEmpty || int.tryParse(userId) == null) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': '无效 user_id，请传入坛友数字 UID。',
+          });
+        }
+        final stats = await forum.getUserActivityStats(userId);
+        final topHours = _topActiveHours(stats.hourlyCounts);
+        return gk.ToolResult.response(<String, dynamic>{
+          'ok': true,
+          'user_id': userId,
+          if (stats.profile != null)
+            'profile': <String, dynamic>{
+              'username': stats.profile!.username,
+              if (stats.profile!.displayTitle != null)
+                'title': stats.profile!.displayTitle,
+              if (stats.profile!.userGroup != null)
+                'group': stats.profile!.userGroup,
+              if (stats.profile!.postCount > 0)
+                'total_posts': stats.profile!.postCount,
+              if (stats.profile!.digestCount > 0)
+                'digest_count': stats.profile!.digestCount,
+              if (stats.profile!.registeredAt != null)
+                'registered_at': _ymd(stats.profile!.registeredAt!),
+            },
+          'cached_total_posts': stats.cachedTotalPosts,
+          'starter_op_count': stats.starterOpCount,
+          'op_reply_count': stats.opReplyCount,
+          'other_reply_count': stats.otherReplyCount,
+          'distinct_thread_count': stats.distinctThreadCount,
+          if (stats.coverageRatio != null)
+            'coverage_ratio': double.parse(
+              stats.coverageRatio!.toStringAsFixed(4),
+            ),
+          if (stats.earliestPostAt != null)
+            'earliest_post_at': _ymd(stats.earliestPostAt!.toLocal()),
+          if (stats.latestPostAt != null)
+            'latest_post_at': _ymd(stats.latestPostAt!.toLocal()),
+          'avg_chars': stats.avgChars.round(),
+          'median_chars': stats.medianChars,
+          'quote_reply_ratio': double.parse(
+            stats.quoteReplyRatio.toStringAsFixed(3),
+          ),
+          'image_post_ratio': double.parse(
+            stats.imagePostRatio.toStringAsFixed(3),
+          ),
+          'edit_ratio': double.parse(stats.editRatio.toStringAsFixed(3)),
+          'peak_hours': topHours,
+          'boards': <Map<String, dynamic>>[
+            for (final b in stats.boardBreakdown.take(8))
+              <String, dynamic>{
+                'board_id': b.boardId,
+                'board': b.boardName,
+                'total': b.totalPosts,
+                'op': b.starterOpCount,
+                'reply': b.replyCount,
+              },
+          ],
+          'top_clients': <Map<String, dynamic>>[
+            for (final c in stats.topClients)
+              <String, dynamic>{'client': c.client, 'count': c.count},
+          ],
+          'top_threads': <Map<String, dynamic>>[
+            for (final t in stats.topParticipatedThreads.take(6))
+              <String, dynamic>{
+                'thread_id': t.threadId,
+                'board': t.boardName,
+                'title': t.threadTitle,
+                'posts': t.postCount,
+                'is_op': t.isAuthorOp,
+              },
+          ],
+          'summary':
+              '本地统计 UID $userId：共 ${stats.cachedTotalPosts} 条发言（${stats.starterOpCount} 主题 + ${stats.totalReplyCount} 回帖，跨 ${stats.distinctThreadCount} 帖）',
+          'artifacts': <String>[
+            '${stats.cachedTotalPosts}条发言',
+            '跨${stats.distinctThreadCount}帖',
+          ],
+        });
+      },
+    );
+  }
+
+  // 16. get_user_cached_posts(user_id, role?, board_id?, sort?, limit?, offset?, include_quotes?)
+  gk.Tool<Map<String, dynamic>, Map<String, dynamic>> getUserCachedPostsTool() {
+    final spec = _toolSpec(
+      AiPromptKey.toolGetUserCachedPosts,
+      '纯本地零网络读取指定坛友的缓存发言（支持全量/仅回帖/仅主题、跨帖分层抽样 diverse / 最新 recent / 最长 longest 排序），返回压缩正文、原帖标题、楼层与引用摘录，并登记 [P#] 与 [T#] 证据。可用版块：{{board_list}}。',
+      <String, Object?>{
+        'user_id': <String, Object?>{
+          'type': 'string',
+          'description': '目标坛友数字 UID',
+        },
+        'role': <String, Object?>{
+          'type': 'string',
+          'enum': ['all', 'reply', 'op'],
+          'description': '发言角色筛选：all=全部、reply=仅回帖、op=仅主题首楼',
+        },
+        'board_id': <String, Object?>{
+          'type': 'string',
+          'description': '可选版块 ID 或版块名称（例如：{{board_list}}）',
+        },
+        'sort': <String, Object?>{
+          'type': 'string',
+          'enum': ['diverse', 'recent', 'longest'],
+          'description': '抽样/排序方式：diverse=跨帖轮询均衡抽样、recent=最新优先、longest=长文优先',
+        },
+        'limit': <String, Object?>{
+          'type': 'integer',
+          'minimum': 1,
+          'maximum': 30,
+          'description': '单次返回条数（1–30，默认 15）',
+        },
+        'offset': <String, Object?>{
+          'type': 'integer',
+          'minimum': 0,
+          'description': '分页偏移量（默认 0）',
+        },
+        'include_quotes': <String, Object?>{
+          'type': 'boolean',
+          'description': '是否附带所引用的上文摘录（默认 true）',
+        },
+      },
+      required: const <String>['user_id'],
+    );
+    return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
+      name: 'get_user_cached_posts',
+      description: spec.description,
+      inputSchema: spec.schema,
+      fn: (input, ctx) async {
+        cancelToken.throwIfCancelled();
+        final userId = input['user_id']?.toString().trim() ?? '';
+        if (userId.isEmpty || int.tryParse(userId) == null) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': '无效 user_id，请传入坛友数字 UID。',
+          });
+        }
+        final rawRole = (input['role']?.toString().trim() ?? 'all')
+            .toLowerCase();
+        final role = const <String>{'all', 'reply', 'op'}.contains(rawRole)
+            ? rawRole
+            : 'all';
+        final rawSort = (input['sort']?.toString().trim() ?? 'diverse')
+            .toLowerCase();
+        final sort =
+            const <String>{'diverse', 'recent', 'longest'}.contains(rawSort)
+            ? rawSort
+            : 'diverse';
+        final boardRes = _resolveBoardId(
+          input['board_id']?.toString() ?? '',
+          allowEmpty: true,
+        );
+        if (boardRes.error != null) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': boardRes.error,
+          });
+        }
+        final limit = ((input['limit'] as num?)?.toInt() ?? 15).clamp(1, 30);
+        final offset = ((input['offset'] as num?)?.toInt() ?? 0).clamp(
+          0,
+          10000,
+        );
+        final includeQuotes = input['include_quotes'] != false;
+
+        final posts = await forum.getUserCachedPosts(
+          userId,
+          role: role,
+          boardId: boardRes.boardId,
+          sort: sort,
+          limit: limit,
+          offset: offset,
+        );
+        final items = _encodeMemberPostsWithCitations(
+          posts,
+          includeQuotes: includeQuotes,
+        );
+        return gk.ToolResult.response(<String, dynamic>{
+          'ok': true,
+          'user_id': userId,
+          'role': role,
+          'sort': sort,
+          'count': items.length,
+          'posts': items,
+          'summary': items.isEmpty
+              ? '未找到符合条件的本地缓存发言'
+              : '已读取 ${items.length} 条本地发言（$sort · $role）',
+          'artifacts': <String>[
+            if (items.isNotEmpty) '${items.length}条发言($sort)',
+          ],
+        });
+      },
+    );
+  }
+
+  // 17. search_user_cached_posts(user_id, query, board_id?, role?, limit?)
+  gk.Tool<Map<String, dynamic>, Map<String, dynamic>>
+  searchUserCachedPostsTool() {
+    final spec = _toolSpec(
+      AiPromptKey.toolSearchUserCachedPosts,
+      '按关键词（多词空格 AND）纯本地零网络检索指定坛友的全部缓存发言（匹配原帖标题、正文与引用摘录），返回 [P#] 证据用于跨帖双重印证。可用版块：{{board_list}}。',
+      <String, Object?>{
+        'user_id': <String, Object?>{
+          'type': 'string',
+          'description': '目标坛友数字 UID',
+        },
+        'query': <String, Object?>{
+          'type': 'string',
+          'description': '检索关键词（支持多词空格 AND 匹配标题、正文和引文）',
+        },
+        'board_id': <String, Object?>{
+          'type': 'string',
+          'description': '可选版块 ID 或版块名称（例如：{{board_list}}）',
+        },
+        'role': <String, Object?>{
+          'type': 'string',
+          'enum': ['all', 'reply', 'op'],
+          'description': '发言角色筛选：all=全部、reply=仅回帖、op=仅主题首楼',
+        },
+        'limit': <String, Object?>{
+          'type': 'integer',
+          'minimum': 1,
+          'maximum': 30,
+          'description': '最多返回条数（1–30，默认 15）',
+        },
+      },
+      required: const <String>['user_id', 'query'],
+    );
+    return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
+      name: 'search_user_cached_posts',
+      description: spec.description,
+      inputSchema: spec.schema,
+      fn: (input, ctx) async {
+        cancelToken.throwIfCancelled();
+        final userId = input['user_id']?.toString().trim() ?? '';
+        if (userId.isEmpty || int.tryParse(userId) == null) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': '无效 user_id，请传入坛友数字 UID。',
+          });
+        }
+        final query = input['query']?.toString().trim() ?? '';
+        if (query.isEmpty) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': '缺少 query 检索关键词。',
+          });
+        }
+        final rawRole = (input['role']?.toString().trim() ?? 'all')
+            .toLowerCase();
+        final role = const <String>{'all', 'reply', 'op'}.contains(rawRole)
+            ? rawRole
+            : 'all';
+        final boardRes = _resolveBoardId(
+          input['board_id']?.toString() ?? '',
+          allowEmpty: true,
+        );
+        if (boardRes.error != null) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': boardRes.error,
+          });
+        }
+        final limit = ((input['limit'] as num?)?.toInt() ?? 15).clamp(1, 30);
+
+        final posts = await forum.searchUserCachedPosts(
+          userId,
+          query: query,
+          boardId: boardRes.boardId,
+          role: role,
+          limit: limit,
+        );
+        final items = _encodeMemberPostsWithCitations(
+          posts,
+          includeQuotes: true,
+        );
+        return gk.ToolResult.response(<String, dynamic>{
+          'ok': true,
+          'user_id': userId,
+          'query': query,
+          'count': items.length,
+          'posts': items,
+          'summary': items.isEmpty
+              ? '该用户本地发言未命中「$query」'
+              : '命中 ${items.length} 条含「$query」的本地发言',
+          'artifacts': <String>[
+            if (items.isNotEmpty) '「$query」(${items.length}条)',
+          ],
+        });
+      },
+    );
+  }
+
+  List<Map<String, dynamic>> _encodeMemberPostsWithCitations(
+    List<AgentMemberCachedPost> posts, {
+    required bool includeQuotes,
+  }) {
+    final items = <Map<String, dynamic>>[];
+    for (final p in posts) {
+      final dateStr = _ymd(p.postedAt.toLocal());
+      final roleTag = switch (p.role) {
+        'starterOp' => '主题首楼',
+        'opReply' => '楼主自回',
+        _ => '他帖回帖',
+      };
+      final quoteLine = (p.quotedExcerpt != null && p.quotedExcerpt!.isNotEmpty)
+          ? '↪ ${p.quotedAuthor != null ? '@${p.quotedAuthor}：' : ''}${p.quotedExcerpt}'
+          : '';
+      final citeExcerpt = quoteLine.isNotEmpty
+          ? '$quoteLine\n${_clipRunes(p.plainText, 220)}'
+          : _clipRunes(p.plainText, 240);
+      final meta = '${p.boardName} · $roleTag · $dateStr';
+      final postCite = citations.registerMemberPost(
+        postId: p.postId,
+        threadId: p.threadId,
+        threadTitle: p.threadTitle,
+        floor: p.floor,
+        excerpt: citeExcerpt,
+        meta: meta,
+      );
+      final threadCite = citations.registerThread(
+        threadId: p.threadId,
+        title: p.threadTitle,
+        excerpt: _clipRunes(p.plainText, 140),
+        meta: p.boardName,
+      );
+      _threadAliases[_normalizeThreadAlias(threadCite.key)] = p.threadId;
+      items.add(<String, dynamic>{
+        'citation_key': '[${postCite.key}]',
+        'thread_citation': '[${threadCite.key}]',
+        'post_id': p.postId,
+        'thread_id': p.threadId,
+        'board': p.boardName,
+        'thread_title': p.threadTitle,
+        'floor': p.floor,
+        'role': p.role,
+        'date': dateStr,
+        'chars': p.charCount,
+        if (p.imageCount > 0) 'images': p.imageCount,
+        if (includeQuotes && quoteLine.isNotEmpty) 'reply_to': quoteLine,
+        'content': _clipRunes(p.plainText, 420),
+      });
+    }
+    return items;
+  }
+
+  static List<String> _topActiveHours(List<int> hourlyCounts) {
+    if (hourlyCounts.length != 24) return const <String>[];
+    final indexed = <({int hour, int count})>[
+      for (var h = 0; h < 24; h++)
+        if (hourlyCounts[h] > 0) (hour: h, count: hourlyCounts[h]),
+    ]..sort((a, b) => b.count.compareTo(a.count));
+    return indexed
+        .take(3)
+        .map((e) => '${e.hour.toString().padLeft(2, '0')}:00 (${e.count})')
+        .toList();
+  }
+
+  static String _ymd(DateTime dt) {
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
   }
 
   /// Smart floor sampling for long threads / large deltas:

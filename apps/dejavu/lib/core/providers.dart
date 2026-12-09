@@ -49,6 +49,8 @@ final class ThreadSelection {
     this.openAiOnEnter = false,
     this.openComposerOnEnter = false,
     this.returnToCollections = false,
+    this.spotlightOnEnter = false,
+    this.spotlightIsAi = false,
   });
 
   final String threadId;
@@ -61,6 +63,8 @@ final class ThreadSelection {
   final bool openAiOnEnter;
   final bool openComposerOnEnter;
   final bool returnToCollections;
+  final bool spotlightOnEnter;
+  final bool spotlightIsAi;
 }
 
 /// Optional launch intent passed into AI Studio (e.g., jump straight into

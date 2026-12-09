@@ -11,12 +11,14 @@ import 'package:dejavu/core/forum_image_store.dart';
 import 'package:dejavu/core/network_policy_monitor.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/features/profile/member_dossier_sheet.dart';
 import 'package:dejavu/features/profile/profile_widgets.dart';
 import 'package:dejavu/core/app.dart';
 import 'package:dejavu/features/reader/reader_sheets.dart';
 import 'package:dejavu/features/settings/settings_page.dart';
 import 'package:dejavu/features/settings/settings_subpages.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
@@ -873,7 +875,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(prefs.getString('aiUserInterests'), 'NAS 与摄影');
-      final workshop = find.text('提示词工坊 · 已自定义 0/41 项');
+      final workshop = find.text('提示词工坊 · 已自定义 0/46 项');
       await tester.ensureVisible(workshop);
       await tester.pumpAndSettle();
       await tester.tap(workshop);
@@ -898,8 +900,9 @@ void main() {
       for (final scene in ['综合脉络', '争议与正反方', '综合脉络']) {
         final button = find.widgetWithText(EditorialButton, scene);
         await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
         await tester.tap(button);
-        await tester.pump();
+        await tester.pumpAndSettle();
         if (scene == '综合脉络') {
           expect(
             tester.widget<TextField>(core).controller!.text,
@@ -909,6 +912,7 @@ void main() {
       }
       expect(await DriftPromptOverrideStore(db).list(), isEmpty);
       await tester.ensureVisible(find.text('预览最终拼装'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('预览最终拼装'));
       await tester.pumpAndSettle();
       expect(find.textContaining('优先关注 NAS 与摄影'), findsOneWidget);
@@ -1964,9 +1968,13 @@ void main() {
         expect(find.text('MEMBER DOSSIER · 4D4Y'), findsOneWidget);
         if (!wide) expect(capsule, findsNothing);
         expect(find.text('412'), findsOneWidget);
-        expect(find.text('[已出] ThinkPad X1 Nano ¥4500'), findsOneWidget);
-
-        // Load TA's remote threads
+        final thinkpad = find.text('[已出] ThinkPad X1 Nano ¥4500');
+        await tester.scrollUntilVisible(
+          thinkpad,
+          200,
+          scrollable: find.byType(Scrollable).last,
+        );
+        expect(thinkpad, findsOneWidget);
         final openTopics = find.byKey(const Key('member_dossier_load_threads'));
         await tester.ensureVisible(openTopics);
         await tester.tap(openTopics);
@@ -3011,7 +3019,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final openWorkshop = find.text('提示词工坊 · 已自定义 0/41 项');
+      final openWorkshop = find.text('提示词工坊 · 已自定义 0/46 项');
       await tester.ensureVisible(openWorkshop);
       await tester.tap(openWorkshop);
       await tester.pumpAndSettle();
@@ -3089,7 +3097,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
-      expect(find.text('提示词工坊 · 已自定义 1/41 项'), findsOneWidget);
+      expect(find.text('提示词工坊 · 已自定义 1/46 项'), findsOneWidget);
 
       // 2. Desktop Expanded 1280x820 walkthrough on XuanQi dark theme + trade extension toggle
       tester.platformDispatcher.clearTextScaleFactorTestValue();
@@ -3118,7 +3126,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final desktopWorkshop = find.text('提示词工坊 · 已自定义 1/41 项');
+      final desktopWorkshop = find.text('提示词工坊 · 已自定义 1/46 项');
       await tester.ensureVisible(desktopWorkshop);
       await tester.pumpAndSettle();
       await tester.tap(desktopWorkshop);
@@ -3139,7 +3147,7 @@ void main() {
           .read(appSettingsProvider.notifier)
           .setTradeExtensionEnabled(false);
       await tester.pumpAndSettle();
-      expect(find.text('已自定义 1/38 项'), findsOneWidget);
+      expect(find.text('已自定义 1/43 项'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // Verify full assembled system prompt overview sheet (scenarios + web modes + tool schemas)
@@ -3567,6 +3575,422 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(db.close);
+    },
+  );
+
+  testWidgets(
+    'MemberDossierView 3-Tab flow: Overview baseline, Local Posts filter/search/jump, 3 themes & 320dp+1.5x zero overflow, desktop 680px expand & Esc close',
+    (tester) async {
+      final now = DateTime.now().toUtc();
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'llmBaseUrl': 'https://api.example.com/v1',
+        'llmModel': 'gpt-6.1-terra',
+        'llmApiKey': 'sk-test-1234',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_dossier_3tab_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+
+      // Seed 2 threads & 3 cached posts (1 OP + 2 replies across 2 boards)
+      await db
+          .into(db.threadMetaTable)
+          .insert(
+            ThreadMetaTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: 't_kb',
+              boardId: '2',
+              title: '机械键盘选购心得',
+              authorName: 'buskin',
+              authorId: '519842',
+              createdDateMs: now.millisecondsSinceEpoch,
+              lastPostAtMs: now.millisecondsSinceEpoch,
+              lastPosterName: 'buskin',
+              fetchedAtMs: now.millisecondsSinceEpoch,
+            ),
+          );
+      await db
+          .into(db.threadMetaTable)
+          .insert(
+            ThreadMetaTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: 't_cam',
+              boardId: '6',
+              title: '出 Sony A7C2 银色',
+              authorName: 'seller',
+              authorId: '888',
+              createdDateMs: now.millisecondsSinceEpoch,
+              lastPostAtMs: now.millisecondsSinceEpoch,
+              lastPosterName: 'buskin',
+              fetchedAtMs: now.millisecondsSinceEpoch,
+            ),
+          );
+      await db
+          .into(db.postCacheTable)
+          .insert(
+            PostCacheTableCompanion.insert(
+              siteId: '4d4y',
+              postId: 'p_op1',
+              threadId: 't_kb',
+              sortKey: 1,
+              floor: const Value(1),
+              authorName: 'buskin',
+              authorId: '519842',
+              postedAtMs: now
+                  .subtract(const Duration(hours: 2))
+                  .millisecondsSinceEpoch,
+              rawHtml: '',
+              contentJson: ContentCodec.encode(
+                Content([
+                  TextBlock([const TextRun('静电容和机械轴各有所长，推荐先试打字手感。')]),
+                ]),
+              ),
+              parserVersion: 3,
+              contentHash: 'h_op1',
+              fetchedAtMs: now.millisecondsSinceEpoch,
+            ),
+          );
+      await db
+          .into(db.postCacheTable)
+          .insert(
+            PostCacheTableCompanion.insert(
+              siteId: '4d4y',
+              postId: 'p_rep1',
+              threadId: 't_cam',
+              sortKey: 4,
+              floor: const Value(4),
+              authorName: 'buskin',
+              authorId: '519842',
+              postedAtMs: now
+                  .subtract(const Duration(hours: 1))
+                  .millisecondsSinceEpoch,
+              rawHtml: '',
+              contentJson: ContentCodec.encode(
+                Content([
+                  QuoteBlock([
+                    TextBlock([const TextRun('快门数 800 次，带原盒')]),
+                  ], authorName: 'seller'),
+                  TextBlock([const TextRun('请问机身有没有磕碰，支持顺丰保价吗？')]),
+                ]),
+              ),
+              parserVersion: 3,
+              contentHash: 'h_rep1',
+              fetchedAtMs: now.millisecondsSinceEpoch,
+            ),
+          );
+
+      final adapter = _SettingsStubAdapter(
+        profiles: <String, UserProfile>{
+          '519842': UserProfile(
+            userId: '519842',
+            username: 'buskin',
+            fetchedAt: now,
+            userGroup: '中级会员',
+            postCount: 412,
+            onlineHours: 320,
+          ),
+        },
+      );
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      addTearDown(scheduler.close);
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      ThreadSelection? jumped;
+
+      // 1. Desktop 1280px drawer -> expand to 680px -> Local Posts filter/search/jump -> Esc close
+      await tester.binding.setSurfaceSize(const Size(1280, 860));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => Center(
+                  child: EditorialButton(
+                    key: const Key('open_member_dossier_btn'),
+                    label: '打开档案',
+                    onPressed: () => unawaited(
+                      showMemberDossier(
+                        ctx,
+                        userId: '519842',
+                        username: 'buskin',
+                        onOpenThread: (s) => jumped = s,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('open_member_dossier_btn')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+
+      // Verify initial 420px drawer width and local baseline stats card
+      expect(
+        tester
+            .getSize(find.byKey(const Key('member_dossier_desktop_drawer')))
+            .width,
+        closeTo(420, 1),
+      );
+      expect(find.byKey(const Key('member_local_stats_card')), findsOneWidget);
+
+      // Toggle desktop expand -> 680px wide reading mode
+      await tester.tap(find.byKey(const Key('member_dossier_toggle_expand')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .getSize(find.byKey(const Key('member_dossier_desktop_drawer')))
+            .width,
+        closeTo(680, 1),
+      );
+
+      // Switch to Local Posts tab -> compact identity strip appears, role filter & search work
+      await tester.tap(find.byKey(const Key('member_dossier_tab_posts')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('member_dossier_compact_identity')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('member_cached_post_p_op1')), findsOneWidget);
+      expect(
+        find.byKey(const Key('member_cached_post_p_rep1')),
+        findsOneWidget,
+      );
+
+      // Filter replies only
+      await tester.tap(find.byKey(const Key('member_posts_role_reply')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('member_cached_post_p_op1')), findsNothing);
+      expect(
+        find.byKey(const Key('member_cached_post_p_rep1')),
+        findsOneWidget,
+      );
+
+      // Search keyword matching quoted text
+      await tester.enterText(
+        find.byKey(const Key('member_posts_search_input')),
+        '快门数 顺丰',
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('member_cached_post_p_rep1')),
+        findsOneWidget,
+      );
+
+      // Open editorial anchored board filter popover on desktop and select Buy & Sell
+      await tester.tap(find.byKey(const Key('member_posts_board_filter')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('member_posts_board_popover')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('member_posts_board_opt_6')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('member_cached_post_p_rep1')),
+        findsOneWidget,
+      );
+
+      // Tap post row -> closes drawer and jumps to exact postId with spotlight enabled
+      await tester.tap(find.byKey(const Key('member_cached_post_p_rep1')));
+      await tester.pumpAndSettle();
+      expect(jumped?.threadId, 't_cam');
+      expect(jumped?.locator, const ContainingPost('p_rep1'));
+      expect(jumped?.spotlightOnEnter, isTrue);
+
+      // Reopen desktop drawer, focus Q&A input -> 1st Esc unfocuses input (keeps drawer), 2nd Esc closes drawer
+      await tester.tap(find.byKey(const Key('open_member_dossier_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('member_dossier_tab_ai')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('member_ai_qa_input')));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('member_dossier_desktop_drawer')),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('member_dossier_desktop_drawer')),
+        findsNothing,
+      );
+
+      // 1b. Mobile (<760px) DraggableScrollableSheet walkthrough across all 3 tabs + board filter sheet
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            key: const Key('mobile_dossier_app'),
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => Center(
+                  child: EditorialButton(
+                    key: const Key('open_member_dossier_mobile_btn'),
+                    label: '打开移动档案',
+                    onPressed: () => unawaited(
+                      showMemberDossier(
+                        ctx,
+                        userId: '519842',
+                        username: 'buskin',
+                        onOpenThread: (s) => jumped = s,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('open_member_dossier_mobile_btn')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(DraggableScrollableSheet), findsOneWidget);
+      expect(find.byType(MemberDossierView), findsOneWidget);
+      expect(
+        find.byKey(const Key('member_dossier_toggle_expand')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const Key('member_dossier_tab_ai')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byKey(const Key('member_dossier_tab_posts')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('member_posts_board_filter')));
+      await tester.pumpAndSettle();
+      expect(find.text('按版块筛选'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('member_posts_board_opt_all')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byKey(const Key('member_dossier_close')));
+      await tester.pumpAndSettle();
+      expect(find.byType(DraggableScrollableSheet), findsNothing);
+
+      // 2. Three themes (xuanPaper / songYan / xuanQi) at 320dp + 1.5x text scale -> zero overflow across all 3 tabs
+      tester.view.physicalSize = const Size(320, 720);
+      await tester.binding.setSurfaceSize(const Size(320, 720));
+      for (final tokens in <DejavuThemeTokens>[
+        DejavuThemeTokens.xuanPaper,
+        DejavuThemeTokens.songYan,
+        DejavuThemeTokens.xuanQi,
+      ]) {
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(tokens),
+              home: Builder(
+                builder: (ctx) => MediaQuery(
+                  data: MediaQuery.of(
+                    ctx,
+                  ).copyWith(textScaler: const TextScaler.linear(1.5)),
+                  child: Scaffold(
+                    body: MemberDossierView(
+                      userId: '519842',
+                      username: 'buskin',
+                      onOpenThread: (_) {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.byKey(const Key('member_dossier_tab_ai')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.byKey(const Key('member_dossier_tab_posts')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));

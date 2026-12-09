@@ -63,9 +63,10 @@ class AiCitationCollector {
   final Map<String, AiCitationSource> _byKey = <String, AiCitationSource>{};
   final Map<String, String> _urlToKey = <String, String>{};
   final Map<String, String> _threadIdToKey = <String, String>{};
+  final Map<String, String> _memberPostIdToKey = <String, String>{};
   int _nextWeb = 1;
   int _nextThread = 1;
-
+  int _nextMemberPost = 1;
   List<AiCitationSource> get sources =>
       List<AiCitationSource>.unmodifiable(_byKey.values);
 
@@ -88,6 +89,14 @@ class AiCitationCollector {
       _threadIdToKey[source.threadId!] = source.key;
       final n = int.tryParse(source.key.replaceFirst(RegExp(r'^T'), ''));
       if (n != null && n >= _nextThread) _nextThread = n + 1;
+    }
+    if (source.kind == AiCitationKind.floor &&
+        source.key.startsWith('P') &&
+        source.postId != null &&
+        source.postId!.isNotEmpty) {
+      _memberPostIdToKey[source.postId!] = source.key;
+      final n = int.tryParse(source.key.replaceFirst(RegExp(r'^P'), ''));
+      if (n != null && n >= _nextMemberPost) _nextMemberPost = n + 1;
     }
   }
 
@@ -190,6 +199,58 @@ class AiCitationCollector {
       postId: postId,
       threadId: threadId,
     );
+  }
+
+  /// Registers a cross-thread member post evidence entry with a stable,
+  /// idempotent `P1`, `P2`, ... key (same [postId] reuses its existing `P#`).
+  AiCitationSource registerMemberPost({
+    required String postId,
+    required String threadId,
+    required String threadTitle,
+    required int? floor,
+    required String excerpt,
+    required String meta,
+    String? forcedKey,
+  }) {
+    final normalizedPostId = postId.trim();
+    final existingKey =
+        forcedKey ??
+        (normalizedPostId.isEmpty
+            ? null
+            : _memberPostIdToKey[normalizedPostId]);
+    final floorPrefix = floor != null && floor > 0 ? '#$floor' : '#?';
+    final formattedTitle = '$floorPrefix · $threadTitle';
+    if (existingKey != null && _byKey.containsKey(existingKey)) {
+      final existing = _byKey[existingKey]!;
+      if (existing.excerpt.length >= excerpt.length) return existing;
+      final updated = AiCitationSource(
+        kind: AiCitationKind.floor,
+        key: existing.key,
+        label: existing.label,
+        title: formattedTitle,
+        excerpt: excerpt,
+        meta: meta.isNotEmpty ? meta : existing.meta,
+        postId: normalizedPostId.isNotEmpty
+            ? normalizedPostId
+            : existing.postId,
+        threadId: threadId.isNotEmpty ? threadId : existing.threadId,
+      );
+      _byKey[existingKey] = updated;
+      return updated;
+    }
+    final key = forcedKey ?? 'P${_nextMemberPost++}';
+    final source = AiCitationSource(
+      kind: AiCitationKind.floor,
+      key: key,
+      label: floorPrefix,
+      title: formattedTitle,
+      excerpt: excerpt,
+      meta: meta,
+      postId: normalizedPostId,
+      threadId: threadId,
+    );
+    register(source);
+    return source;
   }
 }
 

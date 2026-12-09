@@ -1122,6 +1122,585 @@ class ForumResearchAgent {
     return qaArtifact;
   }
 
+  /// Generates or refreshes a Member Dossier AI Profile (`member:<userId>`)
+  /// with zero-token Stage 0 pre-injection (profile cache + activity stats +
+  /// top 15 `diverse` cross-thread representative posts pre-registered as
+  /// `[P1]..[P15]`).
+  ///
+  /// - Short-circuits at zero tokens when local cached posts == 0 AND remote
+  ///   authored threads == 0 (or unavailable).
+  /// - Preserves any existing `qaTurns` and falls back cleanly on cancellation.
+  Future<LivingArtifact> runMemberProfile({
+    required String userId,
+    required String username,
+    bool webSearchEnabled = false,
+    LlmCancelToken? cancelToken,
+    StepLedgerCallback? onLedger,
+    void Function(String delta)? onDelta,
+    bool Function(String toolName)? onToolSkipRequested,
+  }) async {
+    final token = cancelToken ?? LlmCancelToken();
+    token.check();
+
+    final nowLocal = clock().toLocal();
+    final nowMs = nowLocal.toUtc().millisecondsSinceEpoch;
+    final artifactId = LivingArtifact.memberProfileId(userId);
+    final existing = await store.load(forum.siteId, artifactId);
+    final displayName = username.trim().isEmpty
+        ? 'UID $userId'
+        : username.trim();
+
+    final ledger = AiStepLedgerController(
+      onSnapshot: onLedger,
+      effortLabel: _explicitEffortLabel,
+    );
+    final genkitProvider = request.provider is GenkitCapableProvider
+        ? request.provider as GenkitCapableProvider
+        : null;
+    final runTrace = AiRunTraceController(
+      observer: genkitProvider?.traceObserver,
+      runId: generateAiRunId(prefix: AiFeature.memberProfile.name),
+      feature: AiFeature.memberProfile.name,
+      title: '人物画像 · $displayName',
+      model: request.model,
+      scrub: request.provider is OpenAiCompatibleProvider
+          ? (request.provider as OpenAiCompatibleProvider).redactSecrets
+          : null,
+    );
+
+    try {
+      // ---- Stage 0: Zero-Token Local Stats + 15 Diverse Cross-Thread Samples ----
+      final stageWatch = Stopwatch()..start();
+      final stageStartedAt = DateTime.now().toUtc();
+      final statsStepId = ledger.startStep(
+        phase: AiRunPhase.tooling,
+        title: '统计本地行为与抽样跨帖发言',
+        detail: '读取 $displayName 的本地缓存发帖与回帖样本…',
+        toolName: 'get_user_activity_stats',
+      );
+
+      final stats = await forum.getUserActivityStats(userId);
+      final preSamples = stats.cachedTotalPosts > 0
+          ? await forum.getUserCachedPosts(
+              userId,
+              role: 'all',
+              sort: 'diverse',
+              limit: 15,
+            )
+          : const <AgentMemberCachedPost>[];
+
+      var remoteAuthorThreads = const <UserThreadItem>[];
+      if (stats.cachedTotalPosts == 0) {
+        try {
+          remoteAuthorThreads = await forum.getAuthorThreads(
+            userId,
+            limit: 10,
+            cancelToken: token,
+          );
+        } catch (e) {
+          if (e is LlmCancelledException) rethrow;
+          remoteAuthorThreads = const <UserThreadItem>[];
+        }
+      }
+      stageWatch.stop();
+
+      final stageSummary = stats.cachedTotalPosts > 0
+          ? '本地 ${stats.cachedTotalPosts} 条发言（${stats.starterOpCount} 主题 + ${stats.totalReplyCount} 回帖，跨 ${stats.distinctThreadCount} 帖）· 预抽样 ${preSamples.length} 条'
+          : remoteAuthorThreads.isNotEmpty
+          ? '本地 0 条缓存发言 · 远端检出 ${remoteAuthorThreads.length} 篇主题'
+          : '本地 0 条缓存发言 · 远端无可用公开主题';
+      ledger.updateStep(
+        statsStepId,
+        status: AiStepStatus.done,
+        detail: stageSummary,
+        durationMs: stageWatch.elapsedMilliseconds,
+        artifacts: <String>[
+          '${stats.cachedTotalPosts}条发言',
+          '跨${stats.distinctThreadCount}帖',
+          if (preSamples.isNotEmpty) '预抽样${preSamples.length}条',
+        ],
+      );
+      runTrace.recordStage(
+        name: 'Stage 0 · 本地零 Token 预注入',
+        durationMs: stageWatch.elapsedMilliseconds,
+        status: 'ok',
+        summary: stageSummary,
+        startedAt: stageStartedAt,
+        metrics: <String, Object?>{
+          'cachedTotalPosts': stats.cachedTotalPosts,
+          'starterOpCount': stats.starterOpCount,
+          'opReplyCount': stats.opReplyCount,
+          'otherReplyCount': stats.otherReplyCount,
+          'distinctThreadCount': stats.distinctThreadCount,
+          'preInjectedCount': preSamples.length,
+          'remoteThreadsFallbackCount': remoteAuthorThreads.length,
+        },
+      );
+
+      // Edge degradation: 0 cached posts and no remote threads -> zero-token honest message
+      if (stats.cachedTotalPosts == 0 && remoteAuthorThreads.isEmpty) {
+        const emptyOneLiner = '暂无足够公开记录生成人物画像';
+        final emptyMd =
+            '> **一句话侧写**：$emptyOneLiner\n\n'
+            '## 样本边界说明\n'
+            '本地尚未缓存 $displayName（UID $userId）的发言记录，且当前未获取到远端公开主题列表，暂无足够公开记录生成画像。浏览包含该成员的帖子后再试即可自动收录样本。';
+        onDelta?.call(emptyMd);
+        ledger.complete(receiptSummary: '零样本短路 · 暂无足够公开记录');
+        runTrace.finish(status: 'completed', finalOutputPreview: emptyMd);
+        final emptyArtifact = LivingArtifact(
+          siteId: forum.siteId,
+          id: artifactId,
+          kind: LivingArtifactKind.memberProfile,
+          title: '$displayName · 人物画像',
+          brief: userId,
+          watermarkMs: 0,
+          payload: LivingArtifactPayload(
+            summaryMd: emptyMd,
+            portraitOneLiner: emptyOneLiner,
+            steps: ledger.snapshot.steps,
+            elapsedMs: ledger.snapshot.elapsedMs,
+            auditSummary: ledger.snapshot.buildReceiptSummary(),
+            model: request.model,
+          ),
+          qaTurns: existing?.qaTurns ?? const <ArtifactQaTurn>[],
+          promptHash: existing?.promptHash ?? '',
+          createdAtMs: existing?.createdAtMs ?? nowMs,
+          updatedAtMs: nowMs,
+        );
+        await store.save(emptyArtifact);
+        return emptyArtifact;
+      }
+
+      // Pre-register [P1]..[P15] (and [T#] for threads) into AiCitationCollector
+      final preCollector = AiCitationCollector();
+      final aliases = <String, String>{};
+      final sampleLines = StringBuffer();
+      for (final p in preSamples) {
+        final dateStr = _ymd(p.postedAt.toLocal());
+        final roleTag = switch (p.role) {
+          'starterOp' => '主题首楼',
+          'opReply' => '楼主自回',
+          _ => '他帖回帖',
+        };
+        final quoteLine =
+            (p.quotedExcerpt != null && p.quotedExcerpt!.isNotEmpty)
+            ? '↪ ${p.quotedAuthor != null ? '@${p.quotedAuthor}：' : ''}${p.quotedExcerpt}'
+            : '';
+        final citeExcerpt = quoteLine.isNotEmpty
+            ? '$quoteLine\n${_clip(p.plainText, 220)}'
+            : _clip(p.plainText, 240);
+        final postCite = preCollector.registerMemberPost(
+          postId: p.postId,
+          threadId: p.threadId,
+          threadTitle: p.threadTitle,
+          floor: p.floor,
+          excerpt: citeExcerpt,
+          meta: '${p.boardName} · $roleTag · $dateStr',
+        );
+        final threadCite = preCollector.registerThread(
+          threadId: p.threadId,
+          title: p.threadTitle,
+          excerpt: _clip(p.plainText, 140),
+          meta: p.boardName,
+        );
+        aliases[threadCite.key] = p.threadId;
+        sampleLines.writeln(
+          '- [${postCite.key}] ([${threadCite.key}] thread_id=${p.threadId} · #${p.floor ?? '?'}楼 · $roleTag · ${p.boardName} · $dateStr · ${p.charCount}字) '
+          '原帖《${p.threadTitle}》'
+          '${quoteLine.isNotEmpty ? ' | $quoteLine' : ''}\n'
+          '  正文：${_clip(p.plainText, 380)}',
+        );
+      }
+      if (remoteAuthorThreads.isNotEmpty) {
+        for (final t in remoteAuthorThreads) {
+          final threadCite = preCollector.registerThread(
+            threadId: t.threadId,
+            title: t.title,
+            excerpt: '${t.boardName} · ${t.replyCount} 回复',
+            meta: '作者 $displayName 远端主题',
+          );
+          aliases[threadCite.key] = t.threadId;
+          sampleLines.writeln(
+            '- [${threadCite.key}] (thread_id=${t.threadId} · ${t.boardName} · ${t.replyCount}回/${t.viewCount}阅) 《${t.title}》',
+          );
+        }
+      }
+
+      final resolvedPrompt = await prompts.resolve(
+        AiPromptKey.memberProfile,
+        variables: <String, String>{'date': localDateKey(nowLocal)},
+      );
+      final sparseHint = stats.cachedTotalPosts < 5
+          ? '\n注意：本地缓存样本偏少（仅 ${stats.cachedTotalPosts} 条）。请主动调用 get_author_threads 并使用 peek_thread 预窥 2–3 篇历史主题补充观察，并在「## 样本边界说明」中明确标注“样本偏少”。'
+          : '\n提示：如发现明显专长或长文/争议线索，可按需调用 get_user_cached_posts(sort="longest")、search_user_cached_posts 或 read_thread_floors 核实上下文。';
+
+      final userMessage = StringBuffer()
+        ..writeln('目标坛友：$displayName（UID $userId）')
+        ..writeln(_formatMemberStatsSummary(stats))
+        ..writeln()
+        ..writeln(
+          preSamples.isNotEmpty
+              ? '=== Stage 0 跨帖代表发言预注入（共 ${preSamples.length} 条，已登记 [P#]）==='
+              : '=== Stage 0 远端主题目录（本地无缓存发言，已登记 [T#]）===',
+        )
+        ..write(sampleLines.toString())
+        ..writeln(sparseHint);
+
+      final run = await _executeAgentMessages(
+        feature: AiFeature.memberProfile,
+        basePrompt: resolvedPrompt.text,
+        messages: <LlmMessage>[LlmMessage.user(userMessage.toString())],
+        webSearchEnabled: webSearchEnabled,
+        cancelToken: token,
+        onLedger: onLedger,
+        onDelta: onDelta,
+        onToolSkipRequested: onToolSkipRequested,
+        initialCollector: preCollector,
+        threadAliases: aliases,
+        ledgerController: ledger,
+        runTraceController: runTrace,
+        runTitle: '人物画像 · $displayName',
+        stageLabel: 'Stage 1 · 人物志成稿',
+        useMemberProfileTools: true,
+      );
+      runTrace.finish(status: 'completed', finalOutputPreview: run.body);
+
+      final oneLiner = extractPortraitOneLiner(run.body);
+      final sources = _mergeMemberProfileSources(
+        const <ArtifactSourceEntry>[],
+        run.citations,
+      );
+
+      final artifact = LivingArtifact(
+        siteId: forum.siteId,
+        id: artifactId,
+        kind: LivingArtifactKind.memberProfile,
+        title: '$displayName · 人物画像',
+        brief: userId,
+        watermarkMs: stats.latestCachedPostAtMs,
+        unreadDeltaCount: 0,
+        payload: LivingArtifactPayload(
+          summaryMd: run.body,
+          portraitOneLiner: oneLiner,
+          sources: sources,
+          suggestedFollowups: run.followups,
+          steps: run.ledger.steps,
+          elapsedMs: run.ledger.elapsedMs,
+          auditSummary: run.ledger.buildReceiptSummary(),
+          model: request.model,
+        ),
+        qaTurns: existing?.qaTurns ?? const <ArtifactQaTurn>[],
+        promptHash: resolvedPrompt.promptHash,
+        createdAtMs: existing?.createdAtMs ?? nowMs,
+        updatedAtMs: nowMs,
+      );
+      await store.save(artifact);
+      return artifact;
+    } catch (e) {
+      if (e is LlmCancelledException) {
+        ledger.setPhase(AiRunPhase.cancelled, headline: '已停止画像生成');
+        runTrace.finish(status: 'cancelled', error: e);
+      } else {
+        ledger.setPhase(AiRunPhase.failed, headline: '人物画像生成失败');
+        runTrace.finish(status: 'error', error: e);
+      }
+      rethrow;
+    }
+  }
+
+  /// Appends a grounded multi-turn Q&A exchange to a member's AI Profile
+  /// (`member:<userId>`), preserving the main profile and prior Q&A turns on
+  /// failure or cancellation.
+  Future<LivingArtifact> runMemberProfileQa({
+    required String userId,
+    required String username,
+    required String question,
+    LivingArtifact? existingProfile,
+    bool webSearchEnabled = false,
+    LlmCancelToken? cancelToken,
+    StepLedgerCallback? onLedger,
+    void Function(String delta)? onDelta,
+    bool Function(String toolName)? onToolSkipRequested,
+  }) async {
+    final trimmed = question.trim();
+    final artifactId = LivingArtifact.memberProfileId(userId);
+    final baseArtifact =
+        existingProfile ?? await store.load(forum.siteId, artifactId);
+    if (trimmed.isEmpty && baseArtifact != null) return baseArtifact;
+
+    final nowLocal = clock().toLocal();
+    final nowMs = nowLocal.toUtc().millisecondsSinceEpoch;
+    final displayName = username.trim().isEmpty
+        ? 'UID $userId'
+        : username.trim();
+
+    final resolvedPrompt = await prompts.resolve(
+      AiPromptKey.memberProfileQa,
+      variables: <String, String>{'date': localDateKey(nowLocal)},
+    );
+
+    final preCollector = AiCitationCollector();
+    final aliases = <String, String>{};
+    if (baseArtifact != null) {
+      for (final src in baseArtifact.payload.sources) {
+        if (src.key.startsWith('P') &&
+            src.postId != null &&
+            src.postId!.isNotEmpty) {
+          final floorMatch = RegExp(r'^#(\d+)').firstMatch(src.title);
+          final floorNum = floorMatch != null
+              ? int.tryParse(floorMatch.group(1)!)
+              : null;
+          final threadTitle = src.title.replaceFirst(
+            RegExp(r'^#(?:\d+|\?)\s*·\s*'),
+            '',
+          );
+          preCollector.registerMemberPost(
+            postId: src.postId!,
+            threadId: src.threadId ?? '',
+            threadTitle: threadTitle,
+            floor: floorNum,
+            excerpt: src.excerpt,
+            meta: src.meta,
+            forcedKey: src.key,
+          );
+        } else if (src.threadId != null && src.threadId!.isNotEmpty) {
+          preCollector.registerThread(
+            threadId: src.threadId!,
+            title: src.title,
+            excerpt: src.excerpt,
+            meta: src.meta,
+            forcedKey: src.key.startsWith('T') ? src.key : null,
+          );
+          aliases[src.key] = src.threadId!;
+        } else if (src.url != null && src.url!.isNotEmpty) {
+          preCollector.registerWeb(
+            url: src.url!,
+            title: src.title,
+            excerpt: src.excerpt,
+            meta: src.meta,
+          );
+        }
+      }
+    }
+
+    final contextBuf = StringBuffer()
+      ..writeln('目标坛友：$displayName（UID $userId）');
+    if (baseArtifact != null && baseArtifact.payload.summaryMd.isNotEmpty) {
+      contextBuf
+        ..writeln('当前已生成的人物画像：')
+        ..writeln(_clip(baseArtifact.payload.summaryMd, 1400));
+    }
+    if (baseArtifact != null && baseArtifact.payload.sources.isNotEmpty) {
+      contextBuf.writeln('\n已有证据来源：');
+      for (final s in baseArtifact.payload.sources.take(20)) {
+        contextBuf.writeln(
+          '- [${s.key}] ${s.title}${s.threadId != null ? ' (thread_id=${s.threadId})' : ''}',
+        );
+      }
+    }
+
+    final recentTurns = baseArtifact == null
+        ? const <ArtifactQaTurn>[]
+        : baseArtifact.qaTurns.reversed.take(2).toList().reversed.toList();
+
+    final messages = <LlmMessage>[
+      LlmMessage.user(contextBuf.toString()),
+      for (final t in recentTurns) ...[
+        LlmMessage.user(t.question),
+        LlmMessage.assistant(_clip(t.answerMd, 500)),
+      ],
+      LlmMessage.user(trimmed),
+    ];
+
+    final run = await _executeAgentMessages(
+      feature: AiFeature.memberProfile,
+      basePrompt: resolvedPrompt.text,
+      messages: messages,
+      webSearchEnabled: webSearchEnabled,
+      cancelToken: cancelToken,
+      onLedger: onLedger,
+      onDelta: onDelta,
+      onToolSkipRequested: onToolSkipRequested,
+      initialCollector: preCollector,
+      threadAliases: aliases,
+      runTitle: '画像追问 · $displayName',
+      useMemberProfileTools: true,
+    );
+
+    final turn = ArtifactQaTurn(
+      id: 'mpqa_$nowMs',
+      question: trimmed,
+      answerMd: run.body,
+      citations: run.citations,
+      steps: run.ledger.steps,
+      elapsedMs: run.ledger.elapsedMs,
+      auditSummary: run.ledger.buildReceiptSummary(),
+      model: request.model,
+      createdAtMs: nowMs,
+      isGlobalAsk: false,
+    );
+
+    final mergedSources = _mergeMemberProfileSources(
+      baseArtifact?.payload.sources ?? const <ArtifactSourceEntry>[],
+      run.citations,
+    );
+    final updated = LivingArtifact(
+      siteId: forum.siteId,
+      id: artifactId,
+      kind: LivingArtifactKind.memberProfile,
+      title: baseArtifact?.title ?? '$displayName · 人物画像',
+      brief: userId,
+      watermarkMs: baseArtifact?.watermarkMs ?? 0,
+      payload: (baseArtifact?.payload ?? const LivingArtifactPayload())
+          .copyWith(
+            sources: mergedSources,
+            suggestedFollowups: run.followups.isNotEmpty
+                ? run.followups
+                : (baseArtifact?.payload.suggestedFollowups ??
+                      const <String>[]),
+          ),
+      qaTurns: <ArtifactQaTurn>[
+        ...(baseArtifact?.qaTurns ?? const <ArtifactQaTurn>[]),
+        turn,
+      ],
+      promptHash: baseArtifact?.promptHash ?? resolvedPrompt.promptHash,
+      createdAtMs: baseArtifact?.createdAtMs ?? nowMs,
+      updatedAtMs: nowMs,
+    );
+    await store.save(updated);
+    return updated;
+  }
+
+  /// Extracts the `> **一句话侧写**：...` lead sentence from a member profile.
+  static String extractPortraitOneLiner(String markdown) {
+    final m = RegExp(
+      r'^>\s*(?:\*\*)?一句话侧写(?:\*\*)?[：:]\s*(.+)$',
+      multiLine: true,
+    ).firstMatch(markdown);
+    if (m != null) {
+      return m.group(1)!.replaceAll('**', '').trim();
+    }
+    for (final line in markdown.split('\n')) {
+      final t = line.trim();
+      if (t.isNotEmpty && !t.startsWith('#')) {
+        return _clip(
+          t.replaceFirst(RegExp(r'^>\s*'), '').replaceAll('**', ''),
+          48,
+        );
+      }
+    }
+    return '';
+  }
+
+  static String _formatMemberStatsSummary(AgentMemberActivityStats stats) {
+    final buf = StringBuffer();
+    if (stats.profile != null) {
+      final p = stats.profile!;
+      final parts = <String>[
+        if (p.displayTitle != null) '头衔：${p.displayTitle}',
+        if (p.userGroup != null) '用户组：${p.userGroup}',
+        if (p.registeredAt != null) '注册：${_ymd(p.registeredAt!)}',
+        if (p.postCount > 0) '全站总发帖：${p.postCount}',
+        if (p.digestCount > 0) '精华：${p.digestCount}',
+      ];
+      if (parts.isNotEmpty) {
+        buf.writeln('空间资料：${parts.join(' · ')}');
+      }
+    }
+    final cov = stats.coverageRatio != null
+        ? '（约占全站发帖 ${(stats.coverageRatio! * 100).toStringAsFixed(1)}%）'
+        : '';
+    buf.writeln(
+      '本地缓存样本：共 ${stats.cachedTotalPosts} 条发言（主题首楼 ${stats.starterOpCount} + 楼主自回 ${stats.opReplyCount} + 他帖回帖 ${stats.otherReplyCount}），跨 ${stats.distinctThreadCount} 篇主题$cov',
+    );
+    if (stats.earliestPostAt != null && stats.latestPostAt != null) {
+      buf.writeln(
+        '样本时间跨度：${_ymd(stats.earliestPostAt!.toLocal())} 至 ${_ymd(stats.latestPostAt!.toLocal())}',
+      );
+    }
+    if (stats.cachedTotalPosts > 0) {
+      buf.writeln(
+        '表达基线：均值 ${stats.avgChars.round()} 字 · 中位数 ${stats.medianChars} 字 · 引用互动率 ${(stats.quoteReplyRatio * 100).round()}% · 带图率 ${(stats.imagePostRatio * 100).round()}% · 编辑率 ${(stats.editRatio * 100).round()}%',
+      );
+    }
+    if (stats.boardBreakdown.isNotEmpty) {
+      final boards = stats.boardBreakdown
+          .take(6)
+          .map(
+            (b) =>
+                '${b.boardName}(${b.totalPosts}条:${b.starterOpCount}主/${b.replyCount}回)',
+          )
+          .join('、');
+      buf.writeln('活跃版块：$boards');
+    }
+    if (stats.topClients.isNotEmpty) {
+      final clients = stats.topClients
+          .take(3)
+          .map((c) => '${c.client}(${c.count})')
+          .join('、');
+      buf.writeln('常见终端：$clients');
+    }
+    return buf.toString().trim();
+  }
+
+  static List<ArtifactSourceEntry> _mergeMemberProfileSources(
+    List<ArtifactSourceEntry> existing,
+    List<AiCitationSource> incoming,
+  ) {
+    String identityOf({
+      required String key,
+      String? postId,
+      String? threadId,
+      String? url,
+    }) {
+      if (key.startsWith('P') && postId != null && postId.isNotEmpty) {
+        return 'post:$postId';
+      }
+      if (threadId != null && threadId.isNotEmpty && !key.startsWith('P')) {
+        return 'thread:$threadId';
+      }
+      if (url != null && url.isNotEmpty) return 'url:$url';
+      return 'key:$key';
+    }
+
+    final byId = <String, ArtifactSourceEntry>{
+      for (final s in existing)
+        identityOf(
+          key: s.key,
+          postId: s.postId,
+          threadId: s.threadId,
+          url: s.url,
+        ): s,
+    };
+    for (final c in incoming) {
+      if (c.key.isEmpty) continue;
+      final id = identityOf(
+        key: c.key,
+        postId: c.postId,
+        threadId: c.threadId,
+        url: c.url,
+      );
+      final prev = byId[id];
+      byId[id] = ArtifactSourceEntry(
+        key: prev?.key ?? c.key,
+        origin: c.kind == AiCitationKind.web
+            ? ArtifactSourceOrigin.web
+            : ArtifactSourceOrigin.agentDiscovered,
+        title: c.title.isNotEmpty ? c.title : (prev?.title ?? c.label),
+        excerpt: c.excerpt.isNotEmpty ? c.excerpt : (prev?.excerpt ?? ''),
+        meta: c.meta.isNotEmpty ? c.meta : (prev?.meta ?? ''),
+        threadId: c.threadId ?? prev?.threadId,
+        boardId: prev?.boardId,
+        postId: c.postId ?? prev?.postId,
+        url: c.url ?? prev?.url,
+      );
+    }
+    return byId.values.toList();
+  }
+
+  static String _ymd(DateTime dt) =>
+      '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+
   /// Promotes an ad-hoc Q&A answer (or single global turn) into a persistent
   /// Living Dossier with zero loss of prose, sources, trajectory, or Q&A turns.
   Future<LivingArtifact> promoteToDossier({
@@ -1228,6 +1807,7 @@ class ForumResearchAgent {
     AiRunTraceController? runTraceController,
     String? runTitle,
     String? stageLabel,
+    bool useMemberProfileTools = false,
   }) async {
     final token = cancelToken ?? LlmCancelToken();
     final collector = initialCollector ?? AiCitationCollector();
@@ -1272,7 +1852,9 @@ class ForumResearchAgent {
       feature,
       systemPrompt: systemPrompt,
       messages: messages,
-      tools: toolset.forIntelligence(webEnabled: webSearchEnabled),
+      tools: useMemberProfileTools
+          ? toolset.forMemberProfile(webEnabled: webSearchEnabled)
+          : toolset.forIntelligence(webEnabled: webSearchEnabled),
       maxTurns: 6,
       webSearchEnabled: webSearchEnabled,
       citationCollector: collector,
@@ -2017,6 +2599,7 @@ String exportArtifactToMarkdown(LivingArtifact artifact, ForumAdapter adapter) {
     LivingArtifactKind.dossier =>
       artifact.pinned ? 'living-dossier-pinned' : 'living-dossier',
     LivingArtifactKind.adHocQa => 'forum-qa',
+    LivingArtifactKind.memberProfile => 'member-profile',
   };
   final tags = <String>[
     'dejavu',

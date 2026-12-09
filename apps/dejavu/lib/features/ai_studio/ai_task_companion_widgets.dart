@@ -994,6 +994,8 @@ class _QueueTaskRow extends StatelessWidget {
     AiTaskKind.threadSummary => '单帖总结',
     AiTaskKind.threadQa => '追问本帖',
     AiTaskKind.threadFollowups => '推荐追问',
+    AiTaskKind.memberProfile => '人物画像',
+    AiTaskKind.memberProfileQa => '画像追问',
   };
 
   @override

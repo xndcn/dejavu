@@ -4,7 +4,7 @@ import 'citations.dart';
 import 'step_ledger.dart';
 
 /// Canonical kind for every unified AI intelligence artifact.
-enum LivingArtifactKind { daily, dossier, adHocQa }
+enum LivingArtifactKind { daily, dossier, adHocQa, memberProfile }
 
 /// Source provenance bucket shown in the Sources drawer & bidirectional focus.
 enum ArtifactSourceOrigin { userRead, agentDiscovered, web }
@@ -555,6 +555,8 @@ final class LivingArtifactPayload {
     this.consensusMd = '',
     this.minorityMd = '',
     this.deltaNote = '',
+    this.portraitOneLiner = '',
+    this.portraitTags = const <String>[],
     this.sources = const <ArtifactSourceEntry>[],
     this.suggestedFollowups = const <String>[],
     this.steps = const <AiStepEntry>[],
@@ -570,6 +572,8 @@ final class LivingArtifactPayload {
   final String consensusMd;
   final String minorityMd;
   final String deltaNote;
+  final String portraitOneLiner;
+  final List<String> portraitTags;
   final List<ArtifactSourceEntry> sources;
   final List<String> suggestedFollowups;
   final List<AiStepEntry> steps;
@@ -589,6 +593,8 @@ final class LivingArtifactPayload {
     String? consensusMd,
     String? minorityMd,
     String? deltaNote,
+    String? portraitOneLiner,
+    List<String>? portraitTags,
     List<ArtifactSourceEntry>? sources,
     List<String>? suggestedFollowups,
     List<AiStepEntry>? steps,
@@ -603,6 +609,8 @@ final class LivingArtifactPayload {
     consensusMd: consensusMd ?? this.consensusMd,
     minorityMd: minorityMd ?? this.minorityMd,
     deltaNote: deltaNote ?? this.deltaNote,
+    portraitOneLiner: portraitOneLiner ?? this.portraitOneLiner,
+    portraitTags: portraitTags ?? this.portraitTags,
     sources: sources ?? this.sources,
     suggestedFollowups: suggestedFollowups ?? this.suggestedFollowups,
     steps: steps ?? this.steps,
@@ -620,6 +628,8 @@ final class LivingArtifactPayload {
     if (consensusMd.isNotEmpty) 'consensusMd': consensusMd,
     if (minorityMd.isNotEmpty) 'minorityMd': minorityMd,
     if (deltaNote.isNotEmpty) 'deltaNote': deltaNote,
+    if (portraitOneLiner.isNotEmpty) 'portraitOneLiner': portraitOneLiner,
+    if (portraitTags.isNotEmpty) 'portraitTags': portraitTags,
     if (sources.isNotEmpty) 'sources': sources.map((s) => s.toJson()).toList(),
     if (suggestedFollowups.isNotEmpty) 'suggestedFollowups': suggestedFollowups,
     if (steps.isNotEmpty) 'steps': steps.map((s) => s.toJson()).toList(),
@@ -648,6 +658,13 @@ final class LivingArtifactPayload {
     consensusMd: json['consensusMd']?.toString() ?? '',
     minorityMd: json['minorityMd']?.toString() ?? '',
     deltaNote: json['deltaNote']?.toString() ?? '',
+    portraitOneLiner: json['portraitOneLiner']?.toString() ?? '',
+    portraitTags:
+        (json['portraitTags'] as List?)
+            ?.map((e) => e.toString())
+            .where((s) => s.isNotEmpty)
+            .toList() ??
+        const <String>[],
     sources:
         (json['sources'] as List?)
             ?.whereType<Map<dynamic, dynamic>>()
@@ -709,6 +726,7 @@ final class LivingArtifact {
   int? get watermarkMaxTid => payload.watermarkMaxTid;
 
   static String dailyId(String dateKey) => 'daily:$dateKey';
+  static String memberProfileId(String userId) => 'member:$userId';
 
   LivingArtifact copyWith({
     LivingArtifactKind? kind,

@@ -12,9 +12,11 @@ import 'package:dejavu/features/ai_studio/intelligence_hub_page.dart';
 import 'package:dejavu/features/ai_studio/markdown_editorial_view.dart';
 import 'package:dejavu/features/ai_studio/thread_summary_panel.dart';
 import 'package:dejavu/features/ai_studio/watchlist_editor.dart';
+import 'package:dejavu/features/profile/member_dossier_sheet.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' show FLucideIcons;
@@ -3255,6 +3257,277 @@ void main() {
         LlmReasoningEffort.none,
       ]);
       expect(find.textContaining('完整极速摘要'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(db.close);
+    },
+  );
+
+  testWidgets(
+    'MemberDossier AI Profile end-to-end: streaming generation, [P#] docked evidence jump, follow-up QA, background persistence across unmount, and exclusion from Intelligence Hub',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(900, 860));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final now = DateTime.now().toUtc();
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'llmBaseUrl': 'https://api.example.com/v1',
+        'llmModel': 'gpt-6.1-terra',
+        'llmApiKey': 'sk-test-member-profile',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_member_ai_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+
+      // Seed cached thread + post for UID 141634
+      await db
+          .into(db.threadMetaTable)
+          .insert(
+            ThreadMetaTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: 't_espresso',
+              boardId: '2',
+              title: '家用半自动咖啡机避坑指南',
+              authorName: 'op_guy',
+              authorId: '100',
+              createdDateMs: now.millisecondsSinceEpoch,
+              lastPostAtMs: now.millisecondsSinceEpoch,
+              lastPosterName: 'hummer',
+              fetchedAtMs: now.millisecondsSinceEpoch,
+            ),
+          );
+      await db
+          .into(db.postCacheTable)
+          .insert(
+            PostCacheTableCompanion.insert(
+              siteId: '4d4y',
+              postId: 'p_coffee_12',
+              threadId: 't_espresso',
+              sortKey: 12,
+              floor: const Value(12),
+              authorName: 'hummer',
+              authorId: '141634',
+              postedAtMs: now.millisecondsSinceEpoch,
+              rawHtml: '',
+              contentJson: ContentCodec.encode(
+                Content([
+                  QuoteBlock([
+                    TextBlock([const TextRun('两万预算买哪台？')]),
+                  ], authorName: 'op_guy'),
+                  TextBlock([const TextRun('用了两年辣妈 Micra，预热快且控温稳定。')]),
+                ]),
+              ),
+              parserVersion: 3,
+              contentHash: 'h_c12',
+              fetchedAtMs: now.millisecondsSinceEpoch,
+            ),
+          );
+
+      final adapter = _StubAdapter();
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      addTearDown(scheduler.close);
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      var callIdx = 0;
+      final firstGate = Completer<void>();
+      LlmProvider fakeProviderBuilder(AppSettings s) {
+        final idx = callIdx++;
+        return _StubLlmProvider(
+          onStream: (cancel) async* {
+            if (idx == 0) {
+              yield const LlmChunk(text: '> **一句话侧写**：偏爱咖啡实测的温和老友。\n\n');
+              await firstGate.future;
+              if (cancel?.isCancelled == true) {
+                throw const LlmCancelledException();
+              }
+              yield const LlmChunk(
+                text:
+                    '## 活跃领域与关注焦点\n'
+                    '长期在 Discovery 讨论咖啡机实测 [P1]。\n\n'
+                    '## 样本边界说明\n'
+                    '基于本地 1 条缓存发言，样本偏少。\n'
+                    '$followupMarker\n'
+                    '- TA推荐哪款磨豆机\n'
+                    '- TA还在哪些版块活跃\n'
+                    '- TA买过二手器材吗',
+                finishReason: 'stop',
+                usage: LlmUsage(promptTokens: 120, completionTokens: 80),
+              );
+            } else {
+              yield const LlmChunk(
+                text:
+                    '结合 [P1]，TA 实测辣妈 Micra 两年，认为预热快且控温稳定。\n'
+                    '$followupMarker\n'
+                    '- TA对保养怎么看\n'
+                    '- TA用过其他品牌吗\n'
+                    '- TA出过闲置吗',
+                finishReason: 'stop',
+                usage: LlmUsage(promptTokens: 90, completionTokens: 50),
+              );
+            }
+          },
+        );
+      }
+
+      ThreadSelection? openedSelection;
+      Widget buildDossier({MemberDossierTab tab = MemberDossierTab.overview}) =>
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(
+                DejavuThemeTokens.xuanPaper,
+              ),
+              home: Scaffold(
+                body: MemberDossierView(
+                  userId: '141634',
+                  username: 'hummer',
+                  initialTab: tab,
+                  providerBuilderOverride: fakeProviderBuilder,
+                  onOpenThread: (sel) => openedSelection = sel,
+                ),
+              ),
+            ),
+          );
+
+      await tester.pumpWidget(buildDossier());
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+
+      // Click "生成画像" from Overview card -> switches to AI tab and starts streaming
+      await tester.tap(
+        find.byKey(const Key('member_overview_generate_profile')),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('member_ai_stop_btn')), findsOneWidget);
+
+      // Unmount MemberDossierView (simulating user closing drawer mid-run) -> task MUST keep running!
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      firstGate.complete();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 120)),
+      );
+
+      // Reopen MemberDossierView in AI tab -> hydrated completed portrait & [P1] chip!
+      await tester.pumpWidget(buildDossier(tab: MemberDossierTab.aiProfile));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('偏爱咖啡实测的温和老友'), findsOneWidget);
+      expect(find.byKey(const Key('member_ai_boundary_box')), findsOneWidget);
+      expect(find.byKey(const Key('member_ai_followup_0')), findsOneWidget);
+
+      // Tap [P1] citation chip -> docked evidence bar appears with quote & jump button
+      final p1Chip = find.textContaining('P1').first;
+      await tester.ensureVisible(p1Chip);
+      await tester.tap(p1Chip);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('member_evidence_dock_P1')), findsOneWidget);
+      expect(find.textContaining('↪ @op_guy'), findsOneWidget);
+
+      // Tap "前往原楼 →" -> invokes onOpenThread with ContainingPost('p_coffee_12')
+      await tester.tap(find.byKey(const Key('member_evidence_dock_jump')));
+      await tester.pumpAndSettle();
+      expect(openedSelection?.threadId, 't_espresso');
+      expect(openedSelection?.locator, const ContainingPost('p_coffee_12'));
+
+      // Send follow-up question via suggested chip -> appends QA turn while keeping main portrait
+      await tester.tap(find.byKey(const Key('member_ai_followup_0')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 120)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('预热快且控温稳定'), findsOneWidget);
+      expect(find.textContaining('画像追问 · 1 轮'), findsOneWidget);
+
+      // Verify memberProfile artifact is persisted in LivingArtifactStore
+      // AND NEVER leaks into Intelligence Hub dossier / daily lists!
+      final livingStore = DriftLivingArtifactStore(db);
+      final storedProfile = await livingStore.load(
+        '4d4y',
+        LivingArtifact.memberProfileId('141634'),
+      );
+      expect(storedProfile, isNotNull);
+      expect(storedProfile!.kind, LivingArtifactKind.memberProfile);
+
+      final hubDossiers = await livingStore.listByKind(
+        '4d4y',
+        LivingArtifactKind.dossier,
+      );
+      final hubDailies = await livingStore.listByKind(
+        '4d4y',
+        LivingArtifactKind.daily,
+      );
+      expect(hubDossiers.any((a) => a.id == 'member:141634'), isFalse);
+      expect(hubDailies.any((a) => a.id == 'member:141634'), isFalse);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: IntelligenceHubPage(
+                onOpenThread: (_) {},
+                onOpenSettings: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('hummer · 人物画像'), findsNothing);
+      expect(find.textContaining('偏爱咖啡实测的温和老友'), findsNothing);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));

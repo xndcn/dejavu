@@ -863,7 +863,7 @@ void main() {
         );
 
         final all = toolset.allTools();
-        expect(all.length, 14);
+        expect(all.length, 17);
 
         final peekOut = (await toolset.peekThreadTool()({
           'thread_id': 't1',

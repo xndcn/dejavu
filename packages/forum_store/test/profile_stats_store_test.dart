@@ -307,7 +307,7 @@ void main() {
         await old.customStatement('PRAGMA user_version = $version');
         await old.close();
         final upgraded = DejavuDatabase(NativeDatabase(file));
-        expect(upgraded.schemaVersion, 14);
+        expect(upgraded.schemaVersion, 15);
         expect(
           (await upgraded.select(upgraded.dailyReadLogTable).get()).length,
           8,
@@ -725,6 +725,369 @@ void main() {
       expect(forced.last.postCount, 36534);
       expect(adapter.fetchCount, 2);
     });
+
+    test(
+      'v14->v15 migration creates post_cache_author_idx idempotently',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('dejavu_v14_v15_');
+        addTearDown(() => dir.delete(recursive: true));
+        final file = File('${dir.path}/v14.sqlite');
+        final old = DejavuDatabase(NativeDatabase(file));
+        await old.customStatement('DROP INDEX IF EXISTS post_cache_author_idx');
+        await old.customStatement('PRAGMA user_version = 14');
+        await old.close();
+
+        final upgraded = DejavuDatabase(NativeDatabase(file));
+        addTearDown(upgraded.close);
+        final idxRows = await upgraded
+            .customSelect(
+              "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'post_cache_author_idx'",
+            )
+            .get();
+        expect(idxRows.length, 1);
+        expect(idxRows.single.read<String>('name'), 'post_cache_author_idx');
+      },
+    );
+
+    test(
+      'loadMemberActivityStats classifies starterOp/opReply/otherReply and computes ratios',
+      () async {
+        final db = DejavuDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+        final store = ProfileStatsStore(db);
+        final baseTime = DateTime.utc(2026, 12, 1, 10, 0);
+
+        // Empty user stats
+        final empty = await store.loadMemberActivityStats('4d4y', '999');
+        expect(empty.cachedTotalPosts, 0);
+        expect(empty.distinctThreadCount, 0);
+        expect(empty.coverageRatio, isNull);
+        expect(empty.hourlyCounts.length, 24);
+
+        // Save user profile cache with postCount = 10 -> coverageRatio testable
+        await store.saveCachedProfile(
+          '4d4y',
+          UserProfile(
+            userId: 'u1',
+            username: 'alice',
+            fetchedAt: baseTime,
+            postCount: 10,
+          ),
+        );
+
+        // Thread 1 authored by u1 in board 2 (Discovery)
+        await db
+            .into(db.threadMetaTable)
+            .insert(
+              ThreadMetaTableCompanion.insert(
+                siteId: '4d4y',
+                threadId: 't1',
+                boardId: '2',
+                title: '如何选购机械键盘',
+                authorName: 'alice',
+                authorId: 'u1',
+                createdDateMs: baseTime.millisecondsSinceEpoch,
+                lastPostAtMs: baseTime.millisecondsSinceEpoch,
+                lastPosterName: 'alice',
+                fetchedAtMs: baseTime.millisecondsSinceEpoch,
+              ),
+            );
+        // Thread 2 authored by u2 in board 6 (Buy & Sell)
+        await db
+            .into(db.threadMetaTable)
+            .insert(
+              ThreadMetaTableCompanion.insert(
+                siteId: '4d4y',
+                threadId: 't2',
+                boardId: '6',
+                title: '出一部成色极佳的徕卡 Q3',
+                authorName: 'bob',
+                authorId: 'u2',
+                createdDateMs: baseTime.millisecondsSinceEpoch,
+                lastPostAtMs: baseTime.millisecondsSinceEpoch,
+                lastPosterName: 'alice',
+                fetchedAtMs: baseTime.millisecondsSinceEpoch,
+              ),
+            );
+
+        Future<void> insertPost({
+          required String postId,
+          required String threadId,
+          required int floor,
+          required DateTime postedAt,
+          required Content content,
+          DateTime? editedAt,
+          String? clientTag,
+          bool isDeleted = false,
+        }) {
+          return db
+              .into(db.postCacheTable)
+              .insert(
+                PostCacheTableCompanion.insert(
+                  siteId: '4d4y',
+                  postId: postId,
+                  threadId: threadId,
+                  sortKey: floor,
+                  floor: Value(floor),
+                  authorName: 'alice',
+                  authorId: 'u1',
+                  postedAtMs: postedAt.millisecondsSinceEpoch,
+                  editedAtMs: Value(editedAt?.millisecondsSinceEpoch),
+                  clientTag: Value(clientTag),
+                  rawHtml: '',
+                  contentJson: ContentCodec.encode(content),
+                  parserVersion: 3,
+                  contentHash: 'h_$postId',
+                  isDeleted: Value(isDeleted),
+                  fetchedAtMs: postedAt.millisecondsSinceEpoch,
+                ),
+              );
+        }
+
+        // 1. starterOp (floor == 1, with image + edit)
+        await insertPost(
+          postId: 'p1',
+          threadId: 't1',
+          floor: 1,
+          postedAt: baseTime,
+          editedAt: baseTime.add(const Duration(minutes: 5)),
+          clientTag: 'iPhone',
+          content: Content([
+            TextBlock([const TextRun('机械键盘手感对比评测长文内容如下')]),
+            const ImageBlock(url: 'https://example.com/1.jpg'),
+          ]),
+        );
+        // 2. opReply (floor == 3 in own thread t1, WITH QuoteBlock)
+        await insertPost(
+          postId: 'p2',
+          threadId: 't1',
+          floor: 3,
+          postedAt: baseTime.add(const Duration(hours: 1)),
+          clientTag: 'iPhone',
+          content: Content([
+            QuoteBlock([
+              TextBlock([TextRun('红轴和茶轴哪个更适合码字？' * 5)]),
+            ], authorName: 'charlie'),
+            TextBlock([const TextRun('茶轴段落感更清晰，长时间打字也不累。')]),
+          ]),
+        );
+        // 3. otherReply (floor == 5 in bob's thread t2, NO QuoteBlock)
+        await insertPost(
+          postId: 'p3',
+          threadId: 't2',
+          floor: 5,
+          postedAt: baseTime.add(const Duration(hours: 2)),
+          clientTag: 'Android',
+          content: Content([
+            TextBlock([const TextRun('有意收，成色不错，请问带发票吗？')]),
+          ]),
+        );
+        // 4. otherReply (floor == 8 in bob's thread t2, WITH QuoteBlock)
+        await insertPost(
+          postId: 'p4',
+          threadId: 't2',
+          floor: 8,
+          postedAt: baseTime.add(const Duration(hours: 3)),
+          content: Content([
+            QuoteBlock([
+              TextBlock([const TextRun('国行箱说全')]),
+            ], authorName: 'bob'),
+            TextBlock([const TextRun('已私信，顺丰保价到付可以。')]),
+          ]),
+        );
+        // 5. deleted post -> MUST be excluded from all stats and queries
+        await insertPost(
+          postId: 'p_del',
+          threadId: 't2',
+          floor: 9,
+          postedAt: baseTime.add(const Duration(hours: 4)),
+          isDeleted: true,
+          content: Content([
+            TextBlock([const TextRun('已删除内容')]),
+          ]),
+        );
+
+        final stats = await store.loadMemberActivityStats('4d4y', 'u1');
+        expect(stats.cachedTotalPosts, 4);
+        expect(stats.starterOpCount, 1);
+        expect(stats.opReplyCount, 1);
+        expect(stats.otherReplyCount, 2);
+        expect(stats.totalReplyCount, 3);
+        expect(stats.distinctThreadCount, 2);
+        expect(stats.coverageRatio, closeTo(0.4, 1e-6));
+        // quoteReplyRatio denominator = all floor > 1 (opReply + otherReply = 3),
+        // numerator = p2 + p4 = 2 => 2/3.
+        expect(stats.quoteReplyRatio, closeTo(2 / 3, 1e-6));
+        expect(stats.imagePostRatio, closeTo(1 / 4, 1e-6));
+        expect(stats.editRatio, closeTo(1 / 4, 1e-6));
+        expect(stats.topClients.first.client, 'iPhone');
+        expect(stats.topClients.first.count, 2);
+        expect(stats.boardBreakdown.length, 2);
+        expect(stats.topParticipatedThreads.length, 2);
+        expect(
+          stats.latestCachedPostAtMs,
+          baseTime.add(const Duration(hours: 3)).millisecondsSinceEpoch,
+        );
+
+        // countNewMemberPostsSince excludes deleted posts
+        final delta = await store.countNewMemberPostsSince(
+          '4d4y',
+          'u1',
+          baseTime.add(const Duration(hours: 1)).millisecondsSinceEpoch,
+        );
+        expect(delta, 2); // p3 and p4 only
+
+        // Quoted excerpt clipped to <= 70 runes (+ ellipsis)
+        final replies = await store.loadMemberCachedPosts(
+          '4d4y',
+          'u1',
+          role: MemberPostRoleFilter.reply,
+        );
+        expect(replies.length, 3);
+        final p2 = replies.firstWhere((p) => p.postId == 'p2');
+        expect(p2.role, MemberPostRole.opReply);
+        expect(p2.quotedAuthor, 'charlie');
+        expect(p2.quotedExcerpt, isNotNull);
+        expect(p2.quotedExcerpt!.runes.length, lessThanOrEqualTo(71));
+
+        // Multi-term keyword search matches thread title + plainText + quotedExcerpt
+        final matched = await store.loadMemberCachedPosts(
+          '4d4y',
+          'u1',
+          query: '徕卡 顺丰',
+        );
+        expect(matched.map((e) => e.postId).toList(), <String>['p4']);
+
+        // Role filter OP
+        final ops = await store.loadMemberCachedPosts(
+          '4d4y',
+          'u1',
+          role: MemberPostRoleFilter.op,
+        );
+        expect(ops.map((e) => e.postId).toList(), <String>['p1']);
+      },
+    );
+
+    test(
+      'loadMemberCachedPosts diverse round-robin prevents single heated thread flooding',
+      () async {
+        final db = DejavuDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+        final store = ProfileStatsStore(db);
+        final t0 = DateTime.utc(2026, 12, 1, 12, 0);
+
+        for (final tid in <String>['hot', 't2', 't3']) {
+          await db
+              .into(db.threadMetaTable)
+              .insert(
+                ThreadMetaTableCompanion.insert(
+                  siteId: '4d4y',
+                  threadId: tid,
+                  boardId: '2',
+                  title: '主题 $tid',
+                  authorName: 'other',
+                  authorId: 'u_other',
+                  createdDateMs: t0.millisecondsSinceEpoch,
+                  lastPostAtMs: t0.millisecondsSinceEpoch,
+                  lastPosterName: 'alice',
+                  fetchedAtMs: t0.millisecondsSinceEpoch,
+                ),
+              );
+        }
+
+        Future<void> addPost(
+          String postId,
+          String tid,
+          int floor,
+          DateTime at,
+          String text,
+        ) {
+          return db
+              .into(db.postCacheTable)
+              .insert(
+                PostCacheTableCompanion.insert(
+                  siteId: '4d4y',
+                  postId: postId,
+                  threadId: tid,
+                  sortKey: floor,
+                  floor: Value(floor),
+                  authorName: 'alice',
+                  authorId: 'u1',
+                  postedAtMs: at.millisecondsSinceEpoch,
+                  rawHtml: '',
+                  contentJson: ContentCodec.encode(
+                    Content([
+                      TextBlock([TextRun(text)]),
+                    ]),
+                  ),
+                  parserVersion: 3,
+                  contentHash: 'h_$postId',
+                  fetchedAtMs: at.millisecondsSinceEpoch,
+                ),
+              );
+        }
+
+        // 20 replies in one heated thread ("hot"), newest
+        for (var i = 0; i < 20; i++) {
+          await addPost(
+            'hot_$i',
+            'hot',
+            i + 2,
+            t0.add(Duration(minutes: 100 + i)),
+            i == 5
+                ? '这是一条非常有内容的长回复讨论技术细节与亲身经历'
+                : (i == 0 ? '顶' : '吵架短评第$i条内容补充'),
+          );
+        }
+        // 2 posts in t2, 1 post in t3 (older than hot)
+        await addPost(
+          't2_short',
+          't2',
+          2,
+          t0.add(const Duration(minutes: 60)),
+          '嗯',
+        );
+        await addPost(
+          't2_long',
+          't2',
+          3,
+          t0.add(const Duration(minutes: 50)),
+          '关于摄影镜头对比的完整心得与实拍感受分享',
+        );
+        await addPost(
+          't3_1',
+          't3',
+          1,
+          t0.add(const Duration(minutes: 30)),
+          '周末骑行路线推荐与沿途补给点整理',
+        );
+
+        // Diverse limit=3 MUST hit all 3 distinct threads (not 3 posts from 'hot')
+        final diverse3 = await store.loadMemberCachedPosts(
+          '4d4y',
+          'u1',
+          sort: MemberPostSort.diverse,
+          limit: 3,
+        );
+        expect(diverse3.map((e) => e.threadId).toSet(), {'hot', 't2', 't3'});
+        // Within t2, substantial (>=10 chars) 't2_long' beats 1-char noise 't2_short'
+        expect(
+          diverse3.firstWhere((e) => e.threadId == 't2').postId,
+          't2_long',
+        );
+        // Within hot, longest substantial post 'hot_5' is selected first
+        expect(diverse3.firstWhere((e) => e.threadId == 'hot').postId, 'hot_5');
+
+        // Longest sort puts longest post first
+        final longest = await store.loadMemberCachedPosts(
+          '4d4y',
+          'u1',
+          sort: MemberPostSort.longest,
+          limit: 2,
+        );
+        expect(longest.first.postId, 'hot_5');
+      },
+    );
   });
 }
 

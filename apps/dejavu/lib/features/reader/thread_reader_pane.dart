@@ -1933,7 +1933,22 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         onFilterOnlyAuthor: () =>
             _setAuthorFilter(post.authorId, name: post.authorName),
         onOpenThread: (selection) {
+          if (selection.threadId == widget.selection.threadId &&
+              selection.locator is ContainingPost) {
+            final pid = (selection.locator as ContainingPost).postId;
+            unawaited(locatePost(pid, isAiCitation: selection.spotlightIsAi));
+            return;
+          }
           widget.onOpenThread?.call(selection);
+        },
+        onOpenSettings: () {
+          ref
+              .read(meWorkspaceSectionProvider.notifier)
+              .set(MeWorkspaceSection.ai);
+          ref.read(activeNavTabProvider.notifier).set(2);
+          if (!widget.isWide && widget.onBack != null) {
+            widget.onBack!();
+          }
         },
       ),
     );
@@ -2304,11 +2319,20 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     unawaited(_loadAnchor(locator, force: locator is LastPage, navigate: true));
   }
 
-  Future<void> _loadSelection({bool force = false}) => _loadAnchor(
-    widget.selection.locator,
-    force: force,
-    openReplies: widget.selection.openReplies,
-  );
+  Future<void> _loadSelection({bool force = false}) {
+    final loc = widget.selection.locator;
+    final spotlightPid =
+        widget.selection.spotlightOnEnter && loc is ContainingPost
+        ? loc.postId
+        : null;
+    return _loadAnchor(
+      loc,
+      force: force,
+      openReplies: widget.selection.openReplies,
+      highlightPostId: spotlightPid,
+      highlightIsAi: widget.selection.spotlightIsAi,
+    );
+  }
 
   Future<void> _loadAnchor(
     PageLocator locator, {
