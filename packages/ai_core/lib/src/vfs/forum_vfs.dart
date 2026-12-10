@@ -1,0 +1,1737 @@
+/// Pure-Dart read-only forum virtual filesystem projection over
+/// [AgentForumContext] plus session-scoped writable `/tmp/` scratchpad.
+///
+/// Canonical directory tree:
+/// ```text
+/// /
+/// ├── VFS.md
+/// ├── current/
+/// │   ├── context.md
+/// │   ├── thread/           (when currentThreadId is set)
+/// │   ├── member/           (when currentMemberId is set)
+/// │   └── candidates.tsv    (when dailyCandidatesTsv is set)
+/// ├── boards/
+/// │   ├── index.tsv
+/// │   └── <fid>/
+/// │       ├── info.md
+/// │       └── recent.tsv
+/// ├── threads/              (ls lists active session threads only; direct O(1) by tid)
+/// │   └── <tid>/
+/// │       ├── meta.md
+/// │       ├── op.md
+/// │       ├── posts.md
+/// │       ├── pages/p01.md ...
+/// │       ├── links.tsv
+/// │       ├── summary.md    (when present)
+/// │       └── notes.md      (when user notes or highlights exist)
+/// ├── me/
+/// │   ├── favorites.tsv
+/// │   ├── notes/
+/// │   │   ├── index.tsv
+/// │   │   └── <tid>.md
+/// │   ├── highlights/
+/// │   │   ├── index.tsv
+/// │   │   └── all.md
+/// │   └── footprints/
+/// │       ├── recent.tsv
+/// │       └── <YYYY-MM-DD>.md
+/// ├── members/
+/// │   └── <uid>/
+/// │       ├── profile.md
+/// │       ├── threads.tsv
+/// │       └── posts.tsv
+/// ├── memory/
+/// │   ├── dailies/
+/// │   │   ├── index.tsv
+/// │   │   └── <YYYY-MM-DD>.md
+/// │   ├── dossiers/
+/// │   │   ├── index.tsv
+/// │   │   └── <id>.md
+/// │   ├── profiles/
+/// │   │   └── <uid>.md
+/// │   └── summaries.tsv
+/// └── tmp/                  (writable session scratchpad)
+/// ```
+library;
+
+import 'package:forum_core/forum_core.dart';
+
+import '../agent_tools.dart';
+import '../citations.dart';
+import '../intelligence_source.dart';
+import '../post_compressor.dart';
+import 'vfs_backend.dart';
+
+/// Optional session focus metadata mounted under `/current/`.
+final class ForumVfsFocus {
+  const ForumVfsFocus({
+    this.taskTitle,
+    this.dateKey,
+    this.currentThreadId,
+    this.currentMemberId,
+    this.candidatesTsv,
+    this.extraContextMd,
+  });
+
+  final String? taskTitle;
+  final String? dateKey;
+  final String? currentThreadId;
+  final String? currentMemberId;
+  final String? candidatesTsv;
+  final String? extraContextMd;
+}
+
+/// Pure-Dart lazy virtual filesystem projecting [AgentForumContext] into
+/// Markdown + TSV files with automatic [AiCitationCollector] hooks.
+class ForumVfs extends VfsBackend {
+  ForumVfs({
+    required this.forum,
+    required this.citations,
+    this.focus = const ForumVfsFocus(),
+    this.onFloorSequencesUpdated,
+    MemoryScratchFs? scratch,
+    DateTime Function()? clock,
+    int pageSize = 50,
+  }) : scratch = scratch ?? MemoryScratchFs(),
+       _clock = clock ?? DateTime.now,
+       _pageSize = pageSize.clamp(10, 200) {
+    final activeTid = focus.currentThreadId ?? forum.currentThreadId;
+    if (activeTid != null && activeTid.isNotEmpty) {
+      _activeThreadIds.add(activeTid);
+    }
+    final activeUid = focus.currentMemberId;
+    if (activeUid != null && activeUid.isNotEmpty) {
+      _activeMemberIds.add(activeUid);
+    }
+  }
+
+  final AgentForumContext forum;
+  final AiCitationCollector citations;
+  final ForumVfsFocus focus;
+  final void Function(Map<int, String> postIdsBySequence)?
+  onFloorSequencesUpdated;
+  final MemoryScratchFs scratch;
+  final DateTime Function() _clock;
+  final int _pageSize;
+
+  final Set<String> _activeThreadIds = <String>{};
+  final Set<String> _activeMemberIds = <String>{};
+  final Map<String, String> _threadAliases = <String, String>{};
+  final Map<int, String> _currentSeqToPostId = <int, String>{};
+  final Map<String, int> _currentPostIdToSeq = <String, int>{};
+
+  Set<String> get activeThreadIds => Set<String>.unmodifiable(_activeThreadIds);
+  Set<String> get activeMemberIds => Set<String>.unmodifiable(_activeMemberIds);
+
+  /// Records a thread as active in this session (e.g. after `forum_sync` or
+  /// `sql` result discovery) so it appears in `ls /threads`.
+  void markThreadActive(String threadId, {String? aliasKey}) {
+    final tid = threadId.trim();
+    if (tid.isEmpty) return;
+    _activeThreadIds.add(tid);
+    if (aliasKey != null && aliasKey.isNotEmpty) {
+      _threadAliases[_normalizeAlias(aliasKey)] = tid;
+    }
+  }
+
+  /// Records a member as active in this session so it appears in `ls /members`.
+  void markMemberActive(String userId) {
+    final uid = userId.trim();
+    if (uid.isNotEmpty) _activeMemberIds.add(uid);
+  }
+
+  /// Resolves a thread ID or `[T#]` alias to canonical numeric/raw thread ID.
+  String? resolveThreadAlias(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final norm = _normalizeAlias(trimmed);
+    return _threadAliases[norm] ?? trimmed;
+  }
+
+  static String _normalizeAlias(String raw) => raw
+      .trim()
+      .replaceAll(RegExp(r'^\[|\]$'), '')
+      .replaceFirst(RegExp(r'^#'), '')
+      .trim()
+      .toUpperCase();
+
+  String? get _effectiveCurrentThreadId =>
+      focus.currentThreadId ?? forum.currentThreadId;
+
+  /// Generates `/VFS.md` dynamically using the active site's board catalog.
+  String renderVfsGuide() {
+    final boards = forum.catalog.boards
+        .map((b) => '${b.id}=${b.name}')
+        .join(', ');
+    return '''
+---
+name: dejavu-forum-vfs
+---
+# Dejavu VFS & Read-Only SQL Map (Already Injected — Do Not `cat /VFS.md`)
+- Boards (`${forum.siteId}`): ${boards.isEmpty ? '(none)' : boards}
+- Paths (zero-network local):
+  - `/current/{context.md,thread/,member/,candidates.tsv}`
+  - `/boards/{index.tsv,<fid>/info.md,<fid>/recent.tsv}`
+  - `/threads/<tid>/{meta.md,op.md,posts.md,pages/p01.md,links.tsv,summary.md,notes.md}` (O(1) direct; do not `ls /threads`)
+  - `/me/{favorites.tsv,notes/index.tsv,notes/<tid>.md,highlights/index.tsv,highlights/all.md,footprints/recent.tsv,footprints/<YYYY-MM-DD>.md}`
+  - `/members/<uid>/{profile.md,threads.tsv,posts.tsv}`
+  - `/memory/{dailies/,dossiers/,profiles/,summaries.tsv}`
+  - `/tmp/` (writable scratchpad for `sql` `save_to` & `sh` redirects)
+- Read-Only SQL Views (`sql` tool; combine queries via JOIN/CTE instead of multiple calls):
+  - `v_threads(tid,board_id,board_name,title,type_label,author_id,author_name,created_at,created_ms,reply_count,view_count,last_post_at,is_sticky,is_digest,has_image,cached_posts,is_favorite,is_read,unread_reply_delta)`
+  - `v_posts(rowid,post_id,tid,floor,sort_key,author_id,author_name,posted_at,posted_ms,is_op,plain_text,edit_note,client_tag)`
+  - `post_cache_fts` (trigram FTS5: `JOIN v_posts p ON p.rowid = f.rowid WHERE post_cache_fts MATCH '"kw"'`)
+  - `v_thread_snapshots(tid,ts,ts_ms,reply_count,view_count)`
+  - `v_favorites(tid,board_id,board_name,title,reply_count,last_post_at,last_poster,synced_at)`
+  - `v_notes(post_id,tid,floor,board_id,board_name,thread_title,author_id,author_name,is_op,explicit_bookmark,note_text,plain_text,saved_at)`
+  - `v_highlights(id,tid,post_id,color,exact_text,prefix,suffix,note_text,created_at)`
+  - `v_reading_log(date_key,tid,title,board_id,last_seen_replies,current_replies,reply_delta,last_opened_at)`
+  - `v_summaries(tid,title,mode,covered_posts,summary_md,created_at)`
+  - `v_artifacts(id,kind,title,brief,pinned,board_scope,updated_at,body_excerpt)`
+- Rules: `sql`/`sh` are pure-local; avoid redundant `ls`/`cat` after SQL already returned needed text; call `forum_sync` only when cache is missing/stale; cite exact `[T#]`/`[n]`/`[P#]` tags.
+''';
+  }
+
+  @override
+  String? policyDenialForRecursiveWalk(String path, String command) {
+    final norm = VfsPath.normalize(path);
+    if (norm == '/' || norm == '/threads' || norm == '/members') {
+      return 'Refused broad recursive "$command" on $norm. '
+          'Use `sql` over v_threads/v_posts/post_cache_fts for broad search, '
+          'or target a specific path like /threads/<tid>/, /me/, /memory/, or /tmp/.';
+    }
+    return null;
+  }
+
+  @override
+  Future<List<VfsSearchHit>?> searchAccelerated({
+    required String rootPath,
+    required String pattern,
+    required bool ignoreCase,
+    required bool isRegex,
+    required int maxMatches,
+  }) async {
+    // Only accelerate plain substring searches under `/threads/<tid>` or
+    // `/me/notes` if needed; regex or small subtrees walk cleanly in memory.
+    final norm = VfsPath.normalize(rootPath);
+    if (isRegex || !norm.startsWith('/boards')) return null;
+    final segs = VfsPath.segments(norm);
+    final boardId = segs.length >= 2 ? segs[1] : null;
+    final hits = await forum.searchForumCache(
+      query: pattern,
+      boardId: boardId,
+      limit: maxMatches.clamp(1, 50),
+    );
+    if (hits.isEmpty) return const <VfsSearchHit>[];
+    return <VfsSearchHit>[
+      for (var i = 0; i < hits.length; i++)
+        VfsSearchHit(
+          path: '/threads/${hits[i].id}/meta.md',
+          lineNumber: 1,
+          line:
+              'tid=${hits[i].id}\tfid=${hits[i].boardId}\t${hits[i].replyCount}回\t${hits[i].authorName}\t${hits[i].title}',
+        ),
+    ];
+  }
+
+  /// Resolves `/current/thread/...` and `/current/member/...` symlink mounts to
+  /// their canonical targets when configured.
+  String _resolveAliasPath(String rawPath) {
+    final norm = VfsPath.normalize(rawPath);
+    final curTid = _effectiveCurrentThreadId;
+    if (curTid != null && curTid.isNotEmpty) {
+      if (norm == '/current/thread') return '/threads/$curTid';
+      if (norm.startsWith('/current/thread/')) {
+        return '/threads/$curTid/${norm.substring('/current/thread/'.length)}';
+      }
+    }
+    final curUid = focus.currentMemberId;
+    if (curUid != null && curUid.isNotEmpty) {
+      if (norm == '/current/member') return '/members/$curUid';
+      if (norm.startsWith('/current/member/')) {
+        return '/members/$curUid/${norm.substring('/current/member/'.length)}';
+      }
+    }
+    return norm;
+  }
+
+  @override
+  Future<VfsEntry?> stat(String path) async {
+    final norm = _resolveAliasPath(path);
+    if (VfsPath.isWritableTmp(norm)) return scratch.stat(norm);
+    if (norm == '/') {
+      return const VfsEntry(name: '/', path: '/', type: VfsNodeType.directory);
+    }
+    if (norm == '/VFS.md') {
+      final text = renderVfsGuide();
+      return VfsEntry(
+        name: 'VFS.md',
+        path: '/VFS.md',
+        type: VfsNodeType.file,
+        size: text.length,
+        summary: 'VFS directory & SQL view guide',
+      );
+    }
+
+    final segs = VfsPath.segments(norm);
+    if (segs.isEmpty) return null;
+
+    switch (segs.first) {
+      case 'current':
+        return _statCurrent(segs, norm);
+      case 'boards':
+        return _statBoards(segs, norm);
+      case 'threads':
+        return _statThreads(segs, norm);
+      case 'me':
+        return _statMe(segs, norm);
+      case 'members':
+        return _statMembers(segs, norm);
+      case 'memory':
+        return _statMemory(segs, norm);
+      default:
+        return null;
+    }
+  }
+
+  @override
+  Future<List<VfsEntry>> listDir(String path) async {
+    final norm = _resolveAliasPath(path);
+    if (VfsPath.isWritableTmp(norm)) return scratch.listDir(norm);
+
+    if (norm == '/') {
+      return <VfsEntry>[
+        VfsEntry(
+          name: 'VFS.md',
+          path: '/VFS.md',
+          type: VfsNodeType.file,
+          size: renderVfsGuide().length,
+          summary: 'workspace guide',
+        ),
+        const VfsEntry(
+          name: 'current',
+          path: '/current',
+          type: VfsNodeType.directory,
+          summary: 'active task focus',
+        ),
+        const VfsEntry(
+          name: 'boards',
+          path: '/boards',
+          type: VfsNodeType.directory,
+          summary: 'board index & recent threads',
+        ),
+        VfsEntry(
+          name: 'threads',
+          path: '/threads',
+          type: VfsNodeType.directory,
+          summary: '${_activeThreadIds.length} active (direct /threads/<tid>/)',
+        ),
+        const VfsEntry(
+          name: 'me',
+          path: '/me',
+          type: VfsNodeType.directory,
+          summary: 'favorites, notes, highlights, footprints',
+        ),
+        VfsEntry(
+          name: 'members',
+          path: '/members',
+          type: VfsNodeType.directory,
+          summary: '${_activeMemberIds.length} active (direct /members/<uid>/)',
+        ),
+        const VfsEntry(
+          name: 'memory',
+          path: '/memory',
+          type: VfsNodeType.directory,
+          summary: 'dailies, dossiers, profiles, summaries',
+        ),
+        const VfsEntry(
+          name: 'tmp',
+          path: '/tmp',
+          type: VfsNodeType.directory,
+          summary: 'writable scratchpad',
+        ),
+      ];
+    }
+
+    final segs = VfsPath.segments(norm);
+    return switch (segs.first) {
+      'current' => _listCurrent(segs, norm),
+      'boards' => _listBoards(segs, norm),
+      'threads' => _listThreads(segs, norm),
+      'me' => _listMe(segs, norm),
+      'members' => _listMembers(segs, norm),
+      'memory' => _listMemory(segs, norm),
+      _ => throw VfsException('ENOENT', 'No such directory', path: norm),
+    };
+  }
+
+  @override
+  Future<String> readFile(String path) async {
+    final norm = _resolveAliasPath(path);
+    if (VfsPath.isWritableTmp(norm)) return scratch.readFile(norm);
+    if (norm == '/VFS.md') return renderVfsGuide();
+
+    final segs = VfsPath.segments(norm);
+    if (segs.isEmpty) {
+      throw VfsException('EISDIR', 'Is a directory', path: norm);
+    }
+    return switch (segs.first) {
+      'current' => _readCurrent(segs, norm),
+      'boards' => _readBoards(segs, norm),
+      'threads' => _readThreads(segs, norm),
+      'me' => _readMe(segs, norm),
+      'members' => _readMembers(segs, norm),
+      'memory' => _readMemory(segs, norm),
+      _ => throw VfsException('ENOENT', 'No such file', path: norm),
+    };
+  }
+
+  @override
+  Future<void> writeFile(
+    String path,
+    String content, {
+    bool append = false,
+  }) async {
+    scratch.writeFile(path, content, append: append);
+  }
+
+  @override
+  Future<void> mkdir(String path, {bool recursive = false}) async {
+    scratch.mkdir(path, recursive: recursive);
+  }
+
+  @override
+  Future<void> remove(String path, {bool recursive = false}) async {
+    scratch.remove(path, recursive: recursive);
+  }
+
+  // ---- /current ----
+
+  Future<VfsEntry?> _statCurrent(List<String> segs, String norm) async {
+    if (segs.length == 1) {
+      return const VfsEntry(
+        name: 'current',
+        path: '/current',
+        type: VfsNodeType.directory,
+      );
+    }
+    if (segs.length == 2) {
+      if (segs[1] == 'context.md') {
+        return const VfsEntry(
+          name: 'context.md',
+          path: '/current/context.md',
+          type: VfsNodeType.file,
+        );
+      }
+      if (segs[1] == 'candidates.tsv' && focus.candidatesTsv != null) {
+        return VfsEntry(
+          name: 'candidates.tsv',
+          path: '/current/candidates.tsv',
+          type: VfsNodeType.file,
+          size: focus.candidatesTsv!.length,
+        );
+      }
+    }
+    return null;
+  }
+
+  Future<List<VfsEntry>> _listCurrent(List<String> segs, String norm) async {
+    if (segs.length != 1) {
+      throw VfsException('ENOENT', 'No such directory', path: norm);
+    }
+    return <VfsEntry>[
+      const VfsEntry(
+        name: 'context.md',
+        path: '/current/context.md',
+        type: VfsNodeType.file,
+      ),
+      if (_effectiveCurrentThreadId != null &&
+          _effectiveCurrentThreadId!.isNotEmpty)
+        VfsEntry(
+          name: 'thread',
+          path: '/current/thread',
+          type: VfsNodeType.directory,
+          summary: '-> /threads/$_effectiveCurrentThreadId',
+        ),
+      if (focus.currentMemberId != null && focus.currentMemberId!.isNotEmpty)
+        VfsEntry(
+          name: 'member',
+          path: '/current/member',
+          type: VfsNodeType.directory,
+          summary: '-> /members/${focus.currentMemberId}',
+        ),
+      if (focus.candidatesTsv != null)
+        VfsEntry(
+          name: 'candidates.tsv',
+          path: '/current/candidates.tsv',
+          type: VfsNodeType.file,
+          size: focus.candidatesTsv!.length,
+        ),
+    ];
+  }
+
+  Future<String> _readCurrent(List<String> segs, String norm) async {
+    if (segs.length == 2 && segs[1] == 'context.md') {
+      final now = _clock().toLocal();
+      final dateStr = focus.dateKey ?? localDateKey(now);
+      final buf = StringBuffer()
+        ..writeln('---')
+        ..writeln('site_id: ${forum.siteId}')
+        ..writeln('date: $dateStr');
+      if (focus.taskTitle != null && focus.taskTitle!.isNotEmpty) {
+        buf.writeln('task: ${focus.taskTitle}');
+      }
+      if (_effectiveCurrentThreadId != null &&
+          _effectiveCurrentThreadId!.isNotEmpty) {
+        buf.writeln('current_thread_id: $_effectiveCurrentThreadId');
+      }
+      if (focus.currentMemberId != null && focus.currentMemberId!.isNotEmpty) {
+        buf.writeln('current_member_id: ${focus.currentMemberId}');
+      }
+      buf
+        ..writeln('---')
+        ..writeln()
+        ..writeln('# Active Session Context');
+      if (focus.extraContextMd != null && focus.extraContextMd!.isNotEmpty) {
+        buf
+          ..writeln()
+          ..writeln(focus.extraContextMd!);
+      }
+      if (_threadAliases.isNotEmpty) {
+        buf
+          ..writeln()
+          ..writeln('## Pre-registered Thread Citations');
+        for (final e in _threadAliases.entries) {
+          buf.writeln('- [${e.key}] -> /threads/${e.value}/');
+        }
+      }
+      return buf.toString();
+    }
+    if (segs.length == 2 &&
+        segs[1] == 'candidates.tsv' &&
+        focus.candidatesTsv != null) {
+      return focus.candidatesTsv!;
+    }
+    throw VfsException('ENOENT', 'No such file', path: norm);
+  }
+
+  // ---- /boards ----
+
+  Board? _findBoard(String rawId) {
+    final resolved = forum.catalog.resolveBoardId(rawId) ?? rawId;
+    for (final b in forum.catalog.boards) {
+      if (b.id == resolved) return b;
+    }
+    return null;
+  }
+
+  Future<VfsEntry?> _statBoards(List<String> segs, String norm) async {
+    if (segs.length == 1) {
+      return const VfsEntry(
+        name: 'boards',
+        path: '/boards',
+        type: VfsNodeType.directory,
+      );
+    }
+    if (segs.length == 2 && segs[1] == 'index.tsv') {
+      return const VfsEntry(
+        name: 'index.tsv',
+        path: '/boards/index.tsv',
+        type: VfsNodeType.file,
+      );
+    }
+    final board = _findBoard(segs[1]);
+    if (board == null) return null;
+    if (segs.length == 2) {
+      return VfsEntry(
+        name: board.id,
+        path: '/boards/${board.id}',
+        type: VfsNodeType.directory,
+        summary: board.name,
+      );
+    }
+    if (segs.length == 3 && (segs[2] == 'info.md' || segs[2] == 'recent.tsv')) {
+      return VfsEntry(
+        name: segs[2],
+        path: '/boards/${board.id}/${segs[2]}',
+        type: VfsNodeType.file,
+      );
+    }
+    return null;
+  }
+
+  Future<List<VfsEntry>> _listBoards(List<String> segs, String norm) async {
+    if (segs.length == 1) {
+      return <VfsEntry>[
+        const VfsEntry(
+          name: 'index.tsv',
+          path: '/boards/index.tsv',
+          type: VfsNodeType.file,
+        ),
+        for (final b in forum.catalog.boards)
+          VfsEntry(
+            name: b.id,
+            path: '/boards/${b.id}',
+            type: VfsNodeType.directory,
+            summary: b.name,
+          ),
+      ];
+    }
+    if (segs.length == 2) {
+      final board = _findBoard(segs[1]);
+      if (board == null) {
+        throw VfsException('ENOENT', 'Unknown board', path: norm);
+      }
+      return <VfsEntry>[
+        VfsEntry(
+          name: 'info.md',
+          path: '/boards/${board.id}/info.md',
+          type: VfsNodeType.file,
+        ),
+        VfsEntry(
+          name: 'recent.tsv',
+          path: '/boards/${board.id}/recent.tsv',
+          type: VfsNodeType.file,
+        ),
+      ];
+    }
+    throw VfsException('ENOENT', 'No such directory', path: norm);
+  }
+
+  Future<String> _readBoards(List<String> segs, String norm) async {
+    if (segs.length == 2 && segs[1] == 'index.tsv') {
+      final buf = StringBuffer()..writeln('fid\tname\tsubtitle');
+      for (final b in forum.catalog.boards) {
+        buf.writeln(
+          '${b.id}\t${_tsvCell(b.name)}\t${_tsvCell(b.subtitle ?? '')}',
+        );
+      }
+      return buf.toString();
+    }
+    if (segs.length == 3) {
+      final board = _findBoard(segs[1]);
+      if (board == null) {
+        throw VfsException('ENOENT', 'Unknown board', path: norm);
+      }
+      if (segs[2] == 'info.md') {
+        return '''
+---
+board_id: ${board.id}
+name: ${board.name}
+subtitle: ${board.subtitle ?? ''}
+---
+
+# ${board.name} (fid=${board.id})
+
+Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` with `WHERE board_id = '${board.id}'`.
+''';
+      }
+      if (segs[2] == 'recent.tsv') {
+        final items = await forum.listBoardThreads(
+          boardId: board.id,
+          sort: ThreadListSort.lastPost,
+          hours: 168,
+        );
+        final buf = StringBuffer()
+          ..writeln('tid\tdate\treplies\tviews\tauthor\ttitle');
+        for (final t in items) {
+          buf.writeln(
+            '${t.id}\t${_ymd(t.createdDate.toLocal())}\t${t.replyCount}\t${t.viewCount}\t${_tsvCell(t.authorName)}\t${_tsvCell(t.title)}',
+          );
+        }
+        return buf.toString();
+      }
+    }
+    throw VfsException('ENOENT', 'No such file', path: norm);
+  }
+
+  // ---- /threads/<tid>/ ----
+
+  Future<({ThreadSummary? meta, List<Post> posts})> _loadLocalThread(
+    String rawTid,
+  ) async {
+    final tid = resolveThreadAlias(rawTid) ?? rawTid;
+    final posts = await forum.loadCachedThreadPosts(tid);
+    ThreadSummary? meta;
+    try {
+      meta = await forum.loadCachedThreadMeta(tid);
+    } catch (_) {
+      meta = null;
+    }
+    return (meta: meta, posts: posts);
+  }
+
+  Future<VfsEntry?> _statThreads(List<String> segs, String norm) async {
+    if (segs.length == 1) {
+      return const VfsEntry(
+        name: 'threads',
+        path: '/threads',
+        type: VfsNodeType.directory,
+      );
+    }
+    final tid = resolveThreadAlias(segs[1]) ?? segs[1];
+    final data = await _loadLocalThread(tid);
+    final hasAny = data.meta != null || data.posts.isNotEmpty;
+    if (!hasAny) return null;
+
+    if (segs.length == 2) {
+      return VfsEntry(
+        name: tid,
+        path: '/threads/$tid',
+        type: VfsNodeType.directory,
+        summary: data.meta?.title,
+      );
+    }
+    final file = segs[2];
+    if (segs.length == 3) {
+      if (file == 'pages') {
+        return VfsEntry(
+          name: 'pages',
+          path: '/threads/$tid/pages',
+          type: VfsNodeType.directory,
+        );
+      }
+      if (const <String>{
+        'meta.md',
+        'op.md',
+        'posts.md',
+        'links.tsv',
+      }.contains(file)) {
+        return VfsEntry(
+          name: file,
+          path: '/threads/$tid/$file',
+          type: VfsNodeType.file,
+        );
+      }
+      if (file == 'summary.md') {
+        final sums = await forum.loadCachedSummaries(threadId: tid, limit: 1);
+        if (sums.isEmpty) return null;
+        return VfsEntry(
+          name: 'summary.md',
+          path: '/threads/$tid/summary.md',
+          type: VfsNodeType.file,
+        );
+      }
+      if (file == 'notes.md') {
+        final notes = await forum.loadLocalPostNotes(threadId: tid, limit: 1);
+        final hls = await forum.loadLocalPostHighlights(
+          threadId: tid,
+          limit: 1,
+        );
+        if (notes.isEmpty && hls.isEmpty) return null;
+        return VfsEntry(
+          name: 'notes.md',
+          path: '/threads/$tid/notes.md',
+          type: VfsNodeType.file,
+        );
+      }
+    }
+    if (segs.length == 4 && segs[2] == 'pages') {
+      final pageNum = _parsePageFileName(segs[3]);
+      if (pageNum == null) return null;
+      final totalCachedPages = data.posts.isEmpty
+          ? 0
+          : ((data.posts.length - 1) ~/ _pageSize) + 1;
+      if (pageNum < 1 || pageNum > totalCachedPages) return null;
+      return VfsEntry(
+        name: segs[3],
+        path: '/threads/$tid/pages/${segs[3]}',
+        type: VfsNodeType.file,
+      );
+    }
+    return null;
+  }
+
+  Future<List<VfsEntry>> _listThreads(List<String> segs, String norm) async {
+    if (segs.length == 1) {
+      final sorted = _activeThreadIds.toList()..sort();
+      return <VfsEntry>[
+        for (final tid in sorted)
+          VfsEntry(
+            name: tid,
+            path: '/threads/$tid',
+            type: VfsNodeType.directory,
+          ),
+      ];
+    }
+    final tid = resolveThreadAlias(segs[1]) ?? segs[1];
+    final data = await _loadLocalThread(tid);
+    if (data.meta == null && data.posts.isEmpty) {
+      throw VfsException(
+        'ENOENT',
+        'Thread $tid is not in local cache (call forum_sync fetch_thread first)',
+        path: norm,
+      );
+    }
+    if (segs.length == 2) {
+      final sums = await forum.loadCachedSummaries(threadId: tid, limit: 1);
+      final notes = await forum.loadLocalPostNotes(threadId: tid, limit: 1);
+      final hls = await forum.loadLocalPostHighlights(threadId: tid, limit: 1);
+      return <VfsEntry>[
+        VfsEntry(
+          name: 'meta.md',
+          path: '/threads/$tid/meta.md',
+          type: VfsNodeType.file,
+        ),
+        VfsEntry(
+          name: 'op.md',
+          path: '/threads/$tid/op.md',
+          type: VfsNodeType.file,
+        ),
+        VfsEntry(
+          name: 'posts.md',
+          path: '/threads/$tid/posts.md',
+          type: VfsNodeType.file,
+          summary: '${data.posts.length} cached posts',
+        ),
+        VfsEntry(
+          name: 'pages',
+          path: '/threads/$tid/pages',
+          type: VfsNodeType.directory,
+        ),
+        VfsEntry(
+          name: 'links.tsv',
+          path: '/threads/$tid/links.tsv',
+          type: VfsNodeType.file,
+        ),
+        if (sums.isNotEmpty)
+          VfsEntry(
+            name: 'summary.md',
+            path: '/threads/$tid/summary.md',
+            type: VfsNodeType.file,
+          ),
+        if (notes.isNotEmpty || hls.isNotEmpty)
+          VfsEntry(
+            name: 'notes.md',
+            path: '/threads/$tid/notes.md',
+            type: VfsNodeType.file,
+          ),
+      ];
+    }
+    if (segs.length == 3 && segs[2] == 'pages') {
+      final totalPages = data.posts.isEmpty
+          ? 0
+          : ((data.posts.length - 1) ~/ _pageSize) + 1;
+      return <VfsEntry>[
+        for (var p = 1; p <= totalPages; p++)
+          VfsEntry(
+            name: 'p${p.toString().padLeft(2, '0')}.md',
+            path: '/threads/$tid/pages/p${p.toString().padLeft(2, '0')}.md',
+            type: VfsNodeType.file,
+          ),
+      ];
+    }
+    throw VfsException('ENOENT', 'No such directory', path: norm);
+  }
+
+  AiCitationSource _registerThreadCitation(
+    String tid,
+    ThreadSummary? meta,
+    List<Post> posts,
+  ) {
+    final title = meta?.title.isNotEmpty == true ? meta!.title : '帖子 #$tid';
+    final boardLabel = meta != null ? forum.catalog.label(meta.boardId) : '';
+    final excerpt = posts.isNotEmpty
+        ? _clipText(posts.first.content.plainText(), 160)
+        : '';
+    final cite = citations.registerThread(
+      threadId: tid,
+      title: title,
+      excerpt: excerpt,
+      meta: boardLabel,
+    );
+    markThreadActive(tid, aliasKey: cite.key);
+    return cite;
+  }
+
+  CompressedThread _compressWithFloorTracking(String tid, List<Post> posts) {
+    final isCurrent = tid == _effectiveCurrentThreadId;
+    if (isCurrent &&
+        _currentSeqToPostId.isEmpty &&
+        forum.currentPostIdsBySequence.isNotEmpty) {
+      _currentSeqToPostId.addAll(forum.currentPostIdsBySequence);
+      for (final e in _currentSeqToPostId.entries) {
+        _currentPostIdToSeq[e.value] = e.key;
+      }
+    }
+    final compressed = PostCompressor.compress(
+      posts,
+      reuseSequences: isCurrent && _currentPostIdToSeq.isNotEmpty,
+      existingSeqByPostId: isCurrent
+          ? _currentPostIdToSeq
+          : const <String, int>{},
+    );
+    if (isCurrent) {
+      var changed = false;
+      for (final e in compressed.postIdsBySequence.entries) {
+        if (_currentSeqToPostId[e.key] != e.value) {
+          _currentSeqToPostId[e.key] = e.value;
+          _currentPostIdToSeq[e.value] = e.key;
+          changed = true;
+        }
+      }
+      if (changed) {
+        onFloorSequencesUpdated?.call(
+          Map<int, String>.unmodifiable(_currentSeqToPostId),
+        );
+      }
+    }
+    return compressed;
+  }
+
+  Future<String> _readThreads(List<String> segs, String norm) async {
+    if (segs.length < 3) {
+      throw VfsException('EISDIR', 'Is a directory', path: norm);
+    }
+    final tid = resolveThreadAlias(segs[1]) ?? segs[1];
+    final data = await _loadLocalThread(tid);
+    if (data.meta == null && data.posts.isEmpty) {
+      throw VfsException(
+        'ENOENT',
+        'Thread $tid not cached locally; call forum_sync fetch_thread first',
+        path: norm,
+      );
+    }
+    final cite = _registerThreadCitation(tid, data.meta, data.posts);
+    final file = segs[2];
+
+    if (segs.length == 3 && file == 'meta.md') {
+      final meta = data.meta;
+      final cachedPages = data.posts.isEmpty
+          ? 0
+          : ((data.posts.length - 1) ~/ _pageSize) + 1;
+      final notes = await forum.loadLocalPostNotes(threadId: tid, limit: 20);
+      final hls = await forum.loadLocalPostHighlights(threadId: tid, limit: 20);
+      final sums = await forum.loadCachedSummaries(threadId: tid, limit: 1);
+      final favs = await forum.loadFavoriteThreads(limit: 500);
+      final isFav = favs.any((f) => f.threadId == tid);
+      final buf = StringBuffer()
+        ..writeln('<!-- cite: [${cite.key}] tid=$tid -->')
+        ..writeln('---')
+        ..writeln('tid: $tid')
+        ..writeln('cite_key: "[${cite.key}]"')
+        ..writeln('board_id: ${meta?.boardId ?? ''}')
+        ..writeln(
+          'board_name: ${meta != null ? forum.catalog.label(meta.boardId) : ''}',
+        )
+        ..writeln('title: ${_yamlScalar(meta?.title ?? '帖子 #$tid')}')
+        ..writeln(
+          'author_id: ${meta?.authorId ?? (data.posts.firstOrNull?.authorId ?? '')}',
+        )
+        ..writeln(
+          'author_name: ${_yamlScalar(meta?.authorName ?? (data.posts.firstOrNull?.authorName ?? ''))}',
+        )
+        ..writeln(
+          'reply_count: ${meta?.replyCount ?? (data.posts.isNotEmpty ? data.posts.length - 1 : 0)}',
+        )
+        ..writeln('view_count: ${meta?.viewCount ?? 0}')
+        ..writeln('cached_posts: ${data.posts.length}')
+        ..writeln('cached_pages: $cachedPages')
+        ..writeln('is_favorite: $isFav')
+        ..writeln('local_notes: ${notes.length}')
+        ..writeln('local_highlights: ${hls.length}')
+        ..writeln('has_ai_summary: ${sums.isNotEmpty}')
+        ..writeln('---')
+        ..writeln()
+        ..writeln('# ${meta?.title ?? '帖子 #$tid'} ([${cite.key}])');
+      if (meta?.tradeSignal case final ts?) {
+        buf.writeln(
+          '- 交易信号: ${ts.kind?.name ?? 'trade'}${ts.priceText != null ? ' · ${ts.priceText}' : ''}',
+        );
+      }
+      return buf.toString();
+    }
+
+    if (segs.length == 3 && file == 'op.md') {
+      if (data.posts.isEmpty) {
+        return '<!-- cite: [${cite.key}] tid=$tid -->\n(暂无本地缓存楼层，请调用 forum_sync fetch_thread 拉取)\n';
+      }
+      final opAuthorId = data.posts.first.authorId;
+      final opPosts = data.posts
+          .where((p) => p.authorId == opAuthorId || p.floor == 1)
+          .toList();
+      final compressed = _compressWithFloorTracking(tid, opPosts);
+      return _renderCompressedPosts(
+        citeKey: cite.key,
+        tid: tid,
+        title: data.meta?.title ?? '帖子 #$tid',
+        subtitle:
+            'OP only (${opPosts.length}/${data.posts.length} cached posts)',
+        compressed: compressed,
+      );
+    }
+
+    if (segs.length == 3 && file == 'posts.md') {
+      if (data.posts.isEmpty) {
+        return '<!-- cite: [${cite.key}] tid=$tid -->\n(暂无本地缓存楼层，请调用 forum_sync fetch_thread 拉取)\n';
+      }
+      final compressed = _compressWithFloorTracking(tid, data.posts);
+      return _renderCompressedPosts(
+        citeKey: cite.key,
+        tid: tid,
+        title: data.meta?.title ?? '帖子 #$tid',
+        subtitle: '${data.posts.length} cached posts',
+        compressed: compressed,
+      );
+    }
+
+    if (segs.length == 4 && segs[2] == 'pages') {
+      final pageNum = _parsePageFileName(segs[3]);
+      if (pageNum == null || pageNum < 1) {
+        throw VfsException('ENOENT', 'Invalid page filename', path: norm);
+      }
+      final start = (pageNum - 1) * _pageSize;
+      if (start >= data.posts.length) {
+        throw VfsException(
+          'ENOENT',
+          'Page $pageNum not cached (cached posts: ${data.posts.length}); call forum_sync fetch_thread',
+          path: norm,
+        );
+      }
+      final end = (start + _pageSize).clamp(0, data.posts.length);
+      final slice = data.posts.sublist(start, end);
+      final compressed = _compressWithFloorTracking(tid, slice);
+      return _renderCompressedPosts(
+        citeKey: cite.key,
+        tid: tid,
+        title: data.meta?.title ?? '帖子 #$tid',
+        subtitle:
+            'Page $pageNum (posts ${start + 1}..$end of ${data.posts.length})',
+        compressed: compressed,
+      );
+    }
+
+    if (segs.length == 3 && file == 'links.tsv') {
+      final links = extractThreadLinks(data.posts);
+      final buf = StringBuffer()..writeln('floor\tkind\tlabel\turl');
+      for (final l in links) {
+        buf.writeln(
+          '${l.floor}\t${l.kind}\t${_tsvCell(l.title)}\t${_tsvCell(l.url)}',
+        );
+      }
+      return buf.toString();
+    }
+
+    if (segs.length == 3 && file == 'summary.md') {
+      final sums = await forum.loadCachedSummaries(threadId: tid, limit: 1);
+      if (sums.isEmpty) {
+        throw VfsException('ENOENT', 'No cached AI summary', path: norm);
+      }
+      final s = sums.first;
+      return '<!-- cite: [${cite.key}] tid=$tid -->\n'
+          '---\n'
+          'tid: $tid\n'
+          'mode: ${s.mode}\n'
+          'covered_posts: ${s.coveredPostCount}\n'
+          'created_at: ${s.createdAt.toIso8601String()}\n'
+          '---\n\n'
+          '${s.summaryMd}\n';
+    }
+
+    if (segs.length == 3 && file == 'notes.md') {
+      return _renderThreadNotesMd(tid, citeKey: cite.key);
+    }
+
+    throw VfsException('ENOENT', 'No such file', path: norm);
+  }
+
+  String _renderCompressedPosts({
+    required String citeKey,
+    required String tid,
+    required String title,
+    required String subtitle,
+    required CompressedThread compressed,
+  }) {
+    final buf = StringBuffer()
+      ..writeln('<!-- cite: [$citeKey] tid=$tid -->')
+      ..writeln('# $title ([$citeKey] · $subtitle)')
+      ..writeln();
+    for (final u in compressed.units) {
+      buf
+        ..writeln('[#${u.sequence} pid=${u.postId}] ${u.text}')
+        ..writeln();
+    }
+    return buf.toString();
+  }
+
+  Future<String> _renderThreadNotesMd(String tid, {String? citeKey}) async {
+    final notes = await forum.loadLocalPostNotes(threadId: tid, limit: 100);
+    final highlights = await forum.loadLocalPostHighlights(
+      threadId: tid,
+      limit: 200,
+    );
+    if (notes.isEmpty && highlights.isEmpty) {
+      throw VfsException(
+        'ENOENT',
+        'No local notes or highlights',
+        path: '/threads/$tid/notes.md',
+      );
+    }
+    final buf = StringBuffer();
+    if (citeKey != null) {
+      buf.writeln('<!-- cite: [$citeKey] tid=$tid -->');
+    }
+    final title = notes.firstOrNull?.threadTitle ?? '帖子 #$tid';
+    buf
+      ..writeln('# 用户笔记与划线 · $title (tid=$tid)')
+      ..writeln();
+    if (notes.isNotEmpty) {
+      buf.writeln('## 楼层书签与批注 (${notes.length})');
+      for (final n in notes) {
+        final floorStr = n.floor != null ? '#${n.floor}' : 'pid=${n.postId}';
+        buf
+          ..writeln(
+            '### $floorStr · ${n.authorName} · ${_ymd(n.savedAt.toLocal())}',
+          )
+          ..writeln('- 显式收藏楼层: ${n.explicitBookmark ? '是' : '否'}');
+        if (n.noteText.trim().isNotEmpty) {
+          buf.writeln('- 用户批注: ${n.noteText.trim()}');
+        }
+        buf
+          ..writeln('> ${_clipText(n.plainText, 400)}')
+          ..writeln();
+      }
+    }
+    if (highlights.isNotEmpty) {
+      buf.writeln('## 正文划线 (${highlights.length})');
+      for (final h in highlights) {
+        buf.writeln(
+          '- [${h.color}] (pid=${h.postId}) 「${h.exactText}」'
+          '${h.noteText.trim().isNotEmpty ? ' — 批注：${h.noteText.trim()}' : ''}',
+        );
+      }
+      buf.writeln();
+    }
+    return buf.toString();
+  }
+
+  // ---- /me ----
+
+  Future<VfsEntry?> _statMe(List<String> segs, String norm) async {
+    if (segs.length == 1) {
+      return const VfsEntry(
+        name: 'me',
+        path: '/me',
+        type: VfsNodeType.directory,
+      );
+    }
+    switch (segs[1]) {
+      case 'favorites.tsv':
+        return segs.length == 2
+            ? const VfsEntry(
+                name: 'favorites.tsv',
+                path: '/me/favorites.tsv',
+                type: VfsNodeType.file,
+              )
+            : null;
+      case 'notes':
+        if (segs.length == 2) {
+          return const VfsEntry(
+            name: 'notes',
+            path: '/me/notes',
+            type: VfsNodeType.directory,
+          );
+        }
+        if (segs.length == 3 &&
+            (segs[2] == 'index.tsv' || segs[2].endsWith('.md'))) {
+          return VfsEntry(name: segs[2], path: norm, type: VfsNodeType.file);
+        }
+        return null;
+      case 'highlights':
+        if (segs.length == 2) {
+          return const VfsEntry(
+            name: 'highlights',
+            path: '/me/highlights',
+            type: VfsNodeType.directory,
+          );
+        }
+        if (segs.length == 3 &&
+            (segs[2] == 'index.tsv' || segs[2] == 'all.md')) {
+          return VfsEntry(name: segs[2], path: norm, type: VfsNodeType.file);
+        }
+        return null;
+      case 'footprints':
+        if (segs.length == 2) {
+          return const VfsEntry(
+            name: 'footprints',
+            path: '/me/footprints',
+            type: VfsNodeType.directory,
+          );
+        }
+        if (segs.length == 3 &&
+            (segs[2] == 'recent.tsv' ||
+                RegExp(r'^\d{4}-\d{2}-\d{2}\.md$').hasMatch(segs[2]))) {
+          return VfsEntry(name: segs[2], path: norm, type: VfsNodeType.file);
+        }
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  Future<List<VfsEntry>> _listMe(List<String> segs, String norm) async {
+    if (segs.length == 1) {
+      return const <VfsEntry>[
+        VfsEntry(
+          name: 'favorites.tsv',
+          path: '/me/favorites.tsv',
+          type: VfsNodeType.file,
+        ),
+        VfsEntry(name: 'notes', path: '/me/notes', type: VfsNodeType.directory),
+        VfsEntry(
+          name: 'highlights',
+          path: '/me/highlights',
+          type: VfsNodeType.directory,
+        ),
+        VfsEntry(
+          name: 'footprints',
+          path: '/me/footprints',
+          type: VfsNodeType.directory,
+        ),
+      ];
+    }
+    if (segs.length == 2 && segs[1] == 'notes') {
+      final notes = await forum.loadLocalPostNotes(limit: 200);
+      final tids = notes.map((n) => n.threadId).toSet().toList()..sort();
+      return <VfsEntry>[
+        const VfsEntry(
+          name: 'index.tsv',
+          path: '/me/notes/index.tsv',
+          type: VfsNodeType.file,
+        ),
+        for (final tid in tids)
+          VfsEntry(
+            name: '$tid.md',
+            path: '/me/notes/$tid.md',
+            type: VfsNodeType.file,
+          ),
+      ];
+    }
+    if (segs.length == 2 && segs[1] == 'highlights') {
+      return const <VfsEntry>[
+        VfsEntry(
+          name: 'index.tsv',
+          path: '/me/highlights/index.tsv',
+          type: VfsNodeType.file,
+        ),
+        VfsEntry(
+          name: 'all.md',
+          path: '/me/highlights/all.md',
+          type: VfsNodeType.file,
+        ),
+      ];
+    }
+    if (segs.length == 2 && segs[1] == 'footprints') {
+      final now = _clock().toLocal();
+      final entries = <VfsEntry>[
+        const VfsEntry(
+          name: 'recent.tsv',
+          path: '/me/footprints/recent.tsv',
+          type: VfsNodeType.file,
+        ),
+      ];
+      for (var d = 0; d < 7; d++) {
+        final key = localDateKey(now.subtract(Duration(days: d)));
+        entries.add(
+          VfsEntry(
+            name: '$key.md',
+            path: '/me/footprints/$key.md',
+            type: VfsNodeType.file,
+          ),
+        );
+      }
+      return entries;
+    }
+    throw VfsException('ENOENT', 'No such directory', path: norm);
+  }
+
+  Future<String> _readMe(List<String> segs, String norm) async {
+    if (segs.length == 2 && segs[1] == 'favorites.tsv') {
+      final favs = await forum.loadFavoriteThreads(limit: 200);
+      final buf = StringBuffer()
+        ..writeln('tid\tfid\tboard\treplies\tlast_post_at\ttitle');
+      for (final f in favs) {
+        final cite = citations.registerThread(
+          threadId: f.threadId,
+          title: f.title,
+          meta: f.boardName,
+        );
+        markThreadActive(f.threadId, aliasKey: cite.key);
+        buf.writeln(
+          '${f.threadId}\t${f.boardId}\t${_tsvCell(f.boardName)}\t${f.replyCount}\t${f.lastPostAt == null ? '' : _ymd(f.lastPostAt!.toLocal())}\t${_tsvCell(f.title)}',
+        );
+      }
+      return buf.toString();
+    }
+
+    if (segs.length == 3 && segs[1] == 'notes') {
+      if (segs[2] == 'index.tsv') {
+        final notes = await forum.loadLocalPostNotes(limit: 200);
+        final buf = StringBuffer()
+          ..writeln(
+            'saved_at\ttid\tfloor\tauthor\tbookmark\tnote\tthread_title\tsnippet',
+          );
+        for (final n in notes) {
+          final cite = citations.registerThread(
+            threadId: n.threadId,
+            title: n.threadTitle,
+            meta: n.boardName,
+          );
+          markThreadActive(n.threadId, aliasKey: cite.key);
+          buf.writeln(
+            '${_ymd(n.savedAt.toLocal())}\t${n.threadId}\t${n.floor ?? ''}\t${_tsvCell(n.authorName)}\t${n.explicitBookmark ? '1' : '0'}\t${_tsvCell(n.noteText)}\t${_tsvCell(n.threadTitle)}\t${_tsvCell(_clipText(n.plainText, 120))}',
+          );
+        }
+        return buf.toString();
+      }
+      if (segs[2].endsWith('.md')) {
+        final tid = segs[2].substring(0, segs[2].length - 3);
+        return _renderThreadNotesMd(tid);
+      }
+    }
+
+    if (segs.length == 3 && segs[1] == 'highlights') {
+      final hls = await forum.loadLocalPostHighlights(limit: 300);
+      if (segs[2] == 'index.tsv') {
+        final buf = StringBuffer()
+          ..writeln('created_at\tcolor\ttid\tpost_id\texact_text\tnote');
+        for (final h in hls) {
+          markThreadActive(h.threadId);
+          buf.writeln(
+            '${_ymd(h.createdAt.toLocal())}\t${h.color}\t${h.threadId}\t${h.postId}\t${_tsvCell(h.exactText)}\t${_tsvCell(h.noteText)}',
+          );
+        }
+        return buf.toString();
+      }
+      if (segs[2] == 'all.md') {
+        final grouped = <String, List<AgentLocalPostHighlight>>{};
+        for (final h in hls) {
+          grouped
+              .putIfAbsent(h.threadId, () => <AgentLocalPostHighlight>[])
+              .add(h);
+        }
+        final buf = StringBuffer()..writeln('# 全部正文划线与批注 (${hls.length})');
+        for (final e in grouped.entries) {
+          markThreadActive(e.key);
+          buf
+            ..writeln()
+            ..writeln('## Thread tid=${e.key}');
+          for (final h in e.value) {
+            buf.writeln(
+              '- [${h.color}] (${_ymd(h.createdAt.toLocal())} pid=${h.postId}) 「${h.exactText}」'
+              '${h.noteText.trim().isNotEmpty ? ' — 批注：${h.noteText.trim()}' : ''}',
+            );
+          }
+        }
+        return buf.toString();
+      }
+    }
+
+    if (segs.length == 3 && segs[1] == 'footprints') {
+      if (segs[2] == 'recent.tsv') {
+        final now = _clock().toLocal();
+        final buf = StringBuffer()
+          ..writeln('date\ttid\tseen_replies\tnow_replies\tdelta\ttitle');
+        for (var d = 0; d < 14; d++) {
+          final key = localDateKey(now.subtract(Duration(days: d)));
+          final fp = await forum.readingFootprint(key);
+          for (final r in fp.reads) {
+            final tid = r.source.threadId;
+            final seen = r.repliesSeen ?? 0;
+            final delta = r.source.deltaReplies;
+            final nowReplies = seen + delta;
+            buf.writeln(
+              '$key\t$tid\t$seen\t$nowReplies\t$delta\t${_tsvCell(r.source.title)}',
+            );
+          }
+        }
+        return buf.toString();
+      }
+      if (segs[2].endsWith('.md')) {
+        final dateKey = segs[2].substring(0, segs[2].length - 3);
+        final fp = await forum.readingFootprint(dateKey);
+        final buf = StringBuffer()
+          ..writeln('# 阅读足迹 · $dateKey')
+          ..writeln('- 阅读帖数: ${fp.reads.length}')
+          ..writeln('- 活跃时长: ${(fp.activeSeconds / 60).round()} 分钟')
+          ..writeln();
+        for (final r in fp.reads) {
+          final cite = citations.registerThread(
+            threadId: r.source.threadId,
+            title: r.source.title,
+            meta: forum.catalog.label(r.source.boardId),
+          );
+          markThreadActive(r.source.threadId, aliasKey: cite.key);
+          buf.writeln(
+            '- [${cite.key}] tid=${r.source.threadId} ${r.source.title} (+${r.source.deltaReplies} 新回)',
+          );
+        }
+        if (fp.alerts.isNotEmpty) {
+          buf
+            ..writeln()
+            ..writeln('## 追更提醒');
+          for (final a in fp.alerts) {
+            buf.writeln(
+              '- tid=${a.thread.id} ${a.thread.title} (+${a.delta} 新回复)',
+            );
+          }
+        }
+        return buf.toString();
+      }
+    }
+
+    throw VfsException('ENOENT', 'No such file', path: norm);
+  }
+
+  // ---- /members/<uid>/ ----
+
+  Future<VfsEntry?> _statMembers(List<String> segs, String norm) async {
+    if (segs.length == 1) {
+      return const VfsEntry(
+        name: 'members',
+        path: '/members',
+        type: VfsNodeType.directory,
+      );
+    }
+    final uid = segs[1];
+    if (segs.length == 2) {
+      return VfsEntry(
+        name: uid,
+        path: '/members/$uid',
+        type: VfsNodeType.directory,
+      );
+    }
+    if (segs.length == 3 &&
+        const <String>{
+          'profile.md',
+          'threads.tsv',
+          'posts.tsv',
+        }.contains(segs[2])) {
+      return VfsEntry(
+        name: segs[2],
+        path: '/members/$uid/${segs[2]}',
+        type: VfsNodeType.file,
+      );
+    }
+    return null;
+  }
+
+  Future<List<VfsEntry>> _listMembers(List<String> segs, String norm) async {
+    if (segs.length == 1) {
+      final sorted = _activeMemberIds.toList()..sort();
+      return <VfsEntry>[
+        for (final uid in sorted)
+          VfsEntry(
+            name: uid,
+            path: '/members/$uid',
+            type: VfsNodeType.directory,
+          ),
+      ];
+    }
+    if (segs.length == 2) {
+      final uid = segs[1];
+      markMemberActive(uid);
+      return <VfsEntry>[
+        VfsEntry(
+          name: 'profile.md',
+          path: '/members/$uid/profile.md',
+          type: VfsNodeType.file,
+        ),
+        VfsEntry(
+          name: 'threads.tsv',
+          path: '/members/$uid/threads.tsv',
+          type: VfsNodeType.file,
+        ),
+        VfsEntry(
+          name: 'posts.tsv',
+          path: '/members/$uid/posts.tsv',
+          type: VfsNodeType.file,
+        ),
+      ];
+    }
+    throw VfsException('ENOENT', 'No such directory', path: norm);
+  }
+
+  Future<String> _readMembers(List<String> segs, String norm) async {
+    if (segs.length != 3) {
+      throw VfsException('EISDIR', 'Is a directory', path: norm);
+    }
+    final uid = segs[1];
+    markMemberActive(uid);
+    switch (segs[2]) {
+      case 'profile.md':
+        final stats = await forum.getUserActivityStats(uid);
+        final buf = StringBuffer()
+          ..writeln('---')
+          ..writeln('user_id: $uid')
+          ..writeln('username: ${_yamlScalar(stats.profile?.username ?? '')}')
+          ..writeln('cached_total_posts: ${stats.cachedTotalPosts}')
+          ..writeln('starter_op_count: ${stats.starterOpCount}')
+          ..writeln('distinct_threads: ${stats.distinctThreadCount}')
+          ..writeln('avg_chars: ${stats.avgChars}')
+          ..writeln('---')
+          ..writeln()
+          ..writeln('# 成员档案 · ${stats.profile?.username ?? 'UID $uid'}')
+          ..writeln();
+        if (stats.boardBreakdown.isNotEmpty) {
+          buf.writeln('## 版块分布');
+          for (final b in stats.boardBreakdown) {
+            buf.writeln(
+              '- ${b.boardName} (fid=${b.boardId}): 共 ${b.totalPosts} 条（主楼 ${b.starterOpCount} / 回帖 ${b.replyCount}）',
+            );
+          }
+          buf.writeln();
+        }
+        if (stats.topParticipatedThreads.isNotEmpty) {
+          buf.writeln('## 高频参与主题');
+          for (final t in stats.topParticipatedThreads) {
+            final cite = citations.registerThread(
+              threadId: t.threadId,
+              title: t.threadTitle,
+              meta: t.boardName,
+            );
+            markThreadActive(t.threadId, aliasKey: cite.key);
+            buf.writeln(
+              '- [${cite.key}] tid=${t.threadId} ${t.threadTitle} (${t.postCount} 条${t.isAuthorOp ? ' · 楼主' : ''})',
+            );
+          }
+        }
+        return buf.toString();
+
+      case 'threads.tsv':
+        final items = await forum.getAuthorThreads(uid, limit: 30);
+        final buf = StringBuffer()
+          ..writeln('tid\tfid\tboard\tdate\treplies\ttitle');
+        for (final t in items) {
+          final cite = citations.registerThread(
+            threadId: t.threadId,
+            title: t.title,
+            meta: t.boardName,
+          );
+          markThreadActive(t.threadId, aliasKey: cite.key);
+          buf.writeln(
+            '${t.threadId}\t${t.boardId}\t${_tsvCell(t.boardName)}\t${_ymd(t.createdDate.toLocal())}\t${t.replyCount}\t${_tsvCell(t.title)}',
+          );
+        }
+        return buf.toString();
+
+      case 'posts.tsv':
+        final posts = await forum.getUserCachedPosts(
+          uid,
+          sort: 'recent',
+          limit: 60,
+        );
+        final buf = StringBuffer()
+          ..writeln(
+            'cite\tdate\ttid\tfloor\trole\tboard\tthread_title\tcontent',
+          );
+        for (final p in posts) {
+          final postCite = citations.registerMemberPost(
+            postId: p.postId,
+            threadId: p.threadId,
+            threadTitle: p.threadTitle,
+            floor: p.floor,
+            excerpt: _clipText(p.plainText, 220),
+            meta: '${p.boardName} · ${_ymd(p.postedAt.toLocal())}',
+          );
+          final threadCite = citations.registerThread(
+            threadId: p.threadId,
+            title: p.threadTitle,
+            meta: p.boardName,
+          );
+          markThreadActive(p.threadId, aliasKey: threadCite.key);
+          buf.writeln(
+            '[${postCite.key}]\t${_ymd(p.postedAt.toLocal())}\t${p.threadId}\t${p.floor ?? ''}\t${p.role}\t${_tsvCell(p.boardName)}\t${_tsvCell(p.threadTitle)}\t${_tsvCell(_clipText(p.plainText, 300))}',
+          );
+        }
+        return buf.toString();
+
+      default:
+        throw VfsException('ENOENT', 'No such file', path: norm);
+    }
+  }
+
+  // ---- /memory ----
+
+  Future<VfsEntry?> _statMemory(List<String> segs, String norm) async {
+    if (segs.length == 1) {
+      return const VfsEntry(
+        name: 'memory',
+        path: '/memory',
+        type: VfsNodeType.directory,
+      );
+    }
+    if (segs.length == 2 && segs[1] == 'summaries.tsv') {
+      return const VfsEntry(
+        name: 'summaries.tsv',
+        path: '/memory/summaries.tsv',
+        type: VfsNodeType.file,
+      );
+    }
+    if (const <String>{'dailies', 'dossiers', 'profiles'}.contains(segs[1])) {
+      if (segs.length == 2) {
+        return VfsEntry(
+          name: segs[1],
+          path: '/memory/${segs[1]}',
+          type: VfsNodeType.directory,
+        );
+      }
+      if (segs.length == 3 &&
+          (segs[2] == 'index.tsv' || segs[2].endsWith('.md'))) {
+        return VfsEntry(name: segs[2], path: norm, type: VfsNodeType.file);
+      }
+    }
+    return null;
+  }
+
+  Future<List<VfsEntry>> _listMemory(List<String> segs, String norm) async {
+    if (segs.length == 1) {
+      return const <VfsEntry>[
+        VfsEntry(
+          name: 'dailies',
+          path: '/memory/dailies',
+          type: VfsNodeType.directory,
+        ),
+        VfsEntry(
+          name: 'dossiers',
+          path: '/memory/dossiers',
+          type: VfsNodeType.directory,
+        ),
+        VfsEntry(
+          name: 'profiles',
+          path: '/memory/profiles',
+          type: VfsNodeType.directory,
+        ),
+        VfsEntry(
+          name: 'summaries.tsv',
+          path: '/memory/summaries.tsv',
+          type: VfsNodeType.file,
+        ),
+      ];
+    }
+    if (segs.length == 2) {
+      final kind = switch (segs[1]) {
+        'dailies' => 'daily',
+        'dossiers' => 'dossier',
+        'profiles' => 'memberProfile',
+        _ => null,
+      };
+      if (kind == null) {
+        throw VfsException('ENOENT', 'No such directory', path: norm);
+      }
+      final items = await forum.loadLivingArtifacts(kind: kind, limit: 100);
+      return <VfsEntry>[
+        if (segs[1] != 'profiles')
+          VfsEntry(
+            name: 'index.tsv',
+            path: '/memory/${segs[1]}/index.tsv',
+            type: VfsNodeType.file,
+          ),
+        for (final item in items)
+          VfsEntry(
+            name: '${_artifactSlug(item.id)}.md',
+            path: '/memory/${segs[1]}/${_artifactSlug(item.id)}.md',
+            type: VfsNodeType.file,
+            summary: item.title,
+          ),
+      ];
+    }
+    throw VfsException('ENOENT', 'No such directory', path: norm);
+  }
+
+  Future<String> _readMemory(List<String> segs, String norm) async {
+    if (segs.length == 2 && segs[1] == 'summaries.tsv') {
+      final sums = await forum.loadCachedSummaries(limit: 100);
+      final buf = StringBuffer()
+        ..writeln('tid\tmode\tcovered_posts\tcreated_at\ttitle');
+      for (final s in sums) {
+        markThreadActive(s.threadId);
+        buf.writeln(
+          '${s.threadId}\t${s.mode}\t${s.coveredPostCount}\t${_ymd(s.createdAt.toLocal())}\t${_tsvCell(s.title)}',
+        );
+      }
+      return buf.toString();
+    }
+    if (segs.length == 3) {
+      final kind = switch (segs[1]) {
+        'dailies' => 'daily',
+        'dossiers' => 'dossier',
+        'profiles' => 'memberProfile',
+        _ => null,
+      };
+      if (kind == null) {
+        throw VfsException('ENOENT', 'No such file', path: norm);
+      }
+      if (segs[2] == 'index.tsv') {
+        final items = await forum.loadLivingArtifacts(kind: kind, limit: 100);
+        final buf = StringBuffer()
+          ..writeln('slug\tid\tpinned\tupdated_at\ttitle\tbrief');
+        for (final item in items) {
+          buf.writeln(
+            '${_artifactSlug(item.id)}\t${item.id}\t${item.pinned ? '1' : '0'}\t${_ymd(item.updatedAt.toLocal())}\t${_tsvCell(item.title)}\t${_tsvCell(item.brief)}',
+          );
+        }
+        return buf.toString();
+      }
+      if (segs[2].endsWith('.md')) {
+        final slug = segs[2].substring(0, segs[2].length - 3);
+        final prefix = switch (kind) {
+          'daily' => 'daily:',
+          'dossier' => 'dossier:',
+          'memberProfile' => 'member:',
+          _ => '',
+        };
+        final fullId = slug.contains(':') ? slug : '$prefix$slug';
+        final exact = await forum.loadLivingArtifacts(id: fullId, limit: 1);
+        final matched = exact.isNotEmpty
+            ? exact.first
+            : (await forum.loadLivingArtifacts(kind: kind, limit: 100))
+                  .where((a) => _artifactSlug(a.id) == slug || a.id == slug)
+                  .firstOrNull;
+        if (matched == null) {
+          throw VfsException('ENOENT', 'Artifact not found', path: norm);
+        }
+        return '---\n'
+            'id: ${matched.id}\n'
+            'kind: ${matched.kind}\n'
+            'title: ${_yamlScalar(matched.title)}\n'
+            'pinned: ${matched.pinned}\n'
+            'updated_at: ${matched.updatedAt.toIso8601String()}\n'
+            '---\n\n'
+            '${matched.markdownBody}\n';
+      }
+    }
+    throw VfsException('ENOENT', 'No such file', path: norm);
+  }
+
+  // ---- Utilities ----
+
+  static String _artifactSlug(String id) {
+    final idx = id.indexOf(':');
+    return idx >= 0 ? id.substring(idx + 1) : id;
+  }
+
+  static int? _parsePageFileName(String name) {
+    final m = RegExp(r'^p(\d+)\.md$').firstMatch(name);
+    return m == null ? null : int.tryParse(m.group(1)!);
+  }
+
+  static String _tsvCell(String raw) => raw
+      .replaceAll('\r\n', ' ')
+      .replaceAll('\n', ' ')
+      .replaceAll('\t', ' ')
+      .trim();
+
+  static String _yamlScalar(String raw) =>
+      '"${raw.replaceAll(r'\', r'\\').replaceAll('"', r'\"').replaceAll('\n', ' ')}"';
+
+  static String _ymd(DateTime dt) =>
+      '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+
+  static String _clipText(String text, int maxRunes) {
+    final clean = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final runes = clean.runes.toList();
+    if (runes.length <= maxRunes) return clean;
+    return '${String.fromCharCodes(runes.take(maxRunes))}…';
+  }
+}

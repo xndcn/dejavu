@@ -2,6 +2,7 @@
 library;
 
 export 'src/storage_inspector.dart';
+export 'src/agent_sql_executor.dart';
 export 'src/ai_stores.dart';
 export 'src/cache_evictor.dart';
 export 'src/collections_store.dart';

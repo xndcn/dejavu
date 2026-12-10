@@ -283,6 +283,7 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
   FullPromptPreviewWebMode webMode = FullPromptPreviewWebMode.clientWeb,
   Map<String, String> variables = const <String, String>{},
   bool includeTradeExtension = true,
+  bool useVfsToolset = false,
 }) {
   final def = registry.forKey(scenarioKey);
   if (def == null) {
@@ -373,7 +374,10 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
   final useNative = webMode == FullPromptPreviewWebMode.nativeWeb;
 
   String? customEditionGuide;
-  if (!isThreadScope) {
+  if (useVfsToolset) {
+    included.add(AiPromptKey.agentVfsToolGuide);
+    customEditionGuide = resolvePart(AiPromptKey.agentVfsToolGuide);
+  } else if (!isThreadScope) {
     included.add(AiPromptKey.agentEditionToolGuide);
     customEditionGuide = resolvePart(AiPromptKey.agentEditionToolGuide);
   }
@@ -410,7 +414,7 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
     basePrompt: base,
     webSearchEnabled: webEnabled,
     useNativeWebSearch: useNative,
-    isThreadScope: isThreadScope,
+    isThreadScope: useVfsToolset ? false : isThreadScope,
     customWebPolicy: customWebPolicy,
     customEditionToolGuide: customEditionGuide,
     customWebCitationNative: customNativeCite,
@@ -419,7 +423,13 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
   );
 
   final toolEntries = <(String, AiPromptKey)>[
-    if (scenarioKey == AiPromptKey.memberProfile ||
+    if (useVfsToolset) ...[
+      ('sql', AiPromptKey.toolSql),
+      ('sh', AiPromptKey.toolSh),
+      ('forum_sync', AiPromptKey.toolForumSync),
+      if (webEnabled && !useNative) ('web_search', AiPromptKey.toolWebSearch),
+      if (webEnabled) ('fetch_url', AiPromptKey.toolFetchUrl),
+    ] else if (scenarioKey == AiPromptKey.memberProfile ||
         scenarioKey == AiPromptKey.memberProfileQa) ...[
       ('get_user_activity_stats', AiPromptKey.toolGetUserActivityStats),
       ('get_user_cached_posts', AiPromptKey.toolGetUserCachedPosts),

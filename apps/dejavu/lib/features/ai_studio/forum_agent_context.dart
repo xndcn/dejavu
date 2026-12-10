@@ -1,7 +1,6 @@
 import 'package:ai_core/ai_core.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
-
 import 'forum_intelligence_source.dart';
 
 /// App-layer adapter implementing [AgentForumContext] over [ForumRepository]
@@ -664,4 +663,50 @@ class ForumAgentContext extends AgentForumContext {
         charCount: p.charCount,
       ),
   ];
+
+  late final AgentSqlExecutor _sqlExecutor = AgentSqlExecutor(
+    repository.db,
+    siteId: siteId,
+    catalog: catalog,
+  );
+
+  @override
+  Future<AgentSqlResult> executeReadOnlySql(
+    String sql, {
+    int maxRows = 500,
+    LlmCancelToken? cancelToken,
+  }) => _sqlExecutor.execute(sql, maxRows: maxRows, cancelToken: cancelToken);
+
+  @override
+  Future<ThreadSummary?> loadCachedThreadMeta(String threadId) =>
+      repository.cachedThread(threadId);
+
+  @override
+  Future<List<AgentFavoriteThread>> loadFavoriteThreads({int limit = 200}) =>
+      _sqlExecutor.loadFavoriteThreads(limit: limit);
+
+  @override
+  Future<List<AgentLocalPostNote>> loadLocalPostNotes({
+    String? threadId,
+    int limit = 200,
+  }) => _sqlExecutor.loadLocalPostNotes(threadId: threadId, limit: limit);
+
+  @override
+  Future<List<AgentLocalPostHighlight>> loadLocalPostHighlights({
+    String? threadId,
+    int limit = 300,
+  }) => _sqlExecutor.loadLocalPostHighlights(threadId: threadId, limit: limit);
+
+  @override
+  Future<List<AgentCachedSummary>> loadCachedSummaries({
+    String? threadId,
+    int limit = 100,
+  }) => _sqlExecutor.loadCachedSummaries(threadId: threadId, limit: limit);
+
+  @override
+  Future<List<AgentLivingArtifactView>> loadLivingArtifacts({
+    String? kind,
+    String? id,
+    int limit = 100,
+  }) => _sqlExecutor.loadLivingArtifacts(kind: kind, id: id, limit: limit);
 }

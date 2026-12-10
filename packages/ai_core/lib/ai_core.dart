@@ -9,6 +9,11 @@ export 'src/step_ledger.dart';
 export 'src/trade_intelligence.dart';
 export 'src/web_search_policy.dart';
 export 'src/web_tools.dart';
+export 'src/vfs/forum_vfs.dart';
+export 'src/vfs/vfs_backend.dart';
+export 'src/vfs/vfs_benchmark.dart';
+export 'src/vfs/vfs_toolset.dart';
+export 'src/vfs/virtual_shell.dart';
 
 export 'src/llm_trace.dart'
     show

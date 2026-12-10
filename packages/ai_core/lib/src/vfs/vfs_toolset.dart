@@ -1,0 +1,736 @@
+/// Five-tool orthogonal VFS + Read-Only SQL + Explicit Forum Sync toolset:
+/// - `sql(query, save_to?)` — zero-network read-only SQL over 10 semantic views
+/// - `sh(command)` — zero-network pure-Dart [VirtualShell] over [ForumVfs]
+/// - `forum_sync(action, ...)` — explicit 4D4Y remote I/O with polite throttling
+/// - `web_search(query)` / `fetch_url(url)` — delegated from [DejavuAgentToolset]
+library;
+
+import 'package:forum_core/forum_core.dart';
+import 'package:genkit/lite.dart' as gk;
+import 'package:schemantic/schemantic.dart' as sm;
+
+import '../agent_tools.dart';
+import '../citations.dart';
+import '../llm_provider.dart';
+import '../prompt_registry.dart';
+import '../web_search_policy.dart';
+import '../web_tools.dart';
+import 'forum_vfs.dart';
+import 'vfs_backend.dart';
+import 'virtual_shell.dart';
+
+/// Builds the Phase 1 orthogonal 5-tool VFS + SQL + Shell toolset for Genkit.
+class DejavuVfsToolset {
+  DejavuVfsToolset({
+    required this.forum,
+    required this.citations,
+    required this.cancelToken,
+    this.focus = const ForumVfsFocus(),
+    this.webSearchConfig = const AiWebSearchConfig(),
+    ClientWebSearchEngine? webSearchEngine,
+    ExternalUrlFetcher? urlFetcher,
+    this.onFloorSequencesUpdated,
+    Map<String, String> threadAliases = const <String, String>{},
+    this.prompts = const PromptRegistry(),
+    Map<AiPromptKey, PromptOverride> promptOverrides =
+        const <AiPromptKey, PromptOverride>{},
+    this.limits = const VirtualShellLimits(),
+    DateTime Function()? clock,
+  }) : _promptOverrides = promptOverrides,
+       _clock = clock ?? DateTime.now,
+       _delegateToolset = DejavuAgentToolset(
+         forum: forum,
+         citations: citations,
+         cancelToken: cancelToken,
+         webSearchConfig: webSearchConfig,
+         webSearchEngine: webSearchEngine,
+         urlFetcher: urlFetcher,
+         onFloorSequencesUpdated: onFloorSequencesUpdated,
+         threadAliases: threadAliases,
+         prompts: prompts,
+         promptOverrides: promptOverrides,
+       ) {
+    vfs = ForumVfs(
+      forum: forum,
+      citations: citations,
+      focus: focus,
+      onFloorSequencesUpdated: onFloorSequencesUpdated,
+      clock: _clock,
+    );
+    for (final e in threadAliases.entries) {
+      vfs.markThreadActive(e.value, aliasKey: e.key);
+    }
+    shell = VirtualShell(vfs: vfs, limits: limits);
+  }
+
+  final AgentForumContext forum;
+  final AiCitationCollector citations;
+  final LlmCancelToken cancelToken;
+  final ForumVfsFocus focus;
+  final AiWebSearchConfig webSearchConfig;
+  final PromptRegistry prompts;
+  final Map<AiPromptKey, PromptOverride> _promptOverrides;
+  final void Function(Map<int, String> postIdsBySequence)?
+  onFloorSequencesUpdated;
+  final VirtualShellLimits limits;
+  final DateTime Function() _clock;
+  final DejavuAgentToolset _delegateToolset;
+
+  late final ForumVfs vfs;
+  late final VirtualShell shell;
+
+  int _sqlSeq = 0;
+  int _remoteSearchCalls = 0;
+  static const int _maxRemoteSearchCallsPerSession = 3;
+  static const int _maxConcurrentFetches = 2;
+  static const int _inlineSqlRows = 40;
+  static const int _inlineSqlMaxChars = 8000;
+
+  /// Full 5-tool orthogonal bundle (`sql`, `sh`, `forum_sync`, optional web).
+  List<gk.Tool<dynamic, dynamic>> buildTools({
+    required bool webEnabled,
+    bool remoteForumEnabled = true,
+  }) => <gk.Tool<dynamic, dynamic>>[
+    sqlTool(),
+    shTool(),
+    if (remoteForumEnabled) forumSyncTool(),
+    if (webEnabled) _delegateToolset.webSearchTool(),
+    if (webEnabled) _delegateToolset.fetchUrlTool(),
+  ];
+
+  ({String description, Map<String, Object?> schema}) _resolveToolSpec(
+    AiPromptKey key,
+    String fallbackDescription,
+    Map<String, Object?> fallbackSchema,
+  ) {
+    final def = prompts.forKey(key);
+    if (def == null) {
+      return (description: fallbackDescription, schema: fallbackSchema);
+    }
+    return prompts.assembleToolSpec(
+      def,
+      _promptOverrides[key],
+      variables: <String, String>{'board_list': _boardCatalogSummary()},
+    );
+  }
+
+  String _boardCatalogSummary() {
+    final boards = forum.catalog.boards.toList();
+    if (boards.isEmpty) return '当前无已注册版块';
+    return boards.map((b) => '${b.id}=${b.name}').join('、');
+  }
+
+  static sm.SchemanticType<Map<String, dynamic>> _schemaFromMap(
+    Map<String, Object?> jsonSchema,
+  ) => sm.SchemanticType.from<Map<String, dynamic>>(
+    jsonSchema: jsonSchema,
+    parse: (json) =>
+        json is Map ? json.cast<String, dynamic>() : const <String, dynamic>{},
+  );
+
+  /// 1. Read-only SQL tool over the 10 semantic views + optional `/tmp/*.tsv` export.
+  gk.Tool<Map<String, dynamic>, Map<String, dynamic>> sqlTool() {
+    final spec = _resolveToolSpec(
+      AiPromptKey.toolSql,
+      '在本地只读 SQLite 语义视图（v_threads, v_posts, post_cache_fts, v_thread_snapshots, v_favorites, v_notes, v_highlights, v_reading_log, v_summaries, v_artifacts）上执行只读 SELECT / WITH 查询。支持可选 save_to 将完整 TSV 写入 /tmp/*.tsv 供 sh 二次分析。零网络开销。',
+      const <String, Object?>{
+        'type': 'object',
+        'properties': <String, Object?>{
+          'query': <String, Object?>{
+            'type': 'string',
+            'description':
+                '只读 SELECT 或 WITH ... SELECT 语句，仅可查询 v_* 视图与 post_cache_fts。',
+          },
+          'save_to': <String, Object?>{
+            'type': 'string',
+            'description': '可选，将完整查询结果保存为 TSV 的 /tmp/ 路径（如 /tmp/result.tsv）。',
+          },
+          'max_rows': <String, Object?>{
+            'type': 'integer',
+            'minimum': 1,
+            'maximum': 500,
+            'description': '最多返回行数（1–500，默认 200）。',
+          },
+        },
+        'required': <String>['query'],
+      },
+    );
+
+    return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
+      name: 'sql',
+      description: spec.description,
+      inputSchema: _schemaFromMap(spec.schema),
+      fn: (input, ctx) async {
+        _checkCancel();
+        final query = input['query']?.toString().trim() ?? '';
+        if (query.isEmpty) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': '缺少 query 参数。',
+          });
+        }
+        final maxRows = ((input['max_rows'] as num?)?.toInt() ?? 200).clamp(
+          1,
+          500,
+        );
+        final rawSaveTo = input['save_to']?.toString().trim();
+
+        final result = await forum.executeReadOnlySql(
+          query,
+          maxRows: maxRows,
+          cancelToken: cancelToken,
+        );
+        if (!result.ok) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': result.error ?? 'SQL 执行失败',
+          });
+        }
+
+        // Auto-register [T#] citations for any thread IDs surfaced by SQL.
+        final citeMappings = _registerCitationsFromSql(result);
+        final fullTsv = result.toTsv();
+
+        String? savedPath;
+        if (rawSaveTo != null && rawSaveTo.isNotEmpty) {
+          final norm = VfsPath.normalize(rawSaveTo);
+          if (!VfsPath.isWritableTmp(norm) || norm == '/tmp') {
+            return gk.ToolResult.response(<String, dynamic>{
+              'ok': false,
+              'error': 'save_to 必须位于 /tmp/ 目录下（如 /tmp/query.tsv）。',
+            });
+          }
+          await vfs.writeFile(norm, fullTsv);
+          savedPath = norm;
+        }
+
+        var previewTsv = result.toTsv(maxRows: _inlineSqlRows);
+        var spilled = false;
+        if (result.rows.length > _inlineSqlRows ||
+            previewTsv.length > _inlineSqlMaxChars) {
+          spilled = true;
+          if (savedPath == null) {
+            _sqlSeq++;
+            savedPath = '/tmp/sql_$_sqlSeq.tsv';
+            await vfs.writeFile(savedPath, fullTsv);
+          }
+          if (previewTsv.length > _inlineSqlMaxChars) {
+            previewTsv =
+                '${previewTsv.substring(0, _inlineSqlMaxChars)}\n... [truncated; read $savedPath via sh]';
+          }
+        }
+
+        return gk.ToolResult.response(<String, dynamic>{
+          'ok': true,
+          'row_count': result.rows.length,
+          'truncated_at_limit': result.truncated,
+          'elapsed_ms': result.elapsedMs,
+          'columns': result.columns,
+          'tsv_preview': previewTsv,
+          'saved_to': ?savedPath,
+          if (spilled)
+            'note':
+                '结果共 ${result.rows.length} 行，完整 TSV 已保存至 $savedPath，可用 sh 配合 grep/cut/sort/head 进一步筛选。',
+          if (citeMappings.isNotEmpty) 'thread_citations': citeMappings,
+          'summary':
+              'SQL 命中 ${result.rows.length} 行（${result.elapsedMs}ms）${savedPath != null ? ' · 已落盘 $savedPath' : ''}',
+          'artifacts': <String>['${result.rows.length} 行', ?savedPath],
+        });
+      },
+    );
+  }
+
+  /// 2. Pure-Dart Virtual Shell tool over [ForumVfs].
+  gk.Tool<Map<String, dynamic>, Map<String, dynamic>> shTool() {
+    final spec = _resolveToolSpec(
+      AiPromptKey.toolSh,
+      '在只读论坛虚拟文件系统（/VFS.md, /current/, /boards/, /threads/<tid>/, /me/, /members/<uid>/, /memory/）与会话可写 /tmp/ 工作区中执行纯本地安全 Shell 命令（支持 ls, find, tree, cat, head, tail, sed, grep, rg, cut, sort, uniq, wc, tr, comm, diff, echo, printf, tee, mkdir, rm 及管道 |、&&、> /tmp/...）。零网络开销，读帖自动注册可点击引用芯片。',
+      const <String, Object?>{
+        'type': 'object',
+        'properties': <String, Object?>{
+          'command': <String, Object?>{
+            'type': 'string',
+            'description':
+                '要执行的虚拟 Shell 命令（如 "cat /VFS.md" 或 "grep -in 价格 /threads/3477894/posts.md | head -n 40"）。',
+          },
+        },
+        'required': <String>['command'],
+      },
+    );
+
+    return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
+      name: 'sh',
+      description: spec.description,
+      inputSchema: _schemaFromMap(spec.schema),
+      fn: (input, ctx) async {
+        _checkCancel();
+        final command = input['command']?.toString().trim() ?? '';
+        if (command.isEmpty) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': '缺少 command 参数。',
+          });
+        }
+
+        final res = await shell.execute(command, cancelToken: cancelToken);
+        final summary = _summarizeShellExecution(command, res);
+        final artifacts = <String>[
+          ...res.accessedPaths.take(4),
+          if (res.spilledPath != null) '溢写 ${res.spilledPath}',
+        ];
+        return gk.ToolResult.response(<String, dynamic>{
+          'ok': res.ok,
+          'exit_code': res.exitCode,
+          'cwd': shell.cwd,
+          'stdout': res.stdout,
+          if (res.stderr.isNotEmpty) 'stderr': res.stderr,
+          if (!res.ok && res.stderr.isNotEmpty) 'error': res.stderr.trim(),
+          if (res.truncated) 'truncated': true,
+          if (res.spilledPath != null) 'spilled_to': res.spilledPath,
+          'accessed_paths': res.accessedPaths,
+          'summary': summary,
+          'artifacts': artifacts,
+        });
+      },
+    );
+  }
+
+  /// 3. Explicit 4D4Y remote I/O tool with polite concurrency & cooldowns.
+  gk.Tool<Map<String, dynamic>, Map<String, dynamic>> forumSyncTool() {
+    final spec = _resolveToolSpec(
+      AiPromptKey.toolForumSync,
+      '唯一触碰 4D4Y 远端站点的同步工具：按需拉取缺失帖页/尾楼/增量回复、执行站内远端搜索、拉取作者主题列表或版块最新增量，并自动物化到 VFS（/threads/<tid>/、/members/<uid>/、/tmp/）。支持批量 thread_ids，遵循礼貌并发限流。可用版块：{{board_list}}。',
+      const <String, Object?>{
+        'type': 'object',
+        'properties': <String, Object?>{
+          'action': <String, Object?>{
+            'type': 'string',
+            'enum': <String>[
+              'fetch_thread',
+              'search_remote',
+              'fetch_author',
+              'board_delta',
+            ],
+            'description':
+                '远端动作：fetch_thread（拉取帖子并物化到 /threads/<tid>/）、search_remote（站内 search.php 远端搜索并落盘 /tmp/）、fetch_author（拉取作者主题列表）、board_delta（同步版块最新增量目录）。',
+          },
+          'thread_ids': <String, Object?>{
+            'type': 'array',
+            'items': <String, Object?>{'type': 'string'},
+            'description':
+                'fetch_thread 批量目标帖子 ID 或 [T#] 别名（最多 6 篇，自动双并发礼貌限流）。',
+          },
+          'thread_id': <String, Object?>{
+            'type': 'string',
+            'description': 'fetch_thread 单篇目标帖子 ID 或 [T#] 别名。',
+          },
+          'mode': <String, Object?>{
+            'type': 'string',
+            'enum': <String>['peek', 'page', 'tail', 'delta'],
+            'description':
+                'fetch_thread 拉取模式：peek（首页+尾楼）、page（指定页）、tail（末页）、delta（未读新增）。',
+          },
+          'page': <String, Object?>{
+            'type': 'integer',
+            'minimum': 1,
+            'description': 'mode=page 时的 1-based 页码。',
+          },
+          'query': <String, Object?>{
+            'type': 'string',
+            'description': 'search_remote 的检索关键词。',
+          },
+          'board_id': <String, Object?>{
+            'type': 'string',
+            'description': '可选版块 ID 或名称（可用：{{board_list}}）。',
+          },
+          'user_id': <String, Object?>{
+            'type': 'string',
+            'description': 'fetch_author 的目标用户 UID。',
+          },
+          'hours': <String, Object?>{
+            'type': 'integer',
+            'minimum': 1,
+            'maximum': 168,
+            'description': 'board_delta 的回溯小时数（默认 24）。',
+          },
+        },
+        'required': <String>['action'],
+      },
+    );
+
+    return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
+      name: 'forum_sync',
+      description: spec.description,
+      inputSchema: _schemaFromMap(spec.schema),
+      fn: (input, ctx) async {
+        _checkCancel();
+        final action = input['action']?.toString().trim() ?? '';
+        switch (action) {
+          case 'fetch_thread':
+            return _handleFetchThread(input);
+          case 'search_remote':
+            return _handleSearchRemote(input);
+          case 'fetch_author':
+            return _handleFetchAuthor(input);
+          case 'board_delta':
+            return _handleBoardDelta(input);
+          default:
+            return gk.ToolResult.response(<String, dynamic>{
+              'ok': false,
+              'error':
+                  '未知 action「$action」。可选：fetch_thread、search_remote、fetch_author、board_delta。',
+            });
+        }
+      },
+    );
+  }
+
+  Future<gk.ToolResult<Map<String, dynamic>>> _handleFetchThread(
+    Map<String, dynamic> input,
+  ) async {
+    final rawIds = <String>[];
+    if (input['thread_ids'] is List) {
+      for (final item in (input['thread_ids'] as List)) {
+        final s = item?.toString().trim() ?? '';
+        if (s.isNotEmpty) rawIds.add(s);
+      }
+    }
+    final single = input['thread_id']?.toString().trim() ?? '';
+    if (single.isNotEmpty && !rawIds.contains(single)) {
+      rawIds.add(single);
+    }
+    if (rawIds.isEmpty) {
+      return gk.ToolResult.response(<String, dynamic>{
+        'ok': false,
+        'error': 'fetch_thread 缺少 thread_id 或 thread_ids。',
+      });
+    }
+    final ids = rawIds
+        .take(6)
+        .map((r) => vfs.resolveThreadAlias(r) ?? r)
+        .toList();
+    final mode = (input['mode']?.toString().trim() ?? 'peek').toLowerCase();
+    final pageNum = ((input['page'] as num?)?.toInt() ?? 1).clamp(1, 500);
+
+    final results = <Map<String, dynamic>>[];
+    final artifacts = <String>[];
+    for (var i = 0; i < ids.length; i += _maxConcurrentFetches) {
+      _checkCancel();
+      final batch = ids.skip(i).take(_maxConcurrentFetches).toList();
+      final batchOut = await Future.wait<Map<String, dynamic>>([
+        for (final tid in batch)
+          _fetchOneThread(tid, mode: mode, page: pageNum),
+      ]);
+      for (final item in batchOut) {
+        results.add(item);
+        if (item['ok'] == true && item['path'] != null) {
+          artifacts.add(item['path'].toString());
+        }
+      }
+    }
+
+    final okCount = results.where((r) => r['ok'] == true).length;
+    return gk.ToolResult.response(<String, dynamic>{
+      'ok': okCount > 0,
+      'action': 'fetch_thread',
+      'mode': mode,
+      'fetched': okCount,
+      'total': ids.length,
+      'items': results,
+      if (okCount == 0) 'error': '所选帖子均未能拉取成功，请检查 tid 或网络状态。',
+      'summary':
+          '已同步 $okCount/${ids.length} 篇帖子（$mode），可在 /threads/<tid>/ 直接阅读',
+      'artifacts': artifacts,
+    });
+  }
+
+  Future<Map<String, dynamic>> _fetchOneThread(
+    String tid, {
+    required String mode,
+    required int page,
+  }) async {
+    try {
+      List<Post> posts;
+      ThreadSummary? meta;
+      switch (mode) {
+        case 'page':
+          posts = await forum.readThreadPage(
+            tid,
+            page,
+            cancelToken: cancelToken,
+          );
+          meta = await forum.loadCachedThreadMeta(tid);
+        case 'tail':
+          final tail = await forum.readThreadLastPage(
+            tid,
+            cancelToken: cancelToken,
+          );
+          posts = tail.posts;
+          meta = await forum.loadCachedThreadMeta(tid);
+        case 'delta':
+          final delta = await forum.readThreadDelta(
+            tid,
+            cancelToken: cancelToken,
+          );
+          posts = delta.posts;
+          meta = delta.meta;
+        default:
+          final peek = await forum.peekThread(
+            tid,
+            includeTail: true,
+            cancelToken: cancelToken,
+          );
+          posts = peek.posts;
+          meta = peek.meta;
+      }
+      final cite = citations.registerThread(
+        threadId: tid,
+        title: meta?.title ?? '帖子 #$tid',
+        excerpt: posts.isEmpty
+            ? ''
+            : _clipRunes(posts.first.content.plainText(), 140),
+        meta: meta != null ? forum.catalog.label(meta.boardId) : '',
+      );
+      vfs.markThreadActive(tid, aliasKey: cite.key);
+      return <String, dynamic>{
+        'ok': true,
+        'tid': tid,
+        'cite_key': '[${cite.key}]',
+        'title': meta?.title ?? '帖子 #$tid',
+        'posts_loaded': posts.length,
+        'path': '/threads/$tid/posts.md',
+      };
+    } on LlmCancelledException {
+      rethrow;
+    } catch (e) {
+      return <String, dynamic>{
+        'ok': false,
+        'tid': tid,
+        'error': DiagnosticText.redact(e.toString()),
+      };
+    }
+  }
+
+  Future<gk.ToolResult<Map<String, dynamic>>> _handleSearchRemote(
+    Map<String, dynamic> input,
+  ) async {
+    final query = input['query']?.toString().trim() ?? '';
+    if (query.isEmpty) {
+      return gk.ToolResult.response(<String, dynamic>{
+        'ok': false,
+        'error': 'search_remote 缺少 query 关键词。',
+      });
+    }
+    if (_remoteSearchCalls >= _maxRemoteSearchCallsPerSession) {
+      return gk.ToolResult.response(<String, dynamic>{
+        'ok': false,
+        'error':
+            '本轮会话远端 search_remote 已达上限（$_maxRemoteSearchCallsPerSession 次），请改用本地 sql 检索或复查 /tmp/ 中已有搜索结果。',
+      });
+    }
+    _remoteSearchCalls++;
+    final rawBoard = input['board_id']?.toString().trim();
+    final boardId = (rawBoard == null || rawBoard.isEmpty || rawBoard == 'all')
+        ? null
+        : (forum.catalog.resolveBoardId(rawBoard) ?? rawBoard);
+
+    final res = await forum.searchForumRemote(
+      query: query,
+      boardId: boardId,
+      cancelToken: cancelToken,
+    );
+    final buf = StringBuffer()
+      ..writeln('cite\ttid\tfid\tdate\treplies\tauthor\ttitle');
+    for (final t in res.items) {
+      final cite = citations.registerThread(
+        threadId: t.id,
+        title: t.title,
+        meta: forum.catalog.label(t.boardId),
+      );
+      vfs.markThreadActive(t.id, aliasKey: cite.key);
+      final date =
+          '${t.createdDate.year.toString().padLeft(4, '0')}-${t.createdDate.month.toString().padLeft(2, '0')}-${t.createdDate.day.toString().padLeft(2, '0')}';
+      buf.writeln(
+        '[${cite.key}]\t${t.id}\t${t.boardId}\t$date\t${t.replyCount}\t${_tsvCell(t.authorName)}\t${_tsvCell(t.title)}',
+      );
+    }
+    final outPath = '/tmp/remote_search_$_remoteSearchCalls.tsv';
+    final tsv = buf.toString();
+    await vfs.writeFile(outPath, tsv);
+
+    final previewLines = tsv.split('\n').take(25).join('\n');
+    return gk.ToolResult.response(<String, dynamic>{
+      'ok': true,
+      'action': 'search_remote',
+      'query': query,
+      'remote_used': res.remoteUsed,
+      'total_count': res.totalCount,
+      'returned': res.items.length,
+      'saved_to': outPath,
+      'tsv_preview': previewLines,
+      if (res.note != null) 'note': res.note,
+      'summary':
+          '远端搜索「$query」命中 ${res.items.length} 帖${res.remoteUsed ? '' : '（本地退化）'} · 已写入 $outPath',
+      'artifacts': <String>['${res.items.length} 帖', outPath],
+    });
+  }
+
+  Future<gk.ToolResult<Map<String, dynamic>>> _handleFetchAuthor(
+    Map<String, dynamic> input,
+  ) async {
+    final uid = input['user_id']?.toString().trim() ?? '';
+    if (uid.isEmpty) {
+      return gk.ToolResult.response(<String, dynamic>{
+        'ok': false,
+        'error': 'fetch_author 缺少 user_id。',
+      });
+    }
+    final items = await forum.getAuthorThreads(
+      uid,
+      limit: 25,
+      cancelToken: cancelToken,
+    );
+    vfs.markMemberActive(uid);
+    for (final t in items) {
+      final cite = citations.registerThread(
+        threadId: t.threadId,
+        title: t.title,
+        meta: t.boardName,
+      );
+      vfs.markThreadActive(t.threadId, aliasKey: cite.key);
+    }
+    return gk.ToolResult.response(<String, dynamic>{
+      'ok': true,
+      'action': 'fetch_author',
+      'user_id': uid,
+      'count': items.length,
+      'path': '/members/$uid/threads.tsv',
+      'summary':
+          '已同步作者 UID $uid 主题 ${items.length} 篇 → /members/$uid/threads.tsv',
+      'artifacts': <String>['/members/$uid/threads.tsv'],
+    });
+  }
+
+  Future<gk.ToolResult<Map<String, dynamic>>> _handleBoardDelta(
+    Map<String, dynamic> input,
+  ) async {
+    final hours = ((input['hours'] as num?)?.toInt() ?? 24).clamp(1, 168);
+    final rawBoard = input['board_id']?.toString().trim();
+    final boardId = (rawBoard == null || rawBoard.isEmpty || rawBoard == 'all')
+        ? null
+        : (forum.catalog.resolveBoardId(rawBoard) ?? rawBoard);
+    final since = _clock().toUtc().subtract(Duration(hours: hours));
+    final delta = await forum.getBoardDelta(
+      boardId: boardId,
+      since: since,
+      cancelToken: cancelToken,
+    );
+
+    final buf = StringBuffer()
+      ..writeln('bucket\tcite\ttid\tfid\treplies\tauthor\ttitle');
+    void appendBucket(String bucket, Iterable<ThreadSummary> threads) {
+      for (final t in threads) {
+        final cite = citations.registerThread(
+          threadId: t.id,
+          title: t.title,
+          meta: forum.catalog.label(t.boardId),
+        );
+        vfs.markThreadActive(t.id, aliasKey: cite.key);
+        buf.writeln(
+          '$bucket\t[${cite.key}]\t${t.id}\t${t.boardId}\t${t.replyCount}\t${_tsvCell(t.authorName)}\t${_tsvCell(t.title)}',
+        );
+      }
+    }
+
+    appendBucket('new', delta.newThreads);
+    appendBucket('surging', delta.surgingThreads.map((s) => s.thread));
+    appendBucket('updated', delta.updatedReadThreads.map((u) => u.thread));
+
+    const outPath = '/tmp/board_delta.tsv';
+    final tsv = buf.toString();
+    await vfs.writeFile(outPath, tsv);
+
+    return gk.ToolResult.response(<String, dynamic>{
+      'ok': true,
+      'action': 'board_delta',
+      'total_scanned': delta.totalScanned,
+      'total_new': delta.totalNew,
+      'total_surging': delta.totalSurging,
+      'total_updated_read': delta.totalUpdatedRead,
+      'offline_degraded': delta.offlineDegraded,
+      'saved_to': outPath,
+      'tsv_preview': tsv.split('\n').take(30).join('\n'),
+      'summary':
+          '同步增量完成：扫入 ${delta.totalScanned}（新 ${delta.totalNew} · 飙升 ${delta.totalSurging} · 追更 ${delta.totalUpdatedRead}）→ $outPath',
+      'artifacts': <String>[outPath],
+    });
+  }
+
+  Map<String, String> _registerCitationsFromSql(AgentSqlResult result) {
+    final tidIdx = result.columns.indexWhere(
+      (c) => c.toLowerCase() == 'tid' || c.toLowerCase() == 'thread_id',
+    );
+    if (tidIdx < 0) return const <String, String>{};
+    final titleIdx = result.columns.indexWhere(
+      (c) => c.toLowerCase() == 'title' || c.toLowerCase() == 'thread_title',
+    );
+    final boardIdx = result.columns.indexWhere(
+      (c) => c.toLowerCase() == 'board_name' || c.toLowerCase() == 'board_id',
+    );
+    final mapped = <String, String>{};
+    for (final row in result.rows.take(50)) {
+      final tid = row[tidIdx]?.toString().trim() ?? '';
+      if (tid.isEmpty) continue;
+      final title = titleIdx >= 0
+          ? (row[titleIdx]?.toString().trim() ?? '')
+          : '';
+      final board = boardIdx >= 0
+          ? (row[boardIdx]?.toString().trim() ?? '')
+          : '';
+      final cite = citations.registerThread(
+        threadId: tid,
+        title: title.isNotEmpty ? title : '帖子 #$tid',
+        meta: board,
+      );
+      vfs.markThreadActive(tid, aliasKey: cite.key);
+      mapped[tid] = '[${cite.key}]';
+    }
+    return mapped;
+  }
+
+  static String _summarizeShellExecution(
+    String command,
+    VirtualShellResult res,
+  ) {
+    final cmdSummary = res.commandNames.isEmpty
+        ? 'sh'
+        : res.commandNames.take(3).join(' | ');
+    if (!res.ok) {
+      return '$cmdSummary 失败（exit=${res.exitCode}）';
+    }
+    final accessed = res.accessedPaths.take(2).join('、');
+    if (accessed.isNotEmpty) {
+      return '$cmdSummary · $accessed${res.spilledPath != null ? '（已溢写 ${res.spilledPath}）' : ''}';
+    }
+    return '$cmdSummary 完成（${res.stdout.length} 字）';
+  }
+
+  void _checkCancel() {
+    if (cancelToken.isCancelled) {
+      throw const LlmCancelledException();
+    }
+  }
+
+  static String _tsvCell(String raw) => raw
+      .replaceAll('\r\n', ' ')
+      .replaceAll('\n', ' ')
+      .replaceAll('\t', ' ')
+      .trim();
+
+  static String _clipRunes(String text, int maxRunes) {
+    final clean = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final runes = clean.runes.toList();
+    if (runes.length <= maxRunes) return clean;
+    return '${String.fromCharCodes(runes.take(maxRunes))}…';
+  }
+}

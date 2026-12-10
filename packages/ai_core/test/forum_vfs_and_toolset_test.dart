@@ -1,0 +1,574 @@
+import 'package:ai_core/ai_core.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:test/test.dart';
+
+void main() {
+  group('ForumVfs projection, policy, and auto citation hooks', () {
+    late _FakeVfsForumContext forum;
+    late AiCitationCollector citations;
+    late ForumVfs vfs;
+    late VirtualShell shell;
+
+    setUp(() {
+      forum = _FakeVfsForumContext();
+      citations = AiCitationCollector();
+      vfs = ForumVfs(
+        forum: forum,
+        citations: citations,
+        focus: const ForumVfsFocus(
+          taskTitle: '测试专题调研',
+          dateKey: '2026-12-10',
+          currentThreadId: '101',
+          currentMemberId: 'u1',
+          candidatesTsv: 'tid\ttitle\n101\t测试主帖\n',
+        ),
+        clock: () => DateTime.utc(2026, 12, 10, 12),
+      );
+      shell = VirtualShell(vfs: vfs);
+    });
+
+    test(
+      'renders dynamic /VFS.md, /current/, /boards/, /threads/, /me/, /members/, /memory/',
+      () async {
+        final guide = await vfs.readFile('/VFS.md');
+        expect(guide, contains('v_threads'));
+        expect(guide, contains('v_highlights'));
+        expect(guide, contains('Discovery'));
+
+        final ctxMd = await vfs.readFile('/current/context.md');
+        expect(ctxMd, contains('current_thread_id: 101'));
+        expect(await vfs.readFile('/current/candidates.tsv'), contains('测试主帖'));
+
+        // /current/thread symlink maps directly to /threads/101
+        final metaMd = await vfs.readFile('/current/thread/meta.md');
+        expect(metaMd, contains('<!-- cite: [T1] tid=101 -->'));
+        expect(metaMd, contains('is_favorite: true'));
+        expect(metaMd, contains('local_notes: 1'));
+        expect(metaMd, contains('local_highlights: 1'));
+        expect(metaMd, contains('has_ai_summary: true'));
+        expect(
+          citations.sources.any((c) => c.key == 'T1' && c.threadId == '101'),
+          isTrue,
+        );
+
+        final opMd = await vfs.readFile('/threads/101/op.md');
+        expect(opMd, contains('主楼内容'));
+        expect(opMd, isNot(contains('二楼反驳意见')));
+
+        final postsMd = await vfs.readFile('/threads/101/posts.md');
+        expect(postsMd, contains('[#1 pid=p1]'));
+        expect(postsMd, contains('二楼反驳意见'));
+
+        final p1 = await vfs.readFile('/threads/101/pages/p01.md');
+        expect(p1, contains('主楼内容'));
+
+        final linksTsv = await vfs.readFile('/threads/101/links.tsv');
+        expect(linksTsv, contains('https://example.org/ref'));
+
+        final notesMd = await vfs.readFile('/threads/101/notes.md');
+        expect(notesMd, contains('我的楼层批注'));
+        expect(notesMd, contains('关键划线原文'));
+
+        final summaryMd = await vfs.readFile('/threads/101/summary.md');
+        expect(summaryMd, contains('既有摘要正文'));
+
+        // Personal /me tree
+        final favs = await vfs.readFile('/me/favorites.tsv');
+        expect(favs, contains('101'));
+        final hlAll = await vfs.readFile('/me/highlights/all.md');
+        expect(hlAll, contains('关键划线原文'));
+        final fpMd = await vfs.readFile('/me/footprints/2026-12-10.md');
+        expect(fpMd, contains('活跃时长'));
+
+        // Member tree & auto [P#] citation registration
+        final profMd = await vfs.readFile('/members/u1/profile.md');
+        expect(profMd, contains('版块分布'));
+        final memberPosts = await vfs.readFile('/members/u1/posts.tsv');
+        expect(memberPosts, contains('[P1]'));
+        expect(
+          citations.sources.any((c) => c.key == 'P1' && c.postId == 'p1'),
+          isTrue,
+        );
+
+        // Memory tree
+        final dossiersIdx = await vfs.readFile('/memory/dossiers/index.tsv');
+        expect(dossiersIdx, contains('nas_guide'));
+        final dossierMd = await vfs.readFile('/memory/dossiers/nas_guide.md');
+        expect(dossierMd, contains('NAS 专题活档案'));
+        final sumIdx = await vfs.readFile('/memory/summaries.tsv');
+        expect(sumIdx, contains('101'));
+      },
+    );
+
+    test(
+      'supports stat, listDir, accelerated board search, /boards, /me subtrees, and /members/threads.tsv',
+      () async {
+        for (final dir in <String>[
+          '/',
+          '/current',
+          '/boards',
+          '/boards/2',
+          '/threads',
+          '/threads/101',
+          '/threads/101/pages',
+          '/me',
+          '/me/notes',
+          '/me/highlights',
+          '/me/footprints',
+          '/members',
+          '/members/u1',
+          '/memory',
+          '/memory/dailies',
+          '/memory/dossiers',
+          '/memory/profiles',
+        ]) {
+          final st = await vfs.stat(dir);
+          expect(st, isNotNull, reason: 'stat($dir)');
+          expect(st!.isDirectory, isTrue, reason: 'isDirectory($dir)');
+          final entries = await vfs.listDir(dir);
+          expect(entries, isA<List<VfsEntry>>());
+        }
+
+        for (final file in <String>[
+          '/VFS.md',
+          '/current/context.md',
+          '/current/candidates.tsv',
+          '/boards/index.tsv',
+          '/boards/2/info.md',
+          '/boards/2/recent.tsv',
+          '/threads/101/meta.md',
+          '/threads/101/pages/p01.md',
+          '/threads/101/summary.md',
+          '/threads/101/notes.md',
+          '/me/favorites.tsv',
+          '/me/notes/index.tsv',
+          '/me/notes/101.md',
+          '/me/highlights/index.tsv',
+          '/me/highlights/all.md',
+          '/me/footprints/recent.tsv',
+          '/me/footprints/2026-12-10.md',
+          '/members/u1/profile.md',
+          '/members/u1/threads.tsv',
+          '/members/u1/posts.tsv',
+          '/memory/dossiers/index.tsv',
+          '/memory/dossiers/nas_guide.md',
+          '/memory/summaries.tsv',
+        ]) {
+          final st = await vfs.stat(file);
+          expect(st, isNotNull, reason: 'stat($file)');
+          expect(st!.isFile, isTrue, reason: 'isFile($file)');
+          final content = await vfs.readFile(file);
+          expect(content, isNotEmpty, reason: 'readFile($file)');
+        }
+
+        // Accelerated search under /boards via grep -rF
+        final boardGrep = await shell.execute('grep -rF NAS /boards/2');
+        expect(boardGrep.ok, isTrue);
+        expect(boardGrep.stdout, contains('/threads/101/meta.md'));
+
+        // Missing paths return null / ENOENT cleanly
+        expect(await vfs.stat('/unknown'), isNull);
+        expect(await vfs.stat('/threads/999999/meta.md'), isNull);
+        await expectLater(
+          vfs.readFile('/threads/101/pages/p99.md'),
+          throwsA(isA<VfsException>()),
+        );
+
+        // Writable /tmp overlay via ForumVfs directly
+        await vfs.mkdir('/tmp/sub', recursive: true);
+        await vfs.writeFile('/tmp/sub/a.txt', 'hello');
+        expect(await vfs.readFile('/tmp/sub/a.txt'), 'hello');
+        await vfs.remove('/tmp/sub', recursive: true);
+        expect(await vfs.stat('/tmp/sub'), isNull);
+      },
+    );
+
+    test('refuses overly broad recursive walk on / and /threads', () async {
+      final rootGrep = await shell.execute('grep -r foo /');
+      expect(rootGrep.ok, isFalse);
+      expect(rootGrep.stderr, contains('Refused broad recursive'));
+
+      final threadsFind = await shell.execute('find /threads -name "*.md"');
+      expect(threadsFind.ok, isFalse);
+      expect(threadsFind.stderr, contains('Refused broad recursive'));
+    });
+  });
+
+  group('DejavuVfsToolset (sql, sh, forum_sync) & PromptRegistry integration', () {
+    test(
+      'registers 5 orthogonal tools, executes sql+save_to+sh pipeline, and honors overrides',
+      () async {
+        final forum = _FakeVfsForumContext();
+        final citations = AiCitationCollector();
+        final toolset = DejavuVfsToolset(
+          forum: forum,
+          citations: citations,
+          cancelToken: LlmCancelToken(),
+          promptOverrides: const <AiPromptKey, PromptOverride>{
+            AiPromptKey.toolSql: PromptOverride(
+              AiPromptKey.toolSql,
+              '自定义 SQL 说明：{{board_list}}',
+            ),
+          },
+        );
+
+        final toolsOnline = toolset.buildTools(webEnabled: true);
+        expect(toolsOnline.map((t) => t.name).toList(), <String>[
+          'sql',
+          'sh',
+          'forum_sync',
+          'web_search',
+          'fetch_url',
+        ]);
+        expect(toolsOnline.first.description, contains('自定义 SQL 说明'));
+
+        final toolsOffline = toolset.buildTools(
+          webEnabled: false,
+          remoteForumEnabled: false,
+        );
+        expect(toolsOffline.map((t) => t.name).toList(), <String>['sql', 'sh']);
+
+        // 1. Run `sql` with `save_to` -> writes /tmp/out.tsv and registers [T#]
+        final sqlTool = toolset.sqlTool();
+        final sqlOut = (await sqlTool(<String, dynamic>{
+          'query': 'SELECT tid, title FROM v_threads',
+          'save_to': '/tmp/out.tsv',
+        })).output;
+        expect(sqlOut['ok'], isTrue);
+        expect(sqlOut['saved_to'], '/tmp/out.tsv');
+        expect((sqlOut['thread_citations'] as Map)['101'], '[T1]');
+
+        // 2. Run `sh` over the materialized /tmp/out.tsv
+        final shTool = toolset.shTool();
+        final shOut = (await shTool(<String, dynamic>{
+          'command': 'cat /tmp/out.tsv | grep 101',
+        })).output;
+        expect(shOut['ok'], isTrue);
+        expect(shOut['stdout'], contains('测试主帖'));
+
+        // 3. Run `forum_sync` fetch_thread + search_remote + board_delta
+        final syncTool = toolset.forumSyncTool();
+        final fetchOut = (await syncTool(<String, dynamic>{
+          'action': 'fetch_thread',
+          'thread_ids': <String>['[T1]'],
+          'mode': 'peek',
+        })).output;
+        expect(fetchOut['ok'], isTrue);
+        expect(fetchOut['fetched'], 1);
+
+        final searchOut = (await syncTool(<String, dynamic>{
+          'action': 'search_remote',
+          'query': 'NAS',
+        })).output;
+        expect(searchOut['ok'], isTrue);
+        expect(searchOut['saved_to'], '/tmp/remote_search_1.tsv');
+
+        final deltaOut = (await syncTool(<String, dynamic>{
+          'action': 'board_delta',
+          'hours': 24,
+        })).output;
+        expect(deltaOut['ok'], isTrue);
+        expect(deltaOut['saved_to'], '/tmp/board_delta.tsv');
+        // StepLedger telemetry labels
+        final sqlMeta = defaultToolStartMeta('sql', {
+          'query': 'SELECT * FROM v_threads',
+        });
+        expect(sqlMeta.runningTitle, contains('SQL'));
+        expect(sqlMeta.canSkip, isFalse);
+        final syncMeta = defaultToolStartMeta('forum_sync', {
+          'action': 'search_remote',
+          'query': 'M4',
+        });
+        expect(syncMeta.canSkip, isTrue);
+        expect(syncMeta.runningTitle, contains('M4'));
+      },
+    );
+
+    test(
+      'composeFullSystemPromptPreview supports useVfsToolset mode and reduces schema tokens',
+      () {
+        const registry = PromptRegistry();
+        final legacy = composeFullSystemPromptPreview(
+          registry: registry,
+          scenarioKey: AiPromptKey.dossierResearch,
+          webMode: FullPromptPreviewWebMode.offline,
+        );
+        final vfs = composeFullSystemPromptPreview(
+          registry: registry,
+          scenarioKey: AiPromptKey.dossierResearch,
+          webMode: FullPromptPreviewWebMode.offline,
+          useVfsToolset: true,
+        );
+        expect(vfs.includedPromptKeys, contains(AiPromptKey.agentVfsToolGuide));
+        expect(vfs.tools.map((t) => t.name), <String>[
+          'sql',
+          'sh',
+          'forum_sync',
+        ]);
+        expect(vfs.tools.length, lessThan(legacy.tools.length));
+
+        final tax = measureSchemaTax(registry: registry);
+        expect(tax.legacyToolCount, 15);
+        expect(tax.vfsToolCount, 3);
+        expect(tax.legacySchemaTokens, greaterThan(tax.vfsSchemaTokens));
+      },
+    );
+  });
+}
+
+final class _FakeVfsForumContext extends AgentForumContext {
+  @override
+  String get siteId => '4d4y';
+
+  @override
+  BoardCatalog get catalog => siteBoardCatalog('4d4y');
+
+  @override
+  String? get currentThreadId => '101';
+
+  final ThreadSummary _thread = ThreadSummary(
+    id: '101',
+    boardId: '2',
+    title: '测试主帖 · NAS 探讨',
+    authorName: 'Alice',
+    authorId: 'u1',
+    createdDate: DateTime.utc(2026, 12, 9),
+    replyCount: 5,
+    viewCount: 200,
+    lastPostAt: DateTime.utc(2026, 12, 10),
+    lastPosterName: 'Bob',
+  );
+
+  late final List<Post> _posts = <Post>[
+    Post(
+      id: 'p1',
+      authorName: 'Alice',
+      authorId: 'u1',
+      postedAt: DateTime.utc(2026, 12, 9, 10),
+      content: Content(<Block>[
+        TextBlock(<Inline>[
+          const TextRun('主楼内容参考 '),
+          const TextRun('文档', href: 'https://example.org/ref'),
+        ]),
+      ]),
+      rawHtml: '<p>主楼内容参考</p>',
+      floor: 1,
+      sortKey: 1,
+      contentHash: 'h1',
+    ),
+    Post(
+      id: 'p2',
+      authorName: 'Bob',
+      authorId: 'u2',
+      postedAt: DateTime.utc(2026, 12, 9, 11),
+      content: Content(<Block>[
+        TextBlock(<Inline>[const TextRun('二楼反驳意见：功耗高')]),
+      ]),
+      rawHtml: '<p>二楼反驳意见：功耗高</p>',
+      floor: 2,
+      sortKey: 2,
+      contentHash: 'h2',
+    ),
+  ];
+
+  @override
+  List<Post> get currentThreadPosts => _posts;
+
+  @override
+  Map<int, String> get currentPostIdsBySequence => const <int, String>{
+    1: 'p1',
+    2: 'p2',
+  };
+
+  @override
+  Future<AgentSqlResult> executeReadOnlySql(
+    String sql, {
+    int maxRows = 500,
+    LlmCancelToken? cancelToken,
+  }) async => const AgentSqlResult(
+    columns: <String>['tid', 'title'],
+    rows: <List<Object?>>[
+      <Object?>['101', '测试主帖 · NAS 探讨'],
+    ],
+    elapsedMs: 2,
+  );
+
+  @override
+  Future<ThreadSummary?> loadCachedThreadMeta(String threadId) async =>
+      threadId == '101' ? _thread : null;
+
+  @override
+  Future<List<Post>> loadCachedThreadPosts(String threadId) async =>
+      threadId == '101' ? _posts : const <Post>[];
+
+  @override
+  Future<({ThreadSummary? meta, List<Post> posts, bool fromCache})> peekThread(
+    String threadId, {
+    bool includeTail = false,
+    LlmCancelToken? cancelToken,
+  }) async => (meta: _thread, posts: _posts, fromCache: true);
+
+  @override
+  Future<List<Post>> readThreadPage(
+    String threadId,
+    int page, {
+    LlmCancelToken? cancelToken,
+  }) async => _posts;
+
+  @override
+  Future<List<ThreadSummary>> listBoardThreads({
+    required String boardId,
+    required ThreadListSort sort,
+    required int hours,
+    bool unreadOnly = false,
+    LlmCancelToken? cancelToken,
+  }) async => <ThreadSummary>[_thread];
+
+  @override
+  Future<List<ThreadSummary>> searchForumCache({
+    required String query,
+    String? boardId,
+    bool soldOnly = false,
+    int limit = 15,
+  }) async => <ThreadSummary>[_thread];
+
+  @override
+  Future<
+    ({
+      List<DailyFootprint> reads,
+      int activeSeconds,
+      List<({ThreadSummary thread, int delta})> alerts,
+    })
+  >
+  readingFootprint(String dateKey, {int minReplyDelta = 5}) async => (
+    reads: const <DailyFootprint>[],
+    activeSeconds: 600,
+    alerts: <({ThreadSummary thread, int delta})>[(thread: _thread, delta: 8)],
+  );
+
+  @override
+  Future<AgentMemberActivityStats> getUserActivityStats(String userId) async =>
+      const AgentMemberActivityStats(
+        userId: 'u1',
+        cachedTotalPosts: 10,
+        starterOpCount: 3,
+        distinctThreadCount: 4,
+        boardBreakdown: <AgentMemberBoardStat>[
+          AgentMemberBoardStat(
+            boardId: '2',
+            boardName: 'Discovery',
+            totalPosts: 10,
+            starterOpCount: 3,
+            replyCount: 7,
+          ),
+        ],
+      );
+
+  @override
+  Future<List<AgentMemberCachedPost>> getUserCachedPosts(
+    String userId, {
+    String role = 'all',
+    String? boardId,
+    String sort = 'diverse',
+    int limit = 15,
+    int offset = 0,
+  }) async => <AgentMemberCachedPost>[
+    AgentMemberCachedPost(
+      postId: 'p1',
+      threadId: '101',
+      boardId: '2',
+      boardName: 'Discovery',
+      threadTitle: _thread.title,
+      floor: 1,
+      role: 'starterOp',
+      postedAt: DateTime.utc(2026, 12, 9),
+      plainText: '主楼内容参考',
+      imageCount: 0,
+      charCount: 6,
+    ),
+  ];
+
+  @override
+  Future<List<AgentFavoriteThread>> loadFavoriteThreads({
+    int limit = 200,
+  }) async => <AgentFavoriteThread>[
+    const AgentFavoriteThread(
+      threadId: '101',
+      boardId: '2',
+      boardName: 'Discovery',
+      title: '测试主帖 · NAS 探讨',
+      replyCount: 5,
+    ),
+  ];
+
+  @override
+  Future<List<AgentLocalPostNote>> loadLocalPostNotes({
+    String? threadId,
+    int limit = 200,
+  }) async => <AgentLocalPostNote>[
+    AgentLocalPostNote(
+      postId: 'p1',
+      threadId: '101',
+      boardId: '2',
+      boardName: 'Discovery',
+      threadTitle: '测试主帖 · NAS 探讨',
+      authorId: 'u1',
+      authorName: 'Alice',
+      plainText: '主楼内容参考',
+      noteText: '我的楼层批注',
+      explicitBookmark: true,
+      savedAt: DateTime.utc(2026, 12, 9),
+      floor: 1,
+      isOp: true,
+    ),
+  ];
+
+  @override
+  Future<List<AgentLocalPostHighlight>> loadLocalPostHighlights({
+    String? threadId,
+    int limit = 300,
+  }) async => <AgentLocalPostHighlight>[
+    AgentLocalPostHighlight(
+      id: 'hl1',
+      threadId: '101',
+      postId: 'p1',
+      color: 'vermilion',
+      exactText: '关键划线原文',
+      noteText: '待核查',
+      createdAt: DateTime.utc(2026, 12, 9),
+    ),
+  ];
+
+  @override
+  Future<List<AgentCachedSummary>> loadCachedSummaries({
+    String? threadId,
+    int limit = 100,
+  }) async => <AgentCachedSummary>[
+    AgentCachedSummary(
+      threadId: '101',
+      title: '测试主帖 · NAS 探讨',
+      mode: 'standard',
+      coveredPostCount: 2,
+      summaryMd: '既有摘要正文',
+      createdAt: DateTime.utc(2026, 12, 10),
+    ),
+  ];
+
+  @override
+  Future<List<AgentLivingArtifactView>> loadLivingArtifacts({
+    String? kind,
+    String? id,
+    int limit = 100,
+  }) async => <AgentLivingArtifactView>[
+    AgentLivingArtifactView(
+      id: 'dossier:nas_guide',
+      kind: 'dossier',
+      title: 'NAS 专题活档案',
+      brief: '家用 NAS 汇总',
+      boardScope: '2',
+      pinned: true,
+      updatedAt: DateTime.utc(2026, 12, 10),
+      markdownBody: '# NAS 专题活档案\n内容',
+    ),
+  ];
+}

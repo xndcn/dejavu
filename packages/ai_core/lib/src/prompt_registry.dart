@@ -29,6 +29,7 @@ extension type const AiPromptKey(String name) {
 
   // Internal runtime control prompts
   static const agentEditionToolGuide = AiPromptKey('agentEditionToolGuide');
+  static const agentVfsToolGuide = AiPromptKey('agentVfsToolGuide');
   static const agentWebCitationNative = AiPromptKey('agentWebCitationNative');
   static const agentWebCitationClient = AiPromptKey('agentWebCitationClient');
   static const agentOfflineCitationHint = AiPromptKey(
@@ -64,6 +65,9 @@ extension type const AiPromptKey(String name) {
   static const toolGetReadingFootprint = AiPromptKey('toolGetReadingFootprint');
   static const toolWebSearch = AiPromptKey('toolWebSearch');
   static const toolFetchUrl = AiPromptKey('toolFetchUrl');
+  static const toolSql = AiPromptKey('toolSql');
+  static const toolSh = AiPromptKey('toolSh');
+  static const toolForumSync = AiPromptKey('toolForumSync');
 }
 
 /// Functional grouping shown in the Prompt Workshop.
@@ -989,6 +993,94 @@ class PromptRegistry {
           '    }\n'
           '  },\n'
           '  "required": ["user_id", "query"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.agentVfsToolGuide,
+      'VFS / SQL / Shell 协作规范',
+      '你拥有 5 个正交工具：sql（纯本地只读语义视图 + FTS5）、sh（纯本地虚拟文件系统与管道）、forum_sync（显式远端 4D4Y 同步）、web_search、fetch_url。\n'
+          '1. 查范围、时间窗、计数、聚合、跨表关联（帖子/楼层/收藏/划线/笔记/足迹/历史摘要）优先一步调用 sql（尽量用 JOIN / CTE / UNION 合并查询，减少来回轮次）；结果较大时传 save_to: "/tmp/xxx.tsv" 落盘再交给 sh 精加工。\n'
+          '2. 精读正文与个人知识库使用 sh 访问 /current/、/threads/<tid>/{meta,op,posts}.md、/me/{favorites.tsv,notes/,highlights/,footprints/}、/members/<uid>/、/memory/；系统提示词已附完整目录与视图地图，切勿重复 cat /VFS.md 或用 ls 逐层试探已知路径；禁止对 / 或 /threads 执行全库递归 grep/find。\n'
+          '3. 最小必要调用原则：单轮可合并的 shell 读取尽量用一条 && / 管道完成（如 `cat /members/<uid>/profile.md && cat /members/<uid>/posts.tsv`）；若 sql 已返回完整所需的 plain_text、统计或笔记内容，无需再重复用 sh 读同一批数据，也不要在拿到足够证据后对已读帖反复调用 forum_sync。\n'
+          '4. 本地缓存确实缺页（cached_posts == 0 或明确缺最新回复）或需站内远端搜索时，再显式调用 forum_sync（支持批量 thread_ids），物化后再用 sh 查阅。\n'
+          '5. 严格复用工具和文件头标注的 [T#]、[n]、[P#] 引用编号（如 [T1]、[2]、[P1]，勿自造未见编号）。',
+      '',
+      category: AiPromptCategory.internalControls,
+      summary:
+          'VFS + SQL + Shell 实验工作流的系统工具使用规范、防冗余核验护栏与引用边界（仅在 VFS 模式或全量预览开启 VFS 时注入）。',
+      variables: {'board_list': '当前站点可用版块列表', 'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _internalControlCaution,
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolSql,
+      '工具 · sql（只读语义视图）',
+      '在本地只读 SQLite 语义视图（v_threads, v_posts, post_cache_fts, v_thread_snapshots, v_favorites, v_notes, v_highlights, v_reading_log, v_summaries, v_artifacts）上执行只读 SELECT / WITH 查询。零网络，支持可选 save_to 将完整 TSV 写入 /tmp/*.tsv 供 sh 二次加工。可用版块：{{board_list}}。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '纯本地只读 SQL 语义视图与 FTS5 检索（query, save_to?, max_rows?）。',
+      variables: {'board_list': '当前站点可用版块列表', 'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "query": {"type": "string", "description": "只读 SELECT 或 WITH ... SELECT 语句，仅可查询 v_* 视图与 post_cache_fts"},\n'
+          '    "save_to": {"type": "string", "description": "可选，将完整 TSV 结果落盘到 /tmp/ 路径（如 /tmp/m4.tsv）"},\n'
+          '    "max_rows": {"type": "integer", "minimum": 1, "maximum": 500, "description": "最大返回行数（1–500，默认 200）"}\n'
+          '  },\n'
+          '  "required": ["query"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolSh,
+      '工具 · sh（虚拟 Shell）',
+      '在只读论坛虚拟文件系统（/VFS.md, /current/, /boards/, /threads/<tid>/, /me/, /members/<uid>/, /memory/）与会话可写 /tmp/ 工作区执行纯本地安全 Shell 命令（ls, find, tree, cat, head, tail, sed, grep, rg, cut, sort, uniq, wc, tr, comm, diff, echo, printf, tee, mkdir, rm 及 |、&&、> /tmp/...）。零网络，读帖自动注册可点击引用芯片。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary: '纯本地虚拟 Shell 与 VFS 文件浏览/管道检索/笔记暂存（command）。',
+      variables: {'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "command": {"type": "string", "description": "虚拟 Shell 命令，如 \\"cat /VFS.md\\" 或 \\"grep -in 报价 /threads/3477894/posts.md | head -n 40\\""}\n'
+          '  },\n'
+          '  "required": ["command"]\n'
+          '}',
+    ),
+    AiPromptDefinition(
+      AiPromptKey.toolForumSync,
+      '工具 · forum_sync（远端同步）',
+      '唯一触碰 4D4Y 远端站点的同步工具：按需拉取缺失帖页/尾楼/增量回复、执行站内远端搜索、拉取作者主题或版块最新增量，并自动物化进 VFS（/threads/<tid>/、/members/<uid>/、/tmp/）。可用版块：{{board_list}}。',
+      '',
+      category: AiPromptCategory.toolSchemas,
+      summary:
+          '显式 4D4Y 远端 I/O 与物化（action: fetch_thread|search_remote|fetch_author|board_delta）。',
+      variables: {'board_list': '当前站点可用版块列表', 'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      caution: _toolSchemaCaution,
+      isToolSchema: true,
+      defaultSchemaJson:
+          '{\n'
+          '  "type": "object",\n'
+          '  "properties": {\n'
+          '    "action": {"type": "string", "enum": ["fetch_thread", "search_remote", "fetch_author", "board_delta"], "description": "远端同步动作"},\n'
+          '    "thread_ids": {"type": "array", "items": {"type": "string"}, "description": "fetch_thread 批量目标帖子 ID 或 [T#]（最多 6 篇）"},\n'
+          '    "thread_id": {"type": "string", "description": "fetch_thread 单篇目标帖子 ID 或 [T#]"},\n'
+          '    "mode": {"type": "string", "enum": ["peek", "page", "tail", "delta"], "description": "拉取模式，默认 peek"},\n'
+          '    "page": {"type": "integer", "minimum": 1, "description": "mode=page 时的页码"},\n'
+          '    "query": {"type": "string", "description": "search_remote 检索关键词"},\n'
+          '    "board_id": {"type": "string", "description": "可选版块 ID 或名称（如 {{board_list}}）"},\n'
+          '    "user_id": {"type": "string", "description": "fetch_author 目标 UID"},\n'
+          '    "hours": {"type": "integer", "minimum": 1, "maximum": 168, "description": "board_delta 回溯小时数，默认 24"}\n'
+          '  },\n'
+          '  "required": ["action"]\n'
           '}',
     ),
   ];

@@ -261,6 +261,171 @@ final class AgentMemberActivityStats {
   int get totalReplyCount => opReplyCount + otherReplyCount;
 }
 
+/// Result of executing a read-only SQL query against the site-scoped semantic
+/// views (`v_threads`, `v_posts`, `v_favorites`, `v_notes`, `v_highlights`,
+/// `v_reading_log`, `v_summaries`, `v_artifacts`, `v_thread_snapshots`,
+/// `post_cache_fts`).
+final class AgentSqlResult {
+  const AgentSqlResult({
+    required this.columns,
+    required this.rows,
+    this.truncated = false,
+    this.elapsedMs = 0,
+    this.error,
+  });
+
+  final List<String> columns;
+  final List<List<Object?>> rows;
+  final bool truncated;
+  final int elapsedMs;
+  final String? error;
+
+  bool get ok => error == null;
+
+  /// Formats the result set as a tab-separated table (header + rows).
+  String toTsv({int? maxRows}) {
+    if (columns.isEmpty) return '';
+    final buf = StringBuffer()..writeln(columns.join('\t'));
+    final limit = maxRows == null ? rows.length : rows.length.clamp(0, maxRows);
+    for (var i = 0; i < limit; i++) {
+      buf.writeln(rows[i].map(_escapeTsvCell).join('\t'));
+    }
+    return buf.toString();
+  }
+
+  static String _escapeTsvCell(Object? value) {
+    if (value == null) return '';
+    return value
+        .toString()
+        .replaceAll('\r\n', ' ')
+        .replaceAll('\n', ' ')
+        .replaceAll('\t', ' ');
+  }
+}
+
+/// Pure-Dart favorite thread projection exposed to [ForumVfs].
+final class AgentFavoriteThread {
+  const AgentFavoriteThread({
+    required this.threadId,
+    required this.boardId,
+    required this.boardName,
+    required this.title,
+    required this.replyCount,
+    this.lastPostAt,
+    this.lastPoster,
+    this.syncedAt,
+  });
+
+  final String threadId;
+  final String boardId;
+  final String boardName;
+  final String title;
+  final int replyCount;
+  final DateTime? lastPostAt;
+  final String? lastPoster;
+  final DateTime? syncedAt;
+}
+
+/// Pure-Dart local post note/bookmark projection exposed to [ForumVfs].
+final class AgentLocalPostNote {
+  const AgentLocalPostNote({
+    required this.postId,
+    required this.threadId,
+    required this.boardId,
+    required this.boardName,
+    required this.threadTitle,
+    required this.authorId,
+    required this.authorName,
+    required this.plainText,
+    required this.noteText,
+    required this.explicitBookmark,
+    required this.savedAt,
+    this.floor,
+    this.isOp = false,
+  });
+
+  final String postId;
+  final String threadId;
+  final String boardId;
+  final String boardName;
+  final String threadTitle;
+  final String authorId;
+  final String authorName;
+  final String plainText;
+  final String noteText;
+  final bool explicitBookmark;
+  final DateTime savedAt;
+  final int? floor;
+  final bool isOp;
+}
+
+/// Pure-Dart inline post highlight projection exposed to [ForumVfs].
+final class AgentLocalPostHighlight {
+  const AgentLocalPostHighlight({
+    required this.id,
+    required this.threadId,
+    required this.postId,
+    required this.color,
+    required this.exactText,
+    required this.createdAt,
+    this.prefix = '',
+    this.suffix = '',
+    this.noteText = '',
+  });
+
+  final String id;
+  final String threadId;
+  final String postId;
+  final String color;
+  final String exactText;
+  final DateTime createdAt;
+  final String prefix;
+  final String suffix;
+  final String noteText;
+}
+
+/// Pure-Dart cached AI summary record exposed to [ForumVfs].
+final class AgentCachedSummary {
+  const AgentCachedSummary({
+    required this.threadId,
+    required this.title,
+    required this.mode,
+    required this.coveredPostCount,
+    required this.summaryMd,
+    required this.createdAt,
+  });
+
+  final String threadId;
+  final String title;
+  final String mode;
+  final int coveredPostCount;
+  final String summaryMd;
+  final DateTime createdAt;
+}
+
+/// Pure-Dart living artifact record exposed to [ForumVfs] under `/memory/`.
+final class AgentLivingArtifactView {
+  const AgentLivingArtifactView({
+    required this.id,
+    required this.kind,
+    required this.title,
+    required this.brief,
+    required this.boardScope,
+    required this.pinned,
+    required this.updatedAt,
+    required this.markdownBody,
+  });
+
+  final String id;
+  final String kind;
+  final String title;
+  final String brief;
+  final String boardScope;
+  final bool pinned;
+  final DateTime updatedAt;
+  final String markdownBody;
+}
+
 abstract class AgentForumContext {
   String get siteId;
   BoardCatalog get catalog;
@@ -423,6 +588,56 @@ abstract class AgentForumContext {
     String role = 'all',
     int limit = 15,
   }) async => const <AgentMemberCachedPost>[];
+
+  /// Executes a read-only SQL query against the site-scoped semantic views
+  /// (`v_threads`, `v_posts`, `v_favorites`, `v_notes`, `v_highlights`,
+  /// `v_reading_log`, `v_summaries`, `v_artifacts`, `v_thread_snapshots`,
+  /// `post_cache_fts`). Implementations enforce query-only + view whitelist.
+  Future<AgentSqlResult> executeReadOnlySql(
+    String sql, {
+    int maxRows = 500,
+    LlmCancelToken? cancelToken,
+  }) async => const AgentSqlResult(
+    columns: <String>[],
+    rows: <List<Object?>>[],
+    error: '当前运行环境未配置只读 SQL 执行器。',
+  );
+
+  /// Pure-local cached metadata for [threadId], or null when absent.
+  Future<ThreadSummary?> loadCachedThreadMeta(String threadId) async {
+    final peeked = await peekThread(threadId);
+    return peeked.meta;
+  }
+
+  /// Pure-local favorite threads mirrored from 4D4Y.
+  Future<List<AgentFavoriteThread>> loadFavoriteThreads({
+    int limit = 200,
+  }) async => const <AgentFavoriteThread>[];
+
+  /// Pure-local post notes & bookmarks (optionally scoped to [threadId]).
+  Future<List<AgentLocalPostNote>> loadLocalPostNotes({
+    String? threadId,
+    int limit = 200,
+  }) async => const <AgentLocalPostNote>[];
+
+  /// Pure-local inline post highlights (optionally scoped to [threadId]).
+  Future<List<AgentLocalPostHighlight>> loadLocalPostHighlights({
+    String? threadId,
+    int limit = 300,
+  }) async => const <AgentLocalPostHighlight>[];
+
+  /// Pure-local AI summaries (optionally scoped to [threadId]).
+  Future<List<AgentCachedSummary>> loadCachedSummaries({
+    String? threadId,
+    int limit = 100,
+  }) async => const <AgentCachedSummary>[];
+
+  /// Pure-local AI living artifacts (dailies, dossiers, member profiles).
+  Future<List<AgentLivingArtifactView>> loadLivingArtifacts({
+    String? kind,
+    String? id,
+    int limit = 100,
+  }) async => const <AgentLivingArtifactView>[];
 }
 
 /// Extracted link / embed item from Content IR (`TextRun.href` / `EmbedBlock.url`).

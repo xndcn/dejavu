@@ -742,6 +742,15 @@ void main() {
       await tap(find.text('关闭'));
       expect(tester.takeException(), isNull);
 
+      // Verify Phase 1 Agent VFS / Read-Only SQL / Virtual Shell interactive sandbox
+      expect(find.text('Agent VFS 与只读 SQL 沙盒'), findsOneWidget);
+      await tap(find.text('预览 /VFS.md'));
+      expect(find.textContaining('dejavu-forum-vfs'), findsOneWidget);
+      await tap(find.text('安全护栏测试'));
+      expect(find.textContaining('compose_draft'), findsWidgets);
+      await tap(find.text('根目录'));
+      expect(find.textContaining('favorites.tsv'), findsWidgets);
+
       // Verify DebugHub aiRuns ring capacity (30), live span updates, and known-secret scrubbing
       d.debugHub.configuredSecret = 'custom-secret-xyz';
       d.debugHub.clearAll(tag: 'LLM');

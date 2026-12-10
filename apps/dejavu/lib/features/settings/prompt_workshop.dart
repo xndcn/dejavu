@@ -313,6 +313,12 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
         _definition.key == AiPromptKey.toolGetReadingFootprint) {
       return AiPromptKey.dailyDelta;
     }
+    if (_definition.key == AiPromptKey.agentVfsToolGuide ||
+        _definition.key == AiPromptKey.toolSql ||
+        _definition.key == AiPromptKey.toolSh ||
+        _definition.key == AiPromptKey.toolForumSync) {
+      return AiPromptKey.dossierResearch;
+    }
     if (_definition.key == AiPromptKey.tradeWatchlistAddendum) {
       return AiPromptKey.watchlistRadar;
     }
@@ -356,6 +362,11 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
         ? FullPromptPreviewWebMode.offline
         : FullPromptPreviewWebMode.clientWeb;
     var showTools = _definition.isToolSchema;
+    var useVfsToolset =
+        _definition.key == AiPromptKey.agentVfsToolGuide ||
+        _definition.key == AiPromptKey.toolSql ||
+        _definition.key == AiPromptKey.toolSh ||
+        _definition.key == AiPromptKey.toolForumSync;
     var showDefault = false;
     var copied = false;
 
@@ -387,12 +398,14 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
               overrides: effectiveOverrides,
               webMode: webMode,
               variables: sampleVars,
+              useVfsToolset: useVfsToolset,
             );
             final baseline = composeFullSystemPromptPreview(
               registry: registry,
               scenarioKey: selectedScenario,
               webMode: webMode,
               variables: sampleVars,
+              useVfsToolset: useVfsToolset,
             );
             final currentText = formatCombined(current, showTools);
             final baselineText = formatCombined(baseline, showTools);
@@ -471,6 +484,21 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
                         runSpacing: 6,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: <Widget>[
+                          EditorialButton(
+                            key: const Key('full_preview_toggle_vfs'),
+                            label: useVfsToolset
+                                ? 'VFS+SQL 模式（5 工具）'
+                                : '切至 VFS+SQL 预览',
+                            compact: true,
+                            icon: FLucideIcons.terminal,
+                            variant: useVfsToolset
+                                ? EditorialButtonVariant.ai
+                                : EditorialButtonVariant.subtle,
+                            onPressed: () => setSheetState(() {
+                              useVfsToolset = !useVfsToolset;
+                              copied = false;
+                            }),
+                          ),
                           EditorialButton(
                             key: const Key('full_preview_toggle_tools'),
                             label: showTools

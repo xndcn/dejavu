@@ -16,6 +16,13 @@ workspace:
 dev_dependencies:
   enough_convert: ^1.7.0
   html: ^0.15.6
+  ai_core:
+    path: packages/ai_core
+  drift: ^2.35.0
+  forum_core:
+    path: packages/forum_core
+  forum_store:
+    path: packages/forum_store
 
 hooks:
   user_defines:

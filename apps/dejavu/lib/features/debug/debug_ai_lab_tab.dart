@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/providers.dart';
 import '../ai_studio/markdown_editorial_view.dart';
 import 'debug_ai_run_inspector.dart';
+import 'debug_vfs_sandbox_card.dart';
 import 'debug_widgets.dart';
 
 class DebugAiLabTab extends ConsumerStatefulWidget {
@@ -750,6 +751,9 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
             ],
           ],
         ),
+
+        // 2.5 Phase 1 Agent VFS / Read-Only SQL / Virtual Shell Sandbox
+        const DebugVfsSandboxCard(),
 
         // 3. AI Run & LLM Trace Ring Buffer
         DebugSectionCard(

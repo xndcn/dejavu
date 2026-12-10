@@ -431,6 +431,26 @@ defaultToolStartMeta(String toolName, Object? input) {
       runningDetail: '跨帖双重印证关键词',
       canSkip: false,
     ),
+    'sql' => (
+      runningTitle: '正在执行本地只读 SQL 语义检索',
+      runningDetail: _previewInline(map['query']?.toString(), 68),
+      canSkip: false,
+    ),
+    'sh' => (
+      runningTitle: '正在 VFS 虚拟工作区执行命令',
+      runningDetail: _previewInline(map['command']?.toString(), 68),
+      canSkip: false,
+    ),
+    'forum_sync' => (
+      runningTitle: switch (map['action']?.toString()) {
+        'search_remote' => '正在远端检索「${map['query'] ?? ''}」',
+        'fetch_author' => '正在同步作者 #${map['user_id'] ?? ''} 主题列表',
+        'board_delta' => '正在同步版块最新增量目录',
+        _ => '正在拉取 4D4Y 帖子内容并物化至 VFS',
+      },
+      runningDetail: '4D4Y 礼貌限流远端同步',
+      canSkip: true,
+    ),
     'web_search' => (
       runningTitle: '正在联网查证「${map['query'] ?? ''}」',
       runningDetail: '端侧免 Key 检索瀑布流',
@@ -443,6 +463,14 @@ defaultToolStartMeta(String toolName, Object? input) {
     ),
     _ => (runningTitle: '正在执行辅助查阅', runningDetail: null, canSkip: false),
   };
+}
+
+String? _previewInline(String? raw, int maxChars) {
+  if (raw == null) return null;
+  final clean = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (clean.isEmpty) return null;
+  if (clean.length <= maxChars) return clean;
+  return '${clean.substring(0, maxChars)}…';
 }
 
 ({String doneDetail, List<String> artifacts, bool skipped, bool failed})

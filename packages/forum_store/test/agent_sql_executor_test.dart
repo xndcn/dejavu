@@ -1,0 +1,268 @@
+import 'package:drift/drift.dart' hide isNotNull;
+import 'package:drift/native.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
+import 'package:test/test.dart';
+
+void main() {
+  group('AgentSqlExecutor static safety validator', () {
+    test('allows SELECT and WITH queries on semantic views and CTEs', () {
+      expect(
+        AgentSqlExecutor.validateSql(
+          'SELECT tid, title FROM v_threads WHERE board_id = \'6\' ORDER BY created_ms DESC;',
+        ).isValid,
+        isTrue,
+      );
+      expect(
+        AgentSqlExecutor.validateSql(
+          'WITH m4 AS (SELECT tid, title FROM v_threads WHERE title LIKE \'%DROP%\') '
+          'SELECT m4.tid, n.note_text FROM m4 LEFT JOIN v_notes n ON n.tid = m4.tid',
+        ).isValid,
+        isTrue,
+      );
+      expect(
+        AgentSqlExecutor.validateSql(
+          'SELECT p.tid, p.plain_text FROM post_cache_fts f JOIN v_posts p ON p.rowid = f.rowid '
+          'WHERE post_cache_fts MATCH \'"Mac"\'',
+        ).isValid,
+        isTrue,
+      );
+    });
+
+    test(
+      'blocks writes, PRAGMA, multi-statements, system catalogs, and private physical tables',
+      () {
+        final blocked = <String>[
+          'DELETE FROM v_threads',
+          'INSERT INTO v_threads VALUES (1)',
+          'UPDATE v_threads SET title = \'x\'',
+          'DROP VIEW v_threads',
+          'PRAGMA table_info(post_cache)',
+          'SELECT * FROM v_threads; DROP TABLE post_cache',
+          'SELECT * FROM sqlite_master',
+          'SELECT * FROM compose_draft',
+          'SELECT * FROM llm_usage_log',
+          'SELECT * FROM ai_prompt_override',
+          'SELECT * FROM post_cache',
+          'SELECT * FROM unknown_table',
+        ];
+        for (final sql in blocked) {
+          final v = AgentSqlExecutor.validateSql(sql);
+          expect(v.isValid, isFalse, reason: 'Expected blocked SQL: $sql');
+        }
+      },
+    );
+  });
+
+  group('AgentSqlExecutor live SQLite semantic views', () {
+    late DejavuDatabase db;
+    late AgentSqlExecutor executor;
+
+    setUp(() async {
+      db = DejavuDatabase(NativeDatabase.memory());
+      executor = AgentSqlExecutor(
+        db,
+        siteId: '4d4y',
+        catalog: siteBoardCatalog('4d4y'),
+        maxCellChars: 80,
+      );
+      final nowMs = DateTime.utc(2026, 12, 10, 12).millisecondsSinceEpoch;
+
+      // Active site data
+      await db
+          .into(db.threadMetaTable)
+          .insert(
+            ThreadMetaTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: '501',
+              boardId: '6',
+              title: '出 Mac Mini M4 3800',
+              authorName: 'Alice',
+              authorId: 'u1',
+              createdDateMs: nowMs - 86400000,
+              replyCount: const Value<int>(15),
+              viewCount: const Value<int>(300),
+              lastPostAtMs: nowMs,
+              lastPosterName: 'Bob',
+              fetchedAtMs: nowMs,
+            ),
+          );
+      // Other site data (must be isolated!)
+      await db
+          .into(db.threadMetaTable)
+          .insert(
+            ThreadMetaTableCompanion.insert(
+              siteId: 'other_site',
+              threadId: '999',
+              boardId: '2',
+              title: 'SECRET OTHER SITE THREAD',
+              authorName: 'Eve',
+              authorId: 'u9',
+              createdDateMs: nowMs,
+              lastPostAtMs: nowMs,
+              lastPosterName: 'Eve',
+              fetchedAtMs: nowMs,
+            ),
+          );
+      await db
+          .into(db.postCacheTable)
+          .insert(
+            PostCacheTableCompanion.insert(
+              siteId: '4d4y',
+              postId: 'p501_1',
+              threadId: '501',
+              sortKey: 1,
+              floor: const Value<int>(1),
+              authorName: 'Alice',
+              authorId: 'u1',
+              postedAtMs: nowMs - 80000000,
+              rawHtml: '<b>raw html hidden</b>',
+              contentJson: '{}',
+              plainText: Value<String>('国行箱说全 ${'A' * 120}'),
+              parserVersion: 3,
+              contentHash: 'h1',
+              fetchedAtMs: nowMs,
+            ),
+          );
+      await db
+          .into(db.forumFavoriteThreadTable)
+          .insert(
+            ForumFavoriteThreadTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: '501',
+              title: '出 Mac Mini M4 3800',
+              boardId: '6',
+              boardName: 'Buy & Sell',
+              replyCount: const Value<int>(15),
+              syncedAtMs: nowMs,
+            ),
+          );
+      await db
+          .into(db.readStateTable)
+          .insert(
+            ReadStateTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: '501',
+              lastOpenedAtMs: nowMs - 10000,
+              lastReadReplyCount: const Value<int>(10),
+            ),
+          );
+      await db
+          .into(db.localPostNoteTable)
+          .insert(
+            LocalPostNoteTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: '501',
+              postId: 'p501_1',
+              floor: const Value<int>(1),
+              boardId: '6',
+              boardName: 'Buy & Sell',
+              threadTitle: '出 Mac Mini M4 3800',
+              authorId: 'u1',
+              authorName: 'Alice',
+              postedAtMs: nowMs,
+              savedAtMs: nowMs,
+              updatedAtMs: nowMs,
+              contentJson: '{}',
+              contentHash: 'hn',
+              plainText: '国行箱说全',
+              noteText: const Value<String>('值得关注'),
+            ),
+          );
+      await db
+          .into(db.localPostHighlightTable)
+          .insert(
+            LocalPostHighlightTableCompanion.insert(
+              id: 'hl_1',
+              siteId: '4d4y',
+              threadId: '501',
+              postId: 'p501_1',
+              color: 'vermilion',
+              blockIndex: 0,
+              startOffset: 0,
+              endOffset: 5,
+              exactText: '国行箱说全',
+              noteText: const Value<String>('重点'),
+              createdAtMs: nowMs,
+              updatedAtMs: nowMs,
+            ),
+          );
+      await db
+          .into(db.composeDraftTable)
+          .insert(
+            ComposeDraftTableCompanion.insert(
+              id: 'draft_secret',
+              siteId: '4d4y',
+              kind: 'reply',
+              boardId: '6',
+              markdownBody: const Value<String>('PRIVATE DRAFT'),
+              createdAtMs: nowMs,
+              updatedAtMs: nowMs,
+            ),
+          );
+    });
+
+    tearDown(() => db.close());
+
+    test(
+      'queries v_threads, v_posts, v_favorites, v_notes, v_highlights with site isolation & cell clipping',
+      () async {
+        final tRes = await executor.execute(
+          'SELECT tid, board_name, is_favorite, unread_reply_delta, cached_posts FROM v_threads',
+        );
+        expect(tRes.ok, isTrue);
+        expect(tRes.rows, hasLength(1));
+        expect(tRes.rows.first[0], '501');
+        expect(tRes.rows.first[1], 'Buy & Sell');
+        expect(tRes.rows.first[2], 1);
+        expect(tRes.rows.first[3], 5);
+        expect(tRes.rows.first[4], 1);
+
+        final pRes = await executor.execute(
+          'SELECT post_id, plain_text FROM v_posts WHERE tid = \'501\'',
+        );
+        expect(pRes.ok, isTrue);
+        expect(pRes.rows, hasLength(1));
+        final clipped = pRes.rows.first[1] as String;
+        expect(clipped.length, lessThanOrEqualTo(81));
+        expect(clipped, endsWith('…'));
+
+        final nRes = await executor.execute(
+          'SELECT tid, note_text FROM v_notes',
+        );
+        expect(nRes.ok, isTrue);
+        expect(nRes.rows.first[1], '值得关注');
+
+        final hRes = await executor.execute(
+          'SELECT tid, exact_text, color FROM v_highlights',
+        );
+        expect(hRes.ok, isTrue);
+        expect(hRes.rows.first[1], '国行箱说全');
+
+        final draftDenied = await executor.execute(
+          'SELECT * FROM compose_draft',
+        );
+        expect(draftDenied.ok, isFalse);
+        expect(draftDenied.error, contains('compose_draft'));
+
+        // Verify DB remains writable for normal app operations after PRAGMA query_only reset.
+        await db
+            .into(db.threadStatSnapshotTable)
+            .insert(
+              ThreadStatSnapshotTableCompanion.insert(
+                siteId: '4d4y',
+                threadId: '501',
+                tsMs: 123456,
+                replyCount: 15,
+                viewCount: 300,
+              ),
+            );
+        final snapRes = await executor.execute(
+          'SELECT tid, reply_count FROM v_thread_snapshots',
+        );
+        expect(snapRes.ok, isTrue);
+        expect(snapRes.rows, hasLength(1));
+      },
+    );
+  });
+}
