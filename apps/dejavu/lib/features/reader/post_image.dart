@@ -47,6 +47,7 @@ class PostImage extends StatefulWidget {
     this.topLeftBadge,
     this.semanticsLabel,
     this.manageReflowAnchor = true,
+    this.showLoadOriginalBadge = true,
   });
 
   static const maxInlineHeight = 480.0;
@@ -64,6 +65,7 @@ class PostImage extends StatefulWidget {
   final String? topLeftBadge;
   final String? semanticsLabel;
   final bool manageReflowAnchor;
+  final bool showLoadOriginalBadge;
 
   @override
   State<PostImage> createState() => _PostImageState();
@@ -478,6 +480,7 @@ class _PostImageState extends State<PostImage> {
               _baseImage == null &&
               _thumb?.value.phase == ImageTransferPhase.failed);
       final showOriginal =
+          widget.showLoadOriginalBadge &&
           !showProgress &&
           _fullImage == null &&
           !ready &&

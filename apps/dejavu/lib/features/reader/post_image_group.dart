@@ -556,6 +556,7 @@ class _ImageGroupSection extends StatelessWidget {
       gridHeight: tile.height,
       borderRadius: BorderRadius.zero,
       manageReflowAnchor: false,
+      showLoadOriginalBadge: false,
       semanticsLabel: '图组第 ${tile.index + 1} 张，共 ${items.length} 张',
     );
 

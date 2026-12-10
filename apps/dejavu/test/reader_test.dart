@@ -3734,6 +3734,86 @@ void main() {
     );
 
     testWidgets(
+      'merged multi-image contact-sheet plates hide load-original badge while expanded column restores it',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(640, 1200);
+        addTearDown(tester.view.reset);
+        final fixture = await createImageFixture(tester);
+        final network = NetworkPolicyMonitor(changes: const Stream.empty());
+        addTearDown(network.dispose);
+        final environment = testImageEnvironment(fixture, network);
+        final blocks = List<ImageBlock>.generate(
+          10,
+          (i) => ImageBlock(
+            url: 'https://cdn.test/plate_full_$i.png',
+            thumbUrl: 'https://cdn.test/plate_thumb_$i.png',
+            width: 640,
+            height: 480,
+          ),
+        );
+        await tester.runAsync(() async {
+          final bytes = await photoBytes(160, 120);
+          for (final block in blocks) {
+            fixture.http.reply(block.thumbUrl!, bytes);
+            final thumb = (await fixture.store.ensureThumbnail(
+              ForumImageSource(block.url, thumbUrl: block.thumbUrl),
+            ))!;
+            await warmPhoto(fixture.store.provider(thumb, width: 320));
+          }
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: SizedBox(
+                  width: 560,
+                  child: PostContentView(
+                    content: Content(blocks),
+                    postId: 'plate_no_load_original',
+                    imageEnvironment: environment,
+                    onLocatePost: (_) {},
+                    onOpenImage: (_, _) {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await settleImageFrames(tester);
+
+        // Folded 9-tile plate (+1 mask) must not render the load-original badge.
+        expect(find.text('图组 · 10 张 · 已折起 1 张'), findsOneWidget);
+        expect(find.text('加载原图'), findsNothing);
+
+        // Unfolding remaining tiles inside the plate still hides the badge.
+        await tester.tap(find.text('展开余下拼版'));
+        await tester.pumpAndSettle();
+        await settleImageFrames(tester);
+        expect(find.text('图组 · 10 张'), findsOneWidget);
+        expect(find.text('加载原图'), findsNothing);
+
+        // Expanding to full-width single column restores the load-original badge.
+        await tester.tap(find.text('按原比例展开'));
+        await tester.pumpAndSettle();
+        await settleImageFrames(tester);
+        expect(find.text('已按原比例展开 · 10 张'), findsOneWidget);
+        expect(find.text('加载原图'), findsNWidgets(10));
+
+        // Collapsing back to contact-sheet plate hides the badge again.
+        await tester.tap(find.text('收起为图组'));
+        await tester.pumpAndSettle();
+        await settleImageFrames(tester);
+        expect(find.text('加载原图'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'Aa desktop popover anchors below trigger with transparent barrier, toggles all Tab 1 & Tab 2 controls, resets 6 defaults, and dismisses via outside tap or Esc',
       (tester) async {
         tester.view.devicePixelRatio = 1;
