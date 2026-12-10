@@ -1488,7 +1488,6 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                 DateTime.now().toUtc().millisecondsSinceEpoch,
               ),
               effortLabel: snap.effortLabel,
-              initiallyExpanded: true,
               onStop: () => orchestrator.cancel(qaTask.id),
               onSkipTool: (tool) =>
                   orchestrator.requestSkipTool(qaTask.id, tool),
@@ -1641,28 +1640,28 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Text(
-                '正在采集此刻新增量…',
-                style: type.metaMono.copyWith(
-                  fontSize: 11.5,
-                  color: tokens.accentAi,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 8),
               if (snap != null)
                 EditorialLiveStepLedger(
                   phase: mapAiRunPhase(snap.phase),
-                  headline: snap.headline ?? '正在规划查阅路径…',
+                  headline: snap.headline ?? '正在采集此刻新增量…',
                   steps: mapAiStepEntries(snap.steps),
                   elapsedMs: dailyTask.liveElapsedMs(
                     DateTime.now().toUtc().millisecondsSinceEpoch,
                   ),
                   effortLabel: snap.effortLabel,
-                  initiallyExpanded: true,
                   onStop: () => orchestrator.cancel(dailyTask.id),
                   onSkipTool: (tool) =>
                       orchestrator.requestSkipTool(dailyTask.id, tool),
+                )
+              else
+                EditorialLiveStepLedger(
+                  phase: EditorialAiProgressPhase.tooling,
+                  headline: dailyTask.currentStepHeadline,
+                  steps: const <EditorialLiveStep>[],
+                  elapsedMs: dailyTask.liveElapsedMs(
+                    DateTime.now().toUtc().millisecondsSinceEpoch,
+                  ),
+                  onStop: () => orchestrator.cancel(dailyTask.id),
                 ),
               if (buffer != null)
                 StreamingAiMarkdown(
@@ -2674,7 +2673,6 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                         : mapAiStepEntries(ledger.steps),
                     elapsedMs: elapsedMs,
                     effortLabel: ledger?.effortLabel,
-                    initiallyExpanded: true,
                     onStop: () => orchestrator.cancel(task.id),
                     onSkipTool: (tool) =>
                         orchestrator.requestSkipTool(task.id, tool),

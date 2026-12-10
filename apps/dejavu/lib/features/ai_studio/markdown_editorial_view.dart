@@ -218,17 +218,11 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
 
     if (widget.isStreaming) {
       widgets.add(
-        Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Row(
-            children: <Widget>[
-              const EditorialPulseSkeleton(width: 8, height: 14),
-              const SizedBox(width: 6),
-              Text(
-                '正在撰写…',
-                style: type.metaMono.copyWith(color: tokens.accentAi),
-              ),
-            ],
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: EditorialStreamingCaret(),
           ),
         ),
       );

@@ -294,11 +294,13 @@ final class AiManagedTask {
   /// Compact step ratio such as `7/21` or `2/3` when available.
   String get stepRatioLabel {
     final l = ledger;
-    if (l != null && l.steps.isNotEmpty) {
-      return '${l.completedCount}/${l.steps.length}';
+    if (l != null && l.steps.length > 1) {
+      final active = l.activeStep != null ? 1 : 0;
+      final current = (l.completedCount + active).clamp(1, l.steps.length);
+      return '$current/${l.steps.length}';
     }
     final p = stageProgress;
-    if (p != null && p.totalSteps > 0) {
+    if (p != null && p.totalSteps > 1) {
       return '${p.stepIndex}/${p.totalSteps}';
     }
     return '';

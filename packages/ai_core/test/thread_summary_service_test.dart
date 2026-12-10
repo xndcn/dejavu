@@ -276,16 +276,24 @@ void main() {
         (i) => _post(i + 1, '这是一段足够长的讨论正文内容用于测试分段摘要 ' * 6),
       );
 
+      final ledgerSnaps = <AiStepLedgerSnapshot>[];
       final res = await chunkedService.summarize(
         siteId: '4d4y',
         threadId: '200',
         threadTitle: '长帖测试',
         posts: manyPosts,
         onStageChange: stages.add,
+        onStepLedger: ledgerSnaps.add,
       );
       expect(res.summary.summaryMd, contains('合并摘要'));
       expect(stages.any((s) => s.contains('正在分析第')), isTrue);
-
+      expect(
+        ledgerSnaps.any(
+          (snap) => snap.steps.any((s) => s.title.contains('分段归纳')),
+        ),
+        isTrue,
+      );
+      expect(res.summary.steps.any((s) => s.title.contains('合并最终总结')), isTrue);
       // 2) Single-pass LlmContextOverflow falls back to chunked + sets suggestSmallerContext.
       var overflowCall = 0;
       final overflowProvider = _StubLlmProvider((

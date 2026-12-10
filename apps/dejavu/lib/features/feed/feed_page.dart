@@ -1983,17 +1983,17 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
             ),
           ),
 
-          // Fixed 3px download progress strip (never shifts layout)
+          // Fixed 2px editorial download hairline (never shifts layout)
           SizedBox(
-            height: 3,
+            height: 2,
             child: _networkBusy
-                ? ValueListenableBuilder(
+                ? ValueListenableBuilder<double?>(
                     valueListenable: _downloadFraction,
-                    builder: (_, fraction, _) => LinearProgressIndicator(
-                      value: fraction,
-                      minHeight: 3,
+                    builder: (_, fraction, _) => EditorialAiHairline(
+                      key: const Key('feed_download_hairline'),
+                      phase: EditorialAiProgressPhase.tooling,
+                      determinateProgress: fraction,
                       color: tokens.accentPrimary,
-                      backgroundColor: Colors.transparent,
                     ),
                   )
                 : const SizedBox.shrink(),
@@ -2257,14 +2257,7 @@ class _VelocityControlStrip extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       if (sampling)
-                        SizedBox(
-                          width: 11.5,
-                          height: 11.5,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 1.5,
-                            color: buttonFg,
-                          ),
-                        )
+                        EditorialBreathingDot(size: 6.5, color: buttonFg)
                       else
                         Icon(
                           FLucideIcons.refreshCw,

@@ -731,12 +731,19 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
             ]),
             if (progress case final p?) ...<Widget>[
               const SizedBox(height: 12),
-              EditorialStageProgressCard(
-                stepIndex: p.stepIndex,
-                totalSteps: p.totalSteps,
-                title: p.title,
-                detail: p.detail,
-                fraction: p.fraction,
+              EditorialLiveStepLedger(
+                phase: p.fraction >= 0.5
+                    ? EditorialAiProgressPhase.streaming
+                    : EditorialAiProgressPhase.tooling,
+                headline: p.title,
+                steps: <EditorialLiveStep>[
+                  EditorialLiveStep(
+                    id: 'sandbox_probe',
+                    title: p.title,
+                    detail: p.detail,
+                    status: EditorialStepStatus.running,
+                  ),
+                ],
                 onStop: () => token?.cancel(),
               ),
             ],

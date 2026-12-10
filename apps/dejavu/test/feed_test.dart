@@ -1955,10 +1955,10 @@ void main() {
       }
       expect(
         tester
-            .widget<LinearProgressIndicator>(
-              find.byType(LinearProgressIndicator),
+            .widget<EditorialAiHairline>(
+              find.byKey(const Key('feed_download_hairline')),
             )
-            .value,
+            .determinateProgress,
         1.0,
       );
       finishRefresh.complete();

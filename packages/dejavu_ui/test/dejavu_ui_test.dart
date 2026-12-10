@@ -333,10 +333,11 @@ void main() {
   group('Dejavu UI primitives & Forui theme bridge', () {
     for (final tokens in DejavuThemeTokens.builtInThemes) {
       testWidgets(
-        'stage progress and controls in ${tokens.bgCanvas.toARGB32().toRadixString(16)} at large type',
+        'single-step ledger deduplicates title & renders inline caption in ${tokens.bgCanvas.toARGB32().toRadixString(16)} at large type',
         (tester) async {
-          var stopped = false, skipped = false;
-          Future<void> show(double fraction) async => tester.pumpWidget(
+          var stopped = false;
+          String? skippedTool;
+          await tester.pumpWidget(
             MaterialApp(
               theme: DejavuThemeFactory.materialTheme(tokens),
               home: MediaQuery(
@@ -347,38 +348,65 @@ void main() {
                 child: Scaffold(
                   body: SizedBox(
                     width: 320,
-                    child: EditorialStageProgressCard(
-                      stepIndex: 3,
-                      totalSteps: 4,
-                      fraction: fraction,
-                      title: '预窥遗珠第 1 页',
-                      detail: '正在获取第 3/6 篇',
-                      onStop: () => stopped = true,
-                      onSkip: () => skipped = true,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        EditorialAiHairline(
+                          phase: EditorialAiProgressPhase.tooling,
+                          determinateProgress: 0.65,
+                          color: tokens.accentPrimary,
+                        ),
+                        EditorialLiveStepLedger(
+                          phase: EditorialAiProgressPhase.tooling,
+                          headline: '正在生成总结',
+                          elapsedMs: 1200,
+                          onStop: () => stopped = true,
+                          onSkipTool: (t) => skippedTool = t,
+                          steps: const <EditorialLiveStep>[
+                            EditorialLiveStep(
+                              id: 's1',
+                              title: '正在生成总结',
+                              detail: '48 楼 · 约 6.2K tok',
+                              toolName: 'forum_sync',
+                              canSkip: true,
+                              status: EditorialStepStatus.running,
+                            ),
+                          ],
+                        ),
+                        const EditorialStreamingCaret(),
+                        EditorialBreathingDot(color: tokens.accentPrimary),
+                      ],
                     ),
                   ),
                 ),
               ),
             ),
           );
-          await show(.40);
-          expect(find.text('步骤 3/4 · 40%'), findsOneWidget);
-          await show(.65);
+          // Title must appear once (never echoed in an expanded single-step row).
+          expect(find.text('正在生成总结'), findsOneWidget);
+          expect(find.text('48 楼 · 约 6.2K tok'), findsOneWidget);
+          expect(
+            find.byKey(const Key('editorial_step_ledger_caption')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('editorial_step_ledger_timeline')),
+            findsNothing,
+          );
           expect(
             tester
                 .widget<AnimatedFractionallySizedBox>(
                   find.byType(AnimatedFractionallySizedBox),
                 )
                 .widthFactor,
-            .65,
+            0.65,
           );
-          expect(
-            contrastRatio(tokens.accentAi, tokens.bgSurface),
-            greaterThanOrEqualTo(4.5),
+          await tester.tap(
+            find.byKey(const Key('editorial_step_skip_forum_sync')),
           );
-          await tester.tap(find.text('跳过此步'));
-          await tester.tap(find.text('停止'));
-          expect(skipped && stopped, isTrue);
+          await tester.tap(find.byKey(const Key('editorial_step_ledger_stop')));
+          expect(skippedTool, 'forum_sync');
+          expect(stopped, isTrue);
           expect(tester.takeException(), isNull);
         },
       );
@@ -822,6 +850,9 @@ void main() {
           await tester.pumpWidget(buildHarness(disableAnimations: true));
           expect(find.text('已读取帖子目录'), findsOneWidget);
           expect(find.text('12 条帖子'), findsOneWidget);
+          // Active step title is in header once; timeline row promotes detail instead of repeating title.
+          expect(find.text('正在联网检索最新评测'), findsOneWidget);
+          expect(find.text('查询：Sony A7C2 续航实测'), findsOneWidget);
 
           await tester.tap(
             find.byKey(const Key('editorial_step_skip_web_search')),
@@ -830,7 +861,6 @@ void main() {
 
           await tester.tap(find.byKey(const Key('editorial_step_ledger_stop')));
           expect(stopped, isTrue);
-
           // Transition to streaming -> should auto-collapse timeline.
           phase = EditorialAiProgressPhase.streaming;
           await tester.pumpWidget(buildHarness(disableAnimations: false));
@@ -996,11 +1026,16 @@ void main() {
           findsOneWidget,
         );
         expect(find.textContaining('思考：深度'), findsOneWidget);
+        // Single running step displays factual caption directly without a redundant timeline.
         expect(
-          find.byKey(const Key('editorial_step_ledger_timeline')),
+          find.byKey(const Key('editorial_step_ledger_caption')),
           findsOneWidget,
         );
-
+        expect(find.text('扫描 #1–#40 楼'), findsOneWidget);
+        expect(
+          find.byKey(const Key('editorial_step_ledger_timeline')),
+          findsNothing,
+        );
         // Let the 200ms periodic timer tick several times.
         await tester.pump(const Duration(milliseconds: 650));
 

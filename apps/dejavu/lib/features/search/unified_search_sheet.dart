@@ -1794,7 +1794,38 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     }
 
     if (_localLoading && _localResult == null) {
-      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  EditorialBreathingDot(color: tokens.accentPrimary, size: 6.5),
+                  const SizedBox(width: 8),
+                  Text(
+                    '正在检索本地缓存…',
+                    style: type.metaMono.copyWith(
+                      fontSize: 11.5,
+                      color: tokens.inkSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: 140,
+                child: EditorialAiHairline(
+                  phase: EditorialAiProgressPhase.tooling,
+                  color: tokens.accentPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
     }
 
     final result = _localResult;
@@ -1939,26 +1970,37 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
 
     if (_remoteLoading) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            SizedBox(
-              width: 22,
-              height: 22,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: tokens.accentPrimary,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  EditorialBreathingDot(color: tokens.accentPrimary, size: 6.5),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      '正在检索 4D4Y（${_remoteType == ForumSearchType.fulltext ? '帖子全文' : '标题'}）…',
+                      style: type.metaMono.copyWith(
+                        fontSize: 11.5,
+                        color: tokens.inkSecondary,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              '正在检索 4D4Y（${_remoteType == ForumSearchType.fulltext ? '帖子全文' : '标题'}）…',
-              style: type.metaMono.copyWith(
-                fontSize: 11.5,
-                color: tokens.inkSecondary,
+              const SizedBox(height: 10),
+              SizedBox(
+                width: 180,
+                child: EditorialAiHairline(
+                  phase: EditorialAiProgressPhase.tooling,
+                  color: tokens.accentPrimary,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     }

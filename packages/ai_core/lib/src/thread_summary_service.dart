@@ -397,11 +397,6 @@ class ThreadSummaryService {
             status: AiStepStatus.skipped,
             detail: '超出单次上下文，自动切换分段归纳',
           );
-          final chunkStepId = ledgerController.startStep(
-            phase: AiRunPhase.tooling,
-            title: '超长帖分段归纳与合并',
-            detail: '共 ${posts.length} 楼',
-          );
           final chunked = await _runChunked(
             title: threadTitle,
             units: compressed.units,
@@ -412,11 +407,11 @@ class ThreadSummaryService {
             onDelta: emitFilteredDelta,
             onStageChange: onStageChange,
             onProgress: onProgress,
+            ledgerController: ledgerController,
             cancelToken: cancelToken,
             notices: notices,
             runTrace: runTrace,
           );
-          ledgerController.updateStep(chunkStepId, status: AiStepStatus.done);
           ledgerController.complete();
           aggregatedUsage = aggregatedUsage + chunked.usage;
           rawFinalOutput = chunked.text;
@@ -431,11 +426,6 @@ class ThreadSummaryService {
           );
         }
       } else {
-        final chunkStepId = ledgerController.startStep(
-          phase: AiRunPhase.tooling,
-          title: '超长帖分段归纳与合并',
-          detail: '共 ${posts.length} 楼',
-        );
         final chunked = await _runChunked(
           title: threadTitle,
           units: compressed.units,
@@ -446,11 +436,11 @@ class ThreadSummaryService {
           onDelta: emitFilteredDelta,
           onStageChange: onStageChange,
           onProgress: onProgress,
+          ledgerController: ledgerController,
           cancelToken: cancelToken,
           notices: notices,
           runTrace: runTrace,
         );
-        ledgerController.updateStep(chunkStepId, status: AiStepStatus.done);
         ledgerController.complete();
         aggregatedUsage = aggregatedUsage + chunked.usage;
         rawFinalOutput = chunked.text;
@@ -525,6 +515,7 @@ class ThreadSummaryService {
     required void Function(String delta)? onDelta,
     required void Function(String stage)? onStageChange,
     required ProgressCallback? onProgress,
+    AiStepLedgerController? ledgerController,
     required LlmCancelToken? cancelToken,
     required Set<SummaryNotice> notices,
     AiRunTraceController? runTrace,
@@ -544,6 +535,12 @@ class ThreadSummaryService {
     }
 
     for (var i = 0; i < chunks.length; i++) {
+      final chunkWatch = Stopwatch()..start();
+      final chunkStepId = ledgerController?.startStep(
+        phase: AiRunPhase.tooling,
+        title: '正在分段归纳（第 ${i + 1}/${chunks.length} 段）',
+        detail: '共 ${units.length} 楼 · 拆分为 ${chunks.length} 段',
+      );
       onProgress?.call(
         AiStageProgress(
           stepIndex: 2,
@@ -572,6 +569,16 @@ class ThreadSummaryService {
         runTrace: runTrace,
         stageLabel: '分段分析 ${i + 1}/${chunks.length}',
       );
+      chunkWatch.stop();
+      if (chunkStepId != null) {
+        ledgerController?.updateStep(
+          chunkStepId,
+          status: AiStepStatus.done,
+          title: '已完成第 ${i + 1}/${chunks.length} 段归纳',
+          detail: '${res.usage.completionTokens} tok',
+          durationMs: chunkWatch.elapsedMilliseconds,
+        );
+      }
       totalUsage = totalUsage + res.usage;
       partials.add(res.text.trim());
     }
@@ -612,6 +619,12 @@ class ThreadSummaryService {
       );
       final est = estimator.estimateMessages(finalMessages);
       if (est <= inputBudget) {
+        final mergeWatch = Stopwatch()..start();
+        final mergeStepId = ledgerController?.startStep(
+          phase: AiRunPhase.streaming,
+          title: '正在合并最终总结',
+          detail: '归并 ${level.length} 段中间摘要',
+        );
         onStageChange?.call('正在合并最终总结…');
         final res = await _runStreamed(
           finalMessages,
@@ -622,6 +635,15 @@ class ThreadSummaryService {
           runTrace: runTrace,
           stageLabel: '合并最终总结',
         );
+        mergeWatch.stop();
+        if (mergeStepId != null) {
+          ledgerController?.updateStep(
+            mergeStepId,
+            status: AiStepStatus.done,
+            detail: '归并 ${level.length} 段摘要成稿',
+            durationMs: mergeWatch.elapsedMilliseconds,
+          );
+        }
         totalUsage = totalUsage + res.usage;
         return (text: res.text, usage: totalUsage);
       }
@@ -640,6 +662,12 @@ class ThreadSummaryService {
         );
         if (currentGroup.isNotEmpty &&
             estimator.estimateMessages(testMsg) > inputBudget) {
+          final midWatch = Stopwatch()..start();
+          final midStepId = ledgerController?.startStep(
+            phase: AiRunPhase.tooling,
+            title: '正在压缩中间摘要（第 $depth 层）',
+            detail: '已处理 $index/${level.length} 段',
+          );
           onProgress?.call(
             AiStageProgress(
               stepIndex: 2,
@@ -667,6 +695,14 @@ class ThreadSummaryService {
             runTrace: runTrace,
             stageLabel: '中间合并 L$depth',
           );
+          midWatch.stop();
+          if (midStepId != null) {
+            ledgerController?.updateStep(
+              midStepId,
+              status: AiStepStatus.done,
+              durationMs: midWatch.elapsedMilliseconds,
+            );
+          }
           totalUsage = totalUsage + res.usage;
           nextLevel.add(res.text.trim());
           currentGroup = <String>[part];

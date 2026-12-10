@@ -1478,14 +1478,15 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                     if (profileStreamBuffer != null)
                       StreamingAiMarkdown(
                         buffer: profileStreamBuffer,
-                        placeholder: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Text(
-                            '正在整理跨帖发言并撰写人物志…',
-                            style: type.quoteBody.copyWith(
-                              color: tokens.inkMuted,
-                            ),
-                          ),
+                        placeholder: const Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            EditorialPulseSkeleton(width: 140, height: 14),
+                            SizedBox(height: 10),
+                            EditorialPulseSkeleton(height: 12),
+                            SizedBox(height: 8),
+                            EditorialPulseSkeleton(width: 220, height: 12),
+                          ],
                         ),
                       ),
                   ],
@@ -1645,11 +1646,13 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                         ),
                         child: StreamingAiMarkdown(
                           buffer: qaStreamBuffer,
-                          placeholder: Text(
-                            '正在检索发言并核验回答…',
-                            style: type.quoteBody.copyWith(
-                              color: tokens.inkMuted,
-                            ),
+                          placeholder: const Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              EditorialPulseSkeleton(width: 140, height: 12),
+                              SizedBox(height: 8),
+                              EditorialPulseSkeleton(height: 12),
+                            ],
                           ),
                         ),
                       ),

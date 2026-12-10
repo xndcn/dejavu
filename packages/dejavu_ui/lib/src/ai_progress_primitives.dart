@@ -43,16 +43,21 @@ class EditorialLiveStep {
   final bool canSkip;
 }
 
-/// 2px optical-B feather-sweep AI progress hairline designed to be overlaid
+/// 2px optical-B feather-sweep progress hairline designed to be overlaid
 /// directly on top of a header's 1px `borderSubtle` bottom edge (via `Stack` +
 /// `Positioned(left: 0, right: 0, bottom: 0, height: 2)`), taking zero extra
 /// vertical space and never displaying fake percentage bars:
 ///
+/// - Defaults to the `accentAi` channel; callers may pass `color` (e.g.
+///   `tokens.accentPrimary`) for non-AI editorial loading surfaces (feed sync,
+///   search). When `determinateProgress` is non-null (real byte/item ratio in
+///   `0..1`), renders a crisp 2px determinate hairline instead of an unbounded
+///   sweep.
 /// - [EditorialAiProgressPhase.tooling]: subtle 1px tinted track (`softTint`)
 ///   with a 32%-wide feathered `LinearGradient` filament sweeping cleanly across
 ///   over `1650ms` (`Cubic(0.42, 0.0, 0.22, 1.0)`).
-/// - [EditorialAiProgressPhase.streaming]: full 100% solid `accentAi` line
-///   with gentle `2200ms` breathing (`0.42 <-> 1.0`).
+/// - [EditorialAiProgressPhase.streaming]: full 100% solid line with gentle
+///   `2200ms` breathing (`0.42 <-> 1.0`).
 /// - [EditorialAiProgressPhase.completed]: when transitioning out of an active
 ///   run, plays a brief `semanticPositive` finishing glow (`320ms`) followed by
 ///   a `260ms` `easeOutQuart` fade-out. Never flashes on initial mount of
@@ -61,11 +66,13 @@ class EditorialLiveStep {
 ///   brief `semanticDanger` (`420ms`) or `inkMuted` (`360ms`) hold then fades
 ///   out over `260ms`.
 /// - Under `MediaQuery.disableAnimationsOf(context)`, active phases render a
-///   calm static `accentAi` hairline without sweep or breathing motion.
+///   calm static hairline without sweep or breathing motion.
 class EditorialAiHairline extends StatefulWidget {
   const EditorialAiHairline({
     required this.phase,
     this.progress = 0.0,
+    this.determinateProgress,
+    this.color,
     super.key,
   });
 
@@ -75,6 +82,12 @@ class EditorialAiHairline extends StatefulWidget {
   /// unbounded feather filament rather than an estimated percentage bar.
   final double progress;
 
+  /// Optional real denominator progress (`0.0..1.0`, e.g. HTTP download bytes).
+  /// When non-null during active phases, renders a crisp 2px determinate bar.
+  final double? determinateProgress;
+
+  /// Optional voice override; defaults to `tokens.accentAi`.
+  final Color? color;
   @override
   State<EditorialAiHairline> createState() => _EditorialAiHairlineState();
 }
@@ -111,8 +124,12 @@ class _EditorialAiHairlineState extends State<EditorialAiHairline>
   @override
   void didUpdateWidget(covariant EditorialAiHairline oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.phase != widget.phase) {
-      _handlePhaseTransition(oldWidget.phase, widget.phase);
+    if (oldWidget.phase != widget.phase ||
+        (oldWidget.determinateProgress == null) !=
+            (widget.determinateProgress == null)) {
+      if (oldWidget.phase != widget.phase) {
+        _handlePhaseTransition(oldWidget.phase, widget.phase);
+      }
       _syncAnimation();
     }
   }
@@ -158,7 +175,7 @@ class _EditorialAiHairlineState extends State<EditorialAiHairline>
 
   void _syncAnimation() {
     final reduce = MediaQuery.disableAnimationsOf(context);
-    if (!_isActive || reduce) {
+    if (!_isActive || reduce || widget.determinateProgress != null) {
       _controller.stop();
       _controller.value = 0;
       return;
@@ -186,21 +203,50 @@ class _EditorialAiHairlineState extends State<EditorialAiHairline>
     final active = _isActive;
     final flashPhase = _terminalFlashPhase;
     final visible = active || flashPhase != null;
+    final activeColor = widget.color ?? tokens.accentAi;
+    final trackColor = tokens.softTint(activeColor);
 
     Color resolveTerminalColor(EditorialAiProgressPhase? phase) =>
         switch (phase) {
           EditorialAiProgressPhase.completed => tokens.semanticPositive,
           EditorialAiProgressPhase.failed => tokens.semanticDanger,
           EditorialAiProgressPhase.cancelled => tokens.inkMuted,
-          _ => tokens.accentAi,
+          _ => activeColor,
         };
 
     Widget buildBody() {
       if (!active) {
         return ColoredBox(color: resolveTerminalColor(flashPhase));
       }
+      final det = widget.determinateProgress;
+      if (det != null) {
+        final clamped = det.clamp(0.0, 1.0);
+        return Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 1,
+              child: ColoredBox(color: trackColor),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: AnimatedFractionallySizedBox(
+                duration: reduce
+                    ? Duration.zero
+                    : const Duration(milliseconds: 140),
+                curve: DejavuMotion.microCurve,
+                widthFactor: clamped,
+                child: ColoredBox(color: activeColor),
+              ),
+            ),
+          ],
+        );
+      }
       if (reduce) {
-        return ColoredBox(color: tokens.accentAi);
+        return ColoredBox(color: activeColor);
       }
       if (widget.phase == EditorialAiProgressPhase.streaming) {
         return AnimatedBuilder(
@@ -208,7 +254,7 @@ class _EditorialAiHairlineState extends State<EditorialAiHairline>
           builder: (context, _) {
             final t = Curves.easeInOutSine.transform(_controller.value);
             final alpha = 0.42 + 0.58 * t;
-            return ColoredBox(color: tokens.accentAi.withValues(alpha: alpha));
+            return ColoredBox(color: activeColor.withValues(alpha: alpha));
           },
         );
       }
@@ -227,7 +273,7 @@ class _EditorialAiHairlineState extends State<EditorialAiHairline>
                 right: 0,
                 bottom: 0,
                 height: 1,
-                child: ColoredBox(color: tokens.accentAiSoft),
+                child: ColoredBox(color: trackColor),
               ),
               if (width > 0)
                 AnimatedBuilder(
@@ -244,9 +290,9 @@ class _EditorialAiHairlineState extends State<EditorialAiHairline>
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
                             colors: <Color>[
-                              tokens.accentAi.withValues(alpha: 0.0),
-                              tokens.accentAi,
-                              tokens.accentAi.withValues(alpha: 0.0),
+                              activeColor.withValues(alpha: 0.0),
+                              activeColor,
+                              activeColor.withValues(alpha: 0.0),
                             ],
                             stops: const <double>[0.0, 0.5, 1.0],
                           ),
@@ -272,17 +318,24 @@ class _EditorialAiHairlineState extends State<EditorialAiHairline>
   }
 }
 
-/// Frameless Editorial Live Step Ledger (Plan A + A1 cadence):
+/// Frameless Editorial Live Step Ledger (Plan A · Single-Source Deduplicated Rail):
 ///
 /// - **Frameless typographic rail**: zero outer box, card border, or heavy
 ///   background block. Active runs anchor into the prose flow with a `2px`
 ///   vertical `accentAi` rail (`10px` left inset); completed receipts recede
 ///   into a calm `1px borderSubtle` collation margin note; failed/cancelled
 ///   states switch the rail to `semanticDanger` / `inkMuted`.
-/// - **A1 collapse cadence**: expands automatically during `tooling`, then
-///   smoothly collapses with `AnimatedSize` (`240ms`, `standardCurve`) +
-///   `AnimatedOpacity` as soon as streaming begins or completes (unless the
-///   user manually toggled it).
+/// - **Zero title repetition**:
+///   - While running with a single step, never expands a redundant 1-row
+///     timeline that echoes the header title; instead renders a single calm
+///     mono fact caption (`step.detail`) and optional skip control right below
+///     the header.
+///   - While running with multiple steps, auto-expands the vertical timeline
+///     and deduplicates the active step row so it renders its factual detail
+///     (rather than repeating the header title).
+/// - **A1 collapse cadence**: smoothly collapses with `AnimatedSize` (`240ms`,
+///   `standardCurve`) + `AnimatedOpacity` as soon as streaming begins or
+///   completes (unless the user manually toggled it).
 /// - **Live stopwatch**: runs a lightweight `200ms` periodic ticker during
 ///   active runs so elapsed seconds stay alive even during multi-second LLM or
 ///   tool waits; stops cleanly when inactive or disposed.
@@ -330,12 +383,14 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
       widget.phase == EditorialAiProgressPhase.tooling ||
       widget.phase == EditorialAiProgressPhase.streaming;
 
+  bool get _hasMultiSteps => widget.steps.length > 1;
+
   @override
   void initState() {
     super.initState();
     _expanded =
         widget.initiallyExpanded ??
-        (widget.phase == EditorialAiProgressPhase.tooling);
+        (widget.phase == EditorialAiProgressPhase.tooling && _hasMultiSteps);
     _liveElapsedMs = widget.elapsedMs;
     if (_isRunning) {
       _runOrigin = DateTime.now().subtract(
@@ -356,7 +411,7 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
     if (oldWidget.phase != widget.phase) {
       if (widget.phase == EditorialAiProgressPhase.tooling) {
         _userToggled = false;
-        _expanded = true;
+        _expanded = _hasMultiSteps;
         if (oldWidget.phase != EditorialAiProgressPhase.streaming) {
           _runOrigin = DateTime.now().subtract(
             Duration(milliseconds: widget.elapsedMs.clamp(0, 3600000)),
@@ -372,6 +427,13 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
         _expanded = false;
       }
       _syncStopwatch();
+    } else if (widget.phase == EditorialAiProgressPhase.tooling &&
+        !_userToggled &&
+        !_expanded &&
+        oldWidget.steps.length <= 1 &&
+        widget.steps.length > 1) {
+      // Automatically reveal the vertical timeline once a 2nd step joins.
+      _expanded = true;
     }
 
     if (!_isRunning) {
@@ -429,13 +491,20 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
     return '${(ms / 1000).toStringAsFixed(1)}s';
   }
 
+  String _normalizeCompare(String s) =>
+      s.trim().replaceAll(RegExp(r'[…\.。]+$'), '');
+
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final reduce = MediaQuery.disableAnimationsOf(context);
     final running = _isRunning;
-    final hasTimeline = widget.steps.isNotEmpty;
+    final totalSteps = widget.steps.length;
+    final singleRunningStep = running && totalSteps == 1;
+    final canToggleTimeline =
+        widget.steps.isNotEmpty && (!running || totalSteps > 1);
+    final showTimeline = canToggleTimeline && _expanded;
 
     final completedSteps = widget.steps
         .where(
@@ -444,28 +513,63 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
               s.status == EditorialStepStatus.skipped,
         )
         .length;
-    final totalSteps = widget.steps.length;
     final elapsedText = _formatElapsed(
       running ? _liveElapsedMs : widget.elapsedMs,
       running: running,
     );
 
+    EditorialLiveStep? activeRunningStep;
+    for (final s in widget.steps.reversed) {
+      if (s.status == EditorialStepStatus.running) {
+        activeRunningStep = s;
+        break;
+      }
+    }
+
     final activeTitle = () {
       if (!running && widget.receiptSummary.trim().isNotEmpty) {
         return widget.receiptSummary.trim();
       }
-      for (final s in widget.steps.reversed) {
-        if (s.status == EditorialStepStatus.running) return s.title;
+      if (activeRunningStep != null &&
+          activeRunningStep.title.trim().isNotEmpty) {
+        return activeRunningStep.title.trim();
       }
       if (widget.headline.trim().isNotEmpty) return widget.headline.trim();
       return running ? '正在分析整理…' : '已完成分析';
     }();
+    final normalizedActiveTitle = _normalizeCompare(activeTitle);
+
+    final String? inlineCaption = () {
+      if (!running || showTimeline) return null;
+      final step =
+          activeRunningStep ?? (singleRunningStep ? widget.steps.first : null);
+      final rawDetail = step?.detail?.trim();
+      if (rawDetail == null || rawDetail.isEmpty) return null;
+      if (_normalizeCompare(rawDetail) == normalizedActiveTitle) return null;
+      return rawDetail;
+    }();
+
+    final VoidCallback? inlineSkip = () {
+      if (!running || showTimeline || widget.onSkipTool == null) return null;
+      final step = activeRunningStep;
+      if (step != null &&
+          step.canSkip &&
+          step.status == EditorialStepStatus.running &&
+          step.toolName != null) {
+        return () => widget.onSkipTool!(step.toolName!);
+      }
+      return null;
+    }();
+    final String? inlineSkipToolName = inlineSkip != null
+        ? activeRunningStep?.toolName
+        : null;
 
     final trimmedEffort = widget.effortLabel?.trim();
     final metaParts = <String>[
       if (running && trimmedEffort != null && trimmedEffort.isNotEmpty)
         '思考：$trimmedEffort',
-      if (running && totalSteps > 0) '$completedSteps/$totalSteps',
+      if (running && totalSteps > 1)
+        '${(completedSteps + (activeRunningStep != null ? 1 : 0)).clamp(1, totalSteps)}/$totalSteps',
       if (running && elapsedText.isNotEmpty) elapsedText,
     ];
     final metaText = metaParts.join(' · ');
@@ -479,6 +583,62 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
       EditorialAiProgressPhase.idle => tokens.borderSubtle,
     };
     final double railWidth = running ? 2.0 : 1.0;
+
+    List<Widget> buildTimelineRows({required bool reduceMotion}) {
+      // Collect visible timeline items first so `isLast` is exact even when a
+      // header-echo step is omitted.
+      final items = <({EditorialLiveStep step, VoidCallback? onSkip})>[];
+      for (final step in widget.steps) {
+        final canSkipRow =
+            step.canSkip &&
+            step.status == EditorialStepStatus.running &&
+            step.toolName != null &&
+            widget.onSkipTool != null;
+
+        // Deduplicate: when running and this active step's title is already
+        // displayed as the ledger header, promote its factual detail to the
+        // row body (or omit a pure echo row when it carries no detail/actions).
+        final isHeaderEcho =
+            running &&
+            step.status == EditorialStepStatus.running &&
+            _normalizeCompare(step.title) == normalizedActiveTitle;
+        final trimmedDetail = step.detail?.trim() ?? '';
+        if (isHeaderEcho &&
+            trimmedDetail.isEmpty &&
+            step.artifacts.isEmpty &&
+            !canSkipRow) {
+          continue;
+        }
+        final displayStep = isHeaderEcho && trimmedDetail.isNotEmpty
+            ? EditorialLiveStep(
+                id: step.id,
+                title: trimmedDetail,
+                status: step.status,
+                toolName: step.toolName,
+                durationMs: step.durationMs,
+                artifacts: step.artifacts,
+                canSkip: step.canSkip,
+              )
+            : step;
+        items.add((
+          step: displayStep,
+          onSkip: canSkipRow ? () => widget.onSkipTool!(step.toolName!) : null,
+        ));
+      }
+      return <Widget>[
+        for (var i = 0; i < items.length; i++)
+          _StepTimelineRow(
+            step: items[i].step,
+            isLast: i == items.length - 1,
+            reduceMotion: reduceMotion,
+            onSkip: items[i].onSkip,
+          ),
+      ];
+    }
+
+    final timelineRows = showTimeline
+        ? buildTimelineRows(reduceMotion: reduce)
+        : const <Widget>[];
 
     return AnimatedContainer(
       duration: reduce ? Duration.zero : const Duration(milliseconds: 220),
@@ -496,7 +656,7 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
           InkWell(
             key: const Key('editorial_step_ledger_header'),
             borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-            onTap: hasTimeline
+            onTap: canToggleTimeline
                 ? () => setState(() {
                     _userToggled = true;
                     _expanded = !_expanded;
@@ -507,7 +667,7 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final compact = constraints.maxWidth < 260;
-                  final toggleHint = hasTimeline
+                  final toggleHint = canToggleTimeline
                       ? Row(
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
@@ -618,30 +778,47 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
               ),
             ),
           ),
+          if (inlineCaption != null || inlineSkip != null)
+            Padding(
+              key: const Key('editorial_step_ledger_caption'),
+              padding: const EdgeInsets.only(left: 14, top: 2, bottom: 2),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  if (inlineCaption != null)
+                    Expanded(
+                      child: Text(
+                        inlineCaption,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.metaMono.copyWith(
+                          fontSize: 11,
+                          color: tokens.inkSecondary,
+                          height: 1.4,
+                        ),
+                      ),
+                    )
+                  else
+                    const Spacer(),
+                  if (inlineSkip != null &&
+                      inlineSkipToolName != null) ...<Widget>[
+                    const SizedBox(width: 8),
+                    _SkipPillButton(
+                      toolName: inlineSkipToolName,
+                      onSkip: inlineSkip,
+                    ),
+                  ],
+                ],
+              ),
+            ),
           if (reduce)
-            if (_expanded && hasTimeline)
+            if (timelineRows.isNotEmpty)
               Padding(
                 key: const Key('editorial_step_ledger_timeline'),
                 padding: const EdgeInsets.only(top: 6, bottom: 2),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    for (var i = 0; i < widget.steps.length; i++)
-                      _StepTimelineRow(
-                        step: widget.steps[i],
-                        isLast: i == widget.steps.length - 1,
-                        reduceMotion: true,
-                        onSkip:
-                            widget.steps[i].canSkip &&
-                                widget.steps[i].status ==
-                                    EditorialStepStatus.running &&
-                                widget.steps[i].toolName != null &&
-                                widget.onSkipTool != null
-                            ? () =>
-                                  widget.onSkipTool!(widget.steps[i].toolName!)
-                            : null,
-                      ),
-                  ],
+                  children: timelineRows,
                 ),
               )
             else
@@ -652,39 +829,56 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
               curve: DejavuMotion.standardCurve,
               alignment: Alignment.topCenter,
               child: AnimatedOpacity(
-                opacity: (_expanded && hasTimeline) ? 1.0 : 0.0,
+                opacity: timelineRows.isNotEmpty ? 1.0 : 0.0,
                 duration: const Duration(milliseconds: 200),
                 curve: DejavuMotion.standardCurve,
-                child: (_expanded && hasTimeline)
+                child: timelineRows.isNotEmpty
                     ? Padding(
                         key: const Key('editorial_step_ledger_timeline'),
                         padding: const EdgeInsets.only(top: 6, bottom: 2),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            for (var i = 0; i < widget.steps.length; i++)
-                              _StepTimelineRow(
-                                step: widget.steps[i],
-                                isLast: i == widget.steps.length - 1,
-                                reduceMotion: false,
-                                onSkip:
-                                    widget.steps[i].canSkip &&
-                                        widget.steps[i].status ==
-                                            EditorialStepStatus.running &&
-                                        widget.steps[i].toolName != null &&
-                                        widget.onSkipTool != null
-                                    ? () => widget.onSkipTool!(
-                                        widget.steps[i].toolName!,
-                                      )
-                                    : null,
-                              ),
-                          ],
+                          children: timelineRows,
                         ),
                       )
                     : const SizedBox.shrink(),
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _SkipPillButton extends StatelessWidget {
+  const _SkipPillButton({required this.toolName, required this.onSkip});
+
+  final String toolName;
+  final VoidCallback onSkip;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return InkWell(
+      key: Key('editorial_step_skip_$toolName'),
+      onTap: onSkip,
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+        decoration: BoxDecoration(
+          color: tokens.accentAiSoft,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+          border: Border.all(color: tokens.accentAiBorder),
+        ),
+        child: Text(
+          '跳过',
+          style: type.uiLabel.copyWith(
+            fontSize: 10.5,
+            color: tokens.accentAi,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
       ),
     );
   }
@@ -982,35 +1176,11 @@ class _StepTimelineRow extends StatelessWidget {
                           ),
                         ),
                       ],
-                      if (onSkip != null) ...<Widget>[
+                      if (onSkip != null && step.toolName != null) ...<Widget>[
                         const SizedBox(width: 6),
-                        InkWell(
-                          key: Key('editorial_step_skip_${step.toolName}'),
-                          onTap: onSkip,
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rXs,
-                          ),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.accentAiSoft,
-                              borderRadius: BorderRadius.circular(
-                                DejavuThemeTokens.rXs,
-                              ),
-                              border: Border.all(color: tokens.accentAiBorder),
-                            ),
-                            child: Text(
-                              '跳过',
-                              style: type.uiLabel.copyWith(
-                                fontSize: 10.5,
-                                color: tokens.accentAi,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
+                        _SkipPillButton(
+                          toolName: step.toolName!,
+                          onSkip: onSkip!,
                         ),
                       ],
                     ],
@@ -1067,6 +1237,178 @@ class _StepTimelineRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Calm 2px editorial streaming caret rendered at the end of live streaming
+/// prose instead of repeating a verbose "正在撰写…" line.
+class EditorialStreamingCaret extends StatefulWidget {
+  const EditorialStreamingCaret({this.color, this.height = 14, super.key});
+
+  final Color? color;
+  final double height;
+
+  @override
+  State<EditorialStreamingCaret> createState() =>
+      _EditorialStreamingCaretState();
+}
+
+class _EditorialStreamingCaretState extends State<EditorialStreamingCaret>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _blink;
+
+  @override
+  void initState() {
+    super.initState();
+    _blink = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  void _sync() {
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    if (reduce) {
+      _blink.stop();
+      _blink.value = 1.0;
+    } else if (!_blink.isAnimating) {
+      unawaited(_blink.repeat(reverse: true));
+    }
+  }
+
+  @override
+  void dispose() {
+    _blink.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final barColor = widget.color ?? tokens.accentAi;
+    if (reduce) {
+      return Container(
+        width: 2,
+        height: widget.height,
+        decoration: BoxDecoration(
+          color: barColor,
+          borderRadius: BorderRadius.circular(1),
+        ),
+      );
+    }
+    return AnimatedBuilder(
+      animation: _blink,
+      builder: (context, _) {
+        final alpha =
+            0.22 + 0.78 * Curves.easeInOutSine.transform(_blink.value);
+        return Container(
+          width: 2,
+          height: widget.height,
+          decoration: BoxDecoration(
+            color: barColor.withValues(alpha: alpha),
+            borderRadius: BorderRadius.circular(1),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Calm low-frequency breathing status dot for both community (`accentPrimary`)
+/// and AI (`accentAi`) loading surfaces, replacing bare Material spinners.
+class EditorialBreathingDot extends StatefulWidget {
+  const EditorialBreathingDot({
+    this.color,
+    this.size = 7.0,
+    this.active = true,
+    super.key,
+  });
+
+  final Color? color;
+  final double size;
+  final bool active;
+
+  @override
+  State<EditorialBreathingDot> createState() => _EditorialBreathingDotState();
+}
+
+class _EditorialBreathingDotState extends State<EditorialBreathingDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant EditorialBreathingDot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active) _sync();
+  }
+
+  void _sync() {
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    if (widget.active && !reduce) {
+      if (!_controller.isAnimating) {
+        unawaited(_controller.repeat(reverse: true));
+      }
+    } else {
+      _controller.stop();
+      _controller.value = 1.0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final baseColor = widget.color ?? tokens.accentPrimary;
+    if (!widget.active || reduce) {
+      return Container(
+        width: widget.size,
+        height: widget.size,
+        decoration: BoxDecoration(color: baseColor, shape: BoxShape.circle),
+      );
+    }
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final t = Curves.easeInOutSine.transform(_controller.value);
+        final alpha = 0.40 + 0.60 * t;
+        return Container(
+          width: widget.size,
+          height: widget.size,
+          decoration: BoxDecoration(
+            color: baseColor.withValues(alpha: alpha),
+            shape: BoxShape.circle,
+          ),
+        );
+      },
     );
   }
 }
