@@ -149,6 +149,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   List<LivingArtifact> _aiHistory = const <LivingArtifact>[];
   StreamSubscription<List<LivingArtifact>>? _aiHistorySub;
   EditorialCitationData? _aiDockedCitation;
+  bool _aiSourcesDrawerOpen = false;
   String? _aiStartNotice;
   bool _aiRemoteOverrideApplied = false;
   late bool _aiIncludeRemote;
@@ -579,6 +580,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       _track = next;
       if (!enteringAi) {
         _aiDockedCitation = null;
+        _aiSourcesDrawerOpen = false;
       }
     });
     _syncAiSearchSheetVisibility();
@@ -624,6 +626,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       _track = UnifiedSearchTrack.ai;
       _aiActiveSession = null;
       _aiDockedCitation = null;
+      _aiSourcesDrawerOpen = false;
     });
     _syncAiSearchSheetVisibility();
     if (q.isNotEmpty) {
@@ -675,6 +678,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     setState(() {
       _aiActiveSession = null;
       _aiDockedCitation = null;
+      _aiSourcesDrawerOpen = false;
       _aiDraftCtrl.clear();
     });
     _syncAiSearchSheetVisibility();
@@ -689,6 +693,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       if (_aiActiveSession?.id == art.id) {
         _aiActiveSession = null;
         _aiDockedCitation = null;
+        _aiSourcesDrawerOpen = false;
       }
     });
   }
@@ -703,11 +708,16 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       _aiHistory = const <LivingArtifact>[];
       _aiActiveSession = null;
       _aiDockedCitation = null;
+      _aiSourcesDrawerOpen = false;
     });
   }
 
   bool _handleGlobalEscape() {
     if (!mounted) return false;
+    if (_track == UnifiedSearchTrack.ai && _aiSourcesDrawerOpen) {
+      setState(() => _aiSourcesDrawerOpen = false);
+      return true;
+    }
     if (_track == UnifiedSearchTrack.ai && _aiDockedCitation != null) {
       setState(() => _aiDockedCitation = null);
       return true;
@@ -1012,6 +1022,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                     setState(() {
                       _aiActiveSession = art;
                       _aiDockedCitation = null;
+                      _aiSourcesDrawerOpen = false;
                       _aiStartNotice = null;
                     });
                     _syncAiSearchSheetVisibility();
@@ -1025,6 +1036,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                   dockedCitation: _aiDockedCitation,
                   onUpdateDockedCitation: (c) =>
                       setState(() => _aiDockedCitation = c),
+                  sourcesDrawerOpen: _aiSourcesDrawerOpen,
+                  onToggleSourcesDrawer: (open) =>
+                      setState(() => _aiSourcesDrawerOpen = open),
                   isDialog: widget.isDialog,
                   providerBuilder: widget.providerBuilder,
                 ),
@@ -3291,9 +3305,11 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       UnifiedSearchTrack.ai => '发送提问',
       UnifiedSearchTrack.remote => '发起 search.php',
     };
-    final escHint = _track == UnifiedSearchTrack.ai && _aiDockedCitation != null
-        ? '收起证据'
-        : (aiRunning ? '后台续跑' : '关闭');
+    final escHint = _track == UnifiedSearchTrack.ai && _aiSourcesDrawerOpen
+        ? '收起抽屉'
+        : (_track == UnifiedSearchTrack.ai && _aiDockedCitation != null
+              ? '收起证据'
+              : (aiRunning ? '后台续跑' : '关闭'));
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
       decoration: BoxDecoration(

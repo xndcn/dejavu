@@ -194,6 +194,98 @@ void main() {
   );
 
   testWidgets(
+    'AiEditorialMarkdownView renders GFM tables (with inline citations & alignment), code blocks, ordered/task lists, and blockquotes cleanly across 3 themes at 320dp 1.5x',
+    (tester) async {
+      EditorialCitationData? selected;
+      const sampleMd = '''
+## 明确用 AI 做出来或改出来的
+
+| 客户端 | 特点 | AI 参与方式 |
+| :--- | :---: | ---: |
+| **HiPDA 液态毛玻璃版** | 原生界面，适配折叠屏<br>支持平板三栏 | 作者称让 AI 写了全新客户端 [T14] |
+| `DiscoveryOSX` | ~~旧版~~ 手机平板通用 | 全程靠 WorkBuddy [T13] |
+
+1. 先装 `adb`
+2. 对比三个客户端
+
+- [x] 支持 GFM 表格
+- [ ] 后续继续补充
+
+> 多行引用第一行
+> 多行引用第二行 [T14]
+
+```dart
+final app = 'Dejavu';
+```
+''';
+      final citations = const <String, EditorialCitationData>{
+        'T14': EditorialCitationData(
+          key: 'T14',
+          voice: EditorialCitationVoice.thread,
+          code: '¶ T14',
+          contextLabel: '2026全新发布HiPD…',
+          title: '2026全新发布HiPDA客户端',
+          excerpt: '作者称让 AI 写了全新客户端。',
+        ),
+        'T13': EditorialCitationData(
+          key: 'T13',
+          voice: EditorialCitationVoice.thread,
+          code: '¶ T13',
+          contextLabel: 'DiscoveryOSX…',
+          title: 'DiscoveryOSX 客户端发布',
+          excerpt: '全程靠 WorkBuddy 改造。',
+        ),
+      };
+
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      for (final theme in DejavuThemeTokens.builtInThemes) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(theme),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 640),
+                textScaler: TextScaler.linear(1.5),
+              ),
+              child: Scaffold(
+                body: SingleChildScrollView(
+                  padding: const EdgeInsets.all(12),
+                  child: AiEditorialMarkdownView(
+                    markdown: sampleMd,
+                    citationsByKey: citations,
+                    enableHoverPopover: false,
+                    onSelectCitation: (c) => selected = c,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      // Rendered as a real Table widget (no raw `|---|---|---|` pipe rows!).
+      expect(find.byKey(const Key('editorial_markdown_table')), findsOneWidget);
+      expect(find.byType(Table), findsOneWidget);
+      expect(find.textContaining('|---|'), findsNothing);
+      expect(find.textContaining('HiPDA 液态毛玻璃版'), findsOneWidget);
+      expect(find.textContaining('2026全新发布HiPD…'), findsNWidgets(2));
+      expect(find.textContaining("final app = 'Dejavu';"), findsOneWidget);
+      expect(find.textContaining('1.'), findsOneWidget);
+      expect(find.textContaining('2.'), findsOneWidget);
+
+      // Scroll horizontally into view inside the 320dp table and tap the inline citation chip!
+      final tableChip = find.textContaining('2026全新发布HiPD…').first;
+      await tester.ensureVisible(tableChip);
+      await tester.pumpAndSettle();
+      await tester.tap(tableChip);
+      await tester.pump();
+      expect(selected?.key, 'T14');
+    },
+  );
+  testWidgets(
     'ThreadSummaryPanel streams summary, resolves [n] citation clicks, and safely preserves cache on cancel',
     (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{

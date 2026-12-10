@@ -1,19 +1,30 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:ai_core/ai_core.dart' show extractWebDomain;
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
+import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/providers.dart';
 import '../../core/forum_link_router.dart';
+import '../../core/providers.dart';
 import 'ai_studio_ui_bridge.dart';
 
-/// Renders structured AI Markdown (headings `##`, bullet items, bold/italic/code,
-/// clickable semantic `[n]` floor pills, `[T#]` related thread pills, and `[W#]`
-/// web/external link pills) in Dejavu's Studio Indigo / Editorial Vermilion /
-/// Editorial Teal voices.
+/// Renders structured AI Markdown using Dart's official CommonMark + GitHub
+/// Flavored Markdown AST parser (`package:markdown`), styled in Dejavu's
+/// Digital Broadsheet editorial typography and 15-token traditional color themes:
+///
+/// - Full GFM blocks: headings (`h1`–`h6`), tables (with alignment, alternating
+///   paper rules, responsive horizontal scroll, and inline citation chips inside
+///   cells), fenced/indented code blocks, nested ordered/unordered/task lists,
+///   multi-line blockquotes, and horizontal rules.
+/// - Rich inlines: bold, italic, strikethrough, inline code, links (with 4D4Y
+///   in-app peek routing), `<br>` line breaks, and clickable semantic `[n]`,
+///   `[T#]`, `[P#]`, `[W#]` citation chips.
+/// - Incremental streaming block reuse when [isStreaming] is true.
 class AiEditorialMarkdownView extends StatefulWidget {
   const AiEditorialMarkdownView({
     required this.markdown,
@@ -37,7 +48,7 @@ class AiEditorialMarkdownView extends StatefulWidget {
   final void Function(String key, EditorialCitationData? citation)?
   onTapWebCitation;
 
-  /// Optional structured citation map keyed by `'14'`, `'T3'`, `'W1'`.
+  /// Optional structured citation map keyed by `'14'`, `'T3'`, `'P2'`, `'W1'`.
   /// When present, renders semantic inline context pills with desktop rich
   /// hover popovers (when [enableHoverPopover] is true) and mobile bottom-sheet
   /// evidence pager (`‹ 1 / N ›`), or invokes [onSelectCitation] when provided
@@ -53,10 +64,10 @@ class AiEditorialMarkdownView extends StatefulWidget {
 }
 
 class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
-  final _completedLines = <Widget>[];
+  final _completedBlocks = <Widget>[];
   int _tailStart = 0;
 
-  bool get _canReuseLines =>
+  bool get _canReuseBlocks =>
       widget.isStreaming &&
       widget.onTapFloorCitation == null &&
       widget.onTapThreadTag == null &&
@@ -66,27 +77,40 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
       widget.onSelectCitation == null &&
       widget.citationsByKey.isEmpty;
 
-  void _clearLines() {
-    _completedLines.clear();
+  void _clearBlocks() {
+    _completedBlocks.clear();
     _tailStart = 0;
   }
 
   @override
   void didUpdateWidget(AiEditorialMarkdownView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_canReuseLines || !widget.markdown.startsWith(oldWidget.markdown)) {
-      _clearLines();
+    if (!_canReuseBlocks || !widget.markdown.startsWith(oldWidget.markdown)) {
+      _clearBlocks();
     }
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _clearLines();
+    _clearBlocks();
   }
 
-  static final RegExp _tokenRegex = RegExp(
-    r'(\*\*[^*]+\*\*|`[^`]+`|\[([^\]]+)\]\((https?://[^\s)]+)\)|\[(\d+)\]|\[(T\d+)\]|\[(W\d+)\]|\[(P\d+)\])',
+  static final RegExp _citationScanRegex = RegExp(
+    r'(\[([^\]]+)\]\((https?://[^\s)]+)\)|\[(\d+)\]|\[(T\d+)\]|\[(W\d+)\]|\[(P\d+)\])',
+  );
+
+  static final RegExp _inlineCitationRegex = RegExp(
+    r'(\[(\d+)\]|\[(T\d+)\]|\[(W\d+)\]|\[(P\d+)\])',
+  );
+
+  static final RegExp _brTagRegex = RegExp(r'<br\s*/?>', caseSensitive: false);
+
+  static final RegExp _orderedListLineRegex = RegExp(r'^\d+[.)]\s');
+
+  static md.Document _createDocument() => md.Document(
+    extensionSet: md.ExtensionSet.gitHubFlavored,
+    encodeHtml: false,
   );
 
   ProviderContainer? _maybeContainer() {
@@ -150,7 +174,7 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     if (widget.citationsByKey.isEmpty) return const <EditorialCitationData>[];
     final seen = <String>{};
     final ordered = <EditorialCitationData>[];
-    for (final match in _tokenRegex.allMatches(widget.markdown)) {
+    for (final match in _citationScanRegex.allMatches(widget.markdown)) {
       final key =
           match.group(4) ?? match.group(5) ?? match.group(6) ?? match.group(7);
       if (key != null) {
@@ -171,42 +195,146 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     return ordered;
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    final markdown = widget.markdown;
-    final orderedCitations = _collectOrderedCitations();
-    final useDesktopPopover =
-        widget.enableHoverPopover && shouldUseDesktopCitationPopover(context);
-    final widgets = <Widget>[];
-    if (_canReuseLines) {
-      var newline = markdown.indexOf('\n', _tailStart);
-      while (newline >= 0) {
-        _appendLine(
-          markdown.substring(_tailStart, newline),
-          _completedLines,
+  /// Advances [_tailStart] over completed top-level Markdown blocks that will
+  /// not change as more streaming tokens arrive, keeping multi-line constructs
+  /// (tables, fenced code blocks, lists, blockquotes) intact in the active tail
+  /// until safely terminated.
+  void _flushCompletedStreamingBlocks(
+    String markdown,
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    List<EditorialCitationData> orderedCitations,
+    bool useDesktopPopover,
+  ) {
+    final normalized = markdown.replaceAll('\r\n', '\n');
+    while (_tailStart < normalized.length) {
+      final nl = normalized.indexOf('\n', _tailStart);
+      if (nl < 0) break;
+      final line = normalized.substring(_tailStart, nl);
+      final trimmed = line.trim();
+
+      // Skip leading blank lines between committed blocks.
+      if (trimmed.isEmpty) {
+        _tailStart = nl + 1;
+        continue;
+      }
+
+      // Fenced code blocks (` ``` ` or `~~~`) must wait for their closing fence.
+      if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+        final fenceChar = trimmed.startsWith('```') ? '```' : '~~~';
+        var search = nl + 1;
+        var closeEnd = -1;
+        while (search < normalized.length) {
+          final nextNl = normalized.indexOf('\n', search);
+          if (nextNl < 0) break;
+          final cand = normalized.substring(search, nextNl).trim();
+          if (cand.startsWith(fenceChar)) {
+            closeEnd = nextNl + 1;
+            break;
+          }
+          search = nextNl + 1;
+        }
+        if (closeEnd < 0) break;
+        _appendParsedChunk(
+          normalized.substring(_tailStart, closeEnd),
+          _completedBlocks,
           tokens,
           type,
           orderedCitations,
           useDesktopPopover,
         );
-        _tailStart = newline + 1;
-        newline = markdown.indexOf('\n', _tailStart);
+        _tailStart = closeEnd;
+        continue;
       }
-      widgets.addAll(_completedLines);
-      _appendLine(
-        markdown.substring(_tailStart),
-        widgets,
+
+      // Multi-line block constructs (tables, quotes, lists): flush once a
+      // blank line terminates the block.
+      final isMultiLineConstruct =
+          trimmed.startsWith('|') ||
+          trimmed.startsWith('>') ||
+          trimmed.startsWith('- ') ||
+          trimmed.startsWith('* ') ||
+          trimmed.startsWith('+ ') ||
+          _orderedListLineRegex.hasMatch(trimmed);
+      if (isMultiLineConstruct) {
+        final blankIdx = normalized.indexOf('\n\n', _tailStart);
+        if (blankIdx < 0) break;
+        final end = blankIdx + 2;
+        _appendParsedChunk(
+          normalized.substring(_tailStart, end),
+          _completedBlocks,
+          tokens,
+          type,
+          orderedCitations,
+          useDesktopPopover,
+        );
+        _tailStart = end;
+        continue;
+      }
+
+      // Standalone ATX headings (`# ...`) flush immediately.
+      final isHeading =
+          trimmed.startsWith('# ') ||
+          trimmed.startsWith('## ') ||
+          trimmed.startsWith('### ') ||
+          trimmed.startsWith('#### ');
+      if (isHeading) {
+        _appendParsedChunk(
+          normalized.substring(_tailStart, nl + 1),
+          _completedBlocks,
+          tokens,
+          type,
+          orderedCitations,
+          useDesktopPopover,
+        );
+        _tailStart = nl + 1;
+        continue;
+      }
+
+      // Plain prose line: wait until a non-empty following line arrives and
+      // verify it is not a setext underline (`---`/`===`) or pipe table.
+      final rest = normalized.substring(nl + 1);
+      final nextTrimmed = rest.trimLeft();
+      if (nextTrimmed.isEmpty ||
+          nextTrimmed.startsWith('---') ||
+          nextTrimmed.startsWith('===') ||
+          nextTrimmed.startsWith('|')) {
+        break;
+      }
+      _appendParsedChunk(
+        normalized.substring(_tailStart, nl + 1),
+        _completedBlocks,
         tokens,
         type,
         orderedCitations,
         useDesktopPopover,
       );
-    } else {
-      for (final line in markdown.split('\n')) {
-        _appendLine(
-          line,
+      _tailStart = nl + 1;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final markdown = widget.markdown.replaceAll('\r\n', '\n');
+    final orderedCitations = _collectOrderedCitations();
+    final useDesktopPopover =
+        widget.enableHoverPopover && shouldUseDesktopCitationPopover(context);
+    final widgets = <Widget>[];
+
+    if (_canReuseBlocks) {
+      _flushCompletedStreamingBlocks(
+        markdown,
+        tokens,
+        type,
+        orderedCitations,
+        useDesktopPopover,
+      );
+      widgets.addAll(_completedBlocks);
+      if (_tailStart < markdown.length) {
+        _appendParsedChunk(
+          markdown.substring(_tailStart),
           widgets,
           tokens,
           type,
@@ -214,6 +342,15 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
           useDesktopPopover,
         );
       }
+    } else {
+      _appendParsedChunk(
+        markdown,
+        widgets,
+        tokens,
+        type,
+        orderedCitations,
+        useDesktopPopover,
+      );
     }
 
     if (widget.isStreaming) {
@@ -236,170 +373,1049 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     );
   }
 
-  void _appendLine(
+  void _appendParsedChunk(
     String raw,
-    List<Widget> widgets,
+    List<Widget> out,
     DejavuThemeTokens tokens,
     DejavuTypography type,
     List<EditorialCitationData> orderedCitations,
     bool useDesktopPopover,
   ) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) {
-      if (widgets.isNotEmpty) widgets.add(const SizedBox(height: 8));
-      return;
-    }
-
-    if (trimmed.startsWith('### ')) {
-      widgets.add(
-        Padding(
-          padding: const EdgeInsets.only(top: 12, bottom: 4),
-          child: Text(
-            trimmed.substring(4).trim(),
-            style: type.uiLabel.copyWith(
-              fontWeight: FontWeight.w700,
-              color: tokens.inkPrimary,
-            ),
-          ),
-        ),
+    if (raw.trim().isEmpty) return;
+    final doc = _createDocument();
+    final nodes = doc.parseLines(raw.split('\n'));
+    for (final node in nodes) {
+      final built = _buildBlockNode(
+        node,
+        tokens: tokens,
+        type: type,
+        orderedCitations: orderedCitations,
+        useDesktopPopover: useDesktopPopover,
+        isFirst: out.isEmpty,
       );
-      return;
+      if (built != null) out.add(built);
     }
+  }
 
-    if (trimmed.startsWith('## ')) {
-      widgets.add(
-        Padding(
-          padding: EdgeInsets.only(top: widgets.isEmpty ? 2 : 16, bottom: 6),
-          child: Row(
-            children: <Widget>[
-              Container(
-                width: 3,
-                height: 14,
-                decoration: BoxDecoration(
-                  color: tokens.accentAi,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  trimmed.substring(3).trim(),
-                  style: type.sectionHeading.copyWith(fontSize: 15),
-                ),
-              ),
-            ],
-          ),
-        ),
+  TextStyle _bodyStyle(DejavuTypography type, DejavuThemeTokens tokens) =>
+      type.readingBody.copyWith(
+        fontSize: (type.bodyFontSize - 1.0).clamp(13.0, 17.0),
+        height: 1.62,
+        color: tokens.inkPrimary,
       );
-      return;
-    }
 
-    if (trimmed.startsWith('# ')) {
-      widgets.add(
-        Padding(
-          padding: EdgeInsets.only(top: widgets.isEmpty ? 0 : 14, bottom: 6),
-          child: Text(
-            trimmed.substring(2).trim(),
-            style: type.sectionHeading.copyWith(fontSize: 16.5),
-          ),
-        ),
-      );
-      return;
-    }
-
-    if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-      final content = trimmed.substring(2).trim();
-      widgets.add(
-        Padding(
-          padding: const EdgeInsets.only(bottom: 7, left: 2),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.only(top: 7, right: 8),
-                child: Container(
-                  width: 4.5,
-                  height: 4.5,
-                  decoration: BoxDecoration(
-                    color: tokens.accentAi.withValues(alpha: 0.72),
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-              Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    style: type.readingBody.copyWith(
-                      fontSize: (type.bodyFontSize - 1.0).clamp(13.0, 17.0),
-                      height: 1.62,
-                    ),
-                    children: _parseInlines(
-                      content,
-                      tokens,
-                      type,
-                      orderedCitations,
-                      useDesktopPopover,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-      return;
-    }
-    if (trimmed.startsWith('> ')) {
-      final quoteContent = trimmed.substring(2).trim();
-      widgets.add(
-        Container(
-          margin: const EdgeInsets.only(top: 4, bottom: 10),
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          decoration: BoxDecoration(
-            color: tokens.accentAiSoft,
-            border: Border(
-              left: BorderSide(color: tokens.accentAi, width: 2.5),
-            ),
-          ),
-          child: Text.rich(
-            TextSpan(
-              style: type.readingBody.copyWith(
-                fontSize: (type.bodyFontSize - 0.5).clamp(13.5, 17.5),
-                height: 1.65,
-                color: tokens.inkPrimary,
-              ),
-              children: _parseInlines(
-                quoteContent,
-                tokens,
-                type,
-                orderedCitations,
-                useDesktopPopover,
-              ),
-            ),
-          ),
-        ),
-      );
-      return;
-    }
-
-    widgets.add(
-      Padding(
+  Widget? _buildBlockNode(
+    md.Node node, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<EditorialCitationData> orderedCitations,
+    required bool useDesktopPopover,
+    required bool isFirst,
+    int listDepth = 0,
+  }) {
+    if (node is md.Text) {
+      final text = node.text.trim();
+      if (text.isEmpty) return null;
+      return Padding(
         padding: const EdgeInsets.only(bottom: 6),
         child: Text.rich(
           TextSpan(
-            style: type.readingBody.copyWith(
-              fontSize: (type.bodyFontSize - 1.0).clamp(13.0, 17.0),
-              height: 1.62,
-            ),
-            children: _parseInlines(
-              trimmed,
-              tokens,
-              type,
-              orderedCitations,
-              useDesktopPopover,
+            style: _bodyStyle(type, tokens),
+            children: _parseCitationTokens(
+              text,
+              tokens: tokens,
+              type: type,
+              orderedCitations: orderedCitations,
+              useDesktopPopover: useDesktopPopover,
             ),
           ),
         ),
+      );
+    }
+    if (node is! md.Element) return null;
+
+    switch (node.tag) {
+      case 'h1':
+      case 'h2':
+      case 'h3':
+      case 'h4':
+      case 'h5':
+      case 'h6':
+        return _buildHeading(
+          node,
+          tokens: tokens,
+          type: type,
+          orderedCitations: orderedCitations,
+          useDesktopPopover: useDesktopPopover,
+          isFirst: isFirst,
+        );
+      case 'p':
+        return _buildParagraph(
+          node,
+          tokens: tokens,
+          type: type,
+          orderedCitations: orderedCitations,
+          useDesktopPopover: useDesktopPopover,
+        );
+      case 'ul':
+      case 'ol':
+        return _buildList(
+          node,
+          tokens: tokens,
+          type: type,
+          orderedCitations: orderedCitations,
+          useDesktopPopover: useDesktopPopover,
+          depth: listDepth,
+        );
+      case 'blockquote':
+        return _buildBlockquote(
+          node,
+          tokens: tokens,
+          type: type,
+          orderedCitations: orderedCitations,
+          useDesktopPopover: useDesktopPopover,
+        );
+      case 'pre':
+        return _buildCodeBlock(node, tokens: tokens, type: type);
+      case 'table':
+        return _buildTable(
+          node,
+          tokens: tokens,
+          type: type,
+          orderedCitations: orderedCitations,
+          useDesktopPopover: useDesktopPopover,
+        );
+      case 'hr':
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Divider(height: 1, thickness: 1, color: tokens.borderSubtle),
+        );
+      default:
+        final children = node.children ?? const <md.Node>[];
+        if (children.isEmpty) return null;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Text.rich(
+            TextSpan(
+              style: _bodyStyle(type, tokens),
+              children: _buildInlineNodes(
+                children,
+                tokens: tokens,
+                type: type,
+                orderedCitations: orderedCitations,
+                useDesktopPopover: useDesktopPopover,
+              ),
+            ),
+          ),
+        );
+    }
+  }
+
+  Widget _buildHeading(
+    md.Element element, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<EditorialCitationData> orderedCitations,
+    required bool useDesktopPopover,
+    required bool isFirst,
+  }) {
+    final children = element.children ?? const <md.Node>[];
+    final isPlainText =
+        children.length == 1 &&
+        children.first is md.Text &&
+        !_inlineCitationRegex.hasMatch((children.first as md.Text).text);
+
+    TextStyle headingStyle;
+    EdgeInsets padding;
+    switch (element.tag) {
+      case 'h1':
+        headingStyle = type.sectionHeading.copyWith(fontSize: 16.5);
+        padding = EdgeInsets.only(top: isFirst ? 0 : 14, bottom: 6);
+      case 'h2':
+        headingStyle = type.sectionHeading.copyWith(fontSize: 15);
+        padding = EdgeInsets.only(top: isFirst ? 2 : 16, bottom: 6);
+      case 'h3':
+        headingStyle = type.uiLabel.copyWith(
+          fontWeight: FontWeight.w700,
+          color: tokens.inkPrimary,
+        );
+        padding = const EdgeInsets.only(top: 12, bottom: 4);
+      default:
+        headingStyle = type.uiLabel.copyWith(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: tokens.inkSecondary,
+        );
+        padding = const EdgeInsets.only(top: 10, bottom: 4);
+    }
+
+    final Widget textWidget = isPlainText
+        ? Text((children.first as md.Text).text.trim(), style: headingStyle)
+        : Text.rich(
+            TextSpan(
+              style: headingStyle,
+              children: _buildInlineNodes(
+                children,
+                tokens: tokens,
+                type: type,
+                orderedCitations: orderedCitations,
+                useDesktopPopover: useDesktopPopover,
+              ),
+            ),
+          );
+
+    if (element.tag == 'h2') {
+      return Padding(
+        padding: padding,
+        child: Row(
+          children: <Widget>[
+            Container(
+              width: 3,
+              height: 14,
+              decoration: BoxDecoration(
+                color: tokens.accentAi,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: textWidget),
+          ],
+        ),
+      );
+    }
+
+    return Padding(padding: padding, child: textWidget);
+  }
+
+  Widget _buildParagraph(
+    md.Element element, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<EditorialCitationData> orderedCitations,
+    required bool useDesktopPopover,
+  }) {
+    final children = element.children ?? const <md.Node>[];
+    final spans = _buildInlineNodes(
+      children,
+      tokens: tokens,
+      type: type,
+      orderedCitations: orderedCitations,
+      useDesktopPopover: useDesktopPopover,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Text.rich(
+        TextSpan(style: _bodyStyle(type, tokens), children: spans),
+      ),
+    );
+  }
+
+  Widget _buildList(
+    md.Element listEl, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<EditorialCitationData> orderedCitations,
+    required bool useDesktopPopover,
+    required int depth,
+  }) {
+    final ordered = listEl.tag == 'ol';
+    final start = int.tryParse(listEl.attributes['start'] ?? '') ?? 1;
+    final items = (listEl.children ?? const <md.Node>[])
+        .whereType<md.Element>()
+        .where((e) => e.tag == 'li')
+        .toList();
+
+    return Padding(
+      padding: EdgeInsets.only(
+        left: depth == 0 ? 2 : 14,
+        bottom: depth == 0 ? 4 : 0,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (var i = 0; i < items.length; i++)
+            _buildListItem(
+              items[i],
+              ordered: ordered,
+              indexNumber: start + i,
+              depth: depth,
+              tokens: tokens,
+              type: type,
+              orderedCitations: orderedCitations,
+              useDesktopPopover: useDesktopPopover,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildListItem(
+    md.Element li, {
+    required bool ordered,
+    required int indexNumber,
+    required int depth,
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<EditorialCitationData> orderedCitations,
+    required bool useDesktopPopover,
+  }) {
+    final rawChildren = li.children ?? const <md.Node>[];
+    bool? taskChecked;
+    final contentNodes = <md.Node>[];
+    for (final child in rawChildren) {
+      if (child is md.Element &&
+          child.tag == 'input' &&
+          child.attributes['type'] == 'checkbox') {
+        taskChecked = child.attributes.containsKey('checked');
+        continue;
+      }
+      contentNodes.add(child);
+    }
+
+    // Separate inline content from nested block nodes (sublists, quotes, code, tables).
+    final blockWidgets = <Widget>[];
+    final pendingInlines = <md.Node>[];
+
+    void flushInlines() {
+      if (pendingInlines.isEmpty) return;
+      final spans = _buildInlineNodes(
+        pendingInlines,
+        tokens: tokens,
+        type: type,
+        orderedCitations: orderedCitations,
+        useDesktopPopover: useDesktopPopover,
+      );
+      if (spans.isNotEmpty) {
+        blockWidgets.add(
+          Text.rich(TextSpan(style: _bodyStyle(type, tokens), children: spans)),
+        );
+      }
+      pendingInlines.clear();
+    }
+
+    for (final child in contentNodes) {
+      if (child is md.Element &&
+          const <String>{
+            'p',
+            'ul',
+            'ol',
+            'blockquote',
+            'pre',
+            'table',
+            'hr',
+            'h1',
+            'h2',
+            'h3',
+            'h4',
+            'h5',
+            'h6',
+          }.contains(child.tag)) {
+        flushInlines();
+        if (child.tag == 'p') {
+          final spans = _buildInlineNodes(
+            child.children ?? const <md.Node>[],
+            tokens: tokens,
+            type: type,
+            orderedCitations: orderedCitations,
+            useDesktopPopover: useDesktopPopover,
+          );
+          blockWidgets.add(
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text.rich(
+                TextSpan(style: _bodyStyle(type, tokens), children: spans),
+              ),
+            ),
+          );
+        } else {
+          final built = _buildBlockNode(
+            child,
+            tokens: tokens,
+            type: type,
+            orderedCitations: orderedCitations,
+            useDesktopPopover: useDesktopPopover,
+            isFirst: blockWidgets.isEmpty,
+            listDepth: depth + 1,
+          );
+          if (built != null) blockWidgets.add(built);
+        }
+      } else {
+        pendingInlines.add(child);
+      }
+    }
+    flushInlines();
+
+    Widget marker;
+    if (taskChecked != null) {
+      marker = Padding(
+        padding: const EdgeInsets.only(top: 4, right: 8),
+        child: Container(
+          width: 14,
+          height: 14,
+          decoration: BoxDecoration(
+            color: taskChecked ? tokens.accentAi : Colors.transparent,
+            borderRadius: BorderRadius.circular(3),
+            border: Border.all(
+              color: taskChecked ? tokens.accentAi : tokens.borderStrong,
+              width: 1.3,
+            ),
+          ),
+          child: taskChecked
+              ? Icon(FLucideIcons.check, size: 10, color: tokens.inkOnAccent)
+              : null,
+        ),
+      );
+    } else if (ordered) {
+      marker = Padding(
+        padding: const EdgeInsets.only(top: 1.5, right: 7),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 18),
+          child: Text(
+            '$indexNumber.',
+            style: type.metaMono.copyWith(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: tokens.accentAi,
+              height: 1.62,
+            ),
+          ),
+        ),
+      );
+    } else {
+      marker = Padding(
+        padding: const EdgeInsets.only(top: 8, right: 8),
+        child: Container(
+          width: 4.5,
+          height: 4.5,
+          decoration: BoxDecoration(
+            color: depth == 0
+                ? tokens.accentAi.withValues(alpha: 0.72)
+                : Colors.transparent,
+            border: depth == 0
+                ? null
+                : Border.all(
+                    color: tokens.accentAi.withValues(alpha: 0.72),
+                    width: 1.1,
+                  ),
+            shape: BoxShape.circle,
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          marker,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: blockWidgets,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBlockquote(
+    md.Element element, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<EditorialCitationData> orderedCitations,
+    required bool useDesktopPopover,
+  }) {
+    final inner = <Widget>[];
+    for (final child in element.children ?? const <md.Node>[]) {
+      if (child is md.Element && child.tag == 'p') {
+        inner.add(
+          Padding(
+            padding: EdgeInsets.only(top: inner.isEmpty ? 0 : 4),
+            child: Text.rich(
+              TextSpan(
+                style: type.readingBody.copyWith(
+                  fontSize: (type.bodyFontSize - 0.5).clamp(13.5, 17.5),
+                  height: 1.65,
+                  color: tokens.inkPrimary,
+                ),
+                children: _buildInlineNodes(
+                  child.children ?? const <md.Node>[],
+                  tokens: tokens,
+                  type: type,
+                  orderedCitations: orderedCitations,
+                  useDesktopPopover: useDesktopPopover,
+                ),
+              ),
+            ),
+          ),
+        );
+      } else {
+        final built = _buildBlockNode(
+          child,
+          tokens: tokens,
+          type: type,
+          orderedCitations: orderedCitations,
+          useDesktopPopover: useDesktopPopover,
+          isFirst: inner.isEmpty,
+        );
+        if (built != null) inner.add(built);
+      }
+    }
+    return Container(
+      margin: const EdgeInsets.only(top: 4, bottom: 10),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      decoration: BoxDecoration(
+        color: tokens.accentAiSoft,
+        border: Border(left: BorderSide(color: tokens.accentAi, width: 2.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: inner,
+      ),
+    );
+  }
+
+  Widget _buildCodeBlock(
+    md.Element pre, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+  }) {
+    String? lang;
+    final codeEl = (pre.children ?? const <md.Node>[])
+        .whereType<md.Element>()
+        .where((e) => e.tag == 'code')
+        .firstOrNull;
+    if (codeEl != null) {
+      final cls = codeEl.attributes['class'] ?? '';
+      if (cls.startsWith('language-')) {
+        lang = cls.substring('language-'.length).trim();
+      }
+    }
+    final codeText = _plainTextOf(
+      codeEl ?? pre,
+    ).replaceFirst(RegExp(r'\n$'), '');
+
+    return Container(
+      margin: const EdgeInsets.only(top: 4, bottom: 10),
+      decoration: BoxDecoration(
+        color: tokens.bgSubtle,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (lang != null && lang.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+              ),
+              child: Text(
+                lang,
+                style: type.metaMono.copyWith(
+                  fontSize: 10,
+                  color: tokens.inkMuted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.all(10),
+            child: Text(
+              codeText,
+              style: type.metaMono.copyWith(
+                fontSize: 12,
+                height: 1.5,
+                color: tokens.inkPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTable(
+    md.Element tableEl, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<EditorialCitationData> orderedCitations,
+    required bool useDesktopPopover,
+  }) {
+    final headerRows = <List<_TableCellData>>[];
+    final bodyRows = <List<_TableCellData>>[];
+
+    void collectRows(md.Element section, List<List<_TableCellData>> target) {
+      for (final tr
+          in (section.children ?? const <md.Node>[])
+              .whereType<md.Element>()
+              .where((e) => e.tag == 'tr')) {
+        final cells = <_TableCellData>[];
+        for (final cell
+            in (tr.children ?? const <md.Node>[]).whereType<md.Element>().where(
+              (e) => e.tag == 'th' || e.tag == 'td',
+            )) {
+          cells.add(
+            _TableCellData(
+              nodes: cell.children ?? const <md.Node>[],
+              align: _parseCellAlign(cell),
+              isHeader: cell.tag == 'th',
+            ),
+          );
+        }
+        if (cells.isNotEmpty) target.add(cells);
+      }
+    }
+
+    for (final child
+        in (tableEl.children ?? const <md.Node>[]).whereType<md.Element>()) {
+      if (child.tag == 'thead') {
+        collectRows(child, headerRows);
+      } else if (child.tag == 'tbody') {
+        collectRows(child, bodyRows);
+      } else if (child.tag == 'tr') {
+        collectRows(tableEl, bodyRows);
+        break;
+      }
+    }
+
+    final allRows = <List<_TableCellData>>[...headerRows, ...bodyRows];
+    if (allRows.isEmpty) return const SizedBox.shrink();
+
+    final colCount = allRows.fold<int>(
+      0,
+      (prev, row) => math.max(prev, row.length),
+    );
+    if (colCount == 0) return const SizedBox.shrink();
+
+    // Estimate natural column widths in CJK-aware display units so narrow
+    // columns (e.g. name / price) stay compact while prose columns breathe.
+    final colUnits = List<double>.filled(colCount, 6.0);
+    for (final row in allRows) {
+      for (var c = 0; c < row.length; c++) {
+        final units = _displayUnitsOf(_plainTextOfNodes(row[c].nodes));
+        if (units > colUnits[c]) {
+          colUnits[c] = math.min(units, 34.0);
+        }
+      }
+    }
+
+    final headerStyle = type.uiLabel.copyWith(
+      fontSize: (type.bodyFontSize - 2.0).clamp(11.5, 14.5),
+      fontWeight: FontWeight.w700,
+      color: tokens.inkPrimary,
+      height: 1.45,
+    );
+    final cellStyle = type.readingBody.copyWith(
+      fontSize: (type.bodyFontSize - 1.5).clamp(12.0, 15.5),
+      height: 1.52,
+      color: tokens.inkPrimary,
+    );
+
+    Widget renderCell(_TableCellData? cell, {required bool isHeader}) {
+      final style = isHeader ? headerStyle : cellStyle;
+      if (cell == null || cell.nodes.isEmpty) {
+        return const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: SizedBox.shrink(),
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Text.rich(
+          TextSpan(
+            style: style,
+            children: _buildInlineNodes(
+              cell.nodes,
+              tokens: tokens,
+              type: type,
+              orderedCitations: orderedCitations,
+              useDesktopPopover: useDesktopPopover,
+            ),
+          ),
+          textAlign: cell.align,
+        ),
+      );
+    }
+
+    return Padding(
+      key: const Key('editorial_markdown_table'),
+      padding: const EdgeInsets.only(top: 6, bottom: 12),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final availWidth = constraints.maxWidth.isFinite
+              ? math.max(180.0, constraints.maxWidth - 2.0)
+              : 620.0;
+          final textScale = (MediaQuery.textScalerOf(context).scale(13) / 13.0)
+              .clamp(1.0, 1.45);
+          final maxColCap = math.max(availWidth * 0.82, 236.0);
+          final minColFloor = (112.0 * textScale).clamp(112.0, maxColCap);
+          final desired = <double>[
+            for (final u in colUnits)
+              ((u * 7.8 + 28.0) * textScale).clamp(minColFloor, maxColCap),
+          ];
+          final totalDesired = desired.fold<double>(0, (a, b) => a + b);
+          final needsScroll = totalDesired > availWidth + 1.0;
+
+          final colWidths = <int, TableColumnWidth>{};
+          if (needsScroll) {
+            for (var c = 0; c < colCount; c++) {
+              colWidths[c] = FixedColumnWidth(desired[c]);
+            }
+          } else {
+            final ratio = availWidth / math.max(totalDesired, 1.0);
+            for (var c = 0; c < colCount; c++) {
+              colWidths[c] = FixedColumnWidth(desired[c] * ratio);
+            }
+          }
+
+          final tableRows = <TableRow>[
+            for (final row in headerRows)
+              TableRow(
+                decoration: BoxDecoration(
+                  color: tokens.bgSubtle,
+                  border: Border(
+                    bottom: BorderSide(color: tokens.borderStrong),
+                  ),
+                ),
+                children: <Widget>[
+                  for (var c = 0; c < colCount; c++)
+                    renderCell(c < row.length ? row[c] : null, isHeader: true),
+                ],
+              ),
+            for (var r = 0; r < bodyRows.length; r++)
+              TableRow(
+                decoration: BoxDecoration(
+                  color: r.isOdd
+                      ? tokens.bgCanvas.withValues(alpha: 0.48)
+                      : Colors.transparent,
+                ),
+                children: <Widget>[
+                  for (var c = 0; c < colCount; c++)
+                    renderCell(
+                      c < bodyRows[r].length ? bodyRows[r][c] : null,
+                      isHeader: false,
+                    ),
+                ],
+              ),
+          ];
+
+          final tableWidget = Table(
+            columnWidths: colWidths,
+            defaultVerticalAlignment: TableCellVerticalAlignment.top,
+            border: TableBorder(
+              horizontalInside: BorderSide(color: tokens.borderSubtle),
+              verticalInside: BorderSide(
+                color: tokens.borderSubtle.withValues(alpha: 0.55),
+              ),
+            ),
+            children: tableRows,
+          );
+
+          return Container(
+            decoration: BoxDecoration(
+              color: tokens.bgSurface,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: tableWidget,
+                  ),
+                  if (needsScroll)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.bgSubtle.withValues(alpha: 0.55),
+                        border: Border(
+                          top: BorderSide(color: tokens.borderSubtle),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: <Widget>[
+                          Icon(
+                            FLucideIcons.moveHorizontal,
+                            size: 11,
+                            color: tokens.inkMuted,
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              '左右滑动查看 · $colCount 列 × ${bodyRows.length} 行',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: type.metaMono.copyWith(
+                                fontSize: 10,
+                                color: tokens.inkMuted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  static TextAlign _parseCellAlign(md.Element cell) {
+    final style = (cell.attributes['style'] ?? '').toLowerCase();
+    final align = (cell.attributes['align'] ?? '').toLowerCase();
+    if (style.contains('text-align: right') ||
+        style.contains('text-align:right') ||
+        align == 'right') {
+      return TextAlign.right;
+    }
+    if (style.contains('text-align: center') ||
+        style.contains('text-align:center') ||
+        align == 'center') {
+      return TextAlign.center;
+    }
+    return TextAlign.left;
+  }
+
+  static String _plainTextOf(md.Node node) {
+    if (node is md.Text) return node.text;
+    if (node is md.Element) {
+      if (node.tag == 'br') return '\n';
+      return _plainTextOfNodes(node.children ?? const <md.Node>[]);
+    }
+    return '';
+  }
+
+  static String _plainTextOfNodes(List<md.Node> nodes) {
+    final buf = StringBuffer();
+    for (final n in nodes) {
+      buf.write(_plainTextOf(n));
+    }
+    return buf.toString();
+  }
+
+  static double _displayUnitsOf(String text) {
+    var maxLine = 0.0;
+    for (final line in text.replaceAll(_brTagRegex, '\n').split('\n')) {
+      var units = 0.0;
+      for (final rune in line.runes) {
+        units += rune > 0x7F ? 1.85 : 1.0;
+      }
+      if (units > maxLine) maxLine = units;
+    }
+    return maxLine;
+  }
+
+  List<InlineSpan> _buildInlineNodes(
+    List<md.Node> nodes, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<EditorialCitationData> orderedCitations,
+    required bool useDesktopPopover,
+  }) {
+    final spans = <InlineSpan>[];
+    for (final node in nodes) {
+      if (node is md.Text) {
+        final normalized = node.text.replaceAll(_brTagRegex, '\n');
+        spans.addAll(
+          _parseCitationTokens(
+            normalized,
+            tokens: tokens,
+            type: type,
+            orderedCitations: orderedCitations,
+            useDesktopPopover: useDesktopPopover,
+          ),
+        );
+        continue;
+      }
+      if (node is! md.Element) continue;
+      final children = node.children ?? const <md.Node>[];
+      switch (node.tag) {
+        case 'strong':
+          spans.add(
+            TextSpan(
+              style: const TextStyle(fontWeight: FontWeight.w600),
+              children: _buildInlineNodes(
+                children,
+                tokens: tokens,
+                type: type,
+                orderedCitations: orderedCitations,
+                useDesktopPopover: useDesktopPopover,
+              ),
+            ),
+          );
+        case 'em':
+          spans.add(
+            TextSpan(
+              style: const TextStyle(fontStyle: FontStyle.italic),
+              children: _buildInlineNodes(
+                children,
+                tokens: tokens,
+                type: type,
+                orderedCitations: orderedCitations,
+                useDesktopPopover: useDesktopPopover,
+              ),
+            ),
+          );
+        case 'del':
+          spans.add(
+            TextSpan(
+              style: TextStyle(
+                decoration: TextDecoration.lineThrough,
+                color: tokens.inkMuted,
+              ),
+              children: _buildInlineNodes(
+                children,
+                tokens: tokens,
+                type: type,
+                orderedCitations: orderedCitations,
+                useDesktopPopover: useDesktopPopover,
+              ),
+            ),
+          );
+        case 'code':
+          spans.add(
+            TextSpan(
+              text: _plainTextOf(node),
+              style: type.metaMono.copyWith(
+                backgroundColor: tokens.bgSubtle,
+                color: tokens.inkPrimary,
+              ),
+            ),
+          );
+        case 'br':
+          spans.add(const TextSpan(text: '\n'));
+        case 'a':
+          final href = (node.attributes['href'] ?? '').trim();
+          final rawLabel = _plainTextOf(node).trim();
+          if (href.startsWith('http://') || href.startsWith('https://')) {
+            spans.add(
+              _buildLinkChipSpan(
+                linkLabel: rawLabel == href ? '' : rawLabel,
+                linkUrl: href,
+                orderedCitations: orderedCitations,
+                useDesktopPopover: useDesktopPopover,
+              ),
+            );
+          } else {
+            spans.addAll(
+              _buildInlineNodes(
+                children,
+                tokens: tokens,
+                type: type,
+                orderedCitations: orderedCitations,
+                useDesktopPopover: useDesktopPopover,
+              ),
+            );
+          }
+        default:
+          spans.addAll(
+            _buildInlineNodes(
+              children,
+              tokens: tokens,
+              type: type,
+              orderedCitations: orderedCitations,
+              useDesktopPopover: useDesktopPopover,
+            ),
+          );
+      }
+    }
+    return spans;
+  }
+
+  InlineSpan _buildLinkChipSpan({
+    required String linkLabel,
+    required String linkUrl,
+    required List<EditorialCitationData> orderedCitations,
+    required bool useDesktopPopover,
+  }) {
+    final matched = _findCitationByUrl(linkUrl);
+    final forumTarget = _tryResolveForumLink(linkUrl);
+    final domain = extractWebDomain(linkUrl);
+    final chipData =
+        matched ??
+        (forumTarget != null
+            ? EditorialCitationData(
+                key: linkUrl,
+                voice: EditorialCitationVoice.thread,
+                code: '¶',
+                contextLabel: linkLabel.isNotEmpty ? linkLabel : '站内链接',
+                title: linkLabel.isNotEmpty ? linkLabel : domain,
+                meta: linkUrl,
+                primaryActionLabel: '应用内速览',
+                onPrimaryAction: () => _openForumTarget(forumTarget),
+              )
+            : EditorialCitationData(
+                key: linkUrl,
+                voice: EditorialCitationVoice.web,
+                code: '↗',
+                contextLabel: linkLabel.isNotEmpty ? linkLabel : domain,
+                title: linkLabel.isNotEmpty ? linkLabel : domain,
+                meta: linkUrl,
+                primaryActionLabel: '在浏览器打开 ↗',
+                onPrimaryAction: () =>
+                    unawaited(launchExternalCitationUrl(linkUrl)),
+              ));
+
+    void handleTap() {
+      if (forumTarget != null) {
+        _openForumTarget(forumTarget);
+        return;
+      }
+      if (widget.onSelectCitation != null) {
+        widget.onSelectCitation!(chipData);
+        return;
+      }
+      if (useDesktopPopover) {
+        if (widget.onTapWebCitation != null) {
+          widget.onTapWebCitation!(chipData.key, chipData);
+        } else {
+          chipData.onPrimaryAction?.call();
+        }
+        return;
+      }
+      final all = orderedCitations.any((c) => c.key == chipData.key)
+          ? orderedCitations
+          : <EditorialCitationData>[...orderedCitations, chipData];
+      final idx = all.indexWhere((c) => c.key == chipData.key);
+      showEditorialCitationEvidenceSheet(
+        context,
+        citations: all,
+        initialIndex: idx < 0 ? 0 : idx,
+      );
+    }
+
+    final chip = AiCitationChip(
+      label: chipData.contextLabel,
+      voice: forumTarget != null
+          ? EditorialCitationVoice.thread
+          : EditorialCitationVoice.web,
+      code: forumTarget != null ? '¶' : '↗',
+      contextLabel: chipData.contextLabel,
+      onTap: handleTap,
+    );
+
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.middle,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: useDesktopPopover
+            ? EditorialCitationPopover(citation: chipData, child: chip)
+            : chip,
       ),
     );
   }
@@ -458,113 +1474,30 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     return EditorialCitationPopover(citation: data, child: chip);
   }
 
-  List<InlineSpan> _parseInlines(
-    String text,
-    DejavuThemeTokens tokens,
-    DejavuTypography type,
-    List<EditorialCitationData> orderedCitations,
-    bool useDesktopPopover,
-  ) {
+  List<InlineSpan> _parseCitationTokens(
+    String text, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<EditorialCitationData> orderedCitations,
+    required bool useDesktopPopover,
+  }) {
+    if (!_inlineCitationRegex.hasMatch(text)) {
+      return <InlineSpan>[TextSpan(text: text)];
+    }
     final spans = <InlineSpan>[];
     var cursor = 0;
 
-    for (final match in _tokenRegex.allMatches(text)) {
+    for (final match in _inlineCitationRegex.allMatches(text)) {
       if (match.start > cursor) {
         spans.add(TextSpan(text: text.substring(cursor, match.start)));
       }
       final full = match.group(0)!;
-      final linkLabel = match.group(2);
-      final linkUrl = match.group(3);
-      final floorSeqStr = match.group(4);
-      final threadTag = match.group(5);
-      final webTag = match.group(6);
-      final memberPostTag = match.group(7);
+      final floorSeqStr = match.group(2);
+      final threadTag = match.group(3);
+      final webTag = match.group(4);
+      final memberPostTag = match.group(5);
 
-      if (linkLabel != null && linkUrl != null) {
-        final matched = _findCitationByUrl(linkUrl);
-        final forumTarget = _tryResolveForumLink(linkUrl);
-        final domain = extractWebDomain(linkUrl);
-        final chipData =
-            matched ??
-            (forumTarget != null
-                ? EditorialCitationData(
-                    key: linkUrl,
-                    voice: EditorialCitationVoice.thread,
-                    code: '¶',
-                    contextLabel: linkLabel.trim().isNotEmpty
-                        ? linkLabel.trim()
-                        : '站内链接',
-                    title: linkLabel.trim().isNotEmpty
-                        ? linkLabel.trim()
-                        : domain,
-                    meta: linkUrl,
-                    primaryActionLabel: '应用内速览',
-                    onPrimaryAction: () => _openForumTarget(forumTarget),
-                  )
-                : EditorialCitationData(
-                    key: linkUrl,
-                    voice: EditorialCitationVoice.web,
-                    code: '↗',
-                    contextLabel: linkLabel.trim().isNotEmpty
-                        ? linkLabel.trim()
-                        : domain,
-                    title: linkLabel.trim().isNotEmpty
-                        ? linkLabel.trim()
-                        : domain,
-                    meta: linkUrl,
-                    primaryActionLabel: '在浏览器打开 ↗',
-                    onPrimaryAction: () =>
-                        unawaited(launchExternalCitationUrl(linkUrl)),
-                  ));
-        void handleTap() {
-          if (forumTarget != null) {
-            _openForumTarget(forumTarget);
-            return;
-          }
-          if (widget.onSelectCitation != null) {
-            widget.onSelectCitation!(chipData);
-            return;
-          }
-          if (useDesktopPopover) {
-            if (widget.onTapWebCitation != null) {
-              widget.onTapWebCitation!(chipData.key, chipData);
-            } else {
-              chipData.onPrimaryAction?.call();
-            }
-            return;
-          }
-          final all = orderedCitations.any((c) => c.key == chipData.key)
-              ? orderedCitations
-              : <EditorialCitationData>[...orderedCitations, chipData];
-          final idx = all.indexWhere((c) => c.key == chipData.key);
-          showEditorialCitationEvidenceSheet(
-            context,
-            citations: all,
-            initialIndex: idx < 0 ? 0 : idx,
-          );
-        }
-
-        final chip = AiCitationChip(
-          label: chipData.contextLabel,
-          voice: forumTarget != null
-              ? EditorialCitationVoice.thread
-              : EditorialCitationVoice.web,
-          code: forumTarget != null ? '¶' : '↗',
-          contextLabel: chipData.contextLabel,
-          onTap: handleTap,
-        );
-        spans.add(
-          WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: useDesktopPopover
-                  ? EditorialCitationPopover(citation: chipData, child: chip)
-                  : chip,
-            ),
-          ),
-        );
-      } else if (floorSeqStr != null &&
+      if (floorSeqStr != null &&
           (widget.onTapFloorCitation != null ||
               widget.citationsByKey.containsKey(floorSeqStr))) {
         final seq = int.tryParse(floorSeqStr);
@@ -649,33 +1582,6 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
             ),
           ),
         );
-      } else if (full.startsWith('**') &&
-          full.endsWith('**') &&
-          full.length > 4) {
-        spans.add(
-          TextSpan(
-            children: _parseInlines(
-              full.substring(2, full.length - 2),
-              tokens,
-              type,
-              orderedCitations,
-              useDesktopPopover,
-            ),
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-        );
-      } else if (full.startsWith('`') &&
-          full.endsWith('`') &&
-          full.length > 2) {
-        spans.add(
-          TextSpan(
-            text: full.substring(1, full.length - 1),
-            style: type.metaMono.copyWith(
-              backgroundColor: tokens.bgSubtle,
-              color: tokens.inkPrimary,
-            ),
-          ),
-        );
       } else {
         spans.add(TextSpan(text: full));
       }
@@ -687,4 +1593,16 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     }
     return spans;
   }
+}
+
+final class _TableCellData {
+  const _TableCellData({
+    required this.nodes,
+    required this.align,
+    required this.isHeader,
+  });
+
+  final List<md.Node> nodes;
+  final TextAlign align;
+  final bool isHeader;
 }

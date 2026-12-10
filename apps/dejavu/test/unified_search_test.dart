@@ -863,10 +863,10 @@ void main() {
           title: '历史搜索 · 磨豆机对比',
           brief: '磨豆机对比',
           watermarkMs: nowMs - 2000,
-          payload: const LivingArtifactPayload(
+          payload: LivingArtifactPayload(
             summaryMd: '本地缓存显示磨豆机优先选 64mm 平刀 [T1]。',
             sources: <ArtifactSourceEntry>[
-              ArtifactSourceEntry(
+              const ArtifactSourceEntry(
                 key: 'T1',
                 origin: ArtifactSourceOrigin.agentDiscovered,
                 title: '家里换了半自动意式咖啡机三个月真实体验',
@@ -874,6 +874,15 @@ void main() {
                 threadId: '3479812',
                 boardId: '2',
               ),
+              for (var i = 2; i <= 15; i++)
+                ArtifactSourceEntry(
+                  key: 'T$i',
+                  origin: ArtifactSourceOrigin.agentDiscovered,
+                  title: '检索扫描帖子 #$i',
+                  excerpt: '自动扫描上下文 #$i',
+                  threadId: '4000$i',
+                  boardId: '2',
+                ),
             ],
             suggestedFollowups: <String>['64mm 和 83mm 差距大吗？'],
           ),
@@ -1031,20 +1040,40 @@ void main() {
         find.byKey(const Key('ai_search_history_item_qa:hist_1')),
       );
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('ai_search_source_rail')), findsOneWidget);
+      // Horizontal source rail is replaced by Sources (N) drawer button!
+      expect(find.byKey(const Key('ai_search_source_rail')), findsNothing);
+      expect(find.byKey(const Key('ai_search_sources_btn')), findsOneWidget);
+      expect(find.text('来源 (15)'), findsOneWidget);
       expect(
         find.byKey(const Key('ai_search_local_upgrade_banner')),
         findsOneWidget,
       );
 
-      // Tap source chip -> opens DockedEvidenceBar; Esc closes evidence bar first!
-      await tester.tap(find.byKey(const Key('ai_search_source_chip_T1')));
+      // Tap Sources (15) -> opens right-side Sources Drawer splitting cited (T1) vs uncited (14) + filter!
+      await tester.tap(find.byKey(const Key('ai_search_sources_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ai_search_sources_drawer')), findsOneWidget);
+      expect(find.textContaining('正文已引用'), findsOneWidget);
+      expect(
+        find.byKey(const Key('sources_drawer_toggle_uncited_btn')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('sources_drawer_filter_input')),
+        findsOneWidget,
+      );
+
+      // Tap T1 card in drawer -> opens DockedEvidenceBar; Esc peels Sources Drawer FIRST, then DockedEvidenceBar!
+      await tester.tap(find.byKey(const Key('source_card_T1')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('docked_evidence_bar')), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ai_search_sources_drawer')), findsNothing);
+      expect(find.byKey(const Key('docked_evidence_bar')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('docked_evidence_bar')), findsNothing);
-
       // One-tap "勾选全站补充查证 →" upgrades checkbox to true and re-runs!
       final upgradeBtn = find.byKey(const Key('ai_search_upgrade_remote_btn'));
       await tester.ensureVisible(upgradeBtn);
@@ -1076,9 +1105,22 @@ void main() {
       );
       expect(histBtnRect.right, greaterThan(subbarRect.right - 24));
 
-      //    - Esc inside full DejavuKeyboardShortcutsLayer peels DockedEvidenceBar BEFORE dismissing UnifiedSearchSurface modal!
-      await tester.tap(find.byKey(const Key('ai_search_source_chip_T1')));
+      //    - Esc inside full DejavuKeyboardShortcutsLayer peels Sources Drawer -> DockedEvidenceBar BEFORE dismissing UnifiedSearchSurface modal!
+      await tester.tap(find.byKey(const Key('ai_search_sources_btn')));
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ai_search_sources_drawer')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('source_card_T1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('docked_evidence_bar')), findsOneWidget);
+      expect(
+        container
+            .read(unifiedSearchKeyboardHandleProvider)
+            .handleEscape
+            ?.call(),
+        isTrue,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ai_search_sources_drawer')), findsNothing);
       expect(find.byKey(const Key('docked_evidence_bar')), findsOneWidget);
       expect(
         container
@@ -1096,7 +1138,6 @@ void main() {
             ?.call(),
         isFalse,
       );
-
       //    - 320dp + 1.5x text scale (Mobile) & 900dp (Medium) zero-overflow across all 3 traditional themes on AI Search track.
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

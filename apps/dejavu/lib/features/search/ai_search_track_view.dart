@@ -52,6 +52,8 @@ class AiSearchTrackView extends ConsumerStatefulWidget {
     required this.onDismissSurface,
     required this.onUpdateDockedCitation,
     required this.dockedCitation,
+    this.sourcesDrawerOpen = false,
+    this.onToggleSourcesDrawer,
     this.externalNotice,
     this.onDismissExternalNotice,
     this.isDialog = false,
@@ -73,10 +75,13 @@ class AiSearchTrackView extends ConsumerStatefulWidget {
   final VoidCallback onDismissSurface;
   final ValueChanged<EditorialCitationData?> onUpdateDockedCitation;
   final EditorialCitationData? dockedCitation;
+  final bool sourcesDrawerOpen;
+  final ValueChanged<bool>? onToggleSourcesDrawer;
   final String? externalNotice;
   final VoidCallback? onDismissExternalNotice;
   final bool isDialog;
   final LlmProviderBuilder? providerBuilder;
+
   @override
   ConsumerState<AiSearchTrackView> createState() => _AiSearchTrackViewState();
 }
@@ -87,6 +92,8 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
   final Map<String, bool> _turnLedgerExpanded = <String, bool>{};
   LlmReasoningEffort? _effortOverride;
   String? _localNotice;
+
+  static final RegExp _citedKeyRegex = RegExp(r'\[(T\d+|P\d+|W\d+)\]');
 
   static const List<({String label, String prompt})> _starterPrompts =
       <({String label, String prompt})>[
@@ -457,9 +464,13 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
     final isRunning = aiTask?.isRunning ?? false;
     final webConfig = settings.toWebSearchConfig();
     final session = widget.activeSession;
+    final sources = session?.payload.sources ?? const <ArtifactSourceEntry>[];
+    final citedKeys = _extractCitedKeys(session);
     final citationsMap = _citationsMapFor(session);
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final hasText = widget.draftController.text.trim().isNotEmpty;
+    final showDesktopDrawer =
+        widget.isDialog && widget.sourcesDrawerOpen && sources.isNotEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -469,18 +480,68 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
           tokens: tokens,
           type: type,
           webEnabled: webConfig.isEnabled,
-          isRunning: isRunning,
+          sources: sources,
+          citedKeys: citedKeys,
         ),
         Expanded(
-          child: _buildBody(
-            context,
-            tokens: tokens,
-            type: type,
-            session: session,
-            aiTask: aiTask,
-            citationsMap: citationsMap,
-            orchestrator: orchestrator,
-            keyboardOpen: keyboardOpen,
+          child: Stack(
+            children: <Widget>[
+              Positioned.fill(
+                child: _buildBody(
+                  context,
+                  tokens: tokens,
+                  type: type,
+                  session: session,
+                  aiTask: aiTask,
+                  citationsMap: citationsMap,
+                  orchestrator: orchestrator,
+                  keyboardOpen: keyboardOpen,
+                ),
+              ),
+              if (showDesktopDrawer) ...<Widget>[
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => widget.onToggleSourcesDrawer?.call(false),
+                    child: ColoredBox(
+                      color: Colors.black.withValues(
+                        alpha: tokens.isDark ? 0.34 : 0.14,
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 0,
+                  bottom: 0,
+                  right: 0,
+                  width: 276,
+                  child: DecoratedBox(
+                    key: const Key('ai_search_sources_drawer'),
+                    decoration: BoxDecoration(
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: tokens.floatingShadowColor,
+                          blurRadius: 24,
+                          offset: const Offset(-6, 0),
+                        ),
+                      ],
+                    ),
+                    child: IntelligenceSourcesDrawer(
+                      sources: sources,
+                      citedKeys: citedKeys,
+                      subtitle: '点击预览摘录 · 点 ↗ 直达原帖',
+                      focusedSourceKey: widget.dockedCitation?.key,
+                      onToggleFocus: (key) => _selectSourceByKey(sources, key),
+                      onOpenSource: (src) {
+                        widget.onToggleSourcesDrawer?.call(false);
+                        _openSource(src);
+                      },
+                      onClose: () => widget.onToggleSourcesDrawer?.call(false),
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
         if (widget.dockedCitation != null)
@@ -503,14 +564,67 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
     );
   }
 
+  Set<String> _extractCitedKeys(LivingArtifact? art) {
+    if (art == null) return const <String>{};
+    final keys = <String>{};
+    for (final turn in art.qaTurns) {
+      for (final m in _citedKeyRegex.allMatches(turn.answerMd)) {
+        keys.add(m.group(1)!);
+      }
+    }
+    return keys;
+  }
+
+  void _selectSourceByKey(List<ArtifactSourceEntry> sources, String key) {
+    final match = sources.where((s) => s.key == key).firstOrNull;
+    if (match == null) return;
+    unawaited(HapticFeedback.selectionClick());
+    widget.onUpdateDockedCitation(_citationDataForSource(match));
+  }
+
+  Future<void> _openSourcesPanel(
+    BuildContext context, {
+    required List<ArtifactSourceEntry> sources,
+    required Set<String> citedKeys,
+  }) async {
+    unawaited(HapticFeedback.selectionClick());
+    if (widget.isDialog) {
+      widget.onToggleSourcesDrawer?.call(!widget.sourcesDrawerOpen);
+      return;
+    }
+    await showEditorialAdaptiveSheet<void>(
+      context: context,
+      builder: (sheetCtx, _) => IntelligenceSourcesDrawer(
+        sources: sources,
+        citedKeys: citedKeys,
+        subtitle: '点击预览摘录 · 点 ↗ 直达原帖',
+        focusedSourceKey: widget.dockedCitation?.key,
+        onToggleFocus: (key) {
+          _selectSourceByKey(sources, key);
+          Navigator.of(sheetCtx).pop();
+        },
+        onOpenSource: (src) {
+          Navigator.of(sheetCtx).pop();
+          _openSource(src);
+        },
+        onClose: () => Navigator.of(sheetCtx).pop(),
+        isSheet: true,
+      ),
+    );
+  }
+
   Widget _buildSubBar(
     BuildContext context, {
     required DejavuThemeTokens tokens,
     required DejavuTypography type,
     required bool webEnabled,
-    required bool isRunning,
+    required List<ArtifactSourceEntry> sources,
+    required Set<String> citedKeys,
   }) {
     final remoteOn = widget.includeRemote;
+    final hasSources = sources.isNotEmpty;
+    final sourcesHighlighted =
+        widget.sourcesDrawerOpen || widget.dockedCitation != null;
     return Container(
       key: const Key('ai_search_subbar'),
       constraints: const BoxConstraints(minHeight: 40),
@@ -523,96 +637,191 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
         builder: (context, constraints) {
           final scale = MediaQuery.textScalerOf(context).scale(12) / 12.0;
           final effectiveWidth = constraints.maxWidth / scale;
-          final showStatusBadge = effectiveWidth >= 470;
+          final showStatusBadge = effectiveWidth >= (hasSources ? 540 : 470);
+          final useWrappedLayout = hasSources && effectiveWidth < 340;
+
+          final checkboxPill = Semantics(
+            checked: remoteOn,
+            label: '含 4D4Y 全站搜索',
+            child: InkWell(
+              key: const Key('ai_search_remote_checkbox'),
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+              onTap: () {
+                unawaited(HapticFeedback.selectionClick());
+                widget.onToggleIncludeRemote(!remoteOn);
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 9,
+                  vertical: 4.5,
+                ),
+                decoration: BoxDecoration(
+                  color: remoteOn ? tokens.accentAiSoft : tokens.bgSurface,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+                  border: Border.all(
+                    color: remoteOn
+                        ? tokens.accentAiBorder
+                        : tokens.borderStrong,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Container(
+                      width: 14,
+                      height: 14,
+                      decoration: BoxDecoration(
+                        color: remoteOn ? tokens.accentAi : Colors.transparent,
+                        borderRadius: BorderRadius.circular(3.5),
+                        border: Border.all(
+                          color: remoteOn
+                              ? tokens.accentAi
+                              : tokens.borderStrong,
+                          width: 1.3,
+                        ),
+                      ),
+                      child: remoteOn
+                          ? Icon(
+                              FLucideIcons.check,
+                              size: 10,
+                              color: tokens.inkOnAccent,
+                            )
+                          : null,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        '含 4D4Y 全站搜索',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.uiLabel.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: remoteOn
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: remoteOn
+                              ? tokens.accentAi
+                              : tokens.inkSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+
+          final sourcesBtn = InkWell(
+            key: const Key('ai_search_sources_btn'),
+            onTap: () => unawaited(
+              _openSourcesPanel(
+                context,
+                sources: sources,
+                citedKeys: citedKeys,
+              ),
+            ),
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
+              decoration: BoxDecoration(
+                color: sourcesHighlighted
+                    ? tokens.accentAiSoft
+                    : tokens.bgSurface,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                border: Border.all(
+                  color: sourcesHighlighted
+                      ? tokens.accentAiBorder
+                      : tokens.borderSubtle,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    FLucideIcons.bookOpen,
+                    size: 12.5,
+                    color: sourcesHighlighted
+                        ? tokens.accentAi
+                        : tokens.inkSecondary,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '来源 (${sources.length})',
+                    style: type.metaMono.copyWith(
+                      fontSize: 11,
+                      fontWeight: sourcesHighlighted
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                      color: sourcesHighlighted
+                          ? tokens.accentAi
+                          : tokens.inkSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+
+          final historyBtn = InkWell(
+            key: _historyBtnKey,
+            onTap: () => unawaited(_showHistoryMenu(context)),
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            child: Container(
+              key: const Key('ai_search_history_btn'),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
+              decoration: BoxDecoration(
+                color: tokens.bgSurface,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                border: Border.all(color: tokens.borderSubtle),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    FLucideIcons.history,
+                    size: 12.5,
+                    color: tokens.inkSecondary,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '历史 (${widget.history.length})',
+                    style: type.metaMono.copyWith(
+                      fontSize: 11,
+                      color: tokens.inkSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+
+          final rightCluster = Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (hasSources) ...<Widget>[sourcesBtn, const SizedBox(width: 6)],
+              historyBtn,
+            ],
+          );
+
+          if (useWrappedLayout) {
+            return Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[checkboxPill, rightCluster],
+            );
+          }
+
           return Row(
             children: <Widget>[
-              // Custom editorial checkbox pill (zero native Material Checkbox/Switch)
               Expanded(
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      Flexible(
-                        child: Semantics(
-                          checked: remoteOn,
-                          label: '含 4D4Y 全站搜索',
-                          child: InkWell(
-                            key: const Key('ai_search_remote_checkbox'),
-                            borderRadius: BorderRadius.circular(
-                              DejavuThemeTokens.rPill,
-                            ),
-                            onTap: () {
-                              unawaited(HapticFeedback.selectionClick());
-                              widget.onToggleIncludeRemote(!remoteOn);
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 4.5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: remoteOn
-                                    ? tokens.accentAiSoft
-                                    : tokens.bgSurface,
-                                borderRadius: BorderRadius.circular(
-                                  DejavuThemeTokens.rPill,
-                                ),
-                                border: Border.all(
-                                  color: remoteOn
-                                      ? tokens.accentAiBorder
-                                      : tokens.borderStrong,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  Container(
-                                    width: 14,
-                                    height: 14,
-                                    decoration: BoxDecoration(
-                                      color: remoteOn
-                                          ? tokens.accentAi
-                                          : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(3.5),
-                                      border: Border.all(
-                                        color: remoteOn
-                                            ? tokens.accentAi
-                                            : tokens.borderStrong,
-                                        width: 1.3,
-                                      ),
-                                    ),
-                                    child: remoteOn
-                                        ? Icon(
-                                            FLucideIcons.check,
-                                            size: 10,
-                                            color: tokens.inkOnAccent,
-                                          )
-                                        : null,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Flexible(
-                                    child: Text(
-                                      '含 4D4Y 全站搜索',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: type.uiLabel.copyWith(
-                                        fontSize: 11.5,
-                                        fontWeight: remoteOn
-                                            ? FontWeight.w700
-                                            : FontWeight.w500,
-                                        color: remoteOn
-                                            ? tokens.accentAi
-                                            : tokens.inkSecondary,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
+                      Flexible(child: checkboxPill),
                       if (showStatusBadge) ...<Widget>[
                         const SizedBox(width: 8),
                         Flexible(
@@ -632,42 +841,7 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
                 ),
               ),
               const SizedBox(width: 8),
-              // Right cluster: History (N) (New Search lives in the top session header)
-              InkWell(
-                key: _historyBtnKey,
-                onTap: () => unawaited(_showHistoryMenu(context)),
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                child: Container(
-                  key: const Key('ai_search_history_btn'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4.5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.bgSurface,
-                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                    border: Border.all(color: tokens.borderSubtle),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Icon(
-                        FLucideIcons.history,
-                        size: 12.5,
-                        color: tokens.inkSecondary,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '历史 (${widget.history.length})',
-                        style: type.metaMono.copyWith(
-                          fontSize: 11,
-                          color: tokens.inkSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              rightCluster,
             ],
           );
         },
@@ -726,11 +900,6 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
               if (!hasTurns && !isRunning)
                 _buildEmptyState(tokens, type)
               else ...<Widget>[
-                if (session != null &&
-                    session.payload.sources.isNotEmpty) ...<Widget>[
-                  _buildSourceRail(tokens, type, session.payload.sources),
-                  const SizedBox(height: 12),
-                ],
                 if (session != null)
                   for (var i = 0; i < session.qaTurns.length; i++)
                     _buildQaTurn(
@@ -889,92 +1058,6 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
               ),
             ),
           ),
-      ],
-    );
-  }
-
-  Widget _buildSourceRail(
-    DejavuThemeTokens tokens,
-    DejavuTypography type,
-    List<ArtifactSourceEntry> sources,
-  ) {
-    return Column(
-      key: const Key('ai_search_source_rail'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Text(
-          '引用来源 (${sources.length}) · 点击查看证据摘录',
-          style: type.microCaps.copyWith(fontSize: 10, color: tokens.inkMuted),
-        ),
-        const SizedBox(height: 6),
-        SizedBox(
-          height: 30,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: sources.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 6),
-            itemBuilder: (_, idx) {
-              final src = sources[idx];
-              final isWeb = src.origin == ArtifactSourceOrigin.web;
-              final isPost = src.key.startsWith('P');
-              final accent = isWeb
-                  ? tokens.semanticPositive
-                  : (isPost ? tokens.accentAi : tokens.accentPrimary);
-              final active = widget.dockedCitation?.key == src.key;
-              final shortTitle = src.title.length > 14
-                  ? '${src.title.substring(0, 13)}…'
-                  : src.title;
-              return InkWell(
-                key: Key('ai_search_source_chip_${src.key}'),
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-                onTap: () {
-                  unawaited(HapticFeedback.selectionClick());
-                  widget.onUpdateDockedCitation(_citationDataForSource(src));
-                },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: active ? tokens.softTint(accent) : tokens.bgSurface,
-                    borderRadius: BorderRadius.circular(
-                      DejavuThemeTokens.rPill,
-                    ),
-                    border: Border.all(
-                      color: active
-                          ? tokens.softBorder(accent)
-                          : tokens.borderSubtle,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(
-                        '[${src.key}]',
-                        style: type.metaMono.copyWith(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: accent,
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        shortTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: type.uiLabel.copyWith(
-                          fontSize: 11.5,
-                          color: tokens.inkSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
       ],
     );
   }

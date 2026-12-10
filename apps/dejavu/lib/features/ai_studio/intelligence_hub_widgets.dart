@@ -10,9 +10,10 @@ import 'package:material_ui/material_ui.dart';
 import 'ai_studio_ui_bridge.dart';
 
 /// Right-hand (desktop) or modal bottom sheet (compact) Sources Drawer grouping
-/// sources into: 你已读过的原帖 / AI 自主翻读与新发现 / 联网核实来源.
-/// Clicking any source toggles bidirectional prose highlighting (`focusedSourceKey`).
-class IntelligenceSourcesDrawer extends StatelessWidget {
+/// sources into cited vs. discovered groups (or origin groups: 你已读过的原帖 /
+/// AI 自主翻读与新发现 / 联网核实来源), with instant local keyword filtering
+/// when a session accumulates many sources (e.g. 10–100+).
+class IntelligenceSourcesDrawer extends StatefulWidget {
   const IntelligenceSourcesDrawer({
     required this.sources,
     required this.focusedSourceKey,
@@ -20,6 +21,8 @@ class IntelligenceSourcesDrawer extends StatelessWidget {
     required this.onOpenSource,
     required this.onClose,
     this.isSheet = false,
+    this.citedKeys,
+    this.subtitle,
     super.key,
   });
 
@@ -30,68 +33,292 @@ class IntelligenceSourcesDrawer extends StatelessWidget {
   final VoidCallback onClose;
   final bool isSheet;
 
+  /// Optional set of citation keys (`T1`, `P2`, `W1`, ...) actually referenced
+  /// in the rendered answer. When non-empty and a subset of [sources], cited
+  /// sources are surfaced first and the remaining scanned sources are placed in
+  /// a collapsible secondary section so 50–100+ source sessions stay scannable.
+  final Set<String>? citedKeys;
+  final String? subtitle;
+
+  @override
+  State<IntelligenceSourcesDrawer> createState() =>
+      _IntelligenceSourcesDrawerState();
+}
+
+class _IntelligenceSourcesDrawerState extends State<IntelligenceSourcesDrawer> {
+  final TextEditingController _filterCtrl = TextEditingController();
+  bool _showUncited = false;
+
+  @override
+  void dispose() {
+    _filterCtrl.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    final sources = widget.sources;
+    final query = _filterCtrl.text.trim().toLowerCase();
+    final filtered = query.isEmpty
+        ? sources
+        : sources
+              .where(
+                (s) =>
+                    s.key.toLowerCase().contains(query) ||
+                    s.title.toLowerCase().contains(query) ||
+                    s.excerpt.toLowerCase().contains(query) ||
+                    s.meta.toLowerCase().contains(query),
+              )
+              .toList();
 
-    final userRead = sources
+    final citedSet = widget.citedKeys;
+    final splitByCited =
+        query.isEmpty &&
+        citedSet != null &&
+        citedSet.isNotEmpty &&
+        sources.any((s) => citedSet.contains(s.key)) &&
+        sources.any((s) => !citedSet.contains(s.key));
+
+    final citedSources = splitByCited
+        ? filtered.where((s) => citedSet.contains(s.key)).toList()
+        : const <ArtifactSourceEntry>[];
+    final uncitedSources = splitByCited
+        ? filtered.where((s) => !citedSet.contains(s.key)).toList()
+        : const <ArtifactSourceEntry>[];
+
+    final userRead = filtered
         .where((s) => s.origin == ArtifactSourceOrigin.userRead)
         .toList();
-    final discovered = sources
+    final discovered = filtered
         .where((s) => s.origin == ArtifactSourceOrigin.agentDiscovered)
         .toList();
-    final web = sources
+    final web = filtered
         .where((s) => s.origin == ArtifactSourceOrigin.web)
         .toList();
 
-    final body = sources.isEmpty
+    Color accentForOrigin(ArtifactSourceOrigin origin) => switch (origin) {
+      ArtifactSourceOrigin.userRead => tokens.accentPrimary,
+      ArtifactSourceOrigin.agentDiscovered => tokens.accentAi,
+      ArtifactSourceOrigin.web => tokens.semanticPositive,
+    };
+
+    final showFilterBox = sources.length >= 10;
+    final filterBox = showFilterBox
         ? Padding(
-            padding: const EdgeInsets.all(20),
-            child: Text(
-              '当前档案尚未收录引用来源。运行增量更新或发起追问后，所有溯源原帖与外链将在此集中归档。',
-              style: type.quoteBody.copyWith(color: tokens.inkMuted),
+            padding: EdgeInsets.fromLTRB(
+              widget.isSheet ? 0 : 12,
+              widget.isSheet ? 0 : 8,
+              widget.isSheet ? 0 : 12,
+              6,
+            ),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+              decoration: BoxDecoration(
+                color: tokens.bgSubtle,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                border: Border.all(color: tokens.borderSubtle),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Icon(FLucideIcons.search, size: 13, color: tokens.inkMuted),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: TextField(
+                      key: const Key('sources_drawer_filter_input'),
+                      controller: _filterCtrl,
+                      onChanged: (_) => setState(() {}),
+                      style: type.uiLabel.copyWith(fontSize: 12),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        border: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 6),
+                        hintText: '筛选来源标题或编号（如 T14）…',
+                        hintStyle: type.uiLabel.copyWith(
+                          fontSize: 11.5,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (query.isNotEmpty)
+                    InkWell(
+                      onTap: () {
+                        _filterCtrl.clear();
+                        setState(() {});
+                      },
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rPill,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(3),
+                        child: Icon(
+                          FLucideIcons.x,
+                          size: 13,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           )
-        : ListView(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 18),
-            shrinkWrap: isSheet,
-            children: <Widget>[
-              if (userRead.isNotEmpty)
-                _SourceGroupSection(
-                  label: '你已读过的原帖',
-                  accent: tokens.accentPrimary,
-                  items: userRead,
-                  focusedSourceKey: focusedSourceKey,
-                  onToggleFocus: onToggleFocus,
-                  onOpenSource: onOpenSource,
-                ),
-              if (discovered.isNotEmpty)
-                _SourceGroupSection(
-                  label: 'AI 自主翻读与新发现',
-                  accent: tokens.accentAi,
-                  items: discovered,
-                  focusedSourceKey: focusedSourceKey,
-                  onToggleFocus: onToggleFocus,
-                  onOpenSource: onOpenSource,
-                ),
-              if (web.isNotEmpty)
-                _SourceGroupSection(
-                  label: '联网核实来源',
-                  accent: tokens.semanticPositive,
-                  items: web,
-                  focusedSourceKey: focusedSourceKey,
-                  onToggleFocus: onToggleFocus,
-                  onOpenSource: onOpenSource,
-                ),
-            ],
-          );
+        : null;
 
-    if (isSheet) {
+    final Widget listBody;
+    if (sources.isEmpty) {
+      listBody = Padding(
+        padding: const EdgeInsets.all(20),
+        child: Text(
+          '当前档案尚未收录引用来源。运行增量更新或发起追问后，所有溯源原帖与外链将在此集中归档。',
+          style: type.quoteBody.copyWith(color: tokens.inkMuted),
+        ),
+      );
+    } else if (filtered.isEmpty) {
+      listBody = Padding(
+        padding: const EdgeInsets.all(20),
+        child: Text(
+          '未找到匹配「${_filterCtrl.text.trim()}」的来源',
+          style: type.quoteBody.copyWith(color: tokens.inkMuted),
+        ),
+      );
+    } else {
+      listBody = ListView(
+        padding: EdgeInsets.fromLTRB(
+          widget.isSheet ? 0 : 12,
+          6,
+          widget.isSheet ? 0 : 12,
+          18,
+        ),
+        shrinkWrap: widget.isSheet,
+        children: <Widget>[
+          if (splitByCited) ...<Widget>[
+            _SourceGroupSection(
+              label: '正文已引用',
+              accent: tokens.accentAi,
+              items: citedSources,
+              focusedSourceKey: widget.focusedSourceKey,
+              onToggleFocus: widget.onToggleFocus,
+              onOpenSource: widget.onOpenSource,
+              accentResolver: (s) => accentForOrigin(s.origin),
+            ),
+            if (uncitedSources.isNotEmpty) ...<Widget>[
+              InkWell(
+                key: const Key('sources_drawer_toggle_uncited_btn'),
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                onTap: () => setState(() => _showUncited = !_showUncited),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  margin: const EdgeInsets.only(bottom: 8),
+                  decoration: BoxDecoration(
+                    color: tokens.bgSubtle,
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                    border: Border.all(color: tokens.borderSubtle),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          '检索过程收录 · ${uncitedSources.length} 条',
+                          style: type.metaMono.copyWith(
+                            fontSize: 11,
+                            color: tokens.inkSecondary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        _showUncited ? '收起' : '展开',
+                        style: type.metaMono.copyWith(
+                          fontSize: 10.5,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        _showUncited
+                            ? FLucideIcons.chevronUp
+                            : FLucideIcons.chevronDown,
+                        size: 13,
+                        color: tokens.inkMuted,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_showUncited)
+                for (final src in uncitedSources)
+                  _SourceCard(
+                    source: src,
+                    accent: accentForOrigin(src.origin),
+                    focused: widget.focusedSourceKey == src.key,
+                    onTap: () => widget.onToggleFocus(src.key),
+                    onOpen: () => widget.onOpenSource(src),
+                  ),
+            ],
+          ] else ...<Widget>[
+            if (userRead.isNotEmpty)
+              _SourceGroupSection(
+                label: '你已读过的原帖',
+                accent: tokens.accentPrimary,
+                items: userRead,
+                focusedSourceKey: widget.focusedSourceKey,
+                onToggleFocus: widget.onToggleFocus,
+                onOpenSource: widget.onOpenSource,
+              ),
+            if (discovered.isNotEmpty)
+              _SourceGroupSection(
+                label: 'AI 自主翻读与新发现',
+                accent: tokens.accentAi,
+                items: discovered,
+                focusedSourceKey: widget.focusedSourceKey,
+                onToggleFocus: widget.onToggleFocus,
+                onOpenSource: widget.onOpenSource,
+              ),
+            if (web.isNotEmpty)
+              _SourceGroupSection(
+                label: '联网核实来源',
+                accent: tokens.semanticPositive,
+                items: web,
+                focusedSourceKey: widget.focusedSourceKey,
+                onToggleFocus: widget.onToggleFocus,
+                onOpenSource: widget.onOpenSource,
+              ),
+          ],
+        ],
+      );
+    }
+
+    final resolvedSubtitle =
+        widget.subtitle ??
+        (widget.isSheet ? '轻点任意来源可双向高亮正文对应条目' : '点选来源双向聚焦正文');
+
+    if (widget.isSheet) {
+      final maxSheetBodyH = (MediaQuery.sizeOf(context).height * 0.68).clamp(
+        220.0,
+        560.0,
+      );
       return EditorialSheetContainer(
         title: '来源索引（${sources.length}）',
-        subtitle: '轻点任意来源可双向高亮正文对应条目',
-        child: Flexible(child: body),
+        subtitle: resolvedSubtitle,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxSheetBodyH),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                ?filterBox,
+                Flexible(child: listBody),
+              ],
+            ),
+          ),
+        ),
       );
     }
 
@@ -126,7 +353,7 @@ class IntelligenceSourcesDrawer extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        '点选来源双向聚焦正文',
+                        resolvedSubtitle,
                         style: type.metaMono.copyWith(
                           fontSize: 10,
                           color: tokens.inkMuted,
@@ -139,13 +366,14 @@ class IntelligenceSourcesDrawer extends StatelessWidget {
                   key: const Key('sources_drawer_close_btn'),
                   tooltip: '折叠来源抽屉',
                   visualDensity: VisualDensity.compact,
-                  onPressed: onClose,
+                  onPressed: widget.onClose,
                   icon: Icon(FLucideIcons.x, size: 15, color: tokens.inkMuted),
                 ),
               ],
             ),
           ),
-          Expanded(child: body),
+          ?filterBox,
+          Expanded(child: listBody),
         ],
       ),
     );
@@ -160,6 +388,7 @@ class _SourceGroupSection extends StatelessWidget {
     required this.focusedSourceKey,
     required this.onToggleFocus,
     required this.onOpenSource,
+    this.accentResolver,
   });
 
   final String label;
@@ -168,6 +397,7 @@ class _SourceGroupSection extends StatelessWidget {
   final String? focusedSourceKey;
   final ValueChanged<String> onToggleFocus;
   final ValueChanged<ArtifactSourceEntry> onOpenSource;
+  final Color Function(ArtifactSourceEntry src)? accentResolver;
 
   @override
   Widget build(BuildContext context) {
@@ -205,7 +435,7 @@ class _SourceGroupSection extends StatelessWidget {
           for (final src in items)
             _SourceCard(
               source: src,
-              accent: accent,
+              accent: accentResolver?.call(src) ?? accent,
               focused: focusedSourceKey == src.key,
               onTap: () => onToggleFocus(src.key),
               onOpen: () => onOpenSource(src),

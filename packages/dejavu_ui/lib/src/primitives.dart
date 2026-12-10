@@ -463,41 +463,56 @@ class AiCitationChip extends StatelessWidget {
           child: hasSemanticContext
               ? ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 168),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(
-                        code!.trim(),
-                        style: type.metaMono.copyWith(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: fg,
-                        ),
-                      ),
-                      if (voice != EditorialCitationVoice.web) ...<Widget>[
-                        Text(
-                          ' · ',
-                          style: type.metaMono.copyWith(
-                            fontSize: 10.5,
-                            color: fg.withValues(alpha: 0.55),
+                  child: LayoutBuilder(
+                    builder: (context, chipConstraints) {
+                      final row = Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            code!.trim(),
+                            maxLines: 1,
+                            softWrap: false,
+                            style: type.metaMono.copyWith(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: fg,
+                            ),
                           ),
-                        ),
-                      ] else
-                        const SizedBox(width: 3),
-                      Flexible(
-                        child: Text(
-                          contextLabel!.trim(),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: type.uiLabel.copyWith(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                            color: fg,
-                            height: 1.2,
+                          if (voice != EditorialCitationVoice.web) ...<Widget>[
+                            Text(
+                              ' · ',
+                              softWrap: false,
+                              style: type.metaMono.copyWith(
+                                fontSize: 10.5,
+                                color: fg.withValues(alpha: 0.55),
+                              ),
+                            ),
+                          ] else
+                            const SizedBox(width: 3),
+                          Flexible(
+                            child: Text(
+                              contextLabel!.trim(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: type.uiLabel.copyWith(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: fg,
+                                height: 1.2,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                    ],
+                        ],
+                      );
+                      if (chipConstraints.maxWidth < 96) {
+                        return FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: row,
+                        );
+                      }
+                      return row;
+                    },
                   ),
                 )
               : Text(
