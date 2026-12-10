@@ -504,6 +504,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     _sessionSub = adapter.sessionChanges.listen((state) {
       if (state == SessionState.expired && !_handlingExpiry) {
         _handlingExpiry = true;
+        ref.read(boardLatestSnapshotsProvider).clear();
         unawaited(_readFlusher.flushNow());
         _router.go('/login?expired=1');
       } else if (state == SessionState.authenticated) {
@@ -771,6 +772,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
             }
           },
           onLoggedOut: () {
+            ref.read(boardLatestSnapshotsProvider).clear();
             ref.read(selectedThreadProvider.notifier).select(null);
             _router.go('/login');
           },

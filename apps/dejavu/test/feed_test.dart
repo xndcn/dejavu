@@ -2709,4 +2709,625 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'Switching to 增速/热门/精华, velocity sampling, board switches, and remounting from other tabs never refresh or reset 最新 tab state',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(430, 860));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync(
+        'dejavu_feed_latest_preserve_',
+      );
+
+      var fakeClock = DateTime.utc(2026, 12, 10, 12, 0);
+      var latestRound = 0;
+      final fetchLog = <String>[];
+
+      ThreadSummary makeRow(
+        String id,
+        String title, {
+        required int replies,
+        required DateTime lastPostAt,
+        String boardId = '2',
+      }) => ThreadSummary(
+        id: id,
+        boardId: boardId,
+        title: title,
+        authorName: '作者$id',
+        authorId: 'u_$id',
+        createdDate: fakeClock.subtract(const Duration(hours: 6)),
+        replyCount: replies,
+        viewCount: replies * 10,
+        lastPostAt: lastPostAt,
+        lastPosterName: '回帖$id',
+      );
+
+      final adapter = _FeedStubAdapter((boardId, page, mode) async {
+        fetchLog.add('$boardId:p$page:${mode.name}');
+        if (boardId == '6') {
+          return ThreadListPage(
+            boardId: '6',
+            page: page,
+            totalPages: 1,
+            mode: mode,
+            threads: <ThreadSummary>[
+              makeRow(
+                'bs_1',
+                '交易区原帖',
+                replies: 8,
+                lastPostAt: fakeClock.subtract(const Duration(minutes: 15)),
+                boardId: '6',
+              ),
+            ],
+          );
+        }
+        if (mode == ThreadListMode.hot) {
+          return ThreadListPage(
+            boardId: boardId,
+            page: page,
+            totalPages: 1,
+            mode: mode,
+            threads: <ThreadSummary>[
+              makeRow(
+                'hot_1',
+                '热门榜单帖',
+                replies: 200,
+                lastPostAt: fakeClock.subtract(const Duration(minutes: 20)),
+              ),
+            ],
+          );
+        }
+        if (page == 2) {
+          return ThreadListPage(
+            boardId: boardId,
+            page: 2,
+            totalPages: 2,
+            mode: mode,
+            threads: <ThreadSummary>[
+              for (var i = 1; i <= 6; i++)
+                makeRow(
+                  'p2_$i',
+                  '第二页历史帖 $i',
+                  replies: 10 + i,
+                  lastPostAt: fakeClock.subtract(
+                    Duration(hours: 2, minutes: i),
+                  ),
+                ),
+            ],
+          );
+        }
+        latestRound++;
+        if (latestRound == 1) {
+          return ThreadListPage(
+            boardId: boardId,
+            page: 1,
+            totalPages: 2,
+            mode: mode,
+            threads: <ThreadSummary>[
+              for (var i = 1; i <= 12; i++)
+                makeRow(
+                  'p1_$i',
+                  '初始最新帖 $i',
+                  replies: 30 + i,
+                  lastPostAt: fakeClock.subtract(Duration(minutes: i * 5)),
+                ),
+            ],
+          );
+        }
+        // Subsequent latest fetches (e.g. velocity sampling) return newer threads!
+        return ThreadListPage(
+          boardId: boardId,
+          page: 1,
+          totalPages: 2,
+          mode: mode,
+          threads: <ThreadSummary>[
+            makeRow(
+              'sampled_new',
+              '增速采样拉到的新帖',
+              replies: 99,
+              lastPostAt: fakeClock.subtract(const Duration(minutes: 1)),
+            ),
+            makeRow(
+              'p1_1',
+              '初始最新帖 1',
+              replies: 80,
+              lastPostAt: fakeClock.subtract(const Duration(minutes: 2)),
+            ),
+          ],
+        );
+      });
+
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+        policy: const RevalidationPolicy(listFirstPageTtl: Duration.zero),
+        clock: () => fakeClock,
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      addTearDown(() {
+        scheduler.close();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      Future<void> drain() async {
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 30));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+        }
+        await tester.pumpAndSettle();
+      }
+
+      Widget buildHost({required bool showFeed}) => UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
+          home: Scaffold(
+            body: showFeed
+                ? EditorialFeedPane(isWide: false, onOpenThread: (_) {})
+                : const Center(child: Text('OTHER_TAB')),
+          ),
+        ),
+      );
+
+      // 1) Initial mount loads page 1 of 最新.
+      await tester.pumpWidget(buildHost(showFeed: true));
+      await drain();
+      expect(find.text('初始最新帖 1'), findsOneWidget);
+
+      // Scroll down past 80% to trigger page 2 load and keep a non-zero scroll offset.
+      final listCtrl = tester
+          .widget<ListView>(find.byType(ListView))
+          .controller!;
+      listCtrl.jumpTo(listCtrl.position.maxScrollExtent);
+      await drain();
+      expect(fetchLog, contains('2:p2:latest'));
+      // Scroll back up slightly to reveal the Tier 2 sort bar while keeping a non-zero offset.
+      listCtrl.jumpTo(260);
+      await tester.pumpAndSettle();
+      final savedOffset = listCtrl.offset;
+      expect(savedOffset, closeTo(260, 1.0));
+      // 2) Switch to 增速 and sample fresh data -> 增速 sees '增速采样拉到的新帖'.
+      fetchLog.clear();
+      fakeClock = fakeClock.add(const Duration(hours: 1));
+      await tester.tap(find.text('增速'));
+      await drain();
+      expect(fetchLog, isEmpty);
+      await tester.tap(find.byKey(const Key('feed_velocity_sample_button')));
+      await drain();
+      expect(fetchLog, <String>['2:p1:latest']);
+      expect(find.text('增速采样拉到的新帖'), findsOneWidget);
+
+      // 3) Return to 最新 -> MUST NOT refresh or lose page 2 or scroll offset!
+      fetchLog.clear();
+      await tester.tap(find.text('最新'));
+      await drain();
+      expect(fetchLog, isEmpty);
+      expect(find.text('增速采样拉到的新帖'), findsNothing);
+      final restoredCtrl = tester
+          .widget<ListView>(find.byType(ListView))
+          .controller!;
+      expect(restoredCtrl.offset, closeTo(savedOffset, 1.0));
+      // Scroll down to verify page 2 is still loaded without re-fetching.
+      restoredCtrl.jumpTo(restoredCtrl.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(find.text('第二页历史帖 6'), findsOneWidget);
+      expect(fetchLog, isEmpty);
+      restoredCtrl.jumpTo(savedOffset);
+      await tester.pumpAndSettle();
+      // 4) Switch to 热门 and back to 最新 -> still preserved with zero Latest refetch.
+      fetchLog.clear();
+      await tester.tap(find.text('热门'));
+      await drain();
+      expect(find.text('热门榜单帖'), findsOneWidget);
+      fetchLog.clear();
+      await tester.tap(find.text('最新'));
+      await drain();
+      expect(fetchLog, isEmpty);
+      expect(find.text('增速采样拉到的新帖'), findsNothing);
+      expect(
+        tester.widget<ListView>(find.byType(ListView)).controller!.offset,
+        closeTo(savedOffset, 1.0),
+      );
+
+      // 5) Switch to Buy & Sell and back to Discovery -> Discovery 最新 preserved!
+      fetchLog.clear();
+      await tester.tap(find.text('Buy & Sell'));
+      await drain();
+      expect(find.text('交易区原帖'), findsOneWidget);
+      fetchLog.clear();
+      await tester.tap(find.text('Discovery'));
+      await drain();
+      expect(fetchLog, isEmpty);
+      expect(
+        tester.widget<ListView>(find.byType(ListView)).controller!.offset,
+        closeTo(savedOffset, 1.0),
+      );
+
+      // 6) Unmount feed (simulating switching to 情报 / 我的 tab) and remount ->
+      // 最新 state (pages + scroll offset) is STILL preserved without refreshing!
+      fetchLog.clear();
+      await tester.pumpWidget(buildHost(showFeed: false));
+      await tester.pumpAndSettle();
+      expect(find.text('OTHER_TAB'), findsOneWidget);
+      await tester.pumpWidget(buildHost(showFeed: true));
+      await drain();
+      expect(fetchLog, isEmpty);
+      expect(find.text('增速采样拉到的新帖'), findsNothing);
+      expect(
+        tester.widget<ListView>(find.byType(ListView)).controller!.offset,
+        closeTo(savedOffset, 1.0),
+      );
+
+      // 7) Explicit user pull-to-refresh / keyboard R DOES refresh 最新!
+      fetchLog.clear();
+      container.read(feedKeyboardHandleProvider).refresh?.call();
+      await drain();
+      expect(fetchLog, <String>['2:p1:latest']);
+      expect(find.text('增速采样拉到的新帖'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() => db.close());
+    },
+  );
+
+  testWidgets(
+    'Dual-platform latest preservation: desktop keyboard 1/2/j/k + author feed return + subforum no-op + SWR pending pill survive mode & board switches',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 820));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync(
+        'dejavu_feed_dual_platform_',
+      );
+
+      var fakeClock = DateTime.utc(2026, 12, 10, 14, 0);
+      var board2Calls = 0;
+      final fetchLog = <String>[];
+      final finishRevalidate = Completer<void>();
+
+      ThreadSummary row(
+        String id,
+        String title, {
+        required DateTime lastPostAt,
+        String boardId = '2',
+        int replies = 20,
+      }) => ThreadSummary(
+        id: id,
+        boardId: boardId,
+        title: title,
+        authorName: '作者$id',
+        authorId: 'u_$id',
+        createdDate: fakeClock.subtract(const Duration(hours: 8)),
+        replyCount: replies,
+        viewCount: replies * 10,
+        lastPostAt: lastPostAt,
+        lastPosterName: '回帖$id',
+      );
+
+      const subBoard = Board(
+        id: '22',
+        name: '摄影子版',
+        parentId: '2',
+        isSubforum: true,
+      );
+
+      final adapter = _FeedStubAdapter((boardId, page, mode) async {
+        fetchLog.add('$boardId:p$page:${mode.name}');
+        if (boardId == '22') {
+          return ThreadListPage(
+            boardId: '22',
+            page: page,
+            totalPages: 1,
+            mode: mode,
+            threads: <ThreadSummary>[
+              row(
+                'sub_1',
+                '子版摄影作品',
+                boardId: '22',
+                lastPostAt: fakeClock.subtract(const Duration(minutes: 10)),
+              ),
+            ],
+          );
+        }
+        if (boardId == '6') {
+          return ThreadListPage(
+            boardId: '6',
+            page: page,
+            totalPages: 1,
+            mode: mode,
+            threads: <ThreadSummary>[
+              row(
+                'bs_desk_1',
+                '桌面交易区原帖',
+                boardId: '6',
+                lastPostAt: fakeClock.subtract(const Duration(minutes: 12)),
+              ),
+            ],
+          );
+        }
+        board2Calls++;
+        if (board2Calls == 1) {
+          return ThreadListPage(
+            boardId: '2',
+            page: 1,
+            totalPages: 2,
+            mode: mode,
+            subforums: const <Board>[subBoard],
+            threads: <ThreadSummary>[
+              row(
+                'd_1',
+                '桌面初始帖 A',
+                lastPostAt: fakeClock.subtract(const Duration(minutes: 30)),
+              ),
+              row(
+                'd_2',
+                '桌面初始帖 B',
+                lastPostAt: fakeClock.subtract(const Duration(minutes: 45)),
+              ),
+            ],
+          );
+        }
+        if (board2Calls == 2) {
+          await finishRevalidate.future;
+        }
+        return ThreadListPage(
+          boardId: '2',
+          page: 1,
+          totalPages: 2,
+          mode: mode,
+          subforums: const <Board>[subBoard],
+          threads: <ThreadSummary>[
+            row(
+              'd_fresh',
+              'SWR 缓冲的新动态帖',
+              lastPostAt: fakeClock.subtract(const Duration(minutes: 1)),
+              replies: 55,
+            ),
+            row(
+              'd_1',
+              '桌面初始帖 A',
+              lastPostAt: fakeClock.subtract(const Duration(minutes: 30)),
+              replies: 40,
+            ),
+            row(
+              'd_2',
+              '桌面初始帖 B',
+              lastPostAt: fakeClock.subtract(const Duration(minutes: 45)),
+            ),
+          ],
+        );
+      });
+
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+        policy: const RevalidationPolicy(listFirstPageTtl: Duration.zero),
+        clock: () => fakeClock,
+      );
+      // Seed board 2 cache so startup triggers SWR revalidation producing a pending pill.
+      await repo.refreshThreadList('2', page: 1);
+      fakeClock = fakeClock.add(const Duration(minutes: 10));
+      fetchLog.clear();
+
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      addTearDown(() {
+        scheduler.close();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      Future<void> drain({bool settle = true}) async {
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 30));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+        }
+        if (settle) {
+          await tester.pumpAndSettle();
+        } else {
+          await tester.pump();
+        }
+      }
+
+      final opened = <String>[];
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: DejavuKeyboardShortcutsLayer(
+              onOpenCommandPalette: () {},
+              isOnWorkspace: () => true,
+              child: Scaffold(
+                body: EditorialFeedPane(
+                  isWide: true,
+                  onOpenThread: (sel) => opened.add(sel.threadId),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await drain(settle: false);
+      expect(find.text('桌面初始帖 A'), findsOneWidget);
+      finishRevalidate.complete();
+      await drain();
+      expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
+      expect(find.text('SWR 缓冲的新动态帖'), findsNothing);
+
+      // Move desktop keyboard highlight to row #2 ('d_2') via j/j.
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<EditorialFeedRow>(find.byKey(const ValueKey('feed_d_2')))
+            .highlighted,
+        isTrue,
+      );
+
+      // Pressing '1' (openWorkspaceBoard for current board 2) MUST be a no-op!
+      fetchLog.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await drain();
+      expect(fetchLog, isEmpty);
+      expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
+      expect(
+        tester
+            .widget<EditorialFeedRow>(find.byKey(const ValueKey('feed_d_2')))
+            .highlighted,
+        isTrue,
+      );
+
+      // Switch to 增速, sample, then switch back to 最新 -> pending pill & highlight both preserved!
+      fetchLog.clear();
+      fakeClock = fakeClock.add(const Duration(minutes: 45));
+      await tester.tap(find.text('增速'));
+      await drain();
+      expect(fetchLog, isEmpty);
+      await tester.tap(find.byKey(const Key('feed_velocity_sample_button')));
+      await drain();
+      expect(fetchLog, <String>['2:p1:latest']);
+
+      fetchLog.clear();
+      await tester.tap(find.text('最新'));
+      await drain();
+      expect(fetchLog, isEmpty);
+      expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
+      expect(find.text('SWR 缓冲的新动态帖'), findsNothing);
+      expect(
+        tester
+            .widget<EditorialFeedRow>(find.byKey(const ValueKey('feed_d_2')))
+            .highlighted,
+        isTrue,
+      );
+
+      // Open subforum sheet, re-select active parent ('全部（Discovery）') -> no-op!
+      fetchLog.clear();
+      await tester.tap(find.text('Discovery'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('全部（Discovery）'));
+      await drain();
+      expect(fetchLog, isEmpty);
+      expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
+
+      // Switch to subforum '摄影子版' and back to '全部（Discovery）' -> Discovery latest preserved!
+      fetchLog.clear();
+      await tester.tap(find.text('Discovery'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('摄影子版'));
+      await drain();
+      expect(find.text('子版摄影作品'), findsOneWidget);
+      fetchLog.clear();
+      await tester.tap(find.text('摄影子版'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('全部（Discovery）'));
+      await drain();
+      expect(fetchLog, isEmpty);
+      expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
+
+      // Switch to board 6 via shortcut '2', then back to board 2 via '1' -> zero refetch!
+      fetchLog.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+      await drain();
+      expect(find.text('桌面交易区原帖'), findsOneWidget);
+      fetchLog.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await drain();
+      expect(fetchLog, isEmpty);
+      expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
+      expect(
+        tester
+            .widget<EditorialFeedRow>(find.byKey(const ValueKey('feed_d_2')))
+            .highlighted,
+        isTrue,
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() => db.close());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
 }

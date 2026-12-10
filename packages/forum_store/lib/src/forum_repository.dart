@@ -382,10 +382,14 @@ class ForumRepository {
     String? scope,
     ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
+    bool updateListCache = true,
   }) async {
     final genKey = '$boardId:$page';
-    final generation = (_listWriteGeneration[genKey] ?? 0) + 1;
-    _listWriteGeneration[genKey] = generation;
+    int? generation;
+    if (updateListCache && mode == ThreadListMode.latest) {
+      generation = (_listWriteGeneration[genKey] ?? 0) + 1;
+      _listWriteGeneration[genKey] = generation;
+    }
 
     final fresh = await scheduler.schedule(
       () => adapter.fetchThreadList(
@@ -401,9 +405,14 @@ class ForumRepository {
     );
 
     await _registerBoards(fresh);
-    if (mode == ThreadListMode.latest &&
-        _listWriteGeneration[genKey] == generation) {
-      await _saveThreadListPage(fresh);
+    if (mode == ThreadListMode.latest) {
+      if (updateListCache) {
+        if (_listWriteGeneration[genKey] == generation) {
+          await _saveThreadListPage(fresh);
+        }
+      } else {
+        await _saveThreadListPage(fresh, filtered: true);
+      }
     }
     return fresh;
   }

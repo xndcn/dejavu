@@ -19,6 +19,51 @@ import 'feed_row.dart';
 import 'feed_velocity.dart';
 import 'feed_velocity_widgets.dart';
 
+/// Preserved in-memory state of a board's `最新` (`FeedSortMode.latest`) tab so
+/// switching to `热门 / 精华 / 增速`, changing boards, or visiting other
+/// top-level tabs (`情报 / 我的`) never resets loaded pages, scroll position,
+/// highlight index, pinned drawer state, or buffered SWR updates.
+class BoardLatestFeedSnapshot {
+  BoardLatestFeedSnapshot({
+    required this.pages,
+    required this.requestedPages,
+    required this.totalPages,
+    required this.subforums,
+    required this.stickyThreads,
+    required this.pinnedExpanded,
+    required this.scrollOffset,
+    required this.highlightedIndex,
+    this.pendingFreshPage,
+    this.pendingNewCount = 0,
+  });
+
+  final Map<int, List<ThreadSummary>> pages;
+  final Set<int> requestedPages;
+  final int totalPages;
+  final List<Board> subforums;
+  final List<ThreadSummary> stickyThreads;
+  final bool pinnedExpanded;
+  final double scrollOffset;
+  final int highlightedIndex;
+  final ThreadListPage? pendingFreshPage;
+  final int pendingNewCount;
+}
+
+class BoardLatestSnapshotStore {
+  final Map<String, BoardLatestFeedSnapshot> _byBoardId =
+      <String, BoardLatestFeedSnapshot>{};
+
+  BoardLatestFeedSnapshot? get(String boardId) => _byBoardId[boardId];
+  void put(String boardId, BoardLatestFeedSnapshot snapshot) =>
+      _byBoardId[boardId] = snapshot;
+  void remove(String boardId) => _byBoardId.remove(boardId);
+  void clear() => _byBoardId.clear();
+}
+
+final boardLatestSnapshotsProvider = Provider<BoardLatestSnapshotStore>(
+  (ref) => BoardLatestSnapshotStore(),
+);
+
 /// Exposed controller hooks so desktop keyboard shortcuts (`j/k/Enter/r/u`)
 /// can drive the active feed cleanly.
 class FeedKeyboardHandle {
@@ -131,7 +176,10 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   StreamSubscription<Set<String>>? _draftIdsSub;
   Set<String> _draftThreadIds = const <String>{};
   late final Prefetcher _prefetcher;
+  late final BoardLatestSnapshotStore _latestSnapshots;
   String _activeScopeKey = 'feed:2';
+  String _loadedBoardId = '';
+  FeedSortMode _loadedMode = FeedSortMode.latest;
 
   String get _effectiveBoardId =>
       ref.read(activeSubforumIdProvider) ?? ref.read(activeParentBoardProvider);
@@ -148,6 +196,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   void initState() {
     super.initState();
     _prefetcher = ref.read(prefetcherProvider);
+    _latestSnapshots = ref.read(boardLatestSnapshotsProvider);
     _keyboard = ref.read(feedKeyboardHandleProvider);
     _scrollController.addListener(_onScroll);
     final collectionsStore = ref.read(collectionsStoreProvider);
@@ -166,7 +215,16 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         .listen((ids) {
           if (mounted) setState(() => _draftThreadIds = ids);
         });
-    unawaited(_reload(force: false, isStartup: true));
+    _loadedBoardId = _effectiveBoardId;
+    _loadedMode = ref.read(activeFeedModeProvider);
+    if (widget.memberTopics == null &&
+        _loadedMode == FeedSortMode.latest &&
+        _restoreLatestSnapshot(_loadedBoardId, notify: false)) {
+      // Restored preserved `最新` state after returning from another top-level tab;
+      // keep loaded pages, scroll position, and buffered updates untouched.
+    } else {
+      unawaited(_reload(force: false, isStartup: true));
+    }
   }
 
   @override
@@ -198,16 +256,133 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       boardName: boardName,
     );
     if (result == null || !mounted) return;
+    final targetBoardId = result.boardId ?? boardId;
+    _latestSnapshots.remove(targetBoardId);
     unawaited(_reload(force: true, isStartup: false));
     if (result.threadId.isNotEmpty) {
       widget.onOpenThread(
         ThreadSelection(
           threadId: result.threadId,
           locator: const PageNumber(1),
-          boardId: result.boardId ?? boardId,
+          boardId: targetBoardId,
         ),
       );
     }
+  }
+
+  void _saveLatestSnapshot({String? boardId}) {
+    if (widget.memberTopics != null) return;
+    if (_loadedMode != FeedSortMode.latest) return;
+    final key = boardId ?? _loadedBoardId;
+    if (key.isEmpty || _pages.isEmpty) return;
+    final offset = _scrollController.hasClients
+        ? _scrollController.offset
+        : _lastScrollPixels;
+    _latestSnapshots.put(
+      key,
+      BoardLatestFeedSnapshot(
+        pages: <int, List<ThreadSummary>>{
+          for (final entry in _pages.entries)
+            entry.key: List<ThreadSummary>.of(entry.value),
+        },
+        requestedPages: Set<int>.of(_requestedPages),
+        totalPages: _totalPages,
+        subforums: List<Board>.of(_subforums),
+        stickyThreads: List<ThreadSummary>.of(_stickyThreads),
+        pinnedExpanded: _pinnedExpanded,
+        scrollOffset: offset,
+        highlightedIndex: _highlightedIndex,
+        pendingFreshPage: _pendingFreshPage,
+        pendingNewCount: _pendingNewCount,
+      ),
+    );
+  }
+
+  bool _restoreLatestSnapshot(String boardId, {bool notify = true}) {
+    if (widget.memberTopics != null) return false;
+    final snapshot = _latestSnapshots.get(boardId);
+    if (snapshot == null || snapshot.pages.isEmpty) return false;
+
+    _generation++;
+    _progressOp++;
+    unawaited(_firstPageSub?.cancel());
+    _prefetcher.cancelScope(_activeScopeKey);
+    _loadedBoardId = boardId;
+    _loadedMode = FeedSortMode.latest;
+    _firstLoadEmissions = 0;
+    _loadingMore = false;
+    _nextPageFailed = false;
+
+    void apply() {
+      _pages
+        ..clear()
+        ..addAll(<int, List<ThreadSummary>>{
+          for (final entry in snapshot.pages.entries)
+            entry.key: List<ThreadSummary>.of(entry.value),
+        });
+      _requestedPages
+        ..clear()
+        ..addAll(snapshot.requestedPages);
+      _rowKeys.clear();
+      _totalPages = snapshot.totalPages;
+      _subforums = List<Board>.of(snapshot.subforums);
+      _stickyThreads = List<ThreadSummary>.of(snapshot.stickyThreads);
+      _pinnedExpanded = snapshot.pinnedExpanded;
+      _highlightedIndex = snapshot.highlightedIndex;
+      _pendingMemberPage = null;
+      _pendingFreshPage = snapshot.pendingFreshPage;
+      _pendingNewCount = snapshot.pendingNewCount;
+      _initialLoading = false;
+      _networkBusy = false;
+      _velocitySampling = false;
+      _downloadFraction.value = null;
+      _errorMessage = null;
+      _isOffline = false;
+      _scrolledPastTop = snapshot.scrollOffset > 24;
+      _lastScrollPixels = snapshot.scrollOffset;
+      if (_chromeHidden.value) {
+        _chromeHidden.value = false;
+        widget.onScrollChromeVisibilityChanged?.call(false);
+      }
+    }
+
+    if (notify) {
+      setState(apply);
+    } else {
+      apply();
+    }
+    _rewatchMetadataStreams();
+    _scheduleScrollRestore(snapshot.scrollOffset);
+    return true;
+  }
+
+  bool _restoringScroll = false;
+
+  void _scheduleScrollRestore(double targetOffset) {
+    final expectedBoard = _loadedBoardId;
+    final expectedMode = _loadedMode;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_loadedBoardId != expectedBoard || _loadedMode != expectedMode) {
+        return;
+      }
+      if (!_scrollController.hasClients) return;
+      final max = _scrollController.position.maxScrollExtent;
+      final clamped = targetOffset.clamp(0.0, max);
+      _restoringScroll = true;
+      try {
+        if ((_scrollController.offset - clamped).abs() > 0.5) {
+          _scrollController.jumpTo(clamped);
+        }
+      } finally {
+        _restoringScroll = false;
+      }
+      _lastScrollPixels = clamped;
+      final pastTop = clamped > 24;
+      if (pastTop != _scrolledPastTop) {
+        setState(() => _scrolledPastTop = pastTop);
+      }
+    });
   }
 
   void _showBoard() {
@@ -215,11 +390,25 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     if (route != null && !route.isCurrent) {
       route.navigator?.popUntil((entry) => entry == route);
     }
+    final targetBoardId = _effectiveBoardId;
+    final targetMode = ref.read(activeFeedModeProvider);
+    if (targetBoardId == _loadedBoardId &&
+        targetMode == _loadedMode &&
+        (targetMode == FeedSortMode.velocity
+            ? _velocityRanking != null
+            : _pages.isNotEmpty)) {
+      return;
+    }
+    _saveLatestSnapshot();
     _subforums = const [];
     _stickyThreads = const <ThreadSummary>[];
     _pinnedExpanded = false;
     _velocityRanking = null;
     _lastVelocitySampledAt = null;
+    if (targetMode == FeedSortMode.latest &&
+        _restoreLatestSnapshot(targetBoardId)) {
+      return;
+    }
     unawaited(_reload(force: false, isStartup: false));
   }
 
@@ -241,6 +430,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
 
   @override
   void dispose() {
+    _saveLatestSnapshot();
     unawaited(_firstPageSub?.cancel());
     unawaited(_readSub?.cancel());
     unawaited(_summarySub?.cancel());
@@ -330,7 +520,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   }
 
   void _onScroll() {
-    if (!_scrollController.hasClients) return;
+    if (_restoringScroll || !_scrollController.hasClients) return;
     final pos = _scrollController.position;
 
     final pastTop = pos.pixels > 24;
@@ -420,14 +610,18 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     final mode = ref.read(activeFeedModeProvider);
     final isVelocity =
         widget.memberTopics == null && mode == FeedSortMode.velocity;
+    _loadedBoardId = boardId;
+    _loadedMode = mode;
 
     setState(() {
       if (!force) {
         if (!isVelocity) {
           _pages.clear();
           _requestedPages.clear();
+          _rowKeys.clear();
           _stickyThreads = const <ThreadSummary>[];
           _pinnedExpanded = false;
+          _highlightedIndex = -1;
         }
         _initialLoading = !isVelocity || _velocityRanking == null;
       }
@@ -440,7 +634,22 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       _errorMessage = null;
       _isOffline = false;
     });
-
+    if (!force &&
+        _scrollController.hasClients &&
+        _scrollController.offset > 0) {
+      _restoringScroll = true;
+      try {
+        _scrollController.jumpTo(0);
+      } finally {
+        _restoringScroll = false;
+      }
+      _scrolledPastTop = false;
+      _lastScrollPixels = 0;
+      if (_chromeHidden.value) {
+        _chromeHidden.value = false;
+        widget.onScrollChromeVisibilityChanged?.call(false);
+      }
+    }
     final source = widget.memberTopics;
     if (source != null) {
       try {
@@ -549,6 +758,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
               _errorMessage = null;
               _isOffline = false;
             });
+            _saveLatestSnapshot();
             return;
           }
           // Zero order/content changes — silently sync metadata without moving viewport.
@@ -563,6 +773,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
             _errorMessage = null;
             _isOffline = false;
           });
+          _saveLatestSnapshot();
           return;
         }
 
@@ -679,6 +890,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
             page: 1,
             mode: ThreadListMode.latest,
             scope: _scopeKey,
+            updateListCache: false,
             onProgress: (received, total) {
               if (!mounted || gen != _generation || op != _progressOp) return;
               if (total > 0) {
@@ -695,8 +907,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
           if (!mounted || gen != _generation) return;
           setState(() {
             _velocityRanking = ranking;
-            _lastVelocitySampledAt =
-                latestSnapshotTime(ranking) ?? DateTime.now();
+            _lastVelocitySampledAt = latestSnapshotTime(ranking) ?? repo.now;
             _initialLoading = false;
             _velocitySampling = false;
             _networkBusy = false;
@@ -771,6 +982,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       _stickyThreads = page.threads.where((t) => t.isSticky).toList();
     }
     _replaceFirstPage(page.threads, page.totalPages);
+    if (mode == ThreadListMode.latest) {
+      _saveLatestSnapshot();
+    }
   }
 
   void _replaceFirstPage(List<ThreadSummary> rows, int totalPages) {
@@ -785,6 +999,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       _requestedPages
         ..clear()
         ..add(1);
+      _rowKeys.clear();
       _totalPages = totalPages;
       _errorMessage = null;
       _isOffline = false;
@@ -835,6 +1050,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       _pendingFreshPage = null;
       _pendingNewCount = 0;
     });
+    _saveLatestSnapshot();
   }
 
   Future<void> _toggleThreadFavorite(
@@ -938,6 +1154,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         _isOffline = false;
       });
       _rewatchMetadataStreams();
+      _saveLatestSnapshot();
     } catch (error) {
       if (!mounted || gen != _generation) return;
       _requestedPages.remove(nextPage);
@@ -1085,6 +1302,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       }
       return;
     }
+    _saveLatestSnapshot();
     unawaited(HapticFeedback.selectionClick());
     ref.read(activeParentBoardProvider.notifier).set(boardId);
     ref.read(activeSubforumIdProvider.notifier).set(null);
@@ -1094,13 +1312,22 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     _pinnedExpanded = false;
     _velocityRanking = null;
     _lastVelocitySampledAt = null;
+    final targetMode = ref.read(activeFeedModeProvider);
+    if (targetMode == FeedSortMode.latest && _restoreLatestSnapshot(boardId)) {
+      return;
+    }
     unawaited(_reload(force: false, isStartup: false));
   }
 
   void _switchMode(FeedSortMode mode) {
     if (ref.read(activeFeedModeProvider) == mode) return;
+    _saveLatestSnapshot();
     unawaited(HapticFeedback.selectionClick());
     ref.read(activeFeedModeProvider.notifier).set(mode);
+    if (mode == FeedSortMode.latest &&
+        _restoreLatestSnapshot(_effectiveBoardId)) {
+      return;
+    }
     unawaited(_reload(force: false, isStartup: false));
   }
 
@@ -1817,35 +2044,15 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         title: '$parentName 子版块',
         subtitle: '选择子版块或返回主版块',
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-              title: Text('全部（$parentName）'),
-              trailing: activeSub == null
-                  ? Icon(
-                      FLucideIcons.check,
-                      size: 16,
-                      color: tokens.accentPrimary,
-                    )
-                  : null,
-              onTap: () {
-                Navigator.pop(ctx);
-                ref.read(activeSubforumIdProvider.notifier).set(null);
-                ref.read(activeSubforumNameProvider.notifier).set(null);
-                _stickyThreads = const <ThreadSummary>[];
-                _pinnedExpanded = false;
-                _velocityRanking = null;
-                _lastVelocitySampledAt = null;
-                unawaited(_reload(force: false, isStartup: false));
-              },
-            ),
-            for (final sub in _subforums)
+        child: Material(
+          color: Colors.transparent,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-                title: Text(sub.name),
-                trailing: activeSub == sub.id
+                title: Text('全部（$parentName）'),
+                trailing: activeSub == null
                     ? Icon(
                         FLucideIcons.check,
                         size: 16,
@@ -1854,16 +2061,53 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                     : null,
                 onTap: () {
                   Navigator.pop(ctx);
-                  ref.read(activeSubforumIdProvider.notifier).set(sub.id);
-                  ref.read(activeSubforumNameProvider.notifier).set(sub.name);
+                  if (activeSub == null) return;
+                  _saveLatestSnapshot();
+                  ref.read(activeSubforumIdProvider.notifier).set(null);
+                  ref.read(activeSubforumNameProvider.notifier).set(null);
                   _stickyThreads = const <ThreadSummary>[];
                   _pinnedExpanded = false;
                   _velocityRanking = null;
                   _lastVelocitySampledAt = null;
+                  final targetBoardId = _effectiveBoardId;
+                  if (ref.read(activeFeedModeProvider) == FeedSortMode.latest &&
+                      _restoreLatestSnapshot(targetBoardId)) {
+                    return;
+                  }
                   unawaited(_reload(force: false, isStartup: false));
                 },
               ),
-          ],
+              for (final sub in _subforums)
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                  title: Text(sub.name),
+                  trailing: activeSub == sub.id
+                      ? Icon(
+                          FLucideIcons.check,
+                          size: 16,
+                          color: tokens.accentPrimary,
+                        )
+                      : null,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    if (activeSub == sub.id) return;
+                    _saveLatestSnapshot();
+                    ref.read(activeSubforumIdProvider.notifier).set(sub.id);
+                    ref.read(activeSubforumNameProvider.notifier).set(sub.name);
+                    _stickyThreads = const <ThreadSummary>[];
+                    _pinnedExpanded = false;
+                    _velocityRanking = null;
+                    _lastVelocitySampledAt = null;
+                    if (ref.read(activeFeedModeProvider) ==
+                            FeedSortMode.latest &&
+                        _restoreLatestSnapshot(sub.id)) {
+                      return;
+                    }
+                    unawaited(_reload(force: false, isStartup: false));
+                  },
+                ),
+            ],
+          ),
         ),
       ),
     );

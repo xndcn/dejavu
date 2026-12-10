@@ -787,6 +787,71 @@ void main() {
       );
 
       test(
+        'refreshThreadList with updateListCache=false records stat snapshots without overwriting latest list page slots',
+        () async {
+          adapter.onList = (boardId, page, mode) async => ThreadListPage(
+            boardId: boardId,
+            page: page,
+            totalPages: 5,
+            mode: mode,
+            threads: <ThreadSummary>[
+              _makeSummary('old_1', boardId: boardId, replies: 10),
+              _makeSummary('old_2', boardId: boardId, replies: 20),
+            ],
+          );
+          await repo.refreshThreadList('2', page: 1);
+          final initialMeta = await db.select(db.threadMetaTable).get();
+          final initialFetchedAt = initialMeta
+              .firstWhere((r) => r.threadId == 'old_1')
+              .listFetchedAtMs;
+
+          // Velocity sampling or background daily delta sync fetches fresh page 1
+          // with updateListCache=false: snapshots & thread_meta update, but
+          // listPage / listTotalPages / listFetchedAtMs remain untouched.
+          now = now.add(const Duration(minutes: 30));
+          adapter.onList = (boardId, page, mode) async => ThreadListPage(
+            boardId: boardId,
+            page: page,
+            totalPages: 6,
+            mode: mode,
+            threads: <ThreadSummary>[
+              _makeSummary('brand_new', boardId: boardId, replies: 5),
+              _makeSummary('old_1', boardId: boardId, replies: 42),
+            ],
+          );
+          await repo.refreshThreadList('2', page: 1, updateListCache: false);
+
+          final cached = await repo.watchThreadList('2').first;
+          expect(
+            cached.threads.map((t) => t.id).toList(),
+            unorderedEquals(<String>['old_1', 'old_2']),
+          );
+          expect(cached.totalPages, 5);
+
+          final metaAfter = await db.select(db.threadMetaTable).get();
+          final old1 = metaAfter.firstWhere((r) => r.threadId == 'old_1');
+          final old2 = metaAfter.firstWhere((r) => r.threadId == 'old_2');
+          final brandNew = metaAfter.firstWhere(
+            (r) => r.threadId == 'brand_new',
+          );
+          expect(old1.listPage, 1);
+          expect(old1.listFetchedAtMs, initialFetchedAt);
+          expect(old1.replyCount, 42);
+          expect(old2.listPage, 1);
+          expect(brandNew.listPage, isNull);
+          expect(brandNew.listFetchedAtMs, isNull);
+
+          final snaps = await repo.loadStatSnapshots(<String>[
+            'old_1',
+            'brand_new',
+          ]);
+          expect(snaps['old_1']?.length, 2);
+          expect(snaps['old_1']!.last.replyCount, 42);
+          expect(snaps['brand_new']?.length, 1);
+        },
+      );
+
+      test(
         'reconciles edits/deletions, suppresses overlapping pages, and upgrades via reparser',
         () async {
           adapter.onPage = (tid, at) async {

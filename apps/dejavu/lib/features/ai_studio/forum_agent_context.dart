@@ -417,6 +417,7 @@ class ForumAgentContext extends AgentForumContext {
         priority: RequestPriority.prefetch,
         scope: 'daily_delta',
         cancellation: cancelToken,
+        updateListCache: false,
       ),
     );
     return ok;
