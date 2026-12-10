@@ -439,9 +439,16 @@ void main() {
                 viewportEndProgress: 0.3,
                 currentPage: 1,
                 scrollingPulse: pulse,
-                onJump: ({required page, postId, floor, required progress}) {
-                  jumpedPostId = postId;
-                },
+                onJump:
+                    ({
+                      required page,
+                      postId,
+                      floor,
+                      required progress,
+                      withinPostFraction,
+                    }) {
+                      jumpedPostId = postId;
+                    },
                 onDwellPrefetchPage: (_, _) async {},
                 onOpenSnapshot: (note) => openedSnapshot = note,
               ),

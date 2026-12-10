@@ -23,6 +23,7 @@ typedef MinimapJumpCallback =
       String? postId,
       int? floor,
       required double progress,
+      double? withinPostFraction,
     });
 
 /// Callback triggered after dwelling 500ms on an uncached page in slow mode.
@@ -45,9 +46,12 @@ typedef MinimapOpenHighlightCallback =
 ///   supporting `always` and `hover` visibility modes, hover live preview,
 ///   click-to-jump, drag-to-scrub, left-pull or `Shift` slow magnifier, and `Esc` cancel.
 /// - Mobile (`!isWide`): hidden while reading; reveals a compact right-edge handle
-///   while scrolling (pure page number for multi-page threads, 3-line dial capsule
-///   for single-page threads), expands to a fixed `50px` track (`8px` macro spine +
-///   `42px` canvas) on touch drag with left-pull slow magnifier and 60ms lift stabilizer.
+///   that tracks reading progress along the full rail height while scrolling (pure
+///   page number for multi-page threads, 3-line dial capsule for single-page threads),
+///   expands to a fixed `50px` track (`8px` macro spine + `42px` canvas) anchored at
+///   a stable vertical dock frame on hold/drag (auto-collapses on release) or pins
+///   open on a quick tap until tapping outside, with direct tap/drag scrubbing,
+///   left-pull slow magnifier, and 60ms lift stabilizer.
 class ThreadMinimapOverlay extends StatefulWidget {
   const ThreadMinimapOverlay({
     required this.snapshot,
@@ -71,8 +75,9 @@ class ThreadMinimapOverlay extends StatefulWidget {
     this.now,
     this.dwellDuration = const Duration(milliseconds: 500),
     this.mobileHandleHideDelay = const Duration(milliseconds: 1800),
+    this.mobileLongPressThreshold = const Duration(milliseconds: 240),
+    this.mobileTopInset = 0.0,
   });
-
   final ThreadMinimapSnapshot snapshot;
   final bool isWide;
   final ReaderMinimapDesktopMode desktopMode;
@@ -97,6 +102,15 @@ class ThreadMinimapOverlay extends StatefulWidget {
   final Duration dwellDuration;
   final Duration mobileHandleHideDelay;
 
+  /// Maximum press duration (without dragging) on the collapsed mobile handle
+  /// that is treated as a quick tap to pin the minimap open instead of a
+  /// press-and-hold that collapses on release.
+  final Duration mobileLongPressThreshold;
+
+  /// Reserved top inset on mobile (e.g. SafeArea top + reader header height)
+  /// when the minimap overlay is mounted at the full reader frame height so
+  /// hiding/showing the auto-hiding header never shifts the minimap's Y bounds.
+  final double mobileTopInset;
   @override
   State<ThreadMinimapOverlay> createState() => ThreadMinimapOverlayState();
 }
@@ -123,13 +137,16 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
   Timer? _hoverCollapseTimer;
 
   bool _mobileHandleVisible = false;
+  bool _mobilePinned = false;
   Timer? _mobileHandleTimer;
+  Timer? _mobileHoldTimer;
+  bool _mobileHoldElapsed = false;
+  bool _mobileScrubStartedFromPinned = false;
 
   bool _dragging = false;
   bool _slowMode = false;
   bool _shiftHeld = false;
   bool _cancelledByEsc = false;
-
   // Coordinates relative to the overlay box (dock floating island & full rail).
   double _dockTop = 12;
   double _dockHeight = 320;
@@ -171,6 +188,9 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
   /// Whether a scrub drag is currently active (used by keyboard Esc handling).
   bool get isDragging => _dragging;
 
+  /// Whether the mobile minimap is currently pinned open after a quick tap.
+  bool get isMobilePinned => _mobilePinned;
+
   double get _trackWidth =>
       widget.isWide ? _desktopTrackWidth : _mobileTrackWidth;
   double get _spineWidth =>
@@ -184,7 +204,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
   bool get _isInteractiveVisible => _dragging || _desktopHoveringRail;
 
   bool get _trackExpanded {
-    if (!widget.isWide) return _dragging;
+    if (!widget.isWide) return _dragging || _mobilePinned;
     if (widget.desktopMode == ReaderMinimapDesktopMode.always) return true;
     return _dragging || _desktopHoverExpanded;
   }
@@ -196,22 +216,30 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     setState(() => _bookmarkDirectoryOpen = true);
   }
 
-  /// Cancels an active scrub drag or closes open bookmark directory (on `Esc`).
+  /// Cancels an active scrub drag, closes open bookmark directory, or dismisses
+  /// a pinned mobile minimap (on `Esc`).
   bool cancelActiveScrub() {
     if (_bookmarkDirectoryOpen) {
       setState(() => _bookmarkDirectoryOpen = false);
       return true;
     }
-    if (!_dragging) return false;
-    _cancelDwellPrefetch();
-    _lensAnimController.value = 0.0;
-    setState(() {
-      _dragging = false;
-      _slowMode = false;
-      _cancelledByEsc = true;
-      _releaseStabilizer.clear();
-    });
-    return true;
+    if (_dragging) {
+      _mobileHoldTimer?.cancel();
+      _cancelDwellPrefetch();
+      _lensAnimController.value = 0.0;
+      setState(() {
+        _dragging = false;
+        _slowMode = false;
+        _cancelledByEsc = true;
+        _releaseStabilizer.clear();
+      });
+      return true;
+    }
+    if (_mobilePinned) {
+      _dismissMobilePinned();
+      return true;
+    }
+    return false;
   }
 
   @override
@@ -262,6 +290,9 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
         !_desktopHoveringRail) {
       _desktopHoverExpanded = false;
     }
+    if (widget.isWide && _mobilePinned) {
+      _mobilePinned = false;
+    }
   }
 
   @override
@@ -270,10 +301,21 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _hoverCollapseTimer?.cancel();
     _mobileHandleTimer?.cancel();
+    _mobileHoldTimer?.cancel();
     _cancelDwellPrefetch();
     _dwellProgressController.dispose();
     _lensAnimController.dispose();
     super.dispose();
+  }
+
+  void _dismissMobilePinned() {
+    if (!_mobilePinned) return;
+    _mobileHoldTimer?.cancel();
+    setState(() {
+      _mobilePinned = false;
+      _bookmarkDirectoryOpen = false;
+    });
+    _onReaderScrolled();
   }
 
   void _onReaderScrolled() {
@@ -283,7 +325,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
       setState(() => _mobileHandleVisible = true);
     }
     _mobileHandleTimer = Timer(widget.mobileHandleHideDelay, () {
-      if (mounted && !_dragging) {
+      if (mounted && !_dragging && !_mobilePinned) {
         setState(() => _mobileHandleVisible = false);
       }
     });
@@ -292,7 +334,8 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
   bool _handleKeyEvent(KeyEvent event) {
     if (!mounted) return false;
     final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.escape && _dragging) {
+    if (key == LogicalKeyboardKey.escape &&
+        (_dragging || _bookmarkDirectoryOpen || _mobilePinned)) {
       cancelActiveScrub();
       return true;
     }
@@ -324,10 +367,10 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
       }
     } else {
       _cancelDwellPrefetch();
-      // On mobile, re-anchor fast scrubbing at the current pointer & progress
-      // so returning right from slow mode stays seamlessly continuous without
-      // snapping back to the pre-slow vertical offset.
-      if (!widget.isWide) {
+      // On mobile handle-drag, re-anchor fast scrubbing at the current pointer
+      // & progress so returning right from slow mode stays seamlessly continuous
+      // without snapping back to the pre-slow vertical offset.
+      if (!widget.isWide && !_mobileScrubStartedFromPinned) {
         _mobileGrabAnchorY = _pointerY;
         _mobileGrabAnchorProgress = _activeProgress;
       }
@@ -355,10 +398,12 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     Offset localPos,
     double overlayWidth, {
     double? initialProgressOverride,
+    bool fromMobilePinned = false,
   }) {
     _cancelledByEsc = false;
     _hoverCollapseTimer?.cancel();
     _mobileHandleTimer?.cancel();
+    _mobileHoldTimer?.cancel();
     _releaseStabilizer.clear();
     final now = DateTime.now();
     _pointerY = localPos.dy;
@@ -371,6 +416,15 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     _mobileGrabAnchorY = _pointerY;
     _mobileGrabAnchorProgress = progress;
     _mobileHasMoved = false;
+    _mobileScrubStartedFromPinned = !widget.isWide && fromMobilePinned;
+    _mobileHoldElapsed = false;
+    if (!widget.isWide && !fromMobilePinned) {
+      _mobileHoldTimer = Timer(widget.mobileLongPressThreshold, () {
+        if (mounted && _dragging) {
+          _mobileHoldElapsed = true;
+        }
+      });
+    }
     final initialShift =
         widget.isWide && HardwareKeyboard.instance.isShiftPressed;
     _shiftHeld = initialShift;
@@ -398,7 +452,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
   }
 
   double _fastProgressForY(double overlayY) {
-    if (!widget.isWide) {
+    if (!widget.isWide && !_mobileScrubStartedFromPinned) {
       return (_mobileGrabAnchorProgress +
               (overlayY - _mobileGrabAnchorY) / _bodyHeight)
           .clamp(0.0, 1.0);
@@ -452,9 +506,20 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
 
   void _endScrub(double overlayWidth, {required bool commit}) {
     if (!_dragging) return;
+    _mobileHoldTimer?.cancel();
     final wasSlow = _slowMode;
+    final fromMobilePinned = _mobileScrubStartedFromPinned;
+    final pinOnQuickHandleTap =
+        !widget.isWide &&
+        !fromMobilePinned &&
+        commit &&
+        !_cancelledByEsc &&
+        !_mobileHasMoved &&
+        !_mobileHoldElapsed;
     final shouldCommit =
-        commit && !_cancelledByEsc && (widget.isWide || _mobileHasMoved);
+        commit &&
+        !_cancelledByEsc &&
+        (widget.isWide || fromMobilePinned || _mobileHasMoved);
     final now = DateTime.now();
     MinimapPointerTarget finalTarget;
     if (!widget.isWide) {
@@ -481,6 +546,10 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     setState(() {
       _dragging = false;
       _slowMode = false;
+      if (pinOnQuickHandleTap) {
+        _mobilePinned = true;
+        _mobileHandleVisible = true;
+      }
     });
 
     if (widget.isWide &&
@@ -504,12 +573,17 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
           postId: finalTarget.post?.post.id,
           floor: finalTarget.post?.displayFloor,
           progress: finalTarget.progress,
+          withinPostFraction: finalTarget.supportsWithinPostPositioning
+              ? finalTarget.withinPostFraction
+              : null,
         );
       }
     }
     _cancelledByEsc = false;
+    _mobileScrubStartedFromPinned = false;
+    _mobileHoldElapsed = false;
 
-    if (!widget.isWide) {
+    if (!widget.isWide && !_mobilePinned) {
       _onReaderScrolled();
     }
   }
@@ -1112,7 +1186,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
         // Always keep `viewportStartProgress` clamped cleanly in [0, 1].
         final liveStart = widget.viewportStartProgress.clamp(0.0, 1.0);
         final liveEnd = widget.viewportEndProgress.clamp(liveStart, 1.0);
-        final topMargin = widget.isWide ? 14.0 : 12.0;
+        final topMargin = widget.isWide ? 14.0 : 12.0 + widget.mobileTopInset;
         final bottomMargin = widget.isWide ? 14.0 : 76.0;
         final availHeight = math.max(
           140.0,
@@ -1136,19 +1210,19 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
           40.0,
           _dockHeight - _headerHeight - footerHeight,
         );
-
         final target = widget.snapshot.resolveProgress(_activeProgress);
         final lensSlice = _slowMode
             ? widget.snapshot.buildLensSlice(
                 target,
                 maxRows: optical.dynamicMaxRows,
+                bodyHeight: bodyHeight,
                 now: now,
               )
             : null;
 
         // Compute B3 inline magnifier vertical geometry (strictly >= 1.85x).
         final lensHeight = lensSlice != null
-            ? optical.computeLensHeight(lensSlice.entries.length)
+            ? optical.computeLensHeight(lensSlice.rowCount)
             : optical.maxLoupeHeight;
         final pointerBodyY = (_activeProgress * bodyHeight).clamp(
           0.0,
@@ -1235,6 +1309,17 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
         return Stack(
           clipBehavior: Clip.none,
           children: <Widget>[
+            // 0. Outside-tap backdrop while mobile minimap is pinned open.
+            if (!widget.isWide && _mobilePinned && !_dragging)
+              Positioned.fill(
+                child: GestureDetector(
+                  key: const Key('minimap_mobile_pinned_backdrop'),
+                  behavior: HitTestBehavior.translucent,
+                  onTap: _dismissMobilePinned,
+                  child: const SizedBox.expand(),
+                ),
+              ),
+
             // 1. Frosted date column (`S1 + 随镜收缩`): mounted ONLY when active.
             if (_isInteractiveVisible)
               _buildFrostedDateRail(
@@ -1717,25 +1802,24 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     required double viewportStart,
     required double viewportEnd,
   }) {
-    // Collapsed edge handle covers the full available reading height (0..100%),
-    // then smoothly expands into the centered H1 floating dock on touch drag.
-    final isSingleFloor =
-        widget.snapshot.isSinglePage &&
-        widget.snapshot.allCachedEntries.length <= 1;
+    // Collapsed edge handle tracks live reading progress along the full rail
+    // height (including within a single long post), while the expanded track
+    // dock stays anchored at a fixed vertical frame regardless of header chrome.
     final span = (viewportEnd - viewportStart).clamp(0.0, 1.0);
     final scrollable = 1.0 - span;
-    final handleProgress = isSingleFloor || scrollable <= 0.001
+    final handleProgress = scrollable <= 0.001
         ? 0.0
         : (viewportStart / scrollable).clamp(0.0, 1.0).toDouble();
     final maxTopOffset = math.max<double>(0.0, _fullRailHeight - 54);
     final topPos = (_fullRailTop + handleProgress * maxTopOffset).toDouble();
-    final grabProgress = isSingleFloor
-        ? 0.0
+    final grabProgress = scrollable <= 0.001
+        ? viewportStart.clamp(0.0, 1.0).toDouble()
         : (viewportStart + span * handleProgress).clamp(0.0, 1.0).toDouble();
 
-    final boxTop = _dragging ? _dockTop : topPos;
-    final boxWidth = _dragging ? _trackWidth : 44.0;
-    final boxHeight = _dragging ? _dockHeight : 54.0;
+    final showTrack = _dragging || _mobilePinned;
+    final boxTop = showTrack ? _dockTop : topPos;
+    final boxWidth = showTrack ? _trackWidth : 44.0;
+    final boxHeight = showTrack ? _dockHeight : 54.0;
 
     return Positioned(
       top: boxTop,
@@ -1752,17 +1836,34 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
         },
         child: RawGestureDetector(
           key: const Key('reader_minimap_mobile_handle'),
-          behavior: _dragging
+          behavior: showTrack
               ? HitTestBehavior.opaque
               : HitTestBehavior.translucent,
           gestures: <Type, GestureRecognizerFactory>{
             _EagerScrubPanRecognizer:
                 GestureRecognizerFactoryWithHandlers<_EagerScrubPanRecognizer>(
-                  () =>
-                      _EagerScrubPanRecognizer()
-                        ..dragStartBehavior = DragStartBehavior.down,
+                  () => _EagerScrubPanRecognizer(
+                    shouldClaimPointer: (globalPosition) {
+                      if (!_mobilePinned || _footerHeight <= 0) {
+                        return true;
+                      }
+                      final overlayPos = _globalToOverlayLocal(globalPosition);
+                      return overlayPos.dy <
+                          _dockTop + _dockHeight - _footerHeight;
+                    },
+                  )..dragStartBehavior = DragStartBehavior.down,
                   (_EagerScrubPanRecognizer instance) {
                     instance
+                      ..shouldClaimPointer = (globalPosition) {
+                        if (!_mobilePinned || _footerHeight <= 0) {
+                          return true;
+                        }
+                        final overlayPos = _globalToOverlayLocal(
+                          globalPosition,
+                        );
+                        return overlayPos.dy <
+                            _dockTop + _dockHeight - _footerHeight;
+                      }
                       ..onDown = (details) {
                         final overlayPos = _globalToOverlayLocal(
                           details.globalPosition,
@@ -1770,7 +1871,10 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                         _startScrub(
                           overlayPos,
                           overlayWidth,
-                          initialProgressOverride: grabProgress,
+                          initialProgressOverride: _mobilePinned
+                              ? null
+                              : grabProgress,
+                          fromMobilePinned: _mobilePinned,
                         );
                       }
                       ..onStart = (_) {}
@@ -1789,7 +1893,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                   },
                 ),
           },
-          child: _dragging
+          child: showTrack
               ? AnimatedContainer(
                   duration: dockAnimDuration,
                   curve: Curves.easeOutQuart,
@@ -1802,7 +1906,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                     lensTopInBody: lensTopInBody,
                     lensBottomInBody: lensBottomInBody,
                     lensSlice: lensSlice,
-                    elevated: true,
+                    elevated: _dragging,
                     viewportStart: viewportStart,
                     viewportEnd: viewportEnd,
                   ),
@@ -2040,6 +2144,18 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
 /// underlying vertical `CustomScrollView` (and receives both vertical scrub and
 /// horizontal left-pull movements cleanly).
 class _EagerScrubPanRecognizer extends PanGestureRecognizer {
+  _EagerScrubPanRecognizer({this.shouldClaimPointer});
+
+  bool Function(Offset globalPosition)? shouldClaimPointer;
+
+  @override
+  bool isPointerAllowed(PointerEvent event) {
+    if (shouldClaimPointer != null && !shouldClaimPointer!(event.position)) {
+      return false;
+    }
+    return super.isPointerAllowed(event);
+  }
+
   @override
   void addAllowedPointer(PointerDownEvent event) {
     super.addAllowedPointer(event);
@@ -2311,8 +2427,15 @@ class _ThreadMinimapPainter extends CustomPainter {
         }
       } else {
         for (final entry in slot.posts) {
+          final rowTop = entry.startProgress * rect.height;
           final rowH = (entry.endProgress - entry.startProgress) * rect.height;
-          final y = entry.globalProgress * rect.height;
+          // For tall floor cards (e.g. a single-floor essay or a long post in a
+          // 2–3 floor thread), anchor floor-level OP/AI markers near the top of
+          // the floor rather than floating at 50% mid-article; place highlight
+          // clips at the actual highlighted segment's vertical position.
+          final floorAnchorY = rowH >= 36.0
+              ? math.min(rowTop + 7.0, rect.bottom - 3.0)
+              : entry.globalProgress * rect.height;
           final alpha = (!snapshot.hasAuthorFilter || entry.matchesFilter)
               ? 1.0
               : 0.24;
@@ -2323,11 +2446,24 @@ class _ThreadMinimapPainter extends CustomPainter {
                     entry.highlightColors.first,
                   )
                 : tokens.accentPrimary;
+            var bookmarkY = floorAnchorY;
+            if (rowH >= 36.0 && entry.segments.isNotEmpty) {
+              for (final seg in entry.segments) {
+                if (seg.highlightColor != null) {
+                  final mid = (seg.startFraction + seg.endFraction) * 0.5;
+                  bookmarkY = (rowTop + mid * rowH).clamp(
+                    rowTop + 3.0,
+                    math.max(rowTop + 3.0, rowTop + rowH - 3.0),
+                  );
+                  break;
+                }
+              }
+            }
             final clipH = math.max(2.6, math.min(rowH * 0.82, 5.0));
             _paintLeftBookmarkClip(
               canvas: canvas,
               leftX: rect.left,
-              centerY: y,
+              centerY: bookmarkY,
               clipColor: clipColor,
               hasNote: entry.hasAnyNote,
               alpha: alpha,
@@ -2337,7 +2473,7 @@ class _ThreadMinimapPainter extends CustomPainter {
               _paintMultiColorSpineDots(
                 canvas: canvas,
                 leftX: rect.left + 1.2,
-                topY: y + clipH * 0.5 + 1.6,
+                topY: bookmarkY + clipH * 0.5 + 1.6,
                 maxBottomY: rect.bottom - 1.0,
                 colors: entry.highlightColors,
                 alpha: alpha,
@@ -2357,7 +2493,7 @@ class _ThreadMinimapPainter extends CustomPainter {
             final opW = math.max(2.0, opRight - opLeft);
             canvas.drawRRect(
               RRect.fromRectAndRadius(
-                Rect.fromLTWH(opLeft, y - 0.9, opW, 1.8),
+                Rect.fromLTWH(opLeft, floorAnchorY - 0.9, opW, 1.8),
                 const Radius.circular(0.8),
               ),
               opPaint,
@@ -2365,7 +2501,11 @@ class _ThreadMinimapPainter extends CustomPainter {
           }
           if (entry.isAiCited) {
             aiPaint.color = tokens.accentAi.withValues(alpha: alpha);
-            canvas.drawCircle(Offset(rect.right - 2.1, y), 1.4, aiPaint);
+            canvas.drawCircle(
+              Offset(rect.right - 2.1, floorAnchorY),
+              1.4,
+              aiPaint,
+            );
           }
         }
       }
@@ -2565,12 +2705,15 @@ class _ThreadMinimapPainter extends CustomPainter {
   }
 
   /// Unified 3-tier adaptive editorial miniature painter shared by both the
-  /// main minimap and the B3 inline magnifier:
-  /// - Tier 1 (`rowH >= 15.5px`): Broadsheet miniature card (OP spine / squircle
-  ///   avatar, 2–4 staggered paragraph lines, up to 3 mini photo tiles, AI dot,
-  ///   and subtle `0.75px` bottom hairline).
-  /// - Tier 2 (`6.5px <= rowH < 15.5px`): Weighted 1–2 line micro-block with
-  ///   proportional `4.5px` left bar, right image chip, and AI dot.
+  /// main minimap and the B3 inline magnifier with a consistent typographic
+  /// grid (fixed avatar/swatch column width and uniform stroke thickness across
+  /// floors of different heights):
+  /// - Tier 1 (`rowH >= 15.5px`): Broadsheet miniature card (OP spine / uniform
+  ///   `5.5×5.5` squircle avatar, uniform `1.8px` paragraph lines, up to 3 mini
+  ///   photo tiles, and subtle `0.75px` bottom hairline).
+  /// - Tier 2 (`6.5px <= rowH < 15.5px`): Weighted 1–2 line micro-block sharing
+  ///   the same left column alignment, uniform avatar/swatch cap (`<= 5.5px`),
+  ///   and uniform `1.8px` text strokes.
   /// - Tier 3 (`rowH < 6.5px`): High-density semantic ribbon (`>= 1.2px`) for
   ///   150–500+ floor threads.
   void _paintFloorBlock({
@@ -2588,6 +2731,16 @@ class _ThreadMinimapPainter extends CustomPainter {
     final swatchColor = entry.isOp
         ? tokens.accentPrimary
         : minimapAuthorSwatchColor(tokens, entry.post.authorId);
+
+    // Shared typographic rhythm constants across Tiers 1–2 so mixed short/long
+    // floors align on one vertical column with uniform avatar & text stroke
+    // weight instead of swelling/shrinking per floor height.
+    const padL = 3.0;
+    const padR = 3.0;
+    const uniformAvatarSize = 5.5;
+    const uniformLineH = 1.8;
+    const uniformLineStep = 3.4;
+    const uniformTextLeft = padL + uniformAvatarSize + 2.5; // +11.0px column
 
     // Tier 1: Editorial miniature card (`rowH >= 15.5px`).
     if (rowH >= 15.5) {
@@ -2609,8 +2762,6 @@ class _ThreadMinimapPainter extends CustomPainter {
       }
 
       const padV = 2.6;
-      const padL = 3.0;
-      const padR = 3.0;
       final contentTop = rowRect.top + padV;
       final contentBottom = math.max(
         contentTop + 6.0,
@@ -2618,7 +2769,8 @@ class _ThreadMinimapPainter extends CustomPainter {
       );
       final contentH = contentBottom - contentTop;
 
-      // Left visual anchor: full-height 2.6px OP spine or rounded square avatar.
+      // Left visual anchor: full-height 2.6px OP spine or uniform 5.5×5.5
+      // rounded square avatar aligned on the shared left column.
       double textLeft;
       if (entry.isOp) {
         fillPaint.color = tokens.accentPrimary.withValues(alpha: alpha);
@@ -2631,53 +2783,90 @@ class _ThreadMinimapPainter extends CustomPainter {
         );
         textLeft = rowRect.left + padL + 5.2;
       } else {
-        final avatarSize = (rowH * 0.28).clamp(5.0, 7.5);
         fillPaint.color = swatchColor.withValues(alpha: alpha);
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             Rect.fromLTWH(
               rowRect.left + padL,
               contentTop + 0.4,
-              avatarSize,
-              avatarSize,
+              uniformAvatarSize,
+              uniformAvatarSize,
             ),
-            const Radius.circular(1.6),
+            const Radius.circular(1.5),
           ),
           fillPaint,
         );
-        textLeft = rowRect.left + padL + avatarSize + 3.0;
+        textLeft = rowRect.left + uniformTextLeft;
       }
-
       final availTextW = math.max(4.0, rowRect.right - padR - textLeft);
-      final hasImages = entry.imageCount > 0;
-      final photoStripH = hasImages ? (contentH * 0.30).clamp(3.6, 5.6) : 0.0;
-      final photoGap = hasImages ? 2.4 : 0.0;
-      final textAreaH = math.max(3.5, contentH - photoStripH - photoGap);
-
-      // Draw 2–4 staggered miniature paragraph lines (shortened final line).
-      final desiredLines = (2 + (entry.textWeight * 2.2).floor()).clamp(2, 4);
-      final maxFitLines = math.max(1, ((textAreaH + 1.6) / 3.4).floor());
-      final lineCount = math.min(desiredLines, maxFitLines);
-      final lineH = (rowH >= 22.0) ? 1.9 : 1.7;
-      // Keep tight editorial line leading (<= 4.2px) so tall hero/5-floor cards
-      // read as a compact typeset paragraph rather than floating bars spread
-      // across the entire card height.
-      final lineStep = lineCount <= 1
-          ? 0.0
-          : math.min(4.2, math.max(2.8, (textAreaH - lineH) / (lineCount - 1)));
-      final linesBlockH = lineH + (lineCount - 1) * lineStep;
-      final totalVisualH =
-          linesBlockH + (hasImages ? photoGap + photoStripH : 0.0);
-      final blockStartY =
-          contentTop + math.max(0.0, (contentH - totalVisualH) * 0.32);
-
       final baseLineColor = isFocused
           ? tokens.inkPrimary.withValues(alpha: 0.68 * alpha)
           : entry.isOp
           ? tokens.accentPrimary.withValues(alpha: 0.46 * alpha)
           : tokens.borderStrong.withValues(alpha: 0.56 * alpha);
 
-      // Subtle deterministic width variation so lines read like real broadsheet
+      // When a floor occupies generous vertical height (e.g. single-floor essay
+      // or a 2–3 floor thread with long posts), render faithful multi-paragraph
+      // miniature typesetting from `entry.segments` across the full card height
+      // instead of stranding 2–4 tiny bars in empty space.
+      if (contentH >= 34.0 &&
+          (entry.segments.length >= 2 ||
+              entry.isLongPost ||
+              contentH >= 56.0)) {
+        _paintTallFloorContent(
+          canvas: canvas,
+          entry: entry,
+          textLeft: textLeft,
+          availTextW: availTextW,
+          contentTop: contentTop,
+          contentBottom: contentBottom,
+          baseLineColor: baseLineColor,
+          imageColor: imageColor,
+          alpha: alpha,
+          fillPaint: fillPaint,
+        );
+        if (entry.isBookmarked && entry.hasNote) {
+          fillPaint.color = tokens.accentPrimary.withValues(
+            alpha: 0.85 * alpha,
+          );
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromLTWH(
+                textLeft,
+                contentBottom - 1.5,
+                math.min(availTextW * 0.55, 16.0),
+                1.4,
+              ),
+              const Radius.circular(0.7),
+            ),
+            fillPaint,
+          );
+        }
+        return;
+      }
+
+      final hasImages = entry.imageCount > 0;
+      final photoStripH = hasImages ? (contentH * 0.30).clamp(3.6, 5.6) : 0.0;
+      final photoGap = hasImages ? 2.4 : 0.0;
+      final textAreaH = math.max(3.5, contentH - photoStripH - photoGap);
+
+      // Draw 2–4 staggered miniature paragraph lines (shortened final line)
+      // using the shared uniform stroke height and tight editorial leading.
+      final desiredLines = (2 + (entry.textWeight * 2.2).floor()).clamp(2, 4);
+      final maxFitLines = math.max(
+        1,
+        ((textAreaH + 1.6) / uniformLineStep).floor(),
+      );
+      final lineCount = math.min(desiredLines, maxFitLines);
+      const lineH = uniformLineH;
+      final lineStep = lineCount <= 1
+          ? 0.0
+          : math.min(3.8, math.max(2.8, (textAreaH - lineH) / (lineCount - 1)));
+      final linesBlockH = lineH + (lineCount - 1) * lineStep;
+      final totalVisualH =
+          linesBlockH + (hasImages ? photoGap + photoStripH : 0.0);
+      final blockStartY =
+          contentTop + math.max(0.0, (contentH - totalVisualH) * 0.25);
       // typesetting rather than identical mechanical bars; lines containing
       // highlights take a crisp ~0.90 tint of their highlight brush color.
       final seed = entry.displayFloor;
@@ -2760,27 +2949,46 @@ class _ThreadMinimapPainter extends CustomPainter {
         );
         canvas.drawRect(rowRect, fillPaint);
       }
-      final padV = rowH * 0.16;
+      final padV = math.min(2.2, rowH * 0.16);
       final innerTop = rowRect.top + padV;
       final innerH = math.max(3.2, rowH - padV * 2);
       final cy = rowRect.top + rowH * 0.5;
 
-      // Left 4.5px OP / author bar filling inner content height.
-      fillPaint.color = swatchColor.withValues(alpha: alpha);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(rowRect.left + 2.5, innerTop, 4.5, innerH),
-          const Radius.circular(1.2),
-        ),
-        fillPaint,
-      );
+      // Share the exact same left column & avatar geometry as Tier 1 so
+      // medium/short floors next to tall floors never jump horizontally or
+      // vary wildly in avatar dimensions.
+      double textLeft;
+      if (entry.isOp) {
+        fillPaint.color = tokens.accentPrimary.withValues(alpha: alpha);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(rowRect.left + padL, innerTop, 2.6, innerH),
+            const Radius.circular(1.0),
+          ),
+          fillPaint,
+        );
+        textLeft = rowRect.left + padL + 5.2;
+      } else {
+        final avatarSize = math.min(uniformAvatarSize, innerH);
+        final avatarTop = rowH >= 10.5 ? innerTop + 0.3 : cy - avatarSize * 0.5;
+        final avatarLeft =
+            rowRect.left + padL + (uniformAvatarSize - avatarSize) * 0.5;
+        fillPaint.color = swatchColor.withValues(alpha: alpha);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(avatarLeft, avatarTop, avatarSize, avatarSize),
+            const Radius.circular(1.4),
+          ),
+          fillPaint,
+        );
+        textLeft = rowRect.left + uniformTextLeft;
+      }
 
-      final textLeft = rowRect.left + 9.5;
       final hasImages = entry.imageCount > 0;
       final imgW = hasImages
           ? (4.2 + math.min(entry.imageCount, 3) * 1.15).clamp(4.5, 8.2)
           : 0.0;
-      final reservedRight = (hasImages ? imgW + 3.0 : 0.0) + 2.5;
+      final reservedRight = (hasImages ? imgW + 3.0 : 0.0) + padR;
       final maxTextW = math.max(4.0, rowRect.right - textLeft - reservedRight);
 
       final tier2BaseColor = isFocused
@@ -2795,9 +3003,9 @@ class _ThreadMinimapPainter extends CustomPainter {
             ).withValues(alpha: 0.90 * alpha)
           : null;
 
-      if (rowH >= 8.5) {
-        final lineH = (innerH * 0.34).clamp(1.6, 2.3);
-        final lineGap = (innerH * 0.16).clamp(1.1, 2.0);
+      const lineH = uniformLineH;
+      if (rowH >= 9.0) {
+        final lineGap = math.min(1.8, math.max(1.2, innerH - lineH * 2));
         final totalLinesH = lineH * 2 + lineGap;
         final startY = cy - totalLinesH * 0.5;
         final line1W = maxTextW * (0.48 + 0.52 * entry.textWeight);
@@ -2834,18 +3042,17 @@ class _ThreadMinimapPainter extends CustomPainter {
           fillPaint,
         );
       } else {
-        final lineH = (innerH * 0.56).clamp(1.8, 2.8);
+        final singleLineH = math.min(lineH, math.max(1.4, innerH * 0.65));
         final lineW = maxTextW * (0.36 + 0.64 * entry.textWeight);
         fillPaint.color = primaryHl ?? tier2BaseColor;
         canvas.drawRRect(
           RRect.fromRectAndRadius(
-            Rect.fromLTWH(textLeft, cy - lineH * 0.5, lineW, lineH),
+            Rect.fromLTWH(textLeft, cy - singleLineH * 0.5, lineW, singleLineH),
             const Radius.circular(0.8),
           ),
           fillPaint,
         );
       }
-
       if (hasImages) {
         final imgRight = rowRect.right - 2.5;
         final imgH = math.min(innerH, 6.2);
@@ -2868,20 +3075,29 @@ class _ThreadMinimapPainter extends CustomPainter {
       );
       canvas.drawRect(rowRect, fillPaint);
     }
-    final barH = math.max(1.2, rowH * 0.88);
+    final barH = math.max(1.2, math.min(2.6, rowH * 0.78));
     final cy = rowRect.top + rowH * 0.5;
 
     fillPaint.color = swatchColor.withValues(alpha: alpha);
-    canvas.drawRect(
-      Rect.fromLTWH(rowRect.left + 2.0, cy - barH * 0.5, 3.0, barH),
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          rowRect.left + padL,
+          cy - barH * 0.5,
+          entry.isOp ? 2.6 : 3.2,
+          barH,
+        ),
+        const Radius.circular(0.6),
+      ),
       fillPaint,
     );
 
-    final textStartX = rowRect.left + 7.0;
+    final textStartX = rowRect.left + padL + 5.2;
     final hasImages = entry.imageCount > 0;
-    final reservedRight = (hasImages ? 9.0 : 0.0) + 2.5;
+    final reservedRight = (hasImages ? 9.0 : 0.0) + padR;
     final maxTextW = math.max(4.0, rowRect.right - textStartX - reservedRight);
     final textW = maxTextW * entry.textWeight;
+    final textH = math.min(uniformLineH, math.max(1.1, barH * 0.78));
     fillPaint.color = entry.highlightColors.isNotEmpty
         ? resolveHighlightBrushColor(
             tokens,
@@ -2892,12 +3108,11 @@ class _ThreadMinimapPainter extends CustomPainter {
               : tokens.borderStrong.withValues(alpha: 0.45 * alpha));
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromLTWH(textStartX, cy - barH * 0.36, textW, barH * 0.72),
-        const Radius.circular(0.8),
+        Rect.fromLTWH(textStartX, cy - textH * 0.5, textW, textH),
+        const Radius.circular(0.7),
       ),
       fillPaint,
     );
-
     if (hasImages) {
       final imgW = (3.5 + math.min(entry.imageCount, 4) * 1.1).clamp(4.0, 8.0);
       final imgRight = rowRect.right - 2.5;
@@ -2909,6 +3124,162 @@ class _ThreadMinimapPainter extends CustomPainter {
         ),
         fillPaint,
       );
+    }
+  }
+
+  /// Paints faithful multi-paragraph / quote / inline-image miniature columns
+  /// across the full vertical span of a tall floor block (`contentH >= 34px`).
+  void _paintTallFloorContent({
+    required Canvas canvas,
+    required MinimapPostEntry entry,
+    required double textLeft,
+    required double availTextW,
+    required double contentTop,
+    required double contentBottom,
+    required Color baseLineColor,
+    required Color imageColor,
+    required double alpha,
+    required Paint fillPaint,
+  }) {
+    final usableBottom = entry.isBookmarked && entry.hasNote
+        ? contentBottom - 3.0
+        : contentBottom;
+    final usableH = math.max(6.0, usableBottom - contentTop);
+    final segments = entry.segments;
+    final seed = entry.displayFloor;
+
+    if (segments.isEmpty) {
+      const lineH = 1.8;
+      const step = 3.4;
+      final maxLines = math.max(2, (usableH / step).floor());
+      final desired = math.min(
+        maxLines,
+        math.max(3, (entry.plainText.length / 45.0).ceil()),
+      );
+      for (var l = 0; l < desired; l++) {
+        final y = contentTop + l * step;
+        if (y + lineH > usableBottom) break;
+        final isLast = l == desired - 1;
+        final jitter = ((seed * 7 + l * 13) % 5) * 0.025;
+        final ratio = isLast
+            ? (0.38 + ((seed + l) % 4) * 0.08).clamp(0.35, 0.72)
+            : (0.88 - jitter).clamp(0.68, 0.98);
+        fillPaint.color = baseLineColor;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(textLeft, y, availTextW * ratio, lineH),
+            const Radius.circular(0.8),
+          ),
+          fillPaint,
+        );
+      }
+      return;
+    }
+
+    const lineH = 1.8;
+    const lineStep = 3.4;
+    const paraGap = 2.4;
+    var cursorY = contentTop;
+    for (var sIdx = 0; sIdx < segments.length; sIdx++) {
+      final seg = segments[sIdx];
+      final segTop = math.max(
+        cursorY,
+        contentTop + seg.startFraction * usableH,
+      );
+      final segBottom = math.min(
+        usableBottom,
+        contentTop +
+            seg.endFraction * usableH -
+            (sIdx < segments.length - 1 ? paraGap : 0.0),
+      );
+      final segH = segBottom - segTop;
+      if (segH < 1.6) continue;
+
+      final segColor = seg.highlightColor != null
+          ? resolveHighlightBrushColor(
+              tokens,
+              seg.highlightColor!,
+            ).withValues(alpha: 0.90 * alpha)
+          : baseLineColor;
+
+      if (seg.kind == MinimapContentBlockKind.image) {
+        final stripH = segH.clamp(3.6, 8.5).toDouble();
+        final tileCount = math.min(3, math.max(1, seg.imageCount));
+        const tileGap = 1.6;
+        final totalGap = (tileCount - 1) * tileGap;
+        final tileW = math.max(3.0, (availTextW - totalGap) / tileCount);
+        fillPaint.color = imageColor.withValues(alpha: 0.86 * alpha);
+        for (var t = 0; t < tileCount; t++) {
+          final tx = textLeft + t * (tileW + tileGap);
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromLTWH(tx, segTop, tileW, stripH),
+              const Radius.circular(1.1),
+            ),
+            fillPaint,
+          );
+        }
+        cursorY = segTop + stripH + paraGap;
+        continue;
+      }
+
+      final isQuote = seg.kind == MinimapContentBlockKind.quote;
+      final isCode = seg.kind == MinimapContentBlockKind.code;
+      final leftInset = isQuote ? 3.5 : (isCode ? 2.0 : 0.0);
+      final drawLeft = textLeft + leftInset;
+      final drawW = math.max(4.0, availTextW - leftInset);
+      final maxFit = math.max(1, ((segH + 1.2) / lineStep).floor());
+      // Fill the segment's allocated vertical share proportionally (never cap
+      // lines arbitrarily short when a long paragraph spans a tall slot).
+      final minFillLines = segH >= 10.0 ? math.max(2, (segH / 4.4).floor()) : 1;
+      final lines = math.min(
+        maxFit,
+        math.max(minFillLines, math.max(1, seg.lineUnits)),
+      );
+      final actualStep = lines <= 1
+          ? 0.0
+          : math.min(4.2, math.max(2.6, (segH - lineH) / (lines - 1)));
+      final blockH = lineH + (lines - 1) * actualStep;
+
+      if (isQuote) {
+        fillPaint.color = tokens.borderStrong.withValues(alpha: 0.72 * alpha);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(textLeft + 0.5, segTop, 1.4, blockH),
+            const Radius.circular(0.7),
+          ),
+          fillPaint,
+        );
+      }
+
+      fillPaint.color = isQuote
+          ? tokens.inkMuted.withValues(alpha: 0.52 * alpha)
+          : segColor;
+      for (var l = 0; l < lines; l++) {
+        final y = segTop + l * actualStep;
+        if (y + lineH > usableBottom + 0.2) break;
+        final isLast = l == lines - 1;
+        double ratio;
+        if (lines == 1) {
+          ratio = (0.36 + (seg.text.length / 44.0) * 0.56).clamp(0.32, 0.94);
+        } else if (isLast) {
+          ratio = (0.36 + ((seed + sIdx * 5 + l * 3) % 5) * 0.08).clamp(
+            0.34,
+            0.76,
+          );
+        } else {
+          final jitter = ((seed * 7 + sIdx * 11 + l * 13) % 5) * 0.025;
+          ratio = (0.94 - jitter).clamp(0.76, 0.98);
+        }
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(drawLeft, y, drawW * ratio, lineH),
+            const Radius.circular(0.75),
+          ),
+          fillPaint,
+        );
+      }
+      cursorY = segTop + blockH + paraGap;
     }
   }
 
@@ -3033,87 +3404,194 @@ class _ThreadMinimapPainter extends CustomPainter {
 
     canvas.save();
     canvas.clipRRect(rrect);
+    if (slice.isSegmentMode) {
+      final host = slice.segmentHostEntry!;
+      final seed = host.displayFloor;
+      for (var i = 0; i < slice.segments.length; i++) {
+        final seg = slice.segments[i];
+        final y0 = lensRect.top + padV + slice.rowStarts[i] * usableH;
+        final y1 = lensRect.top + padV + slice.rowEnds[i] * usableH;
+        final rowH = math.max(4.0, y1 - y0);
+        final isFocused = i == slice.focusedIndex;
+        if (isFocused) {
+          canvas.drawRect(
+            Rect.fromLTWH(lensRect.left, y0, lensRect.width, rowH),
+            focusBgPaint,
+          );
+          canvas.drawRect(
+            Rect.fromLTWH(lensRect.left, y0, 2.0, rowH),
+            focusBarPaint,
+          );
+        }
+        if (i < slice.segments.length - 1) {
+          hairlinePaint.color = tokens.borderSubtle.withValues(alpha: 0.45);
+          canvas.drawLine(
+            Offset(lensRect.left + 3.0, y1 - 0.375),
+            Offset(lensRect.right - 2.5, y1 - 0.375),
+            hairlinePaint,
+          );
+        }
+        final contentLeft = lensRect.left + (isFocused ? 4.5 : 3.5);
+        final availW = math.max(4.0, lensRect.right - 3.0 - contentLeft);
+        final innerH = math.max(3.0, rowH - 5.0);
 
-    for (var i = 0; i < slice.entries.length; i++) {
-      final entry = slice.entries[i];
-      final y0 = lensRect.top + padV + slice.rowStarts[i] * usableH;
-      final y1 = lensRect.top + padV + slice.rowEnds[i] * usableH;
-      final rowH = math.max(1.0, y1 - y0);
-      final isFocused = i == slice.focusedIndex;
-      final filterAlpha = (!snapshot.hasAuthorFilter || entry.matchesFilter)
-          ? 1.0
-          : 0.16;
+        if (seg.kind == MinimapContentBlockKind.image) {
+          final stripH = innerH.clamp(4.0, 10.0).toDouble();
+          final tileCount = math.min(3, math.max(1, seg.imageCount));
+          const tileGap = 1.6;
+          final totalGap = (tileCount - 1) * tileGap;
+          final tileW = math.max(3.0, (availW - totalGap) / tileCount);
+          fillPaint.color = imageColor.withValues(alpha: 0.90);
+          for (var t = 0; t < tileCount; t++) {
+            final tx = contentLeft + t * (tileW + tileGap);
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                Rect.fromLTWH(tx, y0 + (rowH - stripH) * 0.5, tileW, stripH),
+                const Radius.circular(1.2),
+              ),
+              fillPaint,
+            );
+          }
+          continue;
+        }
 
-      if (slice.daySeparatorIndices.contains(i)) {
-        canvas.drawLine(
-          Offset(lensRect.left + 2, y0),
-          Offset(lensRect.right - 2, y0),
-          daySepPaint,
-        );
+        final isQuote = seg.kind == MinimapContentBlockKind.quote;
+        final leftInset = isQuote ? 3.5 : 0.0;
+        final drawLeft = contentLeft + leftInset;
+        final drawW = math.max(4.0, availW - leftInset);
+        const lineH = 1.8;
+        final maxFit = math.max(1, ((innerH + 1.5) / 3.4).floor());
+        final lines = math.min(maxFit, math.max(1, seg.lineUnits));
+        final step = lines <= 1
+            ? 0.0
+            : math.min(4.4, math.max(2.8, (innerH - lineH) / (lines - 1)));
+        final blockH = lineH + (lines - 1) * step;
+        final startY = y0 + (rowH - blockH) * 0.5;
+        if (isQuote) {
+          fillPaint.color = tokens.borderStrong.withValues(alpha: 0.78);
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromLTWH(contentLeft + 0.5, startY, 1.4, blockH),
+              const Radius.circular(0.7),
+            ),
+            fillPaint,
+          );
+        }
+        fillPaint.color = seg.highlightColor != null
+            ? resolveHighlightBrushColor(
+                tokens,
+                seg.highlightColor!,
+              ).withValues(alpha: 0.92)
+            : (isQuote
+                  ? tokens.inkMuted.withValues(alpha: 0.58)
+                  : (isFocused
+                        ? tokens.inkPrimary.withValues(alpha: 0.72)
+                        : (host.isOp
+                              ? tokens.accentPrimary.withValues(alpha: 0.52)
+                              : tokens.borderStrong.withValues(alpha: 0.62))));
+        for (var l = 0; l < lines; l++) {
+          final isLast = l == lines - 1;
+          final ratio = lines == 1
+              ? (0.42 + (seg.text.length / 44.0) * 0.52).clamp(0.36, 0.94)
+              : (isLast
+                    ? (0.40 + ((seed + i * 5 + l * 3) % 4) * 0.09).clamp(
+                        0.38,
+                        0.76,
+                      )
+                    : (0.94 - ((seed + i * 7 + l * 11) % 4) * 0.03).clamp(
+                        0.76,
+                        0.98,
+                      ));
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromLTWH(drawLeft, startY + l * step, drawW * ratio, lineH),
+              const Radius.circular(0.8),
+            ),
+            fillPaint,
+          );
+        }
       }
+    } else {
+      for (var i = 0; i < slice.entries.length; i++) {
+        final entry = slice.entries[i];
+        final y0 = lensRect.top + padV + slice.rowStarts[i] * usableH;
+        final y1 = lensRect.top + padV + slice.rowEnds[i] * usableH;
+        final rowH = math.max(1.0, y1 - y0);
+        final isFocused = i == slice.focusedIndex;
+        final filterAlpha = (!snapshot.hasAuthorFilter || entry.matchesFilter)
+            ? 1.0
+            : 0.16;
 
-      if (isFocused) {
-        canvas.drawRect(
-          Rect.fromLTWH(lensRect.left, y0, lensRect.width, rowH),
-          focusBgPaint,
-        );
-        canvas.drawRect(
-          Rect.fromLTWH(lensRect.left, y0, 2.0, rowH),
-          focusBarPaint,
-        );
-      }
+        if (slice.daySeparatorIndices.contains(i)) {
+          canvas.drawLine(
+            Offset(lensRect.left + 2, y0),
+            Offset(lensRect.right - 2, y0),
+            daySepPaint,
+          );
+        }
 
-      final leftSymbolLane = (entry.isBookmarked || entry.isAiCited)
-          ? 7.5
-          : 0.0;
-      if (entry.hasSavedOrHighlighted) {
-        final clipColor = entry.highlightColors.length == 1
-            ? resolveHighlightBrushColor(tokens, entry.highlightColors.first)
-            : tokens.accentPrimary;
-        _paintLeftBookmarkClip(
+        if (isFocused) {
+          canvas.drawRect(
+            Rect.fromLTWH(lensRect.left, y0, lensRect.width, rowH),
+            focusBgPaint,
+          );
+          canvas.drawRect(
+            Rect.fromLTWH(lensRect.left, y0, 2.0, rowH),
+            focusBarPaint,
+          );
+        }
+
+        final leftSymbolLane = (entry.isBookmarked || entry.isAiCited)
+            ? 7.5
+            : 0.0;
+        if (entry.hasSavedOrHighlighted) {
+          final clipColor = entry.highlightColors.length == 1
+              ? resolveHighlightBrushColor(tokens, entry.highlightColors.first)
+              : tokens.accentPrimary;
+          _paintLeftBookmarkClip(
+            canvas: canvas,
+            leftX: lensRect.left + (isFocused ? 2.0 : 0.5),
+            centerY: y0 + rowH * (entry.isAiCited ? 0.36 : 0.5),
+            clipColor: clipColor,
+            hasNote: entry.hasAnyNote,
+            alpha: filterAlpha,
+            maxHeight: math.max(2.8, math.min(rowH * 0.45, 4.8)),
+          );
+        }
+        if (entry.isAiCited) {
+          fillPaint.color = tokens.accentAi.withValues(alpha: filterAlpha);
+          canvas.drawCircle(
+            Offset(
+              lensRect.left + (isFocused ? 4.5 : 3.5),
+              y0 + rowH * (entry.isBookmarked ? 0.72 : 0.5),
+            ),
+            1.4,
+            fillPaint,
+          );
+        }
+
+        final blockLeft =
+            lensRect.left + (isFocused ? 1.5 : 0.0) + leftSymbolLane;
+        _paintFloorBlock(
           canvas: canvas,
-          leftX: lensRect.left + (isFocused ? 2.0 : 0.5),
-          centerY: y0 + rowH * (entry.isAiCited ? 0.36 : 0.5),
-          clipColor: clipColor,
-          hasNote: entry.hasAnyNote,
-          alpha: filterAlpha,
-          maxHeight: math.max(2.8, math.min(rowH * 0.45, 4.8)),
-        );
-      }
-      if (entry.isAiCited) {
-        fillPaint.color = tokens.accentAi.withValues(alpha: filterAlpha);
-        canvas.drawCircle(
-          Offset(
-            lensRect.left + (isFocused ? 4.5 : 3.5),
-            y0 + rowH * (entry.isBookmarked ? 0.72 : 0.5),
+          rowRect: Rect.fromLTWH(
+            blockLeft,
+            y0,
+            math.max(0.0, lensRect.right - blockLeft),
+            rowH,
           ),
-          1.4,
-          fillPaint,
+          entry: entry,
+          alpha: filterAlpha,
+          imageColor: imageColor,
+          fillPaint: fillPaint,
+          hairlinePaint: hairlinePaint,
+          isFocused: isFocused,
+          drawBottomRule:
+              i < slice.entries.length - 1 &&
+              !slice.daySeparatorIndices.contains(i + 1),
         );
       }
-
-      final blockLeft =
-          lensRect.left + (isFocused ? 1.5 : 0.0) + leftSymbolLane;
-      _paintFloorBlock(
-        canvas: canvas,
-        rowRect: Rect.fromLTWH(
-          blockLeft,
-          y0,
-          math.max(0.0, lensRect.right - blockLeft),
-          rowH,
-        ),
-        entry: entry,
-        alpha: filterAlpha,
-        imageColor: imageColor,
-        fillPaint: fillPaint,
-        hairlinePaint: hairlinePaint,
-        isFocused: isFocused,
-        drawBottomRule:
-            i < slice.entries.length - 1 &&
-            !slice.daySeparatorIndices.contains(i + 1),
-      );
     }
-
     canvas.restore();
 
     // Precision 1.5px accentPrimary lens border.
@@ -3509,6 +3987,64 @@ class _MinimapSidePreviewCard extends StatelessWidget {
     DejavuTypography type,
   ) {
     final window = snapshot.fastPreviewWindow(target, windowSize: 5);
+    final focused = target.post;
+    final showWithinPost =
+        focused != null && target.supportsWithinPostPositioning;
+    final pct = (target.withinPostFraction * 100).round().clamp(0, 100);
+
+    // Single-floor long post (or single-post thread): show an editorial
+    // section preview card that updates live as the user scrubs through the
+    // article instead of a cramped 1-line truncated row.
+    if (window.entries.length == 1 && focused != null) {
+      final liveExcerpt = focused.excerptAtFraction(
+        target.withinPostFraction,
+        maxChars: 160,
+      );
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Flexible(
+                child: Text(
+                  '#${focused.displayFloor} · ${focused.post.authorName}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.metaMono.copyWith(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.accentPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '$pct%',
+                style: type.metaMono.copyWith(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: tokens.inkSecondary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            liveExcerpt.isEmpty ? '（无纯文本正文）' : liveExcerpt,
+            maxLines: 4,
+            overflow: TextOverflow.ellipsis,
+            style: type.uiLabel.copyWith(
+              fontSize: 12,
+              height: 1.45,
+              fontWeight: FontWeight.w400,
+              color: tokens.inkPrimary,
+            ),
+          ),
+        ],
+      );
+    }
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3530,13 +4066,15 @@ class _MinimapSidePreviewCard extends StatelessWidget {
             const SizedBox(width: 6),
             Flexible(
               child: Text(
-                isWide ? '左拉 / Shift 精细放大' : '左拉精细放大',
+                showWithinPost
+                    ? '#${focused.displayFloor} · $pct%'
+                    : (isWide ? '左拉 / Shift 精细放大' : '左拉精细放大'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.right,
                 style: type.metaMono.copyWith(
                   fontSize: 10,
-                  color: tokens.inkMuted,
+                  color: showWithinPost ? tokens.inkSecondary : tokens.inkMuted,
                 ),
               ),
             ),
@@ -3549,6 +4087,12 @@ class _MinimapSidePreviewCard extends StatelessWidget {
             focused: i == window.focusedIndex,
             dimmed:
                 snapshot.hasAuthorFilter && !window.entries[i].matchesFilter,
+            excerptOverride: i == window.focusedIndex && showWithinPost
+                ? focused.excerptAtFraction(
+                    target.withinPostFraction,
+                    maxChars: 96,
+                  )
+                : null,
           ),
       ],
     );
@@ -3626,7 +4170,9 @@ class _MinimapSidePreviewCard extends StatelessWidget {
             ),
             const SizedBox(width: 6),
             Text(
-              '#${entry.displayFloor}',
+              target.supportsWithinPostPositioning
+                  ? '#${entry.displayFloor} · ${(target.withinPostFraction * 100).round().clamp(0, 100)}%'
+                  : '#${entry.displayFloor}',
               style: type.metaMono.copyWith(
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
@@ -3647,7 +4193,9 @@ class _MinimapSidePreviewCard extends StatelessWidget {
             ),
           ),
         ],
-        if (entry.quoteHeader != null) ...<Widget>[
+        if (entry.quoteHeader != null &&
+            (!target.supportsWithinPostPositioning ||
+                target.withinPostFraction <= 0.15)) ...<Widget>[
           const SizedBox(height: 6),
           Container(
             padding: const EdgeInsets.only(left: 7),
@@ -3670,7 +4218,15 @@ class _MinimapSidePreviewCard extends StatelessWidget {
         ],
         const SizedBox(height: 6),
         Text(
-          entry.excerpt.isEmpty ? '（无纯文本正文）' : entry.excerpt,
+          () {
+            final body = target.supportsWithinPostPositioning
+                ? entry.excerptAtFraction(
+                    target.withinPostFraction,
+                    maxChars: 180,
+                  )
+                : entry.excerpt;
+            return body.isEmpty ? '（无纯文本正文）' : body;
+          }(),
           maxLines: 4,
           overflow: TextOverflow.ellipsis,
           style: type.uiLabel.copyWith(
@@ -3784,11 +4340,13 @@ class _FastFloorRow extends StatelessWidget {
     required this.entry,
     required this.focused,
     required this.dimmed,
+    this.excerptOverride,
   });
 
   final MinimapPostEntry entry;
   final bool focused;
   final bool dimmed;
+  final String? excerptOverride;
 
   @override
   Widget build(BuildContext context) {
@@ -3828,7 +4386,7 @@ class _FastFloorRow extends StatelessWidget {
             const SizedBox(width: 5),
             Expanded(
               child: Text(
-                '${entry.post.authorName} · ${entry.excerpt}',
+                '${entry.post.authorName} · ${excerptOverride ?? entry.excerpt}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: type.uiLabel.copyWith(

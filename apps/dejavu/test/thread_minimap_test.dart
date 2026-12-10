@@ -388,10 +388,9 @@ void main() {
         final eLongImg = snapshot.allCachedEntries[2];
 
         expect(eOp.heightWeight, closeTo(2.35, 1e-6));
-        expect(eLongImg.heightWeight, closeTo(0.58 + 1.0 * 1.05 + 0.85, 1e-6));
+        expect(eLongImg.heightWeight, greaterThan(0.58 + 1.0 * 1.05 + 0.85));
         expect(eShort.heightWeight, closeTo(0.58 + 0.16 * 1.05, 1e-6));
-        expect(eLongImg.heightWeight, greaterThan(eShort.heightWeight * 3.0));
-
+        expect(eLongImg.heightWeight, greaterThan(eShort.heightWeight * 4.0));
         final slice = snapshot.buildLensSlice(
           snapshot.resolveProgress(eShort.globalProgress),
           maxRows: 6,
@@ -441,10 +440,17 @@ void main() {
             viewportEnd: 0.92,
             currentPage: 4,
             scrollPulse: pulse,
-            onJump: ({required page, postId, floor, required progress}) {
-              jumpedPage = page;
-              jumpedProgress = progress;
-            },
+            onJump:
+                ({
+                  required page,
+                  postId,
+                  floor,
+                  required progress,
+                  withinPostFraction,
+                }) {
+                  jumpedPage = page;
+                  jumpedProgress = progress;
+                },
             onDwellPrefetch: (page, token) async {},
             now: fixedNow,
           ),
@@ -489,7 +495,14 @@ void main() {
             isWide: false,
             currentPage: 1,
             scrollPulse: pulse,
-            onJump: ({required page, postId, floor, required progress}) {},
+            onJump:
+                ({
+                  required page,
+                  postId,
+                  floor,
+                  required progress,
+                  withinPostFraction,
+                }) {},
             onDwellPrefetch: (page, token) async {},
             now: fixedNow,
           ),
@@ -502,7 +515,6 @@ void main() {
         expect(find.byKey(const Key('minimap_multipage_pill')), findsNothing);
         expect(find.text('P1'), findsNothing);
         expect(tester.getSize(singleDial), multiSize);
-
         // Short thread scrolled to the bottom (viewportStart=0.35, viewportEnd=1.0):
         // handle travels all the way to the bottom of the track (overlayHeight - bottomMargin = 724).
         await tester.pumpWidget(
@@ -513,7 +525,14 @@ void main() {
             viewportEnd: 1.0,
             currentPage: 1,
             scrollPulse: pulse,
-            onJump: ({required page, postId, floor, required progress}) {},
+            onJump:
+                ({
+                  required page,
+                  postId,
+                  floor,
+                  required progress,
+                  withinPostFraction,
+                }) {},
             onDwellPrefetch: (page, token) async {},
             now: fixedNow,
           ),
@@ -524,8 +543,6 @@ void main() {
           find.byKey(const Key('reader_minimap_mobile_handle')),
         );
         expect(bottomHandleRect.bottom, closeTo(800 - 76, 1.0));
-
-        // Desktop hover-mode collapsed handle also reaches bottom when viewportEnd == 1.0.
         await tester.binding.setSurfaceSize(const Size(1280, 800));
         await tester.pumpWidget(
           _wrapMinimap(
@@ -536,7 +553,14 @@ void main() {
             viewportEnd: 1.0,
             currentPage: 1,
             scrollPulse: pulse,
-            onJump: ({required page, postId, floor, required progress}) {},
+            onJump:
+                ({
+                  required page,
+                  postId,
+                  floor,
+                  required progress,
+                  withinPostFraction,
+                }) {},
             onDwellPrefetch: (page, token) async {},
             now: fixedNow,
           ),
@@ -583,9 +607,16 @@ void main() {
             snapshot: snapshot,
             isWide: true,
             scrollPulse: pulse,
-            onJump: ({required page, postId, floor, required progress}) {
-              jumpedPage = page;
-            },
+            onJump:
+                ({
+                  required page,
+                  postId,
+                  floor,
+                  required progress,
+                  withinPostFraction,
+                }) {
+                  jumpedPage = page;
+                },
             onDwellPrefetch: (page, token) async {},
             now: fixedNow,
           ),
@@ -692,9 +723,16 @@ void main() {
             snapshot: snapshot,
             isWide: true,
             scrollPulse: pulse,
-            onJump: ({required page, postId, floor, required progress}) {
-              jumped = true;
-            },
+            onJump:
+                ({
+                  required page,
+                  postId,
+                  floor,
+                  required progress,
+                  withinPostFraction,
+                }) {
+                  jumped = true;
+                },
             onDwellPrefetch: (page, token) async {},
             now: fixedNow,
           ),
@@ -753,7 +791,14 @@ void main() {
             snapshot: snapshot,
             isWide: true,
             scrollPulse: pulse,
-            onJump: ({required page, postId, floor, required progress}) {},
+            onJump:
+                ({
+                  required page,
+                  postId,
+                  floor,
+                  required progress,
+                  withinPostFraction,
+                }) {},
             onDwellPrefetch: (page, token) {
               requestedPages.add(page);
               tokens.add(token);
@@ -822,7 +867,14 @@ void main() {
               scrollPulse: pulse,
               tokens: tokens,
               textScale: 1.5,
-              onJump: ({required page, postId, floor, required progress}) {},
+              onJump:
+                  ({
+                    required page,
+                    postId,
+                    floor,
+                    required progress,
+                    withinPostFraction,
+                  }) {},
               onDwellPrefetch: (page, token) async {},
               now: fixedNow,
             ),
@@ -871,7 +923,14 @@ void main() {
             desktopMode: ReaderMinimapDesktopMode.hover,
             currentPage: 2,
             scrollPulse: pulse,
-            onJump: ({required page, postId, floor, required progress}) {},
+            onJump:
+                ({
+                  required page,
+                  postId,
+                  floor,
+                  required progress,
+                  withinPostFraction,
+                }) {},
             onDwellPrefetch: (page, token) async {},
             now: fixedNow,
           ),
@@ -904,7 +963,7 @@ void main() {
     );
 
     testWidgets(
-      'mobile tap without drag collapses cleanly, and slow-to-fast return preserves position without snapping',
+      'mobile quick tap pins minimap open until outside tap, long press collapses on release, and slow-to-fast return preserves position without snapping',
       (tester) async {
         final pulse = ValueNotifier<int>(0);
         addTearDown(pulse.dispose);
@@ -930,10 +989,17 @@ void main() {
             viewportEnd: 0.62,
             currentPage: 3,
             scrollPulse: pulse,
-            onJump: ({required page, postId, floor, required progress}) {
-              jumps++;
-              lastProgress = progress;
-            },
+            onJump:
+                ({
+                  required page,
+                  postId,
+                  floor,
+                  required progress,
+                  withinPostFraction,
+                }) {
+                  jumps++;
+                  lastProgress = progress;
+                },
             onDwellPrefetch: (page, token) async {},
             now: fixedNow,
           ),
@@ -941,16 +1007,60 @@ void main() {
         pulse.value++;
         await tester.pump(const Duration(milliseconds: 180));
 
-        // 1. Plain tap without dragging must collapse cleanly and NOT jump.
+        // 1. Quick tap on the mobile handle pins the 50px minimap open without
+        //    jumping, hides transient preview chrome, and stays open even after
+        //    the handle auto-hide delay elapses.
         final handleCenter = tester.getCenter(
           find.byKey(const Key('reader_minimap_mobile_handle')),
         );
         await tester.tapAt(handleCenter);
         await tester.pump(const Duration(milliseconds: 100));
-        expect(find.byKey(const Key('reader_minimap_track')), findsNothing);
+        expect(find.byKey(const Key('reader_minimap_track')), findsOneWidget);
+        expect(
+          tester.getSize(find.byKey(const Key('reader_minimap_track'))).width,
+          50.0,
+        );
+        expect(find.byKey(const Key('minimap_fast_card')), findsNothing);
+        expect(
+          find.byKey(const Key('minimap_frosted_date_rail')),
+          findsNothing,
+        );
         expect(jumps, 0);
 
-        // 2. Grab, pull left into slow mode, scrub down 60px, then pull right back
+        // Stays pinned after auto-hide timer duration.
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.byKey(const Key('reader_minimap_track')), findsOneWidget);
+
+        // Tapping directly on the pinned track jumps to that position and keeps
+        // the minimap pinned open for follow-up navigation.
+        final pinnedTrackRect = tester.getRect(
+          find.byKey(const Key('reader_minimap_track')),
+        );
+        await tester.tapAt(
+          Offset(pinnedTrackRect.center.dx, pinnedTrackRect.top + 80),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(jumps, 1);
+        expect(lastProgress, lessThan(0.25));
+        expect(find.byKey(const Key('reader_minimap_track')), findsOneWidget);
+
+        // Tapping outside the minimap dismisses the pinned track cleanly.
+        await tester.tapAt(const Offset(120, 400));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byKey(const Key('reader_minimap_track')), findsNothing);
+
+        // 2. Long press (without moving) expands while held and auto-hides on
+        //    release without jumping.
+        final longPress = await tester.startGesture(handleCenter);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(const Key('reader_minimap_track')), findsOneWidget);
+        expect(find.byKey(const Key('minimap_fast_card')), findsOneWidget);
+        await longPress.up();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byKey(const Key('reader_minimap_track')), findsNothing);
+        expect(jumps, 1);
+
+        // 3. Grab, pull left into slow mode, scrub down 60px, then pull right back
         //    to fast mode without vertical motion: position must NOT snap away!
         final drag = await tester.startGesture(handleCenter);
         await tester.pump(const Duration(milliseconds: 100));
@@ -968,10 +1078,141 @@ void main() {
 
         await drag.up();
         await tester.pump();
-        expect(jumps, 1);
+        expect(jumps, 2);
         // Should stay close to the slow-mode stepped position (~0.50..0.68),
         // not jump downward by an extra un-damped 60px fast delta.
         expect(lastProgress, inInclusiveRange(0.50, 0.72));
+
+        await tester.pump(const Duration(seconds: 2));
+      },
+    );
+
+    testWidgets(
+      'mobile pinned minimap supports dragging, slow magnifier, and bookmark footer actions before outside-tap dismiss',
+      (tester) async {
+        final pulse = ValueNotifier<int>(0);
+        addTearDown(pulse.dispose);
+        final cached = _buildMultiDayCachedPages(
+          now: fixedNow,
+          includeUncachedGap: false,
+        );
+        final p5 = cached[1]![4];
+        final note = LocalPostNote(
+          siteId: '4d4y',
+          threadId: 't_pin',
+          postId: p5.id,
+          floor: p5.floor,
+          page: 1,
+          boardId: '2',
+          boardName: 'Discovery',
+          threadTitle: '移动端长显微图测试',
+          authorId: p5.authorId,
+          authorName: p5.authorName,
+          isOp: false,
+          postedAt: p5.postedAt,
+          savedAt: fixedNow.toUtc(),
+          updatedAt: fixedNow.toUtc(),
+          content: p5.content,
+          plainText: '第 5 楼收藏内容',
+          contentHash: p5.contentHash,
+          noteText: '关键记录',
+        );
+        final snapshot = ThreadMinimapSnapshot.build(
+          totalPages: 4,
+          cachedPages: cached,
+          opAuthorId: 'op_uid',
+          savedNotes: <LocalPostNote>[note],
+          now: fixedNow,
+        );
+        await tester.binding.setSurfaceSize(const Size(390, 800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        String? lastPostId;
+        double? lastProgress;
+        await tester.pumpWidget(
+          _wrapMinimap(
+            snapshot: snapshot,
+            isWide: false,
+            viewportStart: 0.10,
+            viewportEnd: 0.22,
+            currentPage: 1,
+            scrollPulse: pulse,
+            onJump:
+                ({
+                  required page,
+                  postId,
+                  floor,
+                  required progress,
+                  withinPostFraction,
+                }) {
+                  lastPostId = postId;
+                  lastProgress = progress;
+                },
+            onDwellPrefetch: (page, token) async {},
+            now: fixedNow,
+          ),
+        );
+        pulse.value++;
+        await tester.pump(const Duration(milliseconds: 180));
+
+        // Quick tap handle -> pins minimap open with bookmark footer visible.
+        final handleCenter = tester.getCenter(
+          find.byKey(const Key('reader_minimap_mobile_handle')),
+        );
+        await tester.tapAt(handleCenter);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byKey(const Key('reader_minimap_track')), findsOneWidget);
+        expect(
+          find.byKey(const Key('minimap_bookmark_footer')),
+          findsOneWidget,
+        );
+
+        // Tapping the bookmark cycle button inside pinned minimap jumps to #5
+        // without being swallowed by the scrub recognizer.
+        await tester.tap(find.byKey(const Key('minimap_bookmark_cycle_btn')));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(lastPostId, 'p5');
+        expect(find.byKey(const Key('reader_minimap_track')), findsOneWidget);
+
+        // Opening and closing bookmark directory keeps pinned minimap intact.
+        await tester.tap(find.byKey(const Key('minimap_bookmark_dir_btn')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('minimap_bookmark_directory')),
+          findsOneWidget,
+        );
+        await tester.tapAt(const Offset(100, 200));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('minimap_bookmark_directory')),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('reader_minimap_track')), findsOneWidget);
+
+        // Dragging on the pinned track enters scrub + slow magnifier, commits
+        // jump on release, and returns to pinned state.
+        final trackRect = tester.getRect(
+          find.byKey(const Key('reader_minimap_track')),
+        );
+        final startY = trackRect.top + trackRect.height * 0.65;
+        final drag = await tester.startGesture(
+          Offset(trackRect.center.dx, startY),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byKey(const Key('minimap_fast_card')), findsOneWidget);
+        await drag.moveTo(Offset(trackRect.left - 50, startY + 20));
+        await tester.pump(const Duration(milliseconds: 180));
+        expect(find.byKey(const Key('minimap_slow_card')), findsOneWidget);
+        await drag.up();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(lastProgress, greaterThan(0.55));
+        expect(find.byKey(const Key('reader_minimap_track')), findsOneWidget);
+        expect(find.byKey(const Key('minimap_slow_card')), findsNothing);
+
+        // Tapping outside dismisses the pinned minimap.
+        await tester.tapAt(const Offset(100, 300));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byKey(const Key('reader_minimap_track')), findsNothing);
 
         await tester.pump(const Duration(seconds: 2));
       },
@@ -1017,7 +1258,14 @@ void main() {
               snapshot: snapshot,
               isWide: true,
               scrollPulse: pulse,
-              onJump: ({required page, postId, floor, required progress}) {},
+              onJump:
+                  ({
+                    required page,
+                    postId,
+                    floor,
+                    required progress,
+                    withinPostFraction,
+                  }) {},
               onDwellPrefetch: (page, token) async {},
               now: fixedNow,
             ),
@@ -1143,7 +1391,14 @@ void main() {
             currentPage: 1,
             scrollPulse: pulse,
             tokens: DejavuThemeTokens.songYan,
-            onJump: ({required page, postId, floor, required progress}) {},
+            onJump:
+                ({
+                  required page,
+                  postId,
+                  floor,
+                  required progress,
+                  withinPostFraction,
+                }) {},
             onDwellPrefetch: (page, token) async {},
             now: fixedNow,
           ),
@@ -1256,7 +1511,14 @@ void main() {
             snapshot: snapshot,
             isWide: true,
             scrollPulse: pulse,
-            onJump: ({required page, postId, floor, required progress}) {},
+            onJump:
+                ({
+                  required page,
+                  postId,
+                  floor,
+                  required progress,
+                  withinPostFraction,
+                }) {},
             onDwellPrefetch: (page, token) async {
               prefetched.add(page);
             },
@@ -1306,6 +1568,252 @@ void main() {
         expect(prefetched, isNotEmpty);
         await g2.up();
         await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'single-floor long essay moves collapsed handle on scroll, renders multi-paragraph segments, and previews live section text when scrubbing',
+      (tester) async {
+        final pulse = ValueNotifier<int>(0);
+        addTearDown(pulse.dispose);
+        await tester.binding.setSurfaceSize(const Size(390, 800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final longBlocks = <Block>[
+          TextBlock(<Inline>[TextRun('开篇序言：这是第一段长文开篇内容。' * 16)]),
+          TextBlock(<Inline>[TextRun('中段核心分析：这里讨论机械表游丝与发条动力学细节。' * 18)]),
+          const ImageBlock(url: 'https://example.com/essay_mid.jpg'),
+          TextBlock(<Inline>[TextRun('终章总结：最后的实测对比与购买建议在这里。' * 16)]),
+        ];
+        final essayPost = Post(
+          id: 'p1',
+          sortKey: 10,
+          floor: 1,
+          authorName: '长文作者',
+          authorId: 'op_uid',
+          postedAt: fixedNow.toUtc(),
+          content: Content(longBlocks),
+          rawHtml: '<p>essay</p>',
+          contentHash: 'h_essay',
+        );
+        final snapshot = ThreadMinimapSnapshot.build(
+          totalPages: 1,
+          cachedPages: <int, List<Post>>{
+            1: <Post>[essayPost],
+          },
+          opAuthorId: 'op_uid',
+          now: fixedNow,
+        );
+
+        expect(snapshot.allCachedEntries.single.isLongPost, isTrue);
+        expect(
+          snapshot.allCachedEntries.single.segments.length,
+          greaterThanOrEqualTo(4),
+        );
+        expect(snapshot.allCachedEntries.single.heightWeight, greaterThan(5.0));
+
+        // 1. Collapsed handle moves with within-post scroll progress even when
+        //    there is only 1 floor in the entire thread.
+        await tester.pumpWidget(
+          _wrapMinimap(
+            snapshot: snapshot,
+            isWide: false,
+            viewportStart: 0.0,
+            viewportEnd: 0.25,
+            currentPage: 1,
+            scrollPulse: pulse,
+            onJump:
+                ({
+                  required page,
+                  postId,
+                  floor,
+                  required progress,
+                  withinPostFraction,
+                }) {},
+            onDwellPrefetch: (page, token) async {},
+            now: fixedNow,
+          ),
+        );
+        pulse.value++;
+        await tester.pump(const Duration(milliseconds: 150));
+        final topHandleRect = tester.getRect(
+          find.byKey(const Key('reader_minimap_mobile_handle')),
+        );
+
+        double? jumpedWithinFraction;
+        await tester.pumpWidget(
+          _wrapMinimap(
+            snapshot: snapshot,
+            isWide: false,
+            viewportStart: 0.60,
+            viewportEnd: 0.85,
+            currentPage: 1,
+            scrollPulse: pulse,
+            onJump:
+                ({
+                  required page,
+                  postId,
+                  floor,
+                  required progress,
+                  withinPostFraction,
+                }) {
+                  jumpedWithinFraction = withinPostFraction;
+                },
+            onDwellPrefetch: (page, token) async {},
+            now: fixedNow,
+          ),
+        );
+        pulse.value++;
+        await tester.pump(const Duration(milliseconds: 150));
+        final midHandleRect = tester.getRect(
+          find.byKey(const Key('reader_minimap_mobile_handle')),
+        );
+        expect(midHandleRect.top, greaterThan(topHandleRect.top + 300.0));
+
+        // 2. Grabbing the single-floor handle at 60%–85% starts scrubbing near
+        //    the tail section instead of resetting to 0%, stretches the dock
+        //    beyond minDockHeight (168px), previews the tail section text,
+        //    and left-pull opens segment-mode magnification with % ticks.
+        final drag = await tester.startGesture(midHandleRect.center);
+        await tester.pump(const Duration(milliseconds: 120));
+        final trackRect = tester.getRect(
+          find.byKey(const Key('reader_minimap_track')),
+        );
+        expect(trackRect.height, greaterThan(200.0));
+        expect(find.byKey(const Key('minimap_fast_card')), findsOneWidget);
+        expect(find.textContaining('终章总结'), findsOneWidget);
+        expect(find.textContaining('开篇序言'), findsNothing);
+
+        // Pull left into slow mode -> segment-level magnifier with % ticks.
+        await drag.moveTo(
+          Offset(midHandleRect.center.dx - 70, midHandleRect.center.dy - 10),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 220));
+        expect(find.byKey(const Key('minimap_slow_card')), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('minimap_frosted_date_rail')),
+            matching: find.textContaining('%'),
+          ),
+          findsWidgets,
+        );
+
+        await drag.up();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(jumpedWithinFraction, isNotNull);
+        expect(jumpedWithinFraction, greaterThan(0.50));
+        await tester.pump(const Duration(seconds: 2));
+      },
+    );
+
+    test(
+      '2–3 floor threads weight long replies above short OP and balance mixed long/short posts faithfully',
+      () {
+        final shortOp = _buildPost(
+          floor: 1,
+          authorId: 'op_uid',
+          authorName: '楼主',
+          postedAt: fixedNow.subtract(const Duration(hours: 3)),
+          text: '求问大家推荐哪款镜头？',
+        );
+        final longReply = _buildPost(
+          floor: 2,
+          authorId: 'u2',
+          authorName: '资深回复',
+          postedAt: fixedNow.subtract(const Duration(hours: 2)),
+          text: '第一部分：光学素质与焦外表现实测记录，包含全开与收一档对比。' * 50,
+          imageCount: 4,
+        );
+        final shortReply = _buildPost(
+          floor: 3,
+          authorId: 'u3',
+          authorName: '路人',
+          postedAt: fixedNow.subtract(const Duration(hours: 1)),
+          text: '同意二楼。',
+        );
+
+        final snap = ThreadMinimapSnapshot.build(
+          totalPages: 1,
+          cachedPages: <int, List<Post>>{
+            1: <Post>[shortOp, longReply, shortReply],
+          },
+          opAuthorId: 'op_uid',
+          now: fixedNow,
+        );
+
+        final e1 = snap.allCachedEntries[0];
+        final e2 = snap.allCachedEntries[1];
+        final e3 = snap.allCachedEntries[2];
+        // Long #2 reply MUST outweigh short #1 OP and short #3 reply.
+        expect(e2.heightWeight, greaterThan(e1.heightWeight * 2.0));
+        expect(e2.heightWeight, greaterThan(e3.heightWeight * 6.0));
+        expect(e2.endProgress - e2.startProgress, greaterThan(0.60));
+        // Target inside #2 resolves withinPostFraction smoothly.
+        final mid2 = snap.resolveProgress(
+          e2.startProgress + (e2.endProgress - e2.startProgress) * 0.75,
+        );
+        expect(mid2.post?.post.id, 'p2');
+        expect(mid2.withinPostFraction, closeTo(0.75, 0.02));
+        expect(mid2.supportsWithinPostPositioning, isTrue);
+
+        // Un-paragraphed single-block wall of text still chunks into multiple
+        // segments and supports segment-mode magnification without blank gaps.
+        final wallPost = _buildPost(
+          floor: 1,
+          authorId: 'op_uid',
+          authorName: '整段长文',
+          postedAt: fixedNow,
+          text: '这是一整段完全没有换行的长文测试内容，用于验证自动分块铺排。' * 40,
+        );
+        final wallSnap = ThreadMinimapSnapshot.build(
+          totalPages: 1,
+          cachedPages: <int, List<Post>>{
+            1: <Post>[wallPost],
+          },
+          opAuthorId: 'op_uid',
+          now: fixedNow,
+        );
+        final wallEntry = wallSnap.allCachedEntries.single;
+        expect(wallEntry.segments.length, greaterThanOrEqualTo(4));
+        final segSlice = wallSnap.buildLensSlice(
+          wallSnap.resolveProgress(0.5),
+          maxRows: 6,
+          bodyHeight: 240.0,
+          now: fixedNow,
+        )!;
+        expect(segSlice.isSegmentMode, isTrue);
+        expect(segSlice.rowCount, greaterThanOrEqualTo(4));
+        expect(segSlice.ticks.any((t) => t.label.endsWith('%')), isTrue);
+
+        // Quote-heavy reply with short body text still receives proportional
+        // weight from quote content instead of collapsing to a tiny sliver.
+        final quoteHeavy = Post(
+          id: 'pq',
+          sortKey: 20,
+          floor: 2,
+          authorName: '引用回复',
+          authorId: 'uq',
+          postedAt: fixedNow.toUtc(),
+          content: Content(<Block>[
+            QuoteBlock(<Block>[
+              TextBlock(<Inline>[TextRun('被引用的超长原始论述内容，包含多段细节与分析。' * 35)]),
+            ], authorName: '楼主'),
+            TextBlock(<Inline>[const TextRun('同感。')]),
+          ]),
+          rawHtml: '<blockquote>...</blockquote><p>同感。</p>',
+          contentHash: 'hq',
+        );
+        final quoteSnap = ThreadMinimapSnapshot.build(
+          totalPages: 1,
+          cachedPages: <int, List<Post>>{
+            1: <Post>[shortOp, quoteHeavy],
+          },
+          opAuthorId: 'op_uid',
+          now: fixedNow,
+        );
+        expect(quoteSnap.allCachedEntries[1].heightWeight, greaterThan(2.5));
+        expect(quoteSnap.allCachedEntries[1].isLongPost, isTrue);
       },
     );
   });
@@ -1517,7 +2025,9 @@ void main() {
           );
           await tester.pumpAndSettle();
 
-          // Mobile hides track at rest; scrolling reveals the pure-number handle ("1").
+          // Mobile hides track at rest; scrolling reveals the pure-number handle ("P1")
+          // and moves the handle down along the track while keeping the expanded
+          // minimap dock frame fixed across downward/upward header chrome toggles.
           expect(find.byKey(const Key('reader_minimap_track')), findsNothing);
           await tester.drag(
             find.byType(CustomScrollView),
@@ -1528,6 +2038,47 @@ void main() {
             find.byKey(const Key('minimap_multipage_pill')),
             findsOneWidget,
           );
+          final handleRectAfterFirstScroll = tester.getRect(
+            find.byKey(const Key('reader_minimap_mobile_handle')),
+          );
+          // Quick-tap to pin the expanded minimap and record its outer frame Y.
+          await tester.tapAt(handleRectAfterFirstScroll.center);
+          await tester.pump(const Duration(milliseconds: 120));
+          final pinnedTrackRectBefore = tester.getRect(
+            find.byKey(const Key('reader_minimap_track')),
+          );
+          // Dismiss pinned minimap, scroll deeper (hiding header chrome), then
+          // re-pin and verify the expanded dock outer frame stayed fixed while
+          // the collapsed handle moved down with reading progress.
+          await tester.tapAt(const Offset(120, 400));
+          await tester.pump(const Duration(milliseconds: 120));
+          await tester.drag(
+            find.byType(CustomScrollView),
+            const Offset(0, -320),
+          );
+          await tester.pumpAndSettle();
+          final handleRectAfterDeepScroll = tester.getRect(
+            find.byKey(const Key('reader_minimap_mobile_handle')),
+          );
+          expect(
+            handleRectAfterDeepScroll.top,
+            greaterThan(handleRectAfterFirstScroll.top + 1.0),
+          );
+          await tester.tapAt(handleRectAfterDeepScroll.center);
+          await tester.pump(const Duration(milliseconds: 120));
+          final pinnedTrackRectAfterDeepScroll = tester.getRect(
+            find.byKey(const Key('reader_minimap_track')),
+          );
+          expect(
+            pinnedTrackRectAfterDeepScroll.top,
+            closeTo(pinnedTrackRectBefore.top, 0.5),
+          );
+          expect(
+            pinnedTrackRectAfterDeepScroll.height,
+            closeTo(pinnedTrackRectBefore.height, 0.5),
+          );
+          await tester.tapAt(const Offset(120, 400));
+          await tester.pump(const Duration(milliseconds: 120));
 
           // Grab handle -> expands 50px mobile track; pull left -> slow single-floor card.
           final handleCenter = tester.getCenter(

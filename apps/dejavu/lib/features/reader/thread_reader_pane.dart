@@ -200,11 +200,12 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         currentPage: 1,
       ));
   final ValueNotifier<int> _minimapScrollPulse = ValueNotifier<int>(0);
+  final GlobalKey _mobileHeaderKey = GlobalKey();
+  double _measuredMobileHeaderHeight = 52.0;
   int _minimapRevision = 0;
   ThreadMinimapSnapshot? _minimapSnapshot;
   int _minimapSnapshotRevision = -1;
   LlmCancelToken? _minimapPrefetchCancel;
-
   late final ActiveReadFlusher _readFlusher;
   late final ReaderKeyboardHandle _keyboardHandle;
   late final Prefetcher _prefetcher;
@@ -658,6 +659,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     String? postId,
     int? floor,
     required double progress,
+    double? withinPostFraction,
   }) {
     final originPostId = _lastVisiblePostId;
     final originFloor = _readingPosition.value.floor;
@@ -701,15 +703,31 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       }
     }
 
+    final normalizedWithin = withinPostFraction?.clamp(0.0, 1.0).toDouble();
+
     // 1. Target post is already mounted in the active SuperSliverList.
     if (postId != null && _visiblePosts.any((p) => p.id == postId)) {
+      if (normalizedWithin != null && _scrollController.hasClients) {
+        if (_scrollWithinLoadedPost(postId, normalizedWithin)) {
+          return;
+        }
+        // Target tall post isn't laid out yet: jump to its start first, then
+        // refine once its RenderBox height is measured on the next frame.
+        _jumpToLoadedPost(postId, animate: false, alignment: 0.0);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _scrollWithinLoadedPost(postId, normalizedWithin);
+        });
+        return;
+      }
       _jumpToLoadedPost(postId, animate: false, alignment: 0.04);
       _triggerSpotlight(postId, isAi: false);
       return;
     }
 
     // 2. Target post belongs to a different page (cached or uncached):
-    //    re-anchor cleanly to that page and land on the exact floor once laid out.
+    //    re-anchor cleanly to that page and land on the exact floor (and
+    //    within-post fraction for long posts) once laid out.
     if (postId != null) {
       unawaited(
         _loadAnchor(
@@ -718,6 +736,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           navigate: true,
           highlightPostId: postId,
           highlightIsAi: false,
+          withinPostFraction: normalizedWithin,
         ),
       );
       return;
@@ -725,6 +744,28 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
     // 3. Uncached page jump: re-anchor to the target page.
     _navigateToPage(PageNumber(page));
+  }
+
+  /// Scrolls smoothly to [withinFraction] (`0.0..1.0`) inside an already-laid-out
+  /// tall post whose rendered height exceeds one viewport. Returns `true` when
+  /// handled directly, or `false` if the post is not yet laid out or fits within
+  /// one viewport.
+  bool _scrollWithinLoadedPost(String postId, double withinFraction) {
+    if (!_scrollController.hasClients) return false;
+    final box = _postKeys[postId]?.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return false;
+    final viewport = RenderAbstractViewport.maybeOf(box);
+    if (viewport == null) return false;
+    final pos = _scrollController.position;
+    if (box.size.height <= pos.viewportDimension) return false;
+    final postTop = viewport.getOffsetToReveal(box, 0).offset;
+    if (!postTop.isFinite) return false;
+    final maxWithin = math.max(0.0, box.size.height - pos.viewportDimension);
+    final targetOffset = (postTop + maxWithin * withinFraction)
+        .clamp(pos.minScrollExtent, pos.maxScrollExtent)
+        .toDouble();
+    _scrollController.jumpTo(targetOffset);
+    return true;
   }
 
   String? _originalPoster(ThreadPage page) {
@@ -2342,6 +2383,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     String? highlightPostId,
     bool highlightIsAi = false,
     double? restoreInset,
+    double? withinPostFraction,
   }) async {
     final gen = ++_generation;
     _awaitingAnchorLayout = false;
@@ -2490,7 +2532,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                 // above it would make the previous floor the next bookmark.
                 _jumpToLoadedPost(
                   targetId,
-                  alignment: highlightPostId == null || restoreInset != null
+                  alignment:
+                      highlightPostId == null ||
+                          restoreInset != null ||
+                          withinPostFraction != null
                       ? 0
                       : 0.08,
                   inset: restoreInset,
@@ -2498,6 +2543,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
               }
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (!mounted || gen != _generation) return;
+                if (withinPostFraction != null && withinPostFraction > 0.0) {
+                  _scrollWithinLoadedPost(targetId, withinPostFraction);
+                }
                 _awaitingAnchorLayout = false;
                 if (replyPostId != null) {
                   setState(() => _positioningReply = false);
@@ -2505,7 +2553,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                 if (_listController.isAttached) _updateReadingPosition();
               });
               WidgetsBinding.instance.scheduleFrame();
-              if (replyPostId != null || highlightPostId != null) {
+              if ((replyPostId != null || highlightPostId != null) &&
+                  (withinPostFraction == null || withinPostFraction <= 0.05)) {
                 _triggerSpotlight(targetId, isAi: highlightIsAi);
               }
             }
@@ -4087,800 +4136,813 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         ? (widget.onOpenAiQa ?? widget.onOpenAiSummary)
         : widget.onOpenAiSummary;
 
-    return ColoredBox(
-      color: tokens.bgCanvas,
-      child: Column(
-        children: <Widget>[
-          // Contextual Auto-Hiding Editorial Reader Header Bar
-          ColoredBox(
-            color: hideChrome ? tokens.bgCanvas : tokens.bgSurface,
-            child: SafeArea(
-              bottom: false,
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onTap: hideChrome ? _revealChrome : null,
-                child: AnimatedSize(
-                  duration: DejavuMotion.standard(context),
-                  curve: DejavuMotion.standardCurve,
-                  alignment: Alignment.topCenter,
-                  child: hideChrome
-                      ? const SizedBox(height: 2, width: double.infinity)
-                      : LayoutBuilder(
-                          builder: (context, headerConstraints) {
-                            final compactHeader =
-                                !widget.isWide ||
-                                headerConstraints.maxWidth < 460;
-                            return Container(
-                              constraints: const BoxConstraints(minHeight: 50),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
+    final showMinimapOverlay =
+        minimapEnabled &&
+        !_positioningReply &&
+        (_allPosts.isNotEmpty || _minimapCachedPages.isNotEmpty);
+    final showDock =
+        _supportsPosting &&
+        (_replyDockMode == ReplyDockMode.compact ||
+            _replyDockMode == ReplyDockMode.expanded);
+    final mobileTopSafeInset = MediaQuery.paddingOf(context).top;
+
+    Widget buildMinimapLayer({required double mobileTopInset}) {
+      return Positioned.fill(
+        child: ValueListenableBuilder(
+          valueListenable: _minimapViewport,
+          builder: (context, vp, _) {
+            final visible = _visiblePosts;
+            final newReplies = _newReplies(visible);
+            final snapshot = _buildMinimapSnapshot(visible, newReplies);
+            return ThreadMinimapOverlay(
+              key: _minimapKey,
+              snapshot: snapshot,
+              isWide: widget.isWide,
+              desktopMode: minimapDesktopMode,
+              dwellPrefetchEnabled: minimapDwellPrefetch,
+              viewportStartProgress: vp.start,
+              viewportEndProgress: vp.end,
+              currentPage: vp.currentPage,
+              scrollingPulse: _minimapScrollPulse,
+              mobileTopInset: mobileTopInset,
+              onJump: _handleMinimapJump,
+              onDwellPrefetchPage: _handleMinimapDwellPrefetch,
+              onOpenSnapshot: _openMinimapUncachedSnapshot,
+              onOpenThreadCollections: _openThreadNotesInCollections,
+              savedOnlyFilterActive: _filterSavedOnly,
+              onToggleSavedOnlyFilter: () =>
+                  _setSavedOnlyFilter(!_filterSavedOnly),
+              highlightColorFilter: _minimapColorFocus,
+              onSelectHighlightColorFilter: (color) => setState(() {
+                _minimapColorFocus = color;
+                _minimapRevision++;
+              }),
+              onSelectHighlight: _handleMinimapSelectHighlight,
+            );
+          },
+        ),
+      );
+    }
+
+    final frameColumn = Column(
+      children: <Widget>[
+        // Contextual Auto-Hiding Editorial Reader Header Bar
+        ColoredBox(
+          color: hideChrome ? tokens.bgCanvas : tokens.bgSurface,
+          child: SafeArea(
+            bottom: false,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: hideChrome ? _revealChrome : null,
+              child: AnimatedSize(
+                duration: DejavuMotion.standard(context),
+                curve: DejavuMotion.standardCurve,
+                alignment: Alignment.topCenter,
+                child: hideChrome
+                    ? const SizedBox(height: 2, width: double.infinity)
+                    : LayoutBuilder(
+                        builder: (context, headerConstraints) {
+                          final compactHeader =
+                              !widget.isWide ||
+                              headerConstraints.maxWidth < 460;
+                          if (!widget.isWide) {
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (!mounted) return;
+                              final box =
+                                  _mobileHeaderKey.currentContext
+                                          ?.findRenderObject()
+                                      as RenderBox?;
+                              if (box != null && box.hasSize) {
+                                final measured = box.size.height + 2.0;
+                                if ((measured - _measuredMobileHeaderHeight)
+                                        .abs() >
+                                    0.5) {
+                                  setState(
+                                    () =>
+                                        _measuredMobileHeaderHeight = measured,
+                                  );
+                                }
+                              }
+                            });
+                          }
+                          return Container(
+                            key: widget.isWide ? null : _mobileHeaderKey,
+                            constraints: const BoxConstraints(minHeight: 50),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            decoration: BoxDecoration(
+                              color: tokens.bgSurface,
+                              border: Border(
+                                bottom: BorderSide(color: tokens.borderSubtle),
                               ),
-                              decoration: BoxDecoration(
-                                color: tokens.bgSurface,
-                                border: Border(
-                                  bottom: BorderSide(
-                                    color: tokens.borderSubtle,
-                                  ),
-                                ),
-                              ),
-                              child: Row(
-                                children: <Widget>[
-                                  if (!widget.isWide &&
-                                      widget.onBack != null) ...<Widget>[
-                                    IconButton(
-                                      tooltip: '返回',
-                                      onPressed: widget.onBack,
-                                      visualDensity: VisualDensity.compact,
-                                      icon: Icon(
-                                        FLucideIcons.arrowLeft,
-                                        size: 18,
-                                        color: tokens.inkPrimary,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 2),
-                                  ],
-                                  // Scroll-linked dynamic thread title + clickable folio scrubber
-                                  Expanded(
-                                    child: InkWell(
-                                      key: const Key(
-                                        'reader_page_scrubber_trigger',
-                                      ),
-                                      onTap: _totalPages > 1
-                                          ? () => _showPageScrubber(context)
-                                          : null,
-                                      borderRadius: BorderRadius.circular(
-                                        DejavuThemeTokens.rXs,
-                                      ),
-                                      child: Container(
-                                        constraints: const BoxConstraints(
-                                          minHeight: 48,
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 6,
-                                          vertical: 4,
-                                        ),
-                                        child: Column(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: <Widget>[
-                                            if (showTitle &&
-                                                _title.isNotEmpty) ...<Widget>[
-                                              Text(
-                                                _title,
-                                                style: type.uiLabel.copyWith(
-                                                  fontSize: 12.5,
-                                                  fontWeight: FontWeight.w600,
-                                                  height: 1.15,
-                                                ),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                              const SizedBox(height: 1),
-                                            ],
-                                            Wrap(
-                                              crossAxisAlignment:
-                                                  WrapCrossAlignment.center,
-                                              children: <Widget>[
-                                                Row(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: <Widget>[
-                                                    Flexible(
-                                                      child: Text(
-                                                        pageRangeLabel,
-                                                        style: type.metaMono
-                                                            .copyWith(
-                                                              fontSize:
-                                                                  showTitle
-                                                                  ? 10.5
-                                                                  : 12,
-                                                              color: showTitle
-                                                                  ? tokens
-                                                                        .inkMuted
-                                                                  : tokens
-                                                                        .inkSecondary,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .w600,
-                                                            ),
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                      ),
-                                                    ),
-                                                    if (_totalPages >
-                                                        1) ...<Widget>[
-                                                      const SizedBox(width: 3),
-                                                      Icon(
-                                                        FLucideIcons
-                                                            .chevronsUpDown,
-                                                        size: 11,
-                                                        color: tokens.inkMuted,
-                                                      ),
-                                                    ],
-                                                  ],
-                                                ),
-                                                if (showTitle)
-                                                  ValueListenableBuilder(
-                                                    valueListenable:
-                                                        _readingPosition,
-                                                    builder: (_, position, _) =>
-                                                        position.floor == null
-                                                        ? const SizedBox.shrink()
-                                                        : Text(
-                                                            ' · ${position.floor} 楼',
-                                                            style: type.metaMono
-                                                                .copyWith(
-                                                                  fontSize:
-                                                                      10.5,
-                                                                  color: tokens
-                                                                      .accentPrimary,
-                                                                  fontWeight:
-                                                                      FontWeight
-                                                                          .w600,
-                                                                ),
-                                                            maxLines: 1,
-                                                          ),
-                                                  ),
-                                              ],
-                                            ),
-                                          ],
-                                        ),
-                                      ),
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                if (!widget.isWide &&
+                                    widget.onBack != null) ...<Widget>[
+                                  IconButton(
+                                    tooltip: '返回',
+                                    onPressed: widget.onBack,
+                                    visualDensity: VisualDensity.compact,
+                                    icon: Icon(
+                                      FLucideIcons.arrowLeft,
+                                      size: 18,
+                                      color: tokens.inkPrimary,
                                     ),
                                   ),
-                                  // Unified view-perspective dropdown capsule (`全部 / 只看楼主 / 仅看收藏楼层 / 只看 TA`)
-                                  if (_allPosts.isNotEmpty ||
-                                      _hasActiveViewFilter ||
-                                      _threadNotes.isNotEmpty) ...<Widget>[
-                                    _ReaderViewFilterChip(
-                                      buttonKey: _viewFilterButtonKey,
-                                      mode: _viewFilterMode,
-                                      compact: compactHeader,
-                                      savedCount: _threadNotes.length,
-                                      authorName: _filterAuthorName,
-                                      onOpenMenu: () => unawaited(
-                                        _showViewFilterMenu(context),
-                                      ),
-                                      onClear: _clearViewFilter,
+                                  const SizedBox(width: 2),
+                                ],
+                                // Scroll-linked dynamic thread title + clickable folio scrubber
+                                Expanded(
+                                  child: InkWell(
+                                    key: const Key(
+                                      'reader_page_scrubber_trigger',
                                     ),
-                                    const SizedBox(width: 2),
-                                  ],
-                                  // Icon-only Thread Favorite trigger (4D4Y remote sync, zero text label)
-                                  if (ref
-                                      .read(collectionsStoreProvider)
-                                      .supportsRemoteFavorites)
-                                    Builder(
-                                      builder: (ctx) {
-                                        final isFav = _favoriteThreadIds
-                                            .contains(
-                                              widget.selection.threadId,
-                                            );
-                                        final offline =
-                                            _isOffline ||
-                                            ref
-                                                .read(appDependenciesProvider)
-                                                .networkPolicy
-                                                .isOffline;
-                                        final label = offline
-                                            ? '离线时暂不可更改远端收藏'
-                                            : (isFav
-                                                  ? '取消收藏此主题'
-                                                  : '收藏此主题（同步至 4D4Y）');
-                                        return EditorialBookmarkIconButton(
-                                          key: const Key(
-                                            'reader_thread_favorite_btn',
-                                          ),
-                                          saved: isFav,
-                                          busy: _favoriteBusy,
-                                          iconSize: 16,
-                                          minTargetSize: 34,
-                                          cutoutColor: tokens.bgSurface,
-                                          tooltip: label,
-                                          semanticsLabel: label,
-                                          onPressed: offline
-                                              ? null
-                                              : () => unawaited(
-                                                  _toggleThreadFavoriteRemote(
-                                                    isFav,
-                                                  ),
-                                                ),
-                                        );
-                                      },
+                                    onTap: _totalPages > 1
+                                        ? () => _showPageScrubber(context)
+                                        : null,
+                                    borderRadius: BorderRadius.circular(
+                                      DejavuThemeTokens.rXs,
                                     ),
-                                  // Live `Aa` Typography Popover / Sheet Trigger
-                                  Tooltip(
-                                    message: '排印与主题设置 (Aa)',
                                     child: Container(
-                                      key: _typographyButtonKey,
-                                      margin: const EdgeInsets.symmetric(
-                                        horizontal: 2,
+                                      constraints: const BoxConstraints(
+                                        minHeight: 48,
                                       ),
-                                      child: TactilePress(
-                                        child: InkWell(
-                                          key: const Key(
-                                            'reader_typography_button',
-                                          ),
-                                          borderRadius: BorderRadius.circular(
-                                            DejavuThemeTokens.rSm,
-                                          ),
-                                          onTap: () => unawaited(
-                                            _showTypographySheet(context),
-                                          ),
-                                          child: AnimatedContainer(
-                                            duration: DejavuMotion.micro(
-                                              context,
-                                            ),
-                                            curve: DejavuMotion.microCurve,
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 7,
-                                              vertical: 5,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: _typographySheetOpen
-                                                  ? tokens.accentPrimarySoft
-                                                  : Colors.transparent,
-                                              borderRadius:
-                                                  BorderRadius.circular(
-                                                    DejavuThemeTokens.rSm,
-                                                  ),
-                                              border: Border.all(
-                                                color: _typographySheetOpen
-                                                    ? tokens.accentPrimaryBorder
-                                                    : Colors.transparent,
-                                              ),
-                                            ),
-                                            child: Text(
-                                              'Aa',
-                                              style: type.uiLabel.copyWith(
-                                                fontFamily: DejavuFonts.serif,
-                                                fontWeight: FontWeight.w700,
-                                                fontSize: 14,
-                                                color: _typographySheetOpen
-                                                    ? tokens.accentPrimary
-                                                    : tokens.inkSecondary,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  if (widget.isWide &&
-                                      aiEnabled &&
-                                      (widget.onToggleAiSummary != null ||
-                                          widget.onOpenAiSummary != null))
-                                    Padding(
                                       padding: const EdgeInsets.symmetric(
-                                        horizontal: 2,
+                                        horizontal: 6,
+                                        vertical: 4,
                                       ),
-                                      child: Stack(
-                                        clipBehavior: Clip.none,
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: <Widget>[
-                                          EditorialButton(
-                                            key: const Key('reader_ai_button'),
-                                            label: compactHeader
-                                                ? 'AI'
-                                                : 'AI 摘要',
-                                            icon: FLucideIcons.sparkles,
-                                            compact: true,
-                                            variant: aiPaneOpen
-                                                ? EditorialButtonVariant.subtle
-                                                : EditorialButtonVariant.ai,
-                                            onPressed:
-                                                widget.onToggleAiSummary ??
-                                                widget.onOpenAiSummary,
-                                          ),
-                                          if (!aiPaneOpen &&
-                                              hasExternalAiAttention)
-                                            Positioned(
-                                              top: -2,
-                                              right: -2,
-                                              child: Container(
-                                                key: const Key(
-                                                  'reader_ai_external_dot',
-                                                ),
-                                                width: 6,
-                                                height: 6,
-                                                decoration: BoxDecoration(
-                                                  color: tokens.accentAi,
-                                                  shape: BoxShape.circle,
-                                                  border: Border.all(
-                                                    color: tokens.bgSurface,
-                                                  ),
-                                                ),
+                                          if (showTitle &&
+                                              _title.isNotEmpty) ...<Widget>[
+                                            Text(
+                                              _title,
+                                              style: type.uiLabel.copyWith(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w600,
+                                                height: 1.15,
                                               ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
+                                            const SizedBox(height: 1),
+                                          ],
+                                          Wrap(
+                                            crossAxisAlignment:
+                                                WrapCrossAlignment.center,
+                                            children: <Widget>[
+                                              Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: <Widget>[
+                                                  Flexible(
+                                                    child: Text(
+                                                      pageRangeLabel,
+                                                      style: type.metaMono.copyWith(
+                                                        fontSize: showTitle
+                                                            ? 10.5
+                                                            : 12,
+                                                        color: showTitle
+                                                            ? tokens.inkMuted
+                                                            : tokens
+                                                                  .inkSecondary,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                      ),
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                    ),
+                                                  ),
+                                                  if (_totalPages >
+                                                      1) ...<Widget>[
+                                                    const SizedBox(width: 3),
+                                                    Icon(
+                                                      FLucideIcons
+                                                          .chevronsUpDown,
+                                                      size: 11,
+                                                      color: tokens.inkMuted,
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                              if (showTitle)
+                                                ValueListenableBuilder(
+                                                  valueListenable:
+                                                      _readingPosition,
+                                                  builder: (_, position, _) =>
+                                                      position.floor == null
+                                                      ? const SizedBox.shrink()
+                                                      : Text(
+                                                          ' · ${position.floor} 楼',
+                                                          style: type.metaMono
+                                                              .copyWith(
+                                                                fontSize: 10.5,
+                                                                color: tokens
+                                                                    .accentPrimary,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                              ),
+                                                          maxLines: 1,
+                                                        ),
+                                                ),
+                                            ],
+                                          ),
                                         ],
                                       ),
                                     ),
-                                  IconButton(
-                                    tooltip: '刷新当前页 (R)',
-                                    onPressed: () => unawaited(
-                                      _loadAnchor(
-                                        PageNumber(_minLoadedPage),
-                                        force: true,
+                                  ),
+                                ),
+                                // Unified view-perspective dropdown capsule (`全部 / 只看楼主 / 仅看收藏楼层 / 只看 TA`)
+                                if (_allPosts.isNotEmpty ||
+                                    _hasActiveViewFilter ||
+                                    _threadNotes.isNotEmpty) ...<Widget>[
+                                  _ReaderViewFilterChip(
+                                    buttonKey: _viewFilterButtonKey,
+                                    mode: _viewFilterMode,
+                                    compact: compactHeader,
+                                    savedCount: _threadNotes.length,
+                                    authorName: _filterAuthorName,
+                                    onOpenMenu: () =>
+                                        unawaited(_showViewFilterMenu(context)),
+                                    onClear: _clearViewFilter,
+                                  ),
+                                  const SizedBox(width: 2),
+                                ],
+                                // Icon-only Thread Favorite trigger (4D4Y remote sync, zero text label)
+                                if (ref
+                                    .read(collectionsStoreProvider)
+                                    .supportsRemoteFavorites)
+                                  Builder(
+                                    builder: (ctx) {
+                                      final isFav = _favoriteThreadIds.contains(
+                                        widget.selection.threadId,
+                                      );
+                                      final offline =
+                                          _isOffline ||
+                                          ref
+                                              .read(appDependenciesProvider)
+                                              .networkPolicy
+                                              .isOffline;
+                                      final label = offline
+                                          ? '离线时暂不可更改远端收藏'
+                                          : (isFav
+                                                ? '取消收藏此主题'
+                                                : '收藏此主题（同步至 4D4Y）');
+                                      return EditorialBookmarkIconButton(
+                                        key: const Key(
+                                          'reader_thread_favorite_btn',
+                                        ),
+                                        saved: isFav,
+                                        busy: _favoriteBusy,
+                                        iconSize: 16,
+                                        minTargetSize: 34,
+                                        cutoutColor: tokens.bgSurface,
+                                        tooltip: label,
+                                        semanticsLabel: label,
+                                        onPressed: offline
+                                            ? null
+                                            : () => unawaited(
+                                                _toggleThreadFavoriteRemote(
+                                                  isFav,
+                                                ),
+                                              ),
+                                      );
+                                    },
+                                  ),
+                                // Live `Aa` Typography Popover / Sheet Trigger
+                                Tooltip(
+                                  message: '排印与主题设置 (Aa)',
+                                  child: Container(
+                                    key: _typographyButtonKey,
+                                    margin: const EdgeInsets.symmetric(
+                                      horizontal: 2,
+                                    ),
+                                    child: TactilePress(
+                                      child: InkWell(
+                                        key: const Key(
+                                          'reader_typography_button',
+                                        ),
+                                        borderRadius: BorderRadius.circular(
+                                          DejavuThemeTokens.rSm,
+                                        ),
+                                        onTap: () => unawaited(
+                                          _showTypographySheet(context),
+                                        ),
+                                        child: AnimatedContainer(
+                                          duration: DejavuMotion.micro(context),
+                                          curve: DejavuMotion.microCurve,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 7,
+                                            vertical: 5,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: _typographySheetOpen
+                                                ? tokens.accentPrimarySoft
+                                                : Colors.transparent,
+                                            borderRadius: BorderRadius.circular(
+                                              DejavuThemeTokens.rSm,
+                                            ),
+                                            border: Border.all(
+                                              color: _typographySheetOpen
+                                                  ? tokens.accentPrimaryBorder
+                                                  : Colors.transparent,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            'Aa',
+                                            style: type.uiLabel.copyWith(
+                                              fontFamily: DejavuFonts.serif,
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 14,
+                                              color: _typographySheetOpen
+                                                  ? tokens.accentPrimary
+                                                  : tokens.inkSecondary,
+                                            ),
+                                          ),
+                                        ),
                                       ),
                                     ),
+                                  ),
+                                ),
+                                if (widget.isWide &&
+                                    aiEnabled &&
+                                    (widget.onToggleAiSummary != null ||
+                                        widget.onOpenAiSummary != null))
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 2,
+                                    ),
+                                    child: Stack(
+                                      clipBehavior: Clip.none,
+                                      children: <Widget>[
+                                        EditorialButton(
+                                          key: const Key('reader_ai_button'),
+                                          label: compactHeader ? 'AI' : 'AI 摘要',
+                                          icon: FLucideIcons.sparkles,
+                                          compact: true,
+                                          variant: aiPaneOpen
+                                              ? EditorialButtonVariant.subtle
+                                              : EditorialButtonVariant.ai,
+                                          onPressed:
+                                              widget.onToggleAiSummary ??
+                                              widget.onOpenAiSummary,
+                                        ),
+                                        if (!aiPaneOpen &&
+                                            hasExternalAiAttention)
+                                          Positioned(
+                                            top: -2,
+                                            right: -2,
+                                            child: Container(
+                                              key: const Key(
+                                                'reader_ai_external_dot',
+                                              ),
+                                              width: 6,
+                                              height: 6,
+                                              decoration: BoxDecoration(
+                                                color: tokens.accentAi,
+                                                shape: BoxShape.circle,
+                                                border: Border.all(
+                                                  color: tokens.bgSurface,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                IconButton(
+                                  tooltip: '刷新当前页 (R)',
+                                  onPressed: () => unawaited(
+                                    _loadAnchor(
+                                      PageNumber(_minLoadedPage),
+                                      force: true,
+                                    ),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  icon: Icon(
+                                    FLucideIcons.refreshCw,
+                                    size: 15,
+                                    color: tokens.inkSecondary,
+                                  ),
+                                ),
+                                if (widget.isWide && !compactHeader)
+                                  IconButton(
+                                    tooltip: '在浏览器中打开原帖',
+                                    onPressed: () {
+                                      final uri = ref
+                                          .read(forumAdapterProvider)
+                                          .threadWebUri(
+                                            widget.selection.threadId,
+                                          );
+                                      unawaited(
+                                        launchUrl(
+                                          uri,
+                                          mode: LaunchMode.externalApplication,
+                                        ),
+                                      );
+                                    },
                                     visualDensity: VisualDensity.compact,
                                     icon: Icon(
-                                      FLucideIcons.refreshCw,
+                                      FLucideIcons.externalLink,
                                       size: 15,
                                       color: tokens.inkSecondary,
                                     ),
                                   ),
-                                  if (widget.isWide && !compactHeader)
-                                    IconButton(
-                                      tooltip: '在浏览器中打开原帖',
-                                      onPressed: () {
-                                        final uri = ref
-                                            .read(forumAdapterProvider)
-                                            .threadWebUri(
-                                              widget.selection.threadId,
-                                            );
-                                        unawaited(
-                                          launchUrl(
-                                            uri,
-                                            mode:
-                                                LaunchMode.externalApplication,
-                                          ),
-                                        );
-                                      },
-                                      visualDensity: VisualDensity.compact,
-                                      icon: Icon(
-                                        FLucideIcons.externalLink,
-                                        size: 15,
-                                        color: tokens.inkSecondary,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                ),
-              ),
-            ),
-          ),
-          // 2px hairline reading progress (always visible quietly even when chrome hides)
-          ValueListenableBuilder(
-            valueListenable: _readingPosition,
-            builder: (_, position, _) =>
-                ReadingProgressHairline(progress: position.progress),
-          ),
-          if ((_errorMessage != null || _replyLandingError != null) &&
-              _allPosts.isNotEmpty)
-            EditorialStatusBanner(
-              message: _isOffline || _replyLandingError is NetworkException
-                  ? '离线模式 · 正在阅读本地缓存'
-                  : _replyLandingError?.message ?? _errorMessage!,
-              actionLabel: '重试',
-              onAction: () => unawaited(
-                _replyLandingError != null
-                    ? _loadSelection(force: true)
-                    : _loadAnchor(PageNumber(_minLoadedPage), force: true),
-              ),
-            ),
-          if (_minimapColorFocus != null)
-            _HighlightColorFocusBanner(
-              color: _minimapColorFocus!,
-              matchCount: _threadHighlights
-                  .where((h) => h.color == _minimapColorFocus)
-                  .length,
-              onClear: () => setState(() {
-                _minimapColorFocus = null;
-                _minimapRevision++;
-              }),
-            ),
-          // Reading Canvas + Jump-Back Context Pill + Mobile Unified Thumb Capsule
-          // + Mobile/Desktop bottom-docked reply composer constrained to exact canvas height.
-          Expanded(
-            child: LayoutBuilder(
-              builder: (canvasCtx, bodyConstraints) {
-                final showDock =
-                    _supportsPosting &&
-                    (_replyDockMode == ReplyDockMode.compact ||
-                        _replyDockMode == ReplyDockMode.expanded);
-                final canvasStack = Stack(
-                  children: <Widget>[
-                    Positioned.fill(
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          // When desktop minimap is pinned (`always`), ensure the
-                          // centered 680px reading canvas never collides with the
-                          // 62px right-edge minimap rail on medium/narrow desktop panes.
-                          final needGutter =
-                              widget.isWide &&
-                              minimapEnabled &&
-                              minimapDesktopMode ==
-                                  ReaderMinimapDesktopMode.always &&
-                              (_allPosts.isNotEmpty ||
-                                  _minimapCachedPages.isNotEmpty);
-                          final rightSlack =
-                              (constraints.maxWidth -
-                                  DejavuThemeTokens.maxReadingWidth) /
-                              2;
-                          final rightPad = needGutter
-                              ? math.max(0.0, 68.0 - math.max(0.0, rightSlack))
-                              : 0.0;
-                          return Padding(
-                            padding: EdgeInsets.only(right: rightPad),
-                            child: IgnorePointer(
-                              ignoring: _positioningReply,
-                              child: Opacity(
-                                opacity: _positioningReply ? 0 : 1,
-                                child: canvas,
-                              ),
+                              ],
                             ),
                           );
                         },
                       ),
-                    ),
-                    if (_positioningReply)
-                      Positioned.fill(
-                        child: _buildSkeletonCanvas(tokens, type),
-                      ),
-
-                    // Jump-Back Context Pill (`← 返回 #X 楼`) + Return-to-Collections Pill + Mobile Return-to-AI Pill
-                    if (_jumpBackOrigin != null || _showReturnToCollections)
-                      Positioned(
-                        left: 16,
-                        bottom: widget.isWide ? 18 : 74,
-                        child: SafeArea(
-                          top: false,
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: <Widget>[
-                              if (_showReturnToCollections)
-                                EditorialFloatingPill(
-                                  key: const Key(
-                                    'reader_return_collections_pill',
-                                  ),
-                                  icon: FLucideIcons.arrowLeft,
-                                  label: '返回收藏',
-                                  accentColor: tokens.accentPrimary,
-                                  onTap: () {
-                                    setState(
-                                      () => _showReturnToCollections = false,
-                                    );
-                                    ref
-                                        .read(
-                                          meWorkspaceSectionProvider.notifier,
-                                        )
-                                        .set(MeWorkspaceSection.collections);
-                                    ref
-                                        .read(activeNavTabProvider.notifier)
-                                        .set(2);
-                                    if (!widget.isWide &&
-                                        widget.onBack != null) {
-                                      widget.onBack!();
-                                    }
-                                  },
-                                  onDismiss: () => setState(
-                                    () => _showReturnToCollections = false,
-                                  ),
-                                ),
-                              if (_jumpBackOrigin != null)
-                                EditorialFloatingPill(
-                                  key: const Key('reader_jump_back_pill'),
-                                  icon: FLucideIcons.undo2,
-                                  label: _jumpBackOrigin!.floor != null
-                                      ? '返回 #${_jumpBackOrigin!.floor} 楼'
-                                      : '返回刚才楼层',
-                                  accentColor: tokens.accentPrimary,
-                                  onTap: () =>
-                                      unawaited(_returnToJumpBackOrigin()),
-                                  onDismiss: () {
-                                    _jumpBackTimer?.cancel();
-                                    setState(() => _jumpBackOrigin = null);
-                                  },
-                                ),
-                              if (!widget.isWide &&
-                                  _jumpBackOrigin != null &&
-                                  _jumpBackOrigin!.fromAiSummary &&
-                                  widget.onOpenAiSummary != null)
-                                EditorialFloatingPill(
-                                  key: const Key('reader_return_ai_pill'),
-                                  icon: FLucideIcons.sparkles,
-                                  label: '回到 AI 摘要',
-                                  accentColor: tokens.accentAi,
-                                  onTap: () {
-                                    _jumpBackTimer?.cancel();
-                                    setState(() => _jumpBackOrigin = null);
-                                    widget.onOpenAiSummary!();
-                                  },
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                    // Non-intrusive dark-ink bookmark toast pill (clears bottom dock & jump-back pill)
-                    if (_bookmarkToast != null)
-                      Positioned(
-                        left: 16,
-                        right: widget.isWide ? 80 : 16,
-                        bottom: widget.isWide
-                            ? (_jumpBackOrigin != null ||
-                                      _showReturnToCollections
-                                  ? 62
-                                  : 18)
-                            : (hideChrome
-                                  ? (_jumpBackOrigin != null ||
-                                            _showReturnToCollections
-                                        ? 72
-                                        : 22)
-                                  : (_jumpBackOrigin != null ||
-                                            _showReturnToCollections
-                                        ? 122
-                                        : 78)),
-                        child: SafeArea(
-                          top: false,
-                          child: Center(
-                            child: _ReaderBookmarkToastPill(
-                              key: const Key('reader_bookmark_toast'),
-                              message: _bookmarkToast!.message,
-                              primaryLabel: _bookmarkToast!.primaryLabel,
-                              onPrimary: _bookmarkToast!.onPrimary,
-                              secondaryLabel: _bookmarkToast!.secondaryLabel,
-                              onSecondary: _bookmarkToast!.onSecondary,
-                            ),
-                          ),
-                        ),
-                      ),
-
-                    // Soft bottom scrim behind mobile thumb-zone dock (hidden while IME is open)
-                    if (!widget.isWide &&
-                        MediaQuery.viewInsetsOf(context).bottom <= 40 &&
-                        _replyDockMode != ReplyDockMode.compact &&
-                        _replyDockMode != ReplyDockMode.expanded)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: AnimatedOpacity(
-                          duration: DejavuMotion.standard(context),
-                          opacity: hideChrome ? 0.0 : 1.0,
-                          child: const BottomChromeScrim(height: 68),
-                        ),
-                      ),
-
-                    // Restrained single-line pill above floating dock when external
-                    // AI reply returned while the AI sheet / pane is collapsed.
-                    if (collapsedExternalAiHint != null &&
-                        openExternalAiTarget != null &&
-                        aiEnabled &&
-                        (!widget.isWide || !aiPaneOpen))
-                      Positioned(
-                        right: 16,
-                        bottom: widget.isWide ? 18 : 74,
-                        child: SafeArea(
-                          top: false,
-                          child: EditorialFloatingPill(
-                            key: const Key('reader_external_ai_return_pill'),
-                            icon: FLucideIcons.sparkles,
-                            label: collapsedExternalAiHint,
-                            accentColor: tokens.accentAi,
-                            onTap: openExternalAiTarget,
-                          ),
-                        ),
-                      ),
-
-                    // Unified Mobile Thumb-Zone Bottom Dock:
-                    // Left = Compact Companion Pill for OTHER background AI tasks
-                    //        (never duplicates this thread's task);
-                    // Right = Floor Stepper `[↓]` + `[✦ AI 摘要]` capsule.
-                    // Sharing a single `Row` guarantees zero overlap at 320dp + 1.5x.
-                    if (!widget.isWide &&
-                        MediaQuery.viewInsetsOf(context).bottom <= 40 &&
-                        _replyDockMode != ReplyDockMode.compact &&
-                        _replyDockMode != ReplyDockMode.expanded)
-                      Positioned(
-                        left: 16,
-                        right: 16,
-                        bottom: 0,
-                        child: AnimatedSlide(
-                          duration: DejavuMotion.standard(context),
-                          curve: DejavuMotion.standardCurve,
-                          offset: hideChrome ? const Offset(0, 1) : Offset.zero,
-                          child: Padding(
-                            padding: const EdgeInsets.only(bottom: 16),
-                            child: SafeArea(
-                              top: false,
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: <Widget>[
-                                  if (hasOtherBackgroundTasks &&
-                                      !aiState.pillCollapsed)
-                                    Expanded(
-                                      child: Align(
-                                        alignment: Alignment.centerLeft,
-                                        child: LayoutBuilder(
-                                          builder: (ctx, constraints) {
-                                            final availW = constraints.maxWidth
-                                                .clamp(0.0, 220.0);
-                                            if (availW < 76) {
-                                              return const SizedBox.shrink();
-                                            }
-                                            return AiCompanionPill(
-                                              excludeThreadId:
-                                                  widget.selection.threadId,
-                                              compactReaderDock: true,
-                                              maxWidth: availW,
-                                              onNavigateTask: (task) => ref
-                                                  .read(
-                                                    aiTaskNavigationHandleProvider,
-                                                  )
-                                                  .navigateToTask
-                                                  ?.call(task),
-                                              onOpenQueue: () => ref
-                                                  .read(
-                                                    aiTaskNavigationHandleProvider,
-                                                  )
-                                                  .openQueueSheet
-                                                  ?.call(),
-                                            );
-                                          },
-                                        ),
-                                      ),
-                                    )
-                                  else
-                                    const Spacer(),
-                                  if (hasOtherBackgroundTasks &&
-                                      !aiState.pillCollapsed)
-                                    const SizedBox(width: 8),
-                                  _MobileReaderCapsule(
-                                    showReplyButton: _supportsPosting,
-                                    hasDraft: _threadDraft?.hasContent ?? false,
-                                    onReply: () => _openReplyComposer(),
-                                    showAiButton:
-                                        aiEnabled &&
-                                        widget.onOpenAiSummary != null,
-                                    showAiAttentionDot: hasExternalAiAttention,
-                                    runningAiTask: threadStudioVisible
-                                        ? null
-                                        : runningThisThreadTask,
-                                    unreadCompletedAiTask: threadStudioVisible
-                                        ? null
-                                        : unreadThisThreadTask,
-                                    onNextFloor: () => _stepFloor(1),
-                                    onPreviousFloor: () => _stepFloor(-1),
-                                    onOpenAiSummary: () {
-                                      final activeTarget =
-                                          runningThisThreadTask ??
-                                          unreadThisThreadTask;
-                                      if (activeTarget != null &&
-                                          activeTarget.targetRoute.openQaTab &&
-                                          widget.onOpenAiQa != null) {
-                                        widget.onOpenAiQa!();
-                                      } else {
-                                        (openExternalAiTarget ??
-                                                widget.onOpenAiSummary)
-                                            ?.call();
-                                      }
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-
-                    // Desktop A2 Floating Pen Pill (resting or minimized draft capsule)
-                    if (widget.isWide &&
-                        _supportsPosting &&
-                        (_replyDockMode == ReplyDockMode.resting ||
-                            _replyDockMode == ReplyDockMode.minimized))
-                      Positioned(
-                        left: 20,
-                        right: minimapEnabled ? 76 : 20,
-                        bottom: 20,
-                        child: Align(
-                          alignment: Alignment.bottomCenter,
-                          heightFactor: 1.0,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(
-                              maxWidth: DejavuThemeTokens.maxReadingWidth,
-                            ),
-                            child: Align(
-                              alignment: Alignment.bottomRight,
-                              heightFactor: 1.0,
-                              child: _DesktopReplyFloatingPill(
-                                draft: _threadDraft,
-                                minimized:
-                                    _replyDockMode == ReplyDockMode.minimized,
-                                onTap: () => _openReplyComposer(),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-
-                    // Macro-Spine + B3 Inline Magnifier Minimap Navigator (`S1 + 随镜收缩`)
-                    if (minimapEnabled &&
-                        !_positioningReply &&
-                        (_allPosts.isNotEmpty ||
-                            _minimapCachedPages.isNotEmpty))
-                      Positioned.fill(
-                        child: ValueListenableBuilder(
-                          valueListenable: _minimapViewport,
-                          builder: (context, vp, _) {
-                            final visible = _visiblePosts;
-                            final newReplies = _newReplies(visible);
-                            final snapshot = _buildMinimapSnapshot(
-                              visible,
-                              newReplies,
-                            );
-                            return ThreadMinimapOverlay(
-                              key: _minimapKey,
-                              snapshot: snapshot,
-                              isWide: widget.isWide,
-                              desktopMode: minimapDesktopMode,
-                              dwellPrefetchEnabled: minimapDwellPrefetch,
-                              viewportStartProgress: vp.start,
-                              viewportEndProgress: vp.end,
-                              currentPage: vp.currentPage,
-                              scrollingPulse: _minimapScrollPulse,
-                              onJump: _handleMinimapJump,
-                              onDwellPrefetchPage: _handleMinimapDwellPrefetch,
-                              onOpenSnapshot: _openMinimapUncachedSnapshot,
-                              onOpenThreadCollections:
-                                  _openThreadNotesInCollections,
-                              savedOnlyFilterActive: _filterSavedOnly,
-                              onToggleSavedOnlyFilter: () =>
-                                  _setSavedOnlyFilter(!_filterSavedOnly),
-                              highlightColorFilter: _minimapColorFocus,
-                              onSelectHighlightColorFilter: (color) =>
-                                  setState(() {
-                                    _minimapColorFocus = color;
-                                    _minimapRevision++;
-                                  }),
-                              onSelectHighlight: _handleMinimapSelectHighlight,
-                            );
-                          },
-                        ),
-                      ),
-                  ],
-                );
-                return Column(
-                  children: <Widget>[
-                    Expanded(child: canvasStack),
-                    if (showDock)
-                      _buildDockedReplyComposer(
-                        canvasCtx,
-                        tokens,
-                        type,
-                        availableBodyHeight: bodyConstraints.maxHeight,
-                      ),
-                  ],
-                );
-              },
+              ),
             ),
           ),
+        ),
+        // 2px hairline reading progress (always visible quietly even when chrome hides)
+        ValueListenableBuilder(
+          valueListenable: _readingPosition,
+          builder: (_, position, _) =>
+              ReadingProgressHairline(progress: position.progress),
+        ),
+        if ((_errorMessage != null || _replyLandingError != null) &&
+            _allPosts.isNotEmpty)
+          EditorialStatusBanner(
+            message: _isOffline || _replyLandingError is NetworkException
+                ? '离线模式 · 正在阅读本地缓存'
+                : _replyLandingError?.message ?? _errorMessage!,
+            actionLabel: '重试',
+            onAction: () => unawaited(
+              _replyLandingError != null
+                  ? _loadSelection(force: true)
+                  : _loadAnchor(PageNumber(_minLoadedPage), force: true),
+            ),
+          ),
+        if (_minimapColorFocus != null)
+          _HighlightColorFocusBanner(
+            color: _minimapColorFocus!,
+            matchCount: _threadHighlights
+                .where((h) => h.color == _minimapColorFocus)
+                .length,
+            onClear: () => setState(() {
+              _minimapColorFocus = null;
+              _minimapRevision++;
+            }),
+          ),
+        // Reading Canvas + Jump-Back Context Pill + Mobile Unified Thumb Capsule
+        // + Mobile/Desktop bottom-docked reply composer constrained to exact canvas height.
+        Expanded(
+          child: LayoutBuilder(
+            builder: (canvasCtx, bodyConstraints) {
+              final canvasStack = Stack(
+                children: <Widget>[
+                  Positioned.fill(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        // When desktop minimap is pinned (`always`), ensure the
+                        // centered 680px reading canvas never collides with the
+                        // 62px right-edge minimap rail on medium/narrow desktop panes.
+                        final needGutter =
+                            widget.isWide &&
+                            minimapEnabled &&
+                            minimapDesktopMode ==
+                                ReaderMinimapDesktopMode.always &&
+                            (_allPosts.isNotEmpty ||
+                                _minimapCachedPages.isNotEmpty);
+                        final rightSlack =
+                            (constraints.maxWidth -
+                                DejavuThemeTokens.maxReadingWidth) /
+                            2;
+                        final rightPad = needGutter
+                            ? math.max(0.0, 68.0 - math.max(0.0, rightSlack))
+                            : 0.0;
+                        return Padding(
+                          padding: EdgeInsets.only(right: rightPad),
+                          child: IgnorePointer(
+                            ignoring: _positioningReply,
+                            child: Opacity(
+                              opacity: _positioningReply ? 0 : 1,
+                              child: canvas,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  if (_positioningReply)
+                    Positioned.fill(child: _buildSkeletonCanvas(tokens, type)),
+
+                  // Jump-Back Context Pill (`← 返回 #X 楼`) + Return-to-Collections Pill + Mobile Return-to-AI Pill
+                  if (_jumpBackOrigin != null || _showReturnToCollections)
+                    Positioned(
+                      left: 16,
+                      bottom: widget.isWide ? 18 : 74,
+                      child: SafeArea(
+                        top: false,
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: <Widget>[
+                            if (_showReturnToCollections)
+                              EditorialFloatingPill(
+                                key: const Key(
+                                  'reader_return_collections_pill',
+                                ),
+                                icon: FLucideIcons.arrowLeft,
+                                label: '返回收藏',
+                                accentColor: tokens.accentPrimary,
+                                onTap: () {
+                                  setState(
+                                    () => _showReturnToCollections = false,
+                                  );
+                                  ref
+                                      .read(meWorkspaceSectionProvider.notifier)
+                                      .set(MeWorkspaceSection.collections);
+                                  ref
+                                      .read(activeNavTabProvider.notifier)
+                                      .set(2);
+                                  if (!widget.isWide && widget.onBack != null) {
+                                    widget.onBack!();
+                                  }
+                                },
+                                onDismiss: () => setState(
+                                  () => _showReturnToCollections = false,
+                                ),
+                              ),
+                            if (_jumpBackOrigin != null)
+                              EditorialFloatingPill(
+                                key: const Key('reader_jump_back_pill'),
+                                icon: FLucideIcons.undo2,
+                                label: _jumpBackOrigin!.floor != null
+                                    ? '返回 #${_jumpBackOrigin!.floor} 楼'
+                                    : '返回刚才楼层',
+                                accentColor: tokens.accentPrimary,
+                                onTap: () =>
+                                    unawaited(_returnToJumpBackOrigin()),
+                                onDismiss: () {
+                                  _jumpBackTimer?.cancel();
+                                  setState(() => _jumpBackOrigin = null);
+                                },
+                              ),
+                            if (!widget.isWide &&
+                                _jumpBackOrigin != null &&
+                                _jumpBackOrigin!.fromAiSummary &&
+                                widget.onOpenAiSummary != null)
+                              EditorialFloatingPill(
+                                key: const Key('reader_return_ai_pill'),
+                                icon: FLucideIcons.sparkles,
+                                label: '回到 AI 摘要',
+                                accentColor: tokens.accentAi,
+                                onTap: () {
+                                  _jumpBackTimer?.cancel();
+                                  setState(() => _jumpBackOrigin = null);
+                                  widget.onOpenAiSummary!();
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                  // Non-intrusive dark-ink bookmark toast pill (clears bottom dock & jump-back pill)
+                  if (_bookmarkToast != null)
+                    Positioned(
+                      left: 16,
+                      right: widget.isWide ? 80 : 16,
+                      bottom: widget.isWide
+                          ? (_jumpBackOrigin != null || _showReturnToCollections
+                                ? 62
+                                : 18)
+                          : (hideChrome
+                                ? (_jumpBackOrigin != null ||
+                                          _showReturnToCollections
+                                      ? 72
+                                      : 22)
+                                : (_jumpBackOrigin != null ||
+                                          _showReturnToCollections
+                                      ? 122
+                                      : 78)),
+                      child: SafeArea(
+                        top: false,
+                        child: Center(
+                          child: _ReaderBookmarkToastPill(
+                            key: const Key('reader_bookmark_toast'),
+                            message: _bookmarkToast!.message,
+                            primaryLabel: _bookmarkToast!.primaryLabel,
+                            onPrimary: _bookmarkToast!.onPrimary,
+                            secondaryLabel: _bookmarkToast!.secondaryLabel,
+                            onSecondary: _bookmarkToast!.onSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // Soft bottom scrim behind mobile thumb-zone dock (hidden while IME is open)
+                  if (!widget.isWide &&
+                      MediaQuery.viewInsetsOf(context).bottom <= 40 &&
+                      _replyDockMode != ReplyDockMode.compact &&
+                      _replyDockMode != ReplyDockMode.expanded)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: AnimatedOpacity(
+                        duration: DejavuMotion.standard(context),
+                        opacity: hideChrome ? 0.0 : 1.0,
+                        child: const BottomChromeScrim(height: 68),
+                      ),
+                    ),
+
+                  // Restrained single-line pill above floating dock when external
+                  // AI reply returned while the AI sheet / pane is collapsed.
+                  if (collapsedExternalAiHint != null &&
+                      openExternalAiTarget != null &&
+                      aiEnabled &&
+                      (!widget.isWide || !aiPaneOpen))
+                    Positioned(
+                      right: 16,
+                      bottom: widget.isWide ? 18 : 74,
+                      child: SafeArea(
+                        top: false,
+                        child: EditorialFloatingPill(
+                          key: const Key('reader_external_ai_return_pill'),
+                          icon: FLucideIcons.sparkles,
+                          label: collapsedExternalAiHint,
+                          accentColor: tokens.accentAi,
+                          onTap: openExternalAiTarget,
+                        ),
+                      ),
+                    ),
+
+                  // Unified Mobile Thumb-Zone Bottom Dock:
+                  // Left = Compact Companion Pill for OTHER background AI tasks
+                  //        (never duplicates this thread's task);
+                  // Right = Floor Stepper `[↓]` + `[✦ AI 摘要]` capsule.
+                  // Sharing a single `Row` guarantees zero overlap at 320dp + 1.5x.
+                  if (!widget.isWide &&
+                      MediaQuery.viewInsetsOf(context).bottom <= 40 &&
+                      _replyDockMode != ReplyDockMode.compact &&
+                      _replyDockMode != ReplyDockMode.expanded)
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: 0,
+                      child: AnimatedSlide(
+                        duration: DejavuMotion.standard(context),
+                        curve: DejavuMotion.standardCurve,
+                        offset: hideChrome ? const Offset(0, 1) : Offset.zero,
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 16),
+                          child: SafeArea(
+                            top: false,
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: <Widget>[
+                                if (hasOtherBackgroundTasks &&
+                                    !aiState.pillCollapsed)
+                                  Expanded(
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: LayoutBuilder(
+                                        builder: (ctx, constraints) {
+                                          final availW = constraints.maxWidth
+                                              .clamp(0.0, 220.0);
+                                          if (availW < 76) {
+                                            return const SizedBox.shrink();
+                                          }
+                                          return AiCompanionPill(
+                                            excludeThreadId:
+                                                widget.selection.threadId,
+                                            compactReaderDock: true,
+                                            maxWidth: availW,
+                                            onNavigateTask: (task) => ref
+                                                .read(
+                                                  aiTaskNavigationHandleProvider,
+                                                )
+                                                .navigateToTask
+                                                ?.call(task),
+                                            onOpenQueue: () => ref
+                                                .read(
+                                                  aiTaskNavigationHandleProvider,
+                                                )
+                                                .openQueueSheet
+                                                ?.call(),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  const Spacer(),
+                                if (hasOtherBackgroundTasks &&
+                                    !aiState.pillCollapsed)
+                                  const SizedBox(width: 8),
+                                _MobileReaderCapsule(
+                                  showReplyButton: _supportsPosting,
+                                  hasDraft: _threadDraft?.hasContent ?? false,
+                                  onReply: () => _openReplyComposer(),
+                                  showAiButton:
+                                      aiEnabled &&
+                                      widget.onOpenAiSummary != null,
+                                  showAiAttentionDot: hasExternalAiAttention,
+                                  runningAiTask: threadStudioVisible
+                                      ? null
+                                      : runningThisThreadTask,
+                                  unreadCompletedAiTask: threadStudioVisible
+                                      ? null
+                                      : unreadThisThreadTask,
+                                  onNextFloor: () => _stepFloor(1),
+                                  onPreviousFloor: () => _stepFloor(-1),
+                                  onOpenAiSummary: () {
+                                    final activeTarget =
+                                        runningThisThreadTask ??
+                                        unreadThisThreadTask;
+                                    if (activeTarget != null &&
+                                        activeTarget.targetRoute.openQaTab &&
+                                        widget.onOpenAiQa != null) {
+                                      widget.onOpenAiQa!();
+                                    } else {
+                                      (openExternalAiTarget ??
+                                              widget.onOpenAiSummary)
+                                          ?.call();
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // Desktop A2 Floating Pen Pill (resting or minimized draft capsule)
+                  if (widget.isWide &&
+                      _supportsPosting &&
+                      (_replyDockMode == ReplyDockMode.resting ||
+                          _replyDockMode == ReplyDockMode.minimized))
+                    Positioned(
+                      left: 20,
+                      right: minimapEnabled ? 76 : 20,
+                      bottom: 20,
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        heightFactor: 1.0,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxWidth: DejavuThemeTokens.maxReadingWidth,
+                          ),
+                          child: Align(
+                            alignment: Alignment.bottomRight,
+                            heightFactor: 1.0,
+                            child: _DesktopReplyFloatingPill(
+                              draft: _threadDraft,
+                              minimized:
+                                  _replyDockMode == ReplyDockMode.minimized,
+                              onTap: () => _openReplyComposer(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // Macro-Spine + B3 Inline Magnifier Minimap Navigator (`S1 + 随镜收缩`)
+                  // On wide desktop, mount inside the canvas stack; on mobile,
+                  // mount at the outer frame stack (unless reply dock is open)
+                  // so auto-hiding the header bar never shifts the minimap vertically.
+                  if (showMinimapOverlay && (widget.isWide || showDock))
+                    buildMinimapLayer(mobileTopInset: 0.0),
+                ],
+              );
+              return Column(
+                children: <Widget>[
+                  Expanded(child: canvasStack),
+                  if (showDock)
+                    _buildDockedReplyComposer(
+                      canvasCtx,
+                      tokens,
+                      type,
+                      availableBodyHeight: bodyConstraints.maxHeight,
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+
+    return ColoredBox(
+      color: tokens.bgCanvas,
+      child: Stack(
+        children: <Widget>[
+          frameColumn,
+          if (showMinimapOverlay && !widget.isWide && !showDock)
+            buildMinimapLayer(
+              mobileTopInset: mobileTopSafeInset + _measuredMobileHeaderHeight,
+            ),
         ],
       ),
     );

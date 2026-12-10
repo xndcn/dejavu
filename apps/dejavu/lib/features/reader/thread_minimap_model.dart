@@ -6,6 +6,36 @@ import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// Visual kind of one miniature content segment extracted from a post's IR.
+enum MinimapContentBlockKind { text, quote, image, code }
+
+/// Lightweight structural segment of a post's body used to render faithful
+/// multi-paragraph miniature typesetting and within-post excerpt previews for
+/// long posts without allocating full rich-text widgets.
+final class MinimapContentSegment {
+  const MinimapContentSegment({
+    required this.kind,
+    required this.text,
+    required this.startFraction,
+    required this.endFraction,
+    required this.lineUnits,
+    this.imageCount = 0,
+    this.highlightColor,
+  });
+
+  final MinimapContentBlockKind kind;
+  final String text;
+
+  /// Normalized `[0.0, 1.0]` vertical range inside this floor's content.
+  final double startFraction;
+  final double endFraction;
+
+  /// Estimated miniature visual line count for this segment (`>= 1`).
+  final int lineUnits;
+  final int imageCount;
+  final HighlightColor? highlightColor;
+}
+
 /// Cached metadata for a single post rendered inside the minimap and magnifier.
 final class MinimapPostEntry {
   const MinimapPostEntry({
@@ -29,6 +59,7 @@ final class MinimapPostEntry {
     required this.isNewRepliesStart,
     required this.localPostedAt,
     required this.dayKey,
+    this.segments = const <MinimapContentSegment>[],
     this.isBookmarked = false,
     this.explicitBookmark = false,
     this.hasNote = false,
@@ -40,7 +71,6 @@ final class MinimapPostEntry {
     this.totalHighlightCount = 0,
     this.highlightNoteCount = 0,
   });
-
   final Post post;
   final int page;
   final int indexInPage;
@@ -72,6 +102,7 @@ final class MinimapPostEntry {
   final bool isNewRepliesStart;
   final DateTime localPostedAt;
   final String dayKey;
+  final List<MinimapContentSegment> segments;
   final bool isBookmarked;
   final bool explicitBookmark;
   final bool hasNote;
@@ -97,9 +128,79 @@ final class MinimapPostEntry {
   bool get hasHighlights => highlightColors.isNotEmpty;
   bool get hasSavedOrHighlighted => isBookmarked || highlightColors.isNotEmpty;
 
+  /// Estimated visual reading lines across text, quotes, code, and images.
+  int get estimatedLineUnits =>
+      segments.fold<int>(0, (sum, seg) => sum + seg.lineUnits);
+
+  /// True when this post has enough reading volume (text, quotes, code, or
+  /// images) to warrant within-floor scrolling, excerpt sampling, and
+  /// multi-paragraph miniature rendering.
+  bool get isLongPost =>
+      plainText.length >= 600 ||
+      imageCount >= 3 ||
+      estimatedLineUnits >= 16 ||
+      heightWeight >= 2.8;
   int get displayFloor =>
       post.floor ??
       ((page - 1) * math.max<int>(1, pagePostCount) + indexInPage + 1);
+
+  /// Returns a readable excerpt centered around [withinFraction] (`0.0..1.0`)
+  /// inside this post so scrubbing through a long post previews the actual
+  /// section under the pointer instead of repeating the opening 160 chars.
+  String excerptAtFraction(double withinFraction, {int maxChars = 160}) {
+    final f = withinFraction.clamp(0.0, 1.0);
+    if (plainText.length <= maxChars || f <= 0.08) {
+      return excerpt;
+    }
+    if (segments.length >= 2) {
+      for (final seg in segments) {
+        if (f <= seg.endFraction || seg == segments.last) {
+          final segText = seg.text.trim();
+          if (segText.isNotEmpty && seg.kind != MinimapContentBlockKind.image) {
+            final segSpan = math.max(1e-6, seg.endFraction - seg.startFraction);
+            final localF = ((f - seg.startFraction) / segSpan).clamp(0.0, 1.0);
+            if (segText.length <= maxChars) return segText;
+            return _sliceTextAtFraction(segText, localF, maxChars);
+          }
+          break;
+        }
+      }
+    }
+    return _sliceTextAtFraction(plainText, f, maxChars);
+  }
+
+  static String _sliceTextAtFraction(
+    String text,
+    double fraction,
+    int maxChars,
+  ) {
+    if (text.length <= maxChars) return text;
+    final maxStart = math.max(0, text.length - maxChars);
+    var start = (fraction * maxStart).round().clamp(0, maxStart);
+    if (start > 0) {
+      // Snap forward slightly to a punctuation/whitespace boundary if nearby.
+      final lookaheadEnd = math.min(start + 18, maxStart);
+      for (var i = start; i < lookaheadEnd; i++) {
+        final ch = text.codeUnitAt(i);
+        if (ch == 0x20 ||
+            ch == 0x3002 || // 。
+            ch == 0xFF0C || // ，
+            ch == 0xFF1B || // ；
+            ch == 0xFF01 || // ！
+            ch == 0xFF1F || // ？
+            ch == 0x2E || // .
+            ch == 0x2C) {
+          start = math.min(maxStart, i + 1);
+          break;
+        }
+      }
+    }
+    final end = math.min(text.length, start + maxChars);
+    final slice = text.substring(start, end).trim();
+    final prefix = start > 0 ? '…' : '';
+    final suffix = end < text.length ? '…' : '';
+    return '$prefix$slice$suffix';
+  }
 }
 
 /// A saved local post snapshot located on an uncached page slot.
@@ -188,6 +289,7 @@ final class MinimapPointerTarget {
     this.post,
     this.indexInPage,
     this.uncachedBookmark,
+    this.withinPostFraction = 0.0,
   });
 
   final double progress;
@@ -197,11 +299,29 @@ final class MinimapPointerTarget {
   final int? indexInPage;
   final MinimapUncachedBookmarkPin? uncachedBookmark;
 
+  /// Normalized `[0.0, 1.0]` vertical position inside [post]'s minimap span.
+  final double withinPostFraction;
+
   bool get isCached => post != null;
+
+  /// True when the resolved post occupies enough track height or content volume
+  /// that within-post positioning and dynamic section preview are meaningful.
+  bool get supportsWithinPostPositioning {
+    final entry = post;
+    if (entry == null) return false;
+    final span = entry.endProgress - entry.startProgress;
+    return entry.isLongPost || span >= 0.22;
+  }
 }
 
-/// Slice of floors rendered inside the B3 inline magnifier window, with
-/// soft-weighted normalized vertical row spans (`rowStarts` / `rowEnds`).
+/// Slice rendered inside the B3 inline magnifier window.
+///
+/// - Standard multi-floor threads (`isSegmentMode == false`): consecutive floors
+///   around the focused floor with soft-weighted `rowStarts` / `rowEnds` and
+///   day / 3-hour time ticks.
+/// - Few-floor / long-post threads (`isSegmentMode == true`): consecutive
+///   content segments inside the focused long post with percentage progress ticks,
+///   preventing the magnifier from shrinking a single tall floor.
 final class MinimapLensSlice {
   const MinimapLensSlice({
     required this.entries,
@@ -212,10 +332,18 @@ final class MinimapLensSlice {
     required this.endProgress,
     required this.ticks,
     required this.daySeparatorIndices,
+    this.segments = const <MinimapContentSegment>[],
+    this.segmentHostEntry,
   });
 
-  /// Consecutive cached entries around the focused floor.
+  /// Consecutive cached entries around the focused floor (floor mode).
   final List<MinimapPostEntry> entries;
+
+  /// Consecutive content segments around the pointer (within-post segment mode).
+  final List<MinimapContentSegment> segments;
+
+  /// Owning post when [isSegmentMode] is true.
+  final MinimapPostEntry? segmentHostEntry;
 
   /// Normalized `[0.0, 1.0]` start offset for each row inside the lens body.
   final List<double> rowStarts;
@@ -229,14 +357,20 @@ final class MinimapLensSlice {
   final List<MinimapLensTimeTick> ticks;
   final Set<int> daySeparatorIndices;
 
-  MinimapPostEntry? get focusedEntry =>
-      focusedIndex >= 0 && focusedIndex < entries.length
-      ? entries[focusedIndex]
-      : null;
+  bool get isSegmentMode => segmentHostEntry != null && segments.isNotEmpty;
+
+  int get rowCount => isSegmentMode ? segments.length : entries.length;
+
+  MinimapPostEntry? get focusedEntry => isSegmentMode
+      ? segmentHostEntry
+      : (focusedIndex >= 0 && focusedIndex < entries.length
+            ? entries[focusedIndex]
+            : null);
 
   /// Normalized `[0.0, 1.0]` center Y for [rowIndex] inside the lens body.
   double rowCenterFraction(int rowIndex) {
-    final i = rowIndex.clamp(0, math.max<int>(0, entries.length - 1));
+    final count = rowCount;
+    final i = rowIndex.clamp(0, math.max<int>(0, count - 1));
     return (rowStarts[i] + rowEnds[i]) * 0.5;
   }
 }
@@ -267,15 +401,25 @@ final class MinimapOpticalLayout {
     required double headerHeight,
   }) {
     final safeAvail = math.max(80.0, availHeight);
-    final naturalHeight =
-        snapshot.totalVisualWeight * unitPitch + headerHeight + 8.0;
+    final floorCount = math.max(1, snapshot.totalFloorsLabelCount);
+    // Blend base visual weight with long-form reading volume so a single
+    // 1000–5000+ char essay naturally stretches into a tall readable floating
+    // island while a short 1-floor reply stays compact at `minDockHeight`.
+    final longFormVolumeBonus = snapshot.allCachedEntries.fold<double>(0.0, (
+      sum,
+      entry,
+    ) {
+      final extra = math.max(0.0, entry.heightWeight - 2.6);
+      return sum + extra * 7.5;
+    });
+    final effectiveUnits = snapshot.totalVisualWeight + longFormVolumeBonus;
+    final naturalHeight = effectiveUnits * unitPitch + headerHeight + 8.0;
     final minDockHeight = math.min(168.0, safeAvail);
     final dockHeight = naturalHeight.clamp(minDockHeight, safeAvail).toDouble();
     final dockTop = topMargin + (safeAvail - dockHeight) / 2;
     final bodyTop = dockTop + headerHeight;
     final bodyHeight = math.max(40.0, dockHeight - headerHeight);
 
-    final floorCount = math.max(1, snapshot.totalFloorsLabelCount);
     final avgMainRowH = bodyHeight / floorCount;
     final targetAvgLensRowH = (avgMainRowH * 1.85).clamp(18.5, 26.5).toDouble();
     final maxLoupeH = math.min(
@@ -299,7 +443,6 @@ final class MinimapOpticalLayout {
       dynamicMaxRows: dynamicMaxRows,
     );
   }
-
   final double dockTop;
   final double dockHeight;
   final double bodyTop;
@@ -344,13 +487,39 @@ final class ThreadMinimapSnapshot {
   });
 
   /// Computes the content-volume vertical weight of a cached floor.
+  ///
+  /// Short/medium replies stay compact so multi-page threads remain balanced,
+  /// while genuinely long posts (> 320 chars, heavy quotes/code, or 3+ images)
+  /// scale smoothly via sublinear growth (capped at `12.0`) so long-form OP
+  /// essays or long replies occupy faithful proportional vertical space
+  /// relative to short replies.
   static double computeFloorHeightWeight({
     required int? floor,
     required double textWeight,
     required int imageCount,
+    int plainTextLength = 0,
+    int quoteTextLength = 0,
   }) {
-    if (floor == 1) return 2.35;
-    return 0.58 + textWeight * 1.05 + (imageCount > 0 ? 0.85 : 0.0);
+    final effectiveChars = plainTextLength + (quoteTextLength * 0.65).round();
+    final effectiveTextWeight = math.max(
+      textWeight,
+      (effectiveChars / 260.0).clamp(0.16, 1.0),
+    );
+    final longTextExtra = effectiveChars > 320
+        ? (math.sqrt((effectiveChars - 320) / 140.0) * 1.15).clamp(0.0, 8.2)
+        : 0.0;
+    final extraImages = imageCount > 2
+        ? ((imageCount - 2) * 0.35).clamp(0.0, 2.2)
+        : 0.0;
+    if (floor == 1) {
+      return (2.35 + longTextExtra + extraImages).clamp(2.35, 12.0);
+    }
+    return (0.58 +
+            effectiveTextWeight * 1.05 +
+            (imageCount > 0 ? 0.85 : 0.0) +
+            longTextExtra +
+            extraImages)
+        .clamp(0.58, 12.0);
   }
 
   factory ThreadMinimapSnapshot.build({
@@ -415,6 +584,7 @@ final class ThreadMinimapSnapshot {
         var pageWeight = 0.0;
         for (final post in livePosts) {
           final plain = _normalizePlainText(post.content);
+          final quoteChars = _quotePlainTextLength(post.content);
           final excerpt = plain.length <= 160
               ? plain
               : '${plain.substring(0, 160)}…';
@@ -425,6 +595,8 @@ final class ThreadMinimapSnapshot {
             floor: post.floor,
             textWeight: textWeight,
             imageCount: imageCount,
+            plainTextLength: plain.length,
+            quoteTextLength: quoteChars,
           );
           metrics.add(
             _PreparedPostMetrics(
@@ -540,6 +712,10 @@ final class ThreadMinimapSnapshot {
             post.content,
             postHighlights,
           );
+          final segments = _extractContentSegments(
+            post.content,
+            postHighlights,
+          );
           final hlPreviews =
               <({HighlightColor color, String excerpt, String? note})>[
                 for (final hl in postHighlights.take(2))
@@ -574,6 +750,7 @@ final class ThreadMinimapSnapshot {
             isNewRepliesStart: isNewStart,
             localPostedAt: localTime,
             dayKey: dayKey,
+            segments: List<MinimapContentSegment>.unmodifiable(segments),
             isBookmarked: isBookmarked,
             explicitBookmark: savedNote?.explicitBookmark ?? false,
             hasNote: savedNote?.hasNote ?? false,
@@ -822,12 +999,18 @@ final class ThreadMinimapSnapshot {
         break;
       }
     }
+    final entry = slot.posts[idx];
+    final span = entry.endProgress - entry.startProgress;
+    final withinFraction = span <= 1e-6
+        ? 0.0
+        : ((p - entry.startProgress) / span).clamp(0.0, 1.0).toDouble();
     return MinimapPointerTarget(
       progress: p,
       page: page,
       slot: slot,
-      post: slot.posts[idx],
+      post: entry,
       indexInPage: idx,
+      withinPostFraction: withinFraction,
     );
   }
 
@@ -850,9 +1033,26 @@ final class ThreadMinimapSnapshot {
     required double deltaY,
     required double trackHeight,
   }) {
+    final anchorTarget = resolveProgress(anchorProgress);
+    final safeHeight = math.max(120.0, trackHeight);
+
+    // When anchored inside a tall/long post (e.g. single-floor essay or a
+    // 2–3 floor thread with long posts), let slow-mode scrub smoothly through
+    // the post's internal paragraphs before crossing into adjacent floors.
+    if (anchorTarget.post != null &&
+        (allCachedEntries.length <= 1 ||
+            anchorTarget.supportsWithinPostPositioning)) {
+      final entry = anchorTarget.post!;
+      final span = entry.endProgress - entry.startProgress;
+      if (span >= 0.22 || allCachedEntries.length <= 1) {
+        final dampedProgress = (anchorProgress + (deltaY * 0.32) / safeHeight)
+            .clamp(0.0, 1.0);
+        return resolveProgress(dampedProgress);
+      }
+    }
+
     final pxPerFloor = isSinglePage ? 10.0 : 6.0;
     final floorDelta = (deltaY / pxPerFloor).round();
-    final anchorTarget = resolveProgress(anchorProgress);
 
     if (anchorTarget.post != null) {
       final anchorGlobalIdx = entryIndexByPostId[anchorTarget.post!.post.id];
@@ -885,7 +1085,6 @@ final class ThreadMinimapSnapshot {
     }
 
     // Fallback (uncached page or crossing a cache gap): damped ~0.18x scale.
-    final safeHeight = math.max(120.0, trackHeight);
     final dampedProgress = (anchorProgress + (deltaY * 0.18) / safeHeight)
         .clamp(0.0, 1.0);
     return resolveProgress(dampedProgress);
@@ -925,12 +1124,17 @@ final class ThreadMinimapSnapshot {
     return (entries: entries, focusedIndex: localFocus - sliceStart);
   }
 
-  /// Builds the B3 inline magnifier window centered on [target] with
-  /// soft-weighted row proportions (`0.55 + 0.45 * heightWeight`) and exact
-  /// day / 3-hour ticks anchored to window rows.
+  /// Builds the B3 inline magnifier window centered on [target].
+  ///
+  /// When the focused floor is already tall on the main minimap (e.g. a
+  /// single-floor essay or a 2–3 floor thread with long posts whose segment
+  /// structure spans >= 2 blocks) and [bodyHeight] gives it >= 44px, switches
+  /// seamlessly to within-post segment magnification so the loupe zooms into
+  /// paragraphs instead of shrinking a single tall floor.
   MinimapLensSlice? buildLensSlice(
     MinimapPointerTarget target, {
     required int maxRows,
+    double? bodyHeight,
     DateTime? now,
   }) {
     final safeMaxRows = math.max(1, maxRows);
@@ -938,6 +1142,22 @@ final class ThreadMinimapSnapshot {
     if (focused == null) return null;
     final globalIdx = entryIndexByPostId[focused.post.id];
     if (globalIdx == null) return null;
+
+    final focusedSpan = focused.endProgress - focused.startProgress;
+    final focusedRowPx = bodyHeight != null
+        ? focusedSpan * bodyHeight
+        : (allCachedEntries.length <= 1 ? 120.0 : 0.0);
+    final preferSegmentLens =
+        focused.segments.length >= 2 &&
+        (allCachedEntries.length <= 1 ||
+            (target.supportsWithinPostPositioning && focusedRowPx >= 44.0));
+    if (preferSegmentLens) {
+      return _buildSegmentLensSlice(
+        focused,
+        withinFraction: target.withinPostFraction,
+        maxRows: safeMaxRows,
+      );
+    }
 
     final contiguous = _contiguousEntriesAround(globalIdx);
     final localFocus = globalIdx - contiguous.start;
@@ -958,8 +1178,6 @@ final class ThreadMinimapSnapshot {
       contiguous.start + sliceEnd,
     );
     if (entries.isEmpty) return null;
-
-    // Soft-weighted row proportions preserve hero OP / image floor emphasis
     // while keeping short one-line replies roomy and readable inside the lens.
     final softWeights = List<double>.filled(entries.length, 0);
     var totalSoftWeight = 0.0;
@@ -1036,6 +1254,98 @@ final class ThreadMinimapSnapshot {
       endProgress: endProgress,
       ticks: List<MinimapLensTimeTick>.unmodifiable(ticks),
       daySeparatorIndices: Set<int>.unmodifiable(daySeparators),
+    );
+  }
+
+  MinimapLensSlice _buildSegmentLensSlice(
+    MinimapPostEntry entry, {
+    required double withinFraction,
+    required int maxRows,
+  }) {
+    final segs = entry.segments;
+    final f = withinFraction.clamp(0.0, 1.0);
+    var focusIdx = segs.length - 1;
+    for (var i = 0; i < segs.length; i++) {
+      if (f <= segs[i].endFraction) {
+        focusIdx = i;
+        break;
+      }
+    }
+    final half = maxRows ~/ 2;
+    var sliceStart = focusIdx - half;
+    var sliceEnd = sliceStart + maxRows;
+    if (sliceStart < 0) {
+      sliceEnd = math.min(segs.length, sliceEnd - sliceStart);
+      sliceStart = 0;
+    }
+    if (sliceEnd > segs.length) {
+      sliceStart = math.max(0, sliceStart - (sliceEnd - segs.length));
+      sliceEnd = segs.length;
+    }
+    final windowSegs = segs.sublist(sliceStart, sliceEnd);
+    final softWeights = List<double>.filled(windowSegs.length, 0);
+    var totalSoft = 0.0;
+    for (var i = 0; i < windowSegs.length; i++) {
+      final w = 0.65 + 0.35 * windowSegs[i].lineUnits.clamp(1, 6);
+      softWeights[i] = w;
+      totalSoft += w;
+    }
+    if (totalSoft <= 0) totalSoft = windowSegs.length.toDouble();
+    final rowStarts = List<double>.filled(windowSegs.length, 0);
+    final rowEnds = List<double>.filled(windowSegs.length, 0);
+    var accum = 0.0;
+    for (var i = 0; i < windowSegs.length; i++) {
+      rowStarts[i] = accum / totalSoft;
+      accum += softWeights[i];
+      rowEnds[i] = i == windowSegs.length - 1 ? 1.0 : accum / totalSoft;
+    }
+
+    final ticks = <MinimapLensTimeTick>[];
+    var lastTickRow = -99;
+    for (var i = 0; i < windowSegs.length; i++) {
+      final isEdge = i == 0 || i == windowSegs.length - 1;
+      final isFocus = i == focusIdx - sliceStart;
+      if (isEdge || isFocus || (i - lastTickRow) >= 2) {
+        final midFrac =
+            (windowSegs[i].startFraction + windowSegs[i].endFraction) * 0.5;
+        final pct = (midFrac * 100).round().clamp(0, 100);
+        ticks.add(
+          MinimapLensTimeTick(
+            rowIndex: i,
+            label: '$pct%',
+            isDayBoundary: isFocus,
+          ),
+        );
+        lastTickRow = i;
+      }
+    }
+
+    final postSpan = entry.endProgress - entry.startProgress;
+    final startProgress =
+        (entry.startProgress + windowSegs.first.startFraction * postSpan)
+            .clamp(0.0, 1.0)
+            .toDouble();
+    final endProgress = math
+        .min(
+          1.0,
+          math.max(
+            startProgress + 0.005,
+            entry.startProgress + windowSegs.last.endFraction * postSpan,
+          ),
+        )
+        .toDouble();
+
+    return MinimapLensSlice(
+      entries: const <MinimapPostEntry>[],
+      segments: List<MinimapContentSegment>.unmodifiable(windowSegs),
+      segmentHostEntry: entry,
+      rowStarts: List<double>.unmodifiable(rowStarts),
+      rowEnds: List<double>.unmodifiable(rowEnds),
+      focusedIndex: focusIdx - sliceStart,
+      startProgress: startProgress,
+      endProgress: endProgress,
+      ticks: List<MinimapLensTimeTick>.unmodifiable(ticks),
+      daySeparatorIndices: const <int>{},
     );
   }
 
@@ -1290,6 +1600,228 @@ final class ThreadMinimapSnapshot {
       result[0] = postHighlights.first.color;
     }
     return result;
+  }
+
+  static List<MinimapContentSegment> _extractContentSegments(
+    Content content,
+    List<LocalPostHighlight> postHighlights,
+  ) {
+    final anchored = postHighlights.isEmpty
+        ? null
+        : anchorPostHighlights(content, postHighlights);
+    final raw =
+        <
+          ({
+            MinimapContentBlockKind kind,
+            String text,
+            double weight,
+            int lineUnits,
+            int imageCount,
+            HighlightColor? highlightColor,
+          })
+        >[];
+
+    var pendingImages = 0;
+    void flushImages() {
+      if (pendingImages <= 0) return;
+      final count = pendingImages;
+      pendingImages = 0;
+      raw.add((
+        kind: MinimapContentBlockKind.image,
+        text: count > 1 ? '[图片 ×$count]' : '[图片]',
+        weight: 1.8 + math.min(count - 1, 3) * 0.6,
+        lineUnits: 2,
+        imageCount: count,
+        highlightColor: null,
+      ));
+    }
+
+    for (var i = 0; i < content.blocks.length; i++) {
+      final block = content.blocks[i];
+      final blockHighlight = anchored?.byBlock[i]?.firstOrNull?.highlight.color;
+      if (block is ImageBlock) {
+        pendingImages++;
+        continue;
+      }
+      flushImages();
+      switch (block) {
+        case TextBlock(:final inlines):
+          final buf = StringBuffer();
+          for (final inline in inlines) {
+            switch (inline) {
+              case TextRun(:final text):
+                buf.write(text);
+              case EmojiInline(:final code):
+                buf.write(code);
+              case PostRefInline(:final label):
+                buf.write(label);
+              case MentionInline(:final name):
+                buf.write('@$name');
+              case FallbackInline(:final text):
+                buf.write(text);
+            }
+          }
+          final full = buf.toString().trim();
+          if (full.isEmpty) continue;
+          final parts = full
+              .split(RegExp(r'\n+'))
+              .map((s) => s.replaceAll(RegExp(r'\s+'), ' ').trim())
+              .where((s) => s.isNotEmpty)
+              .toList(growable: false);
+          for (final part in parts) {
+            // Split un-paragraphed walls of text into ~240-char visual chunks
+            // so single-block essays still produce proportional miniature
+            // lines and segment-level magnification without leaving blank gaps.
+            if (part.length > 320) {
+              var offset = 0;
+              while (offset < part.length) {
+                final chunkEnd = math.min(part.length, offset + 240);
+                final chunk = part.substring(offset, chunkEnd).trim();
+                if (chunk.isNotEmpty) {
+                  final units = (chunk.length / 42.0).ceil().clamp(1, 8);
+                  raw.add((
+                    kind: MinimapContentBlockKind.text,
+                    text: chunk,
+                    weight: 0.65 + units * 0.85,
+                    lineUnits: units,
+                    imageCount: 0,
+                    highlightColor: blockHighlight,
+                  ));
+                }
+                offset = chunkEnd;
+              }
+            } else {
+              final units = (part.length / 42.0).ceil().clamp(1, 10);
+              raw.add((
+                kind: MinimapContentBlockKind.text,
+                text: part,
+                weight: 0.65 + units * 0.85,
+                lineUnits: units,
+                imageCount: 0,
+                highlightColor: blockHighlight,
+              ));
+            }
+          }
+        case QuoteBlock(:final blocks, :final authorName):
+          final qText = Content(
+            blocks,
+          ).plainText().replaceAll(RegExp(r'\s+'), ' ').trim();
+          final label = authorName != null && authorName.trim().isNotEmpty
+              ? '引用 ${authorName.trim()}：$qText'
+              : '引用：$qText';
+          if (qText.length > 320) {
+            var offset = 0;
+            while (offset < qText.length) {
+              final chunkEnd = math.min(qText.length, offset + 240);
+              final chunk = qText.substring(offset, chunkEnd).trim();
+              if (chunk.isNotEmpty) {
+                final units = (chunk.length / 55.0).ceil().clamp(1, 6);
+                raw.add((
+                  kind: MinimapContentBlockKind.quote,
+                  text: offset == 0 ? label : chunk,
+                  weight: 0.75 + units * 0.65,
+                  lineUnits: units,
+                  imageCount: 0,
+                  highlightColor: blockHighlight,
+                ));
+              }
+              offset = chunkEnd;
+            }
+          } else {
+            final units = (qText.length / 55.0).ceil().clamp(1, 8);
+            raw.add((
+              kind: MinimapContentBlockKind.quote,
+              text: label,
+              weight: 0.8 + units * 0.7,
+              lineUnits: units,
+              imageCount: 0,
+              highlightColor: blockHighlight,
+            ));
+          }
+        case CodeBlock(:final code):
+          final cleaned = code.replaceAll(RegExp(r'\s+'), ' ').trim();
+          if (cleaned.isEmpty) continue;
+          final units = (cleaned.length / 48.0).ceil().clamp(2, 16);
+          raw.add((
+            kind: MinimapContentBlockKind.code,
+            text: cleaned,
+            weight: 0.8 + units * 0.8,
+            lineUnits: units,
+            imageCount: 0,
+            highlightColor: blockHighlight,
+          ));
+        case FileBlock(:final filename):
+          raw.add((
+            kind: MinimapContentBlockKind.text,
+            text: '[附件:$filename]',
+            weight: 1.0,
+            lineUnits: 1,
+            imageCount: 0,
+            highlightColor: null,
+          ));
+        case EmbedBlock(:final title):
+          raw.add((
+            kind: MinimapContentBlockKind.image,
+            text: title != null && title.isNotEmpty ? '[$title]' : '[视频]',
+            weight: 1.8,
+            lineUnits: 2,
+            imageCount: 1,
+            highlightColor: null,
+          ));
+        case NoticeBlock(:final text):
+        case FallbackBlock(:final text):
+          final cleaned = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+          if (cleaned.isEmpty) continue;
+          final units = (cleaned.length / 45.0).ceil().clamp(1, 4);
+          raw.add((
+            kind: MinimapContentBlockKind.text,
+            text: cleaned,
+            weight: 0.65 + units * 0.75,
+            lineUnits: units,
+            imageCount: 0,
+            highlightColor: blockHighlight,
+          ));
+        case ImageBlock():
+          break;
+      }
+    }
+    flushImages();
+
+    if (raw.isEmpty) return const <MinimapContentSegment>[];
+    final totalWeight = raw.fold<double>(0.0, (s, r) => s + r.weight);
+    final safeTotal = math.max(1e-6, totalWeight);
+    final result = <MinimapContentSegment>[];
+    var accum = 0.0;
+    for (var i = 0; i < raw.length; i++) {
+      final item = raw[i];
+      final start = accum / safeTotal;
+      accum += item.weight;
+      final end = i == raw.length - 1 ? 1.0 : accum / safeTotal;
+      result.add(
+        MinimapContentSegment(
+          kind: item.kind,
+          text: item.text,
+          startFraction: start,
+          endFraction: end,
+          lineUnits: item.lineUnits,
+          imageCount: item.imageCount,
+          highlightColor: item.highlightColor,
+        ),
+      );
+    }
+    return result;
+  }
+
+  static int _quotePlainTextLength(Content content) {
+    var total = 0;
+    for (final block in content.blocks) {
+      if (block is QuoteBlock) {
+        total += Content(
+          block.blocks,
+        ).plainText().replaceAll(RegExp(r'\s+'), ' ').trim().length;
+      }
+    }
+    return total;
   }
 
   static String _clipHighlightText(String raw, int maxChars) {
