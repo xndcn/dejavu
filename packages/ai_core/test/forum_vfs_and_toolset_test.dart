@@ -77,6 +77,7 @@ void main() {
         expect(favs, contains('101'));
         final hlAll = await vfs.readFile('/me/highlights/all.md');
         expect(hlAll, contains('关键划线原文'));
+        expect(hlAll, contains('[T1]'));
         final fpMd = await vfs.readFile('/me/footprints/2026-12-10.md');
         expect(fpMd, contains('活跃时长'));
 
@@ -285,32 +286,35 @@ void main() {
     );
 
     test(
-      'composeFullSystemPromptPreview supports useVfsToolset mode and reduces schema tokens',
+      'composeFullSystemPromptPreview uses unified 5-tool VFS architecture by default',
       () {
         const registry = PromptRegistry();
-        final legacy = composeFullSystemPromptPreview(
+        final offline = composeFullSystemPromptPreview(
           registry: registry,
           scenarioKey: AiPromptKey.dossierResearch,
           webMode: FullPromptPreviewWebMode.offline,
         );
-        final vfs = composeFullSystemPromptPreview(
-          registry: registry,
-          scenarioKey: AiPromptKey.dossierResearch,
-          webMode: FullPromptPreviewWebMode.offline,
-          useVfsToolset: true,
+        expect(
+          offline.includedPromptKeys,
+          contains(AiPromptKey.agentVfsToolGuide),
         );
-        expect(vfs.includedPromptKeys, contains(AiPromptKey.agentVfsToolGuide));
-        expect(vfs.tools.map((t) => t.name), <String>[
+        expect(offline.tools.map((t) => t.name), <String>[
           'sql',
           'sh',
           'forum_sync',
         ]);
-        expect(vfs.tools.length, lessThan(legacy.tools.length));
+
+        final summaryOffline = composeFullSystemPromptPreview(
+          registry: registry,
+          scenarioKey: AiPromptKey.summaryStandard,
+          webMode: FullPromptPreviewWebMode.offline,
+        );
+        expect(summaryOffline.tools.map((t) => t.name), <String>['sql', 'sh']);
 
         final tax = measureSchemaTax(registry: registry);
-        expect(tax.legacyToolCount, 15);
         expect(tax.vfsToolCount, 3);
-        expect(tax.legacySchemaTokens, greaterThan(tax.vfsSchemaTokens));
+        expect(tax.vfsSchemaTokens, greaterThan(0));
+        expect(tax.totalFixedTokensPerTurn, greaterThan(tax.vfsSchemaTokens));
       },
     );
   });

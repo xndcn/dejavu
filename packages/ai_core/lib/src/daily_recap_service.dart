@@ -11,6 +11,8 @@ import 'progress.dart';
 import 'prompt_registry.dart';
 import 'step_ledger.dart';
 import 'stores.dart';
+import 'vfs/forum_vfs.dart';
+import 'vfs/vfs_toolset.dart';
 import 'web_search_policy.dart';
 
 class DailyRecapService {
@@ -157,7 +159,7 @@ class DailyRecapService {
     final detachStop = stop.addListener(() => interrupted.complete());
     final peekStep = ledger.startStep(
       phase: AiRunPhase.tooling,
-      toolName: 'peek_thread',
+      toolName: 'forum_sync',
       title: '预窥遗珠第 1 页',
       detail: '准备预窥 $count 篇高价值帖',
       canSkip: true,
@@ -223,7 +225,7 @@ class DailyRecapService {
       else
         numberedSources(source.intelligence.catalog, read),
       '追更：${alerts.isEmpty ? "无" : alerts.map((s) => "${s.title} +${s.deltaReplies}").join("、")}',
-      '候选遗珠（共 ${sources.length} 篇，前 $count 篇已附首楼摘录，其余可通过 thread_id 调用 peek_thread 补看正文）',
+      '候选遗珠（共 ${sources.length} 篇，前 $count 篇已附首楼摘录，其余可通过 sh 查阅 /threads/<tid>/op.md 或 forum_sync 补看正文）',
       numberedSources(
         source.intelligence.catalog,
         sources,
@@ -270,16 +272,20 @@ class DailyRecapService {
       final toolOverrides = agentForum != null
           ? await request.prompts.loadOverrideMap()
           : const <AiPromptKey, PromptOverride>{};
-      final tools = agentForum != null
-          ? DejavuAgentToolset(
+      final vfsToolset = agentForum != null
+          ? DejavuVfsToolset(
               forum: agentForum,
               citations: collector,
               cancelToken: cancelToken,
+              focus: ForumVfsFocus(taskTitle: title, dateKey: dateKey),
               webSearchConfig: request.webSearchConfig,
               threadAliases: threadAliases,
               prompts: request.prompts,
               promptOverrides: toolOverrides,
-            ).forIntelligence(webEnabled: webSearchEnabled)
+            )
+          : null;
+      final tools = vfsToolset != null
+          ? vfsToolset.buildTools(webEnabled: webSearchEnabled)
           : const <Never>[];
       final agentSystemPrompt = await resolveAgentToolSystemPrompt(
         prompts: request.prompts,
@@ -287,6 +293,7 @@ class DailyRecapService {
         webSearchEnabled: webSearchEnabled,
         useNativeWebSearch: useNativeSearch,
         isThreadScope: false,
+        vfsGuideManifest: vfsToolset?.vfs.renderVfsGuide(),
       );
       final agentRes = await request.runAgent(
         source.siteId,

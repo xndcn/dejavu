@@ -571,8 +571,8 @@ void main() {
         toolCalls: <LlmTraceToolCall>[
           LlmTraceToolCall(
             id: 'tc_1',
-            name: 'read_thread_delta',
-            arguments: '{"thread_id":"3477894","since_ts":1796342400}',
+            name: 'sql',
+            arguments: '{"query":"SELECT tid, title FROM v_threads LIMIT 5"}',
           ),
         ],
         structuredMessages: <LlmTraceMessage>[
@@ -608,13 +608,25 @@ void main() {
           AiTraceSpan(
             id: 'sp_tool1',
             kind: AiTraceSpanKind.toolCall,
-            name: 'read_thread_delta',
+            name: 'sql',
+            startedAt: now,
+            durationMs: 24,
+            status: 'ok',
+            summary: 'SQL 命中 12 行',
+            inputJson: '{"query":"SELECT tid, title FROM v_threads LIMIT 5"}',
+            outputJson: '{"ok":true,"row_count":12}',
+          ),
+          AiTraceSpan(
+            id: 'sp_tool2',
+            kind: AiTraceSpanKind.toolCall,
+            name: 'forum_sync',
             startedAt: now,
             durationMs: 240,
             status: 'ok',
-            summary: '读取 12 条新回',
-            inputJson: '{"thread_id":"3477894","since_ts":1796342400}',
-            outputJson: '{"ok":true,"returned_count":12}',
+            summary: '已同步 2/2 帖',
+            inputJson:
+                '{"action":"fetch_thread","thread_ids":["3477894","3477895"]}',
+            outputJson: '{"ok":true,"fetched":2,"total":2}',
           ),
           AiTraceSpan(
             id: 'sp_llm1',
@@ -692,13 +704,29 @@ void main() {
         await tester.pumpAndSettle();
         await tap(find.text('AI 追踪与沙盒'));
         expect(find.text('今日活版增量 · 16:00'), findsOneWidget);
+        expect(find.text('Agent VFS 与只读 SQL 沙盒'), findsOneWidget);
+        if (theme == DejavuThemeTokens.xuanPaper) {
+          // Exercise narrow 320px × 1.5x interactive VFS sandbox (VFS.md, SQL, guard, sh, reset)
+          await tap(find.text('预览 /VFS.md'));
+          expect(find.textContaining('dejavu-forum-vfs'), findsOneWidget);
+          await tap(find.text('热门缓存帖 SQL'));
+          expect(find.textContaining('SQL 命中'), findsOneWidget);
+          await tap(find.text('安全护栏测试'));
+          expect(find.textContaining('compose_draft'), findsWidgets);
+          await tap(find.text('根目录'));
+          expect(find.textContaining('favorites.tsv'), findsWidgets);
+          await tap(find.text('重置 /tmp 与引用表'));
+          expect(find.textContaining('已重置会话'), findsOneWidget);
+        }
         expect(tester.takeException(), isNull);
       }
 
       // Expand Run card, Tool span, and LLM Turn span (Reasoning + Markdown toggle)
       await tap(find.text('今日活版增量 · 16:00'));
       expect(find.text('Stage 0 · 本地增量扫描'), findsOneWidget);
-      await tap(find.text('read_thread_delta'));
+      expect(find.text('12 行'), findsOneWidget);
+      expect(find.text('同步 2/2 帖'), findsOneWidget);
+      await tap(find.text('sql'));
       expect(find.text('INPUT ARGUMENTS'), findsOneWidget);
       expect(find.text('TOOL RESULT'), findsOneWidget);
       await tap(find.text('Stage 2 · Turn 1'));
@@ -778,7 +806,7 @@ void main() {
         AiTraceSpan(
           id: 'sp_live',
           kind: AiTraceSpanKind.toolCall,
-          name: 'get_board_delta',
+          name: 'forum_sync',
           startedAt: DateTime.utc(2026, 12, 7, 10, 35),
           durationMs: 50,
           status: 'ok',

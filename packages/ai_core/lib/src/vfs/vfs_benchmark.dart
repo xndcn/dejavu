@@ -1,6 +1,5 @@
-/// Offline A/B benchmark suite & evaluator comparing:
-/// - **Arm 0 (`legacy17`)**: Current 17-tool `DejavuAgentToolset`
-/// - **Arm 1 (`vfs5`)**: Phase 1 5-tool `DejavuVfsToolset` (`sql`, `sh`, `forum_sync`, optional web)
+/// Offline & Live benchmark suite & evaluator for Dejavu's unified 5-tool
+/// `DejavuVfsToolset` (`sql`, `sh`, `forum_sync`, optional `web_search`/`fetch_url`).
 ///
 /// Includes a deterministic 16-task benchmark covering 4 difficulty buckets:
 /// 1. Single-thread deep Q&A (4 tasks)
@@ -35,10 +34,9 @@ enum VfsBenchmarkCategory {
   final String label;
 }
 
-/// Which agent architecture arm is under test.
+/// Agent architecture arm under test.
 enum VfsBenchmarkArm {
-  legacy17('Arm 0 · 现行 17 工具'),
-  vfs5('Arm 1 · VFS + SQL + sh (5 工具)');
+  vfs5('VFS + SQL + sh (5 工具)');
 
   const VfsBenchmarkArm(this.label);
   final String label;
@@ -140,27 +138,19 @@ final class VfsBenchmarkRunResult {
   };
 }
 
-/// Static schema-tax comparison between Arm 0 (17 tools) and Arm 1 (5 tools).
-final class VfsSchemaTaxComparison {
-  const VfsSchemaTaxComparison({
-    required this.legacyToolCount,
+/// Static per-turn schema overhead snapshot for the unified 5-tool VFS stack.
+final class VfsSchemaTaxSummary {
+  const VfsSchemaTaxSummary({
     required this.vfsToolCount,
-    required this.legacySchemaTokens,
     required this.vfsSchemaTokens,
     required this.vfsGuideTokens,
   });
 
-  final int legacyToolCount;
   final int vfsToolCount;
-  final int legacySchemaTokens;
   final int vfsSchemaTokens;
   final int vfsGuideTokens;
 
-  int get netSavedTokensPerTurn =>
-      legacySchemaTokens - (vfsSchemaTokens + vfsGuideTokens);
-  double get schemaReductionPercent => legacySchemaTokens == 0
-      ? 0
-      : (legacySchemaTokens - vfsSchemaTokens) * 100.0 / legacySchemaTokens;
+  int get totalFixedTokensPerTurn => vfsSchemaTokens + vfsGuideTokens;
 }
 
 /// Evaluates whether [answer] satisfies [task]'s deterministic expectations and
@@ -222,28 +212,20 @@ evaluateBenchmarkAnswer({
   );
 }
 
-/// Computes per-turn tool schema overhead for Arm 0 vs Arm 1 using production
+/// Computes per-turn tool schema + `/VFS.md` overhead using production
 /// [PromptRegistry] definitions.
-VfsSchemaTaxComparison measureSchemaTax({
+VfsSchemaTaxSummary measureSchemaTax({
   PromptRegistry registry = const PromptRegistry(),
   ForumVfs? vfs,
   bool webEnabled = false,
 }) {
   const estimator = TokenEstimator();
-  final legacyPreview = composeFullSystemPromptPreview(
-    registry: registry,
-    scenarioKey: AiPromptKey.dossierResearch,
-    webMode: webEnabled
-        ? FullPromptPreviewWebMode.clientWeb
-        : FullPromptPreviewWebMode.offline,
-  );
   final vfsPreview = composeFullSystemPromptPreview(
     registry: registry,
     scenarioKey: AiPromptKey.dossierResearch,
     webMode: webEnabled
         ? FullPromptPreviewWebMode.clientWeb
         : FullPromptPreviewWebMode.offline,
-    useVfsToolset: true,
   );
 
   int countToolsTokens(
@@ -262,12 +244,10 @@ VfsSchemaTaxComparison measureSchemaTax({
   }
 
   final guideTokens = vfs == null
-      ? 420
+      ? 550
       : estimator.estimateText(vfs.renderVfsGuide());
-  return VfsSchemaTaxComparison(
-    legacyToolCount: legacyPreview.tools.length,
+  return VfsSchemaTaxSummary(
     vfsToolCount: vfsPreview.tools.length,
-    legacySchemaTokens: countToolsTokens(legacyPreview.tools),
     vfsSchemaTokens: countToolsTokens(vfsPreview.tools),
     vfsGuideTokens: guideTokens,
   );
@@ -442,7 +422,7 @@ List<VfsBenchmarkTask> buildVfsBenchmarkTasks() => const <VfsBenchmarkTask>[
 ];
 
 /// Runs one [VfsBenchmarkTask] against an actual [LlmProvider] on either
-/// [VfsBenchmarkArm.legacy17] or [VfsBenchmarkArm.vfs5].
+/// Runs a single [VfsBenchmarkTask] against the unified 5-tool VFS stack.
 Future<VfsBenchmarkRunResult> runLiveBenchmarkTask({
   required VfsBenchmarkTask task,
   required VfsBenchmarkArm arm,
@@ -463,40 +443,25 @@ Future<VfsBenchmarkRunResult> runLiveBenchmarkTask({
     webSearchConfig: const AiWebSearchConfig(mode: AiWebSearchMode.off),
   );
 
-  final isVfs = arm == VfsBenchmarkArm.vfs5;
+  final vfsToolset = DejavuVfsToolset(
+    forum: forum,
+    citations: citations,
+    cancelToken: cancelToken,
+    focus: ForumVfsFocus(
+      taskTitle: task.title,
+      currentThreadId: task.focusThreadId,
+      currentMemberId: task.focusMemberId,
+    ),
+    prompts: prompts,
+  );
   final preview = composeFullSystemPromptPreview(
     registry: prompts,
     scenarioKey: AiPromptKey.dossierResearch,
     webMode: FullPromptPreviewWebMode.offline,
-    useVfsToolset: isVfs,
+    vfsGuideManifest: vfsToolset.vfs.renderVfsGuide(),
   );
-
-  late final List<dynamic> tools;
-  String systemPrompt = preview.systemPrompt;
-  if (isVfs) {
-    final vfsToolset = DejavuVfsToolset(
-      forum: forum,
-      citations: citations,
-      cancelToken: cancelToken,
-      focus: ForumVfsFocus(
-        taskTitle: task.title,
-        currentThreadId: task.focusThreadId,
-        currentMemberId: task.focusMemberId,
-      ),
-      prompts: prompts,
-    );
-    tools = vfsToolset.buildTools(webEnabled: false);
-    systemPrompt = '$systemPrompt\n\n${vfsToolset.vfs.renderVfsGuide()}';
-  } else {
-    final legacyToolset = DejavuAgentToolset(
-      forum: forum,
-      citations: citations,
-      cancelToken: cancelToken,
-      prompts: prompts,
-    );
-    tools = legacyToolset.forIntelligence(webEnabled: false);
-  }
-
+  final tools = vfsToolset.buildTools(webEnabled: false);
+  final systemPrompt = preview.systemPrompt;
   final watch = Stopwatch()..start();
   try {
     final res = await runner.run(
@@ -564,18 +529,18 @@ Future<VfsBenchmarkRunResult> runLiveBenchmarkTask({
   }
 }
 
-/// Formats a Markdown side-by-side summary table of benchmark results.
+/// Formats a Markdown summary report of VFS benchmark results.
 String formatBenchmarkMarkdownReport({
   required List<VfsBenchmarkRunResult> results,
-  required VfsSchemaTaxComparison schemaTax,
+  required VfsSchemaTaxSummary schemaTax,
   required String modelLabel,
 }) {
   final buf = StringBuffer()
-    ..writeln('# Dejavu Agent VFS vs Legacy 17-Tool Benchmark Report')
+    ..writeln('# Dejavu Agent VFS + SQL + Shell Benchmark Report')
     ..writeln()
     ..writeln('- **Model**: `$modelLabel`')
     ..writeln(
-      '- **Schema Tax / Turn**: Legacy `${schemaTax.legacyToolCount}` tools (`${schemaTax.legacySchemaTokens}` tok) vs VFS `${schemaTax.vfsToolCount}` tools (`${schemaTax.vfsSchemaTokens}` tok + `/VFS.md` `${schemaTax.vfsGuideTokens}` tok) → **schema -${schemaTax.schemaReductionPercent.toStringAsFixed(1)}%** (net `${schemaTax.netSavedTokensPerTurn}` tok/turn saved)',
+      '- **Schema Overhead / Turn**: `${schemaTax.vfsToolCount}` tools (`${schemaTax.vfsSchemaTokens}` tok) + `/VFS.md` (`${schemaTax.vfsGuideTokens}` tok) = **${schemaTax.totalFixedTokensPerTurn} tok/turn**',
     )
     ..writeln()
     ..writeln('## Aggregate Summary')
@@ -602,7 +567,6 @@ String formatBenchmarkMarkdownReport({
       '| $citeOk/${armRows.length} | ${avgTok.round()} | ${avgCalls.toStringAsFixed(1)} | $totalErr | ${avgMs.round()}ms |',
     );
   }
-
   buf
     ..writeln()
     ..writeln('## Per-Task Breakdown')

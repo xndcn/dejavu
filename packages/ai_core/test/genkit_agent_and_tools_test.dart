@@ -281,7 +281,7 @@ void main() {
                           'index': 0,
                           'id': 'call_1',
                           'type': 'function',
-                          'function': {'name': 'search_forum_cache', 'arguments': '{"query":'},
+                          'function': {'name': 'sh', 'arguments': '{"command":'},
                         },
                       ],
                     },
@@ -300,7 +300,7 @@ void main() {
                       'tool_calls': [
                         {
                           'index': 0,
-                          'function': {'arguments': '"A7C2","sold_only":true}'},
+                          'function': {'arguments': '"cat /threads/t1/op.md"}'},
                         },
                       ],
                     },
@@ -348,7 +348,7 @@ void main() {
         final snapshots = <AiStepLedgerSnapshot>[];
         final ledgerCtrl = AiStepLedgerController(onSnapshot: snapshots.add);
 
-        final toolset = DejavuAgentToolset(
+        final toolset = DejavuVfsToolset(
           forum: _FakeAgentForum(),
           citations: collector,
           cancelToken: cancelToken,
@@ -367,7 +367,7 @@ void main() {
           feature: AiFeature.threadQa,
           systemPrompt: '你是论坛助手',
           messages: const <LlmMessage>[LlmMessage.user('A7C2 二手什么价？')],
-          tools: toolset.forThreadQa(webEnabled: false),
+          tools: toolset.buildTools(webEnabled: false),
           citationCollector: collector,
           ledgerController: ledgerCtrl,
           cancelToken: cancelToken,
@@ -395,12 +395,9 @@ void main() {
         );
         expect(toolMsg['tool_call_id'], 'call_1');
         expect(res.citations.any((c) => c.key == 'T1'), isTrue);
-        expect(
-          snapshots.last.steps.any((s) => s.toolName == 'search_forum_cache'),
-          isTrue,
-        );
+        expect(snapshots.last.steps.any((s) => s.toolName == 'sh'), isTrue);
         expect(snapshots.last.phase, AiRunPhase.completed);
-        expect(snapshots.last.buildReceiptSummary(), contains('1 组帖子'));
+        expect(snapshots.last.buildReceiptSummary(), contains('1 次 VFS 查阅'));
       },
     );
 
@@ -454,7 +451,7 @@ void main() {
         );
         addTearDown(provider.close);
 
-        final toolset = DejavuAgentToolset(
+        final toolset = DejavuVfsToolset(
           forum: _FakeAgentForum(),
           citations: AiCitationCollector(),
           cancelToken: LlmCancelToken(),
@@ -469,7 +466,7 @@ void main() {
               feature: AiFeature.threadQa,
               systemPrompt: 'sys',
               messages: const [LlmMessage.user('hi')],
-              tools: [toolset.searchForumCacheTool()],
+              tools: [toolset.shTool()],
               onTextDelta: (_) {},
             );
 
@@ -850,10 +847,11 @@ void main() {
           useIsolateParsing: false,
         );
 
-        final toolset = DejavuAgentToolset(
+        final toolset = DejavuVfsToolset(
           forum: _FakeAgentForum(),
           citations: collector,
           cancelToken: cancelToken,
+          focus: const ForumVfsFocus(currentThreadId: 't100'),
           webSearchConfig: const AiWebSearchConfig(
             mode: AiWebSearchMode.clientOnly,
             searxngUrl: 'https://searx.example.com',
@@ -863,46 +861,44 @@ void main() {
         );
 
         final all = toolset.allTools();
-        expect(all.length, 17);
+        expect(all.length, 5);
 
-        final peekOut = (await toolset.peekThreadTool()({
+        final syncOut = (await toolset.forumSyncTool()({
+          'action': 'fetch_thread',
           'thread_id': 't1',
-          'include_tail': true,
+          'mode': 'peek',
         })).output;
-        expect(peekOut['citation_key'], '[T1]');
+        expect(syncOut['ok'], isTrue);
 
-        final floorsOut = (await toolset.readThreadFloorsTool()({
-          'page': 1,
-          'author_only': true,
+        final opOut = (await toolset.shTool()({
+          'command': 'cat /threads/t1/op.md',
         })).output;
-        expect(floorsOut['floor_count'], 1);
+        expect(opOut['ok'], isTrue);
+        expect(opOut['stdout'], contains('cite: [T1]'));
 
-        final searchFloorOut = (await toolset.searchThreadFloorsTool()({
-          'query': '续航',
+        final grepFloorOut = (await toolset.shTool()({
+          'command': 'grep -n 续航 /current/thread/posts.md',
         })).output;
-        expect(searchFloorOut['hit_count'], 1);
+        expect(grepFloorOut['ok'], isTrue);
+        expect(grepFloorOut['stdout'], contains('续航'));
 
-        final linksOut = (await toolset.getThreadLinksTool()({})).output;
-        expect(linksOut['count'], 2);
-
-        final boardOut = (await toolset.listBoardThreadsTool()({
-          'board_id': '2',
-          'sort': 'replies',
-          'hours': 24,
+        final linksOut = (await toolset.shTool()({
+          'command': 'cat /current/thread/links.tsv',
         })).output;
-        expect(boardOut['count'], 1);
+        expect(linksOut['ok'], isTrue);
+        expect(linksOut['stdout'], contains('dpreview.com'));
 
-        final cacheOut = (await toolset.searchForumCacheTool()({
-          'query': 'A7C2',
-          'sold_only': true,
+        final boardOut = (await toolset.shTool()({
+          'command': 'cat /boards/2/recent.tsv',
         })).output;
-        expect(cacheOut['count'], 1);
+        expect(boardOut['ok'], isTrue);
+        expect(boardOut['stdout'], contains('t200'));
 
-        final fpOut = (await toolset.getReadingFootprintTool()({
-          'date': '2026-11-26',
+        final fpOut = (await toolset.shTool()({
+          'command': 'cat /me/footprints/2026-11-26.md',
         })).output;
-        expect(fpOut['read_count'], 1);
-
+        expect(fpOut['ok'], isTrue);
+        expect(fpOut['stdout'], contains('7 分钟'));
         final fetchOut = (await toolset.fetchUrlTool()({
           'url': 'https://dpreview.com/a7c2',
         })).output;
@@ -955,20 +951,18 @@ void main() {
         expect(LlmReasoningEffort.auto.explicitReceiptTag, isNull);
         expect(LlmReasoningEffort.high.explicitReceiptTag, '思考：深度');
         for (final name in const <String>[
-          'peek_thread',
-          'read_thread_floors',
-          'search_thread_floors',
-          'get_thread_links',
-          'list_board_threads',
-          'search_forum_cache',
-          'get_reading_footprint',
+          'sql',
+          'sh',
+          'forum_sync',
           'web_search',
           'fetch_url',
           'unknown',
         ]) {
           expect(
             defaultToolStartMeta(name, {
-              'query': 'x',
+              'query': 'SELECT 1',
+              'command': 'ls /',
+              'action': 'fetch_thread',
               'url': 'https://a.com',
             }).runningTitle,
             isNotEmpty,
@@ -1029,7 +1023,7 @@ void main() {
                             'index': 0,
                             'id': 'call_skip',
                             'type': 'function',
-                            'function': {'name': 'peek_thread', 'arguments': '{"thread_id":"t1"}'},
+                            'function': {'name': 'forum_sync', 'arguments': '{"action":"fetch_thread","thread_id":"t1"}'},
                           },
                         ],
                       },
@@ -1068,8 +1062,9 @@ void main() {
                             'id': 'call_skip',
                             'type': 'function',
                             'function': {
-                              'name': 'peek_thread',
-                              'arguments': '{"thread_id":"t1"}',
+                              'name': 'forum_sync',
+                              'arguments':
+                                  '{"action":"fetch_thread","thread_id":"t1"}',
                             },
                           },
                         ],
@@ -1167,7 +1162,7 @@ void main() {
           posts: _FakeAgentForum().posts,
           question: '电池怎么样？',
           onStepLedger: steps.add,
-          onToolSkipRequested: (name) => name == 'peek_thread',
+          onToolSkipRequested: (name) => name == 'forum_sync',
         );
         expect(res.answer, contains('[1]'));
         expect(
@@ -1354,8 +1349,8 @@ void main() {
               'type': 'function_call',
               'id': 'fc_1',
               'call_id': 'call_r1',
-              'name': 'search_thread_floors',
-              'arguments': '{"thread_id":"t100","query":"续航"}',
+              'name': 'sh',
+              'arguments': '{"command":"grep -n 续航 /current/thread/posts.md"}',
             };
             req.response.write(
               'event: response.output_item.done\ndata: ${jsonEncode({'type': 'response.output_item.done', 'output_index': 0, 'item': reasoningItem})}\n\n',
@@ -1439,11 +1434,12 @@ void main() {
 
         final ledger = _MemUsageLedger();
         final collector = AiCitationCollector();
-        final tools = DejavuAgentToolset(
+        final tools = DejavuVfsToolset(
           forum: _FakeAgentForum(),
           citations: collector,
           cancelToken: LlmCancelToken(),
-        ).forThreadQa(webEnabled: false);
+          focus: const ForumVfsFocus(currentThreadId: 't100'),
+        ).buildTools(webEnabled: false);
         final streamed = StringBuffer();
         final runner = GenkitAgentRunner(
           provider: provider,
@@ -1578,11 +1574,11 @@ void main() {
         );
         addTearDown(provider.close);
 
-        final tools = DejavuAgentToolset(
+        final tools = DejavuVfsToolset(
           forum: _FakeAgentForum(),
           citations: AiCitationCollector(),
           cancelToken: LlmCancelToken(),
-        ).forThreadQa(webEnabled: false);
+        ).buildTools(webEnabled: false);
         final runner = GenkitAgentRunner(
           provider: provider,
           usageLedger: _MemUsageLedger(),
@@ -1804,7 +1800,7 @@ void main() {
         addTearDown(provider.close);
 
         final collector = AiCitationCollector();
-        final toolset = DejavuAgentToolset(
+        final toolset = DejavuVfsToolset(
           forum: _FakeAgentForum(),
           citations: collector,
           cancelToken: LlmCancelToken(),
@@ -1822,7 +1818,7 @@ void main() {
           feature: AiFeature.threadQa,
           systemPrompt: '你是助手',
           messages: const [LlmMessage.user('官网标称续航多少？')],
-          tools: toolset.forThreadQa(webEnabled: true),
+          tools: toolset.buildTools(webEnabled: true),
           webSearchEnabled: true,
           citationCollector: collector,
         );
@@ -1900,7 +1896,7 @@ void main() {
         addTearDown(provider.close);
 
         final collector = AiCitationCollector();
-        final toolset = DejavuAgentToolset(
+        final toolset = DejavuVfsToolset(
           forum: _FakeAgentForum(),
           citations: collector,
           cancelToken: LlmCancelToken(),
@@ -1918,7 +1914,7 @@ void main() {
               feature: AiFeature.threadQa,
               systemPrompt: 'sys',
               messages: const [LlmMessage.user('最新价格？')],
-              tools: toolset.forThreadQa(webEnabled: true),
+              tools: toolset.buildTools(webEnabled: true),
               webSearchEnabled: true,
               citationCollector: collector,
             );
@@ -2208,8 +2204,8 @@ void main() {
                           'id': 'call_${receivedToolCounts.length}',
                           'type': 'function',
                           'function': {
-                            'name': 'search_forum_cache',
-                            'arguments': '{"query":"A7C2"}',
+                            'name': 'sh',
+                            'arguments': '{"command":"ls /"}',
                           },
                         },
                       ],
@@ -2262,7 +2258,7 @@ void main() {
 
         final snapshots = <AiStepLedgerSnapshot>[];
         final ledgerCtrl = AiStepLedgerController(onSnapshot: snapshots.add);
-        final toolset = DejavuAgentToolset(
+        final toolset = DejavuVfsToolset(
           forum: _FakeAgentForum(),
           citations: AiCitationCollector(),
           cancelToken: LlmCancelToken(),
@@ -2277,7 +2273,7 @@ void main() {
               feature: AiFeature.threadQa,
               systemPrompt: 'sys',
               messages: const [LlmMessage.user('请查行情')],
-              tools: [toolset.searchForumCacheTool()],
+              tools: [toolset.shTool()],
               maxTurns: 2,
               ledgerController: ledgerCtrl,
             );
@@ -2294,7 +2290,7 @@ void main() {
     );
 
     test(
-      'DejavuAgentToolset guards: peek_thread concurrency <= 2, search_thread_floors filters deleted/multi-term/sequence reuse, read_thread_floors updates floor map, fetch_url handles errors and byte cap',
+      'DejavuVfsToolset guards: forum_sync concurrency <= 2, sh floor sequence updates, fetch_url errors & byte cap, extractThreadLinks dedup',
       () async {
         final concurrencyForum = _ConcurrencyTrackingForum();
         final collector = AiCitationCollector();
@@ -2321,59 +2317,42 @@ void main() {
           dnsLookup: (_) async => [InternetAddress('93.184.216.34')],
           useIsolateParsing: false,
         );
-        final toolset = DejavuAgentToolset(
+        final toolset = DejavuVfsToolset(
           forum: concurrencyForum,
           citations: collector,
           cancelToken: LlmCancelToken(),
+          focus: const ForumVfsFocus(currentThreadId: 't100'),
           urlFetcher: fetcher,
           onFloorSequencesUpdated: updatedMaps.add,
         );
 
-        // 1. peek_thread enforces max 2 concurrent fetches + missing thread_id guard.
-        final missingId = (await toolset.peekThreadTool()({
+        // 1. forum_sync enforces max 2 concurrent fetches + missing thread_id guard.
+        final missingId = (await toolset.forumSyncTool()({
+          'action': 'fetch_thread',
           'thread_id': '',
         })).output;
-        expect(missingId['error'], contains('缺少 thread_id'));
+        expect(missingId['ok'], isFalse);
 
-        final peekTool = toolset.peekThreadTool();
-        await Future.wait([
-          peekTool({'thread_id': 't1'}),
-          peekTool({'thread_id': 't2'}),
-          peekTool({'thread_id': 't3'}),
-          peekTool({'thread_id': 't4'}),
-        ]);
+        final syncTool = toolset.forumSyncTool();
+        await syncTool({
+          'action': 'fetch_thread',
+          'thread_ids': <String>['t1', 't2', 't3', 't4'],
+        });
         expect(
           concurrencyForum.maxObservedConcurrentPeeks,
           lessThanOrEqualTo(2),
         );
         expect(concurrencyForum.totalPeekCalls, 4);
 
-        // 2. search_thread_floors skips deleted posts, matches multi-term AND across author+content, and reuses existing sequence numbers.
-        final emptySearch = (await toolset.searchThreadFloorsTool()({
-          'query': '   ',
+        // 2. Reading /current/thread/posts.md via sh updates floor sequence mapping.
+        final postsOut = (await toolset.shTool()({
+          'command': 'grep -in -C 2 bob /current/thread/posts.md',
         })).output;
-        expect(emptySearch['matches'], isEmpty);
-
-        final delSearch = (await toolset.searchThreadFloorsTool()({
-          'query': '已删除内容',
-        })).output;
-        expect(delSearch['hit_count'], 0);
-
-        final multiTerm = (await toolset.searchThreadFloorsTool()({
-          'query': 'bob 600',
-        })).output;
-        expect(multiTerm['hit_count'], 1);
-        expect(multiTerm['content'], contains('[2]'));
+        expect(postsOut['ok'], isTrue);
+        expect(postsOut['stdout'], contains('600'));
         expect(updatedMaps, isNotEmpty);
 
-        // 3. read_thread_floors appends new floor sequence without colliding with existing sequences.
-        final page2 = (await toolset.readThreadFloorsTool()({
-          'page': 2,
-        })).output;
-        expect(page2['floor_count'], 1);
-        expect(updatedMaps.last.values, contains('p3'));
-
-        // 4. fetch_url error surfaces (429, timeout) + byte cap enforcement.
+        // 3. fetch_url error surfaces (429, timeout) + byte cap enforcement.
         final rateRes = (await toolset.fetchUrlTool()({
           'url': 'https://rate.example.com/item',
         })).output;
@@ -2392,7 +2371,7 @@ void main() {
         expect(cappedRes['ok'], isTrue);
         expect((cappedRes['content'] as String).length, lessThanOrEqualTo(512));
 
-        // 5. extractThreadLinks traverses nested QuoteBlock and deduplicates URLs.
+        // 4. extractThreadLinks traverses nested QuoteBlock and deduplicates URLs.
         final links = extractThreadLinks(concurrencyForum.currentThreadPosts);
         expect(
           links.map((l) => l.url),
@@ -2404,19 +2383,11 @@ void main() {
               .length,
           1,
         );
-
-        // 6. list_board_threads maps `sort: 'lastpost'` to ThreadListSort.lastPost.
-        await toolset.listBoardThreadsTool()({
-          'board_id': '2',
-          'sort': 'lastpost',
-          'hours': 24,
-        });
-        expect(concurrencyForum.lastListSort, ThreadListSort.lastPost);
       },
     );
 
     test(
-      'agent tools resolve human board names, [T#] aliases, actionable errors, and fail status in step ledger',
+      'VFS agent tools resolve human board names, [T#] aliases, actionable errors, and fail status in step ledger',
       () async {
         final forum = _AliasAndErrorForum();
         final collector = AiCitationCollector();
@@ -2442,85 +2413,61 @@ void main() {
         );
         expect(formatted, contains('[T2] (thread_id=3473854, board_id=2)'));
 
-        final toolset = DejavuAgentToolset(
+        final toolset = DejavuVfsToolset(
           forum: forum,
           citations: collector,
           cancelToken: LlmCancelToken(),
           threadAliases: aliases,
         );
 
-        // 1. peek_thread resolves T2 -> 3473854 and preserves [T2] citation key!
-        final peekByAlias = (await toolset.peekThreadTool()({
+        // 1. forum_sync resolves T2 -> 3473854 and preserves [T2] citation key!
+        final syncByAlias = (await toolset.forumSyncTool()({
+          'action': 'fetch_thread',
           'thread_id': 'T2',
-          'include_tail': true,
+          'mode': 'peek',
         })).output;
-        expect(peekByAlias['ok'], isTrue);
-        expect(peekByAlias['thread_id'], '3473854');
-        expect(peekByAlias['citation_key'], '[T2]');
+        expect(syncByAlias['ok'], isTrue);
         expect(forum.peekedThreadIds, contains('3473854'));
 
+        final opByTid = (await toolset.shTool()({
+          'command': 'cat /threads/3473854/op.md',
+        })).output;
+        expect(opByTid['ok'], isTrue);
+        expect(opByTid['stdout'], contains('cite: [T2]'));
+
         // 2. Unknown [T99] alias returns actionable ok=false error without hitting forum.peekThread.
-        final badAlias = (await toolset.peekThreadTool()({
+        final badAlias = (await toolset.forumSyncTool()({
+          'action': 'fetch_thread',
           'thread_id': 'T99',
         })).output;
         expect(badAlias['ok'], isFalse);
-        expect(badAlias['error'], contains('[T99]'));
         expect(forum.peekedThreadIds, isNot(contains('T99')));
 
-        // 3. Empty posts or network exception return ok=false instead of fake citation.
-        final emptyPeek = (await toolset.peekThreadTool()({
-          'thread_id': 'empty_thread',
-        })).output;
-        expect(emptyPeek['ok'], isFalse);
-        expect(emptyPeek['error'], contains('暂无可用正文'));
-
-        final errPeek = (await toolset.peekThreadTool()({
-          'thread_id': 'boom_thread',
-        })).output;
-        expect(errPeek['ok'], isFalse);
-        expect(errPeek['error'], contains('无法读取帖子'));
-
-        // 4. list_board_threads & search_forum_cache resolve human board names ("Discovery" -> "2")
-        //    and reject unknown non-numeric board names with actionable valid-board hints.
-        final listByName = (await toolset.listBoardThreadsTool()({
+        // 3. forum_sync resolves human board names ("Discovery" -> "2")
+        //    and rejects unknown non-numeric board names.
+        final deltaByName = (await toolset.forumSyncTool()({
+          'action': 'board_delta',
           'board_id': 'Discovery',
-          'sort': 'replies',
           'hours': 48,
         })).output;
-        expect(listByName['ok'], isTrue);
-        expect(listByName['board_id'], '2');
+        expect(deltaByName['ok'], isTrue);
         expect(forum.lastListedBoardId, '2');
 
-        final listBadBoard = (await toolset.listBoardThreadsTool()({
+        final deltaBadBoard = (await toolset.forumSyncTool()({
+          'action': 'board_delta',
           'board_id': 'MarsBoard',
         })).output;
-        expect(listBadBoard['ok'], isFalse);
-        expect(listBadBoard['error'], contains('2=Discovery'));
+        expect(deltaBadBoard['ok'], isFalse);
 
-        final searchByName = (await toolset.searchForumCacheTool()({
-          'query': 'A7C2',
-          'board_id': 'Buy & Sell',
-        })).output;
-        expect(searchByName['ok'], isTrue);
-        expect(searchByName['board_id'], '6');
-        expect(forum.lastSearchedBoardId, '6');
-
-        final searchBadBoard = (await toolset.searchForumCacheTool()({
-          'query': 'A7C2',
-          'board_id': 'UnknownSection',
-        })).output;
-        expect(searchBadBoard['ok'], isFalse);
-        expect(searchBadBoard['error'], contains('6=Buy & Sell'));
-
-        // 5. defaultToolDoneMeta marks ok=false responses as failed so audit summary excludes them.
-        final metaFail = defaultToolDoneMeta('peek_thread', null, badAlias);
+        // 4. defaultToolDoneMeta marks ok=false responses as failed so audit summary excludes them.
+        final metaFail = defaultToolDoneMeta('forum_sync', null, badAlias);
         expect(metaFail.failed, isTrue);
         expect(metaFail.skipped, isFalse);
         final ledgerCtrl = AiStepLedgerController();
         final sId = ledgerCtrl.startStep(
           phase: AiRunPhase.tooling,
-          toolName: 'peek_thread',
-          title: '预窥',
+          toolName: 'forum_sync',
+          title: '远端同步',
         );
         ledgerCtrl.updateStep(
           sId,
@@ -2529,7 +2476,7 @@ void main() {
         );
         expect(
           ledgerCtrl.snapshot.buildReceiptSummary(),
-          isNot(contains('组帖子')),
+          isNot(contains('次远端同步')),
         );
       },
     );
@@ -2543,8 +2490,8 @@ void main() {
         );
         final s1 = ctrl.startStep(
           phase: AiRunPhase.tooling,
-          title: '查阅第 1 组楼层',
-          toolName: 'read_thread_floors',
+          title: '查阅虚拟文件',
+          toolName: 'sh',
         );
         ctrl.updateStep(s1, status: AiStepStatus.done, durationMs: 120);
         final s2 = ctrl.startStep(

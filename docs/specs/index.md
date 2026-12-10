@@ -17,7 +17,7 @@
 | [论坛契约与 Discuz7 适配器](forum.md) | 领域模型、Content IR、4D4Y 协议、视频识别与 Fixtures | `packages/forum_core/`, `packages/discuz7_adapter/` | 生效（M1.1–M1.2） |
 | [本地存储与响应式同步](storage.md) | Drift v7 · 19 表、删改校正、预取调度、缓存淘汰与生命周期持久化 | `packages/forum_store/` | 生效（M1.3 & M2.5） |
 | [AI 核心引擎](ai.md) | LLM Provider、4 视角单帖总结、`ThreadQaService` 追问本帖、三核情报与 Token 账本 | `packages/ai_core/`, `packages/forum_store/` | 生效（v3.0 AI-Native） |
-| [Agent VFS、只读 SQL 语义层与虚拟 Shell](agent-vfs.md) | 5 工具正交架构（`sql`/`sh`/`forum_sync`/`web_search`/`fetch_url`）、纯 Dart 虚拟 Shell、10 张 `v_*` 只读语义视图、`/me/` 个人知识库投影、调试沙盒与离线 A/B 对照评测 | `packages/ai_core/lib/src/vfs/`, `packages/forum_store/lib/src/agent_sql_executor.dart`, `tool/bench_vfs_agent.dart` | 生效（Phase 1 实验与评测） |
+| [Agent VFS、只读 SQL 语义层与虚拟 Shell](agent-vfs.md) | 全站生产 5 工具正交架构（`sql`/`sh`/`forum_sync`/`web_search`/`fetch_url`）、纯 Dart 虚拟 Shell、10 张 `v_*` 只读语义视图、`/me/` 个人知识库投影、调试沙盒与回归评测 | `packages/ai_core/lib/src/vfs/`, `packages/forum_store/lib/src/agent_sql_executor.dart`, `tool/bench_vfs_agent.dart` | 生效（Phase 2 全站生产） |
 | [色彩系统与传统色主题](color-themes.md) | 15-Token 语义基线（新增 Token 须经 Owner 审核）、中国传统色三主题（素宣 / 松烟 / 玄漆）、WCAG 2.2 × APCA-W3 双标护眼校验、符号收拢契约、四卡印章色卡选择器与历史偏好迁移 | `packages/dejavu_ui/lib/src/tokens.dart`, `apps/dejavu/lib/core/{app,settings_state}.dart` | 生效（15-Token 传统色三主题） |
 | [出版级设计系统](design-system.md) | 12 份 OFL 字体资产（含内嵌 `DejavuSerifCJK` 中文衬线体）、双端实时衬线主标题切换、七档排版节奏、Forui 桥接与全套定制触感/自适应弹层原语（色彩规范详见 `color-themes.md`） | `packages/dejavu_ui/`, `apps/dejavu/assets/fonts/` | 生效（v4.1 传统色三主题） |
 | [应用外壳与桌面工作台](app-shell.md) | 三档自适应壳层（含 800px 窄窗防挤压与中屏 AI 遮罩）、窗口几何持久化、桌面无边框登录顶栏、严格分层 `Esc` 快捷键、`Ctrl+K` 与对称 `?` 速查 | `apps/dejavu/lib/core/`, `features/auth/`, `features/command_palette/` | 生效（v4.0 双端精修） |

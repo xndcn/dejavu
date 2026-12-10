@@ -896,7 +896,8 @@ class VirtualShell {
     var recursive = cmdName == 'rg';
     var invert = false;
     var fixedStrings = cmdName == 'fgrep';
-    var contextLines = 0;
+    var beforeContext = 0;
+    var afterContext = 0;
     var maxCount = ctx.limits.maxGrepMatches;
     String? pattern;
     final targets = <String>[];
@@ -917,8 +918,18 @@ class VirtualShell {
           maxCount = int.tryParse(args[++i]) ?? maxCount;
           continue;
         }
-        if ((a == '-C' || a == '-A' || a == '-B') && i + 1 < args.length) {
-          contextLines = (int.tryParse(args[++i]) ?? 0).clamp(0, 10);
+        if (a == '-C' && i + 1 < args.length) {
+          final n = (int.tryParse(args[++i]) ?? 0).clamp(0, 10);
+          beforeContext = n;
+          afterContext = n;
+          continue;
+        }
+        if (a == '-B' && i + 1 < args.length) {
+          beforeContext = (int.tryParse(args[++i]) ?? 0).clamp(0, 10);
+          continue;
+        }
+        if (a == '-A' && i + 1 < args.length) {
+          afterContext = (int.tryParse(args[++i]) ?? 0).clamp(0, 10);
           continue;
         }
         if (a == '--files-with-matches') {
@@ -1013,7 +1024,8 @@ class VirtualShell {
         showLineNum: showLineNum,
         countOnly: countOnly,
         filesWithMatches: filesWithMatches,
-        contextLines: contextLines,
+        beforeContext: beforeContext,
+        afterContext: afterContext,
         maxCount: maxCount,
       );
       return (exitCode: out.matched > 0 ? 0 : 1, stdout: out.text, stderr: '');
@@ -1044,7 +1056,7 @@ class VirtualShell {
           continue;
         }
         // Try backend-accelerated search (e.g., SQLite FTS5 pushdown) first.
-        if (!invert && contextLines == 0) {
+        if (!invert && beforeContext == 0 && afterContext == 0) {
           final fastHits = await ctx.vfs.searchAccelerated(
             rootPath: norm,
             pattern: pattern,
@@ -1099,7 +1111,8 @@ class VirtualShell {
           showLineNum: showLineNum,
           countOnly: countOnly,
           filesWithMatches: filesWithMatches,
-          contextLines: contextLines,
+          beforeContext: beforeContext,
+          afterContext: afterContext,
           maxCount: maxCount - totalMatched,
         );
         totalMatched += res.matched;
@@ -1124,7 +1137,8 @@ class VirtualShell {
     required bool showLineNum,
     required bool countOnly,
     required bool filesWithMatches,
-    required int contextLines,
+    required int beforeContext,
+    required int afterContext,
     required int maxCount,
   }) {
     final hitIndices = <int>[];
@@ -1150,8 +1164,8 @@ class VirtualShell {
     }
     final included = <int>{};
     for (final idx in hitIndices) {
-      final lo = (idx - contextLines).clamp(0, lines.length - 1);
-      final hi = (idx + contextLines).clamp(0, lines.length - 1);
+      final lo = (idx - beforeContext).clamp(0, lines.length - 1);
+      final hi = (idx + afterContext).clamp(0, lines.length - 1);
       for (var k = lo; k <= hi; k++) {
         included.add(k);
       }

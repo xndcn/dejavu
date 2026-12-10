@@ -130,7 +130,7 @@ String numberedSources(
 ].join('\n');
 
 /// Builds a stable `T# -> thread_id` lookup map and pre-registers all edition
-/// materials on [collector] so agent tools (`peek_thread` / `search_forum_cache`)
+/// materials on [collector] so VFS/SQL agent tools (`sql` / `sh` / `forum_sync`)
 /// reuse existing `[T#]` keys and accept either `[T#]` aliases or real IDs.
 Map<String, String> registerEditionSources(
   BoardCatalog catalog,

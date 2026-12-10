@@ -14,6 +14,8 @@ import 'prompt_registry.dart';
 import 'step_ledger.dart';
 import 'stores.dart';
 import 'token_estimator.dart';
+import 'vfs/forum_vfs.dart';
+import 'vfs/vfs_toolset.dart';
 import 'web_search_policy.dart';
 import 'web_tools.dart';
 
@@ -280,20 +282,25 @@ class ThreadSummaryService {
           webSearchEnabled: webSearchEnabled,
         );
         final toolOverrides = await prompts.loadOverrideMap();
-        final tools =
-            DejavuAgentToolset(
-              forum: agentForum!,
-              citations: collector,
-              cancelToken: token,
-              webSearchConfig: webSearchConfig,
-              webSearchEngine: webSearchEngine,
-              urlFetcher: urlFetcher,
-              prompts: prompts,
-              promptOverrides: toolOverrides,
-            ).forThreadSummary(
-              webEnabled: webSearchEnabled,
-              includeForumCache: mode == SummaryMode.trade,
-            );
+        final vfsToolset = DejavuVfsToolset(
+          forum: agentForum!,
+          citations: collector,
+          cancelToken: token,
+          focus: ForumVfsFocus(
+            taskTitle: '单帖总结 #$threadId',
+            currentThreadId: threadId,
+          ),
+          webSearchConfig: webSearchConfig,
+          webSearchEngine: webSearchEngine,
+          urlFetcher: urlFetcher,
+          prompts: prompts,
+          promptOverrides: toolOverrides,
+          clock: _clock,
+        );
+        final tools = vfsToolset.buildTools(
+          webEnabled: webSearchEnabled,
+          remoteForumEnabled: false,
+        );
         onProgress?.call(
           const AiStageProgress(
             stepIndex: 2,
@@ -310,6 +317,7 @@ class ThreadSummaryService {
           webSearchEnabled: webSearchEnabled,
           useNativeWebSearch: useNativeSearch,
           isThreadScope: true,
+          vfsGuideManifest: vfsToolset.vfs.renderVfsGuide(),
         );
         final agentResult =
             await GenkitAgentRunner(

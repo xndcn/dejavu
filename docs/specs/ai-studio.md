@@ -1,7 +1,7 @@
 # AI Studio、情报中心与偏好设置（`ai-studio`）
 
-> 状态：M4.1–M4.2、M4.4、v3.0–v4.2 & v5.1 统一 AI-Native 情报双核工作台（两阶段日报漏斗 + 零 Token 全览条 + Run 级调试台）已实现  
-> 核对日期：2026-12-09
+> 状态：M4.1–M4.2、M4.4、v3.0–v4.2 & v5.2 统一 AI-Native 情报双核工作台（两阶段日报漏斗 + VFS/SQL/Shell 5 工具切流 + Run 级调试台）已实现  
+> 核对日期：2026-12-10
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.4–6.5、[`docs/interaction-spec.md`](../interaction-spec.md) §1.2、§3–4
 
 ## 实现锚点
@@ -33,7 +33,7 @@
 
 [单帖面板](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) 恢复每帖独立的问答、动态追问和楼层映射，采用非对称问题气泡、Studio Indigo 左侧回答发丝线与桌面悬浮箭头微动效，支持编辑重问横幅、重试、带瞬态「已复制」反馈的复制与自适应确认新对话。页码、分段与生成状态可见，流式正文合批显示。点按 AI 动态追问卡直接生成，长按填入输入框微调。
 
-[提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 按六类功能域（单帖阅读 / AI 情报中心 / 工具与联网策略 / 版块扩展 / 内部控制语 · 高级 / 工具定义与 Schema · 高级，默认开启交易扩展时共 41 项，关闭时 38 项）呈现全部生产提示词、内部控制语与全部 14 个 Agent 工具描述/JSON Schema，内置搜索框与「仅看已自定义」筛选、顶栏「查看全量拼装」总览面板（支持按运行场景与离线/端侧联网/原生联网模式拼装全部系统提示词、查看本次拼装模块链路、可选附带工具 Schema 并与出厂默认对比）、高级分组风险警示横幅、场景作用说明、未保存更改提示、变量芯片点击插入及说明图例、未知占位符实时警告、自动保护的输出格式约束折叠卡、工具 JSON Schema 二次确认解锁与实时语法/结构校验（校验失败禁用保存与预览）、变量替换预览（支持「当前草稿 / 对比出厂默认」切换与带反馈复制）、单项二次确认恢复默认及全局弹窗确认「全部恢复默认」。阅读偏好与提示词入口以独立分组卡片呈现在设置页，预窥默认开启。[设置入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart) · [情报与问答回归](../../apps/dejavu/test/ai_studio_test.dart)
+[提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 按六类功能域（单帖阅读 / AI 情报中心 / 工具与联网策略 / 版块扩展 / 内部控制语 · 高级 / 工具定义与 Schema · 高级，默认开启交易扩展时共 34 项，关闭时 31 项）呈现全部生产提示词、内部控制语与全部 5 个正交 Agent 工具描述/JSON Schema（`sql` / `sh` / `forum_sync` / `web_search` / `fetch_url`），内置搜索框与「仅看已自定义」筛选、顶栏「查看全量拼装」总览面板（支持按运行场景与离线/端侧联网/原生联网模式拼装全部系统提示词、查看本次拼装模块链路、可选附带工具 Schema 并与出厂默认对比）、高级分组风险警示横幅、场景作用说明、未保存更改提示、变量芯片点击插入及说明图例、未知占位符实时警告、自动保护的输出格式约束折叠卡、工具 JSON Schema 二次确认解锁与实时语法/结构校验（校验失败禁用保存与预览）、变量替换预览（支持「当前草稿 / 对比出厂默认」切换与带反馈复制）、单项二次确认恢复默认及全局弹窗确认「全部恢复默认」。阅读偏好与提示词入口以独立分组卡片呈现在设置页，预窥默认开启。[设置入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart) · [情报与问答回归](../../apps/dejavu/test/ai_studio_test.dart)
 
 - 2026-11-27 使用已登录的 4D4Y 会话和配置的模型端点实际验证了预窥与跳过、跨帖比价、从专题引用打开原帖以及跨帖恢复动态追问。[联调记录](../validation.md#三核情报与持久追问的真实联调)
 
@@ -94,9 +94,9 @@
 - **三 Tab 原地演进与归档隔离（[member_dossier_sheet.dart](../../apps/dejavu/lib/features/profile/member_dossier_sheet.dart)、[member_dossier_widgets.dart](../../apps/dejavu/lib/features/profile/member_dossier_widgets.dart)）**：在 `MemberDossierView` 原地演进为无外框报刊下划线三 Tab（`概览` / `AI 画像` / `本地发言 (N)`），不新增独立页面路由。持久化复用 `ai_living_artifact`（`LivingArtifactKind.memberProfile`，ID `member:<userId>`），**严禁**在「AI 情报中心」日报或专题列表中展示，不提供“升格为专题”入口。
 - **容器、光学精度与焦点铁律**：移动端保持 `DraggableScrollableSheet` 并适配键盘 `viewInsets.bottom`；桌面端保持 `420px` 右侧抽屉并新增顶栏展宽钮平滑切换至 `min(680px, screenWidth - 48)`（锁定 `≤ 680px` 阅读测度），严格遵守 `Esc` 优先收起深度浮层再关闭抽屉；顶栏底边零占位叠印 `2px EditorialAiHairline`；切入 `AI 画像` / `本地发言` 时身份卡自动瘦身为 `CompactMemberIdentityStrip`。
 - **AI 画像与停靠证据坞**：`概览` 展示零 Token 活跃版块、三分类计数、24h 微型节律柱状图及左侧 `2.5px accentAi` 导语卡（带 M1 裂变钮与 `+N 新发言` 提示）；`AI 画像` 展示元信息/持久化 `轨迹 ▾`、开发者模式 `AiRunTrace` 入口、`EditorialLiveStepLedger`、`StreamingAiMarkdown`（40ms 合批）、独立 `bgSubtle` 样本边界说明、3 条专属追问及底部自增长追问输入坞；[markdown_editorial_view.dart](../../apps/dejavu/lib/features/ai_studio/markdown_editorial_view.dart) 支持 `[(P\d+)]`（`accentAi` 声道）与 `> ` 导语引文块，点击任意 `[P#]`/`[T#]` 在输入坞上方展开 `MemberDockedEvidenceBar`（展示原帖、引文上下文、摘录与 `前往原楼 →` 经 `ContainingPost(postId)` 跳楼）。
-- **后台续跑与用量账本**：[ai_task_orchestrator.dart](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 新增 `AiTaskKind.memberProfile` / `memberProfileQa` 与 `AiTaskTargetRoute(userId, username)`，关闭抽屉绝不取消运行中的画像/追问任务，点击印记底囊或标题栏胶囊可重开对应成员档案并直达 `AI 画像` Tab；[usage_ledger_page.dart](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart) 补齐 `AiFeature.memberProfile`（「人物画像」）中文标签；提示词工坊总项数同步更新为 `46` 项（关闭交易扩展 `43` 项）。
+- **后台续跑与用量账本**：[ai_task_orchestrator.dart](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 新增 `AiTaskKind.memberProfile` / `memberProfileQa` 与 `AiTaskTargetRoute(userId, username)`，关闭抽屉绝不取消运行中的画像/追问任务，点击印记底囊或标题栏胶囊可重开对应成员档案并直达 `AI 画像` Tab；[usage_ledger_page.dart](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart) 补齐 `AiFeature.memberProfile`（「人物画像」）中文标签。
 
-## Agent VFS 提示词工坊与开发者沙盒集成（Phase 1）
+## Agent VFS 提示词工坊与开发者沙盒集成（Phase 2 全面切流）
 
-- [提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart)同步纳管 `agentVfsToolGuide` 与 `toolSql` / `toolSh` / `toolForumSync`（开启交易扩展总计 `50` 项，关闭 `47` 项），并在「全量系统提示词总览」弹层提供「切至 VFS+SQL 预览（5 工具）」开关实时对比 Schema Token 占用。
-- 开发者调试工作台 [DebugAiLabTab](../../apps/dejavu/lib/features/debug/debug_ai_lab_tab.dart) 嵌入零 Token 的 [DebugVfsSandboxCard](../../apps/dejavu/lib/features/debug/debug_vfs_sandbox_card.dart)，支持在本机 Drift 数据库上直接预览 `/VFS.md`、执行只读 `sql` 语义视图查询与纯 Dart `sh` 命令，实时检验目录投影、安全护栏与自动引用芯片登记。[调试工作台回归](../../apps/dejavu/test/debug_workbench_test.dart) · [详细规格](agent-vfs.md)
+- [提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart)已移除旧 15 项遗留工具 Schema 与 `agentEditionToolGuide`，统一纳管 `agentVfsToolGuide` 与 5 个正交工具 Schema（`toolSql` / `toolSh` / `toolForumSync` / `toolWebSearch` / `toolFetchUrl`，开启交易扩展总计 `34` 项，关闭 `31` 项），「全量系统提示词总览」弹层直接按生产态 5 工具架构实时拼装与对比。
+- 开发者调试工作台 [DebugAiLabTab](../../apps/dejavu/lib/features/debug/debug_ai_lab_tab.dart) 嵌入零 Token 的 [DebugVfsSandboxCard](../../apps/dejavu/lib/features/debug/debug_vfs_sandbox_card.dart)，支持在本机 Drift 数据库上直接预览 `/VFS.md`、执行只读 `sql` 语义视图查询与纯 Dart `sh` 命令，实时检验目录投影、安全护栏与自动引用芯片登记；[DebugAiRunInspector](../../apps/dejavu/lib/features/debug/debug_ai_run_inspector.dart) 为 `sql`（`row_count`）、`sh`（`exit_code` 与溢写标记）与 `forum_sync`（`synced_count`）提供紧凑工具结果徽标。[调试工作台回归](../../apps/dejavu/test/debug_workbench_test.dart) · [详细规格](agent-vfs.md)

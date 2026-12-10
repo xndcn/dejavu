@@ -130,23 +130,29 @@ String buildAgentToolSystemPrompt({
   required bool useNativeWebSearch,
   bool isThreadScope = true,
   String? customWebPolicy,
-  String? customEditionToolGuide,
+  String? customVfsToolGuide,
+  String? vfsGuideManifest,
   String? customWebCitationNative,
   String? customWebCitationClient,
   String? customOfflineCitationHint,
 }) {
   final lines = <String>[basePrompt.trimRight(), ''];
-  if (!isThreadScope) {
-    final guide = customEditionToolGuide?.trim() ?? '';
-    lines.add('【论坛工具调用规范】');
-    if (guide.isNotEmpty) {
-      lines.add(guide);
-    } else {
-      lines.addAll(const <String>[
-        '- 材料中的帖子已标注真实 `thread_id` 与 `board_id`；如需补看某篇候选帖正文或最新进展，请直接传该 `thread_id`（或材料编号如 `T4`）调用 `peek_thread`，不要用长标题去 `search_forum_cache` 反查。',
-        '- `search_forum_cache` 仅用于 1–2 个核心关键词的历史跨帖检索；上下文已提供的目标日期阅读足迹与候选目录无需重复调用 `get_reading_footprint` 或 `list_board_threads`。',
-      ]);
-    }
+  final guide = customVfsToolGuide?.trim() ?? '';
+  lines.add('【VFS / SQL / Shell 工具协作规范】');
+  if (guide.isNotEmpty) {
+    lines.add(guide);
+  } else {
+    lines.addAll(const <String>[
+      '- 你拥有 5 个正交工具：`sql`（纯本地只读语义视图 + FTS5）、`sh`（纯本地虚拟文件系统与管道）、`forum_sync`（显式 4D4Y 远端同步）、`web_search`、`fetch_url`。',
+      '- 查范围/聚合/跨表关联优先用 `sql`（必要时 `save_to: "/tmp/..."`）；精读正文、收藏、笔记、划线与历史记忆用 `sh` 访问 `/current/`、`/threads/<tid>/`、`/me/`、`/members/<uid>/`、`/memory/`；本地缺失或需站内远端检索时再调 `forum_sync`。',
+      '- 严格复用工具和文件头标注的 `[T#]`、`[n]`、`[P#]` 引用编号，禁止臆造未见编号。',
+    ]);
+  }
+  final manifest = vfsGuideManifest?.trim() ?? '';
+  if (manifest.isNotEmpty) {
+    lines
+      ..add('')
+      ..add(manifest);
   }
   if (webSearchEnabled) {
     final trimmedPolicy = customWebPolicy?.trim() ?? '';
@@ -204,25 +210,38 @@ Future<String> resolveAgentToolSystemPrompt({
   required bool webSearchEnabled,
   required bool useNativeWebSearch,
   bool isThreadScope = true,
+  String? vfsGuideManifest,
+  Map<String, String> variables = const <String, String>{},
 }) async {
   final customWebPolicy = webSearchEnabled
       ? await prompts.resolveInstruction(
           isThreadScope
               ? AiPromptKey.agentWebThreadPolicy
               : AiPromptKey.agentWebEditionPolicy,
+          variables: variables,
         )
       : null;
-  final customEditionToolGuide = !isThreadScope
-      ? await prompts.resolveInstruction(AiPromptKey.agentEditionToolGuide)
-      : null;
+  final customVfsToolGuide = await prompts.resolveInstruction(
+    AiPromptKey.agentVfsToolGuide,
+    variables: variables,
+  );
   final customWebCitationNative = webSearchEnabled && useNativeWebSearch
-      ? await prompts.resolveInstruction(AiPromptKey.agentWebCitationNative)
+      ? await prompts.resolveInstruction(
+          AiPromptKey.agentWebCitationNative,
+          variables: variables,
+        )
       : null;
   final customWebCitationClient = webSearchEnabled && !useNativeWebSearch
-      ? await prompts.resolveInstruction(AiPromptKey.agentWebCitationClient)
+      ? await prompts.resolveInstruction(
+          AiPromptKey.agentWebCitationClient,
+          variables: variables,
+        )
       : null;
   final customOfflineCitationHint = !webSearchEnabled
-      ? await prompts.resolveInstruction(AiPromptKey.agentOfflineCitationHint)
+      ? await prompts.resolveInstruction(
+          AiPromptKey.agentOfflineCitationHint,
+          variables: variables,
+        )
       : null;
   return buildAgentToolSystemPrompt(
     basePrompt: basePrompt,
@@ -230,7 +249,8 @@ Future<String> resolveAgentToolSystemPrompt({
     useNativeWebSearch: useNativeWebSearch,
     isThreadScope: isThreadScope,
     customWebPolicy: customWebPolicy,
-    customEditionToolGuide: customEditionToolGuide,
+    customVfsToolGuide: customVfsToolGuide,
+    vfsGuideManifest: vfsGuideManifest,
     customWebCitationNative: customWebCitationNative,
     customWebCitationClient: customWebCitationClient,
     customOfflineCitationHint: customOfflineCitationHint,
@@ -283,7 +303,7 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
   FullPromptPreviewWebMode webMode = FullPromptPreviewWebMode.clientWeb,
   Map<String, String> variables = const <String, String>{},
   bool includeTradeExtension = true,
-  bool useVfsToolset = false,
+  String? vfsGuideManifest,
 }) {
   final def = registry.forKey(scenarioKey);
   if (def == null) {
@@ -373,15 +393,8 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
   final webEnabled = webMode != FullPromptPreviewWebMode.offline;
   final useNative = webMode == FullPromptPreviewWebMode.nativeWeb;
 
-  String? customEditionGuide;
-  if (useVfsToolset) {
-    included.add(AiPromptKey.agentVfsToolGuide);
-    customEditionGuide = resolvePart(AiPromptKey.agentVfsToolGuide);
-  } else if (!isThreadScope) {
-    included.add(AiPromptKey.agentEditionToolGuide);
-    customEditionGuide = resolvePart(AiPromptKey.agentEditionToolGuide);
-  }
-
+  included.add(AiPromptKey.agentVfsToolGuide);
+  final customVfsGuide = resolvePart(AiPromptKey.agentVfsToolGuide);
   String? customWebPolicy;
   String? customNativeCite;
   String? customClientCite;
@@ -414,70 +427,26 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
     basePrompt: base,
     webSearchEnabled: webEnabled,
     useNativeWebSearch: useNative,
-    isThreadScope: useVfsToolset ? false : isThreadScope,
+    isThreadScope: isThreadScope,
     customWebPolicy: customWebPolicy,
-    customEditionToolGuide: customEditionGuide,
+    customVfsToolGuide: customVfsGuide,
+    vfsGuideManifest: vfsGuideManifest,
     customWebCitationNative: customNativeCite,
     customWebCitationClient: customClientCite,
     customOfflineCitationHint: customOfflineHint,
   );
 
+  final isThreadSummary =
+      scenarioKey == AiPromptKey.summaryStandard ||
+      scenarioKey == AiPromptKey.summaryDebate ||
+      scenarioKey == AiPromptKey.summaryTakeaways ||
+      scenarioKey == AiPromptKey.summaryTrade;
   final toolEntries = <(String, AiPromptKey)>[
-    if (useVfsToolset) ...[
-      ('sql', AiPromptKey.toolSql),
-      ('sh', AiPromptKey.toolSh),
-      ('forum_sync', AiPromptKey.toolForumSync),
-      if (webEnabled && !useNative) ('web_search', AiPromptKey.toolWebSearch),
-      if (webEnabled) ('fetch_url', AiPromptKey.toolFetchUrl),
-    ] else if (scenarioKey == AiPromptKey.memberProfile ||
-        scenarioKey == AiPromptKey.memberProfileQa) ...[
-      ('get_user_activity_stats', AiPromptKey.toolGetUserActivityStats),
-      ('get_user_cached_posts', AiPromptKey.toolGetUserCachedPosts),
-      ('search_user_cached_posts', AiPromptKey.toolSearchUserCachedPosts),
-      ('get_author_threads', AiPromptKey.toolGetAuthorThreads),
-      ('peek_thread', AiPromptKey.toolPeekThread),
-      ('read_thread_floors', AiPromptKey.toolReadThreadFloors),
-      ('search_local_memory', AiPromptKey.toolSearchLocalMemory),
-      if (webEnabled && !useNative) ('web_search', AiPromptKey.toolWebSearch),
-      if (webEnabled) ('fetch_url', AiPromptKey.toolFetchUrl),
-    ] else if (scenarioKey == AiPromptKey.threadQa) ...[
-      ('read_thread_floors', AiPromptKey.toolReadThreadFloors),
-      ('search_thread_floors', AiPromptKey.toolSearchThreadFloors),
-      ('get_thread_links', AiPromptKey.toolGetThreadLinks),
-      ('search_forum_cache', AiPromptKey.toolSearchForumCache),
-      ('search_local_memory', AiPromptKey.toolSearchLocalMemory),
-      ('get_author_threads', AiPromptKey.toolGetAuthorThreads),
-      ('get_user_activity_stats', AiPromptKey.toolGetUserActivityStats),
-      ('get_user_cached_posts', AiPromptKey.toolGetUserCachedPosts),
-      ('search_user_cached_posts', AiPromptKey.toolSearchUserCachedPosts),
-      ('peek_thread', AiPromptKey.toolPeekThread),
-      if (webEnabled) ('fetch_url', AiPromptKey.toolFetchUrl),
-      if (webEnabled && !useNative) ('web_search', AiPromptKey.toolWebSearch),
-    ] else if (isThreadScope) ...[
-      ('get_thread_links', AiPromptKey.toolGetThreadLinks),
-      if (scenarioKey == AiPromptKey.summaryTrade)
-        ('search_forum_cache', AiPromptKey.toolSearchForumCache),
-      if (webEnabled) ('fetch_url', AiPromptKey.toolFetchUrl),
-      if (webEnabled && !useNative) ('web_search', AiPromptKey.toolWebSearch),
-    ] else ...[
-      ('get_board_delta', AiPromptKey.toolGetBoardDelta),
-      ('search_forum_remote', AiPromptKey.toolSearchForumRemote),
-      ('read_thread_delta', AiPromptKey.toolReadThreadDelta),
-      ('read_thread_floors', AiPromptKey.toolReadThreadFloors),
-      ('search_thread_floors', AiPromptKey.toolSearchThreadFloors),
-      ('search_local_memory', AiPromptKey.toolSearchLocalMemory),
-      ('get_author_threads', AiPromptKey.toolGetAuthorThreads),
-      ('get_user_activity_stats', AiPromptKey.toolGetUserActivityStats),
-      ('get_user_cached_posts', AiPromptKey.toolGetUserCachedPosts),
-      ('search_user_cached_posts', AiPromptKey.toolSearchUserCachedPosts),
-      ('get_reading_footprint', AiPromptKey.toolGetReadingFootprint),
-      ('search_forum_cache', AiPromptKey.toolSearchForumCache),
-      ('list_board_threads', AiPromptKey.toolListBoardThreads),
-      ('peek_thread', AiPromptKey.toolPeekThread),
-      ('get_thread_links', AiPromptKey.toolGetThreadLinks),
-      if (webEnabled && !useNative) ('web_search', AiPromptKey.toolWebSearch),
-      if (webEnabled) ('fetch_url', AiPromptKey.toolFetchUrl),
-    ],
+    ('sql', AiPromptKey.toolSql),
+    ('sh', AiPromptKey.toolSh),
+    if (!isThreadSummary) ('forum_sync', AiPromptKey.toolForumSync),
+    if (webEnabled && !useNative) ('web_search', AiPromptKey.toolWebSearch),
+    if (webEnabled) ('fetch_url', AiPromptKey.toolFetchUrl),
   ];
 
   final tools =

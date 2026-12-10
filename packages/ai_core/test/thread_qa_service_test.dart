@@ -488,7 +488,7 @@ void _editorialTests() {
     'all workshop definitions render isolated overrides, variables, unknown-variable checks, and stable hashes',
     () async {
       const registry = PromptRegistry(userInterests: 'NAS');
-      expect(registry.definitions.length, 50);
+      expect(registry.definitions.length, 34);
       for (final definition in registry.definitions) {
         expect(definition.description, isNotEmpty);
         expect(definition.group, isNotEmpty);
@@ -705,13 +705,13 @@ void _editorialTests() {
         customWebPolicy: editionPolicy,
       );
       expect(builtEdition, contains('对科技新品事件补充官方发布日期。'));
-      expect(builtEdition, contains('【论坛工具调用规范】'));
+      expect(builtEdition, contains('【VFS / SQL / Shell 工具协作规范】'));
       expect(builtEdition, contains('不要凭空编造未返回的 `[W#]`'));
 
       // 5. Internal control overrides & tool schema overrides
       final internalOverrides = <AiPromptKey, PromptOverride>{
-        AiPromptKey.agentEditionToolGuide: const PromptOverride(
-          AiPromptKey.agentEditionToolGuide,
+        AiPromptKey.agentVfsToolGuide: const PromptOverride(
+          AiPromptKey.agentVfsToolGuide,
           '- 优先使用自定义工具调用规范。',
         ),
         AiPromptKey.agentWebCitationNative: const PromptOverride(
@@ -726,12 +726,12 @@ void _editorialTests() {
           AiPromptKey.agentOfflineCitationHint,
           '自定义离线关联帖提示 [T#]。',
         ),
-        AiPromptKey.toolSearchForumCache: const PromptOverride(
-          AiPromptKey.toolSearchForumCache,
-          '自定义历史检索说明 · {{board_list}}',
+        AiPromptKey.toolSql: const PromptOverride(
+          AiPromptKey.toolSql,
+          '自定义 SQL 检索说明 · {{board_list}}',
           fullOverride: true,
           fullSystemPrompt:
-              '{"type":"object","properties":{"query":{"type":"string","description":"自定义词"},"board_id":{"type":"string","description":"版块：{{board_list}}"}},"required":["query"]}',
+              '{"type":"object","properties":{"query":{"type":"string","description":"自定义SQL · {{board_list}}"}},"required":["query"]}',
         ),
       };
       final internalRegistry = intelligence.prompts(
@@ -776,31 +776,34 @@ void _editorialTests() {
       );
 
       final toolSpec = await internalRegistry.resolveToolSpec(
-        AiPromptKey.toolSearchForumCache,
+        AiPromptKey.toolSql,
         variables: const {'board_list': '2 (Discovery)、6 (Buy & Sell)'},
       );
       expect(toolSpec, isNotNull);
-      expect(toolSpec!.description, '自定义历史检索说明 · 2 (Discovery)、6 (Buy & Sell)');
+      expect(
+        toolSpec!.description,
+        '自定义 SQL 检索说明 · 2 (Discovery)、6 (Buy & Sell)',
+      );
       final props = toolSpec.schema['properties'] as Map<String, Object?>;
       expect(
-        (props['board_id'] as Map<String, Object?>)['description'],
-        '版块：2 (Discovery)、6 (Buy & Sell)',
+        (props['query'] as Map<String, Object?>)['description'],
+        '自定义SQL · 2 (Discovery)、6 (Buy & Sell)',
       );
       // Invalid custom schema gracefully falls back to defaultSchemaJson
       final brokenSpec = internalRegistry.assembleToolSpec(
-        internalRegistry.forKey(AiPromptKey.toolPeekThread)!,
+        internalRegistry.forKey(AiPromptKey.toolSh)!,
         const PromptOverride(
-          AiPromptKey.toolPeekThread,
-          '自定义预窥描述',
+          AiPromptKey.toolSh,
+          '自定义 Shell 描述',
           fullOverride: true,
           fullSystemPrompt: '{invalid',
         ),
       );
-      expect(brokenSpec.description, '自定义预窥描述');
+      expect(brokenSpec.description, '自定义 Shell 描述');
       expect(brokenSpec.schema['type'], 'object');
       expect(
         (brokenSpec.schema['properties'] as Map<String, Object?>).containsKey(
-          'thread_id',
+          'command',
         ),
         isTrue,
       );
@@ -823,7 +826,7 @@ void _editorialTests() {
       expect(fullBroadsheet.systemPrompt, contains('自定义原生引用规则'));
       expect(
         fullBroadsheet.tools.map((t) => t.name),
-        containsAll(['list_board_threads', 'search_forum_cache', 'fetch_url']),
+        containsAll(['sql', 'sh', 'forum_sync', 'fetch_url']),
       );
       expect(
         fullBroadsheet.tools.map((t) => t.name),

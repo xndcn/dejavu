@@ -225,10 +225,24 @@ class ForumAgentContext extends AgentForumContext {
 
   @override
   Future<List<Post>> loadCachedThreadPosts(String threadId) async {
+    final dbPosts = await repository.loadCachedThreadPosts(threadId);
     if (threadId == currentThreadId && currentThreadPosts.isNotEmpty) {
-      return currentThreadPosts;
+      if (dbPosts.length <= currentThreadPosts.length) {
+        final dbIds = dbPosts.map((p) => p.id).toSet();
+        if (currentThreadPosts.every((p) => dbIds.contains(p.id))) {
+          return dbPosts;
+        }
+        final byId = <String, Post>{
+          for (final p in currentThreadPosts) p.id: p,
+          for (final p in dbPosts) p.id: p,
+        };
+        final merged = byId.values.toList()
+          ..sort((a, b) => a.sortKey.compareTo(b.sortKey));
+        return merged;
+      }
+      return dbPosts;
     }
-    return repository.loadCachedThreadPosts(threadId);
+    return dbPosts;
   }
 
   @override

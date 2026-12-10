@@ -16,6 +16,8 @@ import 'prompt_registry.dart';
 import 'step_ledger.dart';
 import 'stores.dart';
 import 'web_search_policy.dart';
+import 'vfs/forum_vfs.dart';
+import 'vfs/vfs_toolset.dart';
 import 'web_tools.dart';
 
 /// Unified AI-Native Forum Research Agent powering:
@@ -130,7 +132,7 @@ class ForumResearchAgent {
         phase: AiRunPhase.tooling,
         title: '正在同步并扫描版块增量',
         detail: '拉取各版块时间窗发帖与热帖目录…',
-        toolName: 'get_board_delta',
+        toolName: 'forum_sync',
       );
       final delta = await forum.getBoardDelta(
         since: DateTime.fromMillisecondsSinceEpoch(
@@ -371,8 +373,8 @@ class ForumResearchAgent {
             '${deepReadTags.isEmpty ? '按需挑选最有反转/行情争议的帖子深读' : deepReadTags}\n\n'
             '【粗聚类参考】\n'
             '$clusterLines\n\n'
-            '请重点针对上述标记「★建议深读」或存在悬念/价格/争议的帖子调用 read_thread_delta / read_thread_floors 核实正文与最新回复（如已清晰则无需重复调用 get_board_delta），'
-            '必要时用 search_local_memory 联动持续追踪专题，最后以精炼报刊语风流式输出本期增量条目（务必保留精确 [T#] 引用）。',
+            '请重点针对上述标记「★建议深读」或存在悬念/价格/争议的帖子，先通过 sh 读取 /threads/<tid>/{op,posts}.md 或 sql 查询 v_posts，缓存缺失时调用 forum_sync(action="fetch_thread", mode="delta"|"peek") 核实正文与最新回复，'
+            '必要时查阅 /memory/ 或 v_artifacts 联动持续追踪专题，最后以精炼报刊语风流式输出本期增量条目（务必保留精确 [T#] 引用）。',
         webSearchEnabled: webSearchEnabled,
         cancelToken: token,
         onLedger: onLedger,
@@ -383,6 +385,16 @@ class ForumResearchAgent {
         ledgerController: ledger,
         runTraceController: runTrace,
         stageLabel: 'Stage 2 · 深读成稿',
+        focus: ForumVfsFocus(
+          taskTitle: '今日增量日报 · $targetDate',
+          dateKey: targetDate,
+          candidatesTsv: _buildCandidatesTsv(
+            shortlisted,
+            candidateById,
+            tagByThreadId,
+            deepReadSet,
+          ),
+        ),
       );
       stage2Watch.stop();
       runTrace.recordStage(
@@ -570,7 +582,7 @@ class ForumResearchAgent {
       basePrompt: resolvedTimelinePrompt.text,
       userMessage:
           '目标历史日期：$dateKey（补课归档版）\n'
-          '请整理 $dateKey 社区最具代表性的讨论与热点进展（可调用 list_board_threads / search_forum_cache / peek_thread 查证），'
+          '请整理 $dateKey 社区最具代表性的讨论与热点进展（可用 sql 查询 v_threads / v_posts，并用 sh 读取 /threads/<tid>/{op,posts}.md，缓存缺失时调用 forum_sync 补齐），'
           '每条使用 `### [标签] 标题` 并附带 [T#] 引用。',
       webSearchEnabled: webSearchEnabled,
       cancelToken: cancelToken,
@@ -578,6 +590,7 @@ class ForumResearchAgent {
       onDelta: onDelta,
       onToolSkipRequested: onToolSkipRequested,
       runTitle: '$dateKey 历史日报',
+      focus: ForumVfsFocus(taskTitle: '$dateKey 历史日报', dateKey: dateKey),
     );
 
     final timelineEntry = TimelineDeltaEntry(
@@ -656,13 +669,14 @@ class ForumResearchAgent {
             '回顾目标日期：$dateKey\n'
             '当日阅读统计：共读 ${fp.reads.length} 篇，有效阅读 ${fp.activeSeconds ~/ 60} 分钟。\n'
             '已读足迹清单：\n$readLines\n\n'
-            '请对有新回复的已读帖按需调用 read_thread_delta 提炼看完后的剧情续报，并结合当日活跃讨论推荐 2–3 篇未读遗珠。',
+            '请对有新回复的已读帖按需用 sh 查阅 /threads/<tid>/posts.md（缓存缺失时调用 forum_sync(action="fetch_thread", mode="delta")）提炼看完后的剧情续报，并结合当日活跃讨论推荐 2–3 篇未读遗珠。',
         webSearchEnabled: webSearchEnabled,
         cancelToken: cancelToken,
         onLedger: onLedger,
         onToolSkipRequested: onToolSkipRequested,
         initialCollector: preCitations,
         threadAliases: threadAliases,
+        focus: ForumVfsFocus(taskTitle: '$dateKey 个人回顾', dateKey: dateKey),
       );
       allCitations.addAll(recapRun.citations);
 
@@ -797,8 +811,8 @@ class ForumResearchAgent {
           '专题标题：$title\n'
           '研究简报：$brief\n'
           '限定范围：$scopeDesc\n\n'
-          '请自主拆解关键词调用 search_forum_remote / search_forum_cache，'
-          '挑选高价值长帖用 read_thread_floors / search_thread_floors 核实一手亲历与正反方分歧，'
+          '请先用 sql 查询 v_threads / v_posts / post_cache_fts / v_notes / v_highlights / v_artifacts 定位高价值长帖与历史记录，'
+          '缓存不足时调用 forum_sync(action="search_remote"|"fetch_thread") 补齐，再用 sh 精读 /threads/<tid>/{op,posts}.md 与 /members/<uid>/ 核实一手亲历与正反方分歧，'
           '按「## 核心研判」「## 主流共识」「## 少数派与反方亲历」三节输出深度研报。',
       webSearchEnabled: webSearchEnabled,
       cancelToken: cancelToken,
@@ -806,6 +820,10 @@ class ForumResearchAgent {
       onDelta: onDelta,
       onToolSkipRequested: onToolSkipRequested,
       runTitle: '专题研究 · $title',
+      focus: ForumVfsFocus(
+        taskTitle: '专题研究 · $title',
+        dateKey: localDateKey(nowLocal),
+      ),
     );
 
     final sections = parseDossierSections(run.body);
@@ -886,6 +904,10 @@ class ForumResearchAgent {
       onDelta: onDelta,
       onToolSkipRequested: onToolSkipRequested,
       runTitle: '持续追踪 · ${dossier.title}',
+      focus: ForumVfsFocus(
+        taskTitle: '持续追踪 · ${dossier.title}',
+        dateKey: localDateKey(nowLocal),
+      ),
     );
 
     final sections = parseDossierSections(run.body);
@@ -995,6 +1017,10 @@ class ForumResearchAgent {
       onToolSkipRequested: onToolSkipRequested,
       initialCollector: preCollector,
       threadAliases: aliases,
+      focus: ForumVfsFocus(
+        taskTitle: '追问档案 · ${artifact.title}',
+        dateKey: localDateKey(nowLocal),
+      ),
     );
 
     final turn = ArtifactQaTurn(
@@ -1059,6 +1085,7 @@ class ForumResearchAgent {
       onLedger: onLedger,
       onDelta: onDelta,
       onToolSkipRequested: onToolSkipRequested,
+      focus: ForumVfsFocus(taskTitle: '全站随手问', dateKey: localDateKey(nowLocal)),
     );
 
     final turn = ArtifactQaTurn(
@@ -1176,7 +1203,7 @@ class ForumResearchAgent {
         phase: AiRunPhase.tooling,
         title: '统计本地行为与抽样跨帖发言',
         detail: '读取 $displayName 的本地缓存发帖与回帖样本…',
-        toolName: 'get_user_activity_stats',
+        toolName: 'sql',
       );
 
       final stats = await forum.getUserActivityStats(userId);
@@ -1331,8 +1358,8 @@ class ForumResearchAgent {
         variables: <String, String>{'date': localDateKey(nowLocal)},
       );
       final sparseHint = stats.cachedTotalPosts < 5
-          ? '\n注意：本地缓存样本偏少（仅 ${stats.cachedTotalPosts} 条）。请主动调用 get_author_threads 并使用 peek_thread 预窥 2–3 篇历史主题补充观察，并在「## 样本边界说明」中明确标注“样本偏少”。'
-          : '\n提示：如发现明显专长或长文/争议线索，可按需调用 get_user_cached_posts(sort="longest")、search_user_cached_posts 或 read_thread_floors 核实上下文。';
+          ? '\n注意：本地缓存样本偏少（仅 ${stats.cachedTotalPosts} 条）。请主动调用 forum_sync(action="fetch_author", user_id="$userId") 并批量 forum_sync(action="fetch_thread", thread_ids=[...]) 预窥 2–3 篇历史主题补充观察，并在「## 样本边界说明」中明确标注“样本偏少”。'
+          : '\n提示：当前成员已挂载至 /current/member/（profile.md、posts.tsv、threads.tsv）；如发现明显专长或长文/争议线索，可用 sql 查询 v_posts（按 length(plain_text) DESC 或 post_cache_fts）并用 sh 查阅 /threads/<tid>/posts.md 核实上下文。';
 
       final userMessage = StringBuffer()
         ..writeln('目标坛友：$displayName（UID $userId）')
@@ -1361,7 +1388,11 @@ class ForumResearchAgent {
         runTraceController: runTrace,
         runTitle: '人物画像 · $displayName',
         stageLabel: 'Stage 1 · 人物志成稿',
-        useMemberProfileTools: true,
+        focus: ForumVfsFocus(
+          taskTitle: '人物画像 · $displayName',
+          dateKey: localDateKey(nowLocal),
+          currentMemberId: userId,
+        ),
       );
       runTrace.finish(status: 'completed', finalOutputPreview: run.body);
 
@@ -1524,7 +1555,11 @@ class ForumResearchAgent {
       initialCollector: preCollector,
       threadAliases: aliases,
       runTitle: '画像追问 · $displayName',
-      useMemberProfileTools: true,
+      focus: ForumVfsFocus(
+        taskTitle: '画像追问 · $displayName',
+        dateKey: localDateKey(nowLocal),
+        currentMemberId: userId,
+      ),
     );
 
     final turn = ArtifactQaTurn(
@@ -1766,6 +1801,7 @@ class ForumResearchAgent {
     AiRunTraceController? runTraceController,
     String? runTitle,
     String? stageLabel,
+    ForumVfsFocus focus = const ForumVfsFocus(),
   }) => _executeAgentMessages(
     feature: feature,
     basePrompt: basePrompt,
@@ -1781,6 +1817,7 @@ class ForumResearchAgent {
     runTraceController: runTraceController,
     runTitle: runTitle,
     stageLabel: stageLabel,
+    focus: focus,
   );
 
   Future<
@@ -1807,7 +1844,7 @@ class ForumResearchAgent {
     AiRunTraceController? runTraceController,
     String? runTitle,
     String? stageLabel,
-    bool useMemberProfileTools = false,
+    ForumVfsFocus focus = const ForumVfsFocus(),
   }) async {
     final token = cancelToken ?? LlmCancelToken();
     final collector = initialCollector ?? AiCitationCollector();
@@ -1818,16 +1855,18 @@ class ForumResearchAgent {
           effortLabel: _explicitEffortLabel,
         );
     final overrides = await prompts.loadOverrideMap();
-    final toolset = DejavuAgentToolset(
+    final toolset = DejavuVfsToolset(
       forum: forum,
       citations: collector,
       cancelToken: token,
+      focus: focus,
       webSearchConfig: request.webSearchConfig,
       webSearchEngine: webSearchEngine,
       urlFetcher: urlFetcher,
       threadAliases: threadAliases,
       prompts: prompts,
       promptOverrides: overrides,
+      clock: clock,
     );
 
     final useNativeWeb =
@@ -1844,6 +1883,7 @@ class ForumResearchAgent {
       webSearchEnabled: webSearchEnabled,
       useNativeWebSearch: useNativeWeb,
       isThreadScope: false,
+      vfsGuideManifest: toolset.vfs.renderVfsGuide(),
     );
 
     final filter = FollowupStreamFilter();
@@ -1852,10 +1892,8 @@ class ForumResearchAgent {
       feature,
       systemPrompt: systemPrompt,
       messages: messages,
-      tools: useMemberProfileTools
-          ? toolset.forMemberProfile(webEnabled: webSearchEnabled)
-          : toolset.forIntelligence(webEnabled: webSearchEnabled),
-      maxTurns: 6,
+      tools: toolset.buildTools(webEnabled: webSearchEnabled),
+      maxTurns: 8,
       webSearchEnabled: webSearchEnabled,
       citationCollector: collector,
       ledgerController: ledger,
@@ -2530,6 +2568,26 @@ class ForumResearchAgent {
     final runes = clean.runes.toList();
     if (runes.length <= maxRunes) return clean;
     return '${String.fromCharCodes(runes.take(maxRunes))}…';
+  }
+
+  static String _buildCandidatesTsv(
+    List<String> shortlisted,
+    Map<String, _DeltaCandidate> candidateById,
+    Map<String, String> tagByThreadId,
+    Set<String> deepReadSet,
+  ) {
+    final buf = StringBuffer()
+      ..writeln('cite\ttid\tfid\tbucket\treplies\tdeep_read\ttitle');
+    for (final id in shortlisted) {
+      final c = candidateById[id];
+      if (c == null) continue;
+      final tag = tagByThreadId[id] ?? '';
+      final title = c.thread.title.replaceAll(RegExp(r'[\r\n\t]+'), ' ').trim();
+      buf.writeln(
+        '[$tag]\t$id\t${c.thread.boardId}\t${c.bucketLabel}\t${c.thread.replyCount}\t${deepReadSet.contains(id) ? '1' : '0'}\t$title',
+      );
+    }
+    return buf.toString();
   }
 }
 

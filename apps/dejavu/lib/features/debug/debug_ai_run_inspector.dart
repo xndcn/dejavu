@@ -735,6 +735,30 @@ class _ToolSpanCard extends StatelessWidget {
     try {
       final decoded = jsonDecode(jsonStr);
       if (decoded is Map) {
+        if (decoded['row_count'] is num) {
+          final trunc = decoded['truncated'] == true ? '+' : '';
+          return '${decoded['row_count']}$trunc 行';
+        }
+        if (decoded['exit_code'] is num) {
+          final code = decoded['exit_code'] as num;
+          final spilled = decoded['spilled_to'] != null ? ' · 溢写' : '';
+          return 'exit=$code$spilled';
+        }
+        if (decoded['fetched'] is num) {
+          final total = decoded['total'];
+          return total is num
+              ? '同步 ${decoded['fetched']}/$total 帖'
+              : '同步 ${decoded['fetched']} 帖';
+        }
+        if (decoded['returned'] is num) {
+          return '命中 ${decoded['returned']} 帖';
+        }
+        if (decoded['total_scanned'] is num) {
+          return '扫入 ${decoded['total_scanned']} 帖';
+        }
+        if (decoded['synced_count'] is num) {
+          return '同步 ${decoded['synced_count']} 帖';
+        }
         if (decoded['returned_count'] is num) {
           return '${decoded['returned_count']} 条';
         }

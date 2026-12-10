@@ -875,7 +875,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(prefs.getString('aiUserInterests'), 'NAS 与摄影');
-      final workshop = find.text('提示词工坊 · 已自定义 0/50 项');
+      final workshop = find.text('提示词工坊 · 已自定义 0/34 项');
       await tester.ensureVisible(workshop);
       await tester.pumpAndSettle();
       await tester.tap(workshop);
@@ -890,7 +890,7 @@ void main() {
       expect(find.text('情报联网策略'), findsOneWidget);
       expect(find.text('交易比价补充'), findsOneWidget);
       expect(find.text('交易市场切面'), findsOneWidget);
-      expect(find.text('工具 · peek_thread'), findsOneWidget);
+      expect(find.text('工具 · sql（只读语义视图）'), findsOneWidget);
       final core = find.widgetWithText(TextField, '核心编辑指令');
       await tester.ensureVisible(core);
       await tester.enterText(core, '优先关注 ');
@@ -969,9 +969,9 @@ void main() {
       // Verify search filter, tool schema warning, JSON validation, and save/resetAll.
       final searchField = find.byKey(const Key('prompt_workshop_search'));
       await tester.ensureVisible(searchField);
-      await tester.enterText(searchField, 'peek_thread');
+      await tester.enterText(searchField, 'toolSql');
       await tester.pumpAndSettle();
-      final toolBtn = find.widgetWithText(EditorialButton, '工具 · peek_thread');
+      final toolBtn = find.widgetWithText(EditorialButton, '工具 · sql（只读语义视图）');
       expect(toolBtn, findsOneWidget);
       await tester.tap(toolBtn);
       await tester.pumpAndSettle();
@@ -1000,7 +1000,7 @@ void main() {
       );
       await tester.enterText(
         schemaEditor,
-        '{"type":"object","properties":{"thread_id":{"type":"string","description":"帖子ID"}},"required":["thread_id"]}',
+        '{"type":"object","properties":{"query":{"type":"string","description":"只读SQL"}},"required":["query"]}',
       );
       await tester.pump();
       expect(find.textContaining('JSON Schema 校验失败'), findsNothing);
@@ -1010,7 +1010,7 @@ void main() {
       expect(
         (await DriftPromptOverrideStore(
           db,
-        ).load(AiPromptKey.toolPeekThread))?.fullOverride,
+        ).load(AiPromptKey.toolSql))?.fullOverride,
         isTrue,
       );
       final resetAllBtn = find.text('全部恢复默认');
@@ -3024,22 +3024,22 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final openWorkshop = find.text('提示词工坊 · 已自定义 0/50 项');
+      final openWorkshop = find.text('提示词工坊 · 已自定义 0/34 项');
       await tester.ensureVisible(openWorkshop);
       await tester.tap(openWorkshop);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('AI 提示词工坊'), findsWidgets);
 
-      // Search for tool_list_board_threads on 320px narrow screen & verify zero overflow
+      // Search for forum_sync on 320px narrow screen & verify zero overflow
       final search = find.byKey(const Key('prompt_workshop_search'));
       await tester.ensureVisible(search);
-      await tester.enterText(search, 'list_board_threads');
+      await tester.enterText(search, 'forum_sync');
       await tester.pumpAndSettle();
       expect(find.textContaining('不在筛选结果中'), findsOneWidget);
       final listToolBtn = find.widgetWithText(
         EditorialButton,
-        '工具 · list_board_threads',
+        '工具 · forum_sync（远端同步）',
       );
       await tester.ensureVisible(listToolBtn);
       await tester.tap(listToolBtn);
@@ -3102,7 +3102,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
-      expect(find.text('提示词工坊 · 已自定义 1/50 项'), findsOneWidget);
+      expect(find.text('提示词工坊 · 已自定义 1/34 项'), findsOneWidget);
 
       // 2. Desktop Expanded 1280x820 walkthrough on XuanQi dark theme + trade extension toggle
       tester.platformDispatcher.clearTextScaleFactorTestValue();
@@ -3131,7 +3131,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final desktopWorkshop = find.text('提示词工坊 · 已自定义 1/50 项');
+      final desktopWorkshop = find.text('提示词工坊 · 已自定义 1/34 项');
       await tester.ensureVisible(desktopWorkshop);
       await tester.pumpAndSettle();
       await tester.tap(desktopWorkshop);
@@ -3143,18 +3143,17 @@ void main() {
       await tester.tap(onlyCustom);
       await tester.pumpAndSettle();
       expect(
-        find.widgetWithText(EditorialButton, '工具 · list_board_threads · 已自定义'),
+        find.widgetWithText(EditorialButton, '工具 · forum_sync（远端同步） · 已自定义'),
         findsOneWidget,
       );
 
-      // Disable trade extension live -> count drops from 41 to 38 cleanly
+      // Disable trade extension live -> count drops from 34 to 31 cleanly
       await container
           .read(appSettingsProvider.notifier)
           .setTradeExtensionEnabled(false);
       await tester.pumpAndSettle();
-      expect(find.text('已自定义 1/47 项'), findsOneWidget);
+      expect(find.text('已自定义 1/31 项'), findsOneWidget);
       expect(tester.takeException(), isNull);
-
       // Verify full assembled system prompt overview sheet (scenarios + web modes + tool schemas)
       final fullPreviewBtn = find.byKey(
         const Key('prompt_workshop_full_preview_btn'),
@@ -3169,7 +3168,7 @@ void main() {
               find.byKey(const Key('full_assembly_preview_text')),
             )
             .data,
-        contains('【联网检索已开启 · 证据优先级】'),
+        contains('【VFS / SQL / Shell 工具协作规范】'),
       );
       expect(
         tester
@@ -3177,7 +3176,7 @@ void main() {
               find.byKey(const Key('full_assembly_preview_text')),
             )
             .data,
-        isNot(contains('3. ')),
+        contains('【联网检索已开启 · 证据优先级】'),
       );
       await tester.tap(find.byKey(const Key('full_preview_toggle_tools')));
       await tester.pumpAndSettle();

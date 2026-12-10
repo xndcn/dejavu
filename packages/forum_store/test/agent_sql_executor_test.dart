@@ -1,3 +1,4 @@
+import 'package:ai_core/ai_core.dart';
 import 'package:drift/drift.dart' hide isNotNull;
 import 'package:drift/native.dart';
 import 'package:forum_core/forum_core.dart';
@@ -262,6 +263,73 @@ void main() {
         );
         expect(snapRes.ok, isTrue);
         expect(snapRes.rows, hasLength(1));
+      },
+    );
+
+    test(
+      'serializes concurrent execute() calls safely and extracts LivingArtifactPayload summaryMd & timelineEntries.markdown',
+      () async {
+        final nowMs = DateTime.utc(2026, 12, 10, 12, 0).millisecondsSinceEpoch;
+        await db
+            .into(db.aiLivingArtifactTable)
+            .insert(
+              AiLivingArtifactTableCompanion.insert(
+                siteId: '4d4y',
+                id: 'dossier:mac',
+                kind: 'dossier',
+                title: 'Mac Mini 专题',
+                brief: const Value<String>('研究价格与避坑'),
+                payloadJson: const Value<String>(
+                  '{"summaryMd":"核心研判：M4 性价比突出。","consensusMd":"16G 起步","minorityMd":"低配够用"}',
+                ),
+                createdAtMs: nowMs,
+                updatedAtMs: nowMs,
+              ),
+            );
+        await db
+            .into(db.aiLivingArtifactTable)
+            .insert(
+              AiLivingArtifactTableCompanion.insert(
+                siteId: '4d4y',
+                id: 'daily:2026-12-10',
+                kind: 'daily',
+                title: '2026-12-10 社区日报',
+                brief: const Value<String>('今日增量'),
+                payloadJson: const Value<String>(
+                  '{"timelineEntries":[{"windowLabel":"午间","markdown":"### [新爆热帖] 测试条目"}]}',
+                ),
+                createdAtMs: nowMs,
+                updatedAtMs: nowMs,
+              ),
+            );
+
+        final otherExec = AgentSqlExecutor(
+          db,
+          siteId: '4d4y',
+          catalog: siteBoardCatalog('4d4y'),
+        );
+        // Run 6 concurrent SQL queries across two executor instances on the same DB.
+        final results = await Future.wait<AgentSqlResult>([
+          for (var i = 0; i < 6; i++)
+            (i.isEven ? executor : otherExec).execute(
+              'SELECT tid, title FROM v_threads',
+            ),
+        ]);
+        for (final r in results) {
+          expect(r.ok, isTrue, reason: r.error);
+          expect(r.rows, hasLength(1));
+        }
+
+        // Verify /memory/ extraction reads real LivingArtifactPayload fields
+        final dossiers = await executor.loadLivingArtifacts(kind: 'dossier');
+        expect(dossiers, hasLength(1));
+        expect(dossiers.single.markdownBody, contains('核心研判：M4 性价比突出'));
+        expect(dossiers.single.markdownBody, contains('## 主流共识'));
+        expect(dossiers.single.markdownBody, contains('## 少数派与反方亲历'));
+
+        final dailies = await executor.loadLivingArtifacts(kind: 'daily');
+        expect(dailies, hasLength(1));
+        expect(dailies.single.markdownBody, contains('### [新爆热帖] 测试条目'));
       },
     );
   });

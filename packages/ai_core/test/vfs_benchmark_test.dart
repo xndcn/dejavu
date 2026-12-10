@@ -65,28 +65,12 @@ void main() {
       expect(floorChip.citationValid, isTrue);
     });
 
-    test('formats Markdown benchmark comparison report', () {
+    test('formats Markdown benchmark report', () {
       final schemaTax = measureSchemaTax();
       final report = formatBenchmarkMarkdownReport(
         modelLabel: 'test-model',
         schemaTax: schemaTax,
         results: const <VfsBenchmarkRunResult>[
-          VfsBenchmarkRunResult(
-            taskId: 'ct_01_m4_price_range',
-            category: VfsBenchmarkCategory.crossThreadSynthesis,
-            arm: VfsBenchmarkArm.legacy17,
-            passed: false,
-            matchedExpectations: 1,
-            totalExpectations: 3,
-            citationValid: true,
-            promptTokens: 8000,
-            completionTokens: 500,
-            cachedTokens: 0,
-            toolCalls: 6,
-            toolErrors: 1,
-            elapsedMs: 4200,
-            outputPreview: 'legacy',
-          ),
           VfsBenchmarkRunResult(
             taskId: 'ct_01_m4_price_range',
             category: VfsBenchmarkCategory.crossThreadSynthesis,
@@ -106,13 +90,12 @@ void main() {
         ],
       );
       expect(report, contains('test-model'));
-      expect(report, contains('Arm 0'));
-      expect(report, contains('Arm 1'));
+      expect(report, contains('VFS + SQL + sh'));
       expect(report, contains('ct_01_m4_price_range'));
     });
 
     test(
-      'runLiveBenchmarkTask executes both Arm 0 and Arm 1 end-to-end against stub provider',
+      'runLiveBenchmarkTask executes unified VFS arm end-to-end against stub provider',
       () async {
         final task = buildVfsBenchmarkTasks().first;
         final provider = _StubBenchProvider(

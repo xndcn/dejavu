@@ -198,7 +198,7 @@ class _DebugVfsSandboxCardState extends ConsumerState<DebugVfsSandboxCard> {
   @override
   Widget build(BuildContext context) {
     return DebugSectionCard(
-      kicker: 'PHASE 1 · ZERO-TOKEN VFS / SQL / SHELL',
+      kicker: 'ZERO-TOKEN VFS / SQL / SHELL',
       title: 'Agent VFS 与只读 SQL 沙盒',
       icon: FLucideIcons.terminal,
       tone: DebugTone.ai,

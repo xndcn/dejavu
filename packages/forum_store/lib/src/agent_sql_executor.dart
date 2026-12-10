@@ -8,6 +8,7 @@
 /// `compose_draft`, `llm_usage_log`, and `ai_prompt_override`.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:ai_core/ai_core.dart';
@@ -42,7 +43,9 @@ final class AgentSqlValidation {
 }
 
 /// Validates and executes read-only SQL over [DejavuDatabase] via site-scoped
-/// TEMP semantic views + `PRAGMA query_only = ON`.
+/// TEMP semantic views + `PRAGMA query_only = ON`, serialized per-database
+/// with an async mutex so concurrent AI tasks never race on
+/// `PRAGMA query_only` or `DROP/CREATE TEMP VIEW`.
 class AgentSqlExecutor {
   AgentSqlExecutor(
     this.db, {
@@ -57,6 +60,20 @@ class AgentSqlExecutor {
   final BoardCatalog catalog;
   final int maxCellChars;
   final int hardRowLimit;
+
+  static final Expando<Future<void>> _dbLocks = Expando<Future<void>>();
+
+  Future<T> _withDbLock<T>(Future<T> Function() action) async {
+    final prev = _dbLocks[db] ?? Future<void>.value();
+    final gate = Completer<void>();
+    _dbLocks[db] = gate.future;
+    await prev;
+    try {
+      return await action();
+    } finally {
+      gate.complete();
+    }
+  }
 
   static const Set<String> _forbiddenKeywords = <String>{
     'insert',
@@ -239,20 +256,24 @@ class AgentSqlExecutor {
     final watch = Stopwatch()..start();
 
     try {
-      await _ensureTempSemanticViews();
-      if (cancelToken?.isCancelled == true) {
-        throw const LlmCancelledException();
-      }
-      final wrappedSql =
-          'SELECT * FROM (${validation.normalizedSql}) LIMIT ${effectiveLimit + 1}';
+      final queryRows = await _withDbLock<List<QueryRow>>(() async {
+        if (cancelToken?.isCancelled == true) {
+          throw const LlmCancelledException();
+        }
+        await _ensureTempSemanticViews();
+        if (cancelToken?.isCancelled == true) {
+          throw const LlmCancelledException();
+        }
+        final wrappedSql =
+            'SELECT * FROM (${validation.normalizedSql}) LIMIT ${effectiveLimit + 1}';
 
-      late List<QueryRow> queryRows;
-      await db.customStatement('PRAGMA query_only = ON');
-      try {
-        queryRows = await db.customSelect(wrappedSql).get();
-      } finally {
-        await db.customStatement('PRAGMA query_only = OFF');
-      }
+        await db.customStatement('PRAGMA query_only = ON');
+        try {
+          return await db.customSelect(wrappedSql).get();
+        } finally {
+          await db.customStatement('PRAGMA query_only = OFF');
+        }
+      });
       watch.stop();
 
       if (cancelToken?.isCancelled == true) {
@@ -698,14 +719,44 @@ class AgentSqlExecutor {
     try {
       final decoded = jsonDecode(payloadJson);
       if (decoded is Map<String, dynamic>) {
-        final body = decoded['bodyMd']?.toString().trim();
-        if (body != null && body.isNotEmpty) return body;
+        // LivingArtifactPayload serializes summaryMd / consensusMd / minorityMd
+        // (dossiers, memberProfile, adHocQa) and timelineEntries[].markdown (daily).
+        // Keep legacy `bodyMd` fallback for hand-crafted fixtures.
+        final summary =
+            (decoded['summaryMd'] ?? decoded['bodyMd'])?.toString().trim() ??
+            '';
+        final consensus = decoded['consensusMd']?.toString().trim() ?? '';
+        final minority = decoded['minorityMd']?.toString().trim() ?? '';
+        final deltaNote = decoded['deltaNote']?.toString().trim() ?? '';
+        if (summary.isNotEmpty || consensus.isNotEmpty || minority.isNotEmpty) {
+          final buf = StringBuffer();
+          if (deltaNote.isNotEmpty) {
+            buf
+              ..writeln('> 增量速报：$deltaNote')
+              ..writeln();
+          }
+          if (summary.isNotEmpty) buf.writeln(summary);
+          if (consensus.isNotEmpty) {
+            buf
+              ..writeln()
+              ..writeln('## 主流共识')
+              ..writeln(consensus);
+          }
+          if (minority.isNotEmpty) {
+            buf
+              ..writeln()
+              ..writeln('## 少数派与反方亲历')
+              ..writeln(minority);
+          }
+          return buf.toString().trim();
+        }
         final entries = decoded['timelineEntries'];
         if (entries is List && entries.isNotEmpty) {
           final buf = StringBuffer()..writeln('# $title');
           for (final item in entries) {
             if (item is Map) {
-              final md = item['bodyMd']?.toString().trim() ?? '';
+              final md =
+                  (item['markdown'] ?? item['bodyMd'])?.toString().trim() ?? '';
               final win = item['windowLabel']?.toString() ?? '';
               if (md.isNotEmpty) {
                 buf
@@ -715,7 +766,8 @@ class AgentSqlExecutor {
               }
             }
           }
-          return buf.toString().trim();
+          final rendered = buf.toString().trim();
+          if (rendered.length > title.length + 2) return rendered;
         }
       }
     } catch (_) {}

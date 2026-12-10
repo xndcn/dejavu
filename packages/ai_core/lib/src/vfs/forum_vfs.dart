@@ -140,12 +140,19 @@ class ForumVfs extends VfsBackend {
     if (uid.isNotEmpty) _activeMemberIds.add(uid);
   }
 
+  /// Resolves a registered `[T#]` alias to its canonical thread ID, or returns
+  /// `null` if [raw] is not a registered alias.
+  String? lookupRegisteredAlias(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    return _threadAliases[_normalizeAlias(trimmed)];
+  }
+
   /// Resolves a thread ID or `[T#]` alias to canonical numeric/raw thread ID.
   String? resolveThreadAlias(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return null;
-    final norm = _normalizeAlias(trimmed);
-    return _threadAliases[norm] ?? trimmed;
+    return lookupRegisteredAlias(trimmed) ?? trimmed;
   }
 
   static String _normalizeAlias(String raw) => raw
@@ -1286,7 +1293,9 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
       }
       if (segs[2].endsWith('.md')) {
         final tid = segs[2].substring(0, segs[2].length - 3);
-        return _renderThreadNotesMd(tid);
+        final meta = await forum.loadCachedThreadMeta(tid);
+        final cite = _registerThreadCitation(tid, meta, const <Post>[]);
+        return _renderThreadNotesMd(tid, citeKey: cite.key);
       }
     }
 
@@ -1294,11 +1303,15 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
       final hls = await forum.loadLocalPostHighlights(limit: 300);
       if (segs[2] == 'index.tsv') {
         final buf = StringBuffer()
-          ..writeln('created_at\tcolor\ttid\tpost_id\texact_text\tnote');
+          ..writeln('cite\tcreated_at\tcolor\ttid\tpost_id\texact_text\tnote');
         for (final h in hls) {
-          markThreadActive(h.threadId);
+          final cite = citations.registerThread(
+            threadId: h.threadId,
+            title: '帖子 #${h.threadId}',
+          );
+          markThreadActive(h.threadId, aliasKey: cite.key);
           buf.writeln(
-            '${_ymd(h.createdAt.toLocal())}\t${h.color}\t${h.threadId}\t${h.postId}\t${_tsvCell(h.exactText)}\t${_tsvCell(h.noteText)}',
+            '[${cite.key}]\t${_ymd(h.createdAt.toLocal())}\t${h.color}\t${h.threadId}\t${h.postId}\t${_tsvCell(h.exactText)}\t${_tsvCell(h.noteText)}',
           );
         }
         return buf.toString();
@@ -1312,10 +1325,14 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
         }
         final buf = StringBuffer()..writeln('# 全部正文划线与批注 (${hls.length})');
         for (final e in grouped.entries) {
-          markThreadActive(e.key);
+          final meta = await forum.loadCachedThreadMeta(e.key);
+          final cite = _registerThreadCitation(e.key, meta, const <Post>[]);
+          final titleLabel = meta?.title.isNotEmpty == true
+              ? ' · ${meta!.title}'
+              : '';
           buf
             ..writeln()
-            ..writeln('## Thread tid=${e.key}');
+            ..writeln('## [${cite.key}] Thread tid=${e.key}$titleLabel');
           for (final h in e.value) {
             buf.writeln(
               '- [${h.color}] (${_ymd(h.createdAt.toLocal())} pid=${h.postId}) 「${h.exactText}」'

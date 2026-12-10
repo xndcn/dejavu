@@ -12,6 +12,8 @@ import 'prompt_registry.dart';
 import 'step_ledger.dart';
 import 'stores.dart';
 import 'token_estimator.dart';
+import 'vfs/forum_vfs.dart';
+import 'vfs/vfs_toolset.dart';
 import 'web_search_policy.dart';
 import 'web_tools.dart';
 
@@ -213,11 +215,15 @@ class ThreadQaService {
       final toolOverrides = agentForum != null
           ? await prompts.loadOverrideMap()
           : const <AiPromptKey, PromptOverride>{};
-      final tools = agentForum != null
-          ? DejavuAgentToolset(
+      final vfsToolset = agentForum != null
+          ? DejavuVfsToolset(
               forum: agentForum!,
               citations: collector,
               cancelToken: token,
+              focus: ForumVfsFocus(
+                taskTitle: '追问本帖 #$threadId',
+                currentThreadId: threadId,
+              ),
               webSearchConfig: webSearchConfig,
               webSearchEngine: webSearchEngine,
               urlFetcher: urlFetcher,
@@ -226,7 +232,11 @@ class ThreadQaService {
               onFloorSequencesUpdated: (updated) {
                 postIdsBySeq = <int, String>{...postIdsBySeq, ...updated};
               },
-            ).forThreadQa(webEnabled: webSearchEnabled)
+              clock: _clock,
+            )
+          : null;
+      final tools = vfsToolset != null
+          ? vfsToolset.buildTools(webEnabled: webSearchEnabled)
           : const <Never>[];
       final agentPrompt = await resolveAgentToolSystemPrompt(
         prompts: prompts,
@@ -234,6 +244,7 @@ class ThreadQaService {
         webSearchEnabled: webSearchEnabled,
         useNativeWebSearch: useNativeSearch,
         isThreadScope: true,
+        vfsGuideManifest: vfsToolset?.vfs.renderVfsGuide(),
       );
       final agentRes = await _request.runAgent(
         siteId,
@@ -241,7 +252,7 @@ class ThreadQaService {
         systemPrompt: agentPrompt,
         messages: messages.skip(1).toList(),
         tools: tools,
-        maxTurns: 5,
+        maxTurns: 6,
         webSearchEnabled: webSearchEnabled,
         citationCollector: collector,
         ledgerController: ledgerController,

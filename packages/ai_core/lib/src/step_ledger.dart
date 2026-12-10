@@ -140,35 +140,30 @@ final class AiStepLedgerSnapshot {
       }
       return receiptSummary!;
     }
-    var threads = 0;
-    var floors = 0;
+    var sqlQueries = 0;
+    var shellCommands = 0;
+    var forumSyncs = 0;
     var links = 0;
     var searches = 0;
     for (final s in steps) {
       if (s.status != AiStepStatus.done) continue;
       switch (s.toolName) {
-        case 'peek_thread':
-        case 'search_forum_cache':
-        case 'search_forum_remote':
-        case 'list_board_threads':
-        case 'get_board_delta':
-        case 'get_author_threads':
-        case 'search_local_memory':
-          threads++;
-        case 'read_thread_floors':
-        case 'read_thread_delta':
-        case 'search_thread_floors':
-          floors++;
+        case 'sql':
+          sqlQueries++;
+        case 'sh':
+          shellCommands++;
+        case 'forum_sync':
+          forumSyncs++;
         case 'fetch_url':
-        case 'get_thread_links':
           links++;
         case 'web_search':
           searches++;
       }
     }
     final parts = <String>[
-      if (threads > 0) '$threads 组帖子',
-      if (floors > 0) '$floors 次翻楼',
+      if (sqlQueries > 0) '$sqlQueries 次 SQL 检索',
+      if (shellCommands > 0) '$shellCommands 次 VFS 查阅',
+      if (forumSyncs > 0) '$forumSyncs 次远端同步',
       if (links > 0) '$links 处外链',
       if (searches > 0) '实时联网检索',
     ];

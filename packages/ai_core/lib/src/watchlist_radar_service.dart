@@ -10,6 +10,8 @@ import 'progress.dart';
 import 'prompt_registry.dart';
 import 'step_ledger.dart';
 import 'stores.dart';
+import 'vfs/forum_vfs.dart';
+import 'vfs/vfs_toolset.dart';
 import 'web_search_policy.dart';
 
 typedef WatchlistHit = ({
@@ -188,16 +190,20 @@ class WatchlistRadarService {
       final toolOverrides = agentForum != null
           ? await request.prompts.loadOverrideMap()
           : const <AiPromptKey, PromptOverride>{};
-      final tools = agentForum != null
-          ? DejavuAgentToolset(
+      final vfsToolset = agentForum != null
+          ? DejavuVfsToolset(
               forum: agentForum,
               citations: collector,
               cancelToken: cancelToken,
+              focus: const ForumVfsFocus(taskTitle: '关注雷达'),
               webSearchConfig: request.webSearchConfig,
               threadAliases: threadAliases,
               prompts: request.prompts,
               promptOverrides: toolOverrides,
-            ).forIntelligence(webEnabled: webSearchEnabled)
+            )
+          : null;
+      final tools = vfsToolset != null
+          ? vfsToolset.buildTools(webEnabled: webSearchEnabled)
           : const <Never>[];
       final agentSystemPrompt = await resolveAgentToolSystemPrompt(
         prompts: request.prompts,
@@ -205,6 +211,7 @@ class WatchlistRadarService {
         webSearchEnabled: webSearchEnabled,
         useNativeWebSearch: useNativeSearch,
         isThreadScope: false,
+        vfsGuideManifest: vfsToolset?.vfs.renderVfsGuide(),
       );
       final agentRes = await request.runAgent(
         source.siteId,

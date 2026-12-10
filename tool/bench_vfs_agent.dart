@@ -1,15 +1,14 @@
-/// Offline & Live A/B Benchmark CLI comparing Dejavu's Legacy 17-Tool Agent
-/// (`DejavuAgentToolset`) against Phase 1 VFS + Read-Only SQL + VirtualShell
-/// (`DejavuVfsToolset`).
+/// Offline & Live Regression Benchmark CLI for Dejavu's unified 5-tool
+/// `DejavuVfsToolset` (`sql`, `sh`, `forum_sync`, optional `web_search`/`fetch_url`).
 ///
 /// Usage:
-///   # Zero-network offline dry-run (verifies SQLite views, VFS probes, schema tax):
+///   # Zero-network offline dry-run (verifies SQLite views, VFS probes, schema overhead):
 ///   dart run tool/bench_vfs_agent.dart --dry-run
 ///
-///   # Live LLM A/B comparison against any OpenAI-compatible endpoint:
+///   # Live LLM benchmark against any OpenAI-compatible endpoint:
 ///   dart run tool/bench_vfs_agent.dart \
 ///     --base-url https://api.openai.com/v1 \
-///     --model gpt-5.4 \
+///     --model gpt-6.1-terra \
 ///     --api-key "$OPENAI_API_KEY" \
 ///     --out /tmp/dejavu_vfs_bench.md
 library;
@@ -44,15 +43,12 @@ Future<void> main(List<String> args) async {
     );
     final schemaTax = measureSchemaTax(vfs: vfsForMeasure, webEnabled: false);
 
-    stdout.writeln('=== Dejavu VFS + SQL + Shell Phase 1 Benchmark ===');
+    stdout.writeln('=== Dejavu VFS + SQL + Shell Benchmark ===');
     stdout.writeln(
-      'Schema Tax (offline): Legacy ${schemaTax.legacyToolCount} tools '
-      '(${schemaTax.legacySchemaTokens} tok) vs VFS ${schemaTax.vfsToolCount} tools '
-      '(${schemaTax.vfsSchemaTokens} tok + /VFS.md ${schemaTax.vfsGuideTokens} tok) '
-      '=> schema -${schemaTax.schemaReductionPercent.toStringAsFixed(1)}% '
-      '(net ${schemaTax.netSavedTokensPerTurn} tok/turn)',
+      'Schema Overhead (offline): VFS ${schemaTax.vfsToolCount} tools '
+      '(${schemaTax.vfsSchemaTokens} tok) + /VFS.md (${schemaTax.vfsGuideTokens} tok) '
+      '=> ${schemaTax.totalFixedTokensPerTurn} tok/turn',
     );
-
     if (parsed.dryRun) {
       await _runOfflineDryRun(selectedTasks, corpus);
       return;
@@ -115,14 +111,11 @@ Future<void> main(List<String> args) async {
         const JsonEncoder.withIndent('  ').convert(<String, Object?>{
           'model': model,
           'schemaTax': <String, Object?>{
-            'legacyTools': schemaTax.legacyToolCount,
             'vfsTools': schemaTax.vfsToolCount,
-            'legacySchemaTokens': schemaTax.legacySchemaTokens,
             'vfsSchemaTokens': schemaTax.vfsSchemaTokens,
             'vfsGuideTokens': schemaTax.vfsGuideTokens,
-            'netSavedTokensPerTurn': schemaTax.netSavedTokensPerTurn,
+            'totalFixedTokensPerTurn': schemaTax.totalFixedTokensPerTurn,
           },
-          'results': <Object?>[for (final r in results) r.toJson()],
         }),
       );
       stdout.writeln('Saved JSON report to ${parsed.jsonOutPath}');

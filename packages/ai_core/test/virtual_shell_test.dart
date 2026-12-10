@@ -104,6 +104,22 @@ void main() {
         expect(rgRes.ok, isTrue);
         expect(rgRes.stdout, contains('/docs/items.tsv:'));
         expect(rgRes.stdout, contains('/docs/sub/note.md:2:'));
+
+        final grepAfter = await sh.execute(
+          'grep -A 1 "Line 1" /docs/sub/note.md',
+        );
+        expect(grepAfter.ok, isTrue);
+        expect(grepAfter.stdout, contains('Line 1'));
+        expect(grepAfter.stdout, contains('Line 2'));
+        expect(grepAfter.stdout, isNot(contains('Line 3')));
+
+        final grepBefore = await sh.execute(
+          'grep -B 1 "Line 3" /docs/sub/note.md',
+        );
+        expect(grepBefore.ok, isTrue);
+        expect(grepBefore.stdout, contains('Line 2'));
+        expect(grepBefore.stdout, contains('Line 3'));
+        expect(grepBefore.stdout, isNot(contains('Line 1')));
       },
     );
 

@@ -123,7 +123,7 @@ ThreadSummary _thread(
 }
 
 void main() {
-  group('ForumAgentContext & DejavuAgentToolset real Drift integration', () {
+  group('ForumAgentContext & DejavuVfsToolset real Drift integration', () {
     late DejavuDatabase db;
     late RequestScheduler scheduler;
     late _AgentTestAdapter adapter;
@@ -327,172 +327,95 @@ void main() {
         );
         final collector = AiCitationCollector();
         final cancelToken = LlmCancelToken();
-        final toolset = DejavuAgentToolset(
+        final toolset = DejavuVfsToolset(
           forum: forumCtx,
           citations: collector,
           cancelToken: cancelToken,
+          focus: const ForumVfsFocus(currentThreadId: 't_hot'),
         );
 
-        // 1. search_forum_cache -> real Drift searchCachedThreads with sold_only & board_id
-        final soldRes = (await toolset.searchForumCacheTool()({
-          'query': 'a7c2',
-          'board_id': '6',
-          'sold_only': true,
+        // 1. sql -> real Drift v_threads query over cached trade threads
+        final soldSql = (await toolset.sqlTool()({
+          'query':
+              "SELECT tid, board_id, title FROM v_threads WHERE board_id = '6' AND title LIKE '%A7C2%' AND title LIKE '%已出%'",
         })).output;
-        expect(soldRes['count'], 1);
-        final soldItem = (soldRes['results'] as List).single as Map;
-        expect(soldItem['thread_id'], 't_sold_1');
-        expect(soldItem['price'], '¥11600');
-        expect(soldItem['sold'], isTrue);
-        expect(soldItem['citation_key'], '[T1]');
-
-        final allA7c2 = (await toolset.searchForumCacheTool()({
-          'query': 'a7c2',
-        })).output;
-        expect(allA7c2['count'], 3);
-
-        // 1b. search_forum_cache & list_board_threads resolve human board names ("Discovery" -> "2", "Buy & Sell" -> "6").
-        final soldByName = (await toolset.searchForumCacheTool()({
-          'query': 'a7c2',
-          'board_id': 'Buy & Sell',
-          'sold_only': true,
-        })).output;
-        expect(soldByName['ok'], isTrue);
-        expect(soldByName['board_id'], '6');
-        expect(soldByName['count'], 1);
-
-        final discoveryByName = (await toolset.listBoardThreadsTool()({
-          'board_id': 'Discovery',
-          'sort': 'replies',
-          'hours': 24,
-        })).output;
-        expect(discoveryByName['ok'], isTrue);
-        expect(discoveryByName['board_id'], '2');
-        expect(discoveryByName['count'], greaterThanOrEqualTo(2));
-
-        // 2. peek_thread -> cache hit with include_tail returns OP + last 3 floors without network!
-        final pageCallsBeforePeek = adapter.pageCalls;
-        final cachedPeek = (await toolset.peekThreadTool()({
-          'thread_id': 't_hot',
-          'include_tail': true,
-        })).output;
-        expect(adapter.pageCalls, pageCallsBeforePeek);
-        expect(cachedPeek['from_cache'], isTrue);
-        expect(cachedPeek['excerpt'], contains('首楼开箱评测'));
-        expect(cachedPeek['excerpt'], contains('六楼总结收尾'));
-        expect(cachedPeek['excerpt'], isNot(contains('二楼路过')));
-
-        // 2b. peek_thread -> cache miss falls back to polite page 1 fetch.
-        final remotePeek = (await toolset.peekThreadTool()({
-          'thread_id': 't_remote',
-        })).output;
-        expect(remotePeek['from_cache'], isFalse);
-        expect(remotePeek['excerpt'], contains('远端实时拉取的首楼内容'));
-        expect(adapter.pageCalls, pageCallsBeforePeek + 1);
-
-        // 3. read_thread_floors -> cached page 1 hits zero network, page 2 fetches & filters author_only.
-        final callsBeforePage1 = adapter.pageCalls;
-        final p1Out = (await toolset.readThreadFloorsTool()({
-          'page': 1,
-        })).output;
-        expect(adapter.pageCalls, callsBeforePage1);
-        expect(p1Out['floor_count'], 6);
-
-        final p2AuthorOnly = (await toolset.readThreadFloorsTool()({
-          'page': 2,
-          'author_only': true,
-        })).output;
-        expect(p2AuthorOnly['floor_count'], 1);
-        expect(p2AuthorOnly['content'], contains('第二页补充数据'));
-        expect(p2AuthorOnly['content'], isNot(contains('第二页路人回复')));
-
-        // 4. list_board_threads -> sorts by replies, lastpost, & filters unreadOnly via real read states.
-        // Note: `t_remote` was cached into board 2 during step 2b above with 0 replies and newest lastPostAt.
-        final boardAll = (await toolset.listBoardThreadsTool()({
-          'board_id': '2',
-          'sort': 'replies',
-          'hours': 24,
-        })).output;
-        final allIds = (boardAll['threads'] as List)
-            .map((e) => (e as Map)['thread_id'])
-            .toList();
-        expect(allIds, <String>['t_hot', 't_quiet', 't_remote']);
-
-        final boardByLastPost = (await toolset.listBoardThreadsTool()({
-          'board_id': '2',
-          'sort': 'lastpost',
-          'hours': 24,
-        })).output;
-        final lastPostIds = (boardByLastPost['threads'] as List)
-            .map((e) => (e as Map)['thread_id'])
-            .toList();
-        expect(lastPostIds, <String>['t_quiet', 't_hot', 't_remote']);
-
-        final boardUnread = (await toolset.listBoardThreadsTool()({
-          'board_id': '2',
-          'sort': 'replies',
-          'hours': 24,
-          'unread_only': true,
-        })).output;
-        final unreadIds = (boardUnread['threads'] as List)
-            .map((e) => (e as Map)['thread_id'])
-            .toList();
-        expect(unreadIds, <String>['t_hot', 't_remote']);
-
-        // 5. list_board_threads -> cache miss triggers network fetch; offline error degrades cleanly to empty.
-        adapter.onList = (boardId, page, mode, timeQuery) async {
-          if (boardId == '7') {
-            return ThreadListPage(
-              boardId: '7',
-              page: 1,
-              totalPages: 1,
-              threads: <ThreadSummary>[
-                _thread(
-                  't_geek_live',
-                  boardId: '7',
-                  title: '极客区新贴',
-                  lastPostAt: now,
-                ),
-              ],
-            );
-          }
-          throw const NetworkException('offline');
-        };
-        final fetchedBoard = (await toolset.listBoardThreadsTool()({
-          'board_id': '7',
-          'sort': 'dateline',
-          'hours': 24,
-        })).output;
-        expect(fetchedBoard['count'], 1);
+        expect(soldSql['ok'], isTrue);
+        expect(soldSql['row_count'], 1);
+        expect(soldSql['tsv_preview'], contains('t_sold_1'));
+        expect(soldSql['tsv_preview'], contains('11600'));
         expect(
-          ((fetchedBoard['threads'] as List).single as Map)['thread_id'],
-          't_geek_live',
+          collector.sources.any(
+            (c) => c.key == 'T1' && c.threadId == 't_sold_1',
+          ),
+          isTrue,
         );
 
-        final offlineBoard = (await toolset.listBoardThreadsTool()({
-          'board_id': '59',
-          'sort': 'replies',
-          'hours': 24,
+        final allA7c2Sql = (await toolset.sqlTool()({
+          'query': "SELECT tid FROM v_threads WHERE LOWER(title) LIKE '%a7c2%'",
         })).output;
-        expect(offlineBoard['count'], 0);
+        expect(allA7c2Sql['ok'], isTrue);
+        expect(allA7c2Sql['row_count'], 3);
 
-        // 6. get_reading_footprint -> returns real activeSeconds, reads, and reply-delta alerts >= min_reply_delta.
-        final fpOut = (await toolset.getReadingFootprintTool()({
-          'date': todayKey,
-          'min_reply_delta': 5,
+        // 2. sh -> cached /threads/t_hot/posts.md reads zero network and exposes all 6 floors
+        final pageCallsBeforeRead = adapter.pageCalls;
+        final cachedRead = (await toolset.shTool()({
+          'command': 'cat /threads/t_hot/posts.md',
         })).output;
-        expect(fpOut['active_seconds'], 420);
-        expect(fpOut['read_count'], 2);
-        final alerts = (fpOut['followup_alerts'] as List)
-            .cast<Map<String, dynamic>>();
-        expect(alerts.length, 1);
-        expect(alerts.single['thread_id'], 't_hot');
-        expect(alerts.single['delta_replies'], 35);
+        expect(adapter.pageCalls, pageCallsBeforeRead);
+        expect(cachedRead['ok'], isTrue);
+        expect(cachedRead['stdout'], contains('首楼开箱评测'));
+        expect(cachedRead['stdout'], contains('六楼总结收尾'));
+
+        // 2b. forum_sync -> cache miss fetches remote page 1 politely and materializes into VFS
+        final remoteSync = (await toolset.forumSyncTool()({
+          'action': 'fetch_thread',
+          'thread_id': 't_remote',
+          'mode': 'peek',
+        })).output;
+        expect(remoteSync['ok'], isTrue);
+        expect(adapter.pageCalls, pageCallsBeforeRead + 1);
+
+        final remoteOp = (await toolset.shTool()({
+          'command': 'cat /threads/t_remote/op.md',
+        })).output;
+        expect(remoteOp['ok'], isTrue);
+        expect(remoteOp['stdout'], contains('远端实时拉取的首楼内容'));
+
+        // 3. forum_sync(page=2) fetches page 2 and materializes /threads/t_hot/op.md (OP-only view)
+        final syncP2 = (await toolset.forumSyncTool()({
+          'action': 'fetch_thread',
+          'thread_id': 't_hot',
+          'mode': 'page',
+          'page': 2,
+        })).output;
+        expect(syncP2['ok'], isTrue);
+        final opOnly = (await toolset.shTool()({
+          'command': 'cat /threads/t_hot/op.md',
+        })).output;
+        expect(opOnly['ok'], isTrue);
+        expect(opOnly['stdout'], contains('第二页补充数据'));
+        expect(opOnly['stdout'], isNot(contains('第二页路人回复')));
+
+        // 4. sh /boards/2/recent.tsv & sql v_threads unread_reply_delta
+        final boardRecent = (await toolset.shTool()({
+          'command': 'cat /boards/2/recent.tsv',
+        })).output;
+        expect(boardRecent['ok'], isTrue);
+        expect(boardRecent['stdout'], contains('t_hot'));
+        expect(boardRecent['stdout'], contains('t_quiet'));
+
+        // 5. sh /me/footprints/<today>.md returns real reading footprint & reply-delta alerts
+        final fpOut = (await toolset.shTool()({
+          'command': 'cat /me/footprints/$todayKey.md',
+        })).output;
+        expect(fpOut['ok'], isTrue);
+        expect(fpOut['stdout'], contains('7 分钟'));
+        expect(fpOut['stdout'], contains('t_hot'));
       },
     );
 
     test(
-      'GenkitAgentRunner multi-turn tool call hits real Drift search_forum_cache via ForumAgentContext',
+      'GenkitAgentRunner multi-turn tool call hits real Drift SQL view via DejavuVfsToolset',
       () async {
         adapter.onList = (boardId, page, mode, timeQuery) async =>
             ThreadListPage(
@@ -546,9 +469,9 @@ void main() {
                           'id': 'call_cache_1',
                           'type': 'function',
                           'function': {
-                            'name': 'search_forum_cache',
+                            'name': 'sql',
                             'arguments':
-                                '{"query":"mac mini m4","board_id":"6","sold_only":true}',
+                                '{"query":"SELECT tid, title FROM v_threads WHERE board_id = \'6\' AND LOWER(title) LIKE \'%mac mini%\' AND title LIKE \'%已出%\'"}',
                           },
                         },
                       ],
@@ -610,7 +533,7 @@ void main() {
         );
         final collector = AiCitationCollector();
         final cancelToken = LlmCancelToken();
-        final toolset = DejavuAgentToolset(
+        final toolset = DejavuVfsToolset(
           forum: forumCtx,
           citations: collector,
           cancelToken: cancelToken,
@@ -627,18 +550,17 @@ void main() {
           feature: AiFeature.threadQa,
           systemPrompt: '你是买卖估价助手',
           messages: const <LlmMessage>[LlmMessage.user('Mac mini M4 二手已出什么价？')],
-          tools: toolset.forThreadQa(webEnabled: false),
+          tools: toolset.buildTools(webEnabled: false),
           citationCollector: collector,
           cancelToken: cancelToken,
         );
 
         expect(res.text, contains('¥3200'));
         expect(observedToolOutput, isNotNull);
-        expect(observedToolOutput!['count'], 1);
-        final hit = (observedToolOutput!['results'] as List).single as Map;
-        expect(hit['thread_id'], 't_real_sold');
-        expect(hit['price'], '¥3200');
-        expect(hit['sold'], isTrue);
+        expect(observedToolOutput!['ok'], isTrue);
+        expect(observedToolOutput!['row_count'], 1);
+        expect(observedToolOutput!['tsv_preview'], contains('t_real_sold'));
+        expect(observedToolOutput!['tsv_preview'], contains('3200'));
         expect(
           res.citations.any(
             (c) => c.key == 'T1' && c.threadId == 't_real_sold',

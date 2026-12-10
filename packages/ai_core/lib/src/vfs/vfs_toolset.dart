@@ -2,7 +2,8 @@
 /// - `sql(query, save_to?)` — zero-network read-only SQL over 10 semantic views
 /// - `sh(command)` — zero-network pure-Dart [VirtualShell] over [ForumVfs]
 /// - `forum_sync(action, ...)` — explicit 4D4Y remote I/O with polite throttling
-/// - `web_search(query)` / `fetch_url(url)` — delegated from [DejavuAgentToolset]
+/// - `web_search(query)` — Tier 2 keyless client-side waterfall (3-call session cap)
+/// - `fetch_url(url)` — SSRF-hardened external link reader
 library;
 
 import 'package:forum_core/forum_core.dart';
@@ -19,7 +20,8 @@ import 'forum_vfs.dart';
 import 'vfs_backend.dart';
 import 'virtual_shell.dart';
 
-/// Builds the Phase 1 orthogonal 5-tool VFS + SQL + Shell toolset for Genkit.
+/// Builds the 5-tool orthogonal VFS + Read-Only SQL + VirtualShell toolset for
+/// Genkit orchestration across all Dejavu AI workflows.
 class DejavuVfsToolset {
   DejavuVfsToolset({
     required this.forum,
@@ -37,19 +39,9 @@ class DejavuVfsToolset {
     this.limits = const VirtualShellLimits(),
     DateTime Function()? clock,
   }) : _promptOverrides = promptOverrides,
-       _clock = clock ?? DateTime.now,
-       _delegateToolset = DejavuAgentToolset(
-         forum: forum,
-         citations: citations,
-         cancelToken: cancelToken,
-         webSearchConfig: webSearchConfig,
-         webSearchEngine: webSearchEngine,
-         urlFetcher: urlFetcher,
-         onFloorSequencesUpdated: onFloorSequencesUpdated,
-         threadAliases: threadAliases,
-         prompts: prompts,
-         promptOverrides: promptOverrides,
-       ) {
+       _webSearchEngine = webSearchEngine ?? ClientWebSearchEngine(),
+       _urlFetcher = urlFetcher ?? ExternalUrlFetcher(),
+       _clock = clock ?? DateTime.now {
     vfs = ForumVfs(
       forum: forum,
       citations: citations,
@@ -70,17 +62,20 @@ class DejavuVfsToolset {
   final AiWebSearchConfig webSearchConfig;
   final PromptRegistry prompts;
   final Map<AiPromptKey, PromptOverride> _promptOverrides;
+  final ClientWebSearchEngine _webSearchEngine;
+  final ExternalUrlFetcher _urlFetcher;
   final void Function(Map<int, String> postIdsBySequence)?
   onFloorSequencesUpdated;
   final VirtualShellLimits limits;
   final DateTime Function() _clock;
-  final DejavuAgentToolset _delegateToolset;
 
   late final ForumVfs vfs;
   late final VirtualShell shell;
 
   int _sqlSeq = 0;
+  int _webSearchCalls = 0;
   int _remoteSearchCalls = 0;
+  static const int _maxWebSearchCallsPerSession = 3;
   static const int _maxRemoteSearchCallsPerSession = 3;
   static const int _maxConcurrentFetches = 2;
   static const int _inlineSqlRows = 40;
@@ -94,10 +89,13 @@ class DejavuVfsToolset {
     sqlTool(),
     shTool(),
     if (remoteForumEnabled) forumSyncTool(),
-    if (webEnabled) _delegateToolset.webSearchTool(),
-    if (webEnabled) _delegateToolset.fetchUrlTool(),
+    if (webEnabled) webSearchTool(),
+    if (webEnabled) fetchUrlTool(),
   ];
 
+  /// All 5 registered tools (for testing & inspection).
+  List<gk.Tool<dynamic, dynamic>> allTools() =>
+      buildTools(webEnabled: true, remoteForumEnabled: true);
   ({String description, Map<String, Object?> schema}) _resolveToolSpec(
     AiPromptKey key,
     String fallbackDescription,
@@ -405,10 +403,27 @@ class DejavuVfsToolset {
         'error': 'fetch_thread 缺少 thread_id 或 thread_ids。',
       });
     }
-    final ids = rawIds
-        .take(6)
-        .map((r) => vfs.resolveThreadAlias(r) ?? r)
-        .toList();
+    final aliasPattern = RegExp(r'^\[?T\d+\]?$');
+    final ids = <String>[];
+    for (final raw in rawIds.take(6)) {
+      final resolved = vfs.lookupRegisteredAlias(raw);
+      if (resolved != null) {
+        ids.add(resolved);
+      } else if (aliasPattern.hasMatch(raw)) {
+        return gk.ToolResult.response(<String, dynamic>{
+          'ok': false,
+          'error': '当前上下文未登记引用别名 $raw，请先通过 sql 查询 v_threads 获取真实 tid 或检查上下文列表。',
+        });
+      } else {
+        final stripped = raw
+            .replaceFirst(
+              RegExp(r'^(tid=|thread_id=|#)', caseSensitive: false),
+              '',
+            )
+            .trim();
+        if (stripped.isNotEmpty) ids.add(stripped);
+      }
+    }
     final mode = (input['mode']?.toString().trim() ?? 'peek').toLowerCase();
     final pageNum = ((input['page'] as num?)?.toInt() ?? 1).clamp(1, 500);
 
@@ -579,10 +594,10 @@ class DejavuVfsToolset {
     Map<String, dynamic> input,
   ) async {
     final uid = input['user_id']?.toString().trim() ?? '';
-    if (uid.isEmpty) {
+    if (uid.isEmpty || !RegExp(r'^\d+$').hasMatch(uid)) {
       return gk.ToolResult.response(<String, dynamic>{
         'ok': false,
-        'error': 'fetch_author 缺少 user_id。',
+        'error': 'fetch_author 需要纯数字 user_id（UID），如 "10086"。',
       });
     }
     final items = await forum.getAuthorThreads(
@@ -616,9 +631,23 @@ class DejavuVfsToolset {
   ) async {
     final hours = ((input['hours'] as num?)?.toInt() ?? 24).clamp(1, 168);
     final rawBoard = input['board_id']?.toString().trim();
-    final boardId = (rawBoard == null || rawBoard.isEmpty || rawBoard == 'all')
-        ? null
-        : (forum.catalog.resolveBoardId(rawBoard) ?? rawBoard);
+    String? boardId;
+    if (rawBoard != null &&
+        rawBoard.isNotEmpty &&
+        rawBoard.toLowerCase() != 'all') {
+      final resolved = forum.catalog.resolveBoardId(rawBoard);
+      if (resolved != null) {
+        boardId = resolved;
+      } else if (RegExp(r'^\d+$').hasMatch(rawBoard)) {
+        boardId = rawBoard;
+      } else {
+        return gk.ToolResult.response(<String, dynamic>{
+          'ok': false,
+          'error':
+              '未知版块「$rawBoard」。可用版块：${_boardCatalogSummary()}（请传入数字 board_id 或上述版块名，或省略/传 "all"）。',
+        });
+      }
+    }
     final since = _clock().toUtc().subtract(Duration(hours: hours));
     final delta = await forum.getBoardDelta(
       boardId: boardId,
@@ -664,6 +693,145 @@ class DejavuVfsToolset {
           '同步增量完成：扫入 ${delta.totalScanned}（新 ${delta.totalNew} · 飙升 ${delta.totalSurging} · 追更 ${delta.totalUpdatedRead}）→ $outPath',
       'artifacts': <String>[outPath],
     });
+  }
+
+  /// 4. Client-side keyless web search waterfall (3-call session cap).
+  gk.Tool<Map<String, dynamic>, Map<String, dynamic>> webSearchTool() {
+    final spec = _resolveToolSpec(
+      AiPromptKey.toolWebSearch,
+      '端侧免 Key 联网检索工具，单次上限 5 条摘要（≤ 160 字/条）、单轮会话上限 3 次调用，产出 [W#] 证据。',
+      const <String, Object?>{
+        'type': 'object',
+        'properties': <String, Object?>{
+          'query': <String, Object?>{'type': 'string'},
+          'freshness': <String, Object?>{
+            'type': 'string',
+            'enum': <String>['day', 'week', 'month', 'year'],
+          },
+          'max_results': <String, Object?>{
+            'type': 'integer',
+            'minimum': 1,
+            'maximum': 5,
+          },
+        },
+        'required': <String>['query'],
+      },
+    );
+    return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
+      name: 'web_search',
+      description: spec.description,
+      inputSchema: _schemaFromMap(spec.schema),
+      fn: (input, ctx) async {
+        _checkCancel();
+        if (_webSearchCalls >= _maxWebSearchCallsPerSession) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'results': const <Object?>[],
+            'warning': '本轮会话联网检索已达 3 次上限，请基于已有证据作答。',
+            'summary': '已达本轮 3 次联网检索上限',
+          });
+        }
+        _webSearchCalls++;
+        final query = input['query']?.toString().trim() ?? '';
+        final freshness = input['freshness']?.toString();
+        final maxResults = ((input['max_results'] as num?)?.toInt() ?? 5).clamp(
+          1,
+          5,
+        );
+        final resp = await _webSearchEngine.search(
+          query,
+          config: webSearchConfig,
+          freshness: freshness,
+          maxResults: maxResults,
+          cancelToken: cancelToken,
+        );
+        final items = <Map<String, dynamic>>[];
+        final domains = <String>[];
+        for (final hit in resp.hits) {
+          final cite = citations.registerWeb(
+            url: hit.url,
+            title: hit.title,
+            excerpt: hit.snippet,
+            meta: '端侧免 Key 检索 · ${hit.source}',
+          );
+          if (!domains.contains(hit.domain) && domains.length < 4) {
+            domains.add(hit.domain);
+          }
+          items.add(<String, dynamic>{
+            'id': cite.key,
+            'citation_key': '[${cite.key}]',
+            'title': hit.title,
+            'url': hit.url,
+            'domain': hit.domain,
+            'snippet': hit.snippet,
+          });
+        }
+        return gk.ToolResult.response(<String, dynamic>{
+          'source': resp.usedSource,
+          'results': items,
+          if (resp.notes.isNotEmpty) 'notes': resp.notes,
+          'summary': items.isEmpty
+              ? '未检索到结果（${resp.notes.join('；')}）'
+              : '通过 ${resp.usedSource} 检索到 ${items.length} 条结果',
+          'artifacts': domains,
+        });
+      },
+    );
+  }
+
+  /// 5. SSRF-hardened external link reader.
+  gk.Tool<Map<String, dynamic>, Map<String, dynamic>> fetchUrlTool() {
+    final spec = _resolveToolSpec(
+      AiPromptKey.toolFetchUrl,
+      '直读帖内外链或网页正文（受 SSRF 防护与大小限流保护），产出 [W#] 证据。',
+      const <String, Object?>{
+        'type': 'object',
+        'properties': <String, Object?>{
+          'url': <String, Object?>{'type': 'string'},
+          'focus_hint': <String, Object?>{'type': 'string'},
+        },
+        'required': <String>['url'],
+      },
+    );
+    return gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
+      name: 'fetch_url',
+      description: spec.description,
+      inputSchema: _schemaFromMap(spec.schema),
+      fn: (input, ctx) async {
+        _checkCancel();
+        final url = input['url']?.toString().trim() ?? '';
+        final res = await _urlFetcher.fetch(
+          url,
+          allowJinaReader: webSearchConfig.allowJinaReader,
+          cancelToken: cancelToken,
+        );
+        if (!res.ok) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'url': url,
+            'error': res.error ?? '读取失败',
+            'summary': res.error ?? '外链无法读取',
+            'artifacts': <String>[extractWebDomain(url)],
+          });
+        }
+        final cite = citations.registerWeb(
+          url: res.url,
+          title: res.title,
+          excerpt: res.excerpt,
+          meta: res.via,
+        );
+        return gk.ToolResult.response(<String, dynamic>{
+          'ok': true,
+          'id': cite.key,
+          'citation_key': '[${cite.key}]',
+          'url': res.url,
+          'title': res.title,
+          'via': res.via,
+          'content': res.content,
+          'summary': '已直读 ${extractWebDomain(res.url)}',
+          'artifacts': <String>[extractWebDomain(res.url)],
+        });
+      },
+    );
   }
 
   Map<String, String> _registerCitationsFromSql(AgentSqlResult result) {

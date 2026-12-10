@@ -457,121 +457,96 @@ final class _FakeAdapter implements ForumAdapter {
 }
 
 void main() {
-  group('All 11 orthogonal tool groups in DejavuAgentToolset', () {
+  group('Unified 5-tool DejavuVfsToolset & PromptRegistry cutover', () {
     test(
-      'executes get_board_delta, search_forum_remote (3-call cap & cooldown), read_thread_delta, cross-thread read/search floors, search_local_memory, and get_author_threads',
+      'exposes 5 orthogonal tools (sql, sh, forum_sync, web_search, fetch_url), enforces 3-call remote search cap, and resolves VFS paths',
       () async {
         final forum = _RichAgentForumContext();
         final citations = AiCitationCollector();
         final token = LlmCancelToken();
-        final toolset = DejavuAgentToolset(
+        final toolset = DejavuVfsToolset(
           forum: forum,
           citations: citations,
           cancelToken: token,
         );
 
-        expect(toolset.allTools().length, 17);
-        expect(toolset.forIntelligence(webEnabled: true).length, 17);
-        expect(toolset.forIntelligence(webEnabled: false).length, 15);
-        expect(toolset.forMemberProfile(webEnabled: true).length, 9);
-        expect(toolset.forMemberProfile(webEnabled: false).length, 7);
+        expect(toolset.allTools().length, 5);
+        expect(toolset.buildTools(webEnabled: true).length, 5);
+        expect(toolset.buildTools(webEnabled: false).length, 3);
+        expect(
+          toolset
+              .buildTools(webEnabled: false, remoteForumEnabled: false)
+              .length,
+          2,
+        );
 
-        // 1. get_board_delta
-        final deltaRes = (await toolset.getBoardDeltaTool()(<String, dynamic>{
+        // 1. forum_sync(board_delta)
+        final deltaRes = (await toolset.forumSyncTool()(<String, dynamic>{
+          'action': 'board_delta',
           'board_id': 'Discovery',
-          'since_ts': 1796200000,
+          'hours': 24,
         })).output;
         expect(deltaRes['ok'], isTrue);
-        expect((deltaRes['new_threads'] as List), hasLength(1));
-        expect((deltaRes['surging_threads'] as List), hasLength(1));
-        expect((deltaRes['updated_read_threads'] as List), hasLength(1));
+        expect(deltaRes['saved_to'], '/tmp/board_delta.tsv');
 
-        // 2. search_forum_remote + 3-call session cap
-        final remoteTool = toolset.searchForumRemoteTool();
+        // 2. forum_sync(search_remote) + 3-call session cap
+        final syncTool = toolset.forumSyncTool();
         for (var i = 0; i < 3; i++) {
-          final r = (await remoteTool(<String, dynamic>{
+          final r = (await syncTool(<String, dynamic>{
+            'action': 'search_remote',
             'query': 'Mac Mini',
-            'days': 30,
           })).output;
           expect(r['ok'], isTrue);
           expect(r['remote_used'], isTrue);
         }
-        final capped = (await remoteTool(<String, dynamic>{
+        final capped = (await syncTool(<String, dynamic>{
+          'action': 'search_remote',
           'query': 'Mac Mini',
         })).output;
-        expect(capped['ok'], isTrue);
-        expect(capped['remote_used'], isFalse);
-        expect(capped['warning'], contains('上限'));
+        expect(capped['ok'], isFalse);
+        expect(capped['error'], contains('上限'));
 
-        // 3. read_thread_delta (with >30 floor smart sampling)
-        final deltaFloors = (await toolset.readThreadDeltaTool()(
-          <String, dynamic>{'thread_id': 't_other', 'max_floors': 15},
-        )).output;
-        expect(deltaFloors['ok'], isTrue);
-        expect(deltaFloors['new_floor_count'], 35);
-        expect(deltaFloors['returned_floors'], 15);
-
-        // 4. cross-thread read_thread_floors (last / op_only / highlights)
-        final lastRes = (await toolset.readThreadFloorsTool()(<String, dynamic>{
+        // 3. forum_sync(fetch_thread, delta) -> materializes into /threads/t_other/
+        final deltaFetch = (await syncTool(<String, dynamic>{
+          'action': 'fetch_thread',
           'thread_id': 't_other',
-          'mode': 'last',
+          'mode': 'delta',
         })).output;
-        expect(lastRes['ok'], isTrue);
-        expect(lastRes['page'], 2);
+        expect(deltaFetch['ok'], isTrue);
 
-        final opRes = (await toolset.readThreadFloorsTool()(<String, dynamic>{
-          'thread_id': 't_other',
-          'mode': 'op_only',
+        final shRes = (await toolset.shTool()(<String, dynamic>{
+          'command': 'cat /threads/t_other/op.md',
         })).output;
-        expect(opRes['ok'], isTrue);
-        expect(opRes['floor_count'], 2);
+        expect(shRes['ok'], isTrue);
+        expect(shRes['stdout'], contains('cite: [T'));
 
-        final hiRes = (await toolset.readThreadFloorsTool()(<String, dynamic>{
-          'thread_id': 't_other',
-          'mode': 'highlights',
+        // 4. forum_sync(fetch_author) + invalid uid handling
+        final authorRes = (await syncTool(<String, dynamic>{
+          'action': 'fetch_author',
+          'user_id': '10086',
         })).output;
-        expect(hiRes['ok'], isTrue);
-        expect(hiRes['floor_count'], 30);
-
-        // 5. cross-thread search_thread_floors
-        final searchFloors = (await toolset.searchThreadFloorsTool()(
-          <String, dynamic>{'thread_id': 't_other', 'query': 'Mac Mini'},
-        )).output;
-        expect(searchFloors['ok'], isTrue);
-        expect(searchFloors['hit_count'], greaterThan(0));
-
-        // 6. search_local_memory
-        final memRes = (await toolset.searchLocalMemoryTool()(<String, dynamic>{
-          'query': 'Mac Mini',
-          'scope': 'all',
-        })).output;
-        expect(memRes['ok'], isTrue);
-        expect(memRes['count'], 1);
-
-        // 7. get_author_threads + invalid uid handling
-        final authorRes = (await toolset.getAuthorThreadsTool()(
-          <String, dynamic>{'user_id': '10086'},
-        )).output;
         expect(authorRes['ok'], isTrue);
         expect(authorRes['count'], 1);
 
-        final badAuthor = (await toolset.getAuthorThreadsTool()(
-          <String, dynamic>{'user_id': 'not_a_uid'},
-        )).output;
+        final badAuthor = (await syncTool(<String, dynamic>{
+          'action': 'fetch_author',
+          'user_id': 'not_a_uid',
+        })).output;
         expect(badAuthor['ok'], isFalse);
 
-        // Verify PromptRegistry defines all 14 tool schemas & new scenarios
+        // Verify PromptRegistry defines all 5 VFS/Web tool schemas & scenarios
         const registry = PromptRegistry();
         expect(registry.forKey(AiPromptKey.dailyDelta), isNotNull);
         expect(registry.forKey(AiPromptKey.dailyPersonalRecap), isNotNull);
         expect(registry.forKey(AiPromptKey.dossierResearch), isNotNull);
         expect(registry.forKey(AiPromptKey.dossierRefresh), isNotNull);
         expect(registry.forKey(AiPromptKey.forumGlobalQa), isNotNull);
-        expect(registry.forKey(AiPromptKey.toolGetBoardDelta), isNotNull);
-        expect(registry.forKey(AiPromptKey.toolSearchForumRemote), isNotNull);
-        expect(registry.forKey(AiPromptKey.toolReadThreadDelta), isNotNull);
-        expect(registry.forKey(AiPromptKey.toolSearchLocalMemory), isNotNull);
-        expect(registry.forKey(AiPromptKey.toolGetAuthorThreads), isNotNull);
+        expect(registry.forKey(AiPromptKey.agentVfsToolGuide), isNotNull);
+        expect(registry.forKey(AiPromptKey.toolSql), isNotNull);
+        expect(registry.forKey(AiPromptKey.toolSh), isNotNull);
+        expect(registry.forKey(AiPromptKey.toolForumSync), isNotNull);
+        expect(registry.forKey(AiPromptKey.toolWebSearch), isNotNull);
+        expect(registry.forKey(AiPromptKey.toolFetchUrl), isNotNull);
       },
     );
   });
@@ -1281,49 +1256,21 @@ void main() {
           ],
         );
 
-        final toolset = DejavuAgentToolset(
+        final vfsCitations = AiCitationCollector();
+        final toolset = DejavuVfsToolset(
           forum: forum,
-          citations: AiCitationCollector(),
+          citations: vfsCitations,
           cancelToken: LlmCancelToken(),
+          focus: const ForumVfsFocus(currentMemberId: '141634'),
         );
-        // Invalid UID rejected cleanly
-        final badStats = (await toolset.getUserActivityStatsTool()({
-          'user_id': 'not_a_uid',
+        final profileOut = (await toolset.shTool()(<String, dynamic>{
+          'command':
+              'cat /current/member/profile.md && cat /current/member/posts.tsv',
         })).output;
-        expect(badStats['ok'], isFalse);
-        final goodStats = (await toolset.getUserActivityStatsTool()({
-          'user_id': '141634',
-        })).output;
-        expect(goodStats['ok'], isTrue);
-        expect(goodStats['cached_total_posts'], 8);
-
-        final cachedOut = (await toolset.getUserCachedPostsTool()({
-          'user_id': '141634',
-          'sort': 'diverse',
-          'role': 'all',
-          'limit': 10,
-        })).output;
-        expect(cachedOut['ok'], isTrue);
-        expect(cachedOut['count'], 1);
-        final firstItem = (cachedOut['posts'] as List).first as Map;
-        expect(firstItem['citation_key'], '[P1]');
-
-        final badSearch = (await toolset.searchUserCachedPostsTool()({
-          'user_id': '141634',
-          'query': '',
-        })).output;
-        expect(badSearch['ok'], isFalse);
-
-        final searchOut = (await toolset.searchUserCachedPostsTool()({
-          'user_id': '141634',
-          'query': '咖啡',
-        })).output;
-        expect(searchOut['ok'], isTrue);
-        expect(searchOut['count'], 1);
-        // Same post_id reuses [P1] idempotently!
-        final searchFirst = (searchOut['posts'] as List).first as Map;
-        expect(searchFirst['citation_key'], '[P1]');
-
+        expect(profileOut['ok'], isTrue);
+        expect(profileOut['stdout'], contains('hummer'));
+        expect(profileOut['stdout'], contains('[P1]'));
+        expect(vfsCitations.sources.any((c) => c.key == 'P1'), isTrue);
         // 1. Run normal Stage 0 member profile generation
         final store = _InMemoryLivingStore();
         final ledger = _InMemoryUsageLedger();
@@ -1420,11 +1367,7 @@ void main() {
         );
         expect(
           preview.tools.map((t) => t.name),
-          containsAll(<String>[
-            'get_user_activity_stats',
-            'get_user_cached_posts',
-            'search_user_cached_posts',
-          ]),
+          containsAll(<String>['sql', 'sh', 'forum_sync']),
         );
       },
     );
