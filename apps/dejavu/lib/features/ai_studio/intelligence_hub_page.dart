@@ -15,6 +15,7 @@ import '../debug/debug_ai_run_inspector.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 import '../search/contextual_find_bar.dart';
 import 'ai_studio_ui_bridge.dart';
+import '../../core/forum_link_router.dart';
 import 'ai_task_companion_widgets.dart';
 import 'intelligence_hub_widgets.dart';
 import 'markdown_editorial_view.dart';
@@ -528,7 +529,16 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     if (src.origin == ArtifactSourceOrigin.web &&
         src.url != null &&
         src.url!.isNotEmpty) {
-      unawaited(launchExternalCitationUrl(src.url!));
+      unawaited(
+        handleForumOrExternalUrl(
+          context,
+          ref,
+          src.url!,
+          mode: ForumLinkOpenMode.peek,
+          onOpenThreadOverride: widget.onOpenThread,
+          sourceLabel: '情报来源',
+        ),
+      );
       return;
     }
     if (src.threadId != null && src.threadId!.isNotEmpty) {
@@ -543,17 +553,25 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
 
   EditorialCitationData _citationDataForSource(ArtifactSourceEntry src) {
     final isWeb = src.origin == ArtifactSourceOrigin.web;
+    final forumTarget = (isWeb && src.url != null && src.url!.isNotEmpty)
+        ? resolveActiveForumLink(ref, src.url!)
+        : null;
+    final isInApp = !isWeb || forumTarget != null;
     return EditorialCitationData(
       key: src.key,
-      voice: isWeb ? EditorialCitationVoice.web : EditorialCitationVoice.thread,
-      code: isWeb ? '↗' : '¶ ${src.key}',
+      voice: isInApp
+          ? EditorialCitationVoice.thread
+          : EditorialCitationVoice.web,
+      code: isWeb ? (forumTarget != null ? '¶' : '↗') : '¶ ${src.key}',
       contextLabel: src.title.length > 12
           ? '${src.title.substring(0, 11)}…'
           : src.title,
       title: src.title,
       excerpt: src.excerpt,
       meta: src.meta.isNotEmpty ? src.meta : (src.url ?? ''),
-      primaryActionLabel: isWeb ? '浏览器打开 ↗' : '定位原帖 ↗',
+      primaryActionLabel: !isWeb
+          ? '定位原帖 ↗'
+          : (forumTarget != null ? '应用内速览' : '浏览器打开 ↗'),
       onPrimaryAction: () => _openSource(src),
     );
   }

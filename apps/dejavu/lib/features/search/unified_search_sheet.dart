@@ -10,6 +10,7 @@ import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/ai_task_orchestrator.dart';
+import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
 import '../ai_studio/intelligence_hub_page.dart';
 import '../collections/archive_toolbar_widgets.dart';
@@ -157,6 +158,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   Set<String> _remoteSummarizedIds = const <String>{};
   StreamSubscription<Map<String, ReadProgress>>? _remoteReadSub;
   StreamSubscription<Set<String>>? _remoteSummarySub;
+  ForumLinkTarget? _pastedForumLink;
+  CachedThreadLinkMeta? _pastedLinkMeta;
+  int _pastedLinkGen = 0;
   @override
   void initState() {
     super.initState();
@@ -169,6 +173,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
 
     unawaited(_loadRecent());
     if (args.initialQuery.trim().isNotEmpty) {
+      _syncPastedForumLink(args.initialQuery);
       unawaited(_runLocalSearch(args.initialQuery));
       if (args.initialTrack == UnifiedSearchTrack.remote ||
           args.autoTriggerRemote) {
@@ -204,10 +209,59 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
 
   void _onQueryChanged(String value) {
     setState(() => _selectedLocalIdx = 0);
+    _syncPastedForumLink(value);
     _localDebounce?.cancel();
     _localDebounce = Timer(const Duration(milliseconds: 90), () {
       if (mounted) unawaited(_runLocalSearch(value));
     });
+  }
+
+  void _syncPastedForumLink(String raw) {
+    final target = resolveActiveForumLink(ref, raw, allowEmbeddedUrl: true);
+    final sameTarget = target == _pastedForumLink;
+    if (sameTarget) return;
+    final gen = ++_pastedLinkGen;
+    setState(() {
+      _pastedForumLink = target;
+      _pastedLinkMeta = null;
+    });
+    if (target is ThreadLinkTarget) {
+      unawaited(
+        ref
+            .read(forumRepositoryProvider)
+            .loadCachedThreadLinkMetas(<String>[target.threadId])
+            .then((map) {
+              if (!mounted || gen != _pastedLinkGen) return;
+              final meta = map[target.threadId];
+              if (meta != null) {
+                setState(() => _pastedLinkMeta = meta);
+              }
+            })
+            .catchError((Object _) {}),
+      );
+    }
+  }
+
+  Future<void> _openPastedForumLink({required ForumLinkOpenMode mode}) async {
+    final target = _pastedForumLink;
+    if (target == null) return;
+    final meta = _pastedLinkMeta;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final nav = Navigator.of(context);
+    final parentContext = nav.context;
+    final onOpenThread = widget.onOpenThread;
+    // Always dismiss the search sheet/dialog cleanly before routing or opening
+    // C1 peek so Esc layering, mobile routes, and full-thread promotion never collide.
+    nav.pop();
+    await openResolvedForumLinkWithContainer(
+      parentContext,
+      container,
+      target,
+      mode: mode,
+      onOpenThreadOverride: onOpenThread,
+      sourceLabel: mode == ForumLinkOpenMode.direct ? '搜索直达' : '搜索速览',
+      cachedMeta: meta,
+    );
   }
 
   Future<void> _runLocalSearch(String raw) async {
@@ -518,6 +572,10 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   }
 
   void _activateCurrentOrSubmit() {
+    if (_pastedForumLink != null) {
+      unawaited(_openPastedForumLink(mode: ForumLinkOpenMode.direct));
+      return;
+    }
     if (_track == UnifiedSearchTrack.remote) {
       if (ref.read(forumAdapterProvider) is SearchForumAdapter &&
           _queryCtrl.text.trim().isNotEmpty) {
@@ -571,6 +629,8 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             _buildHeaderBar(tokens, type, supportsRemote: supportsRemote),
+            if (_pastedForumLink != null)
+              _buildPastedForumLinkBanner(tokens, type, _pastedForumLink!),
             _buildTrackTabs(
               tokens,
               type,
@@ -657,7 +717,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                         contentPadding: const EdgeInsets.symmetric(vertical: 9),
                         hintText: isRemote
                             ? '输入关键词按回车检索 4D4Y 论坛 (search.php)…'
-                            : '搜本地正文、主题、划线笔记、收藏、足迹、AI…',
+                            : '搜本地正文、主题、划线笔记、或粘贴 4D4Y 链接…',
                         hintStyle: type.uiLabel.copyWith(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w400,
@@ -718,6 +778,146 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
           ],
         ],
       ),
+    );
+  }
+
+  Widget _buildPastedForumLinkBanner(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    ForumLinkTarget target,
+  ) {
+    final info = describeForumLinkTarget(
+      target,
+      catalog: ref.watch(boardCatalogProvider),
+      cachedMeta: _pastedLinkMeta,
+    );
+    final media = MediaQuery.of(context);
+    final stackActions =
+        media.size.width < 420 || media.textScaler.scale(14) > 17;
+    final infoSection = InkWell(
+      onTap: () =>
+          unawaited(_openPastedForumLink(mode: ForumLinkOpenMode.direct)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Wrap(
+            spacing: 6,
+            runSpacing: 3,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 1.5,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.bgSurface,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                  border: Border.all(color: tokens.accentPrimaryBorder),
+                ),
+                child: Text(
+                  info.badge,
+                  style: type.metaMono.copyWith(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.accentPrimary,
+                  ),
+                ),
+              ),
+              Text(
+                'Enter 直达',
+                style: type.metaMono.copyWith(
+                  fontSize: 10.5,
+                  color: tokens.accentPrimary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            info.title,
+            style: type.uiLabel.copyWith(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: tokens.inkPrimary,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 1),
+          Text(
+            info.subtitle,
+            style: type.metaMono.copyWith(
+              fontSize: 11,
+              color: tokens.inkSecondary,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        if (target is ThreadLinkTarget) ...<Widget>[
+          EditorialButton(
+            key: const Key('unified_search_forum_link_peek_btn'),
+            label: '速览',
+            variant: EditorialButtonVariant.subtle,
+            compact: true,
+            onPressed: () =>
+                unawaited(_openPastedForumLink(mode: ForumLinkOpenMode.peek)),
+          ),
+          const SizedBox(width: 6),
+        ],
+        FilledButton(
+          key: const Key('unified_search_forum_link_open_btn'),
+          style: FilledButton.styleFrom(
+            backgroundColor: tokens.accentPrimary,
+            foregroundColor: tokens.inkOnAccent,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            ),
+            elevation: 0,
+          ),
+          onPressed: () =>
+              unawaited(_openPastedForumLink(mode: ForumLinkOpenMode.direct)),
+          child: Text(
+            stackActions ? '直达 ↵' : '直达打开 ↵',
+            style: type.uiLabel.copyWith(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: tokens.inkOnAccent,
+            ),
+          ),
+        ),
+      ],
+    );
+    return Container(
+      key: const Key('unified_search_forum_link_card'),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(
+        color: tokens.accentPrimarySoft,
+        border: Border(bottom: BorderSide(color: tokens.accentPrimaryBorder)),
+      ),
+      child: stackActions
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                infoSection,
+                const SizedBox(height: 8),
+                Align(alignment: Alignment.centerRight, child: actions),
+              ],
+            )
+          : Row(
+              children: <Widget>[
+                Expanded(child: infoSection),
+                const SizedBox(width: 10),
+                actions,
+              ],
+            ),
     );
   }
 

@@ -45,6 +45,7 @@ final class ThreadSelection {
     this.boardId,
     this.authorName,
     this.replyCount,
+    this.filterAuthorId,
     this.openReplies = false,
     this.openAiOnEnter = false,
     this.openComposerOnEnter = false,
@@ -59,6 +60,7 @@ final class ThreadSelection {
   final String? boardId;
   final String? authorName;
   final int? replyCount;
+  final String? filterAuthorId;
   final bool openReplies;
   final bool openAiOnEnter;
   final bool openComposerOnEnter;
@@ -653,6 +655,64 @@ class _ThreadSelectionNotifier extends Notifier<ThreadSelection?> {
   ThreadSelection? build() => null;
   void select(ThreadSelection? selection) => state = selection;
 }
+
+/// Snapshot pushed onto [readerHistoryStackProvider] when navigating from one
+/// thread to another inside the desktop split-pane reader so users can jump
+/// back cleanly via topbar `← 返回原帖`, bottom capsule, or `Alt+←`.
+final class ReaderHistoryEntry {
+  const ReaderHistoryEntry({
+    required this.selection,
+    required this.title,
+    this.floor,
+  });
+
+  final ThreadSelection selection;
+  final String title;
+  final int? floor;
+}
+
+class _ReaderHistoryStackNotifier extends Notifier<List<ReaderHistoryEntry>> {
+  @override
+  List<ReaderHistoryEntry> build() => const <ReaderHistoryEntry>[];
+
+  void push(ReaderHistoryEntry entry) {
+    final next = <ReaderHistoryEntry>[...state, entry];
+    // Cap depth to 20 to keep memory bounded in long link-hopping sessions.
+    state = next.length > 20 ? next.sublist(next.length - 20) : next;
+  }
+
+  ReaderHistoryEntry? pop() {
+    if (state.isEmpty) return null;
+    final last = state.last;
+    state = state.sublist(0, state.length - 1);
+    return last;
+  }
+
+  void clear() {
+    if (state.isNotEmpty) state = const <ReaderHistoryEntry>[];
+  }
+}
+
+final readerHistoryStackProvider =
+    NotifierProvider<_ReaderHistoryStackNotifier, List<ReaderHistoryEntry>>(
+      _ReaderHistoryStackNotifier.new,
+      name: 'readerHistoryStackProvider',
+    );
+
+/// Imperative router handle registered by [DejavuApp] so any descendant
+/// (reader, AI studio, search, command palette) can open threads, boards,
+/// members, or C1 peek drawers through a single entry point.
+class ForumLinkNavigationHandle {
+  void Function(ThreadSelection selection, {ReaderHistoryEntry? pushOrigin})?
+  openThread;
+  void Function(String boardId, {FeedSortMode? mode})? openBoard;
+  void Function(MemberTopics member)? openMemberTopics;
+  VoidCallback? navigateBackInReaderHistory;
+}
+
+final forumLinkNavigationHandleProvider = Provider<ForumLinkNavigationHandle>(
+  (ref) => ForumLinkNavigationHandle(),
+);
 
 class _FeedModeNotifier extends Notifier<FeedSortMode> {
   @override

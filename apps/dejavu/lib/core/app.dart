@@ -126,6 +126,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
   bool _cheatsheetOpen = false;
   bool _unifiedSearchOpen = false;
   late final GlobalSearchLauncher _searchLauncher;
+  late final ForumLinkNavigationHandle _linkNavHandle;
 
   void _openCommandPalette() {
     if (widget.onOpenCommandPalette != null) {
@@ -186,6 +187,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         MediaQuery.sizeOf(navContext).width >=
             DejavuThemeTokens.mediumBreakpoint;
     if (isWide) {
+      ref.read(readerHistoryStackProvider.notifier).clear();
       ref.read(selectedThreadProvider.notifier).select(selection);
       ref.read(activeNavTabProvider.notifier).set(0);
     } else {
@@ -193,6 +195,64 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         _router.push('/thread/${selection.threadId}', extra: selection),
       );
     }
+  }
+
+  void _openThreadViaForumLink(
+    ThreadSelection selection, {
+    ReaderHistoryEntry? pushOrigin,
+  }) {
+    final navContext = _rootNavKey.currentContext;
+    final isWide =
+        navContext != null &&
+        MediaQuery.sizeOf(navContext).width >=
+            DejavuThemeTokens.mediumBreakpoint;
+    if (isWide) {
+      if (pushOrigin != null) {
+        ref.read(readerHistoryStackProvider.notifier).push(pushOrigin);
+      }
+      ref.read(selectedThreadProvider.notifier).select(selection);
+      ref.read(activeNavTabProvider.notifier).set(0);
+    } else {
+      unawaited(
+        _router.push('/thread/${selection.threadId}', extra: selection),
+      );
+    }
+  }
+
+  void _openBoardViaForumLink(String boardId, {FeedSortMode? mode}) {
+    _dismissTopModals();
+    final catalog = ref.read(boardCatalogProvider);
+    final board = catalog.boards.where((b) => b.id == boardId).firstOrNull;
+    final rootId = board?.parentId != null ? catalog.rootOf(boardId) : boardId;
+    ref.read(activeParentBoardProvider.notifier).set(rootId);
+    if (board?.parentId != null) {
+      ref.read(activeSubforumIdProvider.notifier).set(boardId);
+      ref.read(activeSubforumNameProvider.notifier).set(board!.name);
+    } else {
+      ref.read(activeSubforumIdProvider.notifier).set(null);
+      ref.read(activeSubforumNameProvider.notifier).set(null);
+    }
+    if (mode != null) {
+      ref.read(activeFeedModeProvider.notifier).set(mode);
+    }
+    ref.read(activeNavTabProvider.notifier).set(0);
+    ref.read(feedKeyboardHandleProvider).showBoard?.call();
+    // Pop any pushed non-GoRouter routes (e.g. mobile collections/settings) and return to '/'.
+    final nav = _rootNavKey.currentState;
+    if (nav != null) {
+      nav.popUntil((route) => route.isFirst);
+    }
+    final location = _currentRouteLocation();
+    if (location != '/') {
+      _router.go('/');
+    }
+  }
+
+  void _navigateBackInReaderHistory() {
+    final prev = ref.read(readerHistoryStackProvider.notifier).pop();
+    if (prev == null) return;
+    ref.read(selectedThreadProvider.notifier).select(prev.selection);
+    ref.read(activeNavTabProvider.notifier).set(0);
   }
 
   void _openShortcutsCheatsheet() {
@@ -429,6 +489,18 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     _aiNavHandle.openQueueSheet = _openAiTaskQueueSheet;
     _searchLauncher = ref.read(globalSearchLauncherProvider);
     _searchLauncher.openSearch = _openUnifiedSearch;
+    _linkNavHandle = ref.read(forumLinkNavigationHandleProvider);
+    _linkNavHandle.openThread = _openThreadViaForumLink;
+    _linkNavHandle.openBoard = _openBoardViaForumLink;
+    _linkNavHandle.openMemberTopics = (source) {
+      final navContext = _rootNavKey.currentContext;
+      final isWide =
+          navContext != null &&
+          MediaQuery.sizeOf(navContext).width >=
+              DejavuThemeTokens.mediumBreakpoint;
+      _openMemberTopics(source, inDesktopPane: isWide);
+    };
+    _linkNavHandle.navigateBackInReaderHistory = _navigateBackInReaderHistory;
     // Touch orchestrator early so native Android callbacks & interrupted drafts bind on launch.
     ref.read(aiTaskOrchestratorProvider);
 
@@ -576,6 +648,12 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     if (_searchLauncher.openSearch == _openUnifiedSearch) {
       _searchLauncher.openSearch = null;
     }
+    if (_linkNavHandle.openThread == _openThreadViaForumLink) {
+      _linkNavHandle.openThread = null;
+      _linkNavHandle.openBoard = null;
+      _linkNavHandle.openMemberTopics = null;
+      _linkNavHandle.navigateBackInReaderHistory = null;
+    }
     unawaited(_sessionSub?.cancel());
     _lifecycleListener.dispose();
     _router.dispose();
@@ -593,6 +671,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
             : (hide) => ref.read(mobileChromeHiddenProvider.notifier).set(hide),
         onOpenThread: (selection) {
           if (isWide) {
+            ref.read(readerHistoryStackProvider.notifier).clear();
             ref.read(selectedThreadProvider.notifier).select(selection);
             if (selection.openAiOnEnter) {
               ref

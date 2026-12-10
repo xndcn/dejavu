@@ -124,6 +124,17 @@ class $PostCacheTableTable extends PostCacheTable
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _clientTagUrlMeta = const VerificationMeta(
+    'clientTagUrl',
+  );
+  @override
+  late final GeneratedColumn<String> clientTagUrl = GeneratedColumn<String>(
+    'client_tag_url',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _authorPreviewJsonMeta = const VerificationMeta(
     'authorPreviewJson',
   );
@@ -242,6 +253,7 @@ class $PostCacheTableTable extends PostCacheTable
     editedAtMs,
     editNote,
     clientTag,
+    clientTagUrl,
     authorPreviewJson,
     rawHtml,
     contentJson,
@@ -348,6 +360,15 @@ class $PostCacheTableTable extends PostCacheTable
       context.handle(
         _clientTagMeta,
         clientTag.isAcceptableOrUnknown(data['client_tag']!, _clientTagMeta),
+      );
+    }
+    if (data.containsKey('client_tag_url')) {
+      context.handle(
+        _clientTagUrlMeta,
+        clientTagUrl.isAcceptableOrUnknown(
+          data['client_tag_url']!,
+          _clientTagUrlMeta,
+        ),
       );
     }
     if (data.containsKey('author_preview_json')) {
@@ -485,6 +506,10 @@ class $PostCacheTableTable extends PostCacheTable
         DriftSqlType.string,
         data['${effectivePrefix}client_tag'],
       ),
+      clientTagUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}client_tag_url'],
+      ),
       authorPreviewJson: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}author_preview_json'],
@@ -542,6 +567,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
   final int? editedAtMs;
   final String? editNote;
   final String? clientTag;
+  final String? clientTagUrl;
   final String? authorPreviewJson;
   final String rawHtml;
   final String contentJson;
@@ -563,6 +589,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     this.editedAtMs,
     this.editNote,
     this.clientTag,
+    this.clientTagUrl,
     this.authorPreviewJson,
     required this.rawHtml,
     required this.contentJson,
@@ -594,6 +621,9 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     }
     if (!nullToAbsent || clientTag != null) {
       map['client_tag'] = Variable<String>(clientTag);
+    }
+    if (!nullToAbsent || clientTagUrl != null) {
+      map['client_tag_url'] = Variable<String>(clientTagUrl);
     }
     if (!nullToAbsent || authorPreviewJson != null) {
       map['author_preview_json'] = Variable<String>(authorPreviewJson);
@@ -632,6 +662,9 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
       clientTag: clientTag == null && nullToAbsent
           ? const Value.absent()
           : Value(clientTag),
+      clientTagUrl: clientTagUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(clientTagUrl),
       authorPreviewJson: authorPreviewJson == null && nullToAbsent
           ? const Value.absent()
           : Value(authorPreviewJson),
@@ -665,6 +698,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
       editedAtMs: serializer.fromJson<int?>(json['editedAtMs']),
       editNote: serializer.fromJson<String?>(json['editNote']),
       clientTag: serializer.fromJson<String?>(json['clientTag']),
+      clientTagUrl: serializer.fromJson<String?>(json['clientTagUrl']),
       authorPreviewJson: serializer.fromJson<String?>(
         json['authorPreviewJson'],
       ),
@@ -693,6 +727,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
       'editedAtMs': serializer.toJson<int?>(editedAtMs),
       'editNote': serializer.toJson<String?>(editNote),
       'clientTag': serializer.toJson<String?>(clientTag),
+      'clientTagUrl': serializer.toJson<String?>(clientTagUrl),
       'authorPreviewJson': serializer.toJson<String?>(authorPreviewJson),
       'rawHtml': serializer.toJson<String>(rawHtml),
       'contentJson': serializer.toJson<String>(contentJson),
@@ -717,6 +752,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     Value<int?> editedAtMs = const Value.absent(),
     Value<String?> editNote = const Value.absent(),
     Value<String?> clientTag = const Value.absent(),
+    Value<String?> clientTagUrl = const Value.absent(),
     Value<String?> authorPreviewJson = const Value.absent(),
     String? rawHtml,
     String? contentJson,
@@ -738,6 +774,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     editedAtMs: editedAtMs.present ? editedAtMs.value : this.editedAtMs,
     editNote: editNote.present ? editNote.value : this.editNote,
     clientTag: clientTag.present ? clientTag.value : this.clientTag,
+    clientTagUrl: clientTagUrl.present ? clientTagUrl.value : this.clientTagUrl,
     authorPreviewJson: authorPreviewJson.present
         ? authorPreviewJson.value
         : this.authorPreviewJson,
@@ -769,6 +806,9 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
           : this.editedAtMs,
       editNote: data.editNote.present ? data.editNote.value : this.editNote,
       clientTag: data.clientTag.present ? data.clientTag.value : this.clientTag,
+      clientTagUrl: data.clientTagUrl.present
+          ? data.clientTagUrl.value
+          : this.clientTagUrl,
       authorPreviewJson: data.authorPreviewJson.present
           ? data.authorPreviewJson.value
           : this.authorPreviewJson,
@@ -807,6 +847,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
           ..write('editedAtMs: $editedAtMs, ')
           ..write('editNote: $editNote, ')
           ..write('clientTag: $clientTag, ')
+          ..write('clientTagUrl: $clientTagUrl, ')
           ..write('authorPreviewJson: $authorPreviewJson, ')
           ..write('rawHtml: $rawHtml, ')
           ..write('contentJson: $contentJson, ')
@@ -821,7 +862,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     siteId,
     postId,
     threadId,
@@ -833,6 +874,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     editedAtMs,
     editNote,
     clientTag,
+    clientTagUrl,
     authorPreviewJson,
     rawHtml,
     contentJson,
@@ -842,7 +884,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     changedAtMs,
     isDeleted,
     fetchedAtMs,
-  );
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -858,6 +900,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
           other.editedAtMs == this.editedAtMs &&
           other.editNote == this.editNote &&
           other.clientTag == this.clientTag &&
+          other.clientTagUrl == this.clientTagUrl &&
           other.authorPreviewJson == this.authorPreviewJson &&
           other.rawHtml == this.rawHtml &&
           other.contentJson == this.contentJson &&
@@ -881,6 +924,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
   final Value<int?> editedAtMs;
   final Value<String?> editNote;
   final Value<String?> clientTag;
+  final Value<String?> clientTagUrl;
   final Value<String?> authorPreviewJson;
   final Value<String> rawHtml;
   final Value<String> contentJson;
@@ -903,6 +947,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     this.editedAtMs = const Value.absent(),
     this.editNote = const Value.absent(),
     this.clientTag = const Value.absent(),
+    this.clientTagUrl = const Value.absent(),
     this.authorPreviewJson = const Value.absent(),
     this.rawHtml = const Value.absent(),
     this.contentJson = const Value.absent(),
@@ -926,6 +971,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     this.editedAtMs = const Value.absent(),
     this.editNote = const Value.absent(),
     this.clientTag = const Value.absent(),
+    this.clientTagUrl = const Value.absent(),
     this.authorPreviewJson = const Value.absent(),
     required String rawHtml,
     required String contentJson,
@@ -960,6 +1006,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     Expression<int>? editedAtMs,
     Expression<String>? editNote,
     Expression<String>? clientTag,
+    Expression<String>? clientTagUrl,
     Expression<String>? authorPreviewJson,
     Expression<String>? rawHtml,
     Expression<String>? contentJson,
@@ -983,6 +1030,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
       if (editedAtMs != null) 'edited_at_ms': editedAtMs,
       if (editNote != null) 'edit_note': editNote,
       if (clientTag != null) 'client_tag': clientTag,
+      if (clientTagUrl != null) 'client_tag_url': clientTagUrl,
       if (authorPreviewJson != null) 'author_preview_json': authorPreviewJson,
       if (rawHtml != null) 'raw_html': rawHtml,
       if (contentJson != null) 'content_json': contentJson,
@@ -1008,6 +1056,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     Value<int?>? editedAtMs,
     Value<String?>? editNote,
     Value<String?>? clientTag,
+    Value<String?>? clientTagUrl,
     Value<String?>? authorPreviewJson,
     Value<String>? rawHtml,
     Value<String>? contentJson,
@@ -1031,6 +1080,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
       editedAtMs: editedAtMs ?? this.editedAtMs,
       editNote: editNote ?? this.editNote,
       clientTag: clientTag ?? this.clientTag,
+      clientTagUrl: clientTagUrl ?? this.clientTagUrl,
       authorPreviewJson: authorPreviewJson ?? this.authorPreviewJson,
       rawHtml: rawHtml ?? this.rawHtml,
       contentJson: contentJson ?? this.contentJson,
@@ -1080,6 +1130,9 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     if (clientTag.present) {
       map['client_tag'] = Variable<String>(clientTag.value);
     }
+    if (clientTagUrl.present) {
+      map['client_tag_url'] = Variable<String>(clientTagUrl.value);
+    }
     if (authorPreviewJson.present) {
       map['author_preview_json'] = Variable<String>(authorPreviewJson.value);
     }
@@ -1127,6 +1180,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
           ..write('editedAtMs: $editedAtMs, ')
           ..write('editNote: $editNote, ')
           ..write('clientTag: $clientTag, ')
+          ..write('clientTagUrl: $clientTagUrl, ')
           ..write('authorPreviewJson: $authorPreviewJson, ')
           ..write('rawHtml: $rawHtml, ')
           ..write('contentJson: $contentJson, ')
@@ -16118,6 +16172,7 @@ typedef $$PostCacheTableTableCreateCompanionBuilder =
       Value<int?> editedAtMs,
       Value<String?> editNote,
       Value<String?> clientTag,
+      Value<String?> clientTagUrl,
       Value<String?> authorPreviewJson,
       required String rawHtml,
       required String contentJson,
@@ -16142,6 +16197,7 @@ typedef $$PostCacheTableTableUpdateCompanionBuilder =
       Value<int?> editedAtMs,
       Value<String?> editNote,
       Value<String?> clientTag,
+      Value<String?> clientTagUrl,
       Value<String?> authorPreviewJson,
       Value<String> rawHtml,
       Value<String> contentJson,
@@ -16215,6 +16271,11 @@ class $$PostCacheTableTableFilterComposer
 
   ColumnFilters<String> get clientTag => $composableBuilder(
     column: $table.clientTag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get clientTagUrl => $composableBuilder(
+    column: $table.clientTagUrl,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -16328,6 +16389,11 @@ class $$PostCacheTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get clientTagUrl => $composableBuilder(
+    column: $table.clientTagUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get authorPreviewJson => $composableBuilder(
     column: $table.authorPreviewJson,
     builder: (column) => ColumnOrderings(column),
@@ -16422,6 +16488,11 @@ class $$PostCacheTableTableAnnotationComposer
   GeneratedColumn<String> get clientTag =>
       $composableBuilder(column: $table.clientTag, builder: (column) => column);
 
+  GeneratedColumn<String> get clientTagUrl => $composableBuilder(
+    column: $table.clientTagUrl,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get authorPreviewJson => $composableBuilder(
     column: $table.authorPreviewJson,
     builder: (column) => column,
@@ -16510,6 +16581,7 @@ class $$PostCacheTableTableTableManager
                 Value<int?> editedAtMs = const Value.absent(),
                 Value<String?> editNote = const Value.absent(),
                 Value<String?> clientTag = const Value.absent(),
+                Value<String?> clientTagUrl = const Value.absent(),
                 Value<String?> authorPreviewJson = const Value.absent(),
                 Value<String> rawHtml = const Value.absent(),
                 Value<String> contentJson = const Value.absent(),
@@ -16532,6 +16604,7 @@ class $$PostCacheTableTableTableManager
                 editedAtMs: editedAtMs,
                 editNote: editNote,
                 clientTag: clientTag,
+                clientTagUrl: clientTagUrl,
                 authorPreviewJson: authorPreviewJson,
                 rawHtml: rawHtml,
                 contentJson: contentJson,
@@ -16556,6 +16629,7 @@ class $$PostCacheTableTableTableManager
                 Value<int?> editedAtMs = const Value.absent(),
                 Value<String?> editNote = const Value.absent(),
                 Value<String?> clientTag = const Value.absent(),
+                Value<String?> clientTagUrl = const Value.absent(),
                 Value<String?> authorPreviewJson = const Value.absent(),
                 required String rawHtml,
                 required String contentJson,
@@ -16578,6 +16652,7 @@ class $$PostCacheTableTableTableManager
                 editedAtMs: editedAtMs,
                 editNote: editNote,
                 clientTag: clientTag,
+                clientTagUrl: clientTagUrl,
                 authorPreviewJson: authorPreviewJson,
                 rawHtml: rawHtml,
                 contentJson: contentJson,

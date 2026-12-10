@@ -151,6 +151,29 @@ final class LocalMemoryHit {
   final String? artifactId;
 }
 
+/// Pure-local cached snapshot for an internal thread link card (zero network I/O).
+final class CachedThreadLinkMeta {
+  const CachedThreadLinkMeta({
+    required this.threadId,
+    required this.title,
+    required this.boardId,
+    required this.authorName,
+    required this.replyCount,
+    this.opExcerpt,
+    this.lastReadPostId,
+    this.lastReadFloor,
+  });
+
+  final String threadId;
+  final String title;
+  final String boardId;
+  final String authorName;
+  final int replyCount;
+  final String? opExcerpt;
+  final String? lastReadPostId;
+  final int? lastReadFloor;
+}
+
 /// Local-first SWR + Drift-reactive repository for threads, posts, read states, and snapshots.
 class ForumRepository {
   ForumRepository({
@@ -1421,6 +1444,97 @@ class ForumRepository {
     );
   }
 
+  /// Batch-loads local-only metadata, OP excerpt, and reading breakpoint for
+  /// referenced thread IDs (strictly zero network requests).
+  Future<Map<String, CachedThreadLinkMeta>> loadCachedThreadLinkMetas(
+    Iterable<String> threadIds,
+  ) async {
+    final allIds = threadIds
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    if (allIds.isEmpty) return const <String, CachedThreadLinkMeta>{};
+    // Cap batch size well below SQLITE_MAX_VARIABLE_NUMBER (999) for safety.
+    final ids = allIds.length > 100 ? allIds.sublist(0, 100) : allIds;
+
+    final metaRows = await (db.select(
+      db.threadMetaTable,
+    )..where((t) => t.siteId.equals(siteId) & t.threadId.isIn(ids))).get();
+    if (metaRows.isEmpty) return const <String, CachedThreadLinkMeta>{};
+
+    final foundIds = metaRows.map((r) => r.threadId).toList(growable: false);
+    final readRows = await (db.select(
+      db.readStateTable,
+    )..where((t) => t.siteId.equals(siteId) & t.threadId.isIn(foundIds))).get();
+    final readByTid = <String, ReadStateRow>{
+      for (final row in readRows) row.threadId: row,
+    };
+
+    // Fetch OP post plain_text (floor == 1) and any referenced lastReadPostId floor.
+    final wantedLastPostIds = readRows
+        .map((r) => r.lastReadPostId)
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toSet();
+
+    final opRows =
+        await (db.select(db.postCacheTable)..where(
+              (t) =>
+                  t.siteId.equals(siteId) &
+                  t.threadId.isIn(foundIds) &
+                  t.floor.equals(1) &
+                  t.isDeleted.equals(false),
+            ))
+            .get();
+    final opExcerptByTid = <String, String>{};
+    for (final row in opRows) {
+      final raw = row.plainText.isNotEmpty
+          ? row.plainText
+          : ContentCodec.decode(row.contentJson).plainText();
+      final clean = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (clean.isNotEmpty) {
+        final runes = clean.runes.toList();
+        opExcerptByTid[row.threadId] = runes.length <= 120
+            ? clean
+            : '${String.fromCharCodes(runes.take(120))}…';
+      }
+    }
+
+    final lastReadFloorByPostId = <String, int>{};
+    if (wantedLastPostIds.isNotEmpty) {
+      final postRows =
+          await (db.select(db.postCacheTable)..where(
+                (t) =>
+                    t.siteId.equals(siteId) &
+                    t.postId.isIn(wantedLastPostIds.toList(growable: false)),
+              ))
+              .get();
+      for (final row in postRows) {
+        if (row.floor != null) {
+          lastReadFloorByPostId[row.postId] = row.floor!;
+        }
+      }
+    }
+
+    final out = <String, CachedThreadLinkMeta>{};
+    for (final row in metaRows) {
+      final read = readByTid[row.threadId];
+      final lastPid = read?.lastReadPostId;
+      out[row.threadId] = CachedThreadLinkMeta(
+        threadId: row.threadId,
+        title: row.title,
+        boardId: row.boardId,
+        authorName: row.authorName,
+        replyCount: row.replyCount,
+        opExcerpt: opExcerptByTid[row.threadId],
+        lastReadPostId: lastPid,
+        lastReadFloor: lastPid == null ? null : lastReadFloorByPostId[lastPid],
+      );
+    }
+    return out;
+  }
+
   /// Loads stat snapshots for velocity calculation in Hot Radar.
   Future<Map<String, List<ThreadStatPoint>>> loadStatSnapshots(
     List<String> threadIds, {
@@ -1816,6 +1930,7 @@ class ForumRepository {
                 ),
                 editNote: Value<String?>(post.editNote),
                 clientTag: Value<String?>(post.clientTag),
+                clientTagUrl: Value<String?>(post.clientTagUrl),
                 authorPreviewJson: post.authorPreview == null
                     ? const Value.absent()
                     : Value(jsonEncode(post.authorPreview!.toJson())),
@@ -2019,6 +2134,7 @@ class ForumRepository {
               ),
               editNote: Value<String?>(reparsed.editNote),
               clientTag: Value<String?>(reparsed.clientTag),
+              clientTagUrl: Value<String?>(reparsed.clientTagUrl),
             ),
           );
       return Post(
@@ -2036,6 +2152,7 @@ class ForumRepository {
         editNote: reparsed.editNote,
         content: reparsed.content,
         clientTag: reparsed.clientTag,
+        clientTagUrl: reparsed.clientTagUrl,
         rawHtml: row.rawHtml,
         contentHash: reparsed.contentHash,
         changedAt: row.changedAtMs == null
@@ -2065,6 +2182,7 @@ class ForumRepository {
       editNote: row.editNote,
       content: ContentCodec.decode(row.contentJson),
       clientTag: row.clientTag,
+      clientTagUrl: row.clientTagUrl,
       rawHtml: row.rawHtml,
       contentHash: row.contentHash,
       changedAt: row.changedAtMs == null

@@ -17,6 +17,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/ai_task_orchestrator.dart';
 import '../../core/avatar_cache.dart';
 import '../../core/external_ai_handoff.dart';
+import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
 import '../../core/network_policy_monitor.dart';
 import '../../core/settings_state.dart';
@@ -176,6 +177,37 @@ class _ReaderPageIndex {
     return _cachedReplyTargets ??= repository
         .loadCachedPostsByIds(threadId, _missingReplyIds)
         .catchError((Object _) => const <String, Post>{});
+  }
+
+  Future<Map<String, CachedThreadLinkMeta>>? _cachedLinkMetas;
+  bool _scannedLinkMetas = false;
+
+  Future<Map<String, CachedThreadLinkMeta>>? cachedLinkMetas(
+    ForumRepository repository,
+    ForumLinkTarget? Function(String rawUrl) resolveLink,
+  ) {
+    if (_scannedLinkMetas) return _cachedLinkMetas;
+    _scannedLinkMetas = true;
+    final ids = <String>{};
+    for (final post in posts) {
+      if (post.isDeleted) continue;
+      for (final block in post.content.blocks) {
+        if (block is! TextBlock) continue;
+        for (final inline in block.inlines) {
+          if (inline is! TextRun) continue;
+          final url = inline.href ?? inline.text.trim();
+          if (url.isEmpty) continue;
+          final target = resolveLink(url);
+          if (target is ThreadLinkTarget) {
+            ids.add(target.threadId);
+          }
+        }
+      }
+    }
+    if (ids.isEmpty) return null;
+    return _cachedLinkMetas = repository
+        .loadCachedThreadLinkMetas(ids)
+        .catchError((Object _) => const <String, CachedThreadLinkMeta>{});
   }
 }
 
@@ -935,6 +967,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _scrollController.addListener(_onScroll);
     _listController.addListener(_scheduleReadingPositionUpdate);
     _showReturnToCollections = widget.selection.returnToCollections;
+    if (widget.selection.filterAuthorId != null &&
+        widget.selection.filterAuthorId!.isNotEmpty) {
+      _filterAuthorId = widget.selection.filterAuthorId;
+      _filterAuthorName = 'UID ${widget.selection.filterAuthorId}';
+    }
     _watchThreadSummary();
     _watchThreadNotes();
     _watchThreadHighlights();
@@ -1847,6 +1884,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     if (changedThread ||
         oldWidget.selection.locator != widget.selection.locator ||
         oldWidget.selection.openReplies != widget.selection.openReplies ||
+        oldWidget.selection.filterAuthorId != widget.selection.filterAuthorId ||
         (widget.selection.openReplies &&
             oldWidget.selection != widget.selection)) {
       if (changedThread || widget.selection.openReplies) {
@@ -1880,7 +1918,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _chrome.value = (showTitle: false, hidden: false);
       _lastScrollPixels = 0;
       _filterOrigin = null;
-      _filterAuthorId = null;
+      _filterAuthorId = widget.selection.filterAuthorId;
       _filterAuthorName = null;
       _filterSavedOnly = false;
       _jumpBackTimer?.cancel();
@@ -3294,11 +3332,141 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     );
   }
 
+  ReaderHistoryEntry _currentHistoryEntry() {
+    final visibleId = _lastVisiblePostId;
+    final locator = (visibleId != null && visibleId.isNotEmpty)
+        ? ContainingPost(visibleId)
+        : widget.selection.locator;
+    return ReaderHistoryEntry(
+      selection: ThreadSelection(
+        threadId: widget.selection.threadId,
+        locator: locator,
+        initialTitle: _title.isNotEmpty
+            ? _title
+            : widget.selection.initialTitle,
+        boardId: _boardId.isNotEmpty ? _boardId : widget.selection.boardId,
+        authorName: widget.selection.authorName,
+        replyCount: widget.selection.replyCount,
+      ),
+      title: _title.isNotEmpty
+          ? _title
+          : (widget.selection.initialTitle ?? '#${widget.selection.threadId}'),
+      floor: _readingPosition.value.floor,
+    );
+  }
+
   void _openReferencedThread(String threadId, String postId) {
     unawaited(HapticFeedback.selectionClick());
+    if (widget.isWide) {
+      ref
+          .read(readerHistoryStackProvider.notifier)
+          .push(_currentHistoryEntry());
+    }
     widget.onOpenThread?.call(
-      ThreadSelection(threadId: threadId, locator: ContainingPost(postId)),
+      ThreadSelection(
+        threadId: threadId,
+        locator: ContainingPost(postId),
+        spotlightOnEnter: true,
+      ),
     );
+  }
+
+  Future<void> _navigateSameThreadTarget(ThreadLinkTarget target) async {
+    if (target.authorId != null && target.authorId!.isNotEmpty) {
+      setState(() {
+        _filterAuthorId = target.authorId;
+        _filterAuthorName = null;
+      });
+    }
+    if (target.lastPage) {
+      await _loadAnchor(const LastPage(), force: true, navigate: true);
+      return;
+    }
+    if (target.page != null && target.page! >= 1) {
+      await _loadAnchor(PageNumber(target.page!), force: false, navigate: true);
+      return;
+    }
+    // Bare link to the same thread: jump gently to top or stay in place.
+    if (_scrollController.hasClients) {
+      unawaited(
+        _scrollController.animateTo(
+          0,
+          duration: DejavuMotion.standard(context),
+          curve: DejavuMotion.standardCurve,
+        ),
+      );
+    }
+  }
+
+  void _openForumOrExternalUrl(
+    String rawUrl, {
+    required Post sourcePost,
+    String sourceLabel = '正文链接',
+    ForumLinkOpenMode mode = ForumLinkOpenMode.peek,
+    CachedThreadLinkMeta? cachedMeta,
+  }) {
+    unawaited(
+      handleForumOrExternalUrl(
+        context,
+        ref,
+        rawUrl,
+        mode: mode,
+        currentThreadId: widget.selection.threadId,
+        onLocateSameThreadPost: (pid) => locatePost(
+          pid,
+          sourcePostId: sourcePost.id,
+          sourceFloor: sourcePost.floor,
+        ),
+        onNavigateSameThread: _navigateSameThreadTarget,
+        pushOrigin: widget.isWide ? _currentHistoryEntry() : null,
+        onOpenThreadOverride: widget.onOpenThread,
+        sourceLabel: sourceLabel,
+        cachedMeta: cachedMeta,
+        imageWidgetBuilder: widget.imageWidgetBuilder,
+        galleryImageBuilder: widget.galleryImageBuilder,
+      ),
+    );
+  }
+
+  void _openResolvedForumLink(
+    ForumLinkTarget target, {
+    required Post sourcePost,
+    required ForumLinkOpenMode mode,
+    CachedThreadLinkMeta? cachedMeta,
+    String sourceLabel = '正文站内引用',
+  }) {
+    unawaited(
+      openResolvedForumLink(
+        context,
+        ref,
+        target,
+        mode: mode,
+        currentThreadId: widget.selection.threadId,
+        onLocateSameThreadPost: (pid) => locatePost(
+          pid,
+          sourcePostId: sourcePost.id,
+          sourceFloor: sourcePost.floor,
+        ),
+        onNavigateSameThread: _navigateSameThreadTarget,
+        pushOrigin: widget.isWide ? _currentHistoryEntry() : null,
+        onOpenThreadOverride: widget.onOpenThread,
+        sourceLabel: sourceLabel,
+        cachedMeta: cachedMeta,
+        imageWidgetBuilder: widget.imageWidgetBuilder,
+        galleryImageBuilder: widget.galleryImageBuilder,
+      ),
+    );
+  }
+
+  void _navigateBackInReaderHistory() {
+    final prev = ref.read(readerHistoryStackProvider.notifier).pop();
+    if (prev == null) return;
+    unawaited(HapticFeedback.selectionClick());
+    if (widget.onOpenThread != null) {
+      widget.onOpenThread!(prev.selection);
+    } else {
+      ref.read(selectedThreadProvider.notifier).select(prev.selection);
+    }
   }
 
   ImageFloorActions _imageFloorActions(Post post, bool aiEnabled) {
@@ -3402,6 +3570,16 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final unreadThreadAiTask = aiState.unreadCompletedTaskForThread(threadId);
     final cachedReplyTargets = _index.cachedReplyTargets(
       ref.watch(forumRepositoryProvider),
+    );
+    final catalog = ref.watch(boardCatalogProvider);
+    final adapterForLinks = ref.watch(forumAdapterProvider);
+    ForumLinkTarget? resolveLink(String rawUrl) =>
+        adapterForLinks is ForumLinkResolver
+        ? (adapterForLinks as ForumLinkResolver).resolveForumLink(rawUrl)
+        : null;
+    final cachedLinkMetas = _index.cachedLinkMetas(
+      ref.watch(forumRepositoryProvider),
+      resolveLink,
     );
     final loadingPrevious = _loadingPages.contains(_minLoadedPage - 1);
 
@@ -3693,6 +3871,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           backgroundColor: headerBg,
                           avatarProvider: avatarProvider,
                           onTapAuthor: () => _openAuthorDossier(post),
+                          onTapClientTagUrl: post.clientTagUrl == null
+                              ? null
+                              : () => _openForumOrExternalUrl(
+                                  post.clientTagUrl!,
+                                  sourcePost: post,
+                                  sourceLabel: '客户端标签',
+                                ),
                           onReplyFloor: _supportsPosting && !post.isDeleted
                               ? () => _openReplyComposer(
                                   targetPost: post,
@@ -3865,6 +4050,29 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         onOpenThreadPost: widget.onOpenThread == null
                             ? null
                             : _openReferencedThread,
+                        onOpenUrl: (url) => _openForumOrExternalUrl(
+                          url,
+                          sourcePost: post,
+                          sourceLabel: '正文链接',
+                        ),
+                        forumLinkEnvironment: (
+                          resolveLink: resolveLink,
+                          cachedThreadMetas: cachedLinkMetas,
+                          boardLabel: catalog.label,
+                          onPeekLink: (target, meta) => _openResolvedForumLink(
+                            target,
+                            sourcePost: post,
+                            mode: ForumLinkOpenMode.peek,
+                            cachedMeta: meta,
+                          ),
+                          onOpenLinkDirect: (target, meta) =>
+                              _openResolvedForumLink(
+                                target,
+                                sourcePost: post,
+                                mode: ForumLinkOpenMode.direct,
+                                cachedMeta: meta,
+                              ),
+                        ),
                         onOpenImage: (tag, _) => _openGalleryAt(tag, allPosts),
                         onOpenReplyImage: (tag, target, prefix) =>
                             _openGalleryAt(tag, [target], tagPrefix: prefix),
@@ -3881,6 +4089,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                               !post.isDeleted)
                           ? () => widget.onAskFloor!(post)
                           : null,
+                      onTapClientTagUrl: post.clientTagUrl == null
+                          ? null
+                          : () => _openForumOrExternalUrl(
+                              post.clientTagUrl!,
+                              sourcePost: post,
+                              sourceLabel: '客户端标签',
+                            ),
                       onTapAuthor: () => _openAuthorDossier(post),
                     );
                   },
@@ -4072,6 +4287,29 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         onOpenThreadPost: widget.onOpenThread == null
                             ? null
                             : _openReferencedThread,
+                        onOpenUrl: (url) => _openForumOrExternalUrl(
+                          url,
+                          sourcePost: post,
+                          sourceLabel: '正文链接',
+                        ),
+                        forumLinkEnvironment: (
+                          resolveLink: resolveLink,
+                          cachedThreadMetas: cachedLinkMetas,
+                          boardLabel: catalog.label,
+                          onPeekLink: (target, meta) => _openResolvedForumLink(
+                            target,
+                            sourcePost: post,
+                            mode: ForumLinkOpenMode.peek,
+                            cachedMeta: meta,
+                          ),
+                          onOpenLinkDirect: (target, meta) =>
+                              _openResolvedForumLink(
+                                target,
+                                sourcePost: post,
+                                mode: ForumLinkOpenMode.direct,
+                                cachedMeta: meta,
+                              ),
+                        ),
                         onOpenImage: (tag, _) => _openGalleryAt(tag, allPosts),
                         onOpenReplyImage: (tag, target, prefix) =>
                             _openGalleryAt(tag, [target], tagPrefix: prefix),
@@ -4094,6 +4332,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                               mode: ReplyTargetMode.quote,
                             )
                           : null,
+                      onTapClientTagUrl: post.clientTagUrl == null
+                          ? null
+                          : () => _openForumOrExternalUrl(
+                              post.clientTagUrl!,
+                              sourcePost: post,
+                              sourceLabel: '客户端标签',
+                            ),
                       onAskFloor: floorActions.askAi,
                       onTapAuthor: () => _openAuthorDossier(post),
                       trailing: trailingWidgets.isEmpty
@@ -4392,6 +4637,75 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                   ),
                                   const SizedBox(width: 2),
                                 ],
+                                if (widget.isWide)
+                                  Builder(
+                                    builder: (ctx) {
+                                      final history = ref.watch(
+                                        readerHistoryStackProvider,
+                                      );
+                                      if (history.isEmpty) {
+                                        return const SizedBox.shrink();
+                                      }
+                                      final prev = history.last;
+                                      return Padding(
+                                        padding: const EdgeInsets.only(
+                                          right: 6,
+                                        ),
+                                        child: Tooltip(
+                                          message: '返回原帖：${prev.title} (Alt+←)',
+                                          child: InkWell(
+                                            key: const Key(
+                                              'reader_history_back_btn',
+                                            ),
+                                            onTap: _navigateBackInReaderHistory,
+                                            borderRadius: BorderRadius.circular(
+                                              DejavuThemeTokens.rXs,
+                                            ),
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 8,
+                                                    vertical: 5,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: tokens.accentPrimarySoft,
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                      DejavuThemeTokens.rXs,
+                                                    ),
+                                                border: Border.all(
+                                                  color: tokens
+                                                      .accentPrimaryBorder,
+                                                ),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: <Widget>[
+                                                  Icon(
+                                                    FLucideIcons.arrowLeft,
+                                                    size: 13,
+                                                    color: tokens.accentPrimary,
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Text(
+                                                    '返回原帖',
+                                                    style: type.metaMono
+                                                        .copyWith(
+                                                          fontSize: 11,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                          color: tokens
+                                                              .accentPrimary,
+                                                        ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
                                 // Scroll-linked dynamic thread title + clickable folio scrubber
                                 Expanded(
                                   child: InkWell(
@@ -6273,6 +6587,7 @@ class _FloorBylineHeader extends StatelessWidget {
     required this.backgroundColor,
     required this.avatarProvider,
     this.onTapAuthor,
+    this.onTapClientTagUrl,
     this.onReplyFloor,
     this.isBookmarked = false,
     this.hasNote = false,
@@ -6286,6 +6601,7 @@ class _FloorBylineHeader extends StatelessWidget {
   final Color backgroundColor;
   final ImageProvider<Object>? avatarProvider;
   final VoidCallback? onTapAuthor;
+  final VoidCallback? onTapClientTagUrl;
   final VoidCallback? onReplyFloor;
   final bool isBookmarked;
   final bool hasNote;
@@ -6375,19 +6691,9 @@ class _FloorBylineHeader extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 2),
-                Tooltip(
-                  message: _formatFullPostTimestamp(post.postedAt),
-                  child: Text(
-                    <String>[
-                      _formatRelativePostTimestamp(post.postedAt),
-                      if (post.clientTag != null && post.clientTag!.isNotEmpty)
-                        post.clientTag!,
-                      if (post.editNote != null || post.editedAt != null) '已编辑',
-                    ].join(' · '),
-                    style: type.metaMono.copyWith(fontSize: 11),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                _FloorMetaSubtitleRow(
+                  post: post,
+                  onTapClientTagUrl: onTapClientTagUrl,
                 ),
               ],
             ),
@@ -6469,6 +6775,107 @@ class _FloorBylineHeader extends StatelessWidget {
   }
 }
 
+/// Renders `relativeTime · clientTag · 已编辑` under the floor author name,
+/// preserving low-key tap-to-peek interactivity when [post.clientTagUrl] is
+/// present without adding visual noise.
+class _FloorMetaSubtitleRow extends StatefulWidget {
+  const _FloorMetaSubtitleRow({required this.post, this.onTapClientTagUrl});
+
+  final Post post;
+  final VoidCallback? onTapClientTagUrl;
+
+  @override
+  State<_FloorMetaSubtitleRow> createState() => _FloorMetaSubtitleRowState();
+}
+
+class _FloorMetaSubtitleRowState extends State<_FloorMetaSubtitleRow> {
+  bool _hoveredTag = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final baseStyle = type.metaMono.copyWith(fontSize: 11);
+    final post = widget.post;
+    final hasTag = post.clientTag != null && post.clientTag!.isNotEmpty;
+    final hasEdited = post.editNote != null || post.editedAt != null;
+    final canTapTag = hasTag && widget.onTapClientTagUrl != null;
+
+    if (!canTapTag) {
+      return Tooltip(
+        message: _formatFullPostTimestamp(post.postedAt),
+        child: Text(
+          <String>[
+            _formatRelativePostTimestamp(post.postedAt),
+            if (hasTag) post.clientTag!,
+            if (hasEdited) '已编辑',
+          ].join(' · '),
+          style: baseStyle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      );
+    }
+
+    return Row(
+      children: <Widget>[
+        Flexible(
+          flex: 2,
+          child: Tooltip(
+            message: _formatFullPostTimestamp(post.postedAt),
+            child: Text(
+              _formatRelativePostTimestamp(post.postedAt),
+              style: baseStyle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+        Text(' · ', style: baseStyle),
+        Flexible(
+          flex: 3,
+          child: Tooltip(
+            message: '点击速览 ${post.clientTag!} 客户端帖',
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              onEnter: (_) => setState(() => _hoveredTag = true),
+              onExit: (_) => setState(() => _hoveredTag = false),
+              child: GestureDetector(
+                key: ValueKey<String>('floor_client_tag_${post.id}'),
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onTapClientTagUrl,
+                child: Text(
+                  post.clientTag!,
+                  style: baseStyle.copyWith(
+                    color: _hoveredTag ? tokens.accentPrimary : tokens.inkMuted,
+                    decoration: TextDecoration.underline,
+                    decorationStyle: TextDecorationStyle.dotted,
+                    decorationColor: _hoveredTag
+                        ? tokens.accentPrimary
+                        : tokens.borderStrong,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (hasEdited)
+          Flexible(
+            flex: 1,
+            child: Text(
+              ' · 已编辑',
+              style: baseStyle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class _FloorCard extends StatelessWidget {
   const _FloorCard({
     required this.postIndex,
@@ -6498,6 +6905,7 @@ class _FloorCard extends StatelessWidget {
     this.onQuoteFloor,
     this.onAskFloor,
     this.onTapAuthor,
+    this.onTapClientTagUrl,
     this.trailing,
     this.dimmedByColorFocus = false,
   });
@@ -6529,6 +6937,7 @@ class _FloorCard extends StatelessWidget {
   final VoidCallback? onQuoteFloor;
   final VoidCallback? onAskFloor;
   final VoidCallback? onTapAuthor;
+  final VoidCallback? onTapClientTagUrl;
   final Widget? trailing;
   final bool dimmedByColorFocus;
 
@@ -6714,6 +7123,7 @@ class _FloorCard extends StatelessWidget {
                     backgroundColor: headerBg,
                     avatarProvider: avatarProvider,
                     onTapAuthor: onTapAuthor,
+                    onTapClientTagUrl: onTapClientTagUrl,
                     onReplyFloor: onReplyFloor,
                     isBookmarked: savedNote?.explicitBookmark ?? false,
                     hasNote: savedNote?.hasNote ?? false,

@@ -10,6 +10,7 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:forum_core/forum_core.dart';
 
+import 'forum_link_parser.dart';
 import 'favorites_parser.dart';
 import 'gbk.dart';
 import 'http_client_factory.dart';
@@ -29,7 +30,8 @@ class Discuz7Adapter
         UserProfileAdapter,
         SearchForumAdapter,
         FavoriteForumAdapter,
-        BoardCatalogSource {
+        BoardCatalogSource,
+        ForumLinkResolver {
   Discuz7Adapter({
     BoardCatalog? catalog,
     this.tradeEnabled,
@@ -75,6 +77,9 @@ class Discuz7Adapter
   @override
   String get displayName => catalog.displayName;
 
+  @override
+  ForumLinkTarget? resolveForumLink(String rawUrl) =>
+      DiscuzForumLinkParser.parse(rawUrl, baseUri: baseUri);
   @override
   Set<ForumCapability> get capabilities => const <ForumCapability>{
     ForumCapability.passwordLogin,

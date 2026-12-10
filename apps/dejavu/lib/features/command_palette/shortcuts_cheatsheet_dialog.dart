@@ -118,6 +118,7 @@ class ShortcutsCheatsheetDialog extends StatelessWidget {
                                 ('Shift+G', '跳至最新末页'),
                                 ('Shift+R', '打开快速回复书写坞'),
                                 ('S', '展开 / 折叠 AI 摘要侧栏'),
+                                ('Alt+←', '返回上一篇跳转前的原帖'),
                               ],
                             ),
                             SizedBox(height: 18),

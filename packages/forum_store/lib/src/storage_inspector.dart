@@ -232,6 +232,7 @@ class StorageInspector {
                 editedAtMs: Value(reparsed.editedAt?.millisecondsSinceEpoch),
                 editNote: Value(reparsed.editNote),
                 clientTag: Value(reparsed.clientTag),
+                clientTagUrl: Value(reparsed.clientTagUrl),
               ),
             );
     if (changed != 1) throw StateError('楼层缓存已变化，请重新预览');
@@ -293,6 +294,7 @@ extension InspectablePost on PostCacheRow {
     rawHtml: rawHtml,
     contentHash: contentHash,
     clientTag: clientTag,
+    clientTagUrl: clientTagUrl,
     editNote: editNote,
     isDeleted: isDeleted,
     editedAt: editedAtMs == null

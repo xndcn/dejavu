@@ -1390,6 +1390,76 @@ void main() {
           expect(withDeleted[4]![1].isDeleted, isTrue);
         },
       );
+
+      test(
+        'loadCachedThreadLinkMetas returns local meta, OP excerpt, and reading breakpoint with zero network calls',
+        () async {
+          adapter.onList = (boardId, page, mode) async => ThreadListPage(
+            boardId: boardId,
+            page: page,
+            totalPages: 1,
+            threads: <ThreadSummary>[
+              ThreadSummary(
+                id: '3475706',
+                boardId: '2',
+                title: '有哪些让你好感度差的品牌？',
+                authorName: 'alice',
+                authorId: '1',
+                createdDate: DateTime.utc(2026, 12, 3),
+                replyCount: 47,
+                viewCount: 900,
+                lastPostAt: DateTime.utc(2026, 12, 4),
+                lastPosterName: 'bob',
+              ),
+            ],
+          );
+          await repo.refreshThreadList('2');
+          adapter.onPage = (tid, at) async => ThreadPage(
+            threadId: tid,
+            title: '有哪些让你好感度差的品牌？',
+            boardId: '2',
+            page: 1,
+            totalPages: 1,
+            posts: <Post>[
+              _makePost(1, '我抛砖引玉：小天鹅洗烘套装旋钮坏了。', floor: 1).copyWith(
+                clientTag: 'Re:Source',
+                clientTagUrl:
+                    'https://www.4d4y.com/forum/viewthread.php?tid=3419373',
+              ),
+              _makePost(14, '追觅主电机过保就坏。', floor: 14),
+            ],
+          );
+          await repo.refreshThreadPage('3475706', const PageNumber(1));
+          await repo.saveReadProgress(
+            threadId: '3475706',
+            lastReadPostId: '14',
+            lastReadSortKey: 14,
+            lastReadReplyCount: 47,
+          );
+
+          final callsBefore = adapter.pageCalls + adapter.listCalls;
+          final metas = await repo.loadCachedThreadLinkMetas(<String>[
+            '3475706',
+            '9999999',
+          ]);
+          expect(adapter.pageCalls + adapter.listCalls, callsBefore);
+          expect(metas.keys, <String>['3475706']);
+          final meta = metas['3475706']!;
+          expect(meta.title, '有哪些让你好感度差的品牌？');
+          expect(meta.boardId, '2');
+          expect(meta.replyCount, 47);
+          expect(meta.opExcerpt, contains('小天鹅'));
+          expect(meta.lastReadPostId, '14');
+          expect(meta.lastReadFloor, 14);
+
+          // Verify clientTagUrl round-tripped through post_cache.
+          final cachedPages = await repo.loadCachedThreadPages('3475706');
+          expect(
+            cachedPages[1]!.first.clientTagUrl,
+            'https://www.4d4y.com/forum/viewthread.php?tid=3419373',
+          );
+        },
+      );
     },
   );
 }

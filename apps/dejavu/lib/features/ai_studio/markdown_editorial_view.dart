@@ -2,8 +2,12 @@ import 'dart:async';
 
 import 'package:ai_core/ai_core.dart' show extractWebDomain;
 import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/providers.dart';
+import '../../core/forum_link_router.dart';
 import 'ai_studio_ui_bridge.dart';
 
 /// Renders structured AI Markdown (headings `##`, bullet items, bold/italic/code,
@@ -84,6 +88,52 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
   static final RegExp _tokenRegex = RegExp(
     r'(\*\*[^*]+\*\*|`[^`]+`|\[([^\]]+)\]\((https?://[^\s)]+)\)|\[(\d+)\]|\[(T\d+)\]|\[(W\d+)\]|\[(P\d+)\])',
   );
+
+  ProviderContainer? _maybeContainer() {
+    try {
+      return ProviderScope.containerOf(context, listen: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  ForumLinkTarget? _tryResolveForumLink(String rawUrl) {
+    final container = _maybeContainer();
+    if (container == null) return null;
+    try {
+      final adapter = container.read(forumAdapterProvider);
+      if (adapter is ForumLinkResolver) {
+        return (adapter as ForumLinkResolver).resolveForumLink(rawUrl);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  void _openForumTarget(ForumLinkTarget target) {
+    final container = _maybeContainer();
+    if (container == null) return;
+    final activeSelection = container.read(selectedThreadProvider);
+    final isWide =
+        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+    final pushOrigin = (isWide && activeSelection != null)
+        ? ReaderHistoryEntry(
+            selection: activeSelection,
+            title:
+                activeSelection.initialTitle ?? '#${activeSelection.threadId}',
+          )
+        : null;
+    unawaited(
+      openResolvedForumLinkWithContainer(
+        context,
+        container,
+        target,
+        mode: ForumLinkOpenMode.peek,
+        currentThreadId: activeSelection?.threadId,
+        pushOrigin: pushOrigin,
+        sourceLabel: 'AI 引用链接',
+      ),
+    );
+  }
 
   EditorialCitationData? _findCitationByUrl(String url) {
     final trimmed = url.trim();
@@ -438,23 +488,45 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
 
       if (linkLabel != null && linkUrl != null) {
         final matched = _findCitationByUrl(linkUrl);
+        final forumTarget = _tryResolveForumLink(linkUrl);
         final domain = extractWebDomain(linkUrl);
         final chipData =
             matched ??
-            EditorialCitationData(
-              key: linkUrl,
-              voice: EditorialCitationVoice.web,
-              code: '↗',
-              contextLabel: linkLabel.trim().isNotEmpty
-                  ? linkLabel.trim()
-                  : domain,
-              title: linkLabel.trim().isNotEmpty ? linkLabel.trim() : domain,
-              meta: linkUrl,
-              primaryActionLabel: '在浏览器打开 ↗',
-              onPrimaryAction: () =>
-                  unawaited(launchExternalCitationUrl(linkUrl)),
-            );
+            (forumTarget != null
+                ? EditorialCitationData(
+                    key: linkUrl,
+                    voice: EditorialCitationVoice.thread,
+                    code: '¶',
+                    contextLabel: linkLabel.trim().isNotEmpty
+                        ? linkLabel.trim()
+                        : '站内链接',
+                    title: linkLabel.trim().isNotEmpty
+                        ? linkLabel.trim()
+                        : domain,
+                    meta: linkUrl,
+                    primaryActionLabel: '应用内速览',
+                    onPrimaryAction: () => _openForumTarget(forumTarget),
+                  )
+                : EditorialCitationData(
+                    key: linkUrl,
+                    voice: EditorialCitationVoice.web,
+                    code: '↗',
+                    contextLabel: linkLabel.trim().isNotEmpty
+                        ? linkLabel.trim()
+                        : domain,
+                    title: linkLabel.trim().isNotEmpty
+                        ? linkLabel.trim()
+                        : domain,
+                    meta: linkUrl,
+                    primaryActionLabel: '在浏览器打开 ↗',
+                    onPrimaryAction: () =>
+                        unawaited(launchExternalCitationUrl(linkUrl)),
+                  ));
         void handleTap() {
+          if (forumTarget != null) {
+            _openForumTarget(forumTarget);
+            return;
+          }
           if (widget.onSelectCitation != null) {
             widget.onSelectCitation!(chipData);
             return;
@@ -480,8 +552,10 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
 
         final chip = AiCitationChip(
           label: chipData.contextLabel,
-          voice: EditorialCitationVoice.web,
-          code: '↗',
+          voice: forumTarget != null
+              ? EditorialCitationVoice.thread
+              : EditorialCitationVoice.web,
+          code: forumTarget != null ? '¶' : '↗',
           contextLabel: chipData.contextLabel,
           onTap: handleTap,
         );

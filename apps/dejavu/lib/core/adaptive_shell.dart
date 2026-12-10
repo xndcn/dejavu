@@ -191,7 +191,7 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
             )
           : KeyedSubtree(
               key: ValueKey<String>(
-                'detail_${selection.threadId}_${selection.locator}_${selection.openReplies}',
+                'detail_${selection.threadId}_${selection.locator}_${selection.openReplies}_${selection.filterAuthorId ?? ''}',
               ),
               child: readerBuilder(context, selection),
             ),

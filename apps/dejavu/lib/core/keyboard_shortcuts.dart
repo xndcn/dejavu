@@ -132,6 +132,26 @@ class _DejavuKeyboardShortcutsLayerState
       }
     }
 
+    // Alt+Left navigates back through the desktop reader cross-thread history stack
+    // only when actively viewing a thread in the primary reader tab with no overlays.
+    if (HardwareKeyboard.instance.isAltPressed &&
+        !ctrlOrMeta &&
+        !shift &&
+        key == LogicalKeyboardKey.arrowLeft &&
+        !modalOpen &&
+        onWorkspace &&
+        !EditorialEffortSelector.hasActivePopover &&
+        !DesktopTitleBarAiPill.hasActivePopover &&
+        !isEditableTextFocused() &&
+        ref.read(activeNavTabProvider) == 0 &&
+        ref.read(selectedThreadProvider) != null &&
+        ref.read(readerHistoryStackProvider).isNotEmpty) {
+      ref
+          .read(forumLinkNavigationHandleProvider)
+          .navigateBackInReaderHistory
+          ?.call();
+      return true;
+    }
     // Esc strict peel-back order:
     // 1. Floating popovers (Effort / Desktop AI Queue) -> Minimap scrub -> HUD -> Modal -> Input unfocus -> Hub -> AI Pane -> Thread.
     if (key == LogicalKeyboardKey.escape) {
@@ -209,10 +229,10 @@ class _DejavuKeyboardShortcutsLayerState
         return true;
       }
       if (onWorkspace && ref.read(selectedThreadProvider) != null) {
+        ref.read(readerHistoryStackProvider.notifier).clear();
         ref.read(selectedThreadProvider.notifier).select(null);
         return true;
       }
-      return false;
     }
 
     // Focus-safety iron rule: NEVER intercept single-key shortcuts while typing!

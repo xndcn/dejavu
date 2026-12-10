@@ -107,6 +107,7 @@ abstract final class DiscuzThreadPageParser {
           editNote: parsed.editNote,
           content: parsed.content,
           clientTag: parsed.clientTag,
+          clientTagUrl: parsed.clientTagUrl,
           rawHtml: rawHtmlBuffer.toString(),
           contentHash: contentHash,
           authorPreview: authorPreview,

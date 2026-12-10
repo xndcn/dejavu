@@ -1,19 +1,20 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v15（为 `post_cache` 补建 `(site_id, author_id, posted_at_ms)` 作者查询索引，新增纯本地成员发言与行为统计查询）
-> 核对日期：2026-12-09
+> 状态：Schema v17（v16 新增 `post_cache.plain_text` + FTS5 索引，v17 为 `post_cache` 新增可空 `client_tag_url` 并新增零网络本地引用帖元信息批量查询 `loadCachedThreadLinkMetas`）
+> 核对日期：2026-12-10
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
 ## 实现锚点
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 24 表定义与数据库（Schema v15，支持 v1–v14 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart` |
+| Drift 24 表定义与数据库（Schema v17，支持 v1–v16 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart` |
 | 主题收藏镜像、本机楼层永久快照与多色划线存储（`CollectionsStore`） | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) | `packages/forum_store/test/collections_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | `ForumRepository.resolveReplyLanding` 按已存打开时间跨页找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
 | 按楼层 ID 批量读取缓存及按版本重解析 | [`ForumRepository.loadCachedPostsByIds`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart`、`apps/dejavu/test/reader_test.dart` |
 | 按页号一次性读取主题全部本地稀疏缓存页（零网络、删楼过滤、重叠按新页覆盖） | [`ForumRepository.loadCachedThreadPages`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
+| 站内引用帖本地元信息批量查询（零网络查 `thread_meta` + 首楼摘录 + 阅读断点） | [`ForumRepository.loadCachedThreadLinkMetas`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
 | 本地阅读洞察、足迹、成员全量发言库/行为统计、成员本地交集与档案 SWR 缓存 | [`profile_stats_store.dart`](../../packages/forum_store/lib/src/profile_stats_store.dart) | `packages/forum_store/test/profile_stats_store_test.dart` |
 | 编辑/删除区间校正与免网重解析 | [`page_reconciler.dart`](../../packages/forum_store/lib/src/page_reconciler.dart)、[`reparser.dart`](../../packages/forum_store/lib/src/reparser.dart) | `forum_store_test.dart` |
 | 并发调度与统一预取 | [`request_scheduler.dart`](../../packages/forum_store/lib/src/request_scheduler.dart)、[`prefetcher.dart`](../../packages/forum_store/lib/src/prefetcher.dart) | `forum_store_test.dart` |

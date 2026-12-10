@@ -38,7 +38,7 @@ class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 16;
+  int get schemaVersion => 17;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -250,6 +250,20 @@ class DejavuDatabase extends _$DejavuDatabase {
         }
         await _ensurePostSearchFts();
       }
+      if (from < 17) {
+        final postCacheExists = await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'post_cache'",
+        ).get();
+        if (postCacheExists.isNotEmpty) {
+          await _addColumnIfMissing(
+            m,
+            'post_cache',
+            postCacheTable,
+            postCacheTable.clientTagUrl,
+            'client_tag_url',
+          );
+        }
+      }
     },
     beforeOpen: (details) async {
       // Defensive repair: ensure v12/v13 protected tables exist even if an
@@ -280,6 +294,15 @@ class DejavuDatabase extends _$DejavuDatabase {
           localPostNoteTable.explicitBookmark,
           'explicit_bookmark',
         );
+        if (existing.contains('post_cache')) {
+          await _addColumnIfMissing(
+            m,
+            'post_cache',
+            postCacheTable,
+            postCacheTable.clientTagUrl,
+            'client_tag_url',
+          );
+        }
         if (!existing.contains('local_post_highlight')) {
           await m.createTable(localPostHighlightTable);
           await m.createIndex(localPostHighlightPostIdx);

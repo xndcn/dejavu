@@ -32,6 +32,7 @@ class DiscuzIsolateReparser implements RawHtmlReparser {
       editedAt: parsed.editedAt,
       editNote: parsed.editNote,
       clientTag: parsed.clientTag,
+      clientTagUrl: parsed.clientTagUrl,
     );
   }
 }

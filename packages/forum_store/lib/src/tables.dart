@@ -24,6 +24,7 @@ class PostCacheTable extends Table {
   IntColumn get editedAtMs => integer().nullable()();
   TextColumn get editNote => text().nullable()();
   TextColumn get clientTag => text().nullable()();
+  TextColumn get clientTagUrl => text().nullable()();
   TextColumn get authorPreviewJson => text().nullable()();
   TextColumn get rawHtml => text()();
   TextColumn get contentJson => text()();

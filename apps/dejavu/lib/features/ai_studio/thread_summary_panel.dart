@@ -15,6 +15,7 @@ import '../../core/settings_state.dart';
 import '../debug/debug_ai_run_inspector.dart';
 import '../reader/thread_reader_pane.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
+import '../../core/forum_link_router.dart';
 import 'ai_studio_ui_bridge.dart';
 import 'ai_task_companion_widgets.dart';
 import 'external_ai_handoff_widgets.dart';
@@ -1081,20 +1082,44 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       if (src.key.isEmpty) continue;
       if (src.kind == AiCitationKind.web) {
         final url = src.url ?? '';
+        final forumTarget = resolveActiveForumLink(ref, url);
         map[src.key] = EditorialCitationData(
           key: src.key,
-          voice: EditorialCitationVoice.web,
-          code: '↗',
+          voice: forumTarget != null
+              ? EditorialCitationVoice.thread
+              : EditorialCitationVoice.web,
+          code: forumTarget != null ? '¶' : '↗',
           contextLabel: src.label.isNotEmpty
               ? src.label
               : extractWebDomain(url),
           title: src.title.isNotEmpty ? src.title : url,
           excerpt: src.excerpt,
           meta: url,
-          primaryActionLabel: '浏览器打开 ↗',
+          primaryActionLabel: forumTarget != null ? '应用内速览' : '浏览器打开 ↗',
           onPrimaryAction: url.isEmpty
               ? null
-              : () => unawaited(launchExternalCitationUrl(url)),
+              : () => unawaited(
+                  forumTarget != null
+                      ? openResolvedForumLink(
+                          context,
+                          ref,
+                          forumTarget,
+                          mode: ForumLinkOpenMode.peek,
+                          currentThreadId: widget.selection.threadId,
+                          pushOrigin:
+                              MediaQuery.sizeOf(context).width >=
+                                  DejavuThemeTokens.mediumBreakpoint
+                              ? ReaderHistoryEntry(
+                                  selection: widget.selection,
+                                  title:
+                                      widget.selection.initialTitle ??
+                                      '#${widget.selection.threadId}',
+                                )
+                              : null,
+                          sourceLabel: 'AI 工作室引用',
+                        )
+                      : launchExternalCitationUrl(url),
+                ),
         );
       } else if (src.kind == AiCitationKind.thread) {
         map[src.key] = EditorialCitationData(

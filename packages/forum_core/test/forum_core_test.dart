@@ -40,6 +40,29 @@ void main() {
     },
   );
 
+  test('ForumLinkTarget value equality and hashCode hold across variants', () {
+    final uri = Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=10');
+    final tA = ThreadLinkTarget(canonicalUri: uri, threadId: '10', page: 2);
+    final tB = ThreadLinkTarget(canonicalUri: uri, threadId: '10', page: 2);
+    expect(tA, tB);
+    expect(tA.hashCode, tB.hashCode);
+
+    final pA = PostOnlyLinkTarget(canonicalUri: uri, postId: '99');
+    final pB = PostOnlyLinkTarget(canonicalUri: uri, postId: '99');
+    expect(pA, pB);
+    expect(pA.hashCode, pB.hashCode);
+
+    final bA = BoardLinkTarget(canonicalUri: uri, boardId: '6', mode: 'digest');
+    final bB = BoardLinkTarget(canonicalUri: uri, boardId: '6', mode: 'digest');
+    expect(bA, bB);
+    expect(bA.hashCode, bB.hashCode);
+
+    final mA = MemberLinkTarget(canonicalUri: uri, userId: '42');
+    final mB = MemberLinkTarget(canonicalUri: uri, userId: '42');
+    expect(mA, mB);
+    expect(mA.hashCode, mB.hashCode);
+  });
+
   group('Content IR & helpers', () {
     test('collects referencedPostIds, images, and fallback presence', () {
       final content = Content(<Block>[

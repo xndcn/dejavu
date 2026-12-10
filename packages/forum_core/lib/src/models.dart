@@ -216,6 +216,7 @@ final class Post {
     this.editedAt,
     this.editNote,
     this.clientTag,
+    this.clientTagUrl,
     this.changedAt,
     this.isDeleted = false,
     this.authorPreview,
@@ -231,6 +232,7 @@ final class Post {
   final String? editNote;
   final Content content;
   final String? clientTag;
+  final String? clientTagUrl;
   final String rawHtml;
   final String contentHash;
   final DateTime? changedAt;
@@ -244,6 +246,7 @@ final class Post {
     DateTime? editedAt,
     String? editNote,
     String? clientTag,
+    String? clientTagUrl,
     DateTime? changedAt,
     bool? isDeleted,
     AuthorPreview? authorPreview,
@@ -259,6 +262,7 @@ final class Post {
       editNote: editNote ?? this.editNote,
       content: content ?? this.content,
       clientTag: clientTag ?? this.clientTag,
+      clientTagUrl: clientTagUrl ?? this.clientTagUrl,
       rawHtml: rawHtml,
       contentHash: contentHash ?? this.contentHash,
       changedAt: changedAt ?? this.changedAt,
@@ -280,6 +284,7 @@ final class Post {
       other.editNote == editNote &&
       other.content == content &&
       other.clientTag == clientTag &&
+      other.clientTagUrl == clientTagUrl &&
       other.rawHtml == rawHtml &&
       other.contentHash == contentHash &&
       other.changedAt == changedAt &&
@@ -297,6 +302,7 @@ final class Post {
     editNote,
     content,
     clientTag,
+    clientTagUrl,
     rawHtml,
     contentHash,
     changedAt,

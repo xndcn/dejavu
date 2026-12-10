@@ -7,6 +7,7 @@ final class ReparsedPost {
     this.editedAt,
     this.editNote,
     this.clientTag,
+    this.clientTagUrl,
   });
 
   final Content content;
@@ -14,6 +15,7 @@ final class ReparsedPost {
   final DateTime? editedAt;
   final String? editNote;
   final String? clientTag;
+  final String? clientTagUrl;
 }
 
 /// Re-parses stored `raw_html` when [currentParserVersion] increments.

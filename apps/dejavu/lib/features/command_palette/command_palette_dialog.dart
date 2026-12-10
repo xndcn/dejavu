@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
 
+import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
 import '../ai_studio/intelligence_hub_page.dart';
 import '../feed/feed_page.dart';
@@ -65,11 +70,15 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
   final TextEditingController _queryController = TextEditingController();
   final FocusNode _inputFocus = FocusNode();
   int _selectedIndex = 0;
+  ForumLinkTarget? _pastedForumLink;
+  CachedThreadLinkMeta? _pastedLinkMeta;
+  int _pastedLinkGen = 0;
 
   @override
   void initState() {
     super.initState();
     _queryController.addListener(() {
+      _syncPastedForumLink(_queryController.text);
       setState(() => _selectedIndex = 0);
     });
   }
@@ -79,6 +88,47 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     _queryController.dispose();
     _inputFocus.dispose();
     super.dispose();
+  }
+
+  void _syncPastedForumLink(String raw) {
+    final target = resolveActiveForumLink(ref, raw, allowEmbeddedUrl: true);
+    if (target == _pastedForumLink) return;
+    final gen = ++_pastedLinkGen;
+    _pastedForumLink = target;
+    _pastedLinkMeta = null;
+    if (target is ThreadLinkTarget) {
+      unawaited(
+        ref
+            .read(forumRepositoryProvider)
+            .loadCachedThreadLinkMetas(<String>[target.threadId])
+            .then((map) {
+              if (!mounted || gen != _pastedLinkGen) return;
+              final meta = map[target.threadId];
+              if (meta != null) {
+                setState(() => _pastedLinkMeta = meta);
+              }
+            })
+            .catchError((Object _) {}),
+      );
+    }
+  }
+
+  Future<void> _openPastedLink(ForumLinkOpenMode mode) async {
+    final target = _pastedForumLink;
+    if (target == null) return;
+    final meta = _pastedLinkMeta;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final nav = Navigator.of(context);
+    final parentContext = nav.context;
+    nav.pop();
+    await openResolvedForumLinkWithContainer(
+      parentContext,
+      container,
+      target,
+      mode: mode,
+      sourceLabel: '命令面板',
+      cachedMeta: meta,
+    );
   }
 
   List<PaletteCommand> _buildCommands() {
@@ -368,6 +418,10 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       _buildCommands().where((c) => c.matches(_queryController.text)).toList();
 
   void _submit() {
+    if (_pastedForumLink != null) {
+      unawaited(_openPastedLink(ForumLinkOpenMode.direct));
+      return;
+    }
     final matches = _matches;
     if (matches.isEmpty) return;
     _execute(matches[_selectedIndex.clamp(0, matches.length - 1)]);
@@ -434,7 +488,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                           autofocus: true,
                           style: type.uiLabel.copyWith(fontSize: 14.5),
                           decoration: InputDecoration(
-                            hintText: '输入指令、版块或主题名…',
+                            hintText: '输入指令、版块名，或粘贴 4D4Y 链接…',
                             hintStyle: TextStyle(color: tokens.inkMuted),
                             border: InputBorder.none,
                             isDense: true,
@@ -448,6 +502,8 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                   ),
                 ),
                 Divider(height: 1, color: tokens.borderSubtle),
+                if (_pastedForumLink != null)
+                  _buildPastedLinkCard(tokens, type, _pastedForumLink!),
                 Flexible(
                   child: filtered.isEmpty
                       ? Padding(
@@ -572,6 +628,131 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildPastedLinkCard(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    ForumLinkTarget target,
+  ) {
+    final info = describeForumLinkTarget(
+      target,
+      catalog: ref.watch(boardCatalogProvider),
+      cachedMeta: _pastedLinkMeta,
+    );
+    final media = MediaQuery.of(context);
+    final stackActions =
+        media.size.width < 400 || media.textScaler.scale(14) > 17;
+    final infoSection = InkWell(
+      onTap: () => unawaited(_openPastedLink(ForumLinkOpenMode.direct)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Wrap(
+            spacing: 6,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              Text(
+                info.badge,
+                style: type.metaMono.copyWith(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: tokens.accentPrimary,
+                ),
+              ),
+              Text(
+                'Enter 直达',
+                style: type.metaMono.copyWith(
+                  fontSize: 10,
+                  color: tokens.inkMuted,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            info.title,
+            style: type.uiLabel.copyWith(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: tokens.inkPrimary,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          Text(
+            info.subtitle,
+            style: type.metaMono.copyWith(
+              fontSize: 10.5,
+              color: tokens.inkSecondary,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        if (target is ThreadLinkTarget) ...<Widget>[
+          EditorialButton(
+            key: const Key('command_palette_forum_link_peek_btn'),
+            label: '速览',
+            variant: EditorialButtonVariant.subtle,
+            compact: true,
+            onPressed: () => unawaited(_openPastedLink(ForumLinkOpenMode.peek)),
+          ),
+          const SizedBox(width: 6),
+        ],
+        FilledButton(
+          key: const Key('command_palette_forum_link_open_btn'),
+          style: FilledButton.styleFrom(
+            backgroundColor: tokens.accentPrimary,
+            foregroundColor: tokens.inkOnAccent,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            ),
+            elevation: 0,
+          ),
+          onPressed: () => unawaited(_openPastedLink(ForumLinkOpenMode.direct)),
+          child: Text(
+            '直达 ↵',
+            style: type.uiLabel.copyWith(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: tokens.inkOnAccent,
+            ),
+          ),
+        ),
+      ],
+    );
+    return Container(
+      key: const Key('command_palette_forum_link_card'),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(
+        color: tokens.accentPrimarySoft,
+        border: Border(bottom: BorderSide(color: tokens.accentPrimaryBorder)),
+      ),
+      child: stackActions
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                infoSection,
+                const SizedBox(height: 8),
+                Align(alignment: Alignment.centerRight, child: actions),
+              ],
+            )
+          : Row(
+              children: <Widget>[
+                Expanded(child: infoSection),
+                const SizedBox(width: 8),
+                actions,
+              ],
+            ),
     );
   }
 }

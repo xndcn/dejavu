@@ -7,11 +7,13 @@ import 'package:flutter/rendering.dart' show SelectionStatus;
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/settings_state.dart';
 import 'highlight_widgets.dart';
+import 'forum_link_card.dart';
 import 'collapsible_quote_body.dart';
 import 'reply_ribbon.dart';
 import 'post_attachment.dart';
@@ -33,6 +35,18 @@ typedef ReaderReplyTargets = ({
   String? previousVisiblePostId,
 });
 
+/// Zero-network local resolver context passed into [PostContentView] so
+/// standalone internal forum links upgrade into Plan C1 reference strips
+/// without issuing any remote HTTP requests during render.
+typedef ReaderForumLinkEnvironment = ({
+  ForumLinkTarget? Function(String rawUrl) resolveLink,
+  Future<Map<String, CachedThreadLinkMeta>>? cachedThreadMetas,
+  String Function(String? boardId) boardLabel,
+  void Function(ForumLinkTarget target, CachedThreadLinkMeta? meta) onPeekLink,
+  void Function(ForumLinkTarget target, CachedThreadLinkMeta? meta)
+  onOpenLinkDirect,
+});
+
 /// Renders canonical [Content] IR (all 8 Block + 5 Inline nodes) with editorial
 /// typography, contrast-adapted forum colors, smart video cards, fixed-slot
 /// progressive images with 480px tall-image clamping, and clickable quotes.
@@ -44,6 +58,7 @@ class PostContentView extends StatelessWidget {
     required this.onOpenImage,
     super.key,
     this.onOpenUrl,
+    this.forumLinkEnvironment,
     this.onOpenPostInBrowser,
     this.imageWidgetBuilder,
     this.dimImagesInDarkMode = true,
@@ -81,6 +96,7 @@ class PostContentView extends StatelessWidget {
   final ValueChanged<String> onLocatePost;
   final void Function(String heroTag, ImageBlock block) onOpenImage;
   final ValueChanged<String>? onOpenUrl;
+  final ReaderForumLinkEnvironment? forumLinkEnvironment;
   final VoidCallback? onOpenPostInBrowser;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
   final bool dimImagesInDarkMode;
@@ -198,7 +214,21 @@ class PostContentView extends StatelessWidget {
           } else {
             final blockHighlights =
                 anchored.byBlock[i] ?? const <AnchoredHighlight>[];
-            children.add(_buildTextBlock(context, block, i, blockHighlights));
+            final standaloneLink = !isInsideQuote && blockHighlights.isEmpty
+                ? _extractStandaloneForumLink(block)
+                : null;
+            if (standaloneLink != null) {
+              children.add(
+                _buildStandaloneForumLinkCard(
+                  i,
+                  standaloneLink.target,
+                  standaloneLink.rawUrl,
+                  standaloneLink.displayText,
+                ),
+              );
+            } else {
+              children.add(_buildTextBlock(context, block, i, blockHighlights));
+            }
           }
         case ImageBlock():
           final tag = '$tagPrefix$imageCounter';
@@ -328,6 +358,84 @@ class PostContentView extends StatelessWidget {
       builder: (_, snapshot) => ribbon(
         loaded ?? (cached == null ? null : snapshot.data?[reference.postId]),
       ),
+    );
+  }
+
+  ({ForumLinkTarget target, String rawUrl, String displayText})?
+  _extractStandaloneForumLink(TextBlock block) {
+    final env = forumLinkEnvironment;
+    if (env == null || block.list != null || block.heading > 0) return null;
+    final nonEmpty = block.inlines
+        .where((e) => e is! TextRun || e.text.trim().isNotEmpty)
+        .toList(growable: false);
+    if (nonEmpty.length != 1) return null;
+    final only = nonEmpty.first;
+    if (only is! TextRun) return null;
+    // Never promote small-font trailing client signatures into full cards.
+    if (only.size == TextSize.small) return null;
+    final candidate = only.href ?? only.text.trim();
+    if (candidate.isEmpty) return null;
+    final target = env.resolveLink(candidate);
+    if (target == null) return null;
+    // Only upgrade bare URL links (or standalone thread URLs whose visible text
+    // is the URL itself) so inline prose anchor sentences stay editorial prose.
+    final trimmedText = only.text.trim().toLowerCase();
+    final looksLikeBareUrl =
+        trimmedText.startsWith('http://') ||
+        trimmedText.startsWith('https://') ||
+        trimmedText.startsWith('//') ||
+        trimmedText.startsWith('www.4d4y.com') ||
+        trimmedText.startsWith('4d4y.com') ||
+        trimmedText.startsWith('www.hi-pda.com') ||
+        trimmedText.startsWith('hi-pda.com') ||
+        trimmedText.startsWith('www.hipda.com') ||
+        trimmedText.startsWith('hipda.com') ||
+        trimmedText.startsWith('viewthread.php') ||
+        trimmedText.startsWith('redirect.php') ||
+        trimmedText.startsWith('gotopost.php') ||
+        trimmedText.startsWith('forumdisplay.php') ||
+        trimmedText.startsWith('space.php') ||
+        trimmedText.startsWith('thread-') ||
+        trimmedText.startsWith('forum-') ||
+        trimmedText.startsWith('/forum/') ||
+        trimmedText.startsWith('./');
+    if (!looksLikeBareUrl) return null;
+    return (target: target, rawUrl: candidate, displayText: only.text.trim());
+  }
+
+  Widget _buildStandaloneForumLinkCard(
+    int blockIndex,
+    ForumLinkTarget target,
+    String rawUrl,
+    String displayText,
+  ) {
+    final env = forumLinkEnvironment!;
+    Widget card(CachedThreadLinkMeta? meta) {
+      final boardId =
+          meta?.boardId ?? (target is BoardLinkTarget ? target.boardId : null);
+      return ForumLinkReferenceCard(
+        key: ValueKey<String>(
+          'forum_ref_card_${postId}_${blockIndex}_${target.canonicalUri}',
+        ),
+        target: target,
+        rawUrl: rawUrl,
+        displayText: displayText,
+        cachedMeta: meta,
+        boardLabel: boardId == null ? null : env.boardLabel(boardId),
+        onPeek: () => env.onPeekLink(target, meta),
+        onOpenDirect: () => env.onOpenLinkDirect(target, meta),
+      );
+    }
+
+    if (target is! ThreadLinkTarget || env.cachedThreadMetas == null) {
+      return card(null);
+    }
+    return FutureBuilder<Map<String, CachedThreadLinkMeta>>(
+      key: ValueKey<String>(
+        'forum_link_meta_${postId}_${blockIndex}_${target.threadId}',
+      ),
+      future: env.cachedThreadMetas,
+      builder: (_, snapshot) => card(snapshot.data?[target.threadId]),
     );
   }
 
@@ -541,6 +649,7 @@ class PostContentView extends StatelessWidget {
       imageFloor: imageFloor,
       onOpenImage: onOpenImage,
       onOpenUrl: onOpenUrl,
+      forumLinkEnvironment: forumLinkEnvironment,
       onOpenPostInBrowser: onOpenPostInBrowser,
       imageWidgetBuilder: imageWidgetBuilder,
       isInsideQuote: true,

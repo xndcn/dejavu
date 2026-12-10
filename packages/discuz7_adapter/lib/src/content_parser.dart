@@ -5,6 +5,7 @@ import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
 import 'dates.dart';
+import 'forum_link_parser.dart';
 import 'video_link_recognizer.dart';
 
 final class ParsedPostContent {
@@ -13,17 +14,19 @@ final class ParsedPostContent {
     this.editedAt,
     this.editNote,
     this.clientTag,
+    this.clientTagUrl,
   });
 
   final Content content;
   final DateTime? editedAt;
   final String? editNote;
   final String? clientTag;
+  final String? clientTagUrl;
 }
 
 /// Parses Discuz! 7.2 post body + attachment area HTML into Canonical Content IR.
 abstract final class DiscuzContentParser {
-  static const int currentParserVersion = 3;
+  static const int currentParserVersion = 4;
   static final Uri defaultBaseUri = Uri.parse('https://www.4d4y.com/forum/');
 
   static final RegExp _zoomUrlPattern = RegExp(
@@ -96,6 +99,7 @@ abstract final class DiscuzContentParser {
     DateTime? editedAt;
     String? editNote;
     String? clientTag;
+    String? clientTagUrl;
     final blocks = <Block>[];
 
     if (postMessage != null) {
@@ -140,9 +144,11 @@ abstract final class DiscuzContentParser {
         menu.remove();
       }
 
-      // Extract trailing client tag (`font[size="1"]` followed only by whitespace/br).
-      clientTag = _extractTrailingClientTag(working);
-
+      // Extract trailing client tag (`font[size="1"]`, `a > font[size="1"]`,
+      // `font[style*="font-size: 9..11px"]`, or trailing known-client thread link).
+      final extractedTag = _extractTrailingClientTag(working, resolvedBase);
+      clientTag = extractedTag?.label;
+      clientTagUrl = extractedTag?.url;
       final builder = _BlockBuilder(
         baseUri: resolvedBase,
         quoteDepth: 0,
@@ -161,15 +167,34 @@ abstract final class DiscuzContentParser {
       editedAt: editedAt,
       editNote: editNote,
       clientTag: clientTag,
+      clientTagUrl: clientTagUrl,
     );
   }
 
-  static String? _extractTrailingClientTag(dom.Element container) {
+  /// Known third-party 4D4Y client showcase thread IDs whose bare trailing
+  /// anchors (even without `<font size="1">`) represent client signatures.
+  static const Set<String> _knownClientTailThreadIds = <String>{
+    '1579403', // HiPDA·NG
+    '2849673', // 每日地板
+    '2950630', // 论坛助手
+    '3419373', // Re:Source
+    '3422395', // HarmonyOS Fly~
+    '3469094', // Tanzi iOS
+    '3470745', // Dis iOS
+    '3472814', // 有2只梨
+    '3476658', // DiscoveryOSX
+    '3477742', // Tanzi
+  };
+
+  static ({String label, String? url})? _extractTrailingClientTag(
+    dom.Element container,
+    Uri baseUri,
+  ) {
     final nodes = container.nodes;
     var index = nodes.length - 1;
     while (index >= 0) {
       final node = nodes[index];
-      if (node is dom.Text && node.text.trim().isEmpty) {
+      if (node is dom.Text && _collapseInlineSpaces(node.text).trim().isEmpty) {
         index--;
         continue;
       }
@@ -177,16 +202,98 @@ abstract final class DiscuzContentParser {
         index--;
         continue;
       }
-      if (node is dom.Element &&
-          node.localName == 'font' &&
-          node.attributes['size'] == '1') {
-        final tagText = _collapseInlineSpaces(node.text).trim();
-        node.remove();
-        return tagText.isEmpty ? null : tagText;
+      if (node is dom.Element) {
+        final candidate = _matchClientTagElement(node, baseUri);
+        if (candidate != null) {
+          node.remove();
+          return candidate;
+        }
       }
       break;
     }
     return null;
+  }
+
+  static ({String label, String? url})? _matchClientTagElement(
+    dom.Element element,
+    Uri baseUri,
+  ) {
+    final tag = element.localName?.toLowerCase();
+    if (tag == 'font' || tag == 'span') {
+      final isSmallFont =
+          (tag == 'font' && element.attributes['size']?.trim() == '1') ||
+          _isTinyFontCss(element.attributes['style']);
+      if (!isSmallFont) {
+        // Unwrap single-child color/wrapper font/span: e.g. `<font color="#999"><font size="1">...</font></font>`.
+        final nonEmptyChildren = element.nodes
+            .where(
+              (n) =>
+                  n is dom.Element ||
+                  (n is dom.Text &&
+                      _collapseInlineSpaces(n.text).trim().isNotEmpty),
+            )
+            .toList(growable: false);
+        if (nonEmptyChildren.length == 1 &&
+            nonEmptyChildren.first is dom.Element) {
+          return _matchClientTagElement(
+            nonEmptyChildren.first as dom.Element,
+            baseUri,
+          );
+        }
+        return null;
+      }
+      final label = _collapseInlineSpaces(element.text).trim();
+      if (label.isEmpty || label.length > 48) return null;
+      final anchor = element.querySelector('a[href]');
+      final url = anchor == null
+          ? null
+          : _resolveHttpUrl(anchor.attributes['href'], baseUri);
+      return (label: label, url: url);
+    }
+    if (tag == 'a') {
+      final rawHref = element.attributes['href']?.trim() ?? '';
+      final resolvedUrl = _resolveHttpUrl(rawHref, baseUri);
+      if (resolvedUrl == null) return null;
+      final label = _collapseInlineSpaces(element.text).trim();
+      if (label.isEmpty || label.length > 48) return null;
+      // Case 1: `<a href="..."><font size="1">...</font></a>` or tiny CSS span/font inside `<a>`.
+      final tinyDescendants = element
+          .querySelectorAll('font, span')
+          .where(
+            (el) =>
+                (el.localName?.toLowerCase() == 'font' &&
+                    el.attributes['size']?.trim() == '1') ||
+                _isTinyFontCss(el.attributes['style']),
+          );
+      final hasSmallDescendant =
+          tinyDescendants.isNotEmpty &&
+          _collapseInlineSpaces(
+                tinyDescendants.map((e) => e.text).join(' '),
+              ).trim() ==
+              label;
+      if (hasSmallDescendant) {
+        return (label: label, url: resolvedUrl);
+      }
+      // Case 2: trailing bare `<a href="...tid=<knownClientTid>">HarmonyOS Fly~</a>`
+      final target = DiscuzForumLinkParser.parse(resolvedUrl, baseUri: baseUri);
+      if (target is ThreadLinkTarget &&
+          _knownClientTailThreadIds.contains(target.threadId) &&
+          label.length <= 28) {
+        return (label: label, url: resolvedUrl);
+      }
+    }
+    return null;
+  }
+
+  static bool _isTinyFontCss(String? css) {
+    if (css == null || css.isEmpty) return false;
+    final match = _fontSizeStylePattern.firstMatch(css);
+    if (match == null) return false;
+    final numVal = double.tryParse(match.group(1)!);
+    if (numVal == null) return false;
+    final unit = match.group(2)!.toLowerCase();
+    final px = unit == 'pt' ? numVal * 1.333 : numVal;
+    return px <= 11.5;
   }
 
   static final _hiddenStyle = RegExp(
