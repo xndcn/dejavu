@@ -222,7 +222,7 @@ VfsSchemaTaxSummary measureSchemaTax({
   const estimator = TokenEstimator();
   final vfsPreview = composeFullSystemPromptPreview(
     registry: registry,
-    scenarioKey: AiPromptKey.dossierResearch,
+    scenarioKey: AiPromptKey.forumGlobalQa,
     webMode: webEnabled
         ? FullPromptPreviewWebMode.clientWeb
         : FullPromptPreviewWebMode.offline,
@@ -456,7 +456,7 @@ Future<VfsBenchmarkRunResult> runLiveBenchmarkTask({
   );
   final preview = composeFullSystemPromptPreview(
     registry: prompts,
-    scenarioKey: AiPromptKey.dossierResearch,
+    scenarioKey: AiPromptKey.forumGlobalQa,
     webMode: FullPromptPreviewWebMode.offline,
     vfsGuideManifest: vfsToolset.vfs.renderVfsGuide(),
   );
@@ -466,7 +466,7 @@ Future<VfsBenchmarkRunResult> runLiveBenchmarkTask({
   try {
     final res = await runner.run(
       siteId: forum.siteId,
-      feature: AiFeature.livingDossier,
+      feature: AiFeature.forumGlobalQa,
       systemPrompt: systemPrompt,
       messages: <LlmMessage>[
         LlmMessage(role: LlmRole.user, content: task.prompt),

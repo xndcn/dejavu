@@ -109,7 +109,7 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
                 Text('DÉJÀ VU', style: type.masthead.copyWith(fontSize: 34)),
                 const SizedBox(height: 6),
                 Text(
-                  '从左侧选择一篇帖子开始沉浸阅读，或翻阅昨日回顾与社区专题。',
+                  '从左侧选择一篇帖子开始沉浸阅读，或翻阅今日活版时间轴与历史回顾。',
                   style: type.quoteBody.copyWith(color: tokens.inkSecondary),
                 ),
                 const SizedBox(height: 26),
@@ -140,7 +140,7 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              _recapLead ?? '查看今日活版时间轴，或开启专题研究',
+                              _recapLead ?? '查看今日活版时间轴与个人回顾',
                               style: type.uiLabel.copyWith(
                                 fontWeight: FontWeight.w600,
                               ),

@@ -753,8 +753,8 @@ void main() {
       await tester.pumpAndSettle();
       await tap(find.text('AI 追踪与沙盒'));
       expect(find.text('今日活版增量 · 16:00'), findsOneWidget);
-      // Feature filter + keyword search
-      await tap(find.text('专题'));
+      // Feature filter + keyword search (dossiers removed; filter by 追问 then back to 日报)
+      await tap(find.text('追问'));
       expect(find.text('没有匹配的运行链路'), findsOneWidget);
       await tap(find.text('日报'));
       expect(find.text('今日活版增量 · 16:00'), findsOneWidget);

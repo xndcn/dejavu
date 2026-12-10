@@ -91,11 +91,12 @@ void main() {
           isTrue,
         );
 
-        // Memory tree
-        final dossiersIdx = await vfs.readFile('/memory/dossiers/index.tsv');
-        expect(dossiersIdx, contains('nas_guide'));
-        final dossierMd = await vfs.readFile('/memory/dossiers/nas_guide.md');
-        expect(dossierMd, contains('NAS 专题活档案'));
+        // Memory tree (dailies & summaries; /memory/dossiers removed)
+        final dailiesIdx = await vfs.readFile('/memory/dailies/index.tsv');
+        expect(dailiesIdx, contains('2026-12-10'));
+        final dailyMd = await vfs.readFile('/memory/dailies/2026-12-10.md');
+        expect(dailyMd, contains('今日日报'));
+        expect(await vfs.stat('/memory/dossiers'), isNull);
         final sumIdx = await vfs.readFile('/memory/summaries.tsv');
         expect(sumIdx, contains('101'));
       },
@@ -120,7 +121,6 @@ void main() {
           '/members/u1',
           '/memory',
           '/memory/dailies',
-          '/memory/dossiers',
           '/memory/profiles',
         ]) {
           final st = await vfs.stat(dir);
@@ -151,8 +151,8 @@ void main() {
           '/members/u1/profile.md',
           '/members/u1/threads.tsv',
           '/members/u1/posts.tsv',
-          '/memory/dossiers/index.tsv',
-          '/memory/dossiers/nas_guide.md',
+          '/memory/dailies/index.tsv',
+          '/memory/dailies/2026-12-10.md',
           '/memory/summaries.tsv',
         ]) {
           final st = await vfs.stat(file);
@@ -291,7 +291,7 @@ void main() {
         const registry = PromptRegistry();
         final offline = composeFullSystemPromptPreview(
           registry: registry,
-          scenarioKey: AiPromptKey.dossierResearch,
+          scenarioKey: AiPromptKey.forumGlobalQa,
           webMode: FullPromptPreviewWebMode.offline,
         );
         expect(
@@ -565,14 +565,14 @@ final class _FakeVfsForumContext extends AgentForumContext {
     int limit = 100,
   }) async => <AgentLivingArtifactView>[
     AgentLivingArtifactView(
-      id: 'dossier:nas_guide',
-      kind: 'dossier',
-      title: 'NAS 专题活档案',
-      brief: '家用 NAS 汇总',
-      boardScope: '2',
-      pinned: true,
+      id: 'daily:2026-12-10',
+      kind: 'daily',
+      title: '今日日报 · 2026-12-10',
+      brief: '当日活版时间轴',
+      boardScope: 'all',
+      pinned: false,
       updatedAt: DateTime.utc(2026, 12, 10),
-      markdownBody: '# NAS 专题活档案\n内容',
+      markdownBody: '# 今日日报\n内容',
     ),
   ];
 }

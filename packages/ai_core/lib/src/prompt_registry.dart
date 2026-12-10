@@ -12,18 +12,12 @@ extension type const AiPromptKey(String name) {
   static const threadQaFollowups = AiPromptKey('threadQaFollowups');
   static const floorExplainQuestion = AiPromptKey('floorExplainQuestion');
   static const dailyRecap = AiPromptKey('dailyRecap');
-  static const watchlistRadar = AiPromptKey('watchlistRadar');
-  static const topicBroadsheet = AiPromptKey('topicBroadsheet');
   static const dailyDelta = AiPromptKey('dailyDelta');
   static const dailyTriage = AiPromptKey('dailyTriage');
   static const dailyPersonalRecap = AiPromptKey('dailyPersonalRecap');
-  static const dossierResearch = AiPromptKey('dossierResearch');
-  static const dossierRefresh = AiPromptKey('dossierRefresh');
   static const forumGlobalQa = AiPromptKey('forumGlobalQa');
   static const memberProfile = AiPromptKey('memberProfile');
   static const memberProfileQa = AiPromptKey('memberProfileQa');
-  static const tradeWatchlistAddendum = AiPromptKey('tradeWatchlistAddendum');
-  static const tradeBroadsheetAddendum = AiPromptKey('tradeBroadsheetAddendum');
   static const agentWebThreadPolicy = AiPromptKey('agentWebThreadPolicy');
   static const agentWebEditionPolicy = AiPromptKey('agentWebEditionPolicy');
 
@@ -142,12 +136,12 @@ class AiPromptDefinition {
       {
         if (!isEdition) 'board_name': '所在版块',
         'user_interests': '个人阅读偏好',
-        if (isEdition) ...{'date': '刊期', 'watchlist_topics': '关注主题'},
+        if (isEdition) 'date': '刊期',
       };
 }
 
 const _interests = '\n{{user_interests}}';
-const _edition = '\n{{date}}\n{{user_interests}}\n{{watchlist_topics}}';
+const _edition = '\n{{date}}\n{{user_interests}}';
 
 class PromptRegistry {
   const PromptRegistry({
@@ -175,8 +169,6 @@ class PromptRegistry {
   static const standaloneDefinitions = [
     ...generalDefinitions,
     TradeIntelligence.estimatePrompt,
-    TradeIntelligence.watchlistAddendumPrompt,
-    TradeIntelligence.broadsheetAddendumPrompt,
   ];
   static const generalDefinitions = [
     AiPromptDefinition(
@@ -241,59 +233,23 @@ class PromptRegistry {
       summary: '串联当日阅读足迹，并从活跃讨论中精选 3–5 篇遗珠。',
     ),
     AiPromptDefinition(
-      AiPromptKey.watchlistRadar,
-      '关注雷达',
-      '按关注主题提炼跨帖动态、变化与证据。$_edition\n{{extension_instruction}}',
-      '按主题使用 Markdown 二级标题。每项结论附材料中对应的帖子编号（如 [T1]）。',
-      isEdition: true,
-      summary: '按关注主题提炼 24 小时跨帖动态、变化与证据。',
-      variables: {
-        'date': '刊期',
-        'user_interests': '个人阅读偏好',
-        'watchlist_topics': '关注主题',
-        'extension_instruction': '版块扩展补充指令',
-      },
-    ),
-    AiPromptDefinition(
-      AiPromptKey.topicBroadsheet,
-      '社区专题',
-      '把相关帖子合成 3–5 个专题。每个专题用 1–2 句话概括共识、分歧或新进展，引 2–3 个代表帖。全文以 350 个汉字为目标。$_edition\n{{extension_instruction}}',
-      '按事件聚合成 3–5 个专题。每个专题独占一个 ## 二级标题，正文写明共识、分歧，并列出相关帖编号（如 [T1] [T3]）。',
-      isEdition: true,
-      summary: '将过去 24 小时活跃讨论聚类为 3–5 个精编社区专题。',
-      variables: {
-        'date': '刊期',
-        'user_interests': '个人阅读偏好',
-        'watchlist_topics': '关注主题',
-        'extension_instruction': '版块扩展补充指令',
-      },
-    ),
-    AiPromptDefinition(
       AiPromptKey.dailyDelta,
       '今日增量日报',
-      '作为精装报刊主编，基于粗筛阶段提交的高价值候选清单与聚类建议，撰写自上次水位线至今的高信噪比增量简报。对标注需深读或存在悬念/反转/行情争议的帖子，先通过 sh 读取 /threads/<tid>/{op,posts}.md 或 sql 查询 v_posts，缓存缺失时调用 forum_sync(action="fetch_thread", mode="delta"|"peek") 核实具体正文、价格与观点反转；必要时查 /memory/ 或 v_artifacts 联动持续追踪专题。严禁臆造未查证的楼内细节。$_edition',
-      '按高信噪比条目输出，每条用 `### [标签] 标题` 领衔（标签取自：剧情反转 / 行情异动 / 已读追更 / 新爆热帖 / 追踪进展），正文 1–3 句并附精确 [T#] 或 [#n] 引用。\n$followupProtocolSuffix',
+      '作为精装报刊主编，基于粗筛阶段提交的高价值候选清单与聚类建议，撰写自上次水位线至今的高信噪比增量简报。对标注需深读或存在悬念/反转/行情争议的帖子，先通过 sh 读取 /threads/<tid>/{op,posts}.md 或 sql 查询 v_posts，缓存缺失时调用 forum_sync(action="fetch_thread", mode="delta"|"peek") 核实具体正文、价格与观点反转；严禁臆造未查证的楼内细节。$_edition',
+      '按高信噪比条目输出，每条用 `### [标签] 标题` 领衔（标签取自：剧情反转 / 行情异动 / 已读追更 / 新爆热帖 / 深度讨论），正文 1–3 句并附精确 [T#] 或 [#n] 引用。\n$followupProtocolSuffix',
       isEdition: true,
       summary: '以 FT Live Blog 活版时间轴方式提炼自上次水位线至今的社区增量。',
-      variables: {
-        'date': '刊期',
-        'user_interests': '个人阅读偏好',
-        'watchlist_topics': '持续追踪专题',
-      },
+      variables: {'date': '刊期', 'user_interests': '个人阅读偏好'},
     ),
     AiPromptDefinition(
       AiPromptKey.dailyTriage,
       '日报全量语义粗筛',
-      '你是 4D4Y 精装报刊的首席选稿编辑。现在将本轮时间窗内扫描到的全部候选帖（真·新帖、飙升热帖与已读追更）以紧凑目录交给你审阅。请做到 100% 标题覆盖审阅，从中精选 15–25 篇最值得纳入本期日报的帖子（优先发掘高信息密度新帖、高性价比或稀缺交易帖、争议/反转帖、与持续追踪专题相关帖，特别注意不要漏掉 0 回复但标题极有价值的新帖），并从中锁定 5–8 篇最需要深读正文/评论核验的帖子。$_edition',
+      '你是 4D4Y 精装报刊的首席选稿编辑。现在将本轮时间窗内扫描到的全部候选帖（真·新帖、飙升热帖与已读追更）以紧凑目录交给你审阅。请做到 100% 标题覆盖审阅，从中精选 15–25 篇最值得纳入本期日报的帖子（优先发掘高信息密度新帖、高性价比或稀缺交易帖、争议/反转帖，特别注意不要漏掉 0 回复但标题极有价值的新帖），并从中锁定 5–8 篇最需要深读正文/评论核验的帖子。$_edition',
       '严格只输出合法 JSON 对象，不要包含 Markdown 代码块之外的任何解释文字：\n'
           '{"selected":["<thread_id>",...],"deep_read_ids":["<thread_id>",...],"clusters":[{"topic":"<主题>","ids":["<thread_id>",...],"reason":"<一句话入选理由>"}]}',
       isEdition: true,
       summary: '两阶段日报漏斗 Stage 1：对全部候选标题做语义初筛、聚类并锁定需深读帖子。',
-      variables: {
-        'date': '刊期',
-        'user_interests': '个人阅读偏好',
-        'watchlist_topics': '持续追踪专题',
-      },
+      variables: {'date': '刊期', 'user_interests': '个人阅读偏好'},
     ),
     AiPromptDefinition(
       AiPromptKey.dailyPersonalRecap,
@@ -302,45 +258,15 @@ class PromptRegistry {
       '输出 ## 当日阅读脉络、## 已读更新 · 剧情续报、## 未读补看 · 遗珠精选 三个小节，每项附带 [T#] 及代表楼层 [#n]。',
       isEdition: true,
       summary: '有足迹的历史日个人复盘：足迹脉络、已读续报与未读遗珠。',
-      variables: {
-        'date': '刊期',
-        'user_interests': '个人阅读偏好',
-        'watchlist_topics': '持续追踪专题',
-      },
-    ),
-    AiPromptDefinition(
-      AiPromptKey.dossierResearch,
-      '深度专题研究',
-      '围绕用户自然语言研究简报开展自主跨帖调研：先用 sql 在 v_threads / v_posts / post_cache_fts / v_notes / v_highlights / v_artifacts 中联合定位相关帖子、价格、笔记与历史档案，缺失样本时调用 forum_sync(action="search_remote"|"fetch_thread") 补齐，再用 sh 精读 /threads/<tid>/{op,posts}.md 与 /members/<uid>/ 核实一手亲历与正反方分歧。保留社区一手亲历语气，严禁平庸共识化。$_edition',
-      '必须严格按 ## 核心研判、## 主流共识、## 少数派与反方亲历 三个二级标题输出，每个关键结论均须附带 [T#] 或 [#n] 证据编号。\n$followupProtocolSuffix',
-      isEdition: true,
-      summary: '面向自然语言研究意图的自主跨帖深度调研与正反方光谱研判。',
-      variables: {
-        'date': '研究日期',
-        'user_interests': '个人阅读偏好',
-        'watchlist_topics': '持续追踪专题',
-      },
-    ),
-    AiPromptDefinition(
-      AiPromptKey.dossierRefresh,
-      '持续追踪增量刷新',
-      '围绕既有持续追踪专题，仅基于上次取材水位线之后的最新论坛增量，用 sql 查询 v_threads / v_thread_snapshots 并按需调用 forum_sync(action="board_delta"|"search_remote"|"fetch_thread", mode="delta") 核查实质新动态、行情变化或反转结论。若无实质进展请明确说明，绝不凑字。$_edition',
-      '首段用 `> 增量速报：` 概括本次新变化，随后按 ## 核心研判、## 主流共识、## 少数派与反方亲历 更新完整专题档案并保留 [T#] 引用。\n$followupProtocolSuffix',
-      isEdition: true,
-      summary: '基于水位线增量更新已钉选的持续追踪专题。',
-      variables: {
-        'date': '刷新日期',
-        'user_interests': '个人阅读偏好',
-        'watchlist_topics': '持续追踪专题',
-      },
+      variables: {'date': '刊期', 'user_interests': '个人阅读偏好'},
     ),
     AiPromptDefinition(
       AiPromptKey.forumGlobalQa,
-      '全站随手问',
-      '面向全论坛的自由情报问答助手：先用 sql 查询本地语义视图（v_threads / v_posts / post_cache_fts / v_favorites / v_notes / v_highlights / v_summaries / v_artifacts）或用 sh 查阅 /me/、/memory/、/threads/<tid>/，缓存不足时按需调用 forum_sync 远端拉取或联网核实，给出有理有据、带精确溯源的中文回答。$_interests',
-      '每个事实或观点须标注 [T#]、[#n] 或 [W#] 来源编号；信息不足时如实披露。\n$followupProtocolSuffix',
+      'AI 搜索与全站问答',
+      '面向 4D4Y 论坛与个人知识库的 AI 搜索与问答助手：优先用 sql 查询本地语义视图（v_threads / v_posts / post_cache_fts / v_favorites / v_notes / v_highlights / v_reading_log / v_summaries / v_artifacts）或用 sh 查阅 /me/、/memory/、/threads/<tid>/；仅当本轮开放了 forum_sync 工具且本地缓存不足时调用 forum_sync 远端查证；若本轮未启用 forum_sync（纯本地模式），严格仅依据本地缓存、个人笔记/划线/收藏/足迹与历史日报诚实作答，切勿编造未检索到的远端帖子，并在信息不足时提醒用户可勾选「含 4D4Y 全站搜索」补充查证。$_interests',
+      '每个事实或观点须标注 [T#]、[P#]、[#n] 或 [W#] 来源编号；信息不足时如实披露。\n$followupProtocolSuffix',
       isEdition: true,
-      summary: '跨全站帖子、个人笔记/收藏、本地记忆与可选联网的通用情报问答。',
+      summary: '全局统一搜索「AI 搜索」与日报追问：跨缓存帖子、个人笔记/收藏、历史日报及可选远端/联网查证。',
       variables: {'user_interests': '个人阅读偏好', 'date': '当前日期'},
     ),
     AiPromptDefinition(
@@ -403,7 +329,7 @@ class PromptRegistry {
       '- 以论坛材料 [T#] 为主；当涉及外部事件、最新行情、官方发布或需核验背景事实时，请主动使用联网搜索补充核实并标注时间口径。',
       '论坛工具调用规范与联网引用语法由「内部控制语」按当前生效引擎自动附加。',
       category: AiPromptCategory.agentAndWeb,
-      summary: '昨日回顾、关注雷达与社区专题开启联网开关时，附加的外部查证策略。',
+      summary: 'AI 日报与 AI 搜索开启联网开关时，附加的外部查证策略。',
       variables: {'user_interests': '个人阅读偏好'},
       supportsFullOverride: false,
     ),

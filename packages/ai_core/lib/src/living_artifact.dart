@@ -4,7 +4,7 @@ import 'citations.dart';
 import 'step_ledger.dart';
 
 /// Canonical kind for every unified AI intelligence artifact.
-enum LivingArtifactKind { daily, dossier, adHocQa, memberProfile }
+enum LivingArtifactKind { daily, adHocQa, memberProfile }
 
 /// Source provenance bucket shown in the Sources drawer & bidirectional focus.
 enum ArtifactSourceOrigin { userRead, agentDiscovered, web }
@@ -71,8 +71,8 @@ final class ArtifactSourceEntry {
 }
 
 /// A single news/bullet item inside a [TimelineDeltaEntry], supporting
-/// semantic badges, bidirectional source highlighting, and one-click promotion
-/// into a deep living dossier.
+/// semantic badges, bidirectional source highlighting, and quick follow-up
+/// prefill into the Daily Chronicle composer dock.
 final class TimelineDeltaItem {
   const TimelineDeltaItem({
     required this.headline,
@@ -686,8 +686,8 @@ final class LivingArtifactPayload {
 }
 
 /// Unified living intelligence document stored in `ai_living_artifact`.
-/// Covers Daily Chronicles (today live & historical), Living Dossiers
-/// (one-off research & pinned continuous trackers), and Ad-Hoc Forum Q&A.
+/// Covers Daily Chronicles (today live & historical), AI Search Q&A sessions
+/// (`adHocQa`), and Member Dossier AI Profiles (`memberProfile`).
 final class LivingArtifact {
   const LivingArtifact({
     required this.siteId,
@@ -779,10 +779,6 @@ abstract interface class LivingArtifactStore {
     LivingArtifactKind kind, {
     int limit = 50,
   });
-
-  Future<List<LivingArtifact>> listPinnedDossiers(String siteId);
-
-  Stream<List<LivingArtifact>> watchPinnedDossiers(String siteId);
 
   Future<void> save(LivingArtifact artifact);
 

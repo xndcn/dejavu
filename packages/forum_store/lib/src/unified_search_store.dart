@@ -806,9 +806,9 @@ class UnifiedLocalSearchStore {
       );
     }
 
-    // 2. AI Living Artifacts (daily chronicles, dossiers, member portraits)
+    // 2. AI Living Artifacts (daily chronicles & AI search sessions; excludes legacy dossier rows)
     if (boardId == null && hits.length < limit) {
-      final artWhere = <String>['site_id = ?'];
+      final artWhere = <String>['site_id = ?', "kind IN ('daily', 'adHocQa')"];
       final artVars = <Variable<Object>>[Variable.withString(siteId)];
       for (final term in terms) {
         artWhere.add(
@@ -858,13 +858,13 @@ class UnifiedLocalSearchStore {
             category: LocalSearchCategory.ai,
             title: row.read<String>('title'),
             snippet: buildContextSnippet(bodyText, terms),
-            authorName: kind == 'daily' ? 'AI 日报' : 'AI 活档案',
+            authorName: kind == 'daily' ? 'AI 日报' : 'AI 搜索',
             boardId: '',
             boardName: 'AI 情报',
             timestampMs: row.read<int>('updated_at_ms'),
             artifactId: artId,
             artifactKind: kind,
-            metaLabel: kind == 'daily' ? '活版日报' : '专题活档案',
+            metaLabel: kind == 'daily' ? '活版日报' : 'AI 搜索历史',
             isAiChannel: true,
           ),
         );

@@ -10,7 +10,6 @@ import 'package:forum_store/forum_store.dart';
 
 import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
-import '../ai_studio/intelligence_hub_page.dart';
 import '../feed/feed_page.dart';
 import '../reader/thread_reader_pane.dart';
 import 'shortcuts_cheatsheet_dialog.dart';
@@ -164,38 +163,21 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         icon: FLucideIcons.newspaper,
         shortcutHint: '3',
         onRun: () {
-          ref
-              .read(activeIntelligenceTabProvider.notifier)
-              .set(IntelligenceHubTab.daily);
-          ref.read(activeNavTabProvider.notifier).set(1);
-        },
-      ),
-      PaletteCommand(
-        id: 'nav_dossiers',
-        group: 'AI 情报',
-        title: 'AI 情报 · 专题（活档案与持续追踪）',
-        keywords: 'dossier topic watchlist tracking 专题 调研 持续追踪 活档案',
-        icon: FLucideIcons.layers,
-        onRun: () {
-          ref
-              .read(activeIntelligenceTabProvider.notifier)
-              .set(IntelligenceHubTab.dossiers);
           ref.read(activeNavTabProvider.notifier).set(1);
         },
       ),
       PaletteCommand(
         id: 'act_ask_forum',
         group: 'AI 情报',
-        title: '向全论坛发问（Ask Forum）',
-        keywords: 'ask forum global qa question 问社区 全站随手问 发问',
+        title: 'AI 搜索 · 查本地知识库与全站论坛',
+        keywords: 'ai search ask forum global qa question AI 搜索 问社区 全站随手问 发问',
         icon: FLucideIcons.sparkles,
         onRun: () {
-          ref.read(activeNavTabProvider.notifier).set(1);
           WidgetsBinding.instance.addPostFrameCallback((_) {
             ref
-                .read(intelligenceHubKeyboardHandleProvider)
-                .openAskOrNewSheet
-                ?.call();
+                .read(globalSearchLauncherProvider)
+                .openSearch
+                ?.call(startInAi: true);
           });
         },
       ),

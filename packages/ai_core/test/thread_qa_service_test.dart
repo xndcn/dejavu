@@ -149,34 +149,15 @@ void main() {
           sources: items,
         ),
       )).text;
-      for (final ai in [off, ordinary]) {
-        expect(
-          await prompt(ai, AiPromptKey.watchlistRadar, posts),
-          isNot(contains('对比标价')),
-        );
-        expect(
-          await prompt(ai, AiPromptKey.topicBroadsheet, posts),
-          isNot(contains('市场切面')),
-        );
-      }
       expect(
-        await prompt(on, AiPromptKey.watchlistRadar, posts),
-        contains('对比标价'),
+        off.availablePrompts,
+        hasLength(PromptRegistry.generalDefinitions.length),
       );
       expect(
-        await prompt(on, AiPromptKey.watchlistRadar, [posts.first]),
-        isNot(contains('对比标价')),
+        on.availablePrompts.map((p) => p.key),
+        contains(AiPromptKey.summaryTrade),
       );
-      expect(
-        await prompt(on, AiPromptKey.topicBroadsheet, posts),
-        contains('市场切面'),
-      );
-      expect(
-        await prompt(on, AiPromptKey.topicBroadsheet, const [
-          EditionSource('a', '2', '技术'),
-        ]),
-        isNot(contains('市场切面')),
-      );
+      expect(await prompt(on, AiPromptKey.dailyDelta, posts), isNotEmpty);
     },
   );
   _editorialTests();
@@ -439,56 +420,10 @@ class _Forum implements IntelligenceSource {
 
 void _editorialTests() {
   test(
-    'truncated editions keep the previous publication and account for all billed tokens',
-    () async {
-      final source = _Forum(), store = _Editions(), ledger = _MemUsageLedger();
-      bool truncated = false;
-      final provider = _FakeQaProvider((_, _) async* {
-        yield LlmChunk(
-          text: truncated
-              ? '## 不完整'
-              : '## 存储专题\n来源 [T1]。\n## Buy & Sell 市场切面\n行情 [T2]。',
-        );
-        yield LlmChunk(
-          finishReason: truncated ? 'length' : 'stop',
-          usage: const LlmUsage(promptTokens: 40, completionTokens: 20),
-        );
-      });
-      final service = TopicBroadsheetService(
-        source,
-        EditorialRequest(
-          provider: provider,
-          usageLedger: ledger,
-          model: 'm',
-          clock: () => source.now,
-        ),
-        store,
-      );
-      final old = await service.generate(
-        '2026-11-27',
-        cancelToken: LlmCancelToken(),
-      );
-      truncated = true;
-      await expectLater(
-        service.generate('2026-11-27', cancelToken: LlmCancelToken()),
-        throwsA(
-          isA<LlmOutputLimitException>().having(
-            (e) => e.limit,
-            'current limit',
-            3200,
-          ),
-        ),
-      );
-      expect(store.value, same(old));
-      expect(ledger.records.length, 2);
-      expect(ledger.records.last.completionTokens, 20);
-    },
-  );
-  test(
     'all workshop definitions render isolated overrides, variables, unknown-variable checks, and stable hashes',
     () async {
       const registry = PromptRegistry(userInterests: 'NAS');
-      expect(registry.definitions.length, 34);
+      expect(registry.definitions.length, 28);
       for (final definition in registry.definitions) {
         expect(definition.description, isNotEmpty);
         expect(definition.group, isNotEmpty);
@@ -584,14 +519,6 @@ void _editorialTests() {
           AiPromptKey.floorExplainQuestion,
           '请拆解 {{floor}} {{author_name}} 的逻辑漏洞',
         ),
-        AiPromptKey.tradeWatchlistAddendum: const PromptOverride(
-          AiPromptKey.tradeWatchlistAddendum,
-          '请输出表格对比二手价格与成色。',
-        ),
-        AiPromptKey.tradeBroadsheetAddendum: const PromptOverride(
-          AiPromptKey.tradeBroadsheetAddendum,
-          '在 ## 市场切面 中只统计已出成交价。',
-        ),
         AiPromptKey.agentWebThreadPolicy: const PromptOverride(
           AiPromptKey.agentWebThreadPolicy,
           '优先联网核实官方最新固件与价格。',
@@ -616,29 +543,6 @@ void _editorialTests() {
         variables: {'floor': '#8', 'author_name': '老王', 'board_name': '交易'},
       );
       expect(floorQuestion, '请拆解 #8 老王 的逻辑漏洞');
-
-      const tradePosts = [
-        EditionSource('a', '6', '镜头 A'),
-        EditionSource('b', '63', '镜头 B'),
-      ];
-      final radarVars = await resolveEditionVariables(
-        '2026-12-03',
-        const [],
-        extension: intelligence,
-        key: AiPromptKey.watchlistRadar,
-        sources: tradePosts,
-        prompts: registry,
-      );
-      expect(radarVars['extension_instruction'], '请输出表格对比二手价格与成色。');
-      final broadsheetVars = await resolveEditionVariables(
-        '2026-12-03',
-        const [],
-        extension: intelligence,
-        key: AiPromptKey.topicBroadsheet,
-        sources: tradePosts,
-        prompts: registry,
-      );
-      expect(broadsheetVars['extension_instruction'], '在 ## 市场切面 中只统计已出成交价。');
 
       final seenFollowupSystems = <String>[];
       final qaStore = _QaStore();
@@ -809,27 +713,25 @@ void _editorialTests() {
       );
 
       // 6. Full system prompt preview composes base + guard + extension + tool guide + web policy + citation + tools
-      final fullBroadsheet = composeFullSystemPromptPreview(
+      final fullGlobalQa = composeFullSystemPromptPreview(
         registry: internalRegistry,
-        scenarioKey: AiPromptKey.topicBroadsheet,
+        scenarioKey: AiPromptKey.forumGlobalQa,
         overrides: internalOverrides,
         webMode: FullPromptPreviewWebMode.nativeWeb,
         variables: const {
           'date': '2026-12-03',
-          'watchlist_topics': '数码硬件',
           'board_list': '2 (Discovery)、6 (Buy & Sell)',
         },
       );
-      expect(fullBroadsheet.systemPrompt, contains('按事件聚合成 3–5 个专题'));
-      expect(fullBroadsheet.systemPrompt, contains('## 市场切面'));
-      expect(fullBroadsheet.systemPrompt, contains('优先使用自定义工具调用规范'));
-      expect(fullBroadsheet.systemPrompt, contains('自定义原生引用规则'));
+      expect(fullGlobalQa.systemPrompt, contains('AI 搜索'));
+      expect(fullGlobalQa.systemPrompt, contains('优先使用自定义工具调用规范'));
+      expect(fullGlobalQa.systemPrompt, contains('自定义原生引用规则'));
       expect(
-        fullBroadsheet.tools.map((t) => t.name),
+        fullGlobalQa.tools.map((t) => t.name),
         containsAll(['sql', 'sh', 'forum_sync', 'fetch_url']),
       );
       expect(
-        fullBroadsheet.tools.map((t) => t.name),
+        fullGlobalQa.tools.map((t) => t.name),
         isNot(contains('web_search')),
       );
 
@@ -1056,55 +958,6 @@ void _editorialTests() {
         throwsA(isA<LlmCancelledException>()),
       );
       expect(store.value, same(old));
-    },
-  );
-  test(
-    'watchlist matches scoped OR terms with zero calls; editions use citations and separate ledger categories',
-    () async {
-      final source = _Forum(), store = _Editions(), ledger = _MemUsageLedger();
-      final provider = _FakeQaProvider((_, _) async* {
-        yield const LlmChunk(
-          text: '## 家用存储\n共识 [T1] 与质疑 [T2]\n## Buy & Sell 市场切面\n价格 [T2]',
-        );
-      });
-      final request = EditorialRequest(
-        provider: provider,
-        usageLedger: ledger,
-        model: 'm',
-        clock: () => source.now,
-      );
-      final topics = [
-        WatchlistTopic(
-          id: '1',
-          title: '存储',
-          keywords: ['SSD，nas'],
-          scope: BoardScope.only(['6']),
-          createdAt: source.now,
-        ),
-      ];
-      final radar = WatchlistRadarService(source),
-          pool = await source.cachedCandidates();
-      final hits = await radar.match(topics, pool, now: source.now);
-      expect(hits.first.thread.id, '1');
-      expect(hits.where((h) => h.isUnread).length, 2);
-      expect(provider.calls, isEmpty);
-      await radar.generate(
-        request,
-        store,
-        topics,
-        cancelToken: LlmCancelToken(),
-        onProgress: (_) {},
-      );
-      expect(provider.calls.single.last.content, contains('¥800'));
-      expect(ledger.records.last.feature, AiFeature.watchlistRadar);
-      final edition = await TopicBroadsheetService(source, request, store)
-          .generate(
-            '2026-11-27',
-            cancelToken: LlmCancelToken(),
-            onProgress: (_) {},
-          );
-      expect(edition.cards.single.references, [1, 2]);
-      expect(ledger.records.last.feature, AiFeature.topicBroadsheet);
     },
   );
 }

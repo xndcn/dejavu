@@ -1,3 +1,5 @@
+import 'package:ai_core/ai_core.dart';
+import 'package:dejavu/core/ai_task_orchestrator.dart';
 import 'package:dejavu/core/app.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/forum_image_store.dart';
@@ -424,9 +426,10 @@ void main() {
         300,
         scrollable: find.byType(Scrollable).last,
       );
+      await tester.ensureVisible(handoffFinder);
+      await tester.pump();
       expect(handoffFinder, findsOneWidget);
       await tester.tap(handoffFinder);
-      await tester.pump();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 80)),
       );
@@ -840,4 +843,342 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
     },
   );
+
+  testWidgets(
+    'Micro-plan A3 AI Search middle track: 3-track order, Tab cycle, zero double-input, default local-only persisted checkbox, one-tap remote upgrade, source rail + DockedEvidenceBar, adHocQa history, bridges, 320dp+1.5x & 3 themes',
+    (tester) async {
+      final h = await createHarness();
+      await h.prefs.setString('llmModel', 'gpt-test');
+      await h.prefs.setString('llmBaseUrl', 'https://example.invalid/v1');
+      await h.deps.secretStore.writeApiKey('sk-test');
+
+      // Seed an existing adHocQa history session with citations & followups.
+      final livingStore = DriftLivingArtifactStore(h.deps.database);
+      final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+      await livingStore.save(
+        LivingArtifact(
+          siteId: '4d4y',
+          id: 'qa:hist_1',
+          kind: LivingArtifactKind.adHocQa,
+          title: '历史搜索 · 磨豆机对比',
+          brief: '磨豆机对比',
+          watermarkMs: nowMs - 2000,
+          payload: const LivingArtifactPayload(
+            summaryMd: '本地缓存显示磨豆机优先选 64mm 平刀 [T1]。',
+            sources: <ArtifactSourceEntry>[
+              ArtifactSourceEntry(
+                key: 'T1',
+                origin: ArtifactSourceOrigin.agentDiscovered,
+                title: '家里换了半自动意式咖啡机三个月真实体验',
+                excerpt: '预算大头一定要给磨豆机。',
+                threadId: '3479812',
+                boardId: '2',
+              ),
+            ],
+            suggestedFollowups: <String>['64mm 和 83mm 差距大吗？'],
+          ),
+          qaTurns: <ArtifactQaTurn>[
+            ArtifactQaTurn(
+              id: 'turn_hist_1',
+              question: '磨豆机怎么选？',
+              answerMd: '本地缓存显示磨豆机优先选 64mm 平刀 [T1]。',
+              elapsedMs: 420,
+              createdAtMs: nowMs - 2000,
+              isGlobalAsk: false,
+            ),
+          ],
+          createdAtMs: nowMs - 2000,
+          updatedAtMs: nowMs - 2000,
+        ),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(h.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: h.prefs,
+              initialSecretStore: h.deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      var llmCalls = 0;
+      LlmProvider buildStubProvider(AppSettings _) => _StubSearchLlmProvider(
+        onRespond: () {
+          llmCalls++;
+          return 'AI 搜索核验回答 #$llmCalls：预算优先给磨豆机 [T1]\n$followupMarker\n- 有无静音型号？';
+        },
+      );
+
+      await tester.binding.setSurfaceSize(const Size(1280, 820));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: UnifiedSearchSurface(
+                isDialog: true,
+                onOpenThread: (_) {},
+                providerBuilder: buildStubProvider,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Strict track order: 本地即时 (left) | AI 搜索 (center) | 4D4Y 论坛 (right)
+      final localDx = tester
+          .getCenter(find.byKey(const Key('unified_track_local')))
+          .dx;
+      final aiDx = tester
+          .getCenter(find.byKey(const Key('unified_track_ai')))
+          .dx;
+      final remoteDx = tester
+          .getCenter(find.byKey(const Key('unified_track_remote')))
+          .dx;
+      expect(localDx, lessThan(aiDx));
+      expect(aiDx, lessThan(remoteDx));
+      expect(find.byKey(const Key('unified_search_input')), findsOneWidget);
+      expect(find.byKey(const Key('ai_search_composer_input')), findsNothing);
+
+      // Enter query in Local -> Tab switches local -> ai, carries query into bottom dock,
+      // and eliminates top search box (zero double-input).
+      await tester.enterText(
+        find.byKey(const Key('unified_search_input')),
+        '咖啡机',
+      );
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('unified_search_ai_header')), findsOneWidget);
+      expect(find.byKey(const Key('unified_search_input')), findsNothing);
+      expect(find.byKey(const Key('ai_search_composer_input')), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(
+              find.byKey(const Key('ai_search_composer_input')),
+            )
+            .controller!
+            .text,
+        '咖啡机',
+      );
+      // No independent web-search toggle anywhere on AI Search surface.
+      expect(find.text('联网开关'), findsNothing);
+      // Checkbox defaults to unchecked (false) and persists when toggled.
+      expect(
+        container.read(appSettingsProvider).aiSearchIncludeRemote,
+        isFalse,
+      );
+      await tester.tap(find.byKey(const Key('ai_search_remote_checkbox')));
+      await tester.pumpAndSettle();
+      expect(container.read(appSettingsProvider).aiSearchIncludeRemote, isTrue);
+      expect(h.prefs.getBool('aiSearchIncludeRemote'), isTrue);
+      // Toggle back to local-only before testing local-only answer upgrade.
+      await tester.tap(find.byKey(const Key('ai_search_remote_checkbox')));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(appSettingsProvider).aiSearchIncludeRemote,
+        isFalse,
+      );
+
+      // Tab cycles ai -> remote -> local cleanly.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('unified_search_input')), findsOneWidget);
+      expect(find.byKey(const Key('remote_mode_toggle')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('local_scope_all')), findsOneWidget);
+
+      // 2. Local handoff dual-action card has both [搜论坛] and [✦ AI 查证].
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 120)),
+      );
+      await tester.pumpAndSettle();
+      final aiBridgeBtn = find.byKey(
+        const Key('unified_search_handoff_ai_btn'),
+      );
+      await tester.scrollUntilVisible(
+        aiBridgeBtn,
+        250,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(aiBridgeBtn, findsOneWidget);
+      expect(
+        find.byKey(const Key('unified_search_handoff_remote_btn')),
+        findsOneWidget,
+      );
+
+      // Switch to AI tab and open History popover -> load seeded adHocQa session.
+      await tester.tap(find.byKey(const Key('unified_track_ai')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ai_search_history_btn')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('ai_search_history_popover')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const Key('ai_search_history_item_qa:hist_1')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ai_search_source_rail')), findsOneWidget);
+      expect(
+        find.byKey(const Key('ai_search_local_upgrade_banner')),
+        findsOneWidget,
+      );
+
+      // Tap source chip -> opens DockedEvidenceBar; Esc closes evidence bar first!
+      await tester.tap(find.byKey(const Key('ai_search_source_chip_T1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('docked_evidence_bar')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('docked_evidence_bar')), findsNothing);
+
+      // One-tap "勾选全站补充查证 →" upgrades checkbox to true and re-runs!
+      final upgradeBtn = find.byKey(const Key('ai_search_upgrade_remote_btn'));
+      await tester.ensureVisible(upgradeBtn);
+      await tester.tap(upgradeBtn);
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 140)),
+      );
+      await tester.pumpAndSettle();
+      expect(container.read(appSettingsProvider).aiSearchIncludeRemote, isTrue);
+      expect(llmCalls, greaterThanOrEqualTo(1));
+      expect(
+        container
+            .read(aiTaskOrchestratorProvider)
+            .taskById(AiTaskOrchestrator.globalQaKey)
+            ?.isCompleted,
+        isTrue,
+      );
+
+      // 3. Dual-platform layout verification:
+      //    - Desktop dialog (740px) has History button aligned right and single New Search button in header (no duplicate in subbar).
+      expect(find.byKey(const Key('ai_search_subbar_new_btn')), findsNothing);
+      expect(find.byKey(const Key('ai_search_header_new_btn')), findsOneWidget);
+      final histBtnRect = tester.getRect(
+        find.byKey(const Key('ai_search_history_btn')),
+      );
+      final subbarRect = tester.getRect(
+        find.byKey(const Key('ai_search_subbar')),
+      );
+      expect(histBtnRect.right, greaterThan(subbarRect.right - 24));
+
+      //    - Esc inside full DejavuKeyboardShortcutsLayer peels DockedEvidenceBar BEFORE dismissing UnifiedSearchSurface modal!
+      await tester.tap(find.byKey(const Key('ai_search_source_chip_T1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('docked_evidence_bar')), findsOneWidget);
+      expect(
+        container
+            .read(unifiedSearchKeyboardHandleProvider)
+            .handleEscape
+            ?.call(),
+        isTrue,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('docked_evidence_bar')), findsNothing);
+      expect(
+        container
+            .read(unifiedSearchKeyboardHandleProvider)
+            .handleEscape
+            ?.call(),
+        isFalse,
+      );
+
+      //    - 320dp + 1.5x text scale (Mobile) & 900dp (Medium) zero-overflow across all 3 traditional themes on AI Search track.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      for (final viewport in const <({Size size, double scale, bool dialog})>[
+        (size: Size(320, 640), scale: 1.5, dialog: false),
+        (size: Size(900, 760), scale: 1.0, dialog: true),
+      ]) {
+        await tester.binding.setSurfaceSize(viewport.size);
+        for (final themeTokens in DejavuThemeTokens.builtInThemes) {
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                theme: DejavuThemeFactory.materialTheme(themeTokens),
+                home: MediaQuery(
+                  data: MediaQueryData(
+                    size: viewport.size,
+                    textScaler: TextScaler.linear(viewport.scale),
+                  ),
+                  child: Scaffold(
+                    body: UnifiedSearchSurface(
+                      isDialog: viewport.dialog,
+                      launchArgs: const UnifiedSearchLaunchArgs(
+                        initialTrack: UnifiedSearchTrack.ai,
+                        initialAiArtifactId: 'qa:hist_1',
+                      ),
+                      onOpenThread: (_) {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+    },
+  );
+}
+
+final class _StubSearchLlmProvider implements LlmProvider {
+  _StubSearchLlmProvider({required this.onRespond});
+
+  final String Function() onRespond;
+
+  @override
+  String get id => 'stub-search-llm';
+
+  @override
+  Future<LlmResponse> chat(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async => LlmResponse(
+    text: onRespond(),
+    usage: const LlmUsage(promptTokens: 30, completionTokens: 20),
+  );
+
+  @override
+  Stream<LlmChunk> stream(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async* {
+    yield LlmChunk(
+      text: onRespond(),
+      usage: const LlmUsage(promptTokens: 30, completionTokens: 20),
+      finishReason: 'stop',
+    );
+  }
+
+  @override
+  Future<List<String>> listModels({LlmCancelToken? cancelToken}) async =>
+      const <String>['gpt-test'];
+
+  @override
+  Future<Duration> testConnection({LlmCancelToken? cancelToken}) async =>
+      Duration.zero;
+
+  @override
+  void close() {}
 }

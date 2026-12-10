@@ -254,49 +254,15 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('复杂表格降级内容'), findsOneWidget);
 
-      // 2. Intelligence Hub at 320px / 1.5x (two-core 日报 | 专题 + adaptive new dossier sheet)
+      // 2. Pure Daily Intelligence Hub at 320px / 1.5x (no dossier tab, Plan B masthead + composer)
       await tester.pumpWidget(
         wrap(IntelligenceHubPage(onOpenThread: (_) {}, onOpenSettings: () {})),
       );
       await tester.pump(const Duration(milliseconds: 50));
       expect(tester.takeException(), isNull);
 
-      await tester.tap(find.byKey(const Key('hub_tab_dossiers')));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-
-      await tester.tap(find.byKey(const Key('hub_ask_or_new_btn')));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      const inset = 200.0;
-      tester.view.viewInsets = FakeViewPadding(
-        bottom: inset * tester.view.devicePixelRatio,
-      );
-      try {
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-        expect(
-          find.byKey(const Key('new_dossier_brief_input')),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(const Key('new_dossier_effort_selector')),
-          findsOneWidget,
-        );
-        expect(find.byKey(const Key('new_dossier_submit_btn')), findsOneWidget);
-        expect(find.text('联网'), findsNothing);
-        expect(find.text('联网关'), findsNothing);
-      } finally {
-        tester.view.resetViewInsets();
-      }
-      await tester.pumpAndSettle();
-      Navigator.of(
-        tester.element(find.byKey(const Key('new_dossier_brief_input'))),
-      ).pop();
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const Key('hub_tab_daily')));
-      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('hub_tab_dossiers')), findsNothing);
+      expect(find.byKey(const Key('hub_goto_ai_search_btn')), findsOneWidget);
       expect(
         find.byKey(const Key('hub_daily_effort_selector')),
         findsOneWidget,

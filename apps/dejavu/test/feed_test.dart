@@ -355,49 +355,6 @@ void main() {
         (await source.cachedCandidates()).map((t) => t.boardId),
         isNot(contains('child')),
       );
-      final radar = WatchlistRadarService(source);
-      final allTopics = [
-        WatchlistTopic(
-          id: 'lens',
-          title: '镜头',
-          keywords: ['镜头'],
-          createdAt: DateTime.now(),
-        ),
-      ];
-      for (final ids in [
-        ['6'],
-        ['child'],
-        ['6', 'child'],
-      ]) {
-        final scope = BoardScope.only(ids);
-        final scopedTopics = [
-          WatchlistTopic(
-            id: 'lens',
-            title: '镜头',
-            keywords: ['镜头'],
-            scope: scope,
-            createdAt: DateTime.now(),
-          ),
-        ];
-        final progress = <AiStageProgress>[];
-        final synced = await radar.sync(
-          LlmCancelToken(),
-          topics: scopedTopics,
-          onProgress: progress.add,
-        );
-        expect(synced.map((t) => t.boardId), unorderedEquals(ids));
-        expect(progress.length, ids.length);
-        expect(radar.candidateBoardIds(allTopics, scope), unorderedEquals(ids));
-        final hits = await radar.match(
-          scopedTopics,
-          await source.cachedCandidates(boardIds: ['6', 'child', 'photo']),
-        );
-        expect(hits.map((h) => h.thread.boardId), unorderedEquals(ids));
-      }
-      expect(
-        radar.candidateBoardIds(allTopics, const BoardScope.all()),
-        unorderedEquals(['2', '6', 'child', 'photo']),
-      );
       final recap = DailyRecapService.readingStats([
         const EditionSource('a', 'child', 'A'),
         const EditionSource('b', 'photo', 'B'),

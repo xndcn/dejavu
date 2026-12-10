@@ -356,21 +356,6 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
   }
 
   final effectiveVars = Map<String, String>.of(variables);
-  if (includeTradeExtension) {
-    if (scenarioKey == AiPromptKey.watchlistRadar &&
-        registry.forKey(AiPromptKey.tradeWatchlistAddendum) != null) {
-      included.add(AiPromptKey.tradeWatchlistAddendum);
-      effectiveVars['extension_instruction'] = resolveInstructionOnly(
-        AiPromptKey.tradeWatchlistAddendum,
-      );
-    } else if (scenarioKey == AiPromptKey.topicBroadsheet &&
-        registry.forKey(AiPromptKey.tradeBroadsheetAddendum) != null) {
-      included.add(AiPromptKey.tradeBroadsheetAddendum);
-      effectiveVars['extension_instruction'] = resolveInstructionOnly(
-        AiPromptKey.tradeBroadsheetAddendum,
-      );
-    }
-  }
 
   final base = registry
       .assemble(scenarioKey, overrides[scenarioKey], variables: effectiveVars)

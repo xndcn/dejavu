@@ -12,16 +12,21 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/ai_task_orchestrator.dart';
 import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
-import '../ai_studio/intelligence_hub_page.dart';
+import '../../core/settings_state.dart';
+import '../ai_studio/ai_studio_ui_bridge.dart';
+import '../ai_studio/ai_task_companion_widgets.dart';
 import '../collections/archive_toolbar_widgets.dart';
 import '../feed/feed_row.dart';
+import 'ai_search_track_view.dart';
 import 'contextual_find_bar.dart';
 
-/// Active track in the Plan A1 Dual-Track Unified Search surface.
-enum UnifiedSearchTrack { local, remote }
+/// Active track in the Three-Track Unified Search surface (micro-plan A3).
+/// Strict order: `local` (本地即时) | `ai` (AI 搜索) | `remote` (4D4Y 论坛).
+enum UnifiedSearchTrack { local, ai, remote }
 
 /// Launch parameters when opening [UnifiedSearchSurface] from a top bar,
-/// keyboard shortcut, or contextual find-bar promotion ("全站搜 ↗").
+/// keyboard shortcut, Intelligence Hub ("✦ AI 搜索 ↗"), or contextual find-bar
+/// promotion ("全站搜 ↗").
 final class UnifiedSearchLaunchArgs {
   const UnifiedSearchLaunchArgs({
     this.initialQuery = '',
@@ -30,6 +35,9 @@ final class UnifiedSearchLaunchArgs {
     this.initialBoardId,
     this.initialRemoteType = ForumSearchType.title,
     this.autoTriggerRemote = false,
+    this.initialIncludeRemote,
+    this.initialAiArtifactId,
+    this.autoTriggerAi = false,
   });
 
   final String initialQuery;
@@ -38,37 +46,44 @@ final class UnifiedSearchLaunchArgs {
   final String? initialBoardId;
   final ForumSearchType initialRemoteType;
   final bool autoTriggerRemote;
+  final bool? initialIncludeRemote;
+  final String? initialAiArtifactId;
+  final bool autoTriggerAi;
 }
 
-/// Plan A1 Dual-Track Unified Search surface:
+/// Three-Track Unified Search surface (micro-plan A3 · zero double-input):
 /// - Track 1 (`本地即时 · 0ms`): zero-network SQLite FTS5 trigram + hybrid short-term
 ///   search across all 6 local assets (缓存正文 / 朱批划线与笔记 / 缓存主题 / 主题收藏 /
-///   阅读足迹 / AI 摘要与活档案). In `全部本地`, results are lightly grouped by category
-///   with per-group `仅看此类 →` drill-down; bottom bridge card explicitly promotes to
-///   4D4Y remote search without forcibly blending local & remote rankings.
-/// - Track 2 (`4D4Y 论坛 · search.php`): explicit submit-triggered remote search
-///   supporting title (`srchtype=title`) and full-text (`srchtype=fulltext`, `sp_list`
-///   with `gotopost.php?pid` exact floor resolution), board (`srchfid[]`), time window,
-///   sort, pagination, cancel token, and transparent local fallback on cooldown/offline.
+///   阅读足迹 / AI 摘要与活档案). Bottom bridge card offers `[搜论坛]` + `[✦ AI 查证]`.
+/// - Track 2 (`AI 搜索 · Agent`, center): top bar collapses to a compact session header
+///   with `2px EditorialAiHairline`; all first questions and multi-turn follow-ups live in
+///   the bottom dual-row composer with M1 `AiEffortSplitSendButton`. Default `includeRemote=false`
+///   (persisted) physically omits `forum_sync`; history persists as `LivingArtifactKind.adHocQa`.
+/// - Track 3 (`4D4Y 论坛 · search.php`): explicit submit-triggered remote search
+///   supporting title and full-text (`sp_list` + `gotopost.php?pid`), filters, cooldown
+///   fallback, and `[✦ 转 AI 查证]` bridge.
 class UnifiedSearchSurface extends ConsumerStatefulWidget {
   const UnifiedSearchSurface({
     required this.onOpenThread,
     this.launchArgs = const UnifiedSearchLaunchArgs(),
     this.isDialog = false,
+    this.providerBuilder,
     super.key,
   });
 
   final ValueChanged<ThreadSelection> onOpenThread;
   final UnifiedSearchLaunchArgs launchArgs;
   final bool isDialog;
+  final LlmProviderBuilder? providerBuilder;
 
-  /// Opens the Plan A1 search surface adaptively:
-  /// - Desktop (`>= 760px`): centered 740px editorial modal dialog
+  /// Opens the Three-Track Unified Search surface adaptively:
+  /// - Desktop (`>= 760px`): centered 740px editorial modal dialog (no width jump)
   /// - Mobile (`< 760px`): full-screen editorial route
   static Future<void> open(
     BuildContext context, {
     required ValueChanged<ThreadSelection> onOpenThread,
     UnifiedSearchLaunchArgs launchArgs = const UnifiedSearchLaunchArgs(),
+    LlmProviderBuilder? providerBuilder,
   }) {
     final isWide =
         MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
@@ -94,6 +109,7 @@ class UnifiedSearchSurface extends ConsumerStatefulWidget {
                   onOpenThread: onOpenThread,
                   launchArgs: launchArgs,
                   isDialog: true,
+                  providerBuilder: providerBuilder,
                 ),
               ),
             ),
@@ -109,6 +125,7 @@ class UnifiedSearchSurface extends ConsumerStatefulWidget {
               onOpenThread: onOpenThread,
               launchArgs: launchArgs,
               isDialog: false,
+              providerBuilder: providerBuilder,
             ),
           ),
         ),
@@ -125,6 +142,17 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   late final TextEditingController _queryCtrl;
   final FocusNode _inputFocus = FocusNode();
 
+  // Micro-plan A3 AI Search state (single input dock, zero double-input).
+  late final TextEditingController _aiDraftCtrl;
+  final FocusNode _aiDraftFocus = FocusNode();
+  LivingArtifact? _aiActiveSession;
+  List<LivingArtifact> _aiHistory = const <LivingArtifact>[];
+  StreamSubscription<List<LivingArtifact>>? _aiHistorySub;
+  EditorialCitationData? _aiDockedCitation;
+  String? _aiStartNotice;
+  bool _aiRemoteOverrideApplied = false;
+  late bool _aiIncludeRemote;
+  UnifiedSearchKeyboardHandle? _searchKeyHandle;
   late UnifiedSearchTrack _track;
   late LocalSearchCategory _localCategory;
   String? _boardFilter;
@@ -161,17 +189,38 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   ForumLinkTarget? _pastedForumLink;
   CachedThreadLinkMeta? _pastedLinkMeta;
   int _pastedLinkGen = 0;
+
+  late final AiTaskOrchestrator _orchestrator;
+  String get _siteId => ref.read(forumRepositoryProvider).siteId;
+
   @override
   void initState() {
     super.initState();
+    _orchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
+    final handle = ref.read(unifiedSearchKeyboardHandleProvider);
+    _searchKeyHandle = handle;
+    handle.handleEscape = _handleGlobalEscape;
     final args = widget.launchArgs;
     _queryCtrl = TextEditingController(text: args.initialQuery);
+    _aiDraftCtrl = TextEditingController(
+      text: args.initialTrack == UnifiedSearchTrack.ai ? args.initialQuery : '',
+    );
+    _aiDraftCtrl.addListener(_onAiDraftChanged);
     _track = args.initialTrack;
     _localCategory = args.initialLocalCategory;
     _boardFilter = args.initialBoardId;
     _remoteType = args.initialRemoteType;
+    final savedIncludeRemote = ref
+        .read(appSettingsProvider)
+        .aiSearchIncludeRemote;
+    _aiIncludeRemote = args.initialIncludeRemote ?? savedIncludeRemote;
+    if (args.initialIncludeRemote != null &&
+        args.initialIncludeRemote != savedIncludeRemote) {
+      _aiRemoteOverrideApplied = true;
+    }
 
     unawaited(_loadRecent());
+    unawaited(_initAiSearchState());
     if (args.initialQuery.trim().isNotEmpty) {
       _syncPastedForumLink(args.initialQuery);
       unawaited(_runLocalSearch(args.initialQuery));
@@ -180,21 +229,124 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) unawaited(_runRemoteSearch());
         });
+      } else if (args.initialTrack == UnifiedSearchTrack.ai &&
+          args.autoTriggerAi) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _triggerAiSearchDirectly(
+              args.initialQuery,
+              includeRemote: _aiIncludeRemote,
+            );
+          }
+        });
       }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _inputFocus.requestFocus();
+      if (!mounted) return;
+      if (_aiRemoteOverrideApplied) {
+        unawaited(
+          ref
+              .read(appSettingsProvider.notifier)
+              .setAiSearchIncludeRemote(_aiIncludeRemote),
+        );
+      }
+      _syncAiSearchSheetVisibility();
+      if (_track == UnifiedSearchTrack.ai) {
+        _aiDraftFocus.requestFocus();
+      } else {
+        _inputFocus.requestFocus();
+      }
     });
+  }
+
+  Future<void> _initAiSearchState() async {
+    final store = ref.read(livingArtifactStoreProvider);
+    _aiHistorySub = store
+        .watchByKind(_siteId, LivingArtifactKind.adHocQa, limit: 40)
+        .listen((list) {
+          if (!mounted) return;
+          setState(() {
+            _aiHistory = list;
+            if (_aiActiveSession != null) {
+              final refreshed = list
+                  .where((a) => a.id == _aiActiveSession!.id)
+                  .firstOrNull;
+              if (refreshed != null) {
+                _aiActiveSession = refreshed;
+              }
+            }
+          });
+        });
+    final initialHistory = await store.listByKind(
+      _siteId,
+      LivingArtifactKind.adHocQa,
+      limit: 40,
+    );
+    LivingArtifact? initialSession;
+    final targetId = widget.launchArgs.initialAiArtifactId;
+    if (targetId != null && targetId.isNotEmpty) {
+      initialSession =
+          initialHistory.where((a) => a.id == targetId).firstOrNull ??
+          await store.load(_siteId, targetId);
+    } else if (widget.launchArgs.initialTrack == UnifiedSearchTrack.ai &&
+        !widget.launchArgs.autoTriggerAi &&
+        widget.launchArgs.initialQuery.trim().isEmpty) {
+      // Rehydrate active running/recently completed AI search session if any.
+      final gqa = ref
+          .read(aiTaskOrchestratorProvider)
+          .taskById(AiTaskOrchestrator.globalQaKey);
+      if (gqa != null) {
+        final sid = gqa.resultArtifact?.id ?? gqa.targetRoute.searchArtifactId;
+        if (gqa.resultArtifact != null &&
+            gqa.resultArtifact!.kind == LivingArtifactKind.adHocQa) {
+          initialSession = gqa.resultArtifact;
+        } else if (sid != null && sid.isNotEmpty) {
+          initialSession = initialHistory.where((a) => a.id == sid).firstOrNull;
+        }
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _aiHistory = initialHistory;
+      if (initialSession != null) {
+        _aiActiveSession = initialSession;
+      }
+    });
+    _syncAiSearchSheetVisibility();
+  }
+
+  void _syncAiSearchSheetVisibility() {
+    if (!mounted) return;
+    _orchestrator.setAiSearchSheetOpen(
+      open: _track == UnifiedSearchTrack.ai,
+      artifactId: _aiActiveSession?.id,
+    );
+  }
+
+  void _onAiDraftChanged() {
+    if (mounted && _track == UnifiedSearchTrack.ai) {
+      setState(() {});
+    }
   }
 
   @override
   void dispose() {
+    // NEVER cancel AiTaskOrchestrator AI search tasks here — tasks run in background!
+    _orchestrator.setAiSearchSheetOpen(open: false);
+    final handle = _searchKeyHandle;
+    if (handle != null && handle.handleEscape == _handleGlobalEscape) {
+      handle.handleEscape = null;
+    }
+    _aiDraftCtrl.removeListener(_onAiDraftChanged);
     _localDebounce?.cancel();
     _remoteReadSub?.cancel();
     _remoteSummarySub?.cancel();
+    _aiHistorySub?.cancel();
     _remoteCancel?.cancel();
     _queryCtrl.dispose();
     _inputFocus.dispose();
+    _aiDraftCtrl.dispose();
+    _aiDraftFocus.dispose();
     super.dispose();
   }
 
@@ -404,7 +556,41 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   void _switchTrack(UnifiedSearchTrack next) {
     if (_track == next) return;
     unawaited(HapticFeedback.selectionClick());
-    setState(() => _track = next);
+    final enteringAi = next == UnifiedSearchTrack.ai;
+    if (enteringAi && _aiActiveSession == null) {
+      final gqa = ref
+          .read(aiTaskOrchestratorProvider)
+          .taskById(AiTaskOrchestrator.globalQaKey);
+      if (gqa != null &&
+          gqa.isRunning &&
+          gqa.targetRoute.searchArtifactId != null) {
+        final runningSession = _aiHistory
+            .where((a) => a.id == gqa.targetRoute.searchArtifactId)
+            .firstOrNull;
+        if (runningSession != null) {
+          _aiActiveSession = runningSession;
+        }
+      } else if (_aiDraftCtrl.text.trim().isEmpty &&
+          _queryCtrl.text.trim().isNotEmpty) {
+        _aiDraftCtrl.text = _queryCtrl.text.trim();
+      }
+    }
+    setState(() {
+      _track = next;
+      if (!enteringAi) {
+        _aiDockedCitation = null;
+      }
+    });
+    _syncAiSearchSheetVisibility();
+    if (enteringAi) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _aiDraftFocus.requestFocus();
+      });
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _inputFocus.requestFocus();
+      });
+    }
     if (next == UnifiedSearchTrack.remote &&
         _queryCtrl.text.trim().isNotEmpty &&
         _lastRemoteQuery != _queryCtrl.text.trim() &&
@@ -413,24 +599,162 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     }
   }
 
+  void _cycleTrack(bool supportsRemote) {
+    final next = switch (_track) {
+      UnifiedSearchTrack.local => UnifiedSearchTrack.ai,
+      UnifiedSearchTrack.ai =>
+        supportsRemote ? UnifiedSearchTrack.remote : UnifiedSearchTrack.local,
+      UnifiedSearchTrack.remote => UnifiedSearchTrack.local,
+    };
+    _switchTrack(next);
+  }
+
   void _jumpToRemoteWithCurrentQuery() {
     unawaited(HapticFeedback.selectionClick());
     setState(() => _track = UnifiedSearchTrack.remote);
+    _syncAiSearchSheetVisibility();
     unawaited(_runRemoteSearch());
+  }
+
+  void _jumpToAiWithCurrentQuery({required bool includeRemote}) {
+    final q = _queryCtrl.text.trim();
+    unawaited(HapticFeedback.selectionClick());
+    _setAiIncludeRemote(includeRemote);
+    setState(() {
+      _track = UnifiedSearchTrack.ai;
+      _aiActiveSession = null;
+      _aiDockedCitation = null;
+    });
+    _syncAiSearchSheetVisibility();
+    if (q.isNotEmpty) {
+      _triggerAiSearchDirectly(q, includeRemote: includeRemote);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _aiDraftFocus.requestFocus();
+      });
+    }
+  }
+
+  void _triggerAiSearchDirectly(
+    String question, {
+    required bool includeRemote,
+  }) {
+    final q = question.trim();
+    if (q.isEmpty) return;
+    final settings = ref.read(appSettingsProvider);
+    final res = ref
+        .read(aiTaskOrchestratorProvider.notifier)
+        .startAiSearch(
+          question: q,
+          existingSession: _aiActiveSession,
+          includeRemoteForum: includeRemote,
+          effort: settings.llmReasoningEffort,
+          providerBuilder: widget.providerBuilder,
+        );
+    if (res.status == AiTaskStartStatus.concurrencyFull ||
+        res.status == AiTaskStartStatus.unconfigured) {
+      setState(() {
+        _aiStartNotice = res.message ?? '无法启动 AI 搜索任务';
+        _aiDraftCtrl.text = q;
+      });
+    } else {
+      _aiDraftCtrl.clear();
+      setState(() => _aiStartNotice = null);
+    }
+  }
+
+  void _setAiIncludeRemote(bool enabled) {
+    setState(() => _aiIncludeRemote = enabled);
+    unawaited(
+      ref.read(appSettingsProvider.notifier).setAiSearchIncludeRemote(enabled),
+    );
+  }
+
+  void _startNewAiSession() {
+    unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      _aiActiveSession = null;
+      _aiDockedCitation = null;
+      _aiDraftCtrl.clear();
+    });
+    _syncAiSearchSheetVisibility();
+    _aiDraftFocus.requestFocus();
+  }
+
+  Future<void> _deleteAiHistorySession(LivingArtifact art) async {
+    await ref.read(livingArtifactStoreProvider).delete(_siteId, art.id);
+    if (!mounted) return;
+    setState(() {
+      _aiHistory = _aiHistory.where((a) => a.id != art.id).toList();
+      if (_aiActiveSession?.id == art.id) {
+        _aiActiveSession = null;
+        _aiDockedCitation = null;
+      }
+    });
+  }
+
+  Future<void> _clearAiHistory() async {
+    final store = ref.read(livingArtifactStoreProvider);
+    for (final art in List<LivingArtifact>.of(_aiHistory)) {
+      await store.delete(_siteId, art.id);
+    }
+    if (!mounted) return;
+    setState(() {
+      _aiHistory = const <LivingArtifact>[];
+      _aiActiveSession = null;
+      _aiDockedCitation = null;
+    });
+  }
+
+  bool _handleGlobalEscape() {
+    if (!mounted) return false;
+    if (_track == UnifiedSearchTrack.ai && _aiDockedCitation != null) {
+      setState(() => _aiDockedCitation = null);
+      return true;
+    }
+    return false;
+  }
+
+  void _handleEscapeKey() {
+    if (_handleGlobalEscape()) return;
+    Navigator.of(context).pop();
   }
 
   void _openLocalHit(UnifiedLocalHit hit) {
     unawaited(HapticFeedback.selectionClick());
     final nav = Navigator.of(context);
     if (hit.artifactId != null) {
-      final isDaily = hit.artifactKind == 'daily';
-      ref
-          .read(activeIntelligenceTabProvider.notifier)
-          .set(
-            isDaily ? IntelligenceHubTab.daily : IntelligenceHubTab.dossiers,
+      if (hit.artifactKind == 'adHocQa') {
+        final found = _aiHistory
+            .where((a) => a.id == hit.artifactId)
+            .firstOrNull;
+        setState(() {
+          _track = UnifiedSearchTrack.ai;
+          if (found != null) _aiActiveSession = found;
+          _aiDockedCitation = null;
+        });
+        if (found == null) {
+          unawaited(
+            ref
+                .read(livingArtifactStoreProvider)
+                .load(_siteId, hit.artifactId!)
+                .then((loaded) {
+                  if (mounted && loaded != null) {
+                    setState(() => _aiActiveSession = loaded);
+                  }
+                }),
           );
-      if (!isDaily) {
-        ref.read(selectedHubDossierIdProvider.notifier).set(hit.artifactId);
+        }
+        _syncAiSearchSheetVisibility();
+        return;
+      }
+      if (hit.artifactKind == 'daily') {
+        final dateKey = hit.artifactId!.startsWith('daily:')
+            ? hit.artifactId!.substring('daily:'.length)
+            : null;
+        if (dateKey != null && dateKey.isNotEmpty) {
+          ref.read(selectedHubDateProvider.notifier).set(dateKey);
+        }
       }
       ref.read(activeNavTabProvider.notifier).set(1);
       nav.pop();
@@ -604,32 +928,54 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     final remoteCount = _remotePage?.totalCount;
     final supportsRemote =
         ref.watch(forumAdapterProvider) is SearchForumAdapter;
+    final orchestratorState = ref.watch(aiTaskOrchestratorProvider);
+    final aiTask = orchestratorState.taskById(AiTaskOrchestrator.globalQaKey);
+    final aiRunning = aiTask?.isRunning ?? false;
+    final aiUnread =
+        (aiTask?.isCompleted ?? false) && (aiTask?.unreadCompleted ?? false);
+
+    // Hydrate completed AI Search artifact automatically when task finishes.
+    ref.listen<AiOrchestratorState>(aiTaskOrchestratorProvider, (prev, next) {
+      final gqa = next.taskById(AiTaskOrchestrator.globalQaKey);
+      final prevGqa = prev?.taskById(AiTaskOrchestrator.globalQaKey);
+      if (gqa != null &&
+          gqa.isCompleted &&
+          gqa.resultArtifact != null &&
+          gqa.resultArtifact!.kind == LivingArtifactKind.adHocQa &&
+          (gqa.updatedAtMs != prevGqa?.updatedAtMs ||
+              prevGqa?.status != AiTaskStatus.completed)) {
+        if (mounted) {
+          setState(() => _aiActiveSession = gqa.resultArtifact);
+          _syncAiSearchSheetVisibility();
+        }
+      }
+    });
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.tab): () {
-          if (supportsRemote) {
-            _switchTrack(
-              _track == UnifiedSearchTrack.local
-                  ? UnifiedSearchTrack.remote
-                  : UnifiedSearchTrack.local,
-            );
-          }
-        },
+        const SingleActivator(LogicalKeyboardKey.tab): () =>
+            _cycleTrack(supportsRemote),
         const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
             _moveLocalSelection(1),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
             _moveLocalSelection(-1),
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            Navigator.of(context).pop(),
+        const SingleActivator(LogicalKeyboardKey.escape): _handleEscapeKey,
       },
       child: ColoredBox(
         color: tokens.bgCanvas,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            _buildHeaderBar(tokens, type, supportsRemote: supportsRemote),
-            if (_pastedForumLink != null)
+            if (_track == UnifiedSearchTrack.ai)
+              _buildAiHeaderBar(
+                tokens,
+                type,
+                aiTask: aiTask,
+                aiRunning: aiRunning,
+              )
+            else
+              _buildHeaderBar(tokens, type, supportsRemote: supportsRemote),
+            if (_track != UnifiedSearchTrack.ai && _pastedForumLink != null)
               _buildPastedForumLinkBanner(tokens, type, _pastedForumLink!),
             _buildTrackTabs(
               tokens,
@@ -637,25 +983,179 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
               localCount: localCount,
               remoteCount: remoteCount,
               supportsRemote: supportsRemote,
+              aiRunning: aiRunning,
+              aiUnread: aiUnread,
             ),
-            if (_track == UnifiedSearchTrack.local)
-              _buildLocalScopeBar(tokens, type)
-            else
+            if (_track == UnifiedSearchTrack.local) ...<Widget>[
+              _buildLocalScopeBar(tokens, type),
+              Expanded(
+                child: _buildLocalBody(
+                  tokens,
+                  type,
+                  query: q,
+                  supportsRemote: supportsRemote,
+                ),
+              ),
+            ] else if (_track == UnifiedSearchTrack.ai)
+              Expanded(
+                child: AiSearchTrackView(
+                  draftController: _aiDraftCtrl,
+                  draftFocus: _aiDraftFocus,
+                  activeSession: _aiActiveSession,
+                  history: _aiHistory,
+                  includeRemote: _aiIncludeRemote,
+                  externalNotice: _aiStartNotice,
+                  onDismissExternalNotice: () =>
+                      setState(() => _aiStartNotice = null),
+                  onToggleIncludeRemote: _setAiIncludeRemote,
+                  onSelectHistorySession: (art) {
+                    setState(() {
+                      _aiActiveSession = art;
+                      _aiDockedCitation = null;
+                      _aiStartNotice = null;
+                    });
+                    _syncAiSearchSheetVisibility();
+                  },
+                  onDeleteHistorySession: (art) =>
+                      unawaited(_deleteAiHistorySession(art)),
+                  onClearHistory: () => unawaited(_clearAiHistory()),
+                  onNewSession: _startNewAiSession,
+                  onOpenThread: widget.onOpenThread,
+                  onDismissSurface: () => Navigator.of(context).pop(),
+                  dockedCitation: _aiDockedCitation,
+                  onUpdateDockedCitation: (c) =>
+                      setState(() => _aiDockedCitation = c),
+                  isDialog: widget.isDialog,
+                  providerBuilder: widget.providerBuilder,
+                ),
+              )
+            else ...<Widget>[
               _buildRemoteFilterBar(tokens, type),
-            Expanded(
-              child: _track == UnifiedSearchTrack.local
-                  ? _buildLocalBody(
-                      tokens,
-                      type,
-                      query: q,
-                      supportsRemote: supportsRemote,
-                    )
-                  : _buildRemoteBody(tokens, type, query: q),
-            ),
-            if (widget.isDialog) _buildDesktopFooter(tokens, type),
+              Expanded(child: _buildRemoteBody(tokens, type, query: q)),
+            ],
+            if (widget.isDialog)
+              _buildDesktopFooter(tokens, type, aiRunning: aiRunning),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildAiHeaderBar(
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    required AiManagedTask? aiTask,
+    required bool aiRunning,
+  }) {
+    final phase = aiRunning
+        ? mapAiRunPhase(aiTask?.ledger?.phase ?? AiRunPhase.tooling)
+        : EditorialAiProgressPhase.idle;
+    final scopeSummary = _aiIncludeRemote ? '本地知识库 + 4D4Y 全站' : '仅本地缓存与笔记';
+    return Stack(
+      key: const Key('unified_search_ai_header'),
+      children: <Widget>[
+        Container(
+          padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+          decoration: BoxDecoration(
+            color: tokens.bgSurface,
+            border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+          ),
+          child: Row(
+            children: <Widget>[
+              if (!widget.isDialog) ...<Widget>[
+                IconButton(
+                  key: const Key('unified_search_back_btn'),
+                  tooltip: '返回',
+                  onPressed: () => Navigator.of(context).pop(),
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    FLucideIcons.arrowLeft,
+                    size: 18,
+                    color: tokens.inkPrimary,
+                  ),
+                ),
+                const SizedBox(width: 2),
+              ],
+              Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: tokens.accentAiSoft,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                  border: Border.all(color: tokens.accentAiBorder),
+                ),
+                child: Icon(
+                  FLucideIcons.sparkles,
+                  size: 13,
+                  color: tokens.accentAi,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      _aiActiveSession != null
+                          ? 'AI 搜索 · ${_aiActiveSession!.title}'
+                          : 'AI 搜索',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.uiLabel.copyWith(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.inkPrimary,
+                      ),
+                    ),
+                    Text(
+                      scopeSummary,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.metaMono.copyWith(
+                        fontSize: 10.5,
+                        color: tokens.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_aiActiveSession != null ||
+                  _aiDraftCtrl.text.trim().isNotEmpty) ...<Widget>[
+                const SizedBox(width: 6),
+                EditorialButton(
+                  key: const Key('ai_search_header_new_btn'),
+                  label: '新搜索',
+                  compact: true,
+                  variant: EditorialButtonVariant.subtle,
+                  onPressed: aiRunning ? null : _startNewAiSession,
+                ),
+              ],
+              if (widget.isDialog) ...<Widget>[
+                const SizedBox(width: 6),
+                IconButton(
+                  key: const Key('unified_search_close_btn'),
+                  tooltip: aiRunning ? '收起并在后台续跑 (Esc)' : '关闭 (Esc)',
+                  onPressed: () => Navigator.of(context).pop(),
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    FLucideIcons.x,
+                    size: 16,
+                    color: tokens.inkSecondary,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: 2,
+          child: EditorialAiHairline(phase: phase),
+        ),
+      ],
     );
   }
 
@@ -927,25 +1427,32 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     required int localCount,
     required int? remoteCount,
     required bool supportsRemote,
+    required bool aiRunning,
+    required bool aiUnread,
   }) {
+    final showBadge = MediaQuery.sizeOf(context).width >= 380;
     Widget tab({
       required Key key,
       required bool active,
       required IconData icon,
       required String label,
       required String badge,
+      required Color accent,
+      required Color accentSoft,
       required VoidCallback? onTap,
+      bool showLiveDot = false,
+      bool liveDotRunning = false,
     }) {
       return Expanded(
         child: InkWell(
           key: key,
           onTap: onTap,
           child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
+            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
             decoration: BoxDecoration(
               border: Border(
                 bottom: BorderSide(
-                  color: active ? tokens.accentPrimary : Colors.transparent,
+                  color: active ? accent : Colors.transparent,
                   width: 2,
                 ),
               ),
@@ -959,7 +1466,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                   Icon(
                     icon,
                     size: 13.5,
-                    color: active ? tokens.accentPrimary : tokens.inkMuted,
+                    color: active ? accent : tokens.inkMuted,
                   ),
                   const SizedBox(width: 5),
                   Text(
@@ -972,32 +1479,37 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                       color: active ? tokens.inkPrimary : tokens.inkMuted,
                     ),
                   ),
-                  const SizedBox(width: 5),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 1.5,
+                  if (showLiveDot) ...<Widget>[
+                    const SizedBox(width: 5),
+                    AiStatusBreathingDot(
+                      key: const Key('unified_track_ai_live_dot'),
+                      running: liveDotRunning,
+                      size: 5.5,
                     ),
-                    decoration: BoxDecoration(
-                      color: active
-                          ? tokens.accentPrimarySoft
-                          : tokens.bgSubtle,
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rPill,
+                  ] else if (showBadge && badge.isNotEmpty) ...<Widget>[
+                    const SizedBox(width: 5),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5.5,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: active ? accentSoft : tokens.bgSubtle,
+                        borderRadius: BorderRadius.circular(
+                          DejavuThemeTokens.rPill,
+                        ),
+                      ),
+                      child: Text(
+                        badge,
+                        maxLines: 1,
+                        style: type.metaMono.copyWith(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: active ? accent : tokens.inkSecondary,
+                        ),
                       ),
                     ),
-                    child: Text(
-                      badge,
-                      maxLines: 1,
-                      style: type.metaMono.copyWith(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: active
-                            ? tokens.accentPrimary
-                            : tokens.inkSecondary,
-                      ),
-                    ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -1020,7 +1532,21 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
             icon: FLucideIcons.database,
             label: '本地即时',
             badge: hasQuery ? '$localCount · 0ms' : '0ms',
+            accent: tokens.accentPrimary,
+            accentSoft: tokens.accentPrimarySoft,
             onTap: () => _switchTrack(UnifiedSearchTrack.local),
+          ),
+          tab(
+            key: const Key('unified_track_ai'),
+            active: _track == UnifiedSearchTrack.ai,
+            icon: FLucideIcons.sparkles,
+            label: 'AI 搜索',
+            badge: 'Agent',
+            accent: tokens.accentAi,
+            accentSoft: tokens.accentAiSoft,
+            showLiveDot: aiRunning || aiUnread,
+            liveDotRunning: aiRunning,
+            onTap: () => _switchTrack(UnifiedSearchTrack.ai),
           ),
           if (supportsRemote)
             tab(
@@ -1029,6 +1555,8 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
               icon: FLucideIcons.globe,
               label: '4D4Y 论坛',
               badge: remoteCount != null ? '$remoteCount' : 'search.php',
+              accent: tokens.accentPrimary,
+              accentSoft: tokens.accentPrimarySoft,
               onTap: () => _switchTrack(UnifiedSearchTrack.remote),
             ),
         ],
@@ -1878,7 +2406,12 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
               selected: widget.isDialog && i == _selectedLocalIdx,
             ),
         ],
-        if (supportsRemote) _buildRemoteHandoffCard(tokens, type, query),
+        _buildLocalHandoffCard(
+          tokens,
+          type,
+          query,
+          supportsRemote: supportsRemote,
+        ),
       ],
     );
   }
@@ -2102,17 +2635,35 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                   '4D4Y 未找到匹配「$query」的${isFulltext ? '楼层正文' : '主题标题'}',
                   style: type.uiLabel.copyWith(fontWeight: FontWeight.w700),
                 ),
-                const SizedBox(height: 6),
-                if (!isFulltext)
-                  EditorialButton(
-                    label: '改用「帖子全文 (pid)」重试',
-                    compact: true,
-                    variant: EditorialButtonVariant.subtle,
-                    onPressed: () {
-                      setState(() => _remoteType = ForumSearchType.fulltext);
-                      unawaited(_runRemoteSearch());
-                    },
-                  ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.center,
+                  children: <Widget>[
+                    if (!isFulltext)
+                      EditorialButton(
+                        label: '改用「帖子全文 (pid)」重试',
+                        compact: true,
+                        variant: EditorialButtonVariant.subtle,
+                        onPressed: () {
+                          setState(
+                            () => _remoteType = ForumSearchType.fulltext,
+                          );
+                          unawaited(_runRemoteSearch());
+                        },
+                      ),
+                    EditorialButton(
+                      key: const Key('unified_remote_empty_to_ai_btn'),
+                      label: '转 AI 查证',
+                      icon: FLucideIcons.sparkles,
+                      compact: true,
+                      variant: EditorialButtonVariant.ai,
+                      onPressed: () =>
+                          _jumpToAiWithCurrentQuery(includeRemote: true),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -2191,6 +2742,10 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                 ),
               ),
             ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+            child: _buildRemoteToAiBridgeCard(tokens, type, query),
+          ),
         ],
       ],
     );
@@ -2571,11 +3126,12 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     );
   }
 
-  Widget _buildRemoteHandoffCard(
+  Widget _buildLocalHandoffCard(
     DejavuThemeTokens tokens,
     DejavuTypography type,
-    String query,
-  ) {
+    String query, {
+    required bool supportsRemote,
+  }) {
     return Container(
       margin: const EdgeInsets.only(top: 10),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -2584,14 +3140,19 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
         border: Border.all(color: tokens.borderStrong),
       ),
-      child: Row(
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 8,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: <Widget>[
-          Expanded(
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 380),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  '去 4D4Y 论坛全库搜「$query」',
+                  '进一步检索或 AI 查证「$query」',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: type.uiLabel.copyWith(
@@ -2601,7 +3162,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'search.php · 支持标题与帖子全文（pid 精确跳楼）',
+                  supportsRemote
+                      ? '可切至 4D4Y 论坛关键词检索，或交由 AI 搜索跨帖整理结论'
+                      : '交由 AI 搜索跨本地缓存、划线笔记与历史日报整理结论',
                   style: type.metaMono.copyWith(
                     fontSize: 10.5,
                     color: tokens.inkMuted,
@@ -2610,14 +3173,67 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
               ],
             ),
           ),
-          const SizedBox(width: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: <Widget>[
+              if (supportsRemote)
+                EditorialButton(
+                  key: const Key('unified_search_handoff_remote_btn'),
+                  label: '搜论坛',
+                  icon: FLucideIcons.globe,
+                  compact: true,
+                  variant: EditorialButtonVariant.primary,
+                  onPressed: _jumpToRemoteWithCurrentQuery,
+                ),
+              EditorialButton(
+                key: const Key('unified_search_handoff_ai_btn'),
+                label: 'AI 查证',
+                icon: FLucideIcons.sparkles,
+                compact: true,
+                variant: EditorialButtonVariant.ai,
+                onPressed: () =>
+                    _jumpToAiWithCurrentQuery(includeRemote: _aiIncludeRemote),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRemoteToAiBridgeCard(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    String query,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: tokens.accentAiSoft,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        border: Border.all(color: tokens.accentAiBorder),
+      ),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 6,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          Text(
+            '想让 AI 帮你翻帖提炼「$query」的共识与分歧？',
+            style: type.uiLabel.copyWith(
+              fontSize: 12,
+              color: tokens.inkPrimary,
+            ),
+          ),
           EditorialButton(
-            key: const Key('unified_search_handoff_remote_btn'),
-            label: '搜论坛',
-            icon: FLucideIcons.globe,
+            key: const Key('unified_remote_tail_to_ai_btn'),
+            label: '转 AI 查证',
+            icon: FLucideIcons.sparkles,
             compact: true,
-            variant: EditorialButtonVariant.primary,
-            onPressed: _jumpToRemoteWithCurrentQuery,
+            variant: EditorialButtonVariant.ai,
+            onPressed: () => _jumpToAiWithCurrentQuery(includeRemote: true),
           ),
         ],
       ),
@@ -2665,7 +3281,19 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     );
   }
 
-  Widget _buildDesktopFooter(DejavuThemeTokens tokens, DejavuTypography type) {
+  Widget _buildDesktopFooter(
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    required bool aiRunning,
+  }) {
+    final enterHint = switch (_track) {
+      UnifiedSearchTrack.local => '打开命中',
+      UnifiedSearchTrack.ai => '发送提问',
+      UnifiedSearchTrack.remote => '发起 search.php',
+    };
+    final escHint = _track == UnifiedSearchTrack.ai && _aiDockedCitation != null
+        ? '收起证据'
+        : (aiRunning ? '后台续跑' : '关闭');
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
       decoration: BoxDecoration(
@@ -2674,20 +3302,22 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       ),
       child: Row(
         children: <Widget>[
-          const KeyCapBadge('↑↓'),
-          const SizedBox(width: 5),
-          Text(
-            '选择',
-            style: type.metaMono.copyWith(
-              fontSize: 10.5,
-              color: tokens.inkMuted,
+          if (_track == UnifiedSearchTrack.local) ...<Widget>[
+            const KeyCapBadge('↑↓'),
+            const SizedBox(width: 5),
+            Text(
+              '选择',
+              style: type.metaMono.copyWith(
+                fontSize: 10.5,
+                color: tokens.inkMuted,
+              ),
             ),
-          ),
-          const SizedBox(width: 10),
+            const SizedBox(width: 10),
+          ],
           const KeyCapBadge('Tab'),
           const SizedBox(width: 5),
           Text(
-            '切换本地 / 4D4Y',
+            '切换 本地 / AI / 4D4Y',
             style: type.metaMono.copyWith(
               fontSize: 10.5,
               color: tokens.inkMuted,
@@ -2697,7 +3327,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
           const KeyCapBadge('Enter'),
           const SizedBox(width: 5),
           Text(
-            _track == UnifiedSearchTrack.remote ? '发起 search.php' : '打开命中',
+            enterHint,
             style: type.metaMono.copyWith(
               fontSize: 10.5,
               color: tokens.inkMuted,
@@ -2707,7 +3337,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
           const KeyCapBadge('Esc'),
           const SizedBox(width: 4),
           Text(
-            '关闭',
+            escHint,
             style: type.metaMono.copyWith(
               fontSize: 10.5,
               color: tokens.inkMuted,

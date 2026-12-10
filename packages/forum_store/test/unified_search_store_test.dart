@@ -224,18 +224,34 @@ void main() {
             createdAtMs: now - 3000,
           ),
         );
+    // Active AI Search history session (`adHocQa`) IS indexed.
     await db
         .into(db.aiLivingArtifactTable)
         .insert(
           AiLivingArtifactTableCompanion.insert(
             siteId: '4d4y',
-            id: 'dossier:coffee',
-            kind: 'dossier',
-            title: '家用咖啡机与豆单长期追踪',
-            brief: const Value<String>('追踪社区对半自动咖啡机的讨论。'),
+            id: 'qa:coffee',
+            kind: 'adHocQa',
+            title: '家用咖啡机与豆单 AI 搜索',
+            brief: const Value<String>('查询社区对半自动咖啡机的讨论。'),
             payloadJson: const Value<String>('{"summaryMd":"意式咖啡机选购要点"}'),
             createdAtMs: now - 5000,
             updatedAtMs: now - 1500,
+          ),
+        );
+    // Legacy `dossier` row must be excluded from local AI search results.
+    await db
+        .into(db.aiLivingArtifactTable)
+        .insert(
+          AiLivingArtifactTableCompanion.insert(
+            siteId: '4d4y',
+            id: 'dossier:legacy_coffee',
+            kind: 'dossier',
+            title: '旧版咖啡机专题',
+            brief: const Value<String>('旧版咖啡机专题'),
+            payloadJson: const Value<String>('{"summaryMd":"旧版咖啡机"}'),
+            createdAtMs: now - 6000,
+            updatedAtMs: now - 2500,
           ),
         );
   }

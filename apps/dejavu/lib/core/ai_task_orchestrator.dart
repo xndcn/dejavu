@@ -20,8 +20,6 @@ import 'settings_state.dart';
 enum AiTaskKind {
   dailyDelta,
   dailyHistorical,
-  dossierCreate,
-  dossierRefresh,
   artifactQa,
   globalQa,
   threadSummary,
@@ -33,18 +31,14 @@ enum AiTaskKind {
   bool get isIntelligenceHubTask => switch (this) {
     AiTaskKind.dailyDelta ||
     AiTaskKind.dailyHistorical ||
-    AiTaskKind.dossierCreate ||
-    AiTaskKind.dossierRefresh ||
-    AiTaskKind.artifactQa ||
-    AiTaskKind.globalQa => true,
+    AiTaskKind.artifactQa => true,
     _ => false,
   };
 
   bool get isDailyTask =>
       this == AiTaskKind.dailyDelta || this == AiTaskKind.dailyHistorical;
 
-  bool get isDossierTask =>
-      this == AiTaskKind.dossierCreate || this == AiTaskKind.dossierRefresh;
+  bool get isAiSearchTask => this == AiTaskKind.globalQa;
 
   bool get isThreadTask => switch (this) {
     AiTaskKind.threadSummary ||
@@ -74,7 +68,7 @@ enum AiTaskStatus {
 final class AiTaskTargetRoute {
   const AiTaskTargetRoute({
     this.dateKey,
-    this.dossierId,
+    this.searchArtifactId,
     this.threadId,
     this.boardId,
     this.threadTitle,
@@ -87,7 +81,7 @@ final class AiTaskTargetRoute {
   });
 
   final String? dateKey;
-  final String? dossierId;
+  final String? searchArtifactId;
   final String? threadId;
   final String? boardId;
   final String? threadTitle;
@@ -100,7 +94,7 @@ final class AiTaskTargetRoute {
 
   Map<String, Object?> toJson() => <String, Object?>{
     if (dateKey != null) 'dateKey': dateKey,
-    if (dossierId != null) 'dossierId': dossierId,
+    if (searchArtifactId != null) 'searchArtifactId': searchArtifactId,
     if (threadId != null) 'threadId': threadId,
     if (boardId != null) 'boardId': boardId,
     if (threadTitle != null) 'threadTitle': threadTitle,
@@ -120,7 +114,7 @@ final class AiTaskTargetRoute {
     }
     return AiTaskTargetRoute(
       dateKey: json['dateKey'] as String?,
-      dossierId: json['dossierId'] as String?,
+      searchArtifactId: json['searchArtifactId'] as String?,
       threadId: json['threadId'] as String?,
       boardId: json['boardId'] as String?,
       threadTitle: json['threadTitle'] as String?,
@@ -140,11 +134,8 @@ final class AiTaskTargetRoute {
 final class AiTaskReplayPayload {
   const AiTaskReplayPayload({
     this.dateKey,
-    this.dossierId,
-    this.dossierTitle,
-    this.dossierBrief,
-    this.dossierPinned = false,
-    this.boardScopeIds,
+    this.searchArtifactId,
+    this.includeRemoteForum = false,
     this.question,
     this.threadId,
     this.threadTitle,
@@ -157,11 +148,8 @@ final class AiTaskReplayPayload {
   });
 
   final String? dateKey;
-  final String? dossierId;
-  final String? dossierTitle;
-  final String? dossierBrief;
-  final bool dossierPinned;
-  final List<String>? boardScopeIds;
+  final String? searchArtifactId;
+  final bool includeRemoteForum;
   final String? question;
   final String? threadId;
   final String? threadTitle;
@@ -174,11 +162,8 @@ final class AiTaskReplayPayload {
 
   Map<String, Object?> toJson() => <String, Object?>{
     if (dateKey != null) 'dateKey': dateKey,
-    if (dossierId != null) 'dossierId': dossierId,
-    if (dossierTitle != null) 'dossierTitle': dossierTitle,
-    if (dossierBrief != null) 'dossierBrief': dossierBrief,
-    if (dossierPinned) 'dossierPinned': dossierPinned,
-    if (boardScopeIds != null) 'boardScopeIds': boardScopeIds,
+    if (searchArtifactId != null) 'searchArtifactId': searchArtifactId,
+    if (includeRemoteForum) 'includeRemoteForum': true,
     if (question != null) 'question': question,
     if (threadId != null) 'threadId': threadId,
     if (threadTitle != null) 'threadTitle': threadTitle,
@@ -195,13 +180,8 @@ final class AiTaskReplayPayload {
     final effortName = json['effort']?.toString();
     return AiTaskReplayPayload(
       dateKey: json['dateKey'] as String?,
-      dossierId: json['dossierId'] as String?,
-      dossierTitle: json['dossierTitle'] as String?,
-      dossierBrief: json['dossierBrief'] as String?,
-      dossierPinned: json['dossierPinned'] == true,
-      boardScopeIds: (json['boardScopeIds'] as List<Object?>?)
-          ?.map((e) => e.toString())
-          .toList(),
+      searchArtifactId: json['searchArtifactId'] as String?,
+      includeRemoteForum: json['includeRemoteForum'] == true,
       question: json['question'] as String?,
       threadId: json['threadId'] as String?,
       threadTitle: json['threadTitle'] as String?,
@@ -325,8 +305,6 @@ final class AiManagedTask {
     return switch (kind) {
       AiTaskKind.dailyDelta => '正在采集此刻新增量…',
       AiTaskKind.dailyHistorical => '正在编撰该日社区日报…',
-      AiTaskKind.dossierCreate => '正在跨帖调研专题…',
-      AiTaskKind.dossierRefresh => '正在检查专题新进展…',
       AiTaskKind.artifactQa || AiTaskKind.globalQa => '正在检索核验回答…',
       AiTaskKind.threadSummary => '正在整理全帖脉络…',
       AiTaskKind.threadQa => '正在整理追问回答…',
@@ -451,7 +429,7 @@ final class AiManagedTask {
   factory AiManagedTask.fromInterruptedDraftJson(Map<String, dynamic> json) {
     final kind = AiTaskKind.values.firstWhere(
       (k) => k.name == json['kind'],
-      orElse: () => AiTaskKind.dossierCreate,
+      orElse: () => AiTaskKind.globalQa,
     );
     final completedSteps = (json['completedSteps'] as num?)?.toInt() ?? 0;
     final totalSteps = (json['totalSteps'] as num?)?.toInt() ?? 0;
@@ -568,10 +546,10 @@ final class AiOrchestratorState {
   bool get hasUnreadDaily => tasks.values.any(
     (t) => t.isCompleted && t.unreadCompleted && t.kind.isDailyTask,
   );
-  bool get hasRunningDossier =>
-      tasks.values.any((t) => t.isRunning && t.kind.isDossierTask);
-  bool get hasUnreadDossier => tasks.values.any(
-    (t) => t.isCompleted && t.unreadCompleted && t.kind.isDossierTask,
+  bool get hasRunningAiSearch =>
+      tasks.values.any((t) => t.isRunning && t.kind.isAiSearchTask);
+  bool get hasUnreadAiSearch => tasks.values.any(
+    (t) => t.isCompleted && t.unreadCompleted && t.kind.isAiSearchTask,
   );
 
   bool get hasRunningHubTask =>
@@ -650,8 +628,6 @@ final class AiActiveViewContext {
     this.activeThreadId,
     this.threadStudioOpen = false,
     this.hubDateKey,
-    this.hubDossierId,
-    this.hubTabIsDossiers = false,
   });
 
   final int navTab;
@@ -659,8 +635,6 @@ final class AiActiveViewContext {
   final String? activeThreadId;
   final bool threadStudioOpen;
   final String? hubDateKey;
-  final String? hubDossierId;
-  final bool hubTabIsDossiers;
 
   AiActiveViewContext copyWith({
     int? navTab,
@@ -669,9 +643,6 @@ final class AiActiveViewContext {
     bool clearActiveThreadId = false,
     bool? threadStudioOpen,
     String? hubDateKey,
-    String? hubDossierId,
-    bool clearHubDossierId = false,
-    bool? hubTabIsDossiers,
   }) => AiActiveViewContext(
     navTab: navTab ?? this.navTab,
     onThreadRoute: onThreadRoute ?? this.onThreadRoute,
@@ -680,10 +651,6 @@ final class AiActiveViewContext {
         : (activeThreadId ?? this.activeThreadId),
     threadStudioOpen: threadStudioOpen ?? this.threadStudioOpen,
     hubDateKey: hubDateKey ?? this.hubDateKey,
-    hubDossierId: clearHubDossierId
-        ? null
-        : (hubDossierId ?? this.hubDossierId),
-    hubTabIsDossiers: hubTabIsDossiers ?? this.hubTabIsDossiers,
   );
 }
 
@@ -699,18 +666,6 @@ final selectedHubDateProvider =
     NotifierProvider<_SelectedHubDateNotifier, String>(
       _SelectedHubDateNotifier.new,
       name: 'selectedHubDateProvider',
-    );
-
-class _SelectedHubDossierIdNotifier extends Notifier<String?> {
-  @override
-  String? build() => null;
-  void set(String? dossierId) => state = dossierId;
-}
-
-final selectedHubDossierIdProvider =
-    NotifierProvider<_SelectedHubDossierIdNotifier, String?>(
-      _SelectedHubDossierIdNotifier.new,
-      name: 'selectedHubDossierIdProvider',
     );
 
 /// Keeps track of whether the mobile thread AI sheet is currently open so
@@ -766,8 +721,6 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       'dejavu.ai.notif_permission_requested';
 
   static String dailyKey(String dateKey) => 'daily:$dateKey';
-  static String dossierKey(String dossierId) =>
-      dossierId.startsWith('dossier:') ? dossierId : 'dossier:$dossierId';
   static String artifactQaKey(String artifactId) => 'artifact_qa:$artifactId';
   static String get globalQaKey => 'global_qa';
   static String threadSummaryKey(String threadId) => 'thread_summary:$threadId';
@@ -787,7 +740,8 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   DateTime? _lastDraftSaveAt;
   AiActiveViewContext _viewContext = const AiActiveViewContext();
   String? _openMemberDossierUserId;
-
+  bool _aiSearchSheetOpen = false;
+  String? _openAiSearchArtifactId;
   DateTime Function() get _clock => DateTime.now;
   int get _nowMs => _clock().toUtc().millisecondsSinceEpoch;
 
@@ -831,13 +785,6 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       activeThreadId: context.activeThreadId ?? _viewContext.activeThreadId,
       threadStudioOpen: context.threadStudioOpen,
       hubDateKey: context.hubDateKey ?? _viewContext.hubDateKey,
-      hubDossierId: context.hubDossierId ?? _viewContext.hubDossierId,
-      hubTabIsDossiers:
-          context.hubDateKey != null || context.hubDossierId != null
-          ? context.hubTabIsDossiers
-          : (context.navTab == 1
-                ? context.hubTabIsDossiers
-                : _viewContext.hubTabIsDossiers),
     );
     _clearUnreadMatchingView();
   }
@@ -883,6 +830,13 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   bool _isUserViewingTask(AiManagedTask task) {
     if (_isBackgrounded) return false;
     final v = _viewContext;
+    if (task.kind.isAiSearchTask) {
+      if (!_aiSearchSheetOpen) return false;
+      final targetId = task.targetRoute.searchArtifactId;
+      return targetId == null ||
+          _openAiSearchArtifactId == null ||
+          _openAiSearchArtifactId == targetId;
+    }
     if (task.kind.isMemberProfileTask) {
       return _openMemberDossierUserId != null &&
           _openMemberDossierUserId == task.targetRoute.userId;
@@ -894,27 +848,13 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     if (v.onThreadRoute || v.navTab != 1) return false;
     if (task.kind.isDailyTask) {
       final currentDate = v.hubDateKey ?? ref.read(selectedHubDateProvider);
-      return !v.hubTabIsDossiers &&
-          (task.targetRoute.dateKey == null ||
-              currentDate == task.targetRoute.dateKey);
-    }
-    if (task.kind.isDossierTask) {
-      final currentDossier =
-          v.hubDossierId ?? ref.read(selectedHubDossierIdProvider);
-      return v.hubTabIsDossiers &&
-          (task.targetRoute.dossierId == null ||
-              currentDossier == task.targetRoute.dossierId);
+      return task.targetRoute.dateKey == null ||
+          currentDate == task.targetRoute.dateKey;
     }
     if (task.kind == AiTaskKind.artifactQa) {
-      if (task.targetRoute.dossierId != null) {
-        final currentDossier =
-            v.hubDossierId ?? ref.read(selectedHubDossierIdProvider);
-        return v.hubTabIsDossiers &&
-            currentDossier == task.targetRoute.dossierId;
-      }
       if (task.targetRoute.dateKey != null) {
         final currentDate = v.hubDateKey ?? ref.read(selectedHubDateProvider);
-        return !v.hubTabIsDossiers && currentDate == task.targetRoute.dateKey;
+        return currentDate == task.targetRoute.dateKey;
       }
     }
     return true;
@@ -935,8 +875,6 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       activeThreadId: _viewContext.activeThreadId,
       threadStudioOpen: false,
       hubDateKey: _viewContext.hubDateKey,
-      hubDossierId: _viewContext.hubDossierId,
-      hubTabIsDossiers: _viewContext.hubTabIsDossiers,
     );
   }
 
@@ -944,6 +882,15 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     if (_disposed || !ref.mounted) return;
     _openMemberDossierUserId = userId;
     if (userId != null) {
+      _clearUnreadMatchingView();
+    }
+  }
+
+  void setAiSearchSheetOpen({required bool open, String? artifactId}) {
+    if (_disposed || !ref.mounted) return;
+    _aiSearchSheetOpen = open;
+    _openAiSearchArtifactId = open ? artifactId : null;
+    if (open) {
       _clearUnreadMatchingView();
     }
   }
@@ -1128,18 +1075,6 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         updatedAtMs: now,
       );
     }
-    if (trimmed.startsWith('dossier:')) {
-      return AiManagedTask(
-        id: trimmed,
-        kind: AiTaskKind.dossierCreate,
-        title: '专题活档案',
-        shortTitle: '专题活档案',
-        targetRoute: AiTaskTargetRoute(dossierId: trimmed),
-        status: AiTaskStatus.completed,
-        startedAtMs: now,
-        updatedAtMs: now,
-      );
-    }
     if (trimmed.startsWith('thread_summary:')) {
       final tid = trimmed.substring('thread_summary:'.length);
       if (tid.isEmpty) return null;
@@ -1170,19 +1105,15 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     }
     if (trimmed.startsWith('artifact_qa:')) {
       final artId = trimmed.substring('artifact_qa:'.length);
-      final isDossier = artId.startsWith('dossier:');
       final dateKey = artId.startsWith('daily:')
           ? artId.substring('daily:'.length)
           : null;
       return AiManagedTask(
         id: trimmed,
         kind: AiTaskKind.artifactQa,
-        title: '情报追问',
-        shortTitle: '情报追问',
-        targetRoute: AiTaskTargetRoute(
-          dossierId: isDossier ? artId : null,
-          dateKey: dateKey,
-        ),
+        title: '日报追问',
+        shortTitle: '日报追问',
+        targetRoute: AiTaskTargetRoute(dateKey: dateKey),
         status: AiTaskStatus.completed,
         startedAtMs: now,
         updatedAtMs: now,
@@ -1192,9 +1123,9 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       return AiManagedTask(
         id: trimmed,
         kind: AiTaskKind.globalQa,
-        title: '全站随手问',
-        shortTitle: '全站问',
-        targetRoute: AiTaskTargetRoute(dateKey: localDateKey(DateTime.now())),
+        title: 'AI 搜索',
+        shortTitle: 'AI 搜索',
+        targetRoute: const AiTaskTargetRoute(),
         status: AiTaskStatus.completed,
         startedAtMs: now,
         updatedAtMs: now,
@@ -1601,147 +1532,10 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     return slot;
   }
 
-  AiTaskStartResult startDossierResearch({
-    required String title,
-    required String brief,
-    bool pinned = false,
-    BoardScope boardScope = const BoardScope.all(),
-    String? existingId,
-    LlmReasoningEffort? effort,
-    LlmProviderBuilder? providerBuilder,
-  }) {
-    final nowMs = _nowMs;
-    final dossierId = existingId ?? 'dossier:$nowMs';
-    final taskId = dossierKey(dossierId);
-    final slot = _checkSlotAndDedup(taskId);
-    if (slot.status != AiTaskStartStatus.started) return slot;
-
-    final settings = ref.read(appSettingsProvider);
-    final effectiveEffort = effort ?? settings.llmReasoningEffort;
-    final provider = _createProvider(
-      settings,
-      featureTag: 'livingDossier',
-      effort: effectiveEffort,
-      providerBuilder: providerBuilder,
-    );
-    if (provider == null) {
-      return const AiTaskStartResult(
-        status: AiTaskStartStatus.unconfigured,
-        message: '尚未配置 AI 模型密钥，请前往「设置 → AI 引擎」完成配置。',
-      );
-    }
-
-    final cleanTitle = title.trim().isEmpty ? '专题研究' : title.trim();
-    final task = _createInitialTask(
-      id: taskId,
-      kind: AiTaskKind.dossierCreate,
-      title: cleanTitle,
-      shortTitle: _clipTitle(cleanTitle, 10),
-      targetRoute: AiTaskTargetRoute(dossierId: dossierId),
-      effort: effectiveEffort,
-      initialHeadline: '正在规划跨帖调研路径…',
-      replayPayload: AiTaskReplayPayload(
-        dossierId: dossierId,
-        dossierTitle: cleanTitle,
-        dossierBrief: brief,
-        dossierPinned: pinned,
-        boardScopeIds: boardScope.ids?.toList(),
-        effort: effectiveEffort,
-      ),
-    );
-    _launchTask(
-      task: task,
-      provider: provider,
-      runner: (runtime) async {
-        final agent = _buildResearchAgent(settings, provider: provider);
-        final webOn = settings.toWebSearchConfig().isEnabled;
-        final created = await agent.runDossierResearch(
-          title: cleanTitle,
-          brief: brief,
-          pinned: pinned,
-          boardScope: boardScope,
-          webSearchEnabled: webOn,
-          existingId: dossierId,
-          cancelToken: runtime.cancelToken,
-          onLedger: (s) => _onLedger(taskId, s, effectiveEffort),
-          onDelta: (d) => _onStreamDelta(taskId, d),
-          onToolSkipRequested: runtime.skippedTools.contains,
-        );
-        _completeTask(
-          taskId,
-          resultArtifact: created,
-          updatedRoute: AiTaskTargetRoute(dossierId: created.id),
-        );
-      },
-    );
-    return slot;
-  }
-
-  AiTaskStartResult startDossierRefresh({
-    required LivingArtifact dossier,
-    LlmReasoningEffort? effort,
-    LlmProviderBuilder? providerBuilder,
-  }) {
-    final taskId = dossierKey(dossier.id);
-    final slot = _checkSlotAndDedup(taskId);
-    if (slot.status != AiTaskStartStatus.started) return slot;
-
-    final settings = ref.read(appSettingsProvider);
-    final effectiveEffort = effort ?? settings.llmReasoningEffort;
-    final provider = _createProvider(
-      settings,
-      featureTag: 'livingDossier',
-      effort: effectiveEffort,
-      providerBuilder: providerBuilder,
-    );
-    if (provider == null) {
-      return const AiTaskStartResult(
-        status: AiTaskStartStatus.unconfigured,
-        message: '尚未配置 AI 模型密钥，请前往「设置 → AI 引擎」完成配置。',
-      );
-    }
-
-    final task = _createInitialTask(
-      id: taskId,
-      kind: AiTaskKind.dossierRefresh,
-      title: dossier.title,
-      shortTitle: _clipTitle(dossier.title, 10),
-      targetRoute: AiTaskTargetRoute(dossierId: dossier.id),
-      effort: effectiveEffort,
-      initialHeadline: '正在检查专题新进展…',
-      replayPayload: AiTaskReplayPayload(
-        dossierId: dossier.id,
-        dossierTitle: dossier.title,
-        dossierBrief: dossier.brief,
-        dossierPinned: dossier.pinned,
-        effort: effectiveEffort,
-      ),
-    );
-    _launchTask(
-      task: task,
-      provider: provider,
-      runner: (runtime) async {
-        final agent = _buildResearchAgent(settings, provider: provider);
-        final webOn = settings.toWebSearchConfig().isEnabled;
-        final updated = await agent.refreshLivingDossier(
-          dossier,
-          webSearchEnabled: webOn,
-          cancelToken: runtime.cancelToken,
-          onLedger: (s) => _onLedger(taskId, s, effectiveEffort),
-          onDelta: (d) => _onStreamDelta(taskId, d),
-          onToolSkipRequested: runtime.skippedTools.contains,
-        );
-        _completeTask(taskId, resultArtifact: updated);
-      },
-    );
-    return slot;
-  }
-
-  AiTaskStartResult startHubQuestion({
+  AiTaskStartResult startAiSearch({
     required String question,
-    LivingArtifact? targetArtifact,
-    bool forceGlobal = false,
-    String? currentDateKey,
+    LivingArtifact? existingSession,
+    required bool includeRemoteForum,
     LlmReasoningEffort? effort,
     LlmProviderBuilder? providerBuilder,
   }) {
@@ -1749,8 +1543,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     if (q.isEmpty) {
       return const AiTaskStartResult(status: AiTaskStartStatus.unconfigured);
     }
-    final useGlobal = forceGlobal || targetArtifact == null;
-    final taskId = useGlobal ? globalQaKey : artifactQaKey(targetArtifact.id);
+    const taskId = 'global_qa';
     final slot = _checkSlotAndDedup(taskId);
     if (slot.status != AiTaskStartStatus.started) return slot;
 
@@ -1769,27 +1562,23 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       );
     }
 
-    final route = targetArtifact != null
-        ? (targetArtifact.kind == LivingArtifactKind.dossier
-              ? AiTaskTargetRoute(dossierId: targetArtifact.id)
-              : AiTaskTargetRoute(
-                  dateKey: targetArtifact.dateKey ?? currentDateKey,
-                ))
-        : AiTaskTargetRoute(dateKey: currentDateKey);
-
+    final sessionId = existingSession?.id ?? 'qa:$_nowMs';
+    final route = AiTaskTargetRoute(searchArtifactId: sessionId);
     final task = _createInitialTask(
       id: taskId,
-      kind: useGlobal ? AiTaskKind.globalQa : AiTaskKind.artifactQa,
-      title: useGlobal ? '全站问：${_clipTitle(q, 16)}' : '追问：${_clipTitle(q, 16)}',
-      shortTitle: useGlobal ? '全站问' : _clipTitle(targetArtifact.title, 10),
+      kind: AiTaskKind.globalQa,
+      title: 'AI 搜索：${_clipTitle(q, 18)}',
+      shortTitle: 'AI 搜索',
       targetRoute: route,
       effort: effectiveEffort,
-      initialHeadline: '正在检索论坛与核验回答…',
+      initialHeadline: includeRemoteForum
+          ? '正在检索本地知识库与 4D4Y 全站…'
+          : '正在检索本地缓存与个人笔记…',
       activeQuestion: q,
       replayPayload: AiTaskReplayPayload(
         question: q,
-        dateKey: route.dateKey,
-        dossierId: route.dossierId,
+        searchArtifactId: sessionId,
+        includeRemoteForum: includeRemoteForum,
         effort: effectiveEffort,
       ),
     );
@@ -1799,25 +1588,103 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       runner: (runtime) async {
         final agent = _buildResearchAgent(settings, provider: provider);
         final webOn = settings.toWebSearchConfig().isEnabled;
-        final updated = useGlobal
-            ? await agent.askForumGlobal(
-                question: q,
-                attachToArtifact: targetArtifact,
-                webSearchEnabled: webOn,
-                cancelToken: runtime.cancelToken,
-                onLedger: (s) => _onLedger(taskId, s, effectiveEffort),
-                onDelta: (d) => _onStreamDelta(taskId, d),
-                onToolSkipRequested: runtime.skippedTools.contains,
-              )
-            : await agent.askArtifact(
-                artifact: targetArtifact,
-                question: q,
-                webSearchEnabled: webOn,
-                cancelToken: runtime.cancelToken,
-                onLedger: (s) => _onLedger(taskId, s, effectiveEffort),
-                onDelta: (d) => _onStreamDelta(taskId, d),
-                onToolSkipRequested: runtime.skippedTools.contains,
-              );
+        final updated = await agent.askForumGlobal(
+          question: q,
+          existingSession: existingSession,
+          includeRemoteForum: includeRemoteForum,
+          webSearchEnabled: webOn,
+          sessionIdOverride: sessionId,
+          cancelToken: runtime.cancelToken,
+          onLedger: (s) => _onLedger(taskId, s, effectiveEffort),
+          onDelta: (d) => _onStreamDelta(taskId, d),
+          onToolSkipRequested: runtime.skippedTools.contains,
+        );
+        _completeTask(
+          taskId,
+          resultArtifact: updated,
+          updatedRoute: AiTaskTargetRoute(searchArtifactId: updated.id),
+        );
+      },
+    );
+    return slot;
+  }
+
+  AiTaskStartResult startHubQuestion({
+    required String question,
+    LivingArtifact? targetArtifact,
+    bool forceGlobal = false,
+    bool includeRemoteForum = false,
+    String? currentDateKey,
+    LlmReasoningEffort? effort,
+    LlmProviderBuilder? providerBuilder,
+  }) {
+    if (forceGlobal || targetArtifact == null) {
+      return startAiSearch(
+        question: question,
+        existingSession: targetArtifact?.kind == LivingArtifactKind.adHocQa
+            ? targetArtifact
+            : null,
+        includeRemoteForum: includeRemoteForum,
+        effort: effort,
+        providerBuilder: providerBuilder,
+      );
+    }
+    final q = question.trim();
+    if (q.isEmpty) {
+      return const AiTaskStartResult(status: AiTaskStartStatus.unconfigured);
+    }
+    final taskId = artifactQaKey(targetArtifact.id);
+    final slot = _checkSlotAndDedup(taskId);
+    if (slot.status != AiTaskStartStatus.started) return slot;
+
+    final settings = ref.read(appSettingsProvider);
+    final effectiveEffort = effort ?? settings.llmReasoningEffort;
+    final provider = _createProvider(
+      settings,
+      featureTag: 'forumGlobalQa',
+      effort: effectiveEffort,
+      providerBuilder: providerBuilder,
+    );
+    if (provider == null) {
+      return const AiTaskStartResult(
+        status: AiTaskStartStatus.unconfigured,
+        message: '尚未配置 AI 模型密钥，请前往「设置 → AI 引擎」完成配置。',
+      );
+    }
+
+    final route = AiTaskTargetRoute(
+      dateKey: targetArtifact.dateKey ?? currentDateKey,
+    );
+    final task = _createInitialTask(
+      id: taskId,
+      kind: AiTaskKind.artifactQa,
+      title: '追问日报：${_clipTitle(q, 16)}',
+      shortTitle: _clipTitle(targetArtifact.title, 10),
+      targetRoute: route,
+      effort: effectiveEffort,
+      initialHeadline: '正在检索日报来源与核验回答…',
+      activeQuestion: q,
+      replayPayload: AiTaskReplayPayload(
+        question: q,
+        dateKey: route.dateKey,
+        effort: effectiveEffort,
+      ),
+    );
+    _launchTask(
+      task: task,
+      provider: provider,
+      runner: (runtime) async {
+        final agent = _buildResearchAgent(settings, provider: provider);
+        final webOn = settings.toWebSearchConfig().isEnabled;
+        final updated = await agent.askArtifact(
+          artifact: targetArtifact,
+          question: q,
+          webSearchEnabled: webOn,
+          cancelToken: runtime.cancelToken,
+          onLedger: (s) => _onLedger(taskId, s, effectiveEffort),
+          onDelta: (d) => _onStreamDelta(taskId, d),
+          onToolSkipRequested: runtime.skippedTools.contains,
+        );
         _completeTask(taskId, resultArtifact: updated);
       },
     );
@@ -2415,46 +2282,9 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           effort: payload.effort,
           providerBuilder: providerBuilder,
         );
-      case AiTaskKind.dossierCreate:
-        return startDossierResearch(
-          title: payload.dossierTitle ?? task.title,
-          brief: payload.dossierBrief ?? '',
-          pinned: payload.dossierPinned,
-          boardScope: payload.boardScopeIds == null
-              ? const BoardScope.all()
-              : BoardScope.only(payload.boardScopeIds!),
-          existingId: payload.dossierId,
-          effort: payload.effort,
-          providerBuilder: providerBuilder,
-        );
-      case AiTaskKind.dossierRefresh:
-        final id = payload.dossierId ?? task.targetRoute.dossierId;
-        final existing = id != null && id.isNotEmpty
-            ? await artifactStore.load(siteId, id)
-            : null;
-        if (existing != null) {
-          return startDossierRefresh(
-            dossier: existing,
-            effort: payload.effort,
-            providerBuilder: providerBuilder,
-          );
-        }
-        return startDossierResearch(
-          title: payload.dossierTitle ?? task.title,
-          brief: payload.dossierBrief ?? '',
-          pinned: payload.dossierPinned,
-          boardScope: payload.boardScopeIds == null
-              ? const BoardScope.all()
-              : BoardScope.only(payload.boardScopeIds!),
-          existingId: id,
-          effort: payload.effort,
-          providerBuilder: providerBuilder,
-        );
       case AiTaskKind.artifactQa:
         LivingArtifact? target;
-        if (payload.dossierId != null && payload.dossierId!.isNotEmpty) {
-          target = await artifactStore.load(siteId, payload.dossierId!);
-        } else if (payload.dateKey != null && payload.dateKey!.isNotEmpty) {
+        if (payload.dateKey != null && payload.dateKey!.isNotEmpty) {
           target = await artifactStore.loadDaily(siteId, payload.dateKey!);
         }
         return startHubQuestion(
@@ -2466,10 +2296,16 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           providerBuilder: providerBuilder,
         );
       case AiTaskKind.globalQa:
-        return startHubQuestion(
+        LivingArtifact? existing;
+        final sid =
+            payload.searchArtifactId ?? task.targetRoute.searchArtifactId;
+        if (sid != null && sid.isNotEmpty) {
+          existing = await artifactStore.load(siteId, sid);
+        }
+        return startAiSearch(
           question: payload.question ?? '',
-          forceGlobal: true,
-          currentDateKey: payload.dateKey,
+          existingSession: existing,
+          includeRemoteForum: payload.includeRemoteForum,
           effort: payload.effort,
           providerBuilder: providerBuilder,
         );

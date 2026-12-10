@@ -982,34 +982,6 @@ class DriftLivingArtifactStore implements LivingArtifactStore {
   }
 
   @override
-  Future<List<LivingArtifact>> listPinnedDossiers(String siteId) async {
-    final rows =
-        await (_db.select(_db.aiLivingArtifactTable)
-              ..where(
-                (t) =>
-                    t.siteId.equals(siteId) &
-                    t.kind.equals(LivingArtifactKind.dossier.name) &
-                    t.pinned.equals(true),
-              )
-              ..orderBy([(t) => OrderingTerm.desc(t.updatedAtMs)]))
-            .get();
-    return rows.map(_toDomain).toList();
-  }
-
-  @override
-  Stream<List<LivingArtifact>> watchPinnedDossiers(String siteId) {
-    final query = _db.select(_db.aiLivingArtifactTable)
-      ..where(
-        (t) =>
-            t.siteId.equals(siteId) &
-            t.kind.equals(LivingArtifactKind.dossier.name) &
-            t.pinned.equals(true),
-      )
-      ..orderBy([(t) => OrderingTerm.desc(t.updatedAtMs)]);
-    return query.watch().map((rows) => rows.map(_toDomain).toList());
-  }
-
-  @override
   Future<void> save(LivingArtifact artifact) async {
     await _db
         .into(_db.aiLivingArtifactTable)
@@ -1055,7 +1027,7 @@ class DriftLivingArtifactStore implements LivingArtifactStore {
   LivingArtifact _toDomain(AiLivingArtifactRow row) {
     final kind = LivingArtifactKind.values.firstWhere(
       (k) => k.name == row.kind,
-      orElse: () => LivingArtifactKind.dossier,
+      orElse: () => LivingArtifactKind.adHocQa,
     );
     var payload = const LivingArtifactPayload();
     try {

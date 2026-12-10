@@ -428,12 +428,16 @@ final unifiedLocalSearchStoreProvider = Provider<UnifiedLocalSearchStore>(
 );
 
 /// Global launcher hook wired by [DejavuApp] so any top bar, contextual find
-/// bar ("全站搜 ↗"), or keyboard shortcut (`Ctrl+Shift+F` / `/`) can open the
-/// unified dual-track search surface without threading callbacks everywhere.
+/// bar ("全站搜 ↗"), Intelligence Hub ("✦ AI 搜索 ↗"), or keyboard shortcut
+/// (`Ctrl+Shift+F` / `/`) can open the unified 3-track search surface without
+/// threading callbacks everywhere.
 final class GlobalSearchLauncher {
   void Function({
     String initialQuery,
     bool startInRemote,
+    bool startInAi,
+    bool? initialIncludeRemote,
+    String? initialAiArtifactId,
     LocalSearchCategory initialCategory,
     String? boardId,
   })?
@@ -812,23 +816,8 @@ final promptOverrideStoreProvider = Provider<PromptOverrideStore>(
   (ref) => DriftPromptOverrideStore(ref.watch(forumRepositoryProvider).db),
 );
 
-final watchlistStoreProvider = Provider<WatchlistStore>(
-  (ref) => DriftWatchlistStore(
-    ref.watch(forumRepositoryProvider).db,
-    siteId: ref.watch(forumRepositoryProvider).siteId,
-  ),
-);
-
 final dailyRecapStoreProvider = Provider<DailyRecapStore>(
   (ref) => DriftDailyRecapStore(ref.watch(forumRepositoryProvider).db),
-);
-
-final topicBroadsheetStoreProvider = Provider<TopicBroadsheetStore>(
-  (ref) => DriftTopicBroadsheetStore(ref.watch(forumRepositoryProvider).db),
-);
-
-final watchlistBriefingStoreProvider = Provider<WatchlistBriefingStore>(
-  (ref) => DriftWatchlistBriefingStore(ref.watch(forumRepositoryProvider).db),
 );
 
 final livingArtifactStoreProvider = Provider<LivingArtifactStore>(
@@ -839,12 +828,23 @@ final livingArtifactStoreProvider = Provider<LivingArtifactStore>(
 /// so global `Esc` strictly peels back modals -> evidence/drawer -> source focus -> unfocus.
 final class IntelligenceHubKeyboardHandle {
   bool Function()? handleEscape;
-  VoidCallback? openAskOrNewSheet;
 }
 
 final intelligenceHubKeyboardHandleProvider =
     Provider<IntelligenceHubKeyboardHandle>(
       (ref) => IntelligenceHubKeyboardHandle(),
+    );
+
+/// Escape callback registered by the active [UnifiedSearchSurface] modal so
+/// global `Esc` strictly peels back sub-popovers → `DockedEvidenceBar` → modal
+/// dismissal (keeping running AI search tasks alive in the background).
+final class UnifiedSearchKeyboardHandle {
+  bool Function()? handleEscape;
+}
+
+final unifiedSearchKeyboardHandleProvider =
+    Provider<UnifiedSearchKeyboardHandle>(
+      (ref) => UnifiedSearchKeyboardHandle(),
     );
 
 final debugBuildProvider = Provider<bool>((ref) => kDebugMode);

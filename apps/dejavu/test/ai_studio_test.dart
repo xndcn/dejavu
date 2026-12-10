@@ -11,7 +11,6 @@ import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/ai_studio/intelligence_hub_page.dart';
 import 'package:dejavu/features/ai_studio/markdown_editorial_view.dart';
 import 'package:dejavu/features/ai_studio/thread_summary_panel.dart';
-import 'package:dejavu/features/ai_studio/watchlist_editor.dart';
 import 'package:dejavu/features/profile/member_dossier_sheet.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
@@ -113,56 +112,6 @@ class _StubAdapter implements ForumAdapter {
 }
 
 void main() {
-  testWidgets('长关注主题在 320px 大字号编辑器内可取消编辑', (tester) async {
-    const title = '家庭网络和存储设备的长期价格、保修及兼容性观察';
-    await tester.binding.setSurfaceSize(const Size(320, 720));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    final db = DejavuDatabase(NativeDatabase.memory());
-    final store = DriftWatchlistStore(db);
-    await store.save(
-      WatchlistTopic(
-        id: 'nas',
-        title: title,
-        keywords: ['NAS'],
-        createdAt: DateTime(2026),
-      ),
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
-        home: MediaQuery(
-          data: const MediaQueryData(
-            size: Size(320, 720),
-            textScaler: TextScaler.linear(1.5),
-          ),
-          child: Scaffold(
-            body: WatchlistEditor(
-              store,
-              extension: TradeExtension(siteBoardCatalog('4d4y')),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
-    await tester.pump();
-    await tester.tap(find.text(title));
-    await tester.pump();
-    final name = find.widgetWithText(TextField, '主题名称');
-    expect(tester.widget<TextField>(name).controller!.text, title);
-    final cancel = find.text('取消编辑');
-    await tester.ensureVisible(cancel);
-    await tester.tap(cancel);
-    await tester.pump();
-    expect(tester.widget<TextField>(name).controller!.text, isEmpty);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(milliseconds: 50));
-    await tester.runAsync(db.close);
-  });
-
   testWidgets(
     'Appending Markdown reuses completed lines and updates the active line',
     (tester) async {
@@ -962,45 +911,6 @@ void main() {
         ),
       );
 
-      // 3) Seed a Pinned Living Dossier with unread delta so it appears in Today's bottom shelf.
-      await livingStore.save(
-        LivingArtifact(
-          siteId: repo.siteId,
-          id: 'dossier:mac_m4',
-          kind: LivingArtifactKind.dossier,
-          title: 'Mac Mini M4 行情追踪',
-          brief: '持续追踪二手行情与静音实测',
-          pinned: true,
-          unreadDeltaCount: 2,
-          payload: const LivingArtifactPayload(
-            summaryMd: '综合研判：性价比突出 [T1]',
-            consensusMd: '多数坛友认可静音表现与能耗比 [T1]',
-            minorityMd: '少数派反馈扩展口偏少且低配内存吃紧 [T2]',
-            deltaNote: '今日新增 2 条低价成交汇报',
-            sources: <ArtifactSourceEntry>[
-              ArtifactSourceEntry(
-                key: 'T1',
-                origin: ArtifactSourceOrigin.agentDiscovered,
-                title: 'Mac Mini M4 实测帖',
-                threadId: 't_hot_1',
-                boardId: '2',
-              ),
-            ],
-            steps: <AiStepEntry>[
-              AiStepEntry(
-                id: 'dos_s1',
-                phase: AiRunPhase.tooling,
-                title: '专题步骤：search_forum_remote',
-                status: AiStepStatus.done,
-              ),
-            ],
-            elapsedMs: 1800,
-          ),
-          createdAtMs: nowMs,
-          updatedAtMs: nowMs,
-        ),
-      );
-
       final deps = AppDependencies(
         adapter: adapter,
         database: db,
@@ -1089,12 +999,14 @@ void main() {
 
       await settleStore();
 
-      // A. Top two-core switch ("日报" / "专题") and NO legacy "关注雷达" tab.
-      expect(find.byKey(const Key('hub_tab_daily')), findsOneWidget);
-      expect(find.byKey(const Key('hub_tab_dossiers')), findsOneWidget);
+      // A. Pure Daily masthead (NO two-core switch, NO dossiers, NO legacy watchlist radar).
+      expect(find.byKey(const Key('hub_masthead_title')), findsOneWidget);
+      expect(find.text('AI 日报'), findsOneWidget);
+      expect(find.byKey(const Key('hub_goto_ai_search_btn')), findsOneWidget);
+      expect(find.byKey(const Key('hub_tab_dossiers')), findsNothing);
       expect(find.text('关注雷达'), findsNothing);
       expect(find.text('今日活版时间轴'), findsOneWidget);
-
+      expect(find.byKey(const Key('daily_focus_guide_strip')), findsOneWidget);
       // B. Independent node-level trajectory expand/collapse on Today's Live Timeline.
       expect(
         find.byKey(const Key('node_trajectory_toggle_node_evening')),
@@ -1220,28 +1132,36 @@ void main() {
         findsNothing,
       );
 
-      // E. Return to Today -> verify Pinned Dossiers shelf at bottom -> click jumps to Dossiers & clears unreadDeltaCount.
+      // E. Return to Today -> verify focus anchor pulse + "追问此条 ↓" prefills dock
+      //    + NO pinned dossier shelf + pure daily follow-up composer dock.
       await tester.tap(find.byKey(Key('date_ruler_$todayKey')));
       await settleStore();
-      final pinnedShelf = find.byKey(const Key('daily_pinned_trackers_shelf'));
-      await tester.ensureVisible(pinnedShelf);
-      expect(pinnedShelf, findsOneWidget);
-      expect(find.text('Mac Mini M4 行情追踪'), findsOneWidget);
-      await tester.tap(
-        find.byKey(const Key('daily_pinned_item_dossier:mac_m4')),
+      expect(
+        find.byKey(const Key('daily_pinned_trackers_shelf')),
+        findsNothing,
       );
-      await settleStore();
+      expect(find.byKey(const Key('composer_mode_global')), findsNothing);
+      expect(
+        find.byKey(const Key('composer_goto_ai_search_btn')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('focus_anchor_chip_0')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 700));
 
-      // Now on Dossiers tab with desktop directory rail + Core / Consensus / Minority cards.
-      expect(find.byKey(const Key('dossier_directory_rail')), findsOneWidget);
-      expect(find.text('◉ 主流共识'), findsOneWidget);
-      expect(find.text('◈ 少数派与反方亲历'), findsOneWidget);
-      final afterOpen = await livingStore.load(repo.siteId, 'dossier:mac_m4');
-      expect(afterOpen!.unreadDeltaCount, 0);
+      // Tap "追问此条 ↓" -> prefills bottom composer dock without leaving page
+      final askItemBtn = find.text('追问此条 ↓').first;
+      await tester.ensureVisible(askItemBtn);
+      await tester.tap(askItemBtn);
+      await tester.pump();
+      final dockField = tester.widget<TextField>(
+        find.byKey(const Key('intelligence_composer_input')),
+      );
+      expect(dockField.controller!.text, contains('围绕本期日报中的'));
 
-      // Output limit truncation on dossier refresh preserves old dossier & navigates to output limit setting.
+      // Output limit truncation on daily follow-up preserves old daily & navigates to output limit setting.
       truncateOutput = true;
-      await tester.tap(find.byKey(const Key('dossier_refresh_btn')));
+      await tester.tap(find.byKey(const Key('composer_send_btn')));
       await settleStore();
       expect(find.text('调整输出上限'), findsOneWidget);
       await tester.tap(find.text('调整输出上限'));
@@ -1255,24 +1175,7 @@ void main() {
       await tester.pumpAndSettle();
       truncateOutput = false;
 
-      // F. New Dossier / Ask Forum adaptive sheet launches & creates a new dossier.
-      await tester.tap(find.byKey(const Key('hub_ask_or_new_btn')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('new_dossier_brief_input')), findsOneWidget);
-      await tester.enterText(
-        find.byKey(const Key('new_dossier_title_input')),
-        'NAS 静音硬盘',
-      );
-      await tester.enterText(
-        find.byKey(const Key('new_dossier_brief_input')),
-        '调研近三个月社区对 NAS 静音硬盘的温度与噪音反馈',
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('new_dossier_submit_btn')));
-      await settleStore();
-      expect(find.text('NAS 静音硬盘'), findsWidgets);
-
-      // G. Bottom composer dock supports follow-up Q&A on current dossier and Global Ask mode.
+      // F. Bottom composer dock supports grounded follow-up Q&A on current Daily Chronicle.
       await tester.enterText(
         find.byKey(const Key('intelligence_composer_input')),
         '西数红盘和希捷酷狼哪个更安静？',
@@ -1281,18 +1184,6 @@ void main() {
       await tester.tap(find.byKey(const Key('composer_send_btn')));
       await settleStore();
       expect(find.text('西数红盘和希捷酷狼哪个更安静？'), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('composer_mode_global')));
-      await tester.pump();
-      await tester.enterText(
-        find.byKey(const Key('intelligence_composer_input')),
-        '全站最近讨论最多的路由器型号是什么？',
-      );
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('composer_send_btn')));
-      await settleStore();
-      expect(find.text('全站最近讨论最多的路由器型号是什么？'), findsOneWidget);
-
       // H. Verify all 3 traditional themes (素宣 / 松烟 / 玄漆) + 320dp 1.5x narrow screen produce zero overflow!
       // Set surface size FIRST so the existing desktop tree doesn't re-layout with 1.5x before MediaQuery updates,
       // and wrap each theme in a fresh MediaQuery(size: 320x640, textScaler: 1.5x).
@@ -2684,25 +2575,33 @@ void main() {
         ..loadAllPosts = ({cancelToken, onPage}) async =>
             (title: '思考深度与统一联网验证帖', boardId: '2', posts: seededPosts);
 
-      // Seed an existing living dossier so refresh button & effort selector are mounted.
+      // Seed an existing daily artifact so Daily Chronicle follow-up dock is enabled.
       final artifactStore = DriftLivingArtifactStore(db);
-      final seededDossier = LivingArtifact(
+      final todayKey = localDateKey(now);
+      final seededDaily = LivingArtifact(
         siteId: '4d4y',
-        id: 'dossier:eff_1',
-        kind: LivingArtifactKind.dossier,
-        title: '静音 NAS 长期调研',
-        brief: '统计静音 NAS 硬盘温度与故障反馈',
-        pinned: true,
+        id: LivingArtifact.dailyId(todayKey),
+        kind: LivingArtifactKind.daily,
+        dateKey: todayKey,
+        title: '今日活版时间轴',
         watermarkMs: now.millisecondsSinceEpoch,
         payload: const LivingArtifactPayload(
-          summaryMd: '初步研判完成。',
+          timelineEntries: <TimelineDeltaEntry>[
+            TimelineDeltaEntry(
+              id: 'd_eff_1',
+              windowLabel: '08:00 → 12:00',
+              createdAtMs: 1000,
+              watermarkFromMs: 500,
+              watermarkToMs: 1000,
+              markdown: '### [新爆热帖] 静音 NAS 长期调研 [T1]',
+            ),
+          ],
           model: 'gpt-6.1-terra',
         ),
         createdAtMs: now.millisecondsSinceEpoch,
         updatedAtMs: now.millisecondsSinceEpoch,
       );
-      await artifactStore.save(seededDossier);
-
+      await artifactStore.save(seededDaily);
       final container = ProviderContainer(
         overrides: [
           appDependenciesProvider.overrideWithValue(deps),
@@ -2987,54 +2886,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(recordedEfforts.last, LlmReasoningEffort.none);
 
-      // Entry 4: Dossier detail refresh effort selector -> switch to '均衡' ('medium') and refresh.
-      await tester.tap(find.byKey(const Key('hub_tab_dossiers')));
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const Key('hub_dossier_effort_selector')),
-        findsOneWidget,
-      );
-      await tester.tap(find.byKey(const Key('hub_dossier_effort_selector')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('均衡'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('dossier_refresh_btn')));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 140)),
-      );
-      await tester.pumpAndSettle();
-      expect(recordedEfforts.last, LlmReasoningEffort.medium);
-
-      // Entry 6: New Dossier / Global Ask adaptive sheet -> even before typing brief
-      // (submit disabled), left effort well stays interactive and switches to '深度' ('high').
-      await tester.tap(find.byKey(const Key('hub_ask_or_new_btn')));
-      await tester.pumpAndSettle();
-      expect(find.text('联网'), findsNothing);
-      expect(find.text('联网关'), findsNothing);
-      final newDossierEffort = find.byKey(
-        const Key('new_dossier_effort_selector'),
-      );
-      expect(newDossierEffort, findsOneWidget);
-      await tester.tap(newDossierEffort);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('深度'));
-      await tester.pumpAndSettle();
-      expect(
-        find.descendant(of: newDossierEffort, matching: find.text('深度')),
-        findsOneWidget,
-      );
-      await tester.enterText(
-        find.byKey(const Key('new_dossier_brief_input')),
-        '研究固态硬盘散热方案对比',
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('new_dossier_submit_btn')));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 140)),
-      );
-      await tester.pumpAndSettle();
-      expect(recordedEfforts.last, LlmReasoningEffort.high);
-
+      // Global default remained untouched ('low') across all local overrides.
       // Global default remained untouched ('low') throughout all 6 local overrides.
       expect(
         container.read(appSettingsProvider).llmReasoningEffort,
@@ -3495,17 +3347,16 @@ void main() {
       expect(storedProfile, isNotNull);
       expect(storedProfile!.kind, LivingArtifactKind.memberProfile);
 
-      final hubDossiers = await livingStore.listByKind(
-        '4d4y',
-        LivingArtifactKind.dossier,
-      );
       final hubDailies = await livingStore.listByKind(
         '4d4y',
         LivingArtifactKind.daily,
       );
-      expect(hubDossiers.any((a) => a.id == 'member:141634'), isFalse);
+      final hubQa = await livingStore.listByKind(
+        '4d4y',
+        LivingArtifactKind.adHocQa,
+      );
       expect(hubDailies.any((a) => a.id == 'member:141634'), isFalse);
-
+      expect(hubQa.any((a) => a.id == 'member:141634'), isFalse);
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,

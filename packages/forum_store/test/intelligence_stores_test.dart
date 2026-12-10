@@ -458,15 +458,17 @@ void main() {
       var db = DejavuDatabase(NativeDatabase(file));
       expect(db.schemaVersion, 17);
       final artifactStore = DriftLivingArtifactStore(db);
-      final migrated = await artifactStore.listPinnedDossiers('4d4y');
-      expect(migrated, hasLength(1));
-      expect(migrated.single.id, 'dossier:wl_w1');
-      expect(migrated.single.title, 'NAS 存储');
-      expect(migrated.single.pinned, isTrue);
-      expect(migrated.single.boardScope.ids, const {'2'});
-      expect(migrated.single.brief, contains('NAS'));
-      expect(migrated.single.brief, contains('群晖'));
-
+      // Verify historical v10 -> v11 watchlist migration preserved DB rows safely
+      // and legacy 'dossier' rows deserialize gracefully without crashing.
+      final migratedRow = await artifactStore.load('4d4y', 'dossier:wl_w1');
+      expect(migratedRow, isNotNull);
+      expect(migratedRow!.id, 'dossier:wl_w1');
+      expect(migratedRow.kind, LivingArtifactKind.adHocQa);
+      expect(migratedRow.title, 'NAS 存储');
+      expect(migratedRow.pinned, isTrue);
+      expect(migratedRow.boardScope.ids, const {'2'});
+      expect(migratedRow.brief, contains('NAS'));
+      expect(migratedRow.brief, contains('群晖'));
       // Persist a LivingArtifact with multiple timeline entries (independent steps) + QA turns.
       final daily = LivingArtifact(
         siteId: '4d4y',
@@ -578,19 +580,8 @@ void main() {
         'search_local_memory',
       );
       expect(restoredDaily.qaTurns.single.question, '硬盘静音推荐哪款？');
-      expect(
-        (await reloadedStore
-                .watchByKind('4d4y', LivingArtifactKind.dossier)
-                .first)
-            .single
-            .id,
-        'dossier:wl_w1',
-      );
       await reloadedStore.save(
-        migrated.single.copyWith(
-          unreadDeltaCount: 3,
-          updatedAtMs: 1796280000000,
-        ),
+        migratedRow.copyWith(unreadDeltaCount: 3, updatedAtMs: 1796280000000),
       );
       expect(
         (await reloadedStore.load('4d4y', 'dossier:wl_w1'))!.unreadDeltaCount,

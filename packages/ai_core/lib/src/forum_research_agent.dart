@@ -23,8 +23,8 @@ import 'web_tools.dart';
 /// Unified AI-Native Forum Research Agent powering:
 /// - Today's Live Chronicle incremental updates (`runDailyDelta`)
 /// - Historical Daily Chronicle & conditional Personal Recap (`runHistoricalDaily`)
-/// - Deep Living Dossier research & pinned continuous refresh (`runDossierResearch` / `refreshLivingDossier`)
-/// - Grounded Artifact Follow-up Q&A & Global Forum Ask (`askArtifact` / `askForumGlobal`)
+/// - Grounded Daily Artifact Follow-up Q&A & AI Search (`askArtifact` / `askForumGlobal`)
+/// - Member Dossier AI Profile & Q&A (`runMemberProfile` / `runMemberProfileQa`)
 /// - Obsidian-compatible Markdown export (`exportArtifactToMarkdown`)
 class ForumResearchAgent {
   ForumResearchAgent({
@@ -96,11 +96,6 @@ class ForumResearchAgent {
     ).toLocal();
     final windowLabel =
         '${_hm(fromLocal)} → ${_hm(nowLocal)} · ${_periodLabel(nowLocal.hour)}增量';
-
-    final pinnedDossiers = await store.listPinnedDossiers(forum.siteId);
-    final pinnedList = pinnedDossiers.isEmpty
-        ? '（暂无持续追踪专题）'
-        : pinnedDossiers.map((d) => '- ${d.title}：${d.brief}').join('\n');
 
     final prevMaxTid = existing?.watermarkMaxTid;
     final prevReportedReplies = _extractPreviouslyReportedReplyCounts(existing);
@@ -272,7 +267,6 @@ class ForumResearchAgent {
       final triage = await _runDailyTriage(
         targetDate: targetDate,
         windowLabel: windowLabel,
-        pinnedList: pinnedList,
         candidates: candidates,
         tagByThreadId: tagByThreadId,
         runTrace: runTrace,
@@ -313,10 +307,7 @@ class ForumResearchAgent {
       token.check();
       final resolvedPrompt = await prompts.resolve(
         AiPromptKey.dailyDelta,
-        variables: <String, String>{
-          'date': targetDate,
-          'watchlist_topics': pinnedList,
-        },
+        variables: <String, String>{'date': targetDate},
       );
 
       final shortlisted = <String>[
@@ -365,8 +356,7 @@ class ForumResearchAgent {
         userMessage:
             '目标刊期：$targetDate\n'
             '增量时间窗：$windowLabel（since_ts=${prevWatermarkMs ~/ 1000}）\n'
-            '本轮全量扫描统计：$scanSummary\n'
-            '持续追踪专题清单：\n$pinnedList\n\n'
+            '本轮全量扫描统计：$scanSummary\n\n'
             '【Stage 1 语义粗筛精选清单（共 ${shortlisted.length} 篇）】\n'
             '$shortlistLines\n\n'
             '【优先深读建议】\n'
@@ -374,7 +364,7 @@ class ForumResearchAgent {
             '【粗聚类参考】\n'
             '$clusterLines\n\n'
             '请重点针对上述标记「★建议深读」或存在悬念/价格/争议的帖子，先通过 sh 读取 /threads/<tid>/{op,posts}.md 或 sql 查询 v_posts，缓存缺失时调用 forum_sync(action="fetch_thread", mode="delta"|"peek") 核实正文与最新回复，'
-            '必要时查阅 /memory/ 或 v_artifacts 联动持续追踪专题，最后以精炼报刊语风流式输出本期增量条目（务必保留精确 [T#] 引用）。',
+            '最后以精炼报刊语风流式输出本期增量条目（务必保留精确 [T#] 引用）。',
         webSearchEnabled: webSearchEnabled,
         cancelToken: token,
         onLedger: onLedger,
@@ -532,8 +522,6 @@ class ForumResearchAgent {
 
       runTrace.finish(status: 'completed', finalOutputPreview: run.body);
 
-      // Lightly cross-link any pinned dossiers whose title/keywords appear in the new delta.
-      await _updatePinnedDossiersFromDelta(pinnedDossiers, parsedItems, nowMs);
       return updated;
     } catch (e) {
       runTrace.finish(
@@ -574,7 +562,7 @@ class ForumResearchAgent {
 
     final resolvedTimelinePrompt = await prompts.resolve(
       AiPromptKey.dailyDelta,
-      variables: <String, String>{'date': dateKey, 'watchlist_topics': ''},
+      variables: <String, String>{'date': dateKey},
     );
 
     final timelineRun = await _executeAgent(
@@ -659,7 +647,7 @@ class ForumResearchAgent {
 
       final resolvedRecapPrompt = await prompts.resolve(
         AiPromptKey.dailyPersonalRecap,
-        variables: <String, String>{'date': dateKey, 'watchlist_topics': ''},
+        variables: <String, String>{'date': dateKey},
       );
 
       final recapRun = await _executeAgent(
@@ -764,178 +752,6 @@ class ForumResearchAgent {
       qaTurns: existing?.qaTurns ?? const <ArtifactQaTurn>[],
       promptHash: resolvedTimelinePrompt.promptHash,
       createdAtMs: existing?.createdAtMs ?? nowMs,
-      updatedAtMs: nowMs,
-    );
-    await store.save(updated);
-    return updated;
-  }
-
-  /// Creates and runs a brand-new Living Dossier research mission from a natural
-  /// language [brief]. Enforces structured "核心研判 / 主流共识 / 少数派与反方亲历".
-  Future<LivingArtifact> runDossierResearch({
-    required String title,
-    required String brief,
-    bool pinned = false,
-    BoardScope boardScope = const BoardScope.all(),
-    bool webSearchEnabled = false,
-    String? existingId,
-    LlmCancelToken? cancelToken,
-    StepLedgerCallback? onLedger,
-    void Function(String delta)? onDelta,
-    bool Function(String toolName)? onToolSkipRequested,
-  }) async {
-    final nowLocal = clock().toLocal();
-    final nowMs = nowLocal.toUtc().millisecondsSinceEpoch;
-    final id = existingId ?? 'dossier:$nowMs';
-    final existing = existingId == null
-        ? null
-        : await store.load(forum.siteId, existingId);
-    final resolvedPrompt = await prompts.resolve(
-      AiPromptKey.dossierResearch,
-      variables: <String, String>{
-        'date': localDateKey(nowLocal),
-        'watchlist_topics': title,
-      },
-    );
-
-    final scopeDesc = boardScope.isAll
-        ? '全站版块'
-        : (boardScope.ids ?? const <String>{})
-              .map(forum.catalog.label)
-              .join('、');
-
-    final run = await _executeAgent(
-      feature: AiFeature.livingDossier,
-      basePrompt: resolvedPrompt.text,
-      userMessage:
-          '专题标题：$title\n'
-          '研究简报：$brief\n'
-          '限定范围：$scopeDesc\n\n'
-          '请先用 sql 查询 v_threads / v_posts / post_cache_fts / v_notes / v_highlights / v_artifacts 定位高价值长帖与历史记录，'
-          '缓存不足时调用 forum_sync(action="search_remote"|"fetch_thread") 补齐，再用 sh 精读 /threads/<tid>/{op,posts}.md 与 /members/<uid>/ 核实一手亲历与正反方分歧，'
-          '按「## 核心研判」「## 主流共识」「## 少数派与反方亲历」三节输出深度研报。',
-      webSearchEnabled: webSearchEnabled,
-      cancelToken: cancelToken,
-      onLedger: onLedger,
-      onDelta: onDelta,
-      onToolSkipRequested: onToolSkipRequested,
-      runTitle: '专题研究 · $title',
-      focus: ForumVfsFocus(
-        taskTitle: '专题研究 · $title',
-        dateKey: localDateKey(nowLocal),
-      ),
-    );
-
-    final sections = parseDossierSections(run.body);
-    final sources = _mergeArtifactSources(
-      existing?.payload.sources ?? const <ArtifactSourceEntry>[],
-      run.citations,
-      userReadThreadIds: const <String>{},
-    );
-
-    final artifact = LivingArtifact(
-      siteId: forum.siteId,
-      id: id,
-      kind: LivingArtifactKind.dossier,
-      title: title.trim().isEmpty ? '专题研究' : title.trim(),
-      brief: brief.trim(),
-      boardScope: boardScope,
-      pinned: pinned,
-      watermarkMs: nowMs,
-      unreadDeltaCount: 0,
-      payload: LivingArtifactPayload(
-        summaryMd: sections.core,
-        consensusMd: sections.consensus,
-        minorityMd: sections.minority,
-        sources: sources,
-        suggestedFollowups: run.followups,
-        steps: run.ledger.steps,
-        elapsedMs: run.ledger.elapsedMs,
-        auditSummary: run.ledger.buildReceiptSummary(),
-        model: request.model,
-      ),
-      qaTurns: existing?.qaTurns ?? const <ArtifactQaTurn>[],
-      promptHash: resolvedPrompt.promptHash,
-      createdAtMs: existing?.createdAtMs ?? nowMs,
-      updatedAtMs: nowMs,
-    );
-    await store.save(artifact);
-    return artifact;
-  }
-
-  /// Incrementally refreshes an existing Living Dossier since its last `watermarkMs`.
-  Future<LivingArtifact> refreshLivingDossier(
-    LivingArtifact dossier, {
-    bool webSearchEnabled = false,
-    LlmCancelToken? cancelToken,
-    StepLedgerCallback? onLedger,
-    void Function(String delta)? onDelta,
-    bool Function(String toolName)? onToolSkipRequested,
-  }) async {
-    final nowLocal = clock().toLocal();
-    final nowMs = nowLocal.toUtc().millisecondsSinceEpoch;
-    final sinceMs = dossier.watermarkMs > 0
-        ? dossier.watermarkMs
-        : nowLocal
-              .subtract(const Duration(hours: 24))
-              .toUtc()
-              .millisecondsSinceEpoch;
-
-    final resolvedPrompt = await prompts.resolve(
-      AiPromptKey.dossierRefresh,
-      variables: <String, String>{
-        'date': localDateKey(nowLocal),
-        'watchlist_topics': dossier.title,
-      },
-    );
-
-    final run = await _executeAgent(
-      feature: AiFeature.livingDossier,
-      basePrompt: resolvedPrompt.text,
-      userMessage:
-          '追踪专题：${dossier.title}\n'
-          '研究简报：${dossier.brief}\n'
-          '上次水位线 Unix 秒：${sinceMs ~/ 1000}\n'
-          '上次核心研判摘要：${_clip(dossier.payload.summaryMd, 600)}\n\n'
-          '请检查水位线之后社区的新帖与跟帖变化，更新核心研判、主流共识与少数派亲历。',
-      webSearchEnabled: webSearchEnabled,
-      cancelToken: cancelToken,
-      onLedger: onLedger,
-      onDelta: onDelta,
-      onToolSkipRequested: onToolSkipRequested,
-      runTitle: '持续追踪 · ${dossier.title}',
-      focus: ForumVfsFocus(
-        taskTitle: '持续追踪 · ${dossier.title}',
-        dateKey: localDateKey(nowLocal),
-      ),
-    );
-
-    final sections = parseDossierSections(run.body);
-    final deltaNote = _extractDeltaNote(run.body);
-    final mergedSources = _mergeArtifactSources(
-      dossier.payload.sources,
-      run.citations,
-      userReadThreadIds: const <String>{},
-    );
-
-    final updated = dossier.copyWith(
-      watermarkMs: nowMs,
-      unreadDeltaCount: 0,
-      payload: dossier.payload.copyWith(
-        summaryMd: sections.core,
-        consensusMd: sections.consensus,
-        minorityMd: sections.minority,
-        deltaNote: deltaNote,
-        sources: mergedSources,
-        suggestedFollowups: run.followups.isNotEmpty
-            ? run.followups
-            : dossier.payload.suggestedFollowups,
-        steps: run.ledger.steps,
-        elapsedMs: run.ledger.elapsedMs,
-        auditSummary: run.ledger.buildReceiptSummary(),
-        model: request.model,
-      ),
-      promptHash: resolvedPrompt.promptHash,
       updatedAtMs: nowMs,
     );
     await store.save(updated);
@@ -1056,19 +872,32 @@ class ForumResearchAgent {
     return updated;
   }
 
-  /// Runs a global cross-forum ad-hoc question and returns an [LivingArtifact]
-  /// (`kind == adHocQa`) that can be promoted directly into a permanent Dossier
-  /// with zero data loss.
+  /// Runs an AI Search / cross-forum Q&A turn and persists it as a
+  /// [LivingArtifact] (`kind == LivingArtifactKind.adHocQa`).
+  ///
+  /// - When [includeRemoteForum] is `false` (default pure-local mode),
+  ///   `forum_sync` is physically removed from [DejavuVfsToolset] so zero
+  ///   remote 4D4Y requests can occur; the agent searches only local cache,
+  ///   personal `/me/` notes/highlights/favorites/footprints, and local AI
+  ///   memory (`/memory/`).
+  /// - When [existingSession] is provided, appends a multi-turn follow-up to
+  ///   that `adHocQa` artifact while carrying forward recent turns and
+  ///   pre-registered `[T#]`/`[P#]`/`[W#]` citation keys.
   Future<LivingArtifact> askForumGlobal({
     required String question,
+    LivingArtifact? existingSession,
     LivingArtifact? attachToArtifact,
+    bool includeRemoteForum = false,
     bool webSearchEnabled = false,
+    String? sessionIdOverride,
     LlmCancelToken? cancelToken,
     StepLedgerCallback? onLedger,
     void Function(String delta)? onDelta,
     bool Function(String toolName)? onToolSkipRequested,
   }) async {
     final trimmed = question.trim();
+    final baseSession = existingSession ?? attachToArtifact;
+    if (trimmed.isEmpty && baseSession != null) return baseSession;
     final nowLocal = clock().toLocal();
     final nowMs = nowLocal.toUtc().millisecondsSinceEpoch;
     final resolvedPrompt = await prompts.resolve(
@@ -1076,16 +905,95 @@ class ForumResearchAgent {
       variables: <String, String>{'date': localDateKey(nowLocal)},
     );
 
-    final run = await _executeAgent(
+    final preCollector = AiCitationCollector();
+    final aliases = <String, String>{};
+    if (baseSession != null) {
+      for (final src in baseSession.payload.sources) {
+        if (src.key.startsWith('P') &&
+            src.postId != null &&
+            src.postId!.isNotEmpty) {
+          final floorMatch = RegExp(r'^#(\d+)').firstMatch(src.title);
+          final floorNum = floorMatch != null
+              ? int.tryParse(floorMatch.group(1)!)
+              : null;
+          final threadTitle = src.title.replaceFirst(
+            RegExp(r'^#(?:\d+|\?)\s*·\s*'),
+            '',
+          );
+          preCollector.registerMemberPost(
+            postId: src.postId!,
+            threadId: src.threadId ?? '',
+            threadTitle: threadTitle,
+            floor: floorNum,
+            excerpt: src.excerpt,
+            meta: src.meta,
+            forcedKey: src.key,
+          );
+        } else if (src.threadId != null && src.threadId!.isNotEmpty) {
+          preCollector.registerThread(
+            threadId: src.threadId!,
+            title: src.title,
+            excerpt: src.excerpt,
+            meta: src.meta,
+            forcedKey: src.key.startsWith('T') ? src.key : null,
+          );
+          aliases[src.key] = src.threadId!;
+        } else if (src.url != null && src.url!.isNotEmpty) {
+          preCollector.registerWeb(
+            url: src.url!,
+            title: src.title,
+            excerpt: src.excerpt,
+            meta: src.meta,
+          );
+        }
+      }
+    }
+
+    final scopeGuard = includeRemoteForum
+        ? '\n\n【当前检索范围：本地知识库 + 4D4Y 全站远端】\n'
+              '本地缓存不足时允许调用 `forum_sync(action="search_remote"|"fetch_thread"|"fetch_author")` 向 4D4Y 站点补充检索与抽读原帖。'
+        : '\n\n【当前检索范围：仅本地缓存与个人笔记（零站内远端请求）】\n'
+              '本轮未开放 `forum_sync` 工具，请仅使用 `sql` 与 `sh` 检索本地缓存正文/主题、`/me/` 朱批划线/笔记/收藏/足迹、历史日报与单帖摘要。严禁编造未检索到的远端帖子；若本地资料不足以完整回答，请在结尾如实说明本地覆盖范围，并提示用户可勾选「含 4D4Y 全站搜索」补充查证。';
+
+    final messages = <LlmMessage>[];
+    if (baseSession != null &&
+        (baseSession.qaTurns.isNotEmpty ||
+            baseSession.payload.sources.isNotEmpty)) {
+      final srcBuf = StringBuffer()
+        ..writeln('当前 AI 搜索会话：《${baseSession.title}》');
+      if (baseSession.payload.sources.isNotEmpty) {
+        srcBuf.writeln('已登记来源编号（请沿用已有编号，勿重复重编）：');
+        for (final s in baseSession.payload.sources.take(20)) {
+          srcBuf.writeln(
+            '- [${s.key}] ${s.title}${s.threadId != null ? ' (thread_id=${s.threadId})' : ''}',
+          );
+        }
+      }
+      messages.add(LlmMessage.user(srcBuf.toString().trim()));
+      for (final t in baseSession.qaTurns.reversed.take(4).toList().reversed) {
+        messages.add(LlmMessage.user(t.question));
+        messages.add(LlmMessage.assistant(_clip(t.answerMd, 600)));
+      }
+    }
+    messages.add(LlmMessage.user(trimmed));
+
+    final run = await _executeAgentMessages(
       feature: AiFeature.forumGlobalQa,
-      basePrompt: resolvedPrompt.text,
-      userMessage: trimmed,
+      basePrompt: '${resolvedPrompt.text}$scopeGuard',
+      messages: messages,
       webSearchEnabled: webSearchEnabled,
+      remoteForumEnabled: includeRemoteForum,
       cancelToken: cancelToken,
       onLedger: onLedger,
       onDelta: onDelta,
       onToolSkipRequested: onToolSkipRequested,
-      focus: ForumVfsFocus(taskTitle: '全站随手问', dateKey: localDateKey(nowLocal)),
+      initialCollector: preCollector,
+      threadAliases: aliases,
+      runTitle: 'AI 搜索 · ${_clip(trimmed, 24)}',
+      focus: ForumVfsFocus(
+        taskTitle: includeRemoteForum ? 'AI 搜索（含 4D4Y 全站）' : 'AI 搜索（本地知识库）',
+        dateKey: localDateKey(nowLocal),
+      ),
     );
 
     final turn = ArtifactQaTurn(
@@ -1098,22 +1006,30 @@ class ForumResearchAgent {
       auditSummary: run.ledger.buildReceiptSummary(),
       model: request.model,
       createdAtMs: nowMs,
-      isGlobalAsk: true,
+      isGlobalAsk: includeRemoteForum,
     );
 
-    if (attachToArtifact != null) {
-      final updated = attachToArtifact.copyWith(
-        payload: attachToArtifact.payload.copyWith(
-          sources: _mergeArtifactSources(
-            attachToArtifact.payload.sources,
-            run.citations,
-            userReadThreadIds: const <String>{},
-          ),
+    if (baseSession != null) {
+      final mergedSources = _mergeMemberProfileSources(
+        baseSession.payload.sources,
+        run.citations,
+      );
+      final updated = baseSession.copyWith(
+        watermarkMs: nowMs,
+        payload: baseSession.payload.copyWith(
+          summaryMd: baseSession.kind == LivingArtifactKind.adHocQa
+              ? run.body
+              : baseSession.payload.summaryMd,
+          sources: mergedSources,
           suggestedFollowups: run.followups.isNotEmpty
               ? run.followups
-              : attachToArtifact.payload.suggestedFollowups,
+              : baseSession.payload.suggestedFollowups,
+          steps: run.ledger.steps,
+          elapsedMs: run.ledger.elapsedMs,
+          auditSummary: run.ledger.buildReceiptSummary(),
+          model: request.model,
         ),
-        qaTurns: <ArtifactQaTurn>[...attachToArtifact.qaTurns, turn],
+        qaTurns: <ArtifactQaTurn>[...baseSession.qaTurns, turn],
         updatedAtMs: nowMs,
       );
       await store.save(updated);
@@ -1122,17 +1038,16 @@ class ForumResearchAgent {
 
     final qaArtifact = LivingArtifact(
       siteId: forum.siteId,
-      id: 'qa:$nowMs',
+      id: sessionIdOverride ?? 'qa:$nowMs',
       kind: LivingArtifactKind.adHocQa,
       title: _clip(trimmed, 24),
       brief: trimmed,
       watermarkMs: nowMs,
       payload: LivingArtifactPayload(
         summaryMd: run.body,
-        sources: _mergeArtifactSources(
+        sources: _mergeMemberProfileSources(
           const <ArtifactSourceEntry>[],
           run.citations,
-          userReadThreadIds: const <String>{},
         ),
         suggestedFollowups: run.followups,
         steps: run.ledger.steps,
@@ -1736,47 +1651,6 @@ class ForumResearchAgent {
   static String _ymd(DateTime dt) =>
       '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
 
-  /// Promotes an ad-hoc Q&A answer (or single global turn) into a persistent
-  /// Living Dossier with zero loss of prose, sources, trajectory, or Q&A turns.
-  Future<LivingArtifact> promoteToDossier({
-    required String title,
-    required String brief,
-    required String bodyMd,
-    List<ArtifactSourceEntry> sources = const <ArtifactSourceEntry>[],
-    List<AiStepEntry> steps = const <AiStepEntry>[],
-    int elapsedMs = 0,
-    String auditSummary = '',
-    List<ArtifactQaTurn> qaTurns = const <ArtifactQaTurn>[],
-    bool pinned = false,
-  }) async {
-    final nowMs = clock().toUtc().millisecondsSinceEpoch;
-    final sections = parseDossierSections(bodyMd);
-    final dossier = LivingArtifact(
-      siteId: forum.siteId,
-      id: 'dossier:$nowMs',
-      kind: LivingArtifactKind.dossier,
-      title: title.trim().isEmpty ? '专题研究' : title.trim(),
-      brief: brief.trim(),
-      pinned: pinned,
-      watermarkMs: nowMs,
-      payload: LivingArtifactPayload(
-        summaryMd: sections.core,
-        consensusMd: sections.consensus,
-        minorityMd: sections.minority,
-        sources: sources,
-        steps: steps,
-        elapsedMs: elapsedMs,
-        auditSummary: auditSummary,
-        model: request.model,
-      ),
-      qaTurns: qaTurns,
-      createdAtMs: nowMs,
-      updatedAtMs: nowMs,
-    );
-    await store.save(dossier);
-    return dossier;
-  }
-
   Future<
     ({
       String body,
@@ -1791,6 +1665,7 @@ class ForumResearchAgent {
     required String basePrompt,
     required String userMessage,
     required bool webSearchEnabled,
+    bool remoteForumEnabled = true,
     LlmCancelToken? cancelToken,
     StepLedgerCallback? onLedger,
     void Function(String delta)? onDelta,
@@ -1807,6 +1682,7 @@ class ForumResearchAgent {
     basePrompt: basePrompt,
     messages: <LlmMessage>[LlmMessage.user(userMessage)],
     webSearchEnabled: webSearchEnabled,
+    remoteForumEnabled: remoteForumEnabled,
     cancelToken: cancelToken,
     onLedger: onLedger,
     onDelta: onDelta,
@@ -1819,7 +1695,6 @@ class ForumResearchAgent {
     stageLabel: stageLabel,
     focus: focus,
   );
-
   Future<
     ({
       String body,
@@ -1834,6 +1709,7 @@ class ForumResearchAgent {
     required String basePrompt,
     required List<LlmMessage> messages,
     required bool webSearchEnabled,
+    bool remoteForumEnabled = true,
     LlmCancelToken? cancelToken,
     StepLedgerCallback? onLedger,
     void Function(String delta)? onDelta,
@@ -1892,7 +1768,10 @@ class ForumResearchAgent {
       feature,
       systemPrompt: systemPrompt,
       messages: messages,
-      tools: toolset.buildTools(webEnabled: webSearchEnabled),
+      tools: toolset.buildTools(
+        webEnabled: webSearchEnabled,
+        remoteForumEnabled: remoteForumEnabled,
+      ),
       maxTurns: 8,
       webSearchEnabled: webSearchEnabled,
       citationCollector: collector,
@@ -1928,7 +1807,6 @@ class ForumResearchAgent {
   Future<_DailyTriageResult> _runDailyTriage({
     required String targetDate,
     required String windowLabel,
-    required String pinnedList,
     required List<_DeltaCandidate> candidates,
     required Map<String, String> tagByThreadId,
     required AiRunTraceController runTrace,
@@ -1937,10 +1815,7 @@ class ForumResearchAgent {
     cancelToken.check();
     final resolvedTriage = await prompts.resolve(
       AiPromptKey.dailyTriage,
-      variables: <String, String>{
-        'date': targetDate,
-        'watchlist_topics': pinnedList,
-      },
+      variables: <String, String>{'date': targetDate},
     );
 
     // Split into shards by board when candidates exceed comfortable batch size.
@@ -1988,8 +1863,6 @@ class ForumResearchAgent {
 
       final userMsg = <String>[
         '刊期：$targetDate · $windowLabel $shardHeader',
-        '持续追踪专题：',
-        pinnedList,
         '',
         '候选目录（每行含 [T#]、fid、tid、发帖日、回复/浏览、增速/增量、分桶与标题）：',
         catalogText,
@@ -2333,39 +2206,6 @@ class ForumResearchAgent {
     return a > b ? a : b;
   }
 
-  Future<void> _updatePinnedDossiersFromDelta(
-    List<LivingArtifact> pinnedDossiers,
-    List<TimelineDeltaItem> items,
-    int nowMs,
-  ) async {
-    if (pinnedDossiers.isEmpty || items.isEmpty) return;
-    for (final dossier in pinnedDossiers) {
-      final tokens = '${dossier.title} ${dossier.brief}'
-          .toLowerCase()
-          .split(RegExp(r'[\s、,，。；;:：/]+'))
-          .where((s) => s.length >= 2)
-          .take(8)
-          .toList();
-      if (tokens.isEmpty) continue;
-      final matched = <TimelineDeltaItem>[];
-      for (final item in items) {
-        final hay = '${item.headline} ${item.body}'.toLowerCase();
-        if (tokens.any(hay.contains)) {
-          matched.add(item);
-        }
-      }
-      if (matched.isEmpty) continue;
-      final note = matched.map((m) => m.headline).take(2).join('；');
-      await store.save(
-        dossier.copyWith(
-          unreadDeltaCount: dossier.unreadDeltaCount + matched.length,
-          payload: dossier.payload.copyWith(deltaNote: note),
-          updatedAtMs: nowMs,
-        ),
-      );
-    }
-  }
-
   /// Parses `### [标签] 标题` blocks from daily delta Markdown into structured items.
   static List<TimelineDeltaItem> parseTimelineItems(String markdown) {
     final lines = markdown.split('\n');
@@ -2430,62 +2270,6 @@ class ForumResearchAgent {
       );
     }
     return items;
-  }
-
-  /// Splits structured dossier Markdown into Core / Consensus / Minority sections.
-  static ({String core, String consensus, String minority})
-  parseDossierSections(String markdown) {
-    final coreBuf = StringBuffer();
-    final consensusBuf = StringBuffer();
-    final minorityBuf = StringBuffer();
-    var bucket = 0; // 0=core, 1=consensus, 2=minority
-    for (final line in markdown.split('\n')) {
-      final trimmed = line.trim();
-      if (trimmed.startsWith('## ')) {
-        final heading = trimmed.substring(3).trim();
-        if (heading.contains('主流共识') || heading.contains('正方')) {
-          bucket = 1;
-          continue;
-        }
-        if (heading.contains('少数派') || heading.contains('反方')) {
-          bucket = 2;
-          continue;
-        }
-        if (heading.contains('核心研判') || heading.contains('概要')) {
-          bucket = 0;
-          continue;
-        }
-      }
-      if (bucket == 1) {
-        consensusBuf.writeln(line);
-      } else if (bucket == 2) {
-        minorityBuf.writeln(line);
-      } else {
-        coreBuf.writeln(line);
-      }
-    }
-    final core = coreBuf.toString().trim();
-    return (
-      core: core.isEmpty ? markdown.trim() : core,
-      consensus: consensusBuf.toString().trim(),
-      minority: minorityBuf.toString().trim(),
-    );
-  }
-
-  static String _extractDeltaNote(String markdown) {
-    final m = RegExp(
-      r'^>\s*(?:增量速报|新进展)[：:]\s*(.+)$',
-      multiLine: true,
-    ).firstMatch(markdown);
-    if (m != null) return m.group(1)!.trim();
-    final firstLine = markdown
-        .split('\n')
-        .map((l) => l.trim())
-        .firstWhere(
-          (l) => l.isNotEmpty && !l.startsWith('#'),
-          orElse: () => '',
-        );
-    return _clip(firstLine, 80);
   }
 
   static String _extractSectionExcerptForThread(
@@ -2654,17 +2438,10 @@ String exportArtifactToMarkdown(LivingArtifact artifact, ForumAdapter adapter) {
       ).toLocal().toIso8601String().substring(0, 10);
   final typeStr = switch (artifact.kind) {
     LivingArtifactKind.daily => 'daily-chronicle',
-    LivingArtifactKind.dossier =>
-      artifact.pinned ? 'living-dossier-pinned' : 'living-dossier',
-    LivingArtifactKind.adHocQa => 'forum-qa',
+    LivingArtifactKind.adHocQa => 'ai-search-qa',
     LivingArtifactKind.memberProfile => 'member-profile',
   };
-  final tags = <String>[
-    'dejavu',
-    artifact.siteId,
-    typeStr,
-    if (artifact.pinned) 'tracking',
-  ];
+  final tags = <String>['dejavu', artifact.siteId, typeStr];
   final model = artifact.payload.model.isNotEmpty
       ? artifact.payload.model
       : (artifact.payload.timelineEntries.firstOrNull?.model ?? '');

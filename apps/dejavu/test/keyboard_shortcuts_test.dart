@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -365,6 +366,64 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       expect(container.read(aiSidePaneOpenProvider), isFalse);
+    },
+  );
+
+  testWidgets(
+    'CommandPalette omits legacy dossier command and routes AI Search command directly to AI track',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      var openedAi = false;
+      final launcher = GlobalSearchLauncher()
+        ..openSearch =
+            ({
+              String initialQuery = '',
+              bool startInRemote = false,
+              bool startInAi = false,
+              bool? initialIncludeRemote,
+              String? initialAiArtifactId,
+              LocalSearchCategory initialCategory = LocalSearchCategory.all,
+              String? boardId,
+            }) {
+              openedAi = startInAi;
+            };
+      final container = ProviderContainer(
+        overrides: [
+          globalSearchLauncherProvider.overrideWithValue(launcher),
+          boardCatalogProvider.overrideWithValue(
+            BoardCatalog('demo', const [Board(id: '2', name: 'Discovery')]),
+          ),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: const Scaffold(body: CommandPaletteDialog()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('专题（活档案与持续追踪）'), findsNothing);
+      expect(find.text('AI 情报 · 日报（活版时间轴）'), findsOneWidget);
+      final aiSearchCmd = find.text('AI 搜索 · 查本地知识库与全站论坛');
+      await tester.ensureVisible(aiSearchCmd);
+      await tester.tap(aiSearchCmd);
+      await tester.pumpAndSettle();
+      expect(openedAi, isTrue);
     },
   );
 }

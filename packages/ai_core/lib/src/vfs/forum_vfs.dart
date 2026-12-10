@@ -44,9 +44,6 @@
 /// │   ├── dailies/
 /// │   │   ├── index.tsv
 /// │   │   └── <YYYY-MM-DD>.md
-/// │   ├── dossiers/
-/// │   │   ├── index.tsv
-/// │   │   └── <id>.md
 /// │   ├── profiles/
 /// │   │   └── <uid>.md
 /// │   └── summaries.tsv
@@ -182,7 +179,7 @@ name: dejavu-forum-vfs
   - `/threads/<tid>/{meta.md,op.md,posts.md,pages/p01.md,links.tsv,summary.md,notes.md}` (O(1) direct; do not `ls /threads`)
   - `/me/{favorites.tsv,notes/index.tsv,notes/<tid>.md,highlights/index.tsv,highlights/all.md,footprints/recent.tsv,footprints/<YYYY-MM-DD>.md}`
   - `/members/<uid>/{profile.md,threads.tsv,posts.tsv}`
-  - `/memory/{dailies/,dossiers/,profiles/,summaries.tsv}`
+  - `/memory/{dailies/,profiles/,summaries.tsv}`
   - `/tmp/` (writable scratchpad for `sql` `save_to` & `sh` redirects)
 - Read-Only SQL Views (`sql` tool; combine queries via JOIN/CTE instead of multiple calls):
   - `v_threads(tid,board_id,board_name,title,type_label,author_id,author_name,created_at,created_ms,reply_count,view_count,last_post_at,is_sticky,is_digest,has_image,cached_posts,is_favorite,is_read,unread_reply_delta)`
@@ -349,7 +346,7 @@ name: dejavu-forum-vfs
           name: 'memory',
           path: '/memory',
           type: VfsNodeType.directory,
-          summary: 'dailies, dossiers, profiles, summaries',
+          summary: 'dailies, profiles, summaries',
         ),
         const VfsEntry(
           name: 'tmp',
@@ -1585,7 +1582,7 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
         type: VfsNodeType.file,
       );
     }
-    if (const <String>{'dailies', 'dossiers', 'profiles'}.contains(segs[1])) {
+    if (const <String>{'dailies', 'profiles'}.contains(segs[1])) {
       if (segs.length == 2) {
         return VfsEntry(
           name: segs[1],
@@ -1610,11 +1607,6 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
           type: VfsNodeType.directory,
         ),
         VfsEntry(
-          name: 'dossiers',
-          path: '/memory/dossiers',
-          type: VfsNodeType.directory,
-        ),
-        VfsEntry(
           name: 'profiles',
           path: '/memory/profiles',
           type: VfsNodeType.directory,
@@ -1629,7 +1621,6 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
     if (segs.length == 2) {
       final kind = switch (segs[1]) {
         'dailies' => 'daily',
-        'dossiers' => 'dossier',
         'profiles' => 'memberProfile',
         _ => null,
       };
@@ -1672,7 +1663,6 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
     if (segs.length == 3) {
       final kind = switch (segs[1]) {
         'dailies' => 'daily',
-        'dossiers' => 'dossier',
         'profiles' => 'memberProfile',
         _ => null,
       };
@@ -1694,7 +1684,6 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
         final slug = segs[2].substring(0, segs[2].length - 3);
         final prefix = switch (kind) {
           'daily' => 'daily:',
-          'dossier' => 'dossier:',
           'memberProfile' => 'member:',
           _ => '',
         };

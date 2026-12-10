@@ -918,7 +918,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              '作为全站各 AI 任务的默认思考深度；在单帖总结、追问、日报与专题入口中也可按需临时调整。选「默认」时不发送该参数，兼容所有非推理模型。',
+                              '作为全站各 AI 任务的默认思考深度；在单帖总结、追问、AI 日报与 AI 搜索入口中也可按需临时调整。选「默认」时不发送该参数，兼容所有非推理模型。',
                               style: type.metaMono.copyWith(
                                 fontSize: 11,
                                 color: tokens.inkMuted,
@@ -1042,7 +1042,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
               ),
               const SizedBox(height: 6),
               Text(
-                '全站 AI 任务（单帖总结、追问、日报、专题与全站问）统一遵循此处联网配置；开启后 AI 将优先依据帖内证据并按需自动联网，生成期间可在步骤轨迹中随时跳过联网。',
+                '全站 AI 任务（单帖总结、追问、AI 日报、AI 搜索与人物画像）统一遵循此处联网配置；开启后 AI 将优先依据帖内证据并按需自动联网，生成期间可在步骤轨迹中随时跳过联网。',
                 style: type.metaMono.copyWith(
                   fontSize: 11,
                   color: tokens.inkMuted,
@@ -1179,7 +1179,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
               ),
               const SizedBox(height: 6),
               Text(
-                '用于昨日回顾的未读精选、关注雷达摘要与社区专题排序。',
+                '用于 AI 日报的重点聚焦、历史回顾未读精选与排序权重。',
                 style: type.quoteBody.copyWith(
                   fontSize: 12.5,
                   color: tokens.inkMuted,

@@ -352,11 +352,10 @@ void main() {
           Completer<void>(),
         ];
 
-        // 1) Dossier create
-        final r1 = orch.startDossierResearch(
-          title: 'PICO 4 Ultra 调研',
-          brief: '实测续航与清晰度',
-          existingId: 'dossier:pico',
+        // 1) Global AI Search task
+        final r1 = orch.startAiSearch(
+          question: 'PICO 4 Ultra 实测续航与清晰度',
+          includeRemoteForum: false,
           providerBuilder: (_) => _ControlledLlmProvider(
             gate: gates[0],
             chunks: const <String>[
@@ -366,17 +365,15 @@ void main() {
           ),
         );
         expect(r1.status, AiTaskStartStatus.started);
-        expect(r1.taskId, 'dossier:pico');
+        expect(r1.taskId, AiTaskOrchestrator.globalQaKey);
 
-        // Deduplication on same dossier key
-        final dup = orch.startDossierResearch(
-          title: 'PICO 4 Ultra 调研',
-          brief: '重复发起',
-          existingId: 'dossier:pico',
+        // Deduplication on same AI Search key
+        final dup = orch.startAiSearch(
+          question: '重复发起',
+          includeRemoteForum: false,
           providerBuilder: (_) => _ControlledLlmProvider(gate: gates[0]),
         );
         expect(dup.status, AiTaskStartStatus.deduplicated);
-
         // 2) Thread summary
         final r2 = orch.startThreadSummary(
           threadId: '1001',
@@ -431,13 +428,13 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 120));
         expect(container.read(aiTaskOrchestratorProvider).activeCount, 0);
 
-        final dossier = container
+        final searchArt = container
             .read(aiTaskOrchestratorProvider)
-            .taskById('dossier:pico')!
+            .taskById(AiTaskOrchestrator.globalQaKey)!
             .resultArtifact!;
-        expect(dossier.id, 'dossier:pico');
+        expect(searchArt.kind, LivingArtifactKind.adHocQa);
 
-        // Run remaining 6 kinds to confirm full 9-kind coverage
+        // Run remaining kinds to confirm full coverage
         expect(
           orch
               .startDailyRun(
@@ -458,22 +455,17 @@ void main() {
               .status,
           AiTaskStartStatus.started,
         );
-        expect(
-          orch
-              .startDossierRefresh(
-                dossier: dossier,
-                providerBuilder: (_) => _ControlledLlmProvider(),
-              )
-              .status,
-          AiTaskStartStatus.started,
-        );
         await Future<void>.delayed(const Duration(milliseconds: 120));
 
+        final dailyArt = container
+            .read(aiTaskOrchestratorProvider)
+            .taskById(AiTaskOrchestrator.dailyKey('2026-12-07'))!
+            .resultArtifact!;
         expect(
           orch
               .startHubQuestion(
                 question: '反方怎么说？',
-                targetArtifact: dossier,
+                targetArtifact: dailyArt,
                 providerBuilder: (_) => _ControlledLlmProvider(),
               )
               .status,
@@ -481,9 +473,9 @@ void main() {
         );
         expect(
           orch
-              .startHubQuestion(
+              .startAiSearch(
                 question: '全站怎么看 M4？',
-                forceGlobal: true,
+                includeRemoteForum: true,
                 providerBuilder: (_) => _ControlledLlmProvider(),
               )
               .status,
@@ -538,11 +530,11 @@ void main() {
         // Cold restart with persisted active-task draft -> hydrated as interrupted
         final draftPayload = jsonEncode(<Map<String, Object?>>[
           <String, Object?>{
-            'id': 'dossier:killed_1',
-            'kind': 'dossierCreate',
-            'title': '被强杀的专题',
-            'shortTitle': '被强杀的专题',
-            'targetRoute': <String, Object?>{'dossierId': 'dossier:killed_1'},
+            'id': 'global_qa',
+            'kind': 'globalQa',
+            'title': '被强杀的 AI 搜索',
+            'shortTitle': 'AI 搜索',
+            'targetRoute': <String, Object?>{'searchArtifactId': 'qa:killed_1'},
             'startedAtMs': 1000,
             'updatedAtMs': 2000,
             'elapsedMs': 12500,
@@ -550,9 +542,9 @@ void main() {
             'totalSteps': 12,
             'headline': '正在翻阅第 2 页楼层',
             'replay': <String, Object?>{
-              'dossierId': 'dossier:killed_1',
-              'dossierTitle': '被强杀的专题',
-              'dossierBrief': '重新跑一遍',
+              'searchArtifactId': 'qa:killed_1',
+              'includeRemoteForum': false,
+              'question': '重新跑一遍静音盘查询',
               'effort': 'auto',
             },
           },
@@ -570,7 +562,7 @@ void main() {
         });
         final restored = container2
             .read(aiTaskOrchestratorProvider)
-            .taskById('dossier:killed_1');
+            .taskById('global_qa');
         expect(restored, isNotNull);
         expect(restored!.isInterrupted, isTrue);
         expect(restored.currentStepHeadline, contains('已执行 5/12 步'));
@@ -579,7 +571,7 @@ void main() {
         final replayed = await container2
             .read(aiTaskOrchestratorProvider.notifier)
             .replayInterruptedTask(
-              'dossier:killed_1',
+              'global_qa',
               providerBuilder: (_) => _ControlledLlmProvider(),
             );
         expect(replayed.status, AiTaskStartStatus.started);
@@ -587,7 +579,7 @@ void main() {
         expect(
           container2
               .read(aiTaskOrchestratorProvider)
-              .taskById('dossier:killed_1')
+              .taskById('global_qa')
               ?.isCompleted,
           isTrue,
         );
@@ -595,55 +587,54 @@ void main() {
     );
 
     test(
-      'preserves dossierRefresh / artifactQa replay semantics and keeps navTab intact when ThreadSummaryPanel closes',
+      'preserves globalQa / artifactQa replay semantics and keeps navTab intact when ThreadSummaryPanel closes',
       () async {
         final env = await _createDeps();
         final store = DriftLivingArtifactStore(env.deps.database);
         final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
-        final existingDossier = LivingArtifact(
+        const dateKey = '2026-12-07';
+        final existingDaily = LivingArtifact(
           siteId: '4d4y',
-          id: 'dossier:existing_1',
-          kind: LivingArtifactKind.dossier,
-          title: '已有专题',
-          brief: '初始研究目标',
+          id: LivingArtifact.dailyId(dateKey),
+          kind: LivingArtifactKind.daily,
+          dateKey: dateKey,
+          title: '今日活版时间轴',
           watermarkMs: nowMs,
-          payload: const LivingArtifactPayload(summaryMd: '旧正文'),
+          payload: const LivingArtifactPayload(summaryMd: '旧日报正文'),
           createdAtMs: nowMs,
           updatedAtMs: nowMs,
         );
-        await store.save(existingDossier);
+        await store.save(existingDaily);
         await env.prefs.setString(
           'dejavu.ai.active_task_drafts',
           jsonEncode(<Map<String, Object?>>[
             <String, Object?>{
-              'id': 'dossier:existing_1',
-              'kind': 'dossierRefresh',
-              'title': '已有专题',
-              'shortTitle': '已有专题',
+              'id': 'global_qa',
+              'kind': 'globalQa',
+              'title': 'AI 搜索：M4 静音表现',
+              'shortTitle': 'AI 搜索',
               'targetRoute': <String, Object?>{
-                'dossierId': 'dossier:existing_1',
+                'searchArtifactId': 'qa:existing_1',
               },
               'startedAtMs': nowMs - 5000,
               'updatedAtMs': nowMs - 1000,
               'elapsedMs': 4000,
               'completedSteps': 2,
               'totalSteps': 5,
-              'headline': '检查专题新进展',
+              'headline': '检索本地知识库',
               'replay': <String, Object?>{
-                'dossierId': 'dossier:existing_1',
-                'dossierTitle': '已有专题',
-                'dossierBrief': '初始研究目标',
+                'searchArtifactId': 'qa:existing_1',
+                'includeRemoteForum': true,
+                'question': 'M4 静音表现如何？',
                 'effort': 'auto',
               },
             },
             <String, Object?>{
-              'id': 'artifact_qa:dossier:existing_1',
+              'id': 'artifact_qa:daily:$dateKey',
               'kind': 'artifactQa',
-              'title': '追问：还有反例吗？',
-              'shortTitle': '已有专题',
-              'targetRoute': <String, Object?>{
-                'dossierId': 'dossier:existing_1',
-              },
+              'title': '追问日报：还有反例吗？',
+              'shortTitle': '今日活版时间轴',
+              'targetRoute': <String, Object?>{'dateKey': dateKey},
               'startedAtMs': nowMs - 4000,
               'updatedAtMs': nowMs - 500,
               'elapsedMs': 3500,
@@ -651,7 +642,7 @@ void main() {
               'totalSteps': 3,
               'headline': '核验回答',
               'replay': <String, Object?>{
-                'dossierId': 'dossier:existing_1',
+                'dateKey': dateKey,
                 'question': '还有反例吗？',
                 'effort': 'auto',
               },
@@ -674,53 +665,53 @@ void main() {
             navTab: 1,
             activeThreadId: 't_1',
             threadStudioOpen: true,
-            hubDossierId: 'dossier:existing_1',
-            hubTabIsDossiers: true,
+            hubDateKey: dateKey,
           ),
         );
         orch.notifyThreadStudioClosed('t_1');
 
-        final replayRefresh = await orch.replayInterruptedTask(
-          'dossier:existing_1',
+        final replaySearch = await orch.replayInterruptedTask(
+          'global_qa',
           providerBuilder: (_) => _ControlledLlmProvider(),
         );
-        expect(replayRefresh.status, AiTaskStartStatus.started);
+        expect(replaySearch.status, AiTaskStartStatus.started);
         expect(
           container
               .read(aiTaskOrchestratorProvider)
-              .taskById('dossier:existing_1')
+              .taskById('global_qa')
               ?.kind,
-          AiTaskKind.dossierRefresh,
+          AiTaskKind.globalQa,
         );
 
         final replayQa = await orch.replayInterruptedTask(
-          'artifact_qa:dossier:existing_1',
+          'artifact_qa:daily:$dateKey',
           providerBuilder: (_) => _ControlledLlmProvider(),
         );
         expect(replayQa.status, AiTaskStartStatus.started);
         expect(
           container
               .read(aiTaskOrchestratorProvider)
-              .taskById('artifact_qa:dossier:existing_1')
+              .taskById('artifact_qa:daily:$dateKey')
               ?.kind,
           AiTaskKind.artifactQa,
         );
 
         await Future<void>.delayed(const Duration(milliseconds: 160));
-        // Because navTab stayed 1 on dossier:existing_1, completion is treated as read.
+        // Because navTab stayed 1 on daily:$dateKey, daily QA completion is read.
         expect(
           container
               .read(aiTaskOrchestratorProvider)
-              .taskById('dossier:existing_1')
+              .taskById('artifact_qa:daily:$dateKey')
               ?.unreadCompleted,
           isFalse,
         );
+        // AI Search sheet is closed so AI Search completion stays unread for Companion Pill.
         expect(
           container
               .read(aiTaskOrchestratorProvider)
-              .taskById('artifact_qa:dossier:existing_1')
+              .taskById('global_qa')
               ?.unreadCompleted,
-          isFalse,
+          isTrue,
         );
       },
     );
@@ -756,10 +747,9 @@ void main() {
 
         // 2) Start task while in foreground -> NO FGS started while foregrounded!
         final gate = Completer<void>();
-        final res = orch.startDossierResearch(
-          title: '后台保活专题',
-          brief: '测试 FGS 生命周期',
-          existingId: 'dossier:bg_test',
+        final res = orch.startAiSearch(
+          question: '测试后台保活 AI 搜索',
+          includeRemoteForum: false,
           providerBuilder: (_) => _ControlledLlmProvider(gate: gate),
         );
         expect(res.status, AiTaskStartStatus.started);
@@ -771,9 +761,7 @@ void main() {
         // 3) App enters background with active task -> FGS starts!
         await orch.onAppBackgrounded();
         expect(
-          bridge.events.any(
-            (e) => e.startsWith('enterBackground:dossier:bg_test:1'),
-          ),
+          bridge.events.any((e) => e.startsWith('enterBackground:global_qa:1')),
           isTrue,
         );
 
@@ -785,42 +773,35 @@ void main() {
         bridge.events.clear();
         await orch.onAppBackgrounded();
         expect(
-          bridge.events.any(
-            (e) => e.startsWith('enterBackground:dossier:bg_test:1'),
-          ),
+          bridge.events.any((e) => e.startsWith('enterBackground:global_qa:1')),
           isTrue,
         );
         gate.complete();
         await Future<void>.delayed(const Duration(milliseconds: 120));
-        expect(
-          bridge.events.contains('notifyCompleted:dossier:bg_test'),
-          isTrue,
-        );
+        expect(bridge.events.contains('notifyCompleted:global_qa'), isTrue);
         expect(bridge.events.contains('leaveBackground'), isTrue);
 
         // 6) Multi-task stop from notification cancels only target task & updates FGS progress instead of tearing down FGS while another task remains active!
         bridge.events.clear();
         final gateA = Completer<void>();
         final gateB = Completer<void>();
-        orch.startDossierResearch(
-          title: '并行专题 A',
-          brief: '测试并行停止 A',
-          existingId: 'dossier:multi_a',
+        orch.startDailyRun(
+          dateKey: '2026-12-07',
+          isToday: true,
           providerBuilder: (_) => _ControlledLlmProvider(gate: gateA),
         );
-        orch.startDossierResearch(
-          title: '并行专题 B',
-          brief: '测试并行停止 B',
-          existingId: 'dossier:multi_b',
+        orch.startDailyRun(
+          dateKey: '2026-12-06',
+          isToday: false,
           providerBuilder: (_) => _ControlledLlmProvider(gate: gateB),
         );
         await orch.onAppBackgrounded();
         bridge.events.clear();
-        bridge.simulateStopAction('dossier:multi_a');
+        bridge.simulateStopAction('daily:2026-12-07');
         expect(container.read(aiTaskOrchestratorProvider).activeCount, 1);
         expect(
           bridge.events.any(
-            (e) => e.startsWith('updateProgress:dossier:multi_b:1'),
+            (e) => e.startsWith('updateProgress:daily:2026-12-06:1'),
           ),
           isTrue,
         );
@@ -828,16 +809,15 @@ void main() {
 
         // Stopping the final remaining task leaves background FGS cleanly
         bridge.events.clear();
-        bridge.simulateStopAction('dossier:multi_b');
+        bridge.simulateStopAction('daily:2026-12-06');
         expect(container.read(aiTaskOrchestratorProvider).activeCount, 0);
         expect(bridge.events.contains('leaveBackground'), isTrue);
 
         // 7) Native timeout safely marks running tasks interrupted
         final gate2 = Completer<void>();
-        orch.startDossierResearch(
-          title: '超时专题',
-          brief: '测试 onTimeout',
-          existingId: 'dossier:timeout_test',
+        orch.startAiSearch(
+          question: '测试 onTimeout',
+          includeRemoteForum: false,
           providerBuilder: (_) => _ControlledLlmProvider(gate: gate2),
         );
         await orch.onAppBackgrounded();
@@ -845,7 +825,7 @@ void main() {
         expect(
           container
               .read(aiTaskOrchestratorProvider)
-              .taskById('dossier:timeout_test')
+              .taskById('global_qa')
               ?.isInterrupted,
           isTrue,
         );
@@ -855,7 +835,7 @@ void main() {
 
   group('Cross-page UX & widget regressions', () {
     testWidgets(
-      'IntelligenceHub live dossier survives tab switch, shows Companion Pill that hides with mobileChromeHidden, and restores live card on return without empty state',
+      'IntelligenceHub live daily survives tab switch, shows Companion Pill that hides with mobileChromeHidden, and restores live node on return without empty state',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(390, 844);
@@ -882,27 +862,24 @@ void main() {
           () => Future<void>.delayed(const Duration(milliseconds: 50)),
         );
         final gate = Completer<void>();
+        final histKey = localDateKey(
+          DateTime.now().subtract(const Duration(days: 1)),
+        );
         container.read(activeNavTabProvider.notifier).set(1);
+        container.read(selectedHubDateProvider.notifier).set(histKey);
         container
-            .read(activeIntelligenceTabProvider.notifier)
-            .set(IntelligenceHubTab.dossiers);
-        final started = container
             .read(aiTaskOrchestratorProvider.notifier)
-            .startDossierResearch(
-              title: 'PICO 专题',
-              brief: '调研 PICO 4 Ultra 口碑',
-              existingId: 'dossier:pico_live',
+            .startDailyRun(
+              dateKey: histKey,
+              isToday: false,
               providerBuilder: (_) => _ControlledLlmProvider(
                 gate: gate,
                 chunks: const <String>[
-                  '## 核心研判\n正在流式吐字并生成完整的深度调研分析内容…',
+                  '### [新爆热帖] PICO 4 Ultra 实测\n正在流式吐字并生成完整的增量简报内容…',
                   '\n收尾总结。',
                 ],
               ),
             );
-        container
-            .read(selectedHubDossierIdProvider.notifier)
-            .set(started.taskId);
 
         // Wrap in MediaQuery with disableAnimations=true so repeating tickers don't spin.
         await tester.pumpWidget(
@@ -937,12 +914,9 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
-        // Live card is shown on IntelligenceHub and empty-state text is NEVER shown!
-        expect(
-          find.byKey(const Key('live_dossier_card_dossier:pico_live')),
-          findsOneWidget,
-        );
-        expect(find.text('尚无专题活档案'), findsNothing);
+        // Live node is shown on IntelligenceHub and empty-state text is NEVER shown!
+        expect(find.byKey(const Key('timeline_running_node')), findsOneWidget);
+        expect(find.text('该日尚未生成归档时间轴'), findsNothing);
         // No floating companion pill on IntelligenceHub (doesn't overlap ComposerDock)
         expect(find.byKey(const Key('ai_companion_pill')), findsNothing);
 
@@ -955,7 +929,7 @@ void main() {
         expect(
           container
               .read(aiTaskOrchestratorProvider)
-              .taskById('dossier:pico_live')
+              .taskById(AiTaskOrchestrator.dailyKey(histKey))
               ?.isRunning,
           isTrue,
         );
@@ -975,16 +949,12 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
-        // Switch back to Intelligence -> live card still mounted with live progress!
+        // Switch back to Intelligence -> live node still mounted with live progress!
         await tester.tap(find.text('情报'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
-        expect(
-          find.byKey(const Key('live_dossier_card_dossier:pico_live')),
-          findsOneWidget,
-        );
-        expect(find.text('尚无专题活档案'), findsNothing);
-
+        expect(find.byKey(const Key('timeline_running_node')), findsOneWidget);
+        expect(find.text('该日尚未生成归档时间轴'), findsNothing);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump(const Duration(milliseconds: 50));
         await tester.runAsync(() async {
@@ -1185,10 +1155,9 @@ void main() {
           boardId: '2',
           providerBuilder: (_) => _ControlledLlmProvider(gate: gate1),
         );
-        orch.startDossierResearch(
-          title: '其他专题',
-          brief: '后台其他任务',
-          existingId: 'dossier:other_bg',
+        orch.startAiSearch(
+          question: '后台 AI 搜索任务',
+          includeRemoteForum: false,
           providerBuilder: (_) => _ControlledLlmProvider(gate: gate2),
         );
 
@@ -1490,9 +1459,6 @@ void main() {
         // 1) Start today's Daily run while on Intelligence Hub -> Daily
         final todayKey = localDateKey(DateTime.now());
         container.read(activeNavTabProvider.notifier).set(1);
-        container
-            .read(activeIntelligenceTabProvider.notifier)
-            .set(IntelligenceHubTab.daily);
         container.read(selectedHubDateProvider.notifier).set(todayKey);
         await tester.pump(const Duration(milliseconds: 80));
 
@@ -1535,10 +1501,6 @@ void main() {
 
         expect(container.read(activeNavTabProvider), 1);
         expect(find.byType(ThreadReaderPane), findsNothing);
-        expect(
-          container.read(activeIntelligenceTabProvider),
-          IntelligenceHubTab.daily,
-        );
         expect(find.byType(IntelligenceHubPage), findsOneWidget);
 
         // 4) Push /thread/t_1 again and let Daily finish while on /thread/t_1:
@@ -1588,24 +1550,26 @@ void main() {
         );
 
         // 5) Cold-launch notification tap fallback: dismiss task from memory,
-        // switch to Feed, then simulate native notification tap for dossier.
+        // switch to Feed, then simulate native notification tap for AI Search ->
+        // opens UnifiedSearchSurface directly on AI Search tab!
         container
             .read(aiTaskOrchestratorProvider.notifier)
             .dismissTask(AiTaskOrchestrator.dailyKey(todayKey));
         container.read(activeNavTabProvider.notifier).set(0);
         await tester.pump(const Duration(milliseconds: 80));
 
-        bridge.simulateNotificationTap('dossier:cold_999');
-        await tester.pump(const Duration(milliseconds: 200));
-        expect(container.read(activeNavTabProvider), 1);
+        bridge.simulateNotificationTap('global_qa');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
         expect(
-          container.read(activeIntelligenceTabProvider),
-          IntelligenceHubTab.dossiers,
+          find.byKey(const Key('unified_search_ai_header')),
+          findsOneWidget,
         );
-        expect(
-          container.read(selectedHubDossierIdProvider),
-          'dossier:cold_999',
-        );
+        Navigator.of(
+          tester.element(find.byKey(const Key('unified_search_ai_header'))),
+        ).pop();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump(const Duration(seconds: 2));
@@ -1657,9 +1621,9 @@ void main() {
           boardId: '2',
           providerBuilder: (_) => _ControlledLlmProvider(gate: gate1),
         );
-        orch.startDossierResearch(
-          title: 'PICO 专题调研',
-          brief: '核实口碑',
+        orch.startAiSearch(
+          question: 'PICO 4 Ultra 口碑核实',
+          includeRemoteForum: false,
           providerBuilder: (_) => _ControlledLlmProvider(gate: gate2),
         );
 

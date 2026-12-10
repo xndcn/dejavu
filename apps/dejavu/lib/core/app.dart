@@ -125,6 +125,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
   bool _paletteOpen = false;
   bool _cheatsheetOpen = false;
   bool _unifiedSearchOpen = false;
+  int _unifiedSearchOpenGen = 0;
   late final GlobalSearchLauncher _searchLauncher;
   late final ForumLinkNavigationHandle _linkNavHandle;
 
@@ -151,31 +152,49 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
   void _openUnifiedSearch({
     String initialQuery = '',
     bool startInRemote = false,
+    bool startInAi = false,
+    bool? initialIncludeRemote,
+    String? initialAiArtifactId,
     LocalSearchCategory initialCategory = LocalSearchCategory.all,
     String? boardId,
   }) {
     final nav = _rootNavKey.currentState;
     final navContext = _rootNavKey.currentContext;
     if (nav == null || navContext == null) return;
-    if (_unifiedSearchOpen && initialQuery.isEmpty) {
+    if (_unifiedSearchOpen &&
+        initialQuery.isEmpty &&
+        !startInAi &&
+        !startInRemote &&
+        initialAiArtifactId == null) {
       nav.maybePop();
       return;
     }
+    if (_unifiedSearchOpen) {
+      nav.pop();
+    }
+    final openGen = ++_unifiedSearchOpenGen;
     _unifiedSearchOpen = true;
+    final initialTrack = startInAi
+        ? UnifiedSearchTrack.ai
+        : (startInRemote
+              ? UnifiedSearchTrack.remote
+              : UnifiedSearchTrack.local);
     unawaited(
       UnifiedSearchSurface.open(
         navContext,
         launchArgs: UnifiedSearchLaunchArgs(
           initialQuery: initialQuery,
-          initialTrack: startInRemote
-              ? UnifiedSearchTrack.remote
-              : UnifiedSearchTrack.local,
+          initialTrack: initialTrack,
           initialLocalCategory: initialCategory,
           initialBoardId: boardId,
+          initialIncludeRemote: initialIncludeRemote,
+          initialAiArtifactId: initialAiArtifactId,
         ),
         onOpenThread: _openThreadFromSearch,
       ).whenComplete(() {
-        _unifiedSearchOpen = false;
+        if (_unifiedSearchOpenGen == openGen) {
+          _unifiedSearchOpen = false;
+        }
       }),
     );
   }
@@ -438,32 +457,23 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
       return;
     }
 
-    // Intelligence Hub task (Daily / Dossier / Hub Q&A)
+    // Global AI Search task -> re-open unified search directly on AI Search tab.
+    if (task.kind.isAiSearchTask) {
+      _dismissTopModals();
+      final artifactId =
+          task.resultArtifact?.id ?? task.targetRoute.searchArtifactId;
+      _openUnifiedSearch(
+        startInAi: true,
+        initialAiArtifactId: artifactId,
+        initialIncludeRemote: task.replayPayload?.includeRemoteForum,
+      );
+      return;
+    }
+
+    // Intelligence Hub task (Daily Chronicle / Daily Q&A)
     _returnToWorkspace();
     ref.read(mobileChromeHiddenProvider.notifier).set(false);
-    if (task.kind.isDossierTask && task.targetRoute.dossierId != null) {
-      ref
-          .read(activeIntelligenceTabProvider.notifier)
-          .set(IntelligenceHubTab.dossiers);
-      ref
-          .read(selectedHubDossierIdProvider.notifier)
-          .set(task.targetRoute.dossierId);
-    } else if (task.kind.isDailyTask && task.targetRoute.dateKey != null) {
-      ref
-          .read(activeIntelligenceTabProvider.notifier)
-          .set(IntelligenceHubTab.daily);
-      ref.read(selectedHubDateProvider.notifier).set(task.targetRoute.dateKey!);
-    } else if (task.targetRoute.dossierId != null) {
-      ref
-          .read(activeIntelligenceTabProvider.notifier)
-          .set(IntelligenceHubTab.dossiers);
-      ref
-          .read(selectedHubDossierIdProvider.notifier)
-          .set(task.targetRoute.dossierId);
-    } else if (task.targetRoute.dateKey != null) {
-      ref
-          .read(activeIntelligenceTabProvider.notifier)
-          .set(IntelligenceHubTab.daily);
+    if (task.targetRoute.dateKey != null) {
       ref.read(selectedHubDateProvider.notifier).set(task.targetRoute.dateKey!);
     }
     ref.read(activeNavTabProvider.notifier).set(1);

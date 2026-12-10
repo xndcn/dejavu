@@ -29,8 +29,6 @@ export 'src/llm_trace.dart'
         generateAiRunId;
 export 'src/daily_recap_service.dart';
 export 'src/intelligence_source.dart';
-export 'src/watchlist_radar_service.dart';
-export 'src/topic_broadsheet_service.dart';
 export 'src/daily_digest_service.dart';
 export 'src/external_handoff.dart';
 export 'src/forum_research_agent.dart';

@@ -301,18 +301,14 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
     if (scenarios.any((d) => d.key == _definition.key)) {
       return _definition.key;
     }
-    if (_definition.key == AiPromptKey.agentWebEditionPolicy ||
-        _definition.key == AiPromptKey.tradeBroadsheetAddendum) {
+    if (_definition.key == AiPromptKey.agentWebEditionPolicy) {
       return AiPromptKey.dailyDelta;
     }
     if (_definition.key == AiPromptKey.agentVfsToolGuide ||
         _definition.key == AiPromptKey.toolSql ||
         _definition.key == AiPromptKey.toolSh ||
         _definition.key == AiPromptKey.toolForumSync) {
-      return AiPromptKey.dossierResearch;
-    }
-    if (_definition.key == AiPromptKey.tradeWatchlistAddendum) {
-      return AiPromptKey.watchlistRadar;
+      return AiPromptKey.forumGlobalQa;
     }
     return AiPromptKey.threadQa;
   }
@@ -339,7 +335,6 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
       'board_name': '示例版块',
       'board_list': '2 (Discovery)、6 (Buy & Sell)',
       'date': localDateKey(DateTime.now()),
-      'watchlist_topics': '数码硬件',
       'floor': '#12',
       'author_name': '示例坛友',
     };
@@ -555,17 +550,11 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
       'board_name': '示例版块',
       'board_list': '2 (Discovery)、6 (Buy & Sell)',
       'date': localDateKey(DateTime.now()),
-      'watchlist_topics': '数码硬件',
       'floor': '#12',
       'author_name': '示例坛友',
       'title': '示例帖子标题',
       'previous_count': '25',
       'merge_stage': '合并最终总结',
-      'extension_instruction': _definition.key == AiPromptKey.watchlistRadar
-          ? TradeIntelligence.watchlistAddendumPrompt.defaultInstruction
-          : _definition.key == AiPromptKey.topicBroadsheet
-          ? TradeIntelligence.broadsheetAddendumPrompt.defaultInstruction
-          : '',
     };
 
     String formatToolPreview(PromptOverride? override) {

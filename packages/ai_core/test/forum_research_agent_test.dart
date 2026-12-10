@@ -4,6 +4,7 @@ import 'package:ai_core/ai_core.dart';
 import 'package:ai_core/src/llm_trace.dart' show LlmTraceRecorder;
 import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:forum_core/forum_core.dart';
+import 'package:genkit/genkit.dart' as gk;
 import 'package:html/parser.dart' as html_parser;
 import 'package:test/test.dart';
 
@@ -41,30 +42,6 @@ class _InMemoryLivingStore implements LivingArtifactStore {
         .take(limit)
         .toList(),
   );
-
-  @override
-  Future<List<LivingArtifact>> listPinnedDossiers(String siteId) async => items
-      .values
-      .where(
-        (a) =>
-            a.siteId == siteId &&
-            a.kind == LivingArtifactKind.dossier &&
-            a.pinned,
-      )
-      .toList();
-
-  @override
-  Stream<List<LivingArtifact>> watchPinnedDossiers(String siteId) =>
-      Stream.value(
-        items.values
-            .where(
-              (a) =>
-                  a.siteId == siteId &&
-                  a.kind == LivingArtifactKind.dossier &&
-                  a.pinned,
-            )
-            .toList(),
-      );
 
   @override
   Future<void> save(LivingArtifact artifact) async {
@@ -537,9 +514,8 @@ void main() {
         // Verify PromptRegistry defines all 5 VFS/Web tool schemas & scenarios
         const registry = PromptRegistry();
         expect(registry.forKey(AiPromptKey.dailyDelta), isNotNull);
+        expect(registry.forKey(AiPromptKey.dailyTriage), isNotNull);
         expect(registry.forKey(AiPromptKey.dailyPersonalRecap), isNotNull);
-        expect(registry.forKey(AiPromptKey.dossierResearch), isNotNull);
-        expect(registry.forKey(AiPromptKey.dossierRefresh), isNotNull);
         expect(registry.forKey(AiPromptKey.forumGlobalQa), isNotNull);
         expect(registry.forKey(AiPromptKey.agentVfsToolGuide), isNotNull);
         expect(registry.forKey(AiPromptKey.toolSql), isNotNull);
@@ -553,25 +529,11 @@ void main() {
 
   group('ForumResearchAgent workflows & Obsidian export', () {
     test(
-      'runDailyDelta prepends independent trajectory nodes, strips followups, and cross-links pinned dossiers',
+      'runDailyDelta prepends independent trajectory nodes and strips followups',
       () async {
         final store = _InMemoryLivingStore();
         final ledger = _InMemoryUsageLedger();
         final forum = _RichAgentForumContext();
-
-        // Seed a pinned dossier to verify cross-linking.
-        await store.save(
-          const LivingArtifact(
-            siteId: '4d4y',
-            id: 'dossier:mac',
-            kind: LivingArtifactKind.dossier,
-            title: 'Mac Mini 行情',
-            brief: '持续追踪 Mac Mini M4 二手行情与实测',
-            pinned: true,
-            createdAtMs: 1000,
-            updatedAtMs: 1000,
-          ),
-        );
 
         var now = DateTime.utc(2026, 12, 3, 6, 0);
         final provider = _StubLlmProvider(<String>[
@@ -602,11 +564,6 @@ void main() {
         expect(first.payload.timelineEntries, hasLength(1));
         expect(first.payload.timelineEntries.first.items.single.tag, '行情异动');
         expect(first.payload.suggestedFollowups, hasLength(2));
-
-        // Pinned dossier got incremented unreadDeltaCount.
-        final pinned = await store.load('4d4y', 'dossier:mac');
-        expect(pinned!.unreadDeltaCount, 1);
-        expect(pinned.payload.deltaNote, contains('Mac Mini'));
 
         // Run a second delta later in the day; first node & its steps remain intact.
         now = DateTime.utc(2026, 12, 3, 13, 0);
@@ -661,16 +618,15 @@ void main() {
     );
 
     test(
-      'runDossierResearch, refreshLivingDossier, askArtifact, askForumGlobal, promoteToDossier, and exportArtifactToMarkdown work end-to-end',
+      'askArtifact, askForumGlobal (local vs remote + multi-turn), cancel safety, and exportArtifactToMarkdown work end-to-end',
       () async {
         final store = _InMemoryLivingStore();
         final ledger = _InMemoryUsageLedger();
         final forum = _RichAgentForumContext();
         final provider = _StubLlmProvider(<String>[
-          '## 核心研判\n值得入手 [T1]\n## 主流共识\n性价比高 [T1]\n## 少数派与反方亲历\n接口扩展一般 [T2]\n$followupMarker\n- 扩展坞怎么选？',
-          '> 增量速报：今日又有两台低价成交\n## 核心研判\n持续下探 [T1]\n## 主流共识\n建议等 3300 [T1]\n## 少数派与反方亲历\n二手成色参差 [T2]',
           '推荐雷电 4 扩展坞 [T1]\n$followupMarker\n- 散热如何？',
-          '全站讨论最热的静音盘是红盘 Plus [T1]',
+          '纯本地缓存显示静音盘推荐红盘 Plus [T1]\n$followupMarker\n- 噪音实测多少分贝？',
+          '补充远端查证：社区最新讨论也推荐红盘 Plus [T1]\n$followupMarker\n- 价格区间是多少？',
         ]);
 
         final agent = ForumResearchAgent(
@@ -683,62 +639,124 @@ void main() {
           forum: forum,
         );
 
-        final dossier = await agent.runDossierResearch(
-          title: 'Mac Mini M4 深度调研',
-          brief: '整理二手行情与扩展槽实测',
-          pinned: true,
+        const daily = LivingArtifact(
+          siteId: '4d4y',
+          id: 'daily:2026-12-03',
+          kind: LivingArtifactKind.daily,
+          dateKey: '2026-12-03',
+          title: '今日活版时间轴',
+          payload: LivingArtifactPayload(
+            timelineEntries: <TimelineDeltaEntry>[
+              TimelineDeltaEntry(
+                id: 'd1',
+                windowLabel: '08:00 → 12:00',
+                createdAtMs: 1000,
+                watermarkFromMs: 500,
+                watermarkToMs: 1000,
+                markdown: '### [行情异动] Mac Mini M4 降价 [T1]',
+              ),
+            ],
+            sources: <ArtifactSourceEntry>[
+              ArtifactSourceEntry(
+                key: 'T1',
+                origin: ArtifactSourceOrigin.agentDiscovered,
+                title: 'Mac Mini 原帖',
+                threadId: '12345',
+                postId: '67890',
+              ),
+            ],
+          ),
+          createdAtMs: 1000,
+          updatedAtMs: 1000,
         );
-        expect(dossier.payload.summaryMd, contains('值得入手'));
-        expect(dossier.payload.consensusMd, contains('性价比高'));
-        expect(dossier.payload.minorityMd, contains('接口扩展一般'));
-        expect(dossier.payload.suggestedFollowups, const ['扩展坞怎么选？']);
-
-        final refreshed = await agent.refreshLivingDossier(dossier);
-        expect(refreshed.payload.deltaNote, contains('低价成交'));
-        expect(refreshed.payload.summaryMd, contains('持续下探'));
+        await store.save(daily);
 
         final asked = await agent.askArtifact(
-          artifact: refreshed,
+          artifact: daily,
           question: '扩展坞推荐哪款？',
         );
         expect(asked.qaTurns, hasLength(1));
         expect(asked.qaTurns.single.answerMd, contains('雷电 4'));
 
-        final globalQa = await agent.askForumGlobal(question: '静音硬盘哪款好？');
-        expect(globalQa.kind, LivingArtifactKind.adHocQa);
-        final promoted = await agent.promoteToDossier(
-          title: '静音硬盘专题',
-          brief: globalQa.brief,
-          bodyMd: globalQa.payload.summaryMd,
-          sources: globalQa.payload.sources,
-          qaTurns: globalQa.qaTurns,
+        // 1. Pure-local AI Search (default includeRemoteForum: false)
+        final localQa = await agent.askForumGlobal(
+          question: '静音硬盘哪款好？',
+          includeRemoteForum: false,
         );
-        expect(promoted.kind, LivingArtifactKind.dossier);
-        expect(promoted.qaTurns, hasLength(1));
+        expect(localQa.kind, LivingArtifactKind.adHocQa);
+        expect(localQa.qaTurns, hasLength(1));
+        expect(localQa.qaTurns.single.isGlobalAsk, isFalse);
+        expect(localQa.payload.suggestedFollowups, const ['噪音实测多少分贝？']);
 
-        final md = exportArtifactToMarkdown(
-          asked.copyWith(
-            payload: asked.payload.copyWith(
-              sources: const <ArtifactSourceEntry>[
-                ArtifactSourceEntry(
-                  key: 'T1',
-                  origin: ArtifactSourceOrigin.agentDiscovered,
-                  title: 'Mac Mini 原帖',
-                  threadId: '12345',
-                  postId: '67890',
-                ),
-              ],
-            ),
-          ),
-          _FakeAdapter(),
+        // 2. Multi-turn follow-up on the same adHocQa session with remote enabled
+        final remoteFollowup = await agent.askForumGlobal(
+          question: '帮我查全站最新口碑',
+          existingSession: localQa,
+          includeRemoteForum: true,
         );
-        expect(md, contains('---'));
-        expect(md, contains('type: living-dossier-pinned'));
-        expect(md, contains('## 核心研判'));
-        expect(md, contains('## 主流共识'));
-        expect(md, contains('## 少数派与反方亲历'));
-        expect(md, contains('## 溯源追问记录'));
-        expect(md, contains('ptid=12345&pid=67890'));
+        expect(remoteFollowup.id, localQa.id);
+        expect(remoteFollowup.qaTurns, hasLength(2));
+        expect(remoteFollowup.qaTurns.last.isGlobalAsk, isTrue);
+        expect(remoteFollowup.qaTurns.last.answerMd, contains('红盘 Plus'));
+
+        // 3. Cancellation preserves existing adHocQa session untouched
+        final cancelled = LlmCancelToken()..cancel();
+        await expectLater(
+          () => agent.askForumGlobal(
+            question: '被取消的问题',
+            existingSession: remoteFollowup,
+            cancelToken: cancelled,
+          ),
+          throwsA(isA<LlmCancelledException>()),
+        );
+        final persisted = await store.load('4d4y', localQa.id);
+        expect(persisted?.qaTurns, hasLength(2));
+
+        // 4. Obsidian Markdown export for Daily & AI Search
+        final dailyMd = exportArtifactToMarkdown(asked, _FakeAdapter());
+        expect(dailyMd, contains('---'));
+        expect(dailyMd, contains('type: daily-chronicle'));
+        expect(dailyMd, contains('## 溯源追问记录'));
+        expect(dailyMd, contains('ptid=12345&pid=67890'));
+
+        final qaMd = exportArtifactToMarkdown(remoteFollowup, _FakeAdapter());
+        expect(qaMd, contains('type: ai-search-qa'));
+      },
+    );
+
+    test(
+      'askForumGlobal physically removes forum_sync tool when includeRemoteForum is false and enables it when true',
+      () async {
+        final capturedToolNames = <List<String>>[];
+        final store = _InMemoryLivingStore();
+        final ledger = _InMemoryUsageLedger();
+        final forum = _RichAgentForumContext();
+        final provider = _ToolCapturingGenkitProvider(
+          onTools: (names) => capturedToolNames.add(names),
+        );
+        final agent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: provider,
+            usageLedger: ledger,
+            model: 'stub-genkit',
+          ),
+          store: store,
+          forum: forum,
+        );
+
+        await agent.askForumGlobal(
+          question: '仅查本地笔记',
+          includeRemoteForum: false,
+        );
+        await agent.askForumGlobal(question: '查全站帖子', includeRemoteForum: true);
+
+        expect(capturedToolNames, hasLength(2));
+        expect(capturedToolNames[0], containsAll(<String>['sql', 'sh']));
+        expect(capturedToolNames[0], isNot(contains('forum_sync')));
+        expect(
+          capturedToolNames[1],
+          containsAll(<String>['sql', 'sh', 'forum_sync']),
+        );
       },
     );
 
@@ -1625,4 +1643,97 @@ class _MemberProfileForumContext extends _RichAgentForumContext {
     int limit = 10,
     LlmCancelToken? cancelToken,
   }) async => remoteThreads ?? super.getAuthorThreads(userId, limit: limit);
+}
+
+class _ToolCapturingGenkitProvider implements GenkitCapableProvider {
+  _ToolCapturingGenkitProvider({required this.onTools});
+
+  final void Function(List<String> toolNames) onTools;
+
+  @override
+  String get id => 'tool-capturing-genkit';
+
+  @override
+  String get baseUrl => 'https://example.invalid/v1';
+
+  @override
+  String get defaultModel => 'stub-genkit';
+
+  @override
+  AiWebSearchConfig get webSearchConfig => const AiWebSearchConfig();
+
+  @override
+  LlmTraceObserver? get traceObserver => null;
+
+  @override
+  bool supportsNativeWebSearchFor({
+    required AiWebSearchConfig config,
+    required String modelName,
+    required bool webSearchEnabled,
+  }) => false;
+
+  @override
+  gk.Model<Map<String, dynamic>> createGenkitModel({
+    String? modelOverride,
+    AiCitationCollector? citationCollector,
+    AiStepLedgerController? ledgerController,
+    bool enableNativeWebSearch = false,
+    LlmCancelToken? cancelToken,
+    String? featureTag,
+    String? runId,
+    String? stageLabel,
+    void Function(LlmTraceEvent event)? onTraceEvent,
+  }) {
+    return gk.Model<Map<String, dynamic>>(
+      name: 'stub/${modelOverride ?? defaultModel}',
+      fn: (req, ctx) async {
+        final names = (req.tools ?? const <gk.ToolDefinition>[])
+            .map((t) => t.name)
+            .toList();
+        onTools(names);
+        return gk.ModelResponse(
+          finishReason: gk.FinishReason.stop,
+          usage: gk.GenerationUsage(inputTokens: 30, outputTokens: 15),
+          message: gk.Message(
+            role: gk.Role.model,
+            content: <gk.Part>[gk.TextPart(text: '已核验回答 [T1]')],
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Future<List<String>> listModels({LlmCancelToken? cancelToken}) async =>
+      const <String>['stub-genkit'];
+
+  @override
+  Future<Duration> testConnection({LlmCancelToken? cancelToken}) async =>
+      Duration.zero;
+
+  @override
+  Future<LlmResponse> chat(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async => const LlmResponse(
+    text: '已核验回答 [T1]',
+    usage: LlmUsage(promptTokens: 30, completionTokens: 15),
+  );
+
+  @override
+  Stream<LlmChunk> stream(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async* {
+    yield const LlmChunk(
+      text: '已核验回答 [T1]',
+      usage: LlmUsage(promptTokens: 30, completionTokens: 15),
+      finishReason: 'stop',
+    );
+  }
+
+  @override
+  void close() {}
 }

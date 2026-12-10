@@ -7,7 +7,6 @@ import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/board_scope_picker.dart';
 import 'ai_studio_ui_bridge.dart';
 
 /// Right-hand (desktop) or modal bottom sheet (compact) Sources Drawer grouping
@@ -578,20 +577,20 @@ class DockedEvidenceBar extends StatelessWidget {
   }
 }
 
-/// Two-row auto-growing editorial composer dock (matching Thread Studio v4.2)
-/// supporting "续问当前档案 / 全站随手问", reasoning-effort selector, suggested
-/// followups, Enter-to-send / Shift+Enter newline, and morphing Send/Stop button.
+/// Two-row auto-growing editorial composer dock dedicated exclusively to
+/// Daily Chronicle follow-up Q&A, with a subtle context footer and a link to
+/// global AI Search, plus the unified M1 reasoning-effort split send button.
 class IntelligenceComposerDock extends StatefulWidget {
   const IntelligenceComposerDock({
     required this.controller,
     required this.focusNode,
-    required this.globalAskMode,
-    required this.onToggleGlobalMode,
     required this.reasoningEffort,
     required this.onReasoningEffortChanged,
     required this.isRunning,
     required this.onSubmit,
     required this.onStop,
+    this.contextLabel = '✦ 追问本期日报',
+    this.onOpenAiSearch,
     this.isEffortLocalOverride = false,
     this.suggestedFollowups = const <String>[],
     this.onTapFollowup,
@@ -602,14 +601,14 @@ class IntelligenceComposerDock extends StatefulWidget {
 
   final TextEditingController controller;
   final FocusNode focusNode;
-  final bool globalAskMode;
-  final ValueChanged<bool> onToggleGlobalMode;
   final LlmReasoningEffort reasoningEffort;
   final ValueChanged<LlmReasoningEffort> onReasoningEffortChanged;
   final bool isEffortLocalOverride;
   final bool isRunning;
   final VoidCallback onSubmit;
   final VoidCallback onStop;
+  final String contextLabel;
+  final VoidCallback? onOpenAiSearch;
   final List<String> suggestedFollowups;
   final ValueChanged<String>? onTapFollowup;
   final bool canAskCurrent;
@@ -652,6 +651,7 @@ class _IntelligenceComposerDockState extends State<IntelligenceComposerDock> {
     final type = DejavuTypography.of(context);
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final hasText = widget.controller.text.trim().isNotEmpty;
+    final canSend = hasText && widget.canAskCurrent;
 
     final navClearance = widget.reserveMobileNavClearance ? 68.0 : 0.0;
 
@@ -741,7 +741,7 @@ class _IntelligenceComposerDockState extends State<IntelligenceComposerDock> {
                             !HardwareKeyboard.instance.isShiftPressed &&
                             !HardwareKeyboard.instance.isControlPressed &&
                             !HardwareKeyboard.instance.isMetaPressed) {
-                          if (!widget.isRunning && hasText) {
+                          if (!widget.isRunning && canSend) {
                             widget.onSubmit();
                             return KeyEventResult.handled;
                           }
@@ -765,9 +765,9 @@ class _IntelligenceComposerDockState extends State<IntelligenceComposerDock> {
                           contentPadding: const EdgeInsets.symmetric(
                             vertical: 2,
                           ),
-                          hintText: widget.globalAskMode
-                              ? '向全社区发问，AI 将自主搜帖翻楼核验…'
-                              : '围绕当前档案继续追问细节或反方观点…',
+                          hintText: widget.canAskCurrent
+                              ? '围绕本期日报继续追问原帖细节或反方观点…'
+                              : '生成本期日报后可在此追问细节，或去 AI 搜索查全站…',
                           hintStyle: type.uiLabel.copyWith(
                             fontSize: 13,
                             color: tokens.inkMuted,
@@ -780,28 +780,43 @@ class _IntelligenceComposerDockState extends State<IntelligenceComposerDock> {
                       children: <Widget>[
                         Expanded(
                           child: Wrap(
-                            spacing: 6,
+                            spacing: 8,
                             runSpacing: 4,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: <Widget>[
-                              _ModeChip(
-                                key: const Key('composer_mode_current'),
-                                label: '续问当前档案',
-                                active:
-                                    !widget.globalAskMode &&
-                                    widget.canAskCurrent,
-                                enabled: widget.canAskCurrent,
-                                onTap: () => widget.onToggleGlobalMode(false),
+                              Text(
+                                widget.contextLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type.metaMono.copyWith(
+                                  fontSize: 11,
+                                  color: widget.canAskCurrent
+                                      ? tokens.inkSecondary
+                                      : tokens.inkMuted,
+                                ),
                               ),
-                              _ModeChip(
-                                key: const Key('composer_mode_global'),
-                                label: '全站随手问',
-                                active:
-                                    widget.globalAskMode ||
-                                    !widget.canAskCurrent,
-                                enabled: true,
-                                onTap: () => widget.onToggleGlobalMode(true),
-                              ),
+                              if (widget.onOpenAiSearch != null)
+                                InkWell(
+                                  key: const Key('composer_goto_ai_search_btn'),
+                                  onTap: widget.onOpenAiSearch,
+                                  borderRadius: BorderRadius.circular(
+                                    DejavuThemeTokens.rXs,
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 3,
+                                      vertical: 1,
+                                    ),
+                                    child: Text(
+                                      '查全站？去 AI 搜索 ↗',
+                                      style: type.metaMono.copyWith(
+                                        fontSize: 11,
+                                        color: tokens.accentAi,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                             ],
                           ),
                         ),
@@ -810,7 +825,7 @@ class _IntelligenceComposerDockState extends State<IntelligenceComposerDock> {
                           selected: widget.reasoningEffort,
                           isLocalOverride: widget.isEffortLocalOverride,
                           onEffortChanged: widget.onReasoningEffortChanged,
-                          canSend: hasText,
+                          canSend: canSend,
                           generating: widget.isRunning,
                           effortKey: const Key('hub_composer_effort_selector'),
                           sendKey: const Key('composer_send_btn'),
@@ -824,393 +839,6 @@ class _IntelligenceComposerDockState extends State<IntelligenceComposerDock> {
                 ),
               ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ModeChip extends StatelessWidget {
-  const _ModeChip({
-    required this.label,
-    required this.active,
-    required this.enabled,
-    required this.onTap,
-    super.key,
-  });
-
-  final String label;
-  final bool active;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    return InkWell(
-      onTap: enabled ? onTap : null,
-      borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: active ? tokens.accentAiSoft : tokens.bgSurface,
-          borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-          border: Border.all(
-            color: active ? tokens.accentAiBorder : tokens.borderSubtle,
-          ),
-        ),
-        child: Text(
-          label,
-          style: type.uiLabel.copyWith(
-            fontSize: 11,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-            color: !enabled
-                ? tokens.inkMuted.withValues(alpha: 0.5)
-                : active
-                ? tokens.accentAi
-                : tokens.inkSecondary,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Result returned when the user submits the "新建专题研究 / 问社区" adaptive sheet.
-final class NewDossierSheetRequest {
-  const NewDossierSheetRequest({
-    required this.title,
-    required this.brief,
-    required this.pinned,
-    required this.boardScope,
-    required this.reasoningEffort,
-    this.isGlobalQuestion = false,
-  });
-
-  final String title;
-  final String brief;
-  final bool pinned;
-  final BoardScope boardScope;
-  final LlmReasoningEffort reasoningEffort;
-  final bool isGlobalQuestion;
-}
-
-/// Adaptive sheet for launching a brand-new Living Dossier research mission
-/// (one-off or pinned continuous tracking) or firing a Global Forum question.
-Future<NewDossierSheetRequest?> showNewDossierResearchSheet(
-  BuildContext context, {
-  required BoardCatalog catalog,
-  required LlmReasoningEffort initialReasoningEffort,
-  List<String> inspirationPrompts = const <String>[],
-  String initialTitle = '',
-  String initialBrief = '',
-  bool startAsGlobalQuestion = false,
-}) {
-  return showEditorialAdaptiveSheet<NewDossierSheetRequest>(
-    context: context,
-    desktopMaxWidth: 540,
-    builder: (ctx, isDialog) => _NewDossierResearchSheetBody(
-      catalog: catalog,
-      isDialog: isDialog,
-      initialReasoningEffort: initialReasoningEffort,
-      inspirationPrompts: inspirationPrompts,
-      initialTitle: initialTitle,
-      initialBrief: initialBrief,
-      startAsGlobalQuestion: startAsGlobalQuestion,
-    ),
-  );
-}
-
-class _NewDossierResearchSheetBody extends StatefulWidget {
-  const _NewDossierResearchSheetBody({
-    required this.catalog,
-    required this.isDialog,
-    required this.initialReasoningEffort,
-    required this.inspirationPrompts,
-    required this.initialTitle,
-    required this.initialBrief,
-    required this.startAsGlobalQuestion,
-  });
-
-  final BoardCatalog catalog;
-  final bool isDialog;
-  final LlmReasoningEffort initialReasoningEffort;
-  final List<String> inspirationPrompts;
-  final String initialTitle;
-  final String initialBrief;
-  final bool startAsGlobalQuestion;
-
-  @override
-  State<_NewDossierResearchSheetBody> createState() =>
-      _NewDossierResearchSheetBodyState();
-}
-
-class _NewDossierResearchSheetBodyState
-    extends State<_NewDossierResearchSheetBody> {
-  late final TextEditingController _titleCtrl = TextEditingController(
-    text: widget.initialTitle,
-  );
-  late final TextEditingController _briefCtrl = TextEditingController(
-    text: widget.initialBrief,
-  );
-  late bool _isGlobal = widget.startAsGlobalQuestion;
-  bool _pinned = false;
-  BoardScope _scope = const BoardScope.all();
-  late LlmReasoningEffort _effort = widget.initialReasoningEffort;
-  bool _effortModified = false;
-
-  @override
-  void dispose() {
-    _titleCtrl.dispose();
-    _briefCtrl.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final brief = _briefCtrl.text.trim();
-    if (brief.isEmpty) return;
-    final title = _titleCtrl.text.trim().isEmpty
-        ? (brief.length > 18 ? '${brief.substring(0, 18)}…' : brief)
-        : _titleCtrl.text.trim();
-    Navigator.of(context).pop(
-      NewDossierSheetRequest(
-        title: title,
-        brief: brief,
-        pinned: !_isGlobal && _pinned,
-        boardScope: _scope,
-        reasoningEffort: _effort,
-        isGlobalQuestion: _isGlobal,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: widget.isDialog ? 0 : bottomInset),
-      child: EditorialSheetContainer(
-        title: _isGlobal ? '全站随手问' : '新建专题研究',
-        subtitle: _isGlobal
-            ? 'AI 自主搜帖翻楼与查本地记忆，回答可一键升格为专题档案'
-            : '用自然语言描述研究目标，AI 将自主跨帖深挖并梳理正反方亲历',
-        isDialog: widget.isDialog,
-        child: Flexible(
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: <Widget>[
-                    EditorialButton(
-                      key: const Key('sheet_tab_dossier'),
-                      label: '深度专题研究',
-                      compact: true,
-                      variant: !_isGlobal
-                          ? EditorialButtonVariant.ai
-                          : EditorialButtonVariant.subtle,
-                      onPressed: () => setState(() => _isGlobal = false),
-                    ),
-                    EditorialButton(
-                      key: const Key('sheet_tab_global_ask'),
-                      label: '全站随手问',
-                      compact: true,
-                      variant: _isGlobal
-                          ? EditorialButtonVariant.ai
-                          : EditorialButtonVariant.subtle,
-                      onPressed: () => setState(() => _isGlobal = true),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                if (!_isGlobal) ...<Widget>[
-                  TextField(
-                    key: const Key('new_dossier_title_input'),
-                    controller: _titleCtrl,
-                    style: type.uiLabel.copyWith(fontSize: 13.5),
-                    decoration: InputDecoration(
-                      labelText: '专题标题（可选，缺省自动提炼）',
-                      labelStyle: type.uiLabel.copyWith(
-                        fontSize: 12.5,
-                        color: tokens.inkSecondary,
-                      ),
-                      filled: true,
-                      fillColor: tokens.bgSubtle,
-                      isDense: true,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rSm,
-                        ),
-                        borderSide: BorderSide(color: tokens.borderSubtle),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rSm,
-                        ),
-                        borderSide: BorderSide(color: tokens.borderSubtle),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rSm,
-                        ),
-                        borderSide: BorderSide(
-                          color: tokens.accentAi,
-                          width: 1.2,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                TextField(
-                  key: const Key('new_dossier_brief_input'),
-                  controller: _briefCtrl,
-                  minLines: 3,
-                  maxLines: 5,
-                  onChanged: (_) => setState(() {}),
-                  style: type.uiLabel.copyWith(fontSize: 13.5, height: 1.5),
-                  decoration: InputDecoration(
-                    labelText: _isGlobal ? '输入你想问全论坛的问题' : '研究意图 / 关注描述',
-                    labelStyle: type.uiLabel.copyWith(
-                      fontSize: 12.5,
-                      color: tokens.inkSecondary,
-                    ),
-                    hintText: _isGlobal
-                        ? '例如：最近大家对 Mac Mini M4 二手行情和静音表现怎么评价？'
-                        : '例如：调研近三个月社区对 NAS 静音硬盘的真实故障率、温度对比与二手成交价。',
-                    hintStyle: type.uiLabel.copyWith(
-                      fontSize: 12.5,
-                      color: tokens.inkMuted,
-                    ),
-                    filled: true,
-                    fillColor: tokens.bgSubtle,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rSm,
-                      ),
-                      borderSide: BorderSide(color: tokens.borderSubtle),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rSm,
-                      ),
-                      borderSide: BorderSide(color: tokens.borderSubtle),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rSm,
-                      ),
-                      borderSide: BorderSide(
-                        color: tokens.accentAi,
-                        width: 1.2,
-                      ),
-                    ),
-                  ),
-                ),
-                if (widget.inspirationPrompts.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 10),
-                  Text('基于近期热帖的灵感起步', style: type.microCaps),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: <Widget>[
-                      for (final idea in widget.inspirationPrompts.take(3))
-                        InkWell(
-                          onTap: () => setState(() {
-                            _briefCtrl.text = idea;
-                          }),
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rPill,
-                          ),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.bgSubtle,
-                              borderRadius: BorderRadius.circular(
-                                DejavuThemeTokens.rPill,
-                              ),
-                              border: Border.all(color: tokens.borderSubtle),
-                            ),
-                            child: Text(
-                              idea,
-                              style: type.uiLabel.copyWith(
-                                fontSize: 11.5,
-                                color: tokens.inkSecondary,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-                if (!_isGlobal) ...<Widget>[
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: <Widget>[
-                      EditorialButton(
-                        key: const Key('new_dossier_mode_once'),
-                        label: '一次性深度调研',
-                        compact: true,
-                        variant: !_pinned
-                            ? EditorialButtonVariant.ai
-                            : EditorialButtonVariant.subtle,
-                        onPressed: () => setState(() => _pinned = false),
-                      ),
-                      EditorialButton(
-                        key: const Key('new_dossier_mode_pinned'),
-                        label: '★ 持续追踪（联动日报）',
-                        compact: true,
-                        variant: _pinned
-                            ? EditorialButtonVariant.ai
-                            : EditorialButtonVariant.subtle,
-                        onPressed: () => setState(() => _pinned = true),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  BoardScopePicker(
-                    catalog: widget.catalog,
-                    scope: _scope,
-                    onChanged: (next) => setState(() => _scope = next),
-                  ),
-                ],
-                const SizedBox(height: 14),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: AiEffortSplitActionButton(
-                    selected: _effort,
-                    isLocalOverride: _effortModified,
-                    effortKey: const Key('new_dossier_effort_selector'),
-                    actionKey: const Key('new_dossier_submit_btn'),
-                    label: _isGlobal ? '立即向全站发问' : '开始自主研究',
-                    icon: FLucideIcons.sparkles,
-                    variant: EditorialButtonVariant.ai,
-                    effortEnabled: true,
-                    actionEnabled: _briefCtrl.text.trim().isNotEmpty,
-                    onEffortChanged: (next) => setState(() {
-                      _effort = next;
-                      _effortModified = true;
-                    }),
-                    onPressed: _briefCtrl.text.trim().isEmpty ? null : _submit,
-                  ),
-                ),
-              ],
-            ),
           ),
         ),
       ),

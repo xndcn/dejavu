@@ -59,7 +59,7 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
 
   // Dual-view toggle & filter state for AI Trace Ring Buffer
   String _traceViewMode = 'runs'; // runs | flat
-  String _featureFilter = 'all'; // all | daily | dossier | summary | qa | probe
+  String _featureFilter = 'all'; // all | daily | summary | qa | probe
   String _statusFilter = 'all'; // all | running | completed | error | cancelled
   String _traceSearch = '';
 
@@ -135,10 +135,6 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
         feature == 'dailyChronicle' ||
             feature == 'dailyRecap' ||
             feature == 'dailyDigest',
-      'dossier' =>
-        feature == 'livingDossier' ||
-            feature == 'topicBroadsheet' ||
-            feature == 'watchlistRadar',
       'summary' => feature == 'threadSummary',
       'qa' => feature == 'threadQa' || feature == 'forumGlobalQa',
       'probe' => feature == 'debugProbe',
@@ -779,7 +775,7 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
                     icon: FLucideIcons.sparkles,
                     title: '暂无 AI 调用链路与请求追踪',
                     subtitle:
-                        '使用每日日报、专题调研、单帖总结、追问本帖或在上方发起模型探针后，这里将实时呈现全链路阶段耗时、工具入参/出参、思考链与流式吞吐。',
+                        '使用 AI 日报、AI 搜索、单帖总结、追问本帖或在上方发起模型探针后，这里将实时呈现全链路阶段耗时、工具入参/出参、思考链与流式吞吐。',
                   );
                 }
 
@@ -857,7 +853,6 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
                         for (final f in const <(String, String)>[
                           ('all', '全部功能'),
                           ('daily', '日报'),
-                          ('dossier', '专题'),
                           ('summary', '单帖总结'),
                           ('qa', '追问'),
                           ('probe', '探针'),

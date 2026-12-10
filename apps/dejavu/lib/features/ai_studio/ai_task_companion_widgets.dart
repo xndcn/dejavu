@@ -856,7 +856,7 @@ class _AiTaskQueuePanelState extends ConsumerState<AiTaskQueuePanel> {
           Padding(
             padding: const EdgeInsets.all(20),
             child: Text(
-              '当前暂无运行中或待查看的 AI 任务。发起专题研究或单帖脉络总结后，可自由切页并在后台续跑。',
+              '当前暂无运行中或待查看的 AI 任务。发起 AI 日报、AI 搜索或单帖脉络总结后，可自由切页并在后台续跑。',
               style: type.quoteBody.copyWith(color: tokens.inkMuted),
             ),
           )
@@ -989,8 +989,8 @@ class _QueueTaskRow extends StatelessWidget {
 
   String _kindBadge(AiTaskKind kind) => switch (kind) {
     AiTaskKind.dailyDelta || AiTaskKind.dailyHistorical => '日报',
-    AiTaskKind.dossierCreate || AiTaskKind.dossierRefresh => '专题',
-    AiTaskKind.artifactQa || AiTaskKind.globalQa => '情报问',
+    AiTaskKind.artifactQa => '日报追问',
+    AiTaskKind.globalQa => 'AI 搜索',
     AiTaskKind.threadSummary => '单帖总结',
     AiTaskKind.threadQa => '追问本帖',
     AiTaskKind.threadFollowups => '推荐追问',

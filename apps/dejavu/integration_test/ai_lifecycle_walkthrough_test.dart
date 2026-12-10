@@ -354,27 +354,20 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(milliseconds: 300));
 
-      // 1) Start a live dossier research task (simulating Intelligence Hub run)
+      // 1) Start a live Daily Chronicle task (simulating Intelligence Hub run)
       final orch = container.read(aiTaskOrchestratorProvider.notifier);
-      final dRes = orch.startDossierResearch(
-        title: 'PICO 4 Ultra 深度调研',
-        brief: '汇集社区实测续航、清晰度、佩戴与串流延迟反馈',
-        existingId: 'dossier:wt_pico',
+      final todayKey = localDateKey(DateTime.now());
+      final dRes = orch.startDailyRun(
+        dateKey: todayKey,
+        isToday: true,
         providerBuilder: (_) => _SlowWalkthroughLlm(gate: dossierGate),
       );
       expect(dRes.status, AiTaskStartStatus.started);
-      container.read(selectedHubDossierIdProvider.notifier).set(dRes.taskId);
-      container
-          .read(activeIntelligenceTabProvider.notifier)
-          .set(IntelligenceHubTab.dossiers);
+      container.read(selectedHubDateProvider.notifier).set(todayKey);
       container.read(activeNavTabProvider.notifier).set(1);
       await tester.pump(const Duration(milliseconds: 250));
-      expect(
-        find.byKey(const Key('live_dossier_card_dossier:wt_pico')),
-        findsOneWidget,
-      );
-      expect(find.text('尚无专题活档案'), findsNothing);
-      await snap('01_hub_live_dossier_xuanpaper');
+      expect(find.byKey(const Key('timeline_running_node')), findsOneWidget);
+      await snap('01_hub_live_daily_xuanpaper');
 
       // 2) Switch back to Feed tab -> Companion Pill (mobile) / TitleBar 26px Pill (desktop)
       container.read(activeNavTabProvider.notifier).set(0);

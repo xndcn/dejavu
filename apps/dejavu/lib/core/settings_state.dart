@@ -179,6 +179,7 @@ class AppSettings {
     this.allowJinaReader = false,
     this.lastExternalAiPackage = '',
     this.lastExternalAiName = '',
+    this.aiSearchIncludeRemote = false,
     this.apiKey = '',
     this.secretFallbackMode = SecretFallbackMode.secure,
     this.secureStorageFailed = false,
@@ -222,6 +223,7 @@ class AppSettings {
   final bool allowJinaReader;
   final String lastExternalAiPackage;
   final String lastExternalAiName;
+  final bool aiSearchIncludeRemote;
 
   final String apiKey;
   final SecretFallbackMode secretFallbackMode;
@@ -297,6 +299,7 @@ class AppSettings {
     bool? allowJinaReader,
     String? lastExternalAiPackage,
     String? lastExternalAiName,
+    bool? aiSearchIncludeRemote,
     String? apiKey,
     SecretFallbackMode? secretFallbackMode,
     bool? secureStorageFailed,
@@ -353,6 +356,8 @@ class AppSettings {
       lastExternalAiPackage:
           lastExternalAiPackage ?? this.lastExternalAiPackage,
       lastExternalAiName: lastExternalAiName ?? this.lastExternalAiName,
+      aiSearchIncludeRemote:
+          aiSearchIncludeRemote ?? this.aiSearchIncludeRemote,
       apiKey: apiKey ?? this.apiKey,
       secretFallbackMode: secretFallbackMode ?? this.secretFallbackMode,
       secureStorageFailed: secureStorageFailed ?? this.secureStorageFailed,
@@ -602,6 +607,7 @@ class AppSettingsController extends Notifier<AppSettings> {
       allowJinaReader: prefs.getBool('aiAllowJinaReader') ?? false,
       lastExternalAiPackage: prefs.getString('lastExternalAiPackage') ?? '',
       lastExternalAiName: prefs.getString('lastExternalAiName') ?? '',
+      aiSearchIncludeRemote: prefs.getBool('aiSearchIncludeRemote') ?? false,
     );
   }
 
@@ -827,6 +833,12 @@ class AppSettingsController extends Notifier<AppSettings> {
             : DejavuThemePreference.xuanQi,
     };
     await updateAppearance(themePreference: next);
+  }
+
+  Future<void> setAiSearchIncludeRemote(bool enabled) async {
+    if (state.aiSearchIncludeRemote == enabled) return;
+    state = state.copyWith(aiSearchIncludeRemote: enabled);
+    await prefs.setBool('aiSearchIncludeRemote', enabled);
   }
 
   Future<void> updatePaneWidths({double? masterWidth, double? aiWidth}) async {

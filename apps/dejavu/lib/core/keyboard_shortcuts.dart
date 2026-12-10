@@ -172,6 +172,13 @@ class _DejavuKeyboardShortcutsLayerState
         return true;
       }
       if (modalOpen) {
+        if (ref
+                .read(unifiedSearchKeyboardHandleProvider)
+                .handleEscape
+                ?.call() ??
+            false) {
+          return true;
+        }
         if (widget.onDismissModal != null) {
           widget.onDismissModal!();
           return true;

@@ -417,7 +417,7 @@ class _DesktopIconRail extends ConsumerWidget {
           const SizedBox(height: 8),
           _RailButton(
             icon: FLucideIcons.sparkles,
-            tooltip: 'AI 情报中心 · 回顾、关注与专题 (3)',
+            tooltip: 'AI 日报 · 活版时间轴与个人回顾 (3)',
             selected: activeIndex == 1,
             accentColor: tokens.accentAi,
             showAttentionDot: showIntelDot,

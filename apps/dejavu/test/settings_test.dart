@@ -875,21 +875,19 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(prefs.getString('aiUserInterests'), 'NAS 与摄影');
-      final workshop = find.text('提示词工坊 · 已自定义 0/34 项');
+      final workshop = find.text('提示词工坊 · 已自定义 0/28 项');
       await tester.ensureVisible(workshop);
       await tester.pumpAndSettle();
       await tester.tap(workshop);
       await tester.pumpAndSettle();
       expect(find.text('工具与联网策略'), findsOneWidget);
-      expect(find.text('版块扩展'), findsOneWidget);
       expect(find.text('内部控制语 · 高级'), findsOneWidget);
       expect(find.text('工具定义与 Schema · 高级'), findsOneWidget);
       expect(find.text('推荐追问刷新'), findsOneWidget);
       expect(find.text('单楼快捷解读'), findsOneWidget);
       expect(find.text('单帖联网策略'), findsOneWidget);
       expect(find.text('情报联网策略'), findsOneWidget);
-      expect(find.text('交易比价补充'), findsOneWidget);
-      expect(find.text('交易市场切面'), findsOneWidget);
+      expect(find.text('AI 搜索与全站问答'), findsOneWidget);
       expect(find.text('工具 · sql（只读语义视图）'), findsOneWidget);
       final core = find.widgetWithText(TextField, '核心编辑指令');
       await tester.ensureVisible(core);
@@ -3024,7 +3022,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final openWorkshop = find.text('提示词工坊 · 已自定义 0/34 项');
+      final openWorkshop = find.text('提示词工坊 · 已自定义 0/28 项');
       await tester.ensureVisible(openWorkshop);
       await tester.tap(openWorkshop);
       await tester.pumpAndSettle();
@@ -3102,7 +3100,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
-      expect(find.text('提示词工坊 · 已自定义 1/34 项'), findsOneWidget);
+      expect(find.text('提示词工坊 · 已自定义 1/28 项'), findsOneWidget);
 
       // 2. Desktop Expanded 1280x820 walkthrough on XuanQi dark theme + trade extension toggle
       tester.platformDispatcher.clearTextScaleFactorTestValue();
@@ -3131,7 +3129,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final desktopWorkshop = find.text('提示词工坊 · 已自定义 1/34 项');
+      final desktopWorkshop = find.text('提示词工坊 · 已自定义 1/28 项');
       await tester.ensureVisible(desktopWorkshop);
       await tester.pumpAndSettle();
       await tester.tap(desktopWorkshop);
@@ -3147,12 +3145,12 @@ void main() {
         findsOneWidget,
       );
 
-      // Disable trade extension live -> count drops from 34 to 31 cleanly
+      // Disable trade extension live -> count drops from 28 to 27 cleanly
       await container
           .read(appSettingsProvider.notifier)
           .setTradeExtensionEnabled(false);
       await tester.pumpAndSettle();
-      expect(find.text('已自定义 1/31 项'), findsOneWidget);
+      expect(find.text('已自定义 1/27 项'), findsOneWidget);
       expect(tester.takeException(), isNull);
       // Verify full assembled system prompt overview sheet (scenarios + web modes + tool schemas)
       final fullPreviewBtn = find.byKey(
