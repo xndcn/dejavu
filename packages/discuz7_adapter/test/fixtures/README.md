@@ -34,6 +34,12 @@
 | `d-space-141634.html` | 2026-11-27 真实登录态 `space.php?uid=141634`（已脱敏） | 他人空间资料、发帖数级别/星标、每日均帖、页面访问量、信用评价、搜索帖子入口 |
 | `d-user-threads-141634.html` | 2026-11-27 真实登录态 `search.php?srchuid=141634`（已脱敏） | 用户主题搜索结果表、精华/图片标记、版块名与 `searchid` 分页 |
 | `d-favorites-thread.html` | 2026-12-08 真实登录态 `my.php?item=favorites&type=thread`（已脱敏） | 主题收藏列表（75 条）、`delete[]` / `favsubmit` 删除表单、版块链接、末回与 5 页分页 |
+| `d-search-form.html` | 2026-12-10 真实登录态 `GET search.php`（已脱敏） | 4D4Y 搜索表单、`formhash`、`srchtype`、作者/主题范围/时间/排序与多选版块 `srchfid[]` 目录 |
+| `d-search-results-p1.html` / `d-search-results-p2.html` | 登录态提交 GBK「键盘」并跟随真实 HTTP 302、下一页 GET；保留每页前两行 DOM，改写标题、作者、ID、计数与日期 | 离线验证两页身份不同、主题跳转与下一页解析；样本中的数字不代表线上统计 |
+| `d-search-title-results.html` | 2026-12-10 真实登录态 `search.php` 标题检索 `"Apple"`（已脱敏） | 48 条标题结果表、8585 命中计数与 1000 上限提示、`srchfid%5B0%5D=all` GET 分页（20 页） |
+| `d-search-fid6-cn.html` | 2026-12-10 真实登录态 `search.php` GBK 中文 `"出"` + `srchfid[]=6` + 30 天（已脱敏） | Buy & Sell 单版过滤 50 条、`<em style="color:red;">` 关键词高亮与交易信号标题 |
+| `d-search-fulltext-cn.html` | 2026-12-10 真实登录态 `search.php` 全文检索 `"咖啡机"`（`srchtype=fulltext`，已脱敏） | 50 条 `div.sp_list` 卡片、`gotopost.php?pid=...` 精确楼层链接、高亮正文摘要 `div.sp_content` 与 `div.sp_theard` 元信息 |
+| `d-search-empty.html` | 2026-12-10 真实登录态 `search.php` 无命中检索（已脱敏） | 空表格 `<th>对不起，没有找到匹配结果。</th>` 与无数字计数 `<h1>` |
 | `logging.html` | `research/site/logging.html` | 登录表单与 formhash |
 | `login-result.html` | `research/site/login-result.html` | 登录成功结果 |
 

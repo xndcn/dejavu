@@ -10,7 +10,7 @@
 |---|---|---|
 | Workspace 根配置 | [`pubspec.yaml`](../../pubspec.yaml)、[`analysis_options.yaml`](../../analysis_options.yaml) | 统一 Dart 3.10+ Workspace 与严格 Lint |
 | 质量门禁脚本 | [`tool/check.sh`](../../tool/check.sh)、[`tool/check_coverage.dart`](../../tool/check_coverage.dart) | 格式、分析、脱敏校验、全包单测与 80% 覆盖率门槛 |
-| Fixture 脱敏校验 | [`tool/scrub_fixture.dart`](../../tool/scrub_fixture.dart)、[`packages/discuz7_adapter/test/fixtures/`](../../packages/discuz7_adapter/test/fixtures/README.md) | 20 份原始 GBK 脱敏真实样本及禁止文件检查 |
+| Fixture 脱敏校验 | [`tool/scrub_fixture.dart`](../../tool/scrub_fixture.dart)、[`packages/discuz7_adapter/test/fixtures/`](../../packages/discuz7_adapter/test/fixtures/README.md) | 逐项核验已登记的 GBK 脱敏样本（含搜索表单与分页）及禁止文件 |
 | `forum_core` | [`packages/forum_core/lib/forum_core.dart`](../../packages/forum_core/lib/forum_core.dart) | 纯 Dart，零外部依赖 |
 | `discuz7_adapter` | [`packages/discuz7_adapter/lib/discuz7_adapter.dart`](../../packages/discuz7_adapter/lib/discuz7_adapter.dart) | 依赖 `forum_core` |
 | `ai_core` | [`packages/ai_core/lib/ai_core.dart`](../../packages/ai_core/lib/ai_core.dart) | 依赖 `forum_core`（不依赖 Drift 或 Flutter） |

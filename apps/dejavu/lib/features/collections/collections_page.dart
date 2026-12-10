@@ -14,6 +14,7 @@ import '../../core/providers.dart';
 import '../feed/feed_row.dart';
 import 'archive_toolbar_widgets.dart';
 import '../reader/highlight_widgets.dart';
+import '../search/contextual_find_bar.dart';
 import 'notes_markdown_export_sheet.dart';
 import 'post_note_sheets.dart';
 
@@ -48,6 +49,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   String _searchQuery = '';
+  bool _findBarOpen = false;
 
   // Tab 0 filters & sort
   bool _uncaughtOnly = false;
@@ -231,6 +233,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     _keyboardHandle = ref.read(collectionsKeyboardHandleProvider);
     _keyboardHandle.handleEscape = _handleEscape;
     _keyboardHandle.moveNext = () => _stepSelection(1);
+    _keyboardHandle.openFindBar = _openFindBar;
     _keyboardHandle.movePrevious = () => _stepSelection(-1);
   }
 
@@ -238,8 +241,22 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     if (_keyboardHandle.handleEscape == _handleEscape) {
       _keyboardHandle.handleEscape = null;
       _keyboardHandle.moveNext = null;
+      _keyboardHandle.openFindBar = null;
       _keyboardHandle.movePrevious = null;
     }
+  }
+
+  void _openFindBar() {
+    if (!_findBarOpen) setState(() => _findBarOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocus.requestFocus();
+    });
+  }
+
+  void _closeFindBar() {
+    if (!_findBarOpen) return;
+    _searchFocus.unfocus();
+    setState(() => _findBarOpen = false);
   }
 
   bool _handleEscape() {
@@ -248,6 +265,10 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     }
     if (_searchFocus.hasFocus) {
       _searchFocus.unfocus();
+      return true;
+    }
+    if (_findBarOpen) {
+      _closeFindBar();
       return true;
     }
     if (_searchQuery.isNotEmpty) {
@@ -727,7 +748,13 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   _buildTopBar(tokens, type, offline: offline),
-                  _buildSearchBar(tokens, type),
+                  _buildSearchBar(
+                    tokens,
+                    type,
+                    activeCount: _activeTab == 0
+                        ? displayFavs.length
+                        : notes.length,
+                  ),
                   _buildDualTabs(
                     tokens,
                     type,
@@ -871,22 +898,67 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                 ],
               ),
             ),
+          const SizedBox(width: 6),
+          EditorialSearchAnchorButton(
+            buttonKey: const Key('collections_find_toggle_btn'),
+            active: _findBarOpen,
+            hasActiveQuery: _searchQuery.trim().isNotEmpty,
+            tooltip: '在收藏与笔记中查找 (Ctrl+F)',
+            onPressed: () {
+              if (_findBarOpen) {
+                _closeFindBar();
+              } else {
+                _openFindBar();
+              }
+            },
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildSearchBar(DejavuThemeTokens tokens, DejavuTypography type) {
-    return EditorialArchiveSearchBar(
-      fieldKey: const Key('collections_search_field'),
-      clearKey: const Key('collections_search_clear'),
-      controller: _searchCtrl,
-      focusNode: _searchFocus,
-      query: _searchQuery,
-      hintText: '搜索标题、作者、版块、正文摘录、批注或 #楼号…',
-      onChanged: (value) => setState(() => _searchQuery = value),
-      onClear: _clearSearch,
-    );
+  Widget _buildSearchBar(
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    required int activeCount,
+  }) {
+    final hasQuery = _searchQuery.trim().isNotEmpty;
+    void promoteToGlobal() {
+      ref
+          .read(globalSearchLauncherProvider)
+          .openSearch
+          ?.call(initialQuery: _searchQuery.trim());
+    }
+
+    if (_findBarOpen) {
+      return EditorialContextualFindBar(
+        scopeLabel: '收藏/笔记',
+        fieldKey: const Key('collections_search_field'),
+        clearKey: const Key('collections_search_clear'),
+        closeKey: const Key('collections_search_close'),
+        promoteKey: const Key('collections_search_promote_global'),
+        controller: _searchCtrl,
+        focusNode: _searchFocus,
+        query: _searchQuery,
+        hintText: '筛选标题、作者、版块、正文摘录、批注或 #楼号…',
+        statusText: hasQuery ? '$activeCount 项' : null,
+        onChanged: (value) => setState(() => _searchQuery = value),
+        onClear: _clearSearch,
+        onClose: _closeFindBar,
+        onPromoteToGlobalSearch: promoteToGlobal,
+      );
+    }
+    if (hasQuery) {
+      return EditorialActiveFilterReminderStrip(
+        scopeLabel: '收藏/笔记',
+        query: _searchQuery.trim(),
+        resultSummary: '$activeCount 项',
+        onEdit: _openFindBar,
+        onClear: _clearSearch,
+        onPromoteToGlobalSearch: promoteToGlobal,
+      );
+    }
+    return const SizedBox.shrink();
   }
 
   Widget _buildDualTabs(

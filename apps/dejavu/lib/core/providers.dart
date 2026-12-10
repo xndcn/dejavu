@@ -146,6 +146,7 @@ final class AppDependencies {
     ProfileStatsStore? profileStatsStore,
     CollectionsStore? collectionsStore,
     ComposeDraftStore? composeDraftStore,
+    UnifiedLocalSearchStore? unifiedLocalSearchStore,
     ComposeImageProcessor? composeImageProcessor,
     this.supportDirPath,
   }) : debugHub = debugHub ?? DebugHub(),
@@ -174,7 +175,10 @@ final class AppDependencies {
            composeImageProcessor ??
            ComposeImageProcessor(
              rootDirPath: supportDirPath ?? Directory.systemTemp.path,
-           );
+           ),
+       unifiedLocalSearchStore =
+           unifiedLocalSearchStore ??
+           UnifiedLocalSearchStore(database, siteId: adapter.siteId);
 
   final DebugHub debugHub;
   final StorageInspector storageInspector;
@@ -202,6 +206,7 @@ final class AppDependencies {
   final CollectionsStore collectionsStore;
   final ComposeDraftStore composeDraftStore;
   final ComposeImageProcessor composeImageProcessor;
+  final UnifiedLocalSearchStore unifiedLocalSearchStore;
   final String? supportDirPath;
 
   static Future<AppDependencies> createProduction() async {
@@ -416,6 +421,27 @@ final composeImageProcessorProvider = Provider<ComposeImageProcessor>(
   (ref) => ref.watch(appDependenciesProvider).composeImageProcessor,
 );
 
+final unifiedLocalSearchStoreProvider = Provider<UnifiedLocalSearchStore>(
+  (ref) => ref.watch(appDependenciesProvider).unifiedLocalSearchStore,
+);
+
+/// Global launcher hook wired by [DejavuApp] so any top bar, contextual find
+/// bar ("全站搜 ↗"), or keyboard shortcut (`Ctrl+Shift+F` / `/`) can open the
+/// unified dual-track search surface without threading callbacks everywhere.
+final class GlobalSearchLauncher {
+  void Function({
+    String initialQuery,
+    bool startInRemote,
+    LocalSearchCategory initialCategory,
+    String? boardId,
+  })?
+  openSearch;
+}
+
+final globalSearchLauncherProvider = Provider<GlobalSearchLauncher>(
+  (ref) => GlobalSearchLauncher(),
+);
+
 /// Reactive total draft count for the active site.
 final composeDraftCountProvider = StreamProvider<int>((ref) {
   final siteId = ref.watch(forumAdapterProvider).siteId;
@@ -503,6 +529,7 @@ final footprintLaunchIntentProvider =
 /// `Esc` peels back sheets -> note editor -> search focus -> return.
 final class CollectionsKeyboardHandle {
   bool Function()? handleEscape;
+  VoidCallback? openFindBar;
   VoidCallback? moveNext;
   VoidCallback? movePrevious;
 }

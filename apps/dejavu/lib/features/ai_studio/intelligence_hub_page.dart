@@ -13,6 +13,7 @@ import '../../core/providers.dart';
 import '../../core/settings_state.dart';
 import '../debug/debug_ai_run_inspector.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
+import '../search/contextual_find_bar.dart';
 import 'ai_studio_ui_bridge.dart';
 import 'ai_task_companion_widgets.dart';
 import 'intelligence_hub_widgets.dart';
@@ -1071,6 +1072,15 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                           tokens,
                           type,
                           orchestratorState,
+                        ),
+                      if (!isWide)
+                        EditorialSearchAnchorButton(
+                          buttonKey: const Key('hub_search_anchor_btn'),
+                          tooltip: '统一搜索',
+                          onPressed: () => ref
+                              .read(globalSearchLauncherProvider)
+                              .openSearch
+                              ?.call(),
                         ),
                     ],
                   ),

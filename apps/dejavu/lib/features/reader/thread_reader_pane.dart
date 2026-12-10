@@ -26,6 +26,7 @@ import '../collections/post_note_sheets.dart';
 import '../compose/editorial_composer.dart';
 import '../gallery/image_gallery_page.dart';
 import '../profile/member_dossier_sheet.dart';
+import '../search/contextual_find_bar.dart';
 import 'content_view.dart';
 import 'highlight_widgets.dart';
 import 'post_attachment.dart';
@@ -76,6 +77,8 @@ class ReaderKeyboardHandle {
   bool Function()? cancelMinimapScrub;
   bool Function(int digit)? handleSelectionHighlightShortcut;
   bool Function()? handleHighlightEscape;
+  VoidCallback? openFindBar;
+  bool Function()? handleFindBarEscape;
   Future<void> Function(String postId, {bool isAiCitation})? locatePost;
   Future<({String title, String boardId, List<Post> posts})> Function({
     LlmCancelToken? cancelToken,
@@ -330,6 +333,119 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   final GlobalKey<EditorialComposerWorkspaceState> _composerKey =
       GlobalKey<EditorialComposerWorkspaceState>();
   String _lastSelectedText = '';
+
+  // Contextual in-thread find bar (default collapsed, on-demand across all cached pages)
+  bool _findBarOpen = false;
+  final TextEditingController _findCtrl = TextEditingController();
+  final FocusNode _findFocus = FocusNode();
+  String _findQuery = '';
+  ThreadCachedSearchResult? _findResult;
+  int _findMatchIndex = 0;
+  Timer? _findDebounce;
+  int _findGen = 0;
+  String? get _activeFindHitPostId {
+    final hits = _findResult?.hits;
+    if (hits == null || hits.isEmpty) return null;
+    return hits[_findMatchIndex % hits.length].postId;
+  }
+
+  void _openFindBar() {
+    _revealChrome();
+    if (!_findBarOpen) {
+      setState(() => _findBarOpen = true);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _findFocus.requestFocus();
+    });
+    if (_findQuery.trim().isNotEmpty) {
+      unawaited(_runInThreadFind(_findQuery, jumpToFirst: false));
+    }
+  }
+
+  void _closeFindBar() {
+    if (!_findBarOpen) return;
+    _findFocus.unfocus();
+    setState(() => _findBarOpen = false);
+  }
+
+  void _clearFindQuery() {
+    _findDebounce?.cancel();
+    _findCtrl.clear();
+    setState(() {
+      _findQuery = '';
+      _findResult = null;
+      _findMatchIndex = 0;
+    });
+  }
+
+  bool _handleFindBarEscape() {
+    if (_findFocus.hasFocus) {
+      _findFocus.unfocus();
+      return true;
+    }
+    if (_findBarOpen) {
+      _closeFindBar();
+      return true;
+    }
+    if (_findQuery.isNotEmpty) {
+      _clearFindQuery();
+      return true;
+    }
+    return false;
+  }
+
+  void _onFindQueryChanged(String value) {
+    setState(() {
+      _findQuery = value;
+      _findMatchIndex = 0;
+    });
+    _findDebounce?.cancel();
+    _findDebounce = Timer(const Duration(milliseconds: 90), () {
+      if (mounted) unawaited(_runInThreadFind(value, jumpToFirst: true));
+    });
+  }
+
+  Future<void> _runInThreadFind(String raw, {required bool jumpToFirst}) async {
+    final gen = ++_findGen;
+    final q = raw.trim();
+    if (q.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _findResult = null;
+          _findMatchIndex = 0;
+        });
+      }
+      return;
+    }
+    try {
+      final res = await ref
+          .read(unifiedLocalSearchStoreProvider)
+          .searchThreadCachedPages(widget.selection.threadId, q);
+      if (!mounted || gen != _findGen) return;
+      setState(() {
+        _findResult = res;
+        _findMatchIndex = 0;
+      });
+      if (jumpToFirst && res.hits.isNotEmpty) {
+        unawaited(locatePost(res.hits.first.postId));
+      }
+    } catch (_) {}
+  }
+
+  void _stepFindMatch(int delta) {
+    final hits = _findResult?.hits ?? const <ThreadFloorSearchHit>[];
+    if (hits.isEmpty) return;
+    final next = (_findMatchIndex + delta + hits.length) % hits.length;
+    setState(() => _findMatchIndex = next);
+    unawaited(locatePost(hits[next].postId));
+  }
+
+  void _promoteFindToGlobalSearch() {
+    ref
+        .read(globalSearchLauncherProvider)
+        .openSearch
+        ?.call(initialQuery: _findQuery.trim());
+  }
 
   StreamSubscription<_AnchorPage>? _anchorSub;
   LlmCancelToken? _anchorCancel;
@@ -1783,6 +1899,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _selectionTracker.clearAll();
       _watchThreadHighlights();
       if (changedThread) {
+        _findDebounce?.cancel();
+        _findBarOpen = false;
+        _findCtrl.clear();
+        _findQuery = '';
+        _findResult = null;
+        _findMatchIndex = 0;
+      }
+      if (changedThread) {
         unawaited(_composerKey.currentState?.flushDraftNow());
       }
       _watchThreadDraft();
@@ -1825,6 +1949,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _spotlightTimer?.cancel();
     _jumpBackTimer?.cancel();
     _bookmarkToastTimer?.cancel();
+    _findDebounce?.cancel();
+    _findCtrl.dispose();
+    _findFocus.dispose();
     unawaited(_summarySub?.cancel());
     unawaited(_threadNotesSub?.cancel());
     unawaited(_threadHighlightsSub?.cancel());
@@ -1877,6 +2004,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _keyboardHandle.handleHighlightEscape = _handleHighlightEscape;
     _keyboardHandle.cancelMinimapScrub = () =>
         _minimapKey.currentState?.cancelActiveScrub() ?? false;
+    _keyboardHandle.openFindBar = _openFindBar;
+    _keyboardHandle.handleFindBarEscape = _handleFindBarEscape;
     _keyboardHandle.locatePost = locatePost;
     _keyboardHandle.loadAllPosts = loadAllPosts;
     _keyboardHandle.currentSnapshot = () => (
@@ -1901,6 +2030,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _keyboardHandle.handleSelectionHighlightShortcut = null;
     _keyboardHandle.handleHighlightEscape = null;
     _keyboardHandle.cancelMinimapScrub = null;
+    _keyboardHandle.openFindBar = null;
+    _keyboardHandle.handleFindBarEscape = null;
     _keyboardHandle.locatePost = null;
     _keyboardHandle.loadAllPosts = null;
     _keyboardHandle.currentSnapshot = null;
@@ -3697,6 +3828,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         highlights:
                             _highlightsByPostId[post.id] ??
                             const <LocalPostHighlight>[],
+                        searchHighlightQuery: _findQuery.trim().isEmpty
+                            ? null
+                            : _findQuery,
+                        isActiveSearchMatchFloor:
+                            _activeFindHitPostId == post.id,
                         inlineNoteDisplayMode: inlineNoteDisplayMode,
                         expandedHighlightId: _expandedHighlightId,
                         editingHighlightId: _editingHighlightId,
@@ -3899,6 +4035,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         highlights:
                             _highlightsByPostId[post.id] ??
                             const <LocalPostHighlight>[],
+                        searchHighlightQuery: _findQuery.trim().isEmpty
+                            ? null
+                            : _findQuery,
+                        isActiveSearchMatchFloor:
+                            _activeFindHitPostId == post.id,
                         inlineNoteDisplayMode: inlineNoteDisplayMode,
                         expandedHighlightId: _expandedHighlightId,
                         editingHighlightId: _editingHighlightId,
@@ -4515,21 +4656,22 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                       ],
                                     ),
                                   ),
-                                IconButton(
-                                  tooltip: '刷新当前页 (R)',
-                                  onPressed: () => unawaited(
-                                    _loadAnchor(
-                                      PageNumber(_minLoadedPage),
-                                      force: true,
+                                if (widget.isWide)
+                                  IconButton(
+                                    tooltip: '刷新当前页 (R)',
+                                    onPressed: () => unawaited(
+                                      _loadAnchor(
+                                        PageNumber(_minLoadedPage),
+                                        force: true,
+                                      ),
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    icon: Icon(
+                                      FLucideIcons.refreshCw,
+                                      size: 15,
+                                      color: tokens.inkSecondary,
                                     ),
                                   ),
-                                  visualDensity: VisualDensity.compact,
-                                  icon: Icon(
-                                    FLucideIcons.refreshCw,
-                                    size: 15,
-                                    color: tokens.inkSecondary,
-                                  ),
-                                ),
                                 if (widget.isWide && !compactHeader)
                                   IconButton(
                                     tooltip: '在浏览器中打开原帖',
@@ -4553,6 +4695,22 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                       color: tokens.inkSecondary,
                                     ),
                                   ),
+                                const SizedBox(width: 2),
+                                EditorialSearchAnchorButton(
+                                  buttonKey: const Key(
+                                    'reader_find_toggle_btn',
+                                  ),
+                                  active: _findBarOpen,
+                                  hasActiveQuery: _findQuery.trim().isNotEmpty,
+                                  tooltip: '本帖查找 (Ctrl+F)',
+                                  onPressed: () {
+                                    if (_findBarOpen) {
+                                      _closeFindBar();
+                                    } else {
+                                      _openFindBar();
+                                    }
+                                  },
+                                ),
                               ],
                             ),
                           );
@@ -4568,6 +4726,53 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           builder: (_, position, _) =>
               ReadingProgressHairline(progress: position.progress),
         ),
+        if (_findBarOpen)
+          Builder(
+            builder: (context) {
+              final res = _findResult;
+              final hits = res?.hits ?? const <ThreadFloorSearchHit>[];
+              final cachedCount =
+                  res?.cachedPagesCount ?? _minimapCachedPages.length;
+              final totalCount = res?.totalPages ?? _totalPages;
+              final status = _findQuery.trim().isEmpty
+                  ? '已缓存 $cachedCount/$totalCount 页'
+                  : (hits.isEmpty
+                        ? '0 处'
+                        : '${(_findMatchIndex % hits.length) + 1}/${hits.length}');
+              final notice = (res != null && res.hasUncachedPages)
+                  ? '仅检索本帖已缓存 $cachedCount/$totalCount 页（未缓存页不自动抓取，可点「全站搜 ↗」用 4D4Y 全文补充）'
+                  : null;
+              return EditorialContextualFindBar(
+                scopeLabel: '本帖',
+                fieldKey: const Key('reader_find_input'),
+                clearKey: const Key('reader_find_clear_btn'),
+                closeKey: const Key('reader_find_close_btn'),
+                promoteKey: const Key('reader_find_promote_global_btn'),
+                controller: _findCtrl,
+                focusNode: _findFocus,
+                query: _findQuery,
+                hintText: '在已缓存 $cachedCount/$totalCount 页中查找正文或作者…',
+                statusText: status,
+                secondaryNotice: notice,
+                onChanged: _onFindQueryChanged,
+                onSubmitted: (_) => _stepFindMatch(1),
+                onClear: _clearFindQuery,
+                onClose: _closeFindBar,
+                onPreviousMatch: hits.isEmpty ? null : () => _stepFindMatch(-1),
+                onNextMatch: hits.isEmpty ? null : () => _stepFindMatch(1),
+                onPromoteToGlobalSearch: _promoteFindToGlobalSearch,
+              );
+            },
+          )
+        else if (_findQuery.trim().isNotEmpty)
+          EditorialActiveFilterReminderStrip(
+            scopeLabel: '本帖',
+            query: _findQuery.trim(),
+            resultSummary: '${_findResult?.hits.length ?? 0} 处命中',
+            onEdit: _openFindBar,
+            onClear: _clearFindQuery,
+            onPromoteToGlobalSearch: _promoteFindToGlobalSearch,
+          ),
         if ((_errorMessage != null || _replyLandingError != null) &&
             _allPosts.isNotEmpty)
           EditorialStatusBanner(

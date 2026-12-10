@@ -17,6 +17,7 @@ import '../collections/collections_page.dart';
 import '../debug/debug_workbench_page.dart';
 import '../profile/footprint_page.dart';
 import '../profile/profile_widgets.dart';
+import '../search/contextual_find_bar.dart';
 import 'settings_subpages.dart';
 import 'usage_ledger_page.dart' show formatCompactTokens;
 
@@ -839,6 +840,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         color: tokens.inkSecondary,
                       ),
                     ),
+                  const SizedBox(width: 4),
+                  EditorialSearchAnchorButton(
+                    buttonKey: const Key('me_search_anchor_btn'),
+                    tooltip: '统一搜索',
+                    onPressed: () => ref
+                        .read(globalSearchLauncherProvider)
+                        .openSearch
+                        ?.call(),
+                  ),
                 ],
               ),
               const SizedBox(height: 10),

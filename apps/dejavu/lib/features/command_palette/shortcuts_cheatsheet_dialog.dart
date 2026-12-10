@@ -78,6 +78,8 @@ class ShortcutsCheatsheetDialog extends StatelessWidget {
                             _ShortcutGroup(
                               title: '全局与导航',
                               items: <(String, String)>[
+                                ('Ctrl+Shift+F / /', '打开全站统一搜索（本地 / 4D4Y）'),
+                                ('Ctrl+F', '本帖正文 / 收藏 / 足迹页内查找'),
                                 ('Ctrl+K', '打开 / 关闭命令面板'),
                                 ('?', '打开 / 关闭快捷键速查'),
                                 ('1 / 2', '切换第一个 / 第二个版块'),

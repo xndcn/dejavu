@@ -365,9 +365,15 @@ class Discuz7Adapter
     ForumCancellation? cancellation,
   }) async {
     final keyword = query.keyword.trim();
+    final authorName = query.authorName?.trim() ?? '';
     if ((query.pagePath == null || query.pagePath!.trim().isEmpty) &&
-        keyword.isEmpty) {
-      return const ForumSearchPage(items: <ThreadSummary>[], totalCount: 0);
+        keyword.isEmpty &&
+        authorName.isEmpty) {
+      return ForumSearchPage(
+        items: const <ThreadSummary>[],
+        totalCount: 0,
+        searchType: query.searchType,
+      );
     }
 
     final buySellIds = <String>{
@@ -405,6 +411,15 @@ class Discuz7Adapter
         ThreadListSort.replies => 'replies',
         ThreadListSort.views => 'views',
       };
+      final srchtype = switch (query.searchType) {
+        ForumSearchType.title => 'title',
+        ForumSearchType.fulltext => 'fulltext',
+      };
+      final srchfilter = switch (query.filter) {
+        ForumSearchFilter.all => 'all',
+        ForumSearchFilter.digest => 'digest',
+        ForumSearchFilter.top => 'top',
+      };
       final srchfrom = query.days > 0 ? '${query.days * 86400}' : '0';
       final srchfid =
           (query.boardId != null &&
@@ -415,9 +430,11 @@ class Discuz7Adapter
       final body = encodeGbkFormBody(<String, String>{
         if (formhash != null && formhash.isNotEmpty) 'formhash': formhash,
         'srchtxt': keyword,
-        'srchtype': 'title',
+        'srchtype': srchtype,
         'searchsubmit': 'true',
-        'srchfid': srchfid,
+        'srchuname': authorName,
+        'srchfilter': srchfilter,
+        'srchfid[]': srchfid,
         'srchfrom': srchfrom,
         'before': '',
         'orderby': orderby,
@@ -428,8 +445,28 @@ class Discuz7Adapter
         method: 'POST',
         data: body,
         contentType: 'application/x-www-form-urlencoded',
+        followRedirects: false,
         cancellation: cancellation,
       );
+      final redirectLocation = response.location?.trim();
+      if (response.statusCode >= 300 &&
+          response.statusCode < 400 &&
+          redirectLocation != null &&
+          redirectLocation.isNotEmpty) {
+        if (cancellation?.isCancelled == true) {
+          throw const NetworkException('搜索请求已取消');
+        }
+        final targetUri = baseUri.resolve(redirectLocation);
+        if (targetUri.scheme != baseUri.scheme ||
+            targetUri.host != baseUri.host ||
+            targetUri.port != baseUri.port) {
+          throw const ParseException('搜索跳转地址超出当前站点范围');
+        }
+        response = await _sendRequest(
+          redirectLocation,
+          cancellation: cancellation,
+        );
+      }
     }
 
     final firstPass = await _parse(response, (document, _, _) {
@@ -439,7 +476,11 @@ class Discuz7Adapter
       }
       return (
         refresh: null as String?,
-        page: DiscuzSearchParser.parse(document, buySellBoardIds: buySellIds),
+        page: DiscuzSearchParser.parse(
+          document,
+          buySellBoardIds: buySellIds,
+          searchType: query.searchType,
+        ),
       );
     });
 
@@ -453,8 +494,11 @@ class Discuz7Adapter
       );
       final page = await _parse(
         followed,
-        (document, _, _) =>
-            DiscuzSearchParser.parse(document, buySellBoardIds: buySellIds),
+        (document, _, _) => DiscuzSearchParser.parse(
+          document,
+          buySellBoardIds: buySellIds,
+          searchType: query.searchType,
+        ),
       );
       _expiredNotified = false;
       return page;
@@ -462,7 +506,48 @@ class Discuz7Adapter
 
     _expiredNotified = false;
     return firstPass.page ??
-        const ForumSearchPage(items: <ThreadSummary>[], totalCount: 0);
+        ForumSearchPage(
+          items: const <ThreadSummary>[],
+          totalCount: 0,
+          searchType: query.searchType,
+        );
+  }
+
+  @override
+  Future<({String threadId, int? page})?> resolvePostLocation(
+    String postId, {
+    ForumCancellation? cancellation,
+  }) async {
+    final cleanPid = postId.trim();
+    if (cleanPid.isEmpty) return null;
+    final response = await _sendRequest(
+      'gotopost.php',
+      queryParameters: <String, String>{'pid': cleanPid},
+      followRedirects: false,
+      cancellation: cancellation,
+    );
+    final location = response.location ?? response.uri.toString();
+    final parsed = DiscuzSearchParser.parsePostLocation(location);
+    if (parsed != null) return parsed;
+    // Some Discuz setups return an HTML page with a meta-refresh or redirect link.
+    if (response.bytes.isNotEmpty) {
+      return _parse(response, (document, _, _) {
+        for (final meta in document.querySelectorAll('meta[http-equiv]')) {
+          final loc = DiscuzSearchParser.parsePostLocation(
+            meta.attributes['content'] ?? '',
+          );
+          if (loc != null) return loc;
+        }
+        final link = document.querySelector('a[href*="viewthread.php"]');
+        if (link != null) {
+          return DiscuzSearchParser.parsePostLocation(
+            link.attributes['href'] ?? '',
+          );
+        }
+        return null;
+      });
+    }
+    return null;
   }
 
   @override

@@ -989,6 +989,36 @@ void main() {
     );
 
     test(
+      'keyword result fixtures follow the server link to distinct rows',
+      () async {
+        final calls = <String>[];
+        final adapter = makeAdapter((options) async {
+          calls.add(options.method);
+          if (options.method == 'POST') {
+            expect(options.data, contains('formhash=00000000'));
+          }
+          final fixture = options.method == 'POST'
+              ? 'd-search-results-p1.html'
+              : options.uri.queryParameters['page'] == '2'
+              ? 'd-search-results-p2.html'
+              : 'd-search-form.html';
+          return ResponseBody.fromBytes(_loadFixture(fixture), 200);
+        });
+        addTearDown(adapter.close);
+        final first = await adapter.searchThreads(
+          const ForumSearchQuery(keyword: '键盘'),
+        );
+        expect(first.items.map((t) => t.id), ['101', '102']);
+        expect(first.nextPagePath, contains('page=2'));
+        final next = await adapter.searchThreads(
+          ForumSearchQuery(keyword: '键盘', pagePath: first.nextPagePath),
+        );
+        expect(next.items.map((t) => t.id), ['201', '202']);
+        expect(calls, ['GET', 'POST', 'GET']);
+      },
+    );
+
+    test(
       'searchThreads encodes GBK query, parses results, handles cooldown, empty results, refresh and cancellation',
       () async {
         String? capturedPostBody;
@@ -1072,7 +1102,7 @@ void main() {
           capturedPostBody,
           contains('srchtxt=${encodeGbkFormComponent('苏州旅游')}'),
         );
-        expect(capturedPostBody, contains('srchfid=2'));
+        expect(capturedPostBody, contains('srchfid%5B%5D=2'));
         expect(capturedPostBody, contains('srchfrom=${30 * 86400}'));
         expect(capturedPostBody, contains('orderby=replies'));
         expect(res.items, isNotEmpty);
@@ -1122,6 +1152,169 @@ void main() {
           ),
           throwsA(isA<NetworkException>()),
         );
+      },
+    );
+
+    test(
+      'parses all 5 real scrubbed 4D4Y search.php fixtures and resolves gotopost.php?pid',
+      () async {
+        String? capturedBody;
+        final adapter = makeAdapter((options) async {
+          final uri = options.uri.toString();
+          if (uri.contains('gotopost.php')) {
+            return ResponseBody.fromBytes(
+              const <int>[],
+              301,
+              headers: <String, List<String>>{
+                'location': <String>[
+                  'viewthread.php?tid=3480056&page=2#pid75011133',
+                ],
+              },
+            );
+          }
+          if (uri.contains('search.php') && options.method == 'GET') {
+            if (uri.contains('srchtype=fulltext')) {
+              return ResponseBody.fromBytes(
+                _loadFixture('d-search-fulltext-cn.html'),
+                200,
+              );
+            }
+            if (uri.contains('srchfid%5B0%5D=6')) {
+              return ResponseBody.fromBytes(
+                _loadFixture('d-search-fid6-cn.html'),
+                200,
+              );
+            }
+            if (uri.contains('zzzxqjv')) {
+              return ResponseBody.fromBytes(
+                _loadFixture('d-search-empty.html'),
+                200,
+              );
+            }
+            if (uri.contains('srchtxt=Apple')) {
+              return ResponseBody.fromBytes(
+                _loadFixture('d-search-title-results.html'),
+                200,
+              );
+            }
+            return ResponseBody.fromBytes(
+              _loadFixture('d-search-form.html'),
+              200,
+            );
+          }
+          if (uri.contains('search.php') && options.method == 'POST') {
+            capturedBody = options.data?.toString() ?? '';
+            // Real 4D4Y Discuz! 7.2 responds to POST search.php with HTTP 302
+            // + empty body + Location: search.php?srchtxt=...&srchtype=...
+            // Dart HttpClient does NOT auto-follow POST 302, so the adapter
+            // MUST manually follow Location via GET.
+            if (capturedBody!.contains('srchtype=fulltext')) {
+              return ResponseBody.fromBytes(
+                const <int>[],
+                302,
+                headers: const <String, List<String>>{
+                  'location': <String>[
+                    'search.php?srchtxt=%BF%A7%B7%C8%BB%FA&srchtype=fulltext&searchsubmit=true&srchfid%5B0%5D=all',
+                  ],
+                },
+              );
+            }
+            if (capturedBody!.contains('srchfid%5B%5D=6')) {
+              return ResponseBody.fromBytes(
+                const <int>[],
+                302,
+                headers: const <String, List<String>>{
+                  'location': <String>[
+                    'search.php?srchtxt=%B3%F6&srchtype=title&searchsubmit=true&srchfid%5B0%5D=6',
+                  ],
+                },
+              );
+            }
+            if (capturedBody!.contains('zzzxqjv')) {
+              return ResponseBody.fromBytes(
+                const <int>[],
+                302,
+                headers: const <String, List<String>>{
+                  'location': <String>[
+                    'search.php?srchtxt=zzzxqjv&srchtype=title&searchsubmit=true&srchfid%5B0%5D=all',
+                  ],
+                },
+              );
+            }
+            return ResponseBody.fromBytes(
+              const <int>[],
+              302,
+              headers: const <String, List<String>>{
+                'location': <String>[
+                  'search.php?srchtxt=Apple&srchtype=title&searchsubmit=true&srchfid%5B0%5D=all',
+                ],
+              },
+            );
+          }
+          return ResponseBody.fromBytes(const <int>[], 404);
+        });
+        addTearDown(adapter.close);
+
+        // 1. Real title search ("Apple")
+        final titlePage = await adapter.searchThreads(
+          const ForumSearchQuery(keyword: 'Apple', days: 0),
+        );
+        expect(titlePage.searchType, ForumSearchType.title);
+        expect(titlePage.items.length, 48);
+        expect(titlePage.totalCount, 8585);
+        expect(titlePage.nextPagePath, contains('page=2'));
+        expect(capturedBody, contains('srchfid%5B%5D=all'));
+
+        // 2. Real Buy & Sell GBK Chinese + srchfid[]=6
+        final bsPage = await adapter.searchThreads(
+          const ForumSearchQuery(
+            keyword: '出',
+            boardId: '6',
+            days: 30,
+            filter: ForumSearchFilter.digest,
+            authorName: 'testauthor',
+          ),
+        );
+        expect(capturedBody, contains('srchfid%5B%5D=6'));
+        expect(capturedBody, contains('srchfilter=digest'));
+        expect(capturedBody, contains('srchuname=testauthor'));
+        expect(bsPage.items.length, 50);
+        expect(bsPage.totalCount, 359);
+        expect(bsPage.items.every((t) => t.boardId == '6'), isTrue);
+
+        // 3. Real full-text search (`srchtype=fulltext`, `div.sp_list`)
+        final ftPage = await adapter.searchThreads(
+          const ForumSearchQuery(
+            keyword: '咖啡机',
+            searchType: ForumSearchType.fulltext,
+            days: 0,
+          ),
+        );
+        expect(capturedBody, contains('srchtype=fulltext'));
+        expect(ftPage.searchType, ForumSearchType.fulltext);
+        expect(ftPage.items, isEmpty);
+        expect(ftPage.postHits.length, 50);
+        expect(ftPage.totalCount, 8936);
+        expect(ftPage.nextPagePath, contains('srchtype=fulltext'));
+        final firstHit = ftPage.postHits.first;
+        expect(firstHit.postId, isNotEmpty);
+        expect(firstHit.title, isNotEmpty);
+        expect(firstHit.snippet, isNotEmpty);
+        expect(firstHit.boardId, isNotEmpty);
+
+        // 4. Real empty result page
+        final emptyPage = await adapter.searchThreads(
+          const ForumSearchQuery(keyword: 'zzzxqjv', days: 0),
+        );
+        expect(emptyPage.isEmpty, isTrue);
+        expect(emptyPage.totalCount, 0);
+        expect(emptyPage.nextPagePath, isNull);
+
+        // 5. gotopost.php?pid=... redirect resolution
+        final resolved = await adapter.resolvePostLocation('75011133');
+        expect(resolved, isNotNull);
+        expect(resolved!.threadId, '3480056');
+        expect(resolved.page, 2);
       },
     );
   });

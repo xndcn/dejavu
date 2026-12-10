@@ -112,3 +112,8 @@
   - `loadMemberActivityStats(siteId, userId)` 聚合缓存总数、三分类计数、跨帖数、相对 `space.php` 总发帖覆盖率、时间跨度、版块分布、24h 本地小时分布、平均/中位字数、引用互动率/带图率/编辑率、常用终端、高频参与主题与 `latestCachedPostAtMs` 增量水位。
   - `loadMemberCachedPosts(siteId, userId, {role, boardId, sort, query, limit, offset})` 支持 `recent`、`longest` 与 `diverse`（按 `threadId` 分组、组内优先 `charCount >= 10` 并按 `min(charCount, 400)` 降序、各组按最新时间倒序后跨组 Round-Robin 轮询抽样，防单帖吵架回复淹没画像）及多词空格 AND 搜索（匹配标题、正文与引用摘录）。
   - `countNewMemberPostsSince(siteId, userId, sinceMs)` 支撑成员档案页增量更新提示。[回归测试](../../packages/forum_store/test/profile_stats_store_test.dart)
+
+## Schema v16 与统一本地全文检索（`UnifiedLocalSearchStore` + FTS5）
+
+- Schema v16 为 `post_cache` 无损新增 `plain_text` 列，并幂等创建 FTS5 `trigram` 虚表 `post_cache_fts` 与 `INSERT/DELETE/UPDATE` 同步触发器（淘汰 `post_cache` 时自动清除索引，旧版缓存行在首次查询时由 `ensurePlainTextBackfilled` 从 `content_json` 惰性回填）。[tables.dart](../../packages/forum_store/lib/src/tables.dart) · [database.dart](../../packages/forum_store/lib/src/database.dart)
+- [UnifiedLocalSearchStore](../../packages/forum_store/lib/src/unified_search_store.dart) 提供零网络 6 类本地全源 0ms 检索（`searchAll`：缓存正文 `post_cache_fts` trigram + 短词 `INSTR` 混合策略、缓存主题 `thread_meta`、朱批划线与笔记 `local_post_note`/`local_post_highlight`、主题收藏 `forum_favorite_thread`、阅读足迹 `read_state`、AI 摘要与活档案 `ai_summary`/`ai_living_artifact`，同时返回各类计数与上下文化摘要）、零输入近期足迹（`loadRecentLocal`）与本帖已缓存页检索（`searchThreadCachedPages`，明确回报 `cachedPagesCount`/`totalPages` 边界不私自抓网）；[ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 补充纯远端通道 `searchForumRemoteOnly` 与 `resolveRemotePostLocation`（本地缓存优先命中，`gotopost.php` 兜底）。[回归测试](../../packages/forum_store/test/unified_search_store_test.dart)

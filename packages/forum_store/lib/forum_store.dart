@@ -15,5 +15,6 @@ export 'src/reparser.dart';
 export 'src/request_scheduler.dart';
 export 'src/revalidation_policy.dart';
 export 'src/tables.dart';
+export 'src/unified_search_store.dart';
 
 String forumStorePackageVersion() => '0.1.0';

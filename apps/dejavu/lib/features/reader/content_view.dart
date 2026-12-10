@@ -73,6 +73,8 @@ class PostContentView extends StatelessWidget {
     this.onDeleteHighlight,
     this.onOpenHighlightAnnotate,
     this.onCollapseHighlightOverlay,
+    this.searchHighlightQuery,
+    this.isActiveSearchMatchFloor = false,
   });
   final Content content;
   final String postId;
@@ -112,6 +114,8 @@ class PostContentView extends StatelessWidget {
   final ValueChanged<LocalPostHighlight>? onDeleteHighlight;
   final ValueChanged<LocalPostHighlight>? onOpenHighlightAnnotate;
   final VoidCallback? onCollapseHighlightOverlay;
+  final String? searchHighlightQuery;
+  final bool isActiveSearchMatchFloor;
   static const double maxInlineImageHeight = PostImage.maxInlineHeight;
 
   @override
@@ -382,6 +386,8 @@ class PostContentView extends StatelessWidget {
       blockHighlights: blockHighlights,
       expandedHighlightId: expandedHighlightId,
       onTapHighlight: onTapHighlight,
+      searchHighlightQuery: searchHighlightQuery,
+      isActiveSearchMatchFloor: isActiveSearchMatchFloor,
       describeReference: (reference) => (
         label: replyFloorLabel(
           reference.label,
@@ -540,6 +546,8 @@ class PostContentView extends StatelessWidget {
       isInsideQuote: true,
       imageBaseIndex: childImageBase,
       dimImagesInDarkMode: dimImagesInDarkMode,
+      searchHighlightQuery: searchHighlightQuery,
+      isActiveSearchMatchFloor: isActiveSearchMatchFloor,
     );
 
     return Container(
@@ -1009,6 +1017,8 @@ class _ManagedInlineRichText extends StatefulWidget {
     this.blockHighlights = const <AnchoredHighlight>[],
     this.expandedHighlightId,
     this.onTapHighlight,
+    this.searchHighlightQuery,
+    this.isActiveSearchMatchFloor = false,
   });
 
   final String postId;
@@ -1027,6 +1037,8 @@ class _ManagedInlineRichText extends StatefulWidget {
   final List<AnchoredHighlight> blockHighlights;
   final String? expandedHighlightId;
   final ValueChanged<LocalPostHighlight>? onTapHighlight;
+  final String? searchHighlightQuery;
+  final bool isActiveSearchMatchFloor;
 
   @override
   State<_ManagedInlineRichText> createState() => _ManagedInlineRichTextState();
@@ -1117,9 +1129,10 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
 
-    final built = widget.blockHighlights.isEmpty
+    final searchTerms = _parseSearchTerms(widget.searchHighlightQuery);
+    final built = widget.blockHighlights.isEmpty && searchTerms.isEmpty
         ? _buildPlainSpansWithMap(tokens, type)
-        : _buildHighlightedSpansWithMap(tokens, type);
+        : _buildHighlightedSpansWithMap(tokens, type, searchTerms);
     _renderSegments = built.segments;
 
     Widget richText = Text.rich(
@@ -1175,12 +1188,16 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
   _buildHighlightedSpansWithMap(
     DejavuThemeTokens tokens,
     DejavuTypography type,
+    List<String> searchTerms,
   ) {
     final spans = <InlineSpan>[];
     final segments = <HighlightRenderSpanSegment>[];
     var cursor = 0;
     var renderCursor = 0;
 
+    final searchRanges = searchTerms.isEmpty
+        ? const <({int start, int end})>[]
+        : _findSearchRanges(widget.canonicalBlockText, searchTerms);
     for (final inline in widget.inlines) {
       if (inline is EmojiInline) {
         spans.add(_buildInlineSpan(inline, tokens, type));
@@ -1205,6 +1222,11 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
         if (s > runStart && s < runEnd) cuts.add(s);
         if (e > runStart && e < runEnd) cuts.add(e);
       }
+      for (final sr in searchRanges) {
+        if (sr.end <= runStart || sr.start >= runEnd) continue;
+        if (sr.start > runStart && sr.start < runEnd) cuts.add(sr.start);
+        if (sr.end > runStart && sr.end < runEnd) cuts.add(sr.end);
+      }
       final sortedCuts = cuts.toList()..sort();
 
       for (var ci = 0; ci < sortedCuts.length - 1; ci++) {
@@ -1217,7 +1239,8 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
         );
 
         final covering = _primaryCoveringHighlight(segStart, segEnd);
-        if (covering == null) {
+        final isSearchHit = _isCoveredBySearch(searchRanges, segStart, segEnd);
+        if (covering == null && !isSearchHit) {
           spans.add(
             TextSpan(
               text: segText,
@@ -1235,8 +1258,35 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
           renderCursor += segText.length;
           continue;
         }
+        if (covering == null && isSearchHit) {
+          final searchStyle = base.style.copyWith(
+            color: widget.isActiveSearchMatchFloor
+                ? tokens.inkOnAccent
+                : tokens.accentPrimary,
+            backgroundColor: widget.isActiveSearchMatchFloor
+                ? tokens.accentPrimary
+                : tokens.accentPrimarySoft,
+            fontWeight: FontWeight.w700,
+          );
+          spans.add(
+            TextSpan(
+              text: segText,
+              style: searchStyle,
+              recognizer: base.onTap == null ? null : _newTap(base.onTap!),
+              mouseCursor: base.mouseCursor,
+            ),
+          );
+          segments.add((
+            renderStart: renderCursor,
+            renderEnd: renderCursor + segText.length,
+            canonicalStart: segStart,
+            canonicalEnd: segEnd,
+          ));
+          renderCursor += segText.length;
+          continue;
+        }
 
-        final hl = covering.highlight;
+        final hl = covering!.highlight;
         final isExpanded = widget.expandedHighlightId == hl.id;
         final brushColor = resolveHighlightBrushColor(tokens, hl.color);
         final washColor = resolveHighlightWashColor(
@@ -1252,7 +1302,15 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
           hasNote: hl.hasNote,
         );
         final hlStyle = base.style.copyWith(
-          backgroundColor: washColor,
+          color: isSearchHit && widget.isActiveSearchMatchFloor
+              ? tokens.inkOnAccent
+              : (isSearchHit ? tokens.accentPrimary : base.style.color),
+          backgroundColor: isSearchHit
+              ? (widget.isActiveSearchMatchFloor
+                    ? tokens.accentPrimary
+                    : tokens.accentPrimarySoft)
+              : washColor,
+          fontWeight: isSearchHit ? FontWeight.w700 : base.style.fontWeight,
           decoration: TextDecoration.underline,
           decorationStyle: underline.style,
           decorationColor: brushColor,
@@ -1294,6 +1352,61 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
       }
     }
     return match;
+  }
+
+  static List<String> _parseSearchTerms(String? query) {
+    if (query == null) return const <String>[];
+    final trimmed = query.trim().toLowerCase();
+    if (trimmed.isEmpty) return const <String>[];
+    return trimmed
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  static List<({int start, int end})> _findSearchRanges(
+    String text,
+    List<String> terms,
+  ) {
+    if (text.isEmpty || terms.isEmpty) return const <({int start, int end})>[];
+    final lower = text.toLowerCase();
+    final raw = <({int start, int end})>[];
+    for (final term in terms) {
+      var idx = 0;
+      while (idx < lower.length) {
+        final found = lower.indexOf(term, idx);
+        if (found == -1) break;
+        raw.add((start: found, end: found + term.length));
+        idx = found + term.length;
+      }
+    }
+    if (raw.length <= 1) return raw;
+    raw.sort((a, b) => a.start.compareTo(b.start));
+    final merged = <({int start, int end})>[raw.first];
+    for (var i = 1; i < raw.length; i++) {
+      final prev = merged.last;
+      final cur = raw[i];
+      if (cur.start <= prev.end) {
+        merged[merged.length - 1] = (
+          start: prev.start,
+          end: cur.end > prev.end ? cur.end : prev.end,
+        );
+      } else {
+        merged.add(cur);
+      }
+    }
+    return merged;
+  }
+
+  static bool _isCoveredBySearch(
+    List<({int start, int end})> ranges,
+    int segStart,
+    int segEnd,
+  ) {
+    for (final r in ranges) {
+      if (r.start <= segStart && r.end >= segEnd) return true;
+    }
+    return false;
   }
 
   TapGestureRecognizer _newTap(VoidCallback onTap) {

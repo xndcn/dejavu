@@ -249,12 +249,14 @@ class DejavuDesktopTitleBar extends StatelessWidget {
     required this.aiPaneOpen,
     required this.showAiToggle,
     super.key,
+    this.onOpenUnifiedSearch,
     this.aiStatusPill,
     this.onOpenShortcutsCheatsheet,
     this.enableWindowControls = true,
   });
 
   final VoidCallback onOpenCommandPalette;
+  final VoidCallback? onOpenUnifiedSearch;
   final VoidCallback onToggleTheme;
   final VoidCallback onToggleAiPane;
   final VoidCallback? onOpenShortcutsCheatsheet;
@@ -262,7 +264,6 @@ class DejavuDesktopTitleBar extends StatelessWidget {
   final bool aiPaneOpen;
   final bool showAiToggle;
   final bool enableWindowControls;
-
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
@@ -309,58 +310,193 @@ class DejavuDesktopTitleBar extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 280),
-                      child: GestureDetector(
-                        onPanStart: isDesktopOs
-                            ? (_) => windowManager.startDragging()
-                            : null,
-                        child: Material(
-                          color: tokens.bgSubtle,
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rSm,
-                          ),
-                          child: InkWell(
-                            onTap: onOpenCommandPalette,
-                            borderRadius: BorderRadius.circular(
-                              DejavuThemeTokens.rSm,
-                            ),
-                            child: Container(
-                              height: 26,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                              ),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(
-                                  DejavuThemeTokens.rSm,
-                                ),
-                                border: Border.all(color: tokens.borderSubtle),
-                              ),
-                              child: Row(
-                                children: <Widget>[
-                                  Icon(
-                                    FLucideIcons.search,
-                                    size: 13,
-                                    color: tokens.inkMuted,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      '快速跳转版块、简报与指令…',
-                                      style: type.uiLabel.copyWith(
-                                        fontSize: 11.5,
-                                        color: tokens.inkMuted,
+                    child: GestureDetector(
+                      onPanStart: isDesktopOs
+                          ? (_) => windowManager.startDragging()
+                          : null,
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final showCommandText = constraints.maxWidth >= 340;
+                          final showSearchShortcut =
+                              constraints.maxWidth >= 300;
+                          return Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              if (onOpenUnifiedSearch != null) ...<Widget>[
+                                Flexible(
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 276,
+                                    ),
+                                    child: Material(
+                                      color: tokens.bgSubtle,
+                                      borderRadius: BorderRadius.circular(
+                                        DejavuThemeTokens.rSm,
                                       ),
-                                      overflow: TextOverflow.ellipsis,
+                                      child: InkWell(
+                                        key: const Key(
+                                          'desktop_titlebar_search_pill',
+                                        ),
+                                        onTap: onOpenUnifiedSearch,
+                                        borderRadius: BorderRadius.circular(
+                                          DejavuThemeTokens.rSm,
+                                        ),
+                                        child: Container(
+                                          height: 26,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.circular(
+                                              DejavuThemeTokens.rSm,
+                                            ),
+                                            border: Border.all(
+                                              color: tokens.borderSubtle,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            children: <Widget>[
+                                              Icon(
+                                                FLucideIcons.search,
+                                                size: 13,
+                                                color: tokens.inkMuted,
+                                              ),
+                                              const SizedBox(width: 7),
+                                              Expanded(
+                                                child: Text(
+                                                  '搜索正文、笔记、足迹与 4D4Y…',
+                                                  style: type.uiLabel.copyWith(
+                                                    fontSize: 11.5,
+                                                    color: tokens.inkMuted,
+                                                  ),
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                              if (showSearchShortcut) ...<
+                                                Widget
+                                              >[
+                                                const SizedBox(width: 6),
+                                                const KeyCapBadge(
+                                                  'Ctrl+Shift+F',
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                  const SizedBox(width: 6),
-                                  const KeyCapBadge('Ctrl+K'),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
+                                ),
+                                const SizedBox(width: 6),
+                                Material(
+                                  color: tokens.bgSubtle,
+                                  borderRadius: BorderRadius.circular(
+                                    DejavuThemeTokens.rSm,
+                                  ),
+                                  child: InkWell(
+                                    key: const Key(
+                                      'desktop_titlebar_command_pill',
+                                    ),
+                                    onTap: onOpenCommandPalette,
+                                    borderRadius: BorderRadius.circular(
+                                      DejavuThemeTokens.rSm,
+                                    ),
+                                    child: Container(
+                                      height: 26,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(
+                                          DejavuThemeTokens.rSm,
+                                        ),
+                                        border: Border.all(
+                                          color: tokens.borderSubtle,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: <Widget>[
+                                          Icon(
+                                            FLucideIcons.command,
+                                            size: 12,
+                                            color: tokens.inkMuted,
+                                          ),
+                                          if (showCommandText) ...<Widget>[
+                                            const SizedBox(width: 5),
+                                            Text(
+                                              '指令',
+                                              style: type.uiLabel.copyWith(
+                                                fontSize: 11.5,
+                                                color: tokens.inkSecondary,
+                                              ),
+                                            ),
+                                          ],
+                                          const SizedBox(width: 5),
+                                          const KeyCapBadge('Ctrl+K'),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ] else
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 280,
+                                  ),
+                                  child: Material(
+                                    color: tokens.bgSubtle,
+                                    borderRadius: BorderRadius.circular(
+                                      DejavuThemeTokens.rSm,
+                                    ),
+                                    child: InkWell(
+                                      onTap: onOpenCommandPalette,
+                                      borderRadius: BorderRadius.circular(
+                                        DejavuThemeTokens.rSm,
+                                      ),
+                                      child: Container(
+                                        height: 26,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(
+                                            DejavuThemeTokens.rSm,
+                                          ),
+                                          border: Border.all(
+                                            color: tokens.borderSubtle,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: <Widget>[
+                                            Icon(
+                                              FLucideIcons.search,
+                                              size: 13,
+                                              color: tokens.inkMuted,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                '快速跳转版块、简报与指令…',
+                                                style: type.uiLabel.copyWith(
+                                                  fontSize: 11.5,
+                                                  color: tokens.inkMuted,
+                                                ),
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            const KeyCapBadge('Ctrl+K'),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ),

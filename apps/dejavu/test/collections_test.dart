@@ -577,6 +577,10 @@ void main() {
         findsOneWidget,
       );
 
+      // Default collapsed find bar: tap top-right search anchor to expand.
+      expect(find.byKey(const Key('collections_search_field')), findsNothing);
+      await tester.tap(find.byKey(const Key('collections_find_toggle_btn')));
+      await tester.pump();
       // Search for annotation keyword that only hits Tab 1 while on Tab 0 -> opposite tab CTA appears!
       await tester.enterText(
         find.byKey(const Key('collections_search_field')),

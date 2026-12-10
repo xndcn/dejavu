@@ -87,6 +87,15 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     final readerHandle = ref.read(readerKeyboardHandleProvider);
 
     return <PaletteCommand>[
+      PaletteCommand(
+        id: 'act_unified_search',
+        group: '检索',
+        title: '打开全站统一搜索（本地全文 / 4D4Y）',
+        keywords: 'search 统一搜索 搜索 全文 search.php 找帖 查正文',
+        icon: FLucideIcons.search,
+        shortcutHint: 'Ctrl+Shift+F',
+        onRun: () => ref.read(globalSearchLauncherProvider).openSearch?.call(),
+      ),
       for (final (index, board) in ref.read(boardCatalogProvider).roots.indexed)
         PaletteCommand(
           id: 'nav_board_${board.id}',

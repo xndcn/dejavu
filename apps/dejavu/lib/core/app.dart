@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:go_router/go_router.dart';
+import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/ai_studio/ai_task_companion_widgets.dart';
@@ -19,6 +20,7 @@ import '../features/command_palette/shortcuts_cheatsheet_dialog.dart';
 import '../features/feed/feed_page.dart';
 import '../features/profile/member_dossier_sheet.dart';
 import '../features/reader/thread_reader_pane.dart';
+import '../features/search/unified_search_sheet.dart';
 import '../features/settings/settings_page.dart';
 import '../features/settings/settings_subpages.dart';
 import 'adaptive_shell.dart';
@@ -122,6 +124,8 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
   bool _handlingExpiry = false;
   bool _paletteOpen = false;
   bool _cheatsheetOpen = false;
+  bool _unifiedSearchOpen = false;
+  late final GlobalSearchLauncher _searchLauncher;
 
   void _openCommandPalette() {
     if (widget.onOpenCommandPalette != null) {
@@ -141,6 +145,54 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         _paletteOpen = false;
       }),
     );
+  }
+
+  void _openUnifiedSearch({
+    String initialQuery = '',
+    bool startInRemote = false,
+    LocalSearchCategory initialCategory = LocalSearchCategory.all,
+    String? boardId,
+  }) {
+    final nav = _rootNavKey.currentState;
+    final navContext = _rootNavKey.currentContext;
+    if (nav == null || navContext == null) return;
+    if (_unifiedSearchOpen && initialQuery.isEmpty) {
+      nav.maybePop();
+      return;
+    }
+    _unifiedSearchOpen = true;
+    unawaited(
+      UnifiedSearchSurface.open(
+        navContext,
+        launchArgs: UnifiedSearchLaunchArgs(
+          initialQuery: initialQuery,
+          initialTrack: startInRemote
+              ? UnifiedSearchTrack.remote
+              : UnifiedSearchTrack.local,
+          initialLocalCategory: initialCategory,
+          initialBoardId: boardId,
+        ),
+        onOpenThread: _openThreadFromSearch,
+      ).whenComplete(() {
+        _unifiedSearchOpen = false;
+      }),
+    );
+  }
+
+  void _openThreadFromSearch(ThreadSelection selection) {
+    final navContext = _rootNavKey.currentContext;
+    final isWide =
+        navContext != null &&
+        MediaQuery.sizeOf(navContext).width >=
+            DejavuThemeTokens.mediumBreakpoint;
+    if (isWide) {
+      ref.read(selectedThreadProvider.notifier).select(selection);
+      ref.read(activeNavTabProvider.notifier).set(0);
+    } else {
+      unawaited(
+        _router.push('/thread/${selection.threadId}', extra: selection),
+      );
+    }
   }
 
   void _openShortcutsCheatsheet() {
@@ -180,7 +232,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
   }
 
   bool _hasModalOverlay() {
-    if (_paletteOpen || _cheatsheetOpen) return true;
+    if (_paletteOpen || _cheatsheetOpen || _unifiedSearchOpen) return true;
     return _rootNavKey.currentState?.canPop() ?? false;
   }
 
@@ -375,6 +427,8 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     _aiNavHandle = ref.read(aiTaskNavigationHandleProvider);
     _aiNavHandle.navigateToTask = _navigateToAiTask;
     _aiNavHandle.openQueueSheet = _openAiTaskQueueSheet;
+    _searchLauncher = ref.read(globalSearchLauncherProvider);
+    _searchLauncher.openSearch = _openUnifiedSearch;
     // Touch orchestrator early so native Android callbacks & interrupted drafts bind on launch.
     ref.read(aiTaskOrchestratorProvider);
 
@@ -519,6 +573,9 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
       _aiNavHandle.navigateToTask = null;
       _aiNavHandle.openQueueSheet = null;
     }
+    if (_searchLauncher.openSearch == _openUnifiedSearch) {
+      _searchLauncher.openSearch = null;
+    }
     unawaited(_sessionSub?.cancel());
     _lifecycleListener.dispose();
     _router.dispose();
@@ -631,6 +688,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     return AdaptiveWorkspaceShell(
       enableWindowControls: widget.enableWindowControls,
       onOpenCommandPalette: _openCommandPalette,
+      onOpenUnifiedSearch: _openUnifiedSearch,
       onOpenShortcutsCheatsheet: _openShortcutsCheatsheet,
       onMobileOpenThread: (selection) {
         unawaited(
@@ -1021,6 +1079,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
           data: fTheme,
           child: DejavuKeyboardShortcutsLayer(
             onOpenCommandPalette: _openCommandPalette,
+            onOpenUnifiedSearch: _openUnifiedSearch,
             onOpenShortcutsCheatsheet: _openShortcutsCheatsheet,
             hasModalOverlay: _hasModalOverlay,
             hudRouteIsCurrent: () => _hudRoutes.hudRouteIsCurrent,

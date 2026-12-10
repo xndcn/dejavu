@@ -9,9 +9,12 @@ import 'dates.dart';
 /// with `retryAfter`) and empty-result notices (returning an empty [ForumSearchPage]).
 abstract final class DiscuzSearchParser {
   static final RegExp _tidPattern = RegExp(r'[?&]tid=(\d+)');
+  static final RegExp _pidPattern = RegExp(r'[?&]pid=(\d+)');
+  static final RegExp _pagePattern = RegExp(r'[?&]page=(\d+)');
   static final RegExp _fidPattern = RegExp(r'[?&]fid=(\d+)');
   static final RegExp _uidPattern = RegExp(r'[?&]uid=(\d+)');
   static final RegExp _digitsPattern = RegExp(r'(\d+)');
+  static final RegExp _totalCountPattern = RegExp(r'相关主题\s*(\d+)\s*个');
   static final RegExp _cooldownSecondsPattern = RegExp(r'(\d+)\s*秒(?:内|后|钟)');
   static final RegExp _cooldownHintPattern = RegExp(
     r'(?:秒内只能进行一次搜索|两次搜索(?:时间)?间隔|搜索(?:频率)?(?:过快|过于频繁)|稍后再(?:试|搜索))',
@@ -31,12 +34,28 @@ abstract final class DiscuzSearchParser {
     r'url=([^"\x27>\s;]+search\.php[^"\x27>\s;]*|search\.php[^"\x27>\s;]*)',
     caseSensitive: false,
   );
+  static final RegExp _viewsCountPattern = RegExp(r'查看[:：]\s*(\d+)');
+  static final RegExp _repliesCountPattern = RegExp(r'回复[:：]\s*(\d+)');
+  static final RegExp _lastPostPattern = RegExp(
+    r'最后发表[:：]\s*(\d{4}-\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?)',
+  );
 
   /// Extracts a Discuz! 7.2 `formhash` token from any HTML document if present.
   static String? extractFormhash(String html) {
     final inputMatch = _formhashInputPattern.firstMatch(html);
     if (inputMatch != null) return inputMatch.group(1);
     return _formhashQueryPattern.firstMatch(html)?.group(1);
+  }
+
+  /// Parses `viewthread.php?tid=3480056&page=1#pid75011133` from a
+  /// `gotopost.php?pid=...` redirect `Location` header or final URI.
+  static ({String threadId, int? page})? parsePostLocation(String location) {
+    final tid = _tidPattern.firstMatch(location)?.group(1);
+    if (tid == null || tid.isEmpty) return null;
+    final page = int.tryParse(
+      _pagePattern.firstMatch(location)?.group(1) ?? '',
+    );
+    return (threadId: tid, page: page);
   }
 
   /// Extracts an intermediate `search.php?searchid=...` redirect target when
@@ -63,11 +82,12 @@ abstract final class DiscuzSearchParser {
     return null;
   }
 
-  /// Inspects a parsed search response [document] for cooldown/empty alerts or
-  /// `div.searchlist` thread rows.
+  /// Inspects a parsed search response [document] for cooldown/empty alerts,
+  /// `div.sp_list` full-text post cards, or `div.searchlist` thread rows.
   static ForumSearchPage parse(
     dom.Document document, {
     Set<String> buySellBoardIds = const <String>{},
+    ForumSearchType searchType = ForumSearchType.title,
   }) {
     final alertText = _extractAlertText(document);
     if (alertText != null && alertText.isNotEmpty) {
@@ -84,21 +104,134 @@ abstract final class DiscuzSearchParser {
         );
       }
       if (_emptyResultPattern.hasMatch(alertText)) {
-        return const ForumSearchPage(items: <ThreadSummary>[], totalCount: 0);
+        return ForumSearchPage(
+          items: const <ThreadSummary>[],
+          totalCount: 0,
+          searchType: searchType,
+        );
       }
     }
 
     final searchList = document.querySelector('div.searchlist');
     if (searchList == null) {
-      return const ForumSearchPage(items: <ThreadSummary>[], totalCount: 0);
+      return ForumSearchPage(
+        items: const <ThreadSummary>[],
+        totalCount: 0,
+        searchType: searchType,
+      );
     }
 
     final headingText =
         searchList.querySelector('div.itemtitle h1')?.text ?? '';
     final totalCount =
+        int.tryParse(
+          _totalCountPattern.firstMatch(headingText)?.group(1) ?? '',
+        ) ??
         int.tryParse(_digitsPattern.firstMatch(headingText)?.group(1) ?? '') ??
         0;
 
+    String? nextHref;
+    final pagesDiv = searchList.querySelector('div.pages');
+    if (pagesDiv != null) {
+      final nextAnchor = pagesDiv.querySelector('a.next');
+      final href = nextAnchor?.attributes['href']?.trim();
+      if (href != null && href.isNotEmpty) {
+        nextHref = href.replaceAll('&amp;', '&');
+      }
+    }
+
+    // 1. Full-text search (`srchtype=fulltext`) renders `div.sp_list` post cards.
+    final spLists = searchList.querySelectorAll('div.sp_list');
+    if (spLists.isNotEmpty) {
+      final postHits = <ForumSearchPostHit>[];
+      for (final card in spLists) {
+        final titleLink = card.querySelector(
+          'div.sp_title a[href*="gotopost.php"], div.sp_title a[href*="viewthread.php"]',
+        );
+        if (titleLink == null) continue;
+        final href = titleLink.attributes['href'] ?? '';
+        final pid = _pidPattern.firstMatch(href)?.group(1);
+        final tid = _tidPattern.firstMatch(href)?.group(1);
+        if ((pid == null || pid.isEmpty) && (tid == null || tid.isEmpty)) {
+          continue;
+        }
+        final title = titleLink.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+        if (title.isEmpty) continue;
+
+        final snippet =
+            card
+                .querySelector('div.sp_content')
+                ?.text
+                .replaceAll(RegExp(r'\s+'), ' ')
+                .trim() ??
+            '';
+
+        final metaDiv = card.querySelector('div.sp_theard');
+        final forumLink = metaDiv?.querySelector('a[href*="forumdisplay"]');
+        final boardId =
+            _fidPattern
+                .firstMatch(forumLink?.attributes['href'] ?? '')
+                ?.group(1) ??
+            '';
+        final boardName = forumLink?.text.trim() ?? '';
+
+        final authorLink = metaDiv?.querySelector('a[href*="space.php"]');
+        final authorName = authorLink?.text.trim() ?? '';
+        final authorId =
+            _uidPattern
+                .firstMatch(authorLink?.attributes['href'] ?? '')
+                ?.group(1) ??
+            '0';
+
+        final metaText = metaDiv?.text ?? '';
+        final viewCount =
+            int.tryParse(
+              _viewsCountPattern.firstMatch(metaText)?.group(1) ?? '',
+            ) ??
+            0;
+        final replyCount =
+            int.tryParse(
+              _repliesCountPattern.firstMatch(metaText)?.group(1) ?? '',
+            ) ??
+            0;
+        final lastPostRaw =
+            _lastPostPattern.firstMatch(metaText)?.group(1) ?? '';
+        final lastPostAt =
+            DiscuzDates.tryParseDateTime(lastPostRaw) ??
+            DiscuzDates.tryParseDateOnly(lastPostRaw) ??
+            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
+        final tradeSignal = buySellBoardIds.contains(boardId)
+            ? TradeSignalExtractor.extract(title)
+            : null;
+
+        postHits.add(
+          ForumSearchPostHit(
+            postId: pid ?? tid!,
+            threadId: tid,
+            title: title,
+            snippet: snippet,
+            boardId: boardId,
+            boardName: boardName,
+            authorName: authorName,
+            authorId: authorId,
+            replyCount: replyCount,
+            viewCount: viewCount,
+            lastPostAt: lastPostAt,
+            tradeSignal: tradeSignal,
+          ),
+        );
+      }
+      return ForumSearchPage(
+        items: const <ThreadSummary>[],
+        postHits: List<ForumSearchPostHit>.unmodifiable(postHits),
+        searchType: ForumSearchType.fulltext,
+        totalCount: totalCount > 0 ? totalCount : postHits.length,
+        nextPagePath: nextHref,
+      );
+    }
+
+    // 2. Title / author search renders `table.datatable tbody tr` thread rows.
     final items = <ThreadSummary>[];
     for (final row in searchList.querySelectorAll('table.datatable tbody tr')) {
       final subjectCell = row.querySelector('th.subject');
@@ -191,20 +324,13 @@ abstract final class DiscuzSearchParser {
       );
     }
 
-    String? nextHref;
-    final pagesDiv = searchList.querySelector('div.pages');
-    if (pagesDiv != null) {
-      final nextAnchor = pagesDiv.querySelector('a.next');
-      final href = nextAnchor?.attributes['href']?.trim();
-      if (href != null && href.isNotEmpty) {
-        nextHref = href.replaceAll('&amp;', '&');
-      }
-    }
-
     return ForumSearchPage(
       items: List<ThreadSummary>.unmodifiable(items),
-      totalCount: totalCount > 0 ? totalCount : items.length,
-      nextPagePath: nextHref,
+      searchType: searchType,
+      totalCount: items.isEmpty
+          ? 0
+          : (totalCount > 0 ? totalCount : items.length),
+      nextPagePath: items.isEmpty ? null : nextHref,
     );
   }
 

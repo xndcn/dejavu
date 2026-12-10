@@ -28,6 +28,7 @@ class DejavuKeyboardShortcutsLayer extends ConsumerStatefulWidget {
   const DejavuKeyboardShortcutsLayer({
     required this.child,
     required this.onOpenCommandPalette,
+    this.onOpenUnifiedSearch,
     super.key,
     this.onOpenShortcutsCheatsheet,
     this.hasModalOverlay,
@@ -40,6 +41,7 @@ class DejavuKeyboardShortcutsLayer extends ConsumerStatefulWidget {
 
   final Widget child;
   final VoidCallback onOpenCommandPalette;
+  final VoidCallback? onOpenUnifiedSearch;
   final VoidCallback? onOpenShortcutsCheatsheet;
   final bool Function()? hasModalOverlay;
   final VoidCallback? onDismissModal;
@@ -85,6 +87,51 @@ class _DejavuKeyboardShortcutsLayerState
       return true;
     }
 
+    // Ctrl+Shift+F / Meta+Shift+F always opens/toggles Unified Search.
+    if (ctrlOrMeta &&
+        shift &&
+        key == LogicalKeyboardKey.keyF &&
+        widget.onOpenUnifiedSearch != null) {
+      widget.onOpenUnifiedSearch!();
+      return true;
+    }
+
+    // Ctrl+F / Meta+F (without Shift) opens contextual in-page find bar on
+    // Reader, Collections, or Footprint; falls back to Unified Search otherwise.
+    if (ctrlOrMeta && !shift && key == LogicalKeyboardKey.keyF && !modalOpen) {
+      final activeTab = ref.read(activeNavTabProvider);
+      final onReader =
+          !onWorkspace ||
+          (activeTab == 0 && ref.read(selectedThreadProvider) != null);
+      if (onReader) {
+        final openReaderFind = ref
+            .read(readerKeyboardHandleProvider)
+            .openFindBar;
+        if (openReaderFind != null) {
+          openReaderFind();
+          return true;
+        }
+      }
+      if (onWorkspace &&
+          activeTab == 2 &&
+          (ref.read(meWorkspaceSectionProvider) ==
+                  MeWorkspaceSection.collections ||
+              ref.read(meWorkspaceSectionProvider) ==
+                  MeWorkspaceSection.footprint)) {
+        final openArchiveFind = ref
+            .read(collectionsKeyboardHandleProvider)
+            .openFindBar;
+        if (openArchiveFind != null) {
+          openArchiveFind();
+          return true;
+        }
+      }
+      if (widget.onOpenUnifiedSearch != null) {
+        widget.onOpenUnifiedSearch!();
+        return true;
+      }
+    }
+
     // Esc strict peel-back order:
     // 1. Floating popovers (Effort / Desktop AI Queue) -> Minimap scrub -> HUD -> Modal -> Input unfocus -> Hub -> AI Pane -> Thread.
     if (key == LogicalKeyboardKey.escape) {
@@ -120,7 +167,7 @@ class _DejavuKeyboardShortcutsLayerState
             false) {
           return true;
         }
-        return false;
+        return true;
       }
       if (ref.read(readerKeyboardHandleProvider).handleComposerEscape?.call() ??
           false) {
@@ -130,6 +177,10 @@ class _DejavuKeyboardShortcutsLayerState
               .read(readerKeyboardHandleProvider)
               .handleHighlightEscape
               ?.call() ??
+          false) {
+        return true;
+      }
+      if (ref.read(readerKeyboardHandleProvider).handleFindBarEscape?.call() ??
           false) {
         return true;
       }
@@ -190,6 +241,14 @@ class _DejavuKeyboardShortcutsLayerState
         EditorialEffortSelector.hasActivePopover ||
         DesktopTitleBarAiPill.hasActivePopover) {
       return false;
+    }
+
+    // `/` single-key opens Unified Search when no text input is focused.
+    if (key == LogicalKeyboardKey.slash &&
+        !shift &&
+        widget.onOpenUnifiedSearch != null) {
+      widget.onOpenUnifiedSearch!();
+      return true;
     }
 
     final feed = ref.read(feedKeyboardHandleProvider);

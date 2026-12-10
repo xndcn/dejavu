@@ -158,6 +158,18 @@ class $PostCacheTableTable extends PostCacheTable
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _plainTextMeta = const VerificationMeta(
+    'plainText',
+  );
+  @override
+  late final GeneratedColumn<String> plainText = GeneratedColumn<String>(
+    'plain_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   static const VerificationMeta _parserVersionMeta = const VerificationMeta(
     'parserVersion',
   );
@@ -233,6 +245,7 @@ class $PostCacheTableTable extends PostCacheTable
     authorPreviewJson,
     rawHtml,
     contentJson,
+    plainText,
     parserVersion,
     contentHash,
     changedAtMs,
@@ -365,6 +378,12 @@ class $PostCacheTableTable extends PostCacheTable
     } else if (isInserting) {
       context.missing(_contentJsonMeta);
     }
+    if (data.containsKey('plain_text')) {
+      context.handle(
+        _plainTextMeta,
+        plainText.isAcceptableOrUnknown(data['plain_text']!, _plainTextMeta),
+      );
+    }
     if (data.containsKey('parser_version')) {
       context.handle(
         _parserVersionMeta,
@@ -478,6 +497,10 @@ class $PostCacheTableTable extends PostCacheTable
         DriftSqlType.string,
         data['${effectivePrefix}content_json'],
       )!,
+      plainText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}plain_text'],
+      )!,
       parserVersion: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}parser_version'],
@@ -522,6 +545,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
   final String? authorPreviewJson;
   final String rawHtml;
   final String contentJson;
+  final String plainText;
   final int parserVersion;
   final String contentHash;
   final int? changedAtMs;
@@ -542,6 +566,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     this.authorPreviewJson,
     required this.rawHtml,
     required this.contentJson,
+    required this.plainText,
     required this.parserVersion,
     required this.contentHash,
     this.changedAtMs,
@@ -575,6 +600,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     }
     map['raw_html'] = Variable<String>(rawHtml);
     map['content_json'] = Variable<String>(contentJson);
+    map['plain_text'] = Variable<String>(plainText);
     map['parser_version'] = Variable<int>(parserVersion);
     map['content_hash'] = Variable<String>(contentHash);
     if (!nullToAbsent || changedAtMs != null) {
@@ -611,6 +637,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
           : Value(authorPreviewJson),
       rawHtml: Value(rawHtml),
       contentJson: Value(contentJson),
+      plainText: Value(plainText),
       parserVersion: Value(parserVersion),
       contentHash: Value(contentHash),
       changedAtMs: changedAtMs == null && nullToAbsent
@@ -643,6 +670,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
       ),
       rawHtml: serializer.fromJson<String>(json['rawHtml']),
       contentJson: serializer.fromJson<String>(json['contentJson']),
+      plainText: serializer.fromJson<String>(json['plainText']),
       parserVersion: serializer.fromJson<int>(json['parserVersion']),
       contentHash: serializer.fromJson<String>(json['contentHash']),
       changedAtMs: serializer.fromJson<int?>(json['changedAtMs']),
@@ -668,6 +696,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
       'authorPreviewJson': serializer.toJson<String?>(authorPreviewJson),
       'rawHtml': serializer.toJson<String>(rawHtml),
       'contentJson': serializer.toJson<String>(contentJson),
+      'plainText': serializer.toJson<String>(plainText),
       'parserVersion': serializer.toJson<int>(parserVersion),
       'contentHash': serializer.toJson<String>(contentHash),
       'changedAtMs': serializer.toJson<int?>(changedAtMs),
@@ -691,6 +720,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     Value<String?> authorPreviewJson = const Value.absent(),
     String? rawHtml,
     String? contentJson,
+    String? plainText,
     int? parserVersion,
     String? contentHash,
     Value<int?> changedAtMs = const Value.absent(),
@@ -713,6 +743,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
         : this.authorPreviewJson,
     rawHtml: rawHtml ?? this.rawHtml,
     contentJson: contentJson ?? this.contentJson,
+    plainText: plainText ?? this.plainText,
     parserVersion: parserVersion ?? this.parserVersion,
     contentHash: contentHash ?? this.contentHash,
     changedAtMs: changedAtMs.present ? changedAtMs.value : this.changedAtMs,
@@ -745,6 +776,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
       contentJson: data.contentJson.present
           ? data.contentJson.value
           : this.contentJson,
+      plainText: data.plainText.present ? data.plainText.value : this.plainText,
       parserVersion: data.parserVersion.present
           ? data.parserVersion.value
           : this.parserVersion,
@@ -778,6 +810,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
           ..write('authorPreviewJson: $authorPreviewJson, ')
           ..write('rawHtml: $rawHtml, ')
           ..write('contentJson: $contentJson, ')
+          ..write('plainText: $plainText, ')
           ..write('parserVersion: $parserVersion, ')
           ..write('contentHash: $contentHash, ')
           ..write('changedAtMs: $changedAtMs, ')
@@ -803,6 +836,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     authorPreviewJson,
     rawHtml,
     contentJson,
+    plainText,
     parserVersion,
     contentHash,
     changedAtMs,
@@ -827,6 +861,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
           other.authorPreviewJson == this.authorPreviewJson &&
           other.rawHtml == this.rawHtml &&
           other.contentJson == this.contentJson &&
+          other.plainText == this.plainText &&
           other.parserVersion == this.parserVersion &&
           other.contentHash == this.contentHash &&
           other.changedAtMs == this.changedAtMs &&
@@ -849,6 +884,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
   final Value<String?> authorPreviewJson;
   final Value<String> rawHtml;
   final Value<String> contentJson;
+  final Value<String> plainText;
   final Value<int> parserVersion;
   final Value<String> contentHash;
   final Value<int?> changedAtMs;
@@ -870,6 +906,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     this.authorPreviewJson = const Value.absent(),
     this.rawHtml = const Value.absent(),
     this.contentJson = const Value.absent(),
+    this.plainText = const Value.absent(),
     this.parserVersion = const Value.absent(),
     this.contentHash = const Value.absent(),
     this.changedAtMs = const Value.absent(),
@@ -892,6 +929,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     this.authorPreviewJson = const Value.absent(),
     required String rawHtml,
     required String contentJson,
+    this.plainText = const Value.absent(),
     required int parserVersion,
     required String contentHash,
     this.changedAtMs = const Value.absent(),
@@ -925,6 +963,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     Expression<String>? authorPreviewJson,
     Expression<String>? rawHtml,
     Expression<String>? contentJson,
+    Expression<String>? plainText,
     Expression<int>? parserVersion,
     Expression<String>? contentHash,
     Expression<int>? changedAtMs,
@@ -947,6 +986,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
       if (authorPreviewJson != null) 'author_preview_json': authorPreviewJson,
       if (rawHtml != null) 'raw_html': rawHtml,
       if (contentJson != null) 'content_json': contentJson,
+      if (plainText != null) 'plain_text': plainText,
       if (parserVersion != null) 'parser_version': parserVersion,
       if (contentHash != null) 'content_hash': contentHash,
       if (changedAtMs != null) 'changed_at_ms': changedAtMs,
@@ -971,6 +1011,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     Value<String?>? authorPreviewJson,
     Value<String>? rawHtml,
     Value<String>? contentJson,
+    Value<String>? plainText,
     Value<int>? parserVersion,
     Value<String>? contentHash,
     Value<int?>? changedAtMs,
@@ -993,6 +1034,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
       authorPreviewJson: authorPreviewJson ?? this.authorPreviewJson,
       rawHtml: rawHtml ?? this.rawHtml,
       contentJson: contentJson ?? this.contentJson,
+      plainText: plainText ?? this.plainText,
       parserVersion: parserVersion ?? this.parserVersion,
       contentHash: contentHash ?? this.contentHash,
       changedAtMs: changedAtMs ?? this.changedAtMs,
@@ -1047,6 +1089,9 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     if (contentJson.present) {
       map['content_json'] = Variable<String>(contentJson.value);
     }
+    if (plainText.present) {
+      map['plain_text'] = Variable<String>(plainText.value);
+    }
     if (parserVersion.present) {
       map['parser_version'] = Variable<int>(parserVersion.value);
     }
@@ -1085,6 +1130,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
           ..write('authorPreviewJson: $authorPreviewJson, ')
           ..write('rawHtml: $rawHtml, ')
           ..write('contentJson: $contentJson, ')
+          ..write('plainText: $plainText, ')
           ..write('parserVersion: $parserVersion, ')
           ..write('contentHash: $contentHash, ')
           ..write('changedAtMs: $changedAtMs, ')
@@ -16075,6 +16121,7 @@ typedef $$PostCacheTableTableCreateCompanionBuilder =
       Value<String?> authorPreviewJson,
       required String rawHtml,
       required String contentJson,
+      Value<String> plainText,
       required int parserVersion,
       required String contentHash,
       Value<int?> changedAtMs,
@@ -16098,6 +16145,7 @@ typedef $$PostCacheTableTableUpdateCompanionBuilder =
       Value<String?> authorPreviewJson,
       Value<String> rawHtml,
       Value<String> contentJson,
+      Value<String> plainText,
       Value<int> parserVersion,
       Value<String> contentHash,
       Value<int?> changedAtMs,
@@ -16182,6 +16230,11 @@ class $$PostCacheTableTableFilterComposer
 
   ColumnFilters<String> get contentJson => $composableBuilder(
     column: $table.contentJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get plainText => $composableBuilder(
+    column: $table.plainText,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -16290,6 +16343,11 @@ class $$PostCacheTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get plainText => $composableBuilder(
+    column: $table.plainText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get parserVersion => $composableBuilder(
     column: $table.parserVersion,
     builder: (column) => ColumnOrderings(column),
@@ -16377,6 +16435,9 @@ class $$PostCacheTableTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get plainText =>
+      $composableBuilder(column: $table.plainText, builder: (column) => column);
+
   GeneratedColumn<int> get parserVersion => $composableBuilder(
     column: $table.parserVersion,
     builder: (column) => column,
@@ -16452,6 +16513,7 @@ class $$PostCacheTableTableTableManager
                 Value<String?> authorPreviewJson = const Value.absent(),
                 Value<String> rawHtml = const Value.absent(),
                 Value<String> contentJson = const Value.absent(),
+                Value<String> plainText = const Value.absent(),
                 Value<int> parserVersion = const Value.absent(),
                 Value<String> contentHash = const Value.absent(),
                 Value<int?> changedAtMs = const Value.absent(),
@@ -16473,6 +16535,7 @@ class $$PostCacheTableTableTableManager
                 authorPreviewJson: authorPreviewJson,
                 rawHtml: rawHtml,
                 contentJson: contentJson,
+                plainText: plainText,
                 parserVersion: parserVersion,
                 contentHash: contentHash,
                 changedAtMs: changedAtMs,
@@ -16496,6 +16559,7 @@ class $$PostCacheTableTableTableManager
                 Value<String?> authorPreviewJson = const Value.absent(),
                 required String rawHtml,
                 required String contentJson,
+                Value<String> plainText = const Value.absent(),
                 required int parserVersion,
                 required String contentHash,
                 Value<int?> changedAtMs = const Value.absent(),
@@ -16517,6 +16581,7 @@ class $$PostCacheTableTableTableManager
                 authorPreviewJson: authorPreviewJson,
                 rawHtml: rawHtml,
                 contentJson: contentJson,
+                plainText: plainText,
                 parserVersion: parserVersion,
                 contentHash: contentHash,
                 changedAtMs: changedAtMs,

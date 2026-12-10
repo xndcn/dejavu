@@ -1561,11 +1561,14 @@ void main() {
       expect(find.text('FOOTPRINT'), findsOneWidget);
       // No delete button in footprint rows
       expect(find.byTooltip('移除该条足迹'), findsNothing);
-      // Reuses Favorites toolbar: search + filter dropdown + dual-segment sort toggle
-      expect(find.byKey(const Key('footprint_search_field')), findsOneWidget);
+      // Contextual find bar starts collapsed behind the fixed top-right search anchor.
+      expect(
+        find.byKey(const Key('footprint_find_toggle_btn')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('footprint_search_field')), findsNothing);
       expect(find.byKey(const Key('footprint_filter_btn')), findsOneWidget);
       expect(find.byKey(const Key('footprint_sort_toggle')), findsOneWidget);
-
       // Filter by board via dropdown sheet
       await tester.tap(find.byKey(const Key('footprint_filter_btn')));
       await tester.pumpAndSettle();
@@ -1620,7 +1623,9 @@ void main() {
       final board63Top = tester.getTopLeft(market63Row).dy;
       expect(board6Top, lessThan(board63Top));
 
-      // Search filters matching titles & clear button restores all
+      // Expand contextual find bar on demand, filter matching titles & clear restores all.
+      await tester.tap(find.byKey(const Key('footprint_find_toggle_btn')));
+      await tester.pump();
       await tester.enterText(
         find.byKey(const Key('footprint_search_field')),
         'Linux',

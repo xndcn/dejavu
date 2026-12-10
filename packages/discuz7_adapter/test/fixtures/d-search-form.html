@@ -1,0 +1,108 @@
+<!doctype html><html><head><meta charset="gbk"></head><body><div id="umenu"><a href="space.php?uid=1">testuser</a></div><form action="search.php" class="searchform" method="post">
+<input type="hidden" name="formhash" value="00000000"/>
+<label class="searchlabel" for="srchtxt">
+搜索
+<strong>
+帖子
+</strong>
+</label>
+<p class="searchkey">
+<input class="txt" id="srchtxt" maxlength="40" name="srchtxt" size="45" type="text" value=""/>
+
+<select name="srchtype">
+<option value="title">标题</option>
+</select>
+<button id="searchsubmit" name="searchsubmit" type="submit" value="true">搜索</button>
+<a>高级</a>
+</p>
+<p>
+<input checked="" id="srchtypeposts" name="st" type="radio"/> <label for="srchtypeposts">帖子</label>
+<input id="srchtypetrade" name="st" type="radio"/> <label for="srchtypetrade">商品</label>
+<input id="srchtypesort" name="st" type="radio"/> <label for="srchtypesort">分类信息</label>
+</p><div id="search_option">
+<hr class="shadowline"/>
+<h3>搜索选项</h3>
+<table class="formtable">
+<tr>
+<td>作者</td>
+<td><input class="txt" id="srchname" maxlength="40" name="srchuname" size="45" type="text" value=""/></td>
+</tr>
+<tr>
+<td>主题范围</td>
+<td>
+<label><input checked="checked" name="srchfilter" type="radio" value="all"/> 全部主题</label>
+<label><input name="srchfilter" type="radio" value="digest"/> 精华主题</label>
+<label><input name="srchfilter" type="radio" value="top"/> 置顶主题</label>
+</td>
+</tr>
+<tr>
+<td>特殊主题</td>
+<td>
+<label><input name="special[]" type="checkbox" value="1"/> 投票主题</label>
+<label><input name="special[]" type="checkbox" value="2"/> 商品主题</label>
+<label><input name="special[]" type="checkbox" value="3"/> 悬赏主题</label>
+<label><input name="special[]" type="checkbox" value="4"/> 活动主题</label>
+<label><input name="special[]" type="checkbox" value="5"/> 辩论主题</label></td>
+</tr>
+<tr>
+<th><label for="srchfrom">搜索时间</label></th>
+<td>
+<select id="srchfrom" name="srchfrom">
+<option value="0">全部时间</option>
+<option value="86400">1 天</option>
+<option value="172800">2 天</option>
+<option value="604800">1 周</option>
+<option value="2592000">1 个月</option>
+<option value="7776000">3 个月</option>
+<option value="15552000">6 个月</option>
+<option value="31536000">1 年</option>
+</select>
+<label><input checked="checked" name="before" type="radio" value=""/> 以内</label>
+<label><input name="before" type="radio" value="1"/> 以前</label>
+</td>
+</tr>
+<tr>
+<td><label for="orderby">排序类型</label></td>
+<td>
+<select id="orderby1" name="orderby">
+<option selected="selected" value="lastpost">回复时间</option>
+<option value="dateline">发布时间</option>
+<option value="replies">回复数量</option>
+<option value="views">浏览次数</option>
+</select>
+<select disabled="" id="orderby2" name="orderby">
+<option selected="selected" value="dateline">发布时间</option>
+<option value="price">商品价格</option>
+<option value="expiration">剩余时间</option>
+</select>
+<label><input name="ascdesc" type="radio" value="asc"/> 按升序排列</label>
+<label><input checked="checked" name="ascdesc" type="radio" value="desc"/> 按降序排列</label>
+</td>
+</tr>
+<tr>
+<td><label for="srchfid">搜索范围</label></td>
+<td>
+<select id="srchfid" multiple="multiple" name="srchfid[]" size="10">
+<option selected="selected" value="all">全部版块</option>
+<optgroup><option value="6">Buy &amp; Sell 交易服务区</option><option value="63">&#160; &#160; &#160; 已完成交易</option></optgroup><optgroup><option value="7">Geek Talks · 奇客怪谈</option><option value="62">&#160; &#160; &#160; Joggler</option><option value="9">Smartphone</option><option value="56">iPhone, iPod Touch，iPad</option><option value="60">Android, Chrome, &amp; Google</option><option value="12">PalmOS ，Treo</option><option value="54">&#160; &#160; &#160; Hello Foleo</option><option value="53">&#160; &#160; &#160; 巨硬拼音输入法</option><option value="40">&#160; &#160; &#160; Palm芝麻宝典</option><option value="52">&#160; &#160; &#160; 1·26来电门</option><option value="22">麦客爱苹果</option><option value="14">Windows Mobile，PocketPC，HPC</option><option value="50">DC,NB,MP3,Gadgets...</option></optgroup><optgroup><option value="2">Discovery</option><option value="70">&#160; &#160; &#160; 俄乌战争</option><option value="64">&#160; &#160; &#160; 只讨论2.0</option><option value="24">意欲蔓延</option><option value="23">随笔与个人文集</option><option value="25">吃喝玩乐</option><option value="51">La Femme</option></optgroup><optgroup></optgroup></select>
+</td>
+</tr>
+</table>
+</div>
+<hr class="shadowline"/>
+<h3>便捷搜索</h3>
+<table>
+<tr>
+<td><a>1 小时以内的新帖</a></td>
+<td><a>4 小时以内的新帖</a></td>
+<td><a>8 小时以内的新帖</a></td>
+<td><a>24 小时以内的新帖</a></td>
+</tr>
+<tr>
+<td><a>1 周内帖子</a></td>
+<td><a>1 月内帖子</a></td>
+<td><a>6 月内帖子</a></td>
+<td><a>1 年内帖子</a></td>
+</tr>
+</table>
+</form></body></html>

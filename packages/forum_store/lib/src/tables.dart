@@ -27,6 +27,7 @@ class PostCacheTable extends Table {
   TextColumn get authorPreviewJson => text().nullable()();
   TextColumn get rawHtml => text()();
   TextColumn get contentJson => text()();
+  TextColumn get plainText => text().withDefault(const Constant(''))();
   IntColumn get parserVersion => integer()();
   TextColumn get contentHash => text()();
   IntColumn get changedAtMs => integer().nullable()();

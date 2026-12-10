@@ -38,12 +38,13 @@ class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 15;
+  int get schemaVersion => 16;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
       await m.createAll();
+      await _ensurePostSearchFts();
     },
     onUpgrade: (m, from, to) async {
       if (from >= 5 && from < 7) {
@@ -234,6 +235,21 @@ class DejavuDatabase extends _$DejavuDatabase {
           );
         }
       }
+      if (from < 16) {
+        final postCacheExists = await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'post_cache'",
+        ).get();
+        if (postCacheExists.isNotEmpty) {
+          await _addColumnIfMissing(
+            m,
+            'post_cache',
+            postCacheTable,
+            postCacheTable.plainText,
+            'plain_text',
+          );
+        }
+        await _ensurePostSearchFts();
+      }
     },
     beforeOpen: (details) async {
       // Defensive repair: ensure v12/v13 protected tables exist even if an
@@ -274,6 +290,14 @@ class DejavuDatabase extends _$DejavuDatabase {
             'CREATE INDEX IF NOT EXISTS post_cache_author_idx '
             'ON post_cache (site_id, author_id, posted_at_ms)',
           );
+          await _addColumnIfMissing(
+            m,
+            'post_cache',
+            postCacheTable,
+            postCacheTable.plainText,
+            'plain_text',
+          );
+          await _ensurePostSearchFts();
         }
       }
     },
@@ -351,6 +375,48 @@ class DejavuDatabase extends _$DejavuDatabase {
     final exists = cols.any((row) => row.read<String>('name') == columnName);
     if (!exists) {
       await m.addColumn(table, column);
+    }
+  }
+
+  /// Creates the FTS5 trigram virtual table & triggers over `post_cache`
+  /// idempotently. Falls back cleanly if the SQLite build lacks FTS5 trigram.
+  Future<void> _ensurePostSearchFts() async {
+    final postCacheExists = await customSelect(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'post_cache'",
+    ).get();
+    if (postCacheExists.isEmpty) return;
+    try {
+      await customStatement('''
+        CREATE VIRTUAL TABLE IF NOT EXISTS post_cache_fts USING fts5(
+          plain_text,
+          author_name,
+          content='post_cache',
+          content_rowid='rowid',
+          tokenize='trigram'
+        )
+      ''');
+      await customStatement('''
+        CREATE TRIGGER IF NOT EXISTS post_cache_fts_ai AFTER INSERT ON post_cache BEGIN
+          INSERT INTO post_cache_fts(rowid, plain_text, author_name)
+          VALUES (new.rowid, new.plain_text, new.author_name);
+        END
+      ''');
+      await customStatement('''
+        CREATE TRIGGER IF NOT EXISTS post_cache_fts_ad AFTER DELETE ON post_cache BEGIN
+          INSERT INTO post_cache_fts(post_cache_fts, rowid, plain_text, author_name)
+          VALUES ('delete', old.rowid, old.plain_text, old.author_name);
+        END
+      ''');
+      await customStatement('''
+        CREATE TRIGGER IF NOT EXISTS post_cache_fts_au AFTER UPDATE OF plain_text, author_name ON post_cache BEGIN
+          INSERT INTO post_cache_fts(post_cache_fts, rowid, plain_text, author_name)
+          VALUES ('delete', old.rowid, old.plain_text, old.author_name);
+          INSERT INTO post_cache_fts(rowid, plain_text, author_name)
+          VALUES (new.rowid, new.plain_text, new.author_name);
+        END
+      ''');
+    } catch (_) {
+      // Graceful fallback when running against an embedded SQLite without trigram.
     }
   }
 }

@@ -1,0 +1,843 @@
+import 'package:dejavu/core/app.dart';
+import 'package:dejavu/core/avatar_cache.dart';
+import 'package:dejavu/core/forum_image_store.dart';
+import 'package:dejavu/core/network_policy_monitor.dart';
+import 'package:dejavu/core/providers.dart';
+import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/features/feed/feed_row.dart';
+import 'package:dejavu/features/search/unified_search_sheet.dart';
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:drift/drift.dart' hide isNotNull, isNull;
+import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+final class _FakeUnifiedSearchAdapter implements SearchForumAdapter {
+  ForumSearchQuery? lastQuery;
+  bool throwCooldown = false;
+  int resolveCalls = 0;
+
+  @override
+  String get siteId => '4d4y';
+  @override
+  String get displayName => '4D4Y';
+  @override
+  Set<ForumCapability> get capabilities => const <ForumCapability>{
+    ForumCapability.search,
+  };
+  @override
+  Stream<SessionState> get sessionChanges => const Stream<SessionState>.empty();
+  @override
+  Future<Session> login(LoginRequest request) => throw UnimplementedError();
+  @override
+  Future<Session?> restoreSession() async => Session(
+    siteId: '4d4y',
+    userId: '1',
+    username: 'testuser',
+    restoredAt: DateTime.utc(2026, 12, 10),
+  );
+  @override
+  Future<void> logout() async {}
+  @override
+  Future<List<Board>> fetchBoards() async => const <Board>[
+    Board(id: '2', name: 'Discovery'),
+    Board(id: '6', name: 'Buy & Sell'),
+  ];
+  @override
+  Future<ThreadListPage> fetchThreadList(
+    String boardId, {
+    int page = 1,
+    ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
+    TransferProgressCallback? onProgress,
+  }) async => ThreadListPage(
+    boardId: boardId,
+    page: page,
+    totalPages: 1,
+    threads: <ThreadSummary>[
+      ThreadSummary(
+        id: '3479812',
+        boardId: '2',
+        title: '家里换了半自动意式咖啡机三个月真实体验',
+        authorName: 'roast_lab',
+        authorId: '101',
+        createdDate: DateTime.utc(2026, 12, 9),
+        replyCount: 128,
+        viewCount: 4100,
+        lastPostAt: DateTime.utc(2026, 12, 9, 23, 18),
+        lastPosterName: 'bean_hunter',
+      ),
+    ],
+  );
+  @override
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) async => ThreadPage(
+    threadId: threadId,
+    title: '家里换了半自动意式咖啡机三个月真实体验',
+    boardId: '2',
+    page: 1,
+    totalPages: 3,
+    posts: <Post>[
+      Post(
+        id: '75010001',
+        sortKey: 1,
+        floor: 1,
+        authorName: 'roast_lab',
+        authorId: '101',
+        postedAt: DateTime.utc(2026, 12, 9, 19, 20),
+        content: Content(<Block>[
+          TextBlock(<Inline>[
+            const TextRun('半自动意式咖啡机配平刀磨豆机，定时预热 HomeKit 插座真香。'),
+          ]),
+        ]),
+        rawHtml: '<p>raw1</p>',
+        contentHash: 'h1',
+      ),
+    ],
+  );
+
+  @override
+  Future<ForumSearchPage> searchThreads(
+    ForumSearchQuery query, {
+    ForumCancellation? cancellation,
+  }) async {
+    lastQuery = query;
+    if (throwCooldown) {
+      throw const RateLimitedException(
+        '论坛搜索冷却中（18 秒内只能搜索一次），请稍后重试',
+        Duration(seconds: 18),
+      );
+    }
+    if (query.searchType == ForumSearchType.fulltext) {
+      return ForumSearchPage(
+        items: const <ThreadSummary>[],
+        searchType: ForumSearchType.fulltext,
+        totalCount: 8936,
+        postHits: <ForumSearchPostHit>[
+          ForumSearchPostHit(
+            postId: '75011209',
+            title: '装修厨房水电预留清单',
+            snippet: '餐边柜留独立回路摆意式咖啡机非常方便',
+            boardId: '2',
+            boardName: 'Discovery',
+            authorName: 'arch_lin',
+            authorId: '555',
+            replyCount: 76,
+            viewCount: 3290,
+            lastPostAt: DateTime.utc(2026, 12, 10, 9, 14),
+          ),
+        ],
+      );
+    }
+    return ForumSearchPage(
+      items: <ThreadSummary>[
+        ThreadSummary(
+          id: '3478904',
+          boardId: '6',
+          title: '出九五新家用双锅炉意式咖啡机',
+          authorName: 'barista_wu',
+          authorId: '303',
+          createdDate: DateTime.utc(2026, 12, 6),
+          replyCount: 24,
+          viewCount: 1380,
+          lastPostAt: DateTime.utc(2026, 12, 6, 14, 22),
+          lastPosterName: 'barista_wu',
+        ),
+      ],
+      totalCount: 359,
+      searchType: ForumSearchType.title,
+    );
+  }
+
+  @override
+  Future<({String threadId, int? page})?> resolvePostLocation(
+    String postId, {
+    ForumCancellation? cancellation,
+  }) async {
+    resolveCalls++;
+    return (threadId: '3480011', page: 2);
+  }
+
+  @override
+  Uri threadWebUri(String threadId, {String? postId}) =>
+      Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=$threadId');
+  @override
+  Uri? avatarUri(String userId) => null;
+  @override
+  Future<void> close() async {}
+}
+
+void main() {
+  Future<
+    ({
+      AppDependencies deps,
+      _FakeUnifiedSearchAdapter adapter,
+      SharedPreferences prefs,
+    })
+  >
+  createHarness() async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'session_user_id': '1',
+      'session_username': 'testuser',
+      'session_site_id': '4d4y',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final db = DejavuDatabase(NativeDatabase.memory());
+    final adapter = _FakeUnifiedSearchAdapter();
+    final scheduler = RequestScheduler(
+      minSpacing: Duration.zero,
+      maxSpacing: Duration.zero,
+      maxRateLimitRetries: 0,
+    );
+    final repo = ForumRepository(
+      adapter: adapter,
+      db: db,
+      scheduler: scheduler,
+      tradeEnabled: () => true,
+    );
+    final deps = AppDependencies(
+      adapter: adapter,
+      database: db,
+      scheduler: scheduler,
+      repository: repo,
+      prefetcher: Prefetcher(repo),
+      summaryStore: DriftSummaryStore(db),
+      hotRadarStore: DriftHotRadarStore(db),
+      dailyDigestStore: DriftDailyDigestStore(db),
+      usageLedger: DriftUsageLedger(db),
+      cacheEvictor: CacheEvictor(db),
+      historyPruner: HistoryPruner(db),
+      avatarCache: AvatarDiskCache(null),
+      imageStore: ForumImageStore(
+        null,
+        forumBase: Uri.parse('https://www.4d4y.com/forum/'),
+      ),
+      networkPolicy: NetworkPolicyMonitor(
+        check: () async => const [],
+        changes: const Stream.empty(),
+      ),
+      prefs: prefs,
+      secretStore: MemorySecretStore(),
+    );
+
+    // Seed local assets across posts, threads, notes, favorites, footprint, and AI.
+    final now = DateTime.utc(2026, 12, 10, 8).millisecondsSinceEpoch;
+    final content = Content(<Block>[
+      TextBlock(<Inline>[const TextRun('半自动意式咖啡机配平刀磨豆机，定时预热 HomeKit 插座真香。')]),
+    ]);
+    await db
+        .into(db.threadMetaTable)
+        .insert(
+          ThreadMetaTableCompanion.insert(
+            siteId: '4d4y',
+            threadId: '3479812',
+            boardId: '2',
+            title: '家里换了半自动意式咖啡机三个月真实体验',
+            authorName: 'roast_lab',
+            authorId: '101',
+            createdDateMs: now - 86400000,
+            replyCount: const Value<int>(128),
+            viewCount: const Value<int>(4100),
+            lastPostAtMs: now - 1000,
+            lastPosterName: 'bean_hunter',
+            totalPages: const Value<int?>(3),
+            fetchedAtMs: now,
+          ),
+        );
+    await db
+        .into(db.postCacheTable)
+        .insert(
+          PostCacheTableCompanion.insert(
+            siteId: '4d4y',
+            postId: '75010001',
+            threadId: '3479812',
+            sortKey: 1,
+            floor: const Value<int?>(1),
+            authorName: 'roast_lab',
+            authorId: '101',
+            postedAtMs: now - 86400000,
+            rawHtml: '<p>raw1</p>',
+            contentJson: ContentCodec.encode(content),
+            plainText: Value<String>(content.plainText()),
+            parserVersion: 3,
+            contentHash: 'h1',
+            fetchedAtMs: now,
+          ),
+        );
+    await db
+        .into(db.threadPageTable)
+        .insert(
+          ThreadPageTableCompanion.insert(
+            siteId: '4d4y',
+            threadId: '3479812',
+            page: 1,
+            firstSortKey: 1,
+            lastSortKey: 50,
+            postCount: 1,
+            fetchedAtMs: now,
+          ),
+        );
+    await db
+        .into(db.localPostNoteTable)
+        .insert(
+          LocalPostNoteTableCompanion.insert(
+            siteId: '4d4y',
+            threadId: '3479812',
+            postId: '75010001',
+            floor: const Value<int?>(1),
+            page: const Value<int?>(1),
+            boardId: '2',
+            boardName: 'Discovery',
+            threadTitle: '家里换了半自动意式咖啡机三个月真实体验',
+            authorId: '101',
+            authorName: 'roast_lab',
+            postedAtMs: now - 86400000,
+            savedAtMs: now - 5000,
+            updatedAtMs: now - 5000,
+            contentJson: ContentCodec.encode(content),
+            contentHash: 'h1',
+            plainText: content.plainText(),
+            noteText: const Value<String>('顺手配一个 HomeKit 插座'),
+          ),
+        );
+    await db
+        .into(db.forumFavoriteThreadTable)
+        .insert(
+          ForumFavoriteThreadTableCompanion.insert(
+            siteId: '4d4y',
+            threadId: '3479812',
+            title: '家里换了半自动意式咖啡机三个月真实体验',
+            boardId: '2',
+            boardName: 'Discovery',
+            replyCount: const Value<int>(128),
+            syncedAtMs: now,
+          ),
+        );
+    await db
+        .into(db.readStateTable)
+        .insert(
+          ReadStateTableCompanion.insert(
+            siteId: '4d4y',
+            threadId: '3479812',
+            lastReadPostId: const Value<String?>('75010001'),
+            lastReadSortKey: const Value<int?>(1),
+            lastOpenedAtMs: now - 2000,
+          ),
+        );
+    await db
+        .into(db.aiSummaryTable)
+        .insert(
+          AiSummaryTableCompanion.insert(
+            siteId: '4d4y',
+            threadId: '3479812',
+            coveredUntilSortKey: 1,
+            coveredPostCount: 1,
+            summaryMd: '单帖总结：咖啡机配合定时插座体验最佳。',
+            postIdsBySequenceJson: '["75010001"]',
+            model: 'gpt-4o-mini',
+            promptVersion: 1,
+            createdAtMs: now - 1000,
+          ),
+        );
+
+    return (deps: deps, adapter: adapter, prefs: prefs);
+  }
+
+  testWidgets(
+    'Plan A1 UnifiedSearchSurface: local 6-source FTS5 -> remote title/fulltext -> cooldown fallback -> gotopost pid resolution',
+    (tester) async {
+      final h = await createHarness();
+      ThreadSelection? opened;
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(h.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: h.prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+        ],
+      );
+      addTearDown(h.deps.database.close);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        container.dispose();
+        await tester.pump(const Duration(milliseconds: 50));
+      });
+
+      // Compact 320px width + 1.5x textScale zero-overflow check.
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: UnifiedSearchSurface(onOpenThread: (sel) => opened = sel),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+
+      // 1. Typing searches local 6 sources instantly without firing remote search.php.
+      await tester.enterText(
+        find.byKey(const Key('unified_search_input')),
+        '咖啡机',
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+
+      expect(h.adapter.lastQuery, isNull);
+      expect(find.byKey(const Key('search_hit_post_75010001')), findsOneWidget);
+      expect(find.byKey(const Key('search_hit_note_75010001')), findsOneWidget);
+
+      // 2. Scroll to bottom explicit handoff card -> 4D4Y remote search (`search.php`) title track.
+      final handoffFinder = find.byKey(
+        const Key('unified_search_handoff_remote_btn'),
+      );
+      await tester.scrollUntilVisible(
+        handoffFinder,
+        300,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(handoffFinder, findsOneWidget);
+      await tester.tap(handoffFinder);
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+
+      expect(h.adapter.lastQuery?.keyword, '咖啡机');
+      expect(h.adapter.lastQuery?.searchType, ForumSearchType.title);
+      final remoteRowFinder = find.byKey(const Key('remote_thread_3478904'));
+      expect(remoteRowFinder, findsOneWidget);
+      expect(tester.widget(remoteRowFinder), isA<EditorialFeedRow>());
+      // 3. Switch to 4D4Y fulltext (`srchtype=fulltext`) and verify `gotopost.php?pid` jump.
+      await tester.tap(find.byKey(const Key('remote_mode_fulltext')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+
+      expect(h.adapter.lastQuery?.searchType, ForumSearchType.fulltext);
+      expect(find.byKey(const Key('remote_post_75011209')), findsOneWidget);
+
+      // 4. Cooldown triggers transparent fallback banner + local hits.
+      h.adapter.throwCooldown = true;
+      await tester.tap(
+        find.byKey(const Key('unified_search_remote_submit_btn')),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      expect(find.textContaining('冷却'), findsOneWidget);
+      expect(find.textContaining('已透明回退至本地缓存命中'), findsOneWidget);
+
+      // 5. Recover and tap fulltext pid hit -> resolves via gotopost.php and opens thread at ContainingPost.
+      h.adapter.throwCooldown = false;
+      await tester.tap(
+        find.byKey(const Key('unified_search_remote_submit_btn')),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('remote_post_75011209')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      expect(h.adapter.resolveCalls, 1);
+      expect(opened?.threadId, '3480011');
+      expect(opened?.locator, isA<ContainingPost>());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Desktop dual titlebar pills + Ctrl+Shift+F / / open Unified Search + Reader Ctrl+F in-thread find bar with uncached notice',
+    (tester) async {
+      final h = await createHarness();
+      tester.view.physicalSize = const Size(1280, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(h.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: h.prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+        ],
+      );
+      addTearDown(h.deps.database.close);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        container.dispose();
+        await tester.pump(const Duration(milliseconds: 50));
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const DejavuApp(
+            initialLocation: '/',
+            enableWindowControls: false,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // Desktop title bar exposes dual pills: unified search + Ctrl+K command palette.
+      expect(
+        find.byKey(const Key('desktop_titlebar_search_pill')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('desktop_titlebar_command_pill')),
+        findsOneWidget,
+      );
+
+      // Single-key `/` opens Unified Search dialog.
+      await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.byKey(const Key('unified_search_input')), findsOneWidget);
+
+      // Esc closes Unified Search dialog.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('unified_search_input')), findsNothing);
+      // Select thread -> reader contextual find bar is collapsed by default.
+      container
+          .read(selectedThreadProvider.notifier)
+          .select(
+            const ThreadSelection(
+              threadId: '3479812',
+              locator: PageNumber(1),
+              initialTitle: '家里换了半自动意式咖啡机三个月真实体验',
+            ),
+          );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(find.byKey(const Key('reader_find_toggle_btn')), findsOneWidget);
+      expect(find.byKey(const Key('reader_find_input')), findsNothing);
+
+      // Ctrl+F opens in-thread find bar on demand.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const Key('reader_find_input')), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('reader_find_input')), '咖啡机');
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+
+      // Shows honest cached-page boundary notice (1/3 cached) without auto-crawling.
+      expect(find.textContaining('仅检索本帖已缓存 1/3 页'), findsOneWidget);
+      // Promote to global unified search carrying the same keyword.
+      await tester.tap(find.byKey(const Key('reader_find_promote_global_btn')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 120)),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byKey(const Key('unified_search_input')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // Advance past reader spotlight/scroll animation timers cleanly before teardown.
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 200));
+    },
+  );
+
+  testWidgets(
+    '320dp + 1.5x textScale zero-overflow across UnifiedSearchSurface (local/remote/expanded filters) & in-thread find highlight + Arrow/Enter navigation',
+    (tester) async {
+      final h = await createHarness();
+      ThreadSelection? opened;
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(h.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: h.prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+        ],
+      );
+      addTearDown(h.deps.database.close);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        container.dispose();
+        await tester.pump(const Duration(milliseconds: 50));
+      });
+
+      // Extreme narrow mobile: 320dp + 1.5x text scaling.
+      tester.view.physicalSize = const Size(320, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.songYan),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 720),
+                textScaler: TextScaler.linear(1.5),
+              ),
+              child: Scaffold(
+                body: UnifiedSearchSurface(
+                  isDialog: false,
+                  onOpenThread: (sel) => opened = sel,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+
+      // Enter query, switch to remote, verify advanced filters start collapsed then expand cleanly.
+      await tester.enterText(
+        find.byKey(const Key('unified_search_input')),
+        '咖啡机',
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('unified_track_remote')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      // Remote toolbar: Left `[全部筛选 ▾]`, Center `标题 / 全文`, Right `[按末回 ▾]` sort dropdown.
+      expect(find.byKey(const Key('remote_filters_toggle')), findsOneWidget);
+      expect(find.byKey(const Key('remote_mode_toggle')), findsOneWidget);
+      expect(find.byKey(const Key('remote_sort_toggle')), findsOneWidget);
+      expect(find.byKey(const Key('remote_filter_board_all')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('remote_filters_toggle')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('remote_filter_board_all')), findsOneWidget);
+      expect(find.byKey(const Key('remote_filter_days_30')), findsOneWidget);
+      // Sort options live in the dedicated right-side sort dropdown, not inside filter menu.
+      expect(find.byKey(const Key('remote_sort_replies')), findsNothing);
+      await tester.tap(find.byKey(const Key('remote_filter_days_30')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      Navigator.of(
+        tester.element(find.byKey(const Key('remote_filter_days_30'))),
+      ).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(h.adapter.lastQuery?.days, 30);
+
+      // Open right-side sort dropdown and pick "按回复".
+      await tester.tap(find.byKey(const Key('remote_sort_toggle')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('remote_sort_replies')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('remote_sort_replies')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(h.adapter.lastQuery?.sort, ThreadListSort.replies);
+      expect(tester.takeException(), isNull);
+      // Verify local scope order & 2-char short labels: 正文 / 主题 / 笔记 / 收藏 / 足迹 / AI.
+      await tester.tap(find.byKey(const Key('unified_track_local')));
+      await tester.pump();
+      final postX = tester
+          .getTopLeft(find.byKey(const Key('local_scope_post')))
+          .dx;
+      final threadX = tester
+          .getTopLeft(find.byKey(const Key('local_scope_thread')))
+          .dx;
+      final noteX = tester
+          .getTopLeft(find.byKey(const Key('local_scope_note')))
+          .dx;
+      expect(postX, lessThan(threadX));
+      expect(threadX, lessThan(noteX));
+      expect(find.text('正文'), findsWidgets);
+      expect(find.text('主题'), findsWidgets);
+      expect(find.text('笔记'), findsWidgets);
+
+      // Activate highlighted local hit via Enter.
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+      expect(opened?.threadId, '3479812');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Reader in-thread find highlights matching spans in PostContentView and 800px desktop titlebar adapts without overflow',
+    (tester) async {
+      final h = await createHarness();
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(h.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: h.prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+        ],
+      );
+      addTearDown(h.deps.database.close);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        container.dispose();
+        await tester.pump(const Duration(milliseconds: 50));
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const DejavuApp(
+            initialLocation: '/',
+            enableWindowControls: false,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(
+        find.byKey(const Key('desktop_titlebar_search_pill')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('desktop_titlebar_command_pill')),
+        findsOneWidget,
+      );
+
+      // Select thread and run Ctrl+F in-thread search; verify highlighted TextSpan is rendered.
+      container
+          .read(selectedThreadProvider.notifier)
+          .select(
+            const ThreadSelection(
+              threadId: '3479812',
+              locator: PageNumber(1),
+              initialTitle: '家里换了半自动意式咖啡机三个月真实体验',
+            ),
+          );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.enterText(
+        find.byKey(const Key('reader_find_input')),
+        'HomeKit',
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+
+      // Verify PostContentView renders a highlighted TextSpan for 'HomeKit' with accentPrimary fill.
+      final richTexts = tester
+          .widgetList<Text>(find.byType(Text))
+          .where((t) => t.textSpan != null);
+      var foundHighlightedSpan = false;
+      for (final rt in richTexts) {
+        rt.textSpan!.visitChildren((span) {
+          if (span is TextSpan &&
+              span.text == 'HomeKit' &&
+              span.style?.backgroundColor != null) {
+            foundHighlightedSpan = true;
+          }
+          return true;
+        });
+      }
+      expect(foundHighlightedSpan, isTrue);
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 200));
+    },
+  );
+}

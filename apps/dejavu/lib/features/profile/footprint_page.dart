@@ -13,6 +13,7 @@ import '../../core/providers.dart';
 import '../collections/archive_toolbar_widgets.dart';
 import '../compose/editorial_composer.dart';
 import '../feed/feed_row.dart';
+import '../search/contextual_find_bar.dart';
 
 enum _DraftSort { recentUpdated, createdTime }
 
@@ -44,6 +45,7 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   String _searchQuery = '';
+  bool _findBarOpen = false;
 
   // Tab 0 (阅读足迹) state
   bool _newRepliesOnly = false;
@@ -79,9 +81,26 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
   ({String message, VoidCallback? onUndo, String? actionLabel})? _toast;
   Timer? _toastTimer;
 
+  void _openFindBar() {
+    if (!_findBarOpen) setState(() => _findBarOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocus.requestFocus();
+    });
+  }
+
+  void _closeFindBar() {
+    if (!_findBarOpen) return;
+    _searchFocus.unfocus();
+    setState(() => _findBarOpen = false);
+  }
+
   bool _handleEscape() {
     if (_searchFocus.hasFocus) {
       _searchFocus.unfocus();
+      return true;
+    }
+    if (_findBarOpen) {
+      _closeFindBar();
       return true;
     }
     if (_searchQuery.isNotEmpty) {
@@ -103,6 +122,7 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
     _applyLaunchIntentIfAny();
     _keyboardHandle = ref.read(collectionsKeyboardHandleProvider);
     _keyboardHandle.handleEscape = _handleEscape;
+    _keyboardHandle.openFindBar = _openFindBar;
     _readSub = ref.read(profileStatsStoreProvider).readingChanges.listen((_) {
       if (mounted) {
         unawaited(_load());
@@ -164,6 +184,7 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
   void dispose() {
     if (_keyboardHandle.handleEscape == _handleEscape) {
       _keyboardHandle.handleEscape = null;
+      _keyboardHandle.openFindBar = null;
     }
     _toastTimer?.cancel();
     unawaited(_readSub?.cancel());
@@ -656,19 +677,44 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                       ? footprintBadgeLabel
                       : '永不淘汰 · ${_allDrafts.length}',
                 ),
-                EditorialArchiveSearchBar(
-                  fieldKey: const Key('footprint_search_field'),
-                  clearKey: const Key('footprint_search_clear'),
-                  controller: _searchCtrl,
-                  focusNode: _searchFocus,
-                  query: _searchQuery,
-                  hintText: '搜索读过的标题、作者、末回人或本地草稿…',
-                  onChanged: (value) {
-                    setState(() => _searchQuery = value);
-                    unawaited(_load(reset: true));
-                  },
-                  onClear: _clearSearch,
-                ),
+                if (_findBarOpen)
+                  EditorialContextualFindBar(
+                    scopeLabel: '足迹/草稿',
+                    fieldKey: const Key('footprint_search_field'),
+                    clearKey: const Key('footprint_search_clear'),
+                    closeKey: const Key('footprint_search_close'),
+                    promoteKey: const Key('footprint_search_promote_global'),
+                    controller: _searchCtrl,
+                    focusNode: _searchFocus,
+                    query: _searchQuery,
+                    hintText: '筛选读过的标题、作者、末回人或本地草稿…',
+                    statusText: hasQuery
+                        ? '${_activeTab == 0 ? footprintCount : drafts.length} 项'
+                        : null,
+                    onChanged: (value) {
+                      setState(() => _searchQuery = value);
+                      unawaited(_load(reset: true));
+                    },
+                    onClear: _clearSearch,
+                    onClose: _closeFindBar,
+                    onPromoteToGlobalSearch: () => ref
+                        .read(globalSearchLauncherProvider)
+                        .openSearch
+                        ?.call(initialQuery: _searchQuery.trim()),
+                  )
+                else if (hasQuery)
+                  EditorialActiveFilterReminderStrip(
+                    scopeLabel: '足迹/草稿',
+                    query: _searchQuery.trim(),
+                    resultSummary:
+                        '${_activeTab == 0 ? footprintCount : drafts.length} 项',
+                    onEdit: _openFindBar,
+                    onClear: _clearSearch,
+                    onPromoteToGlobalSearch: () => ref
+                        .read(globalSearchLauncherProvider)
+                        .openSearch
+                        ?.call(initialQuery: _searchQuery.trim()),
+                  ),
                 _buildDualTabs(
                   tokens,
                   type,
@@ -1382,6 +1428,20 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                 ),
               ],
             ),
+          ),
+          const SizedBox(width: 6),
+          EditorialSearchAnchorButton(
+            buttonKey: const Key('footprint_find_toggle_btn'),
+            active: _findBarOpen,
+            hasActiveQuery: _searchQuery.trim().isNotEmpty,
+            tooltip: '在足迹与草稿中查找 (Ctrl+F)',
+            onPressed: () {
+              if (_findBarOpen) {
+                _closeFindBar();
+              } else {
+                _openFindBar();
+              }
+            },
           ),
         ],
       ),

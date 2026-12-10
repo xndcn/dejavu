@@ -24,6 +24,7 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
     required this.intelligenceHubBuilder,
     required this.settingsBuilder,
     required this.onOpenCommandPalette,
+    this.onOpenUnifiedSearch,
     required this.onMobileOpenThread,
     super.key,
     this.onOpenShortcutsCheatsheet,
@@ -39,6 +40,7 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
   final WidgetBuilder intelligenceHubBuilder;
   final WidgetBuilder settingsBuilder;
   final VoidCallback onOpenCommandPalette;
+  final VoidCallback? onOpenUnifiedSearch;
   final VoidCallback? onOpenShortcutsCheatsheet;
   final void Function(ThreadSelection selection) onMobileOpenThread;
   final bool hideMobileChrome;
@@ -94,6 +96,7 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
             children: <Widget>[
               DejavuDesktopTitleBar(
                 onOpenCommandPalette: onOpenCommandPalette,
+                onOpenUnifiedSearch: onOpenUnifiedSearch,
                 onOpenShortcutsCheatsheet: onOpenShortcutsCheatsheet,
                 onToggleTheme: () => ref
                     .read(appSettingsProvider.notifier)

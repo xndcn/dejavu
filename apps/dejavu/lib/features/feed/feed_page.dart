@@ -15,6 +15,7 @@ import '../../core/providers.dart';
 import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/ai_task_companion_widgets.dart';
 import '../compose/editorial_composer.dart';
+import '../search/contextual_find_bar.dart';
 import 'feed_row.dart';
 import 'feed_velocity.dart';
 import 'feed_velocity_widgets.dart';
@@ -1466,40 +1467,67 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                                 ),
                         ),
                         const SizedBox(width: 6),
-                        if (_stickyThreads.isNotEmpty) ...<Widget>[
-                          _MastheadActionPill(
-                            key: const Key('feed_pinned_toggle'),
-                            icon: FLucideIcons.pin,
-                            label: '置顶 ${_stickyThreads.length}',
-                            active: _pinnedExpanded,
-                            trailingIcon: _pinnedExpanded
-                                ? FLucideIcons.chevronUp
-                                : FLucideIcons.chevronDown,
-                            onTap: () {
-                              unawaited(HapticFeedback.selectionClick());
-                              setState(
-                                () => _pinnedExpanded = !_pinnedExpanded,
-                              );
-                            },
-                          ),
-                          const SizedBox(width: 6),
-                        ],
-                        _unreadToggle(unreadOnly, tokens),
-                        if (ref.read(forumAdapterProvider)
-                            is WritableForumAdapter) ...<Widget>[
-                          const SizedBox(width: 6),
-                          Tooltip(
-                            message: '发布新主题 (Shift+N)',
-                            child: _MastheadActionPill(
-                              key: const Key('feed_new_thread_button'),
-                              icon: FLucideIcons.penLine,
-                              label: '发帖',
-                              active: false,
-                              onTap: () {
-                                unawaited(HapticFeedback.selectionClick());
-                                unawaited(_openNewThreadComposer());
-                              },
+                        Flexible(
+                          flex: 0,
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                if (_stickyThreads.isNotEmpty) ...<Widget>[
+                                  _MastheadActionPill(
+                                    key: const Key('feed_pinned_toggle'),
+                                    icon: FLucideIcons.pin,
+                                    label: '置顶 ${_stickyThreads.length}',
+                                    active: _pinnedExpanded,
+                                    trailingIcon: _pinnedExpanded
+                                        ? FLucideIcons.chevronUp
+                                        : FLucideIcons.chevronDown,
+                                    onTap: () {
+                                      unawaited(
+                                        HapticFeedback.selectionClick(),
+                                      );
+                                      setState(
+                                        () =>
+                                            _pinnedExpanded = !_pinnedExpanded,
+                                      );
+                                    },
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
+                                _unreadToggle(unreadOnly, tokens),
+                                if (ref.read(forumAdapterProvider)
+                                    is WritableForumAdapter) ...<Widget>[
+                                  const SizedBox(width: 6),
+                                  Tooltip(
+                                    message: '发布新主题 (Shift+N)',
+                                    child: _MastheadActionPill(
+                                      key: const Key('feed_new_thread_button'),
+                                      icon: FLucideIcons.penLine,
+                                      label: '发帖',
+                                      active: false,
+                                      onTap: () {
+                                        unawaited(
+                                          HapticFeedback.selectionClick(),
+                                        );
+                                        unawaited(_openNewThreadComposer());
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
+                          ),
+                        ),
+                        if (!widget.isWide) ...<Widget>[
+                          const SizedBox(width: 6),
+                          EditorialSearchAnchorButton(
+                            buttonKey: const Key('feed_search_anchor_btn'),
+                            tooltip: '统一搜索',
+                            onPressed: () => ref
+                                .read(globalSearchLauncherProvider)
+                                .openSearch
+                                ?.call(),
                           ),
                         ],
                         if (widget.isWide) ...<Widget>[

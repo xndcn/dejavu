@@ -343,7 +343,7 @@ void main() {
 
       final db = DejavuDatabase(NativeDatabase(file));
       addTearDown(db.close);
-      expect(db.schemaVersion, 15);
+      expect(db.schemaVersion, 16);
 
       final store = DriftSummaryStore(db);
       final legacy = await store.load('4d4y', 't_v8');
@@ -456,7 +456,7 @@ void main() {
 
       // Upgrade to v12 (includes v10 -> v11 watchlist migration).
       var db = DejavuDatabase(NativeDatabase(file));
-      expect(db.schemaVersion, 15);
+      expect(db.schemaVersion, 16);
       final artifactStore = DriftLivingArtifactStore(db);
       final migrated = await artifactStore.listPinnedDossiers('4d4y');
       expect(migrated, hasLength(1));
@@ -912,6 +912,12 @@ final class _StubSearchAdapter implements SearchForumAdapter {
       totalCount: 1,
     );
   }
+
+  @override
+  Future<({String threadId, int? page})?> resolvePostLocation(
+    String postId, {
+    ForumCancellation? cancellation,
+  }) async => null;
 
   @override
   Uri threadWebUri(String threadId, {String? postId}) =>

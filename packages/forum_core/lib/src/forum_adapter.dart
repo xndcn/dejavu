@@ -1,6 +1,7 @@
 import 'compose.dart';
 import 'favorites.dart';
 import 'models.dart';
+import 'trade_signal.dart';
 import 'user_profile.dart';
 
 typedef TransferProgressCallback = void Function(int received, int total);
@@ -170,6 +171,12 @@ abstract interface class UserProfileAdapter implements ForumAdapter {
   Uri userProfileWebUri(String userId);
 }
 
+/// Remote search target mode supported by Discuz! 7.2 `search.php`.
+enum ForumSearchType { title, fulltext }
+
+/// Thread filter mode for remote search (`srchfilter`).
+enum ForumSearchFilter { all, digest, top }
+
 /// Parameters for remote forum keyword search.
 final class ForumSearchQuery {
   const ForumSearchQuery({
@@ -177,6 +184,9 @@ final class ForumSearchQuery {
     this.boardId,
     this.days = 90,
     this.sort = ThreadListSort.lastPost,
+    this.searchType = ForumSearchType.title,
+    this.filter = ForumSearchFilter.all,
+    this.authorName,
     this.pagePath,
   });
 
@@ -184,7 +194,42 @@ final class ForumSearchQuery {
   final String? boardId;
   final int days;
   final ThreadListSort sort;
+  final ForumSearchType searchType;
+  final ForumSearchFilter filter;
+  final String? authorName;
   final String? pagePath;
+}
+
+/// A full-text post hit returned by remote forum search (e.g. Discuz! 7.2
+/// `search.php?srchtype=fulltext` `div.sp_list` cards linking to `gotopost.php?pid=...`).
+final class ForumSearchPostHit {
+  const ForumSearchPostHit({
+    required this.postId,
+    required this.title,
+    required this.snippet,
+    required this.boardId,
+    required this.boardName,
+    required this.authorName,
+    required this.authorId,
+    required this.replyCount,
+    required this.viewCount,
+    required this.lastPostAt,
+    this.threadId,
+    this.tradeSignal,
+  });
+
+  final String postId;
+  final String? threadId;
+  final String title;
+  final String snippet;
+  final String boardId;
+  final String boardName;
+  final String authorName;
+  final String authorId;
+  final int replyCount;
+  final int viewCount;
+  final DateTime lastPostAt;
+  final TradeSignal? tradeSignal;
 }
 
 /// Paginated remote keyword search response.
@@ -192,18 +237,31 @@ final class ForumSearchPage {
   const ForumSearchPage({
     required this.items,
     required this.totalCount,
+    this.postHits = const <ForumSearchPostHit>[],
+    this.searchType = ForumSearchType.title,
     this.nextPagePath,
   });
 
   final List<ThreadSummary> items;
+  final List<ForumSearchPostHit> postHits;
+  final ForumSearchType searchType;
   final int totalCount;
   final String? nextPagePath;
+
+  bool get isEmpty => items.isEmpty && postHits.isEmpty;
 }
 
 /// Optional remote keyword search contract for adapters supporting forum-side search.
 abstract interface class SearchForumAdapter implements ForumAdapter {
   Future<ForumSearchPage> searchThreads(
     ForumSearchQuery query, {
+    ForumCancellation? cancellation,
+  });
+
+  /// Resolves a post ID (e.g., from full-text search `gotopost.php?pid=...`)
+  /// into its owning thread ID and optional page number.
+  Future<({String threadId, int? page})?> resolvePostLocation(
+    String postId, {
     ForumCancellation? cancellation,
   });
 }

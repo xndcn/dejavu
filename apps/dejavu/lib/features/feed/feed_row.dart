@@ -77,6 +77,7 @@ class EditorialFeedRow extends StatefulWidget {
     this.showFavoriteIndicator = true,
     this.onToggleFavorite,
     this.swipeEndActionOverride,
+    this.highlightQuery,
   });
 
   final ThreadSummary thread;
@@ -117,6 +118,7 @@ class EditorialFeedRow extends StatefulWidget {
   final bool showFavoriteIndicator;
   final VoidCallback? onToggleFavorite;
   final SwipeActionConfig? swipeEndActionOverride;
+  final String? highlightQuery;
   @override
   State<EditorialFeedRow> createState() => _EditorialFeedRowState();
 }
@@ -224,6 +226,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                       thread: widget.thread,
                       readState: widget.readState,
                       boardBadgeLabel: widget.boardBadgeLabel,
+                      highlightQuery: widget.highlightQuery,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -978,12 +981,14 @@ class _ThreadHeadline extends StatelessWidget {
     required this.readState,
     required this.trade,
     this.boardBadgeLabel,
+    this.highlightQuery,
   });
   final TradeSignal? trade;
 
   final ThreadSummary thread;
   final ThreadReadVisualState readState;
   final String? boardBadgeLabel;
+  final String? highlightQuery;
 
   static final _cjkGlyph = RegExp(
     r'[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]',
@@ -1076,13 +1081,11 @@ class _ThreadHeadline extends StatelessWidget {
                         ),
                       ),
                     ),
-                  TextSpan(
-                    text: thread.title,
-                    style: sold
-                        ? const TextStyle(
-                            decoration: TextDecoration.lineThrough,
-                          )
-                        : null,
+                  ..._buildTitleSpans(
+                    title: thread.title,
+                    query: highlightQuery,
+                    sold: sold,
+                    tokens: tokens,
                   ),
                 ],
               ),
@@ -1134,6 +1137,66 @@ class _ThreadHeadline extends StatelessWidget {
         ],
       ],
     );
+  }
+
+  static List<InlineSpan> _buildTitleSpans({
+    required String title,
+    required String? query,
+    required bool sold,
+    required DejavuThemeTokens tokens,
+  }) {
+    final soldStyle = sold
+        ? const TextStyle(decoration: TextDecoration.lineThrough)
+        : null;
+    final terms = (query ?? '')
+        .trim()
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    if (terms.isEmpty || title.isEmpty) {
+      return <InlineSpan>[TextSpan(text: title, style: soldStyle)];
+    }
+    final lower = title.toLowerCase();
+    final spans = <InlineSpan>[];
+    final hlStyle = TextStyle(
+      color: tokens.accentPrimary,
+      backgroundColor: tokens.accentPrimarySoft,
+      fontWeight: FontWeight.w700,
+      decoration: sold ? TextDecoration.lineThrough : null,
+    );
+    var cursor = 0;
+    while (cursor < title.length) {
+      var bestIdx = -1;
+      var bestLen = 0;
+      for (final term in terms) {
+        final idx = lower.indexOf(term, cursor);
+        if (idx != -1 &&
+            (bestIdx == -1 ||
+                idx < bestIdx ||
+                (idx == bestIdx && term.length > bestLen))) {
+          bestIdx = idx;
+          bestLen = term.length;
+        }
+      }
+      if (bestIdx == -1 || bestLen == 0) {
+        spans.add(TextSpan(text: title.substring(cursor), style: soldStyle));
+        break;
+      }
+      if (bestIdx > cursor) {
+        spans.add(
+          TextSpan(text: title.substring(cursor, bestIdx), style: soldStyle),
+        );
+      }
+      spans.add(
+        TextSpan(
+          text: title.substring(bestIdx, bestIdx + bestLen),
+          style: hlStyle,
+        ),
+      );
+      cursor = bestIdx + bestLen;
+    }
+    return spans;
   }
 }
 

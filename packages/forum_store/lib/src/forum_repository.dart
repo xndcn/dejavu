@@ -1385,6 +1385,42 @@ class ForumRepository {
     );
   }
 
+  /// preserving explicit separation between the local and remote tracks in UI.
+  Future<ForumSearchPage> searchForumRemoteOnly(
+    ForumSearchQuery query, {
+    ForumCancellation? cancellation,
+  }) async {
+    final source = adapter;
+    if (source is! SearchForumAdapter) {
+      throw const ParseException('当前论坛适配器暂不支持远端搜索');
+    }
+    return scheduler.schedule(
+      () => source.searchThreads(query, cancellation: cancellation),
+      cancellation: cancellation,
+    );
+  }
+
+  /// Resolves a remote post ID (`gotopost.php?pid=...`) into `(threadId, page)`.
+  Future<({String threadId, int? page})?> resolveRemotePostLocation(
+    String postId, {
+    ForumCancellation? cancellation,
+  }) async {
+    // Fast-path: check local post_cache first (zero network).
+    final cached =
+        await (db.select(db.postCacheTable)
+              ..where((t) => t.siteId.equals(siteId) & t.postId.equals(postId)))
+            .getSingleOrNull();
+    if (cached != null) {
+      return (threadId: cached.threadId, page: null);
+    }
+    final source = adapter;
+    if (source is! SearchForumAdapter) return null;
+    return scheduler.schedule(
+      () => source.resolvePostLocation(postId, cancellation: cancellation),
+      cancellation: cancellation,
+    );
+  }
+
   /// Loads stat snapshots for velocity calculation in Hot Radar.
   Future<Map<String, List<ThreadStatPoint>>> loadStatSnapshots(
     List<String> threadIds, {
@@ -1785,6 +1821,7 @@ class ForumRepository {
                     : Value(jsonEncode(post.authorPreview!.toJson())),
                 rawHtml: post.rawHtml,
                 contentJson: ContentCodec.encode(post.content),
+                plainText: Value<String>(post.content.plainText()),
                 parserVersion: parserVersion,
                 contentHash: post.contentHash,
                 changedAtMs: Value<int?>(
@@ -1974,6 +2011,7 @@ class ForumRepository {
           .write(
             PostCacheTableCompanion(
               contentJson: Value<String>(encoded),
+              plainText: Value<String>(reparsed.content.plainText()),
               contentHash: Value<String>(reparsed.contentHash),
               parserVersion: Value<int>(activeReparser.currentParserVersion),
               editedAtMs: Value<int?>(

@@ -52,10 +52,9 @@
 
 ## 远端关键词搜索（`SearchForumAdapter`）
 
-- [forum_adapter.dart](../../packages/forum_core/lib/src/forum_adapter.dart) 定义 `ForumSearchQuery`、`ForumSearchPage` 与可选契约 `SearchForumAdapter`（并补充 `ForumCapability.search`）。
-- [Discuz7Adapter.searchThreads](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 与 [DiscuzSearchParser](../../packages/discuz7_adapter/lib/src/search_parser.dart) 复用 `search.php`：首次检索拉取/复用会话 `formhash`，将 `srchtxt` / `srchfid` / `srchfrom` / `orderby` 按 GBK 表单编码提交，自动跟随服务端 `meta[http-equiv="refresh"]` / `searchid` 跳转，后续分页直接沿用 `pagePath`，并在 Isolate 中解析标题、版块、作者、回复/查看、末回时间与买卖区交易信号。
-- 遇到 Discuz! 7.2 典型冷却提示（如“您在 X 秒内只能进行一次搜索”）时解析冷却秒数并抛出类型化 `RateLimitedException(retryAfter)`，遇到无匹配结果返回空 `ForumSearchPage`；绝不绕过反爬/CAPTCHA，全链路支持 `ForumCancellation` 取消。[回归测试](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart)
-
+- [forum_adapter.dart](../../packages/forum_core/lib/src/forum_adapter.dart) 定义 `ForumSearchType`（`title` / `fulltext`）、`ForumSearchFilter`（`all` / `digest` / `top`）、`ForumSearchQuery`、`ForumSearchPostHit`、`ForumSearchPage` 与可选契约 `SearchForumAdapter`（`searchThreads` 与 `resolvePostLocation`）。
+- [Discuz7Adapter.searchThreads](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 与 [DiscuzSearchParser](../../packages/discuz7_adapter/lib/src/search_parser.dart) 复用 `search.php`：首次检索拉取/复用会话 `formhash`，按 GBK 表单编码以 `followRedirects: false` POST 提交 `srchtxt` / `srchtype` / `srchuname` / `srchfilter` / `srchfid[]` / `srchfrom` / `orderby`，显式校验同源后以 GET 跟随 4D4Y 的 HTTP 302 `Location`（绕开 Dart `HttpClient` 不自动跟随 POST 302 导致空响应的问题），并兼容服务端 `meta[http-equiv="refresh"]` / `searchid` 跳转，后续分页直接沿用 `pagePath`；同时支持标题行（`table.datatable tbody tr`）与帖子全文卡片（`div.sp_list`，含正文摘要与 `gotopost.php?pid=...`），并由 `resolvePostLocation` 解析 `gotopost.php?pid=...` 重定向目标 `(threadId, page)`。
+- 遇到 Discuz! 7.2 典型冷却提示（如“您在 X 秒内只能进行一次搜索”）时解析冷却秒数并抛出类型化 `RateLimitedException(retryAfter)`，遇到无匹配结果返回空 `ForumSearchPage`；绝不绕过反爬/CAPTCHA，全链路支持 `ForumCancellation` 取消。新增 5 套真实脱敏 GBK 样本（`d-search-form.html`、`d-search-title-results.html`、`d-search-fid6-cn.html`、`d-search-fulltext-cn.html`、`d-search-empty.html`）连同既有分页样本经 [适配器测试](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart) 与 `scrub_fixture.dart --verify` 验证。
 ## 远端主题收藏（`FavoriteForumAdapter`）
 
 - [favorites.dart](../../packages/forum_core/lib/src/favorites.dart) 与 [forum_adapter.dart](../../packages/forum_core/lib/src/forum_adapter.dart) 定义 `ForumCapability.favorites`、`FavoriteForumAdapter`、`FavoriteThreadEntry`、`FavoriteThreadsPage`、`LocalPostNote` 及 `LocalPostNoteLiveStatus`。

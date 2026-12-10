@@ -33,6 +33,13 @@ const _expectedFixtures = <String>[
   'd-space-141634.html',
   'd-user-threads-141634.html',
   'd-favorites-thread.html',
+  'd-search-form.html',
+  'd-search-results-p1.html',
+  'd-search-results-p2.html',
+  'd-search-title-results.html',
+  'd-search-fid6-cn.html',
+  'd-search-fulltext-cn.html',
+  'd-search-empty.html',
   'logging.html',
   'login-result.html',
 ];
