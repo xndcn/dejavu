@@ -355,16 +355,6 @@ void main() {
         (await source.cachedCandidates()).map((t) => t.boardId),
         isNot(contains('child')),
       );
-      final recap = DailyRecapService.readingStats([
-        const EditionSource('a', 'child', 'A'),
-        const EditionSource('b', 'photo', 'B'),
-      ], 12);
-      expect(recap, {
-        'seconds': 12,
-        'count': 2,
-        'board:child': 1,
-        'board:photo': 1,
-      });
     },
   );
 

@@ -440,4 +440,75 @@ void main() {
       expect(seenPaths, ['/v1/chat/completions']);
     },
   );
+
+  test(
+    'retries without temperature when Responses API rejects temperature',
+    () async {
+      final seenTemps = <Object?>[];
+      handler = (req) async {
+        final rawBody = await utf8.decodeStream(req);
+        final body = jsonDecode(rawBody) as Map<String, dynamic>;
+        seenTemps.add(body['temperature']);
+        if (body.containsKey('temperature')) {
+          req.response.statusCode = 400;
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(
+            jsonEncode(<String, Object?>{
+              'error': <String, Object?>{
+                'message':
+                    'Unsupported parameter: temperature is not supported with this model.',
+              },
+            }),
+          );
+          await req.response.close();
+          return;
+        }
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(
+          jsonEncode(<String, Object?>{
+            'id': 'resp_1',
+            'object': 'response',
+            'created_at': 1700000000,
+            'status': 'completed',
+            'model': 'gpt-6.1-terra',
+            'output': <Map<String, Object?>>[
+              <String, Object?>{
+                'type': 'message',
+                'id': 'msg_1',
+                'status': 'completed',
+                'role': 'assistant',
+                'content': <Map<String, Object?>>[
+                  <String, Object?>{
+                    'type': 'output_text',
+                    'text': '{"ok":true}',
+                    'annotations': <Object?>[],
+                  },
+                ],
+              },
+            ],
+            'usage': <String, Object?>{
+              'input_tokens': 10,
+              'output_tokens': 5,
+              'total_tokens': 15,
+            },
+          }),
+        );
+        await req.response.close();
+      };
+
+      final provider = OpenAiCompatibleProvider(
+        apiKey: 'sk-test',
+        baseUrl: baseUrl,
+        model: 'gpt-6.1-terra',
+        apiMode: LlmApiMode.responses,
+      );
+      addTearDown(provider.close);
+
+      final res = await provider.chat(const [
+        LlmMessage.user('hi'),
+      ], opts: const LlmOptions(temperature: 0.2));
+      expect(res.text, '{"ok":true}');
+      expect(seenTemps, [0.2, null]);
+    },
+  );
 }

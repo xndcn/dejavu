@@ -1,10 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:forum_core/forum_core.dart';
 
 import 'agent_tools.dart';
 import 'citations.dart';
+import 'daily_catchup.dart';
+import 'daily_catchup_pipeline.dart';
 import 'editorial_request.dart';
 import 'followup_stream_filter.dart';
 import 'intelligence_source.dart';
@@ -12,6 +13,7 @@ import 'living_artifact.dart';
 import 'llm_provider.dart';
 import 'llm_trace.dart';
 import 'openai_compatible_provider.dart';
+import 'progress.dart';
 import 'prompt_registry.dart';
 import 'step_ledger.dart';
 import 'stores.dart';
@@ -21,8 +23,8 @@ import 'vfs/vfs_toolset.dart';
 import 'web_tools.dart';
 
 /// Unified AI-Native Forum Research Agent powering:
-/// - Today's Live Chronicle incremental updates (`runDailyDelta`)
-/// - Historical Daily Chronicle & conditional Personal Recap (`runHistoricalDaily`)
+/// - Today's Catchup Cards + Topic Folding (`runDailyCatchup` / `regenerateCatchupCard` / `discardCatchupEdition`)
+/// - Past-Day Frozen Recap (`runDayRecap`)
 /// - Grounded Daily Artifact Follow-up Q&A & AI Search (`askArtifact` / `askForumGlobal`)
 /// - Member Dossier AI Profile & Q&A (`runMemberProfile` / `runMemberProfileQa`)
 /// - Obsidian-compatible Markdown export (`exportArtifactToMarkdown`)
@@ -54,709 +56,62 @@ class ForumResearchAgent {
     return null;
   }
 
-  /// Runs an incremental update for today's Daily Chronicle (`daily:<today>`)
-  /// using the 2-stage Triage-to-Editorial Funnel (Plan B):
-  /// - Stage 0 (zero-token): syncs all intelligence boards, runs `getBoardDelta`
-  ///   with `prevMaxTid` & cross-edition reply-count dedup, and builds the full
-  ///   deduplicated candidate catalog.
-  /// - Stage 1 (semantic triage, 100% title coverage): compacts all candidates
-  ///   (sharded by board when > 150) and asks `dailyTriage` for JSON selection +
-  ///   deep-read targets + clusters, with deterministic local fallback on parse
-  ///   errors.
-  /// - Stage 2 (deep read & editorial prose): hands the shortlisted candidates
-  ///   and clusters to the chief-editor agent (`dailyDelta`) under the same
-  ///   parent `AiRunTrace` (`runId`) and persists both the edition and the
-  ///   zero-token `scannedCatalog`.
-  Future<LivingArtifact> runDailyDelta({
+  DailyCatchupPipeline get _catchupPipeline => DailyCatchupPipeline(
+    request: request,
+    store: store,
+    forum: forum,
+    prompts: prompts,
+    clock: clock,
+  );
+
+  /// Runs today's manual "追平" pipeline (§4.1):
+  /// Stage 0 sync/filter (zero token) -> Stage 1 triage & topics ->
+  /// Stage 2 per-thread catchup cards (concurrency 2, cached, validated).
+  Future<LivingArtifact> runDailyCatchup({
     String? dateKey,
-    bool webSearchEnabled = false,
     LlmCancelToken? cancelToken,
-    StepLedgerCallback? onLedger,
-    void Function(String delta)? onDelta,
-    bool Function(String toolName)? onToolSkipRequested,
-  }) async {
-    final token = cancelToken ?? LlmCancelToken();
-    token.check();
+    ProgressCallback? onProgress,
+    void Function(CatchupEdition partialEdition)? onEditionUpdate,
+  }) => _catchupPipeline.runDailyCatchup(
+    dateKey: dateKey,
+    cancelToken: cancelToken,
+    onProgress: onProgress,
+    onEditionUpdate: onEditionUpdate,
+  );
 
-    final nowLocal = clock().toLocal();
-    final targetDate = dateKey ?? localDateKey(nowLocal);
-    final artifactId = LivingArtifact.dailyId(targetDate);
-    final existing = await store.load(forum.siteId, artifactId);
-    final nowMs = nowLocal.toUtc().millisecondsSinceEpoch;
-
-    final prevWatermarkMs = existing != null && existing.watermarkMs > 0
-        ? existing.watermarkMs
-        : nowLocal
-              .subtract(const Duration(hours: 12))
-              .toUtc()
-              .millisecondsSinceEpoch;
-    final fromLocal = DateTime.fromMillisecondsSinceEpoch(
-      prevWatermarkMs,
-      isUtc: true,
-    ).toLocal();
-    final windowLabel =
-        '${_hm(fromLocal)} → ${_hm(nowLocal)} · ${_periodLabel(nowLocal.hour)}增量';
-
-    final prevMaxTid = existing?.watermarkMaxTid;
-    final prevReportedReplies = _extractPreviouslyReportedReplyCounts(existing);
-
-    final effortLabel = _explicitEffortLabel;
-    final ledger = AiStepLedgerController(
-      onSnapshot: onLedger,
-      effortLabel: effortLabel,
-    );
-    final genkitProvider = request.provider is GenkitCapableProvider
-        ? request.provider as GenkitCapableProvider
-        : null;
-    final runTrace = AiRunTraceController(
-      observer: genkitProvider?.traceObserver,
-      runId: generateAiRunId(prefix: AiFeature.dailyChronicle.name),
-      feature: AiFeature.dailyChronicle.name,
-      title: '今日活版增量 · ${_hm(nowLocal)}',
-      model: request.model,
-      scrub: request.provider is OpenAiCompatibleProvider
-          ? (request.provider as OpenAiCompatibleProvider).redactSecrets
-          : null,
-    );
-
-    try {
-      // ---- Stage 0: Zero-Token High-Recall Board Delta Scan ----
-      final scanWatch = Stopwatch()..start();
-      final scanStartedAt = DateTime.now().toUtc();
-      final scanStepId = ledger.startStep(
-        phase: AiRunPhase.tooling,
-        title: '正在同步并扫描版块增量',
-        detail: '拉取各版块时间窗发帖与热帖目录…',
-        toolName: 'forum_sync',
-      );
-      final delta = await forum.getBoardDelta(
-        since: DateTime.fromMillisecondsSinceEpoch(
-          prevWatermarkMs,
-          isUtc: true,
-        ),
-        minVelocity: 1.5,
-        prevMaxTid: prevMaxTid,
-        previouslyReportedReplyCounts: prevReportedReplies,
-        limit: 250,
-        cancelToken: token,
-      );
-      scanWatch.stop();
-
-      final candidates = _buildDeltaCandidates(delta);
-      final scanSummary =
-          '扫入 ${delta.totalScanned} 帖 · 真新 ${delta.totalNew} · 飙升 ${delta.totalSurging} · 追更 ${delta.totalUpdatedRead}${delta.offlineDegraded ? '（离线快照）' : ''}';
-      ledger.updateStep(
-        scanStepId,
-        status: AiStepStatus.done,
-        detail: scanSummary,
-        durationMs: scanWatch.elapsedMilliseconds,
-        artifacts: <String>[
-          '扫入 ${delta.totalScanned}',
-          '真新 ${delta.totalNew}',
-          '飙升 ${delta.totalSurging}',
-          '追更 ${delta.totalUpdatedRead}',
-        ],
-      );
-      runTrace.recordStage(
-        name: 'Stage 0 · 本地增量扫描',
-        durationMs: scanWatch.elapsedMilliseconds,
-        status: 'ok',
-        summary: scanSummary,
-        startedAt: scanStartedAt,
-        metrics: <String, Object?>{
-          'totalScanned': delta.totalScanned,
-          'totalNew': delta.totalNew,
-          'totalSurging': delta.totalSurging,
-          'totalUpdatedRead': delta.totalUpdatedRead,
-          'candidatesCount': candidates.length,
-          'offlineDegraded': delta.offlineDegraded,
-          'prevMaxTid': prevMaxTid,
-          'maxObservedTid': delta.maxObservedTid,
-        },
-      );
-
-      final latestMaxTid = _maxTidOf(prevMaxTid, delta.maxObservedTid);
-
-      // Short-circuit cleanly when zero new/surging/updated threads exist.
-      if (candidates.isEmpty) {
-        final quietMd =
-            '### [平稳观察] 本时段暂无显著新增或异动\n'
-            '截至 ${_hm(nowLocal)}，各关注版块自 ${_hm(fromLocal)} 起未监测到新的发帖、显著飙升讨论或已读帖新动态。';
-        onDelta?.call(quietMd);
-        ledger.complete(receiptSummary: '零异动直出 · $scanSummary');
-        runTrace.finish(status: 'completed', finalOutputPreview: quietMd);
-
-        final quietEntry = TimelineDeltaEntry(
-          id: 'delta_$nowMs',
-          windowLabel: windowLabel,
-          createdAtMs: nowMs,
-          watermarkFromMs: prevWatermarkMs,
-          watermarkToMs: nowMs,
-          markdown: quietMd,
-          items: parseTimelineItems(quietMd),
-          steps: ledger.snapshot.steps,
-          elapsedMs: ledger.snapshot.elapsedMs,
-          auditSummary: ledger.snapshot.buildReceiptSummary(),
-          model: request.model,
-          scannedCatalog: const <DeltaCatalogEntry>[],
-          runId: runTrace.runId,
-        );
-        final updatedQuiet = LivingArtifact(
-          siteId: forum.siteId,
-          id: artifactId,
-          kind: LivingArtifactKind.daily,
-          dateKey: targetDate,
-          title: existing?.title ?? '今日活版时间轴',
-          brief: existing?.brief ?? '',
-          boardScope: existing?.boardScope ?? const BoardScope.all(),
-          pinned: false,
-          watermarkMs: nowMs,
-          unreadDeltaCount: 0,
-          payload: (existing?.payload ?? const LivingArtifactPayload())
-              .copyWith(
-                timelineEntries: <TimelineDeltaEntry>[
-                  quietEntry,
-                  ...(existing?.payload.timelineEntries ??
-                      const <TimelineDeltaEntry>[]),
-                ],
-                model: request.model,
-                watermarkMaxTid: latestMaxTid,
-              ),
-          qaTurns: existing?.qaTurns ?? const <ArtifactQaTurn>[],
-          promptHash: existing?.promptHash ?? '',
-          createdAtMs: existing?.createdAtMs ?? nowMs,
-          updatedAtMs: nowMs,
-        );
-        await store.save(updatedQuiet);
-        return updatedQuiet;
-      }
-
-      // Pre-register every candidate in the citation collector so [T#] tags stay
-      // 100% consistent across Stage 1, Stage 2, and tool calls.
-      final preCollector = AiCitationCollector();
-      final threadAliases = <String, String>{};
-      final tagByThreadId = <String, String>{};
-      final candidateById = <String, _DeltaCandidate>{};
-      for (final c in candidates) {
-        final cite = preCollector.registerThread(
-          threadId: c.thread.id,
-          title: c.thread.title,
-          meta: forum.catalog.label(c.thread.boardId),
-        );
-        threadAliases[cite.key] = c.thread.id;
-        tagByThreadId[c.thread.id] = cite.key;
-        candidateById[c.thread.id] = c;
-      }
-
-      // ---- Stage 1: Semantic Triage (100% Title Coverage) ----
-      token.check();
-      final triageWatch = Stopwatch()..start();
-      final triageStartedAt = DateTime.now().toUtc();
-      final newCountForLabel = delta.totalNew > 0
-          ? delta.totalNew
-          : candidates.length;
-      final triageStepTitle = delta.totalNew > 0
-          ? '正在对全部 $newCountForLabel 篇新帖进行语义初筛'
-          : '正在对全部 ${candidates.length} 篇候选帖进行语义初筛';
-      final triageStepId = ledger.startStep(
-        phase: AiRunPhase.tooling,
-        title: triageStepTitle,
-        detail: '共 ${candidates.length} 篇候选进入初筛漏斗…',
-      );
-
-      final triage = await _runDailyTriage(
-        targetDate: targetDate,
-        windowLabel: windowLabel,
-        candidates: candidates,
-        tagByThreadId: tagByThreadId,
-        runTrace: runTrace,
-        cancelToken: token,
-      );
-      triageWatch.stop();
-
-      final triageDetail =
-          '已从 ${candidates.length} 篇候选中精选 ${triage.selectedIds.length} 篇，锁定 ${triage.deepReadIds.length} 篇深读${triage.fellBackToHeuristic ? '（本地启发式兜底）' : ''}';
-      ledger.updateStep(
-        triageStepId,
-        status: AiStepStatus.done,
-        detail: triageDetail,
-        durationMs: triageWatch.elapsedMilliseconds,
-        artifacts: <String>[
-          '候选 ${candidates.length}',
-          '精选 ${triage.selectedIds.length}',
-          '深读 ${triage.deepReadIds.length}',
-        ],
-      );
-      runTrace.recordStage(
-        name: 'Stage 1 · 全量语义粗筛',
-        durationMs: triageWatch.elapsedMilliseconds,
-        status: triage.fellBackToHeuristic ? 'fallback' : 'ok',
-        summary: triageDetail,
-        startedAt: triageStartedAt,
-        metrics: <String, Object?>{
-          'candidateCount': candidates.length,
-          'shardCount': triage.shardCount,
-          'selectedCount': triage.selectedIds.length,
-          'deepReadCount': triage.deepReadIds.length,
-          'clusterCount': triage.clusters.length,
-          'fallback': triage.fellBackToHeuristic,
-        },
-      );
-
-      // ---- Stage 2: Deep Read & Chief Editor Synthesis ----
-      token.check();
-      final resolvedPrompt = await prompts.resolve(
-        AiPromptKey.dailyDelta,
-        variables: <String, String>{'date': targetDate},
-      );
-
-      final shortlisted = <String>[
-        for (final id in triage.selectedIds)
-          if (candidateById.containsKey(id)) id,
-      ];
-      final deepReadSet = triage.deepReadIds.toSet();
-      final shortlistLines = <String>[
-        for (final id in shortlisted)
-          () {
-            final c = candidateById[id]!;
-            final line = formatCompactDeltaLine(
-              tag: tagByThreadId[id]!,
-              thread: c.thread,
-              bucketLabel: c.bucketLabel,
-              repliesPerHour: c.repliesPerHour,
-              deltaReplies: c.deltaReplies,
-              alreadyReported: c.alreadyReported,
-            );
-            return deepReadSet.contains(id) ? '$line ★建议深读' : line;
-          }(),
-      ].join('\n');
-
-      final clusterLines = triage.clusters.isEmpty
-          ? '（无额外聚类建议，请按信息密度自行编排）'
-          : triage.clusters
-                .map((cl) {
-                  final tags = cl.ids
-                      .map((id) => tagByThreadId[id] ?? id)
-                      .map((t) => '[$t]')
-                      .join(' ');
-                  return '- **${cl.topic}** $tags：${cl.reason}';
-                })
-                .join('\n');
-
-      final deepReadTags = triage.deepReadIds
-          .where(candidateById.containsKey)
-          .map((id) => '[${tagByThreadId[id]}] (thread_id=$id)')
-          .join('、');
-
-      final stage2Watch = Stopwatch()..start();
-      final stage2StartedAt = DateTime.now().toUtc();
-      final run = await _executeAgent(
-        feature: AiFeature.dailyChronicle,
-        basePrompt: resolvedPrompt.text,
-        userMessage:
-            '目标刊期：$targetDate\n'
-            '增量时间窗：$windowLabel（since_ts=${prevWatermarkMs ~/ 1000}）\n'
-            '本轮全量扫描统计：$scanSummary\n\n'
-            '【Stage 1 语义粗筛精选清单（共 ${shortlisted.length} 篇）】\n'
-            '$shortlistLines\n\n'
-            '【优先深读建议】\n'
-            '${deepReadTags.isEmpty ? '按需挑选最有反转/行情争议的帖子深读' : deepReadTags}\n\n'
-            '【粗聚类参考】\n'
-            '$clusterLines\n\n'
-            '请重点针对上述标记「★建议深读」或存在悬念/价格/争议的帖子，先通过 sh 读取 /threads/<tid>/{op,posts}.md 或 sql 查询 v_posts，缓存缺失时调用 forum_sync(action="fetch_thread", mode="delta"|"peek") 核实正文与最新回复，'
-            '最后以精炼报刊语风流式输出本期增量条目（务必保留精确 [T#] 引用）。',
-        webSearchEnabled: webSearchEnabled,
-        cancelToken: token,
-        onLedger: onLedger,
-        onDelta: onDelta,
-        onToolSkipRequested: onToolSkipRequested,
-        initialCollector: preCollector,
-        threadAliases: threadAliases,
-        ledgerController: ledger,
-        runTraceController: runTrace,
-        stageLabel: 'Stage 2 · 深读成稿',
-        focus: ForumVfsFocus(
-          taskTitle: '今日增量日报 · $targetDate',
-          dateKey: targetDate,
-          candidatesTsv: _buildCandidatesTsv(
-            shortlisted,
-            candidateById,
-            tagByThreadId,
-            deepReadSet,
-          ),
-        ),
-      );
-      stage2Watch.stop();
-      runTrace.recordStage(
-        name: 'Stage 2 · 精准深读与成稿',
-        durationMs: stage2Watch.elapsedMilliseconds,
-        status: 'ok',
-        summary: '产出 ${parseTimelineItems(run.body).length} 条简报',
-        startedAt: stage2StartedAt,
-      );
-
-      final parsedItems = parseTimelineItems(run.body);
-      final referencedKeys = <String>{
-        for (final m in RegExp(
-          r'\[(?:¶\s*)?(T\d+)(?:[·•#][^\]\s]*)?\]',
-        ).allMatches(run.body))
-          m.group(1)!,
-        for (final item in parsedItems) ...item.citationKeys,
-      };
-      final keyToThreadId = <String, String>{
-        ...threadAliases,
-        for (final c in run.citations)
-          if (c.threadId != null && c.threadId!.isNotEmpty) c.key: c.threadId!,
-      };
-      final featuredThreadIds = <String>{
-        for (final k in referencedKeys)
-          if (keyToThreadId[k] != null) keyToThreadId[k]!,
-      };
-      if (featuredThreadIds.isEmpty) {
-        for (final id in shortlisted) {
-          final t = candidateById[id]?.thread;
-          if (t != null &&
-              t.title.length >= 4 &&
-              run.body.contains(
-                t.title.substring(0, t.title.length.clamp(0, 8)),
-              )) {
-            featuredThreadIds.add(id);
-          }
-        }
-      }
-
-      final scannedCatalog = <DeltaCatalogEntry>[
-        for (final c in candidates)
-          DeltaCatalogEntry(
-            threadId: c.thread.id,
-            boardId: c.thread.boardId,
-            title: c.thread.title,
-            replyCount: c.thread.replyCount,
-            viewCount: c.thread.viewCount,
-            authorName: c.thread.authorName,
-            createdDateMs: c.thread.createdDate.toUtc().millisecondsSinceEpoch,
-            bucket: c.catalogBucket,
-            featured: featuredThreadIds.contains(c.thread.id),
-            priceText: c.thread.tradeSignal?.priceText,
-            repliesPerHour: c.repliesPerHour,
-            deltaReplies: c.deltaReplies,
-          ),
-      ];
-
-      final replyCountByThreadId = <String, int>{
-        for (final c in candidates) c.thread.id: c.thread.replyCount,
-      };
-      final boardIdByThreadId = <String, String>{
-        for (final c in candidates) c.thread.id: c.thread.boardId,
-      };
-
-      final relevantCitations = run.citations
-          .where(
-            (c) =>
-                c.kind == AiCitationKind.web ||
-                referencedKeys.contains(c.key) ||
-                (c.threadId != null && featuredThreadIds.contains(c.threadId)),
-          )
-          .toList();
-
-      final newEntry = TimelineDeltaEntry(
-        id: 'delta_$nowMs',
-        windowLabel: windowLabel,
-        createdAtMs: nowMs,
-        watermarkFromMs: prevWatermarkMs,
-        watermarkToMs: nowMs,
-        markdown: run.body,
-        items: parsedItems,
-        citations: relevantCitations
-            .where((c) => c.kind != AiCitationKind.web)
-            .toList(),
-        webCitations: relevantCitations
-            .where((c) => c.kind == AiCitationKind.web)
-            .toList(),
-        steps: run.ledger.steps,
-        elapsedMs: run.ledger.elapsedMs,
-        auditSummary: run.ledger.buildReceiptSummary(),
-        model: request.model,
-        scannedCatalog: scannedCatalog,
-        runId: runTrace.runId,
-      );
-
-      final mergedSources = _mergeArtifactSources(
-        existing?.payload.sources ?? const <ArtifactSourceEntry>[],
-        relevantCitations,
-        userReadThreadIds: const <String>{},
-        replyCountByThreadId: replyCountByThreadId,
-        boardIdByThreadId: boardIdByThreadId,
-      );
-
-      final updated = LivingArtifact(
-        siteId: forum.siteId,
-        id: artifactId,
-        kind: LivingArtifactKind.daily,
-        dateKey: targetDate,
-        title: existing?.title ?? '今日活版时间轴',
-        brief: existing?.brief ?? '',
-        boardScope: existing?.boardScope ?? const BoardScope.all(),
-        pinned: false,
-        watermarkMs: nowMs,
-        unreadDeltaCount: 0,
-        payload: (existing?.payload ?? const LivingArtifactPayload()).copyWith(
-          timelineEntries: <TimelineDeltaEntry>[
-            newEntry,
-            ...(existing?.payload.timelineEntries ??
-                const <TimelineDeltaEntry>[]),
-          ],
-          sources: mergedSources,
-          suggestedFollowups: run.followups.isNotEmpty
-              ? run.followups
-              : (existing?.payload.suggestedFollowups ?? const <String>[]),
-          model: request.model,
-          watermarkMaxTid: latestMaxTid,
-        ),
-        qaTurns: existing?.qaTurns ?? const <ArtifactQaTurn>[],
-        promptHash: resolvedPrompt.promptHash,
-        createdAtMs: existing?.createdAtMs ?? nowMs,
-        updatedAtMs: nowMs,
-      );
-      await store.save(updated);
-
-      runTrace.finish(status: 'completed', finalOutputPreview: run.body);
-
-      return updated;
-    } catch (e) {
-      runTrace.finish(
-        status: e is LlmCancelledException ? 'cancelled' : 'error',
-        error: e,
-      );
-      rethrow;
-    }
-  }
-
-  /// Generates or refreshes a historical day's Daily Chronicle (`daily:<dateKey>`).
-  /// Always produces a timeline entry with its independent trajectory; when
-  /// local reading footprint for [dateKey] is non-empty, also builds & persists
-  /// the structured [PersonalRecapPayload] (stats, AI summary, followup cards,
-  /// missed gems, and raw footprint ledger).
-  Future<LivingArtifact> runHistoricalDaily({
+  /// Regenerates a single catchup card inside [editionId] (retry / invalidated / manual).
+  Future<LivingArtifact> regenerateCatchupCard({
     required String dateKey,
-    bool webSearchEnabled = false,
+    required String editionId,
+    required String cardId,
     LlmCancelToken? cancelToken,
-    StepLedgerCallback? onLedger,
-    void Function(String delta)? onDelta,
-    bool Function(String toolName)? onToolSkipRequested,
-  }) async {
-    final nowMs = clock().toUtc().millisecondsSinceEpoch;
-    final artifactId = LivingArtifact.dailyId(dateKey);
-    final existing = await store.load(forum.siteId, artifactId);
+  }) => _catchupPipeline.regenerateCatchupCard(
+    dateKey: dateKey,
+    editionId: editionId,
+    cardId: cardId,
+    cancelToken: cancelToken,
+  );
 
-    final fp = await forum.readingFootprint(dateKey, minReplyDelta: 5);
-    final hasFootprint = fp.reads.isNotEmpty;
-    final readThreadIds = fp.reads.map((r) => r.source.threadId).toSet();
+  /// Discards an edition (e.g. user discards a cancelled partial edition) so
+  /// `lastEditionToMs` does not advance.
+  Future<LivingArtifact?> discardCatchupEdition({
+    required String dateKey,
+    required String editionId,
+  }) => _catchupPipeline.discardCatchupEdition(
+    dateKey: dateKey,
+    editionId: editionId,
+  );
 
-    final dayStart = DateTime.parse(dateKey);
-    final fromMs = dayStart.toUtc().millisecondsSinceEpoch;
-    final toMs = dayStart
-        .add(const Duration(hours: 23, minutes: 59))
-        .toUtc()
-        .millisecondsSinceEpoch;
-
-    final resolvedTimelinePrompt = await prompts.resolve(
-      AiPromptKey.dailyDelta,
-      variables: <String, String>{'date': dateKey},
-    );
-
-    final timelineRun = await _executeAgent(
-      feature: AiFeature.dailyChronicle,
-      basePrompt: resolvedTimelinePrompt.text,
-      userMessage:
-          '目标历史日期：$dateKey（补课归档版）\n'
-          '请整理 $dateKey 社区最具代表性的讨论与热点进展（可用 sql 查询 v_threads / v_posts，并用 sh 读取 /threads/<tid>/{op,posts}.md，缓存缺失时调用 forum_sync 补齐），'
-          '每条使用 `### [标签] 标题` 并附带 [T#] 引用。',
-      webSearchEnabled: webSearchEnabled,
-      cancelToken: cancelToken,
-      onLedger: onLedger,
-      onDelta: onDelta,
-      onToolSkipRequested: onToolSkipRequested,
-      runTitle: '$dateKey 历史日报',
-      focus: ForumVfsFocus(taskTitle: '$dateKey 历史日报', dateKey: dateKey),
-    );
-
-    final timelineEntry = TimelineDeltaEntry(
-      id: 'hist_${dateKey}_$nowMs',
-      windowLabel: '$dateKey · 全日精编',
-      createdAtMs: nowMs,
-      watermarkFromMs: fromMs,
-      watermarkToMs: toMs,
-      markdown: timelineRun.body,
-      items: parseTimelineItems(timelineRun.body),
-      citations: timelineRun.citations
-          .where((c) => c.kind != AiCitationKind.web)
-          .toList(),
-      webCitations: timelineRun.citations
-          .where((c) => c.kind == AiCitationKind.web)
-          .toList(),
-      steps: timelineRun.ledger.steps,
-      elapsedMs: timelineRun.ledger.elapsedMs,
-      auditSummary: timelineRun.ledger.buildReceiptSummary(),
-      model: request.model,
-      runId: timelineRun.runId,
-    );
-
-    PersonalRecapPayload? recapPayload;
-    final allCitations = <AiCitationSource>[...timelineRun.citations];
-
-    if (hasFootprint) {
-      final boardDist = <String, int>{};
-      final rawFootprints = <RecapFootprintEntry>[];
-      final alertDeltaById = <String, int>{
-        for (final a in fp.alerts) a.thread.id: a.delta,
-      };
-      final threadAliases = <String, String>{};
-      final preCitations = AiCitationCollector();
-
-      for (var i = 0; i < fp.reads.length; i++) {
-        final r = fp.reads[i];
-        final boardKey = r.source.boardId.isEmpty
-            ? 'unknown'
-            : r.source.boardId;
-        boardDist[boardKey] = (boardDist[boardKey] ?? 0) + 1;
-        final cite = preCitations.registerThread(
-          threadId: r.source.threadId,
-          title: r.source.title,
-          excerpt: r.source.excerpt,
-          meta: forum.catalog.label(r.source.boardId),
-        );
-        threadAliases[cite.key] = r.source.threadId;
-        rawFootprints.add(
-          RecapFootprintEntry(
-            threadId: r.source.threadId,
-            boardId: r.source.boardId,
-            title: r.source.title,
-            lastReadPostId: r.source.lastReadPostId,
-            replyDelta: alertDeltaById[r.source.threadId] ?? 0,
-            citationKey: cite.key,
-          ),
-        );
-      }
-
-      final readLines = [
-        for (var i = 0; i < fp.reads.length; i++)
-          '- [T${i + 1}] (thread_id=${fp.reads[i].source.threadId}) ${fp.reads[i].source.title}'
-              '${alertDeltaById[fp.reads[i].source.threadId] != null ? '（+ ${alertDeltaById[fp.reads[i].source.threadId]} 条新回）' : ''}',
-      ].join('\n');
-
-      final resolvedRecapPrompt = await prompts.resolve(
-        AiPromptKey.dailyPersonalRecap,
-        variables: <String, String>{'date': dateKey},
-      );
-
-      final recapRun = await _executeAgent(
-        feature: AiFeature.dailyRecap,
-        basePrompt: resolvedRecapPrompt.text,
-        userMessage:
-            '回顾目标日期：$dateKey\n'
-            '当日阅读统计：共读 ${fp.reads.length} 篇，有效阅读 ${fp.activeSeconds ~/ 60} 分钟。\n'
-            '已读足迹清单：\n$readLines\n\n'
-            '请对有新回复的已读帖按需用 sh 查阅 /threads/<tid>/posts.md（缓存缺失时调用 forum_sync(action="fetch_thread", mode="delta")）提炼看完后的剧情续报，并结合当日活跃讨论推荐 2–3 篇未读遗珠。',
-        webSearchEnabled: webSearchEnabled,
-        cancelToken: cancelToken,
-        onLedger: onLedger,
-        onToolSkipRequested: onToolSkipRequested,
-        initialCollector: preCitations,
-        threadAliases: threadAliases,
-        focus: ForumVfsFocus(taskTitle: '$dateKey 个人回顾', dateKey: dateKey),
-      );
-      allCitations.addAll(recapRun.citations);
-
-      final followups = <RecapFollowupCard>[
-        for (final a in fp.alerts.take(6))
-          RecapFollowupCard(
-            threadId: a.thread.id,
-            boardId: a.thread.boardId,
-            title: a.thread.title,
-            deltaReplies: a.delta,
-            summary: _extractSectionExcerptForThread(
-              recapRun.body,
-              a.thread.title,
-              fallback: '你上次看完后新增 ${a.delta} 条讨论，点击续读最新进展。',
-            ),
-            lastReadPostId: fp.reads
-                .where((r) => r.source.threadId == a.thread.id)
-                .firstOrNull
-                ?.source
-                .lastReadPostId,
-            citationKey: preCitations.sources
-                .where((c) => c.threadId == a.thread.id)
-                .firstOrNull
-                ?.key,
-          ),
-      ];
-
-      final missedGems = <RecapMissedGemCard>[];
-      for (final c in recapRun.citations) {
-        if (c.kind != AiCitationKind.thread || c.threadId == null) continue;
-        if (readThreadIds.contains(c.threadId)) continue;
-        if (missedGems.any((m) => m.threadId == c.threadId)) continue;
-        missedGems.add(
-          RecapMissedGemCard(
-            threadId: c.threadId!,
-            boardId: '',
-            title: c.title,
-            reason: c.excerpt.isNotEmpty ? c.excerpt : '当日高信噪比未读讨论',
-            citationKey: c.key,
-          ),
-        );
-        if (missedGems.length >= 3) break;
-      }
-
-      recapPayload = PersonalRecapPayload(
-        readCount: fp.reads.length,
-        activeSeconds: fp.activeSeconds,
-        boardDistribution: boardDist,
-        summaryMd: recapRun.body,
-        followups: followups,
-        missedGems: missedGems,
-        rawFootprints: rawFootprints,
-        steps: recapRun.ledger.steps,
-        elapsedMs: recapRun.ledger.elapsedMs,
-        auditSummary: recapRun.ledger.buildReceiptSummary(),
-      );
-    }
-
-    final mergedSources = _mergeArtifactSources(
-      existing?.payload.sources ?? const <ArtifactSourceEntry>[],
-      allCitations,
-      userReadThreadIds: readThreadIds,
-    );
-
-    final updated = LivingArtifact(
-      siteId: forum.siteId,
-      id: artifactId,
-      kind: LivingArtifactKind.daily,
-      dateKey: dateKey,
-      title: '$dateKey 活版时间轴',
-      boardScope: existing?.boardScope ?? const BoardScope.all(),
-      watermarkMs: toMs,
-      payload: (existing?.payload ?? const LivingArtifactPayload()).copyWith(
-        timelineEntries: <TimelineDeltaEntry>[
-          timelineEntry,
-          ...(existing?.payload.timelineEntries ??
-              const <TimelineDeltaEntry>[]),
-        ],
-        recap: recapPayload,
-        clearRecap: !hasFootprint,
-        sources: mergedSources,
-        suggestedFollowups: timelineRun.followups,
-        model: request.model,
-      ),
-      qaTurns: existing?.qaTurns ?? const <ArtifactQaTurn>[],
-      promptHash: resolvedTimelinePrompt.promptHash,
-      createdAtMs: existing?.createdAtMs ?? nowMs,
-      updatedAtMs: nowMs,
-    );
-    await store.save(updated);
-    return updated;
-  }
+  /// Runs the frozen past-day "日终回顾" pipeline (§4.2, D4, D6).
+  Future<LivingArtifact> runDayRecap({
+    required String dateKey,
+    LlmCancelToken? cancelToken,
+    ProgressCallback? onProgress,
+  }) => _catchupPipeline.runDayRecap(
+    dateKey: dateKey,
+    cancelToken: cancelToken,
+    onProgress: onProgress,
+  );
 
   /// Appends a grounded follow-up Q&A turn to an existing [LivingArtifact].
   Future<LivingArtifact> askArtifact({
@@ -801,12 +156,8 @@ class ForumResearchAgent {
     }
 
     final contextSummary = artifact.kind == LivingArtifactKind.daily
-        ? artifact.payload.timelineEntries
-              .take(3)
-              .map((e) => '【${e.windowLabel}】\n${_clip(e.markdown, 600)}')
-              .join('\n\n')
+        ? _buildDailyContextSummary(artifact.payload)
         : '${_clip(artifact.payload.summaryMd, 900)}\n${_clip(artifact.payload.consensusMd, 400)}\n${_clip(artifact.payload.minorityMd, 400)}';
-
     final historyMessages = <LlmMessage>[
       LlmMessage.user(
         '当前阅读档案：《${artifact.title}》\n'
@@ -870,6 +221,35 @@ class ForumResearchAgent {
     );
     await store.save(updated);
     return updated;
+  }
+
+  static String _buildDailyContextSummary(LivingArtifactPayload payload) {
+    final catchup = payload.catchup;
+    if (catchup != null) {
+      final parts = <String>[];
+      if (catchup.recap != null) {
+        final r = catchup.recap!;
+        if (r.dayLine.isNotEmpty) parts.add('【日终回顾】${r.dayLine}');
+        for (final u in r.readUpdates.take(6)) {
+          parts.add('- ${u.title}：${u.after}');
+        }
+        for (final m in r.missed.take(5)) {
+          parts.add('- 错过：${m.title}（${m.angle}）');
+        }
+      }
+      if (catchup.editions.isNotEmpty) {
+        final ed = catchup.editions.last;
+        parts.add('【最新追平】共 ${ed.cards.length} 张卡片');
+        for (final c in ed.cards.take(10)) {
+          parts.add('- ${c.title}：${c.gist ?? ''}');
+        }
+      }
+      if (parts.isNotEmpty) return _clip(parts.join('\n'), 1800);
+    }
+    return payload.timelineEntries
+        .take(3)
+        .map((e) => '【${e.windowLabel}】\n${_clip(e.markdown, 600)}')
+        .join('\n\n');
   }
 
   /// Runs an AI Search / cross-forum Q&A turn and persists it as a
@@ -1660,50 +1040,6 @@ class ForumResearchAgent {
       String? runId,
     })
   >
-  _executeAgent({
-    required AiFeature feature,
-    required String basePrompt,
-    required String userMessage,
-    required bool webSearchEnabled,
-    bool remoteForumEnabled = true,
-    LlmCancelToken? cancelToken,
-    StepLedgerCallback? onLedger,
-    void Function(String delta)? onDelta,
-    bool Function(String toolName)? onToolSkipRequested,
-    AiCitationCollector? initialCollector,
-    Map<String, String> threadAliases = const <String, String>{},
-    AiStepLedgerController? ledgerController,
-    AiRunTraceController? runTraceController,
-    String? runTitle,
-    String? stageLabel,
-    ForumVfsFocus focus = const ForumVfsFocus(),
-  }) => _executeAgentMessages(
-    feature: feature,
-    basePrompt: basePrompt,
-    messages: <LlmMessage>[LlmMessage.user(userMessage)],
-    webSearchEnabled: webSearchEnabled,
-    remoteForumEnabled: remoteForumEnabled,
-    cancelToken: cancelToken,
-    onLedger: onLedger,
-    onDelta: onDelta,
-    onToolSkipRequested: onToolSkipRequested,
-    initialCollector: initialCollector,
-    threadAliases: threadAliases,
-    ledgerController: ledgerController,
-    runTraceController: runTraceController,
-    runTitle: runTitle,
-    stageLabel: stageLabel,
-    focus: focus,
-  );
-  Future<
-    ({
-      String body,
-      List<String> followups,
-      List<AiCitationSource> citations,
-      AiStepLedgerSnapshot ledger,
-      String? runId,
-    })
-  >
   _executeAgentMessages({
     required AiFeature feature,
     required String basePrompt,
@@ -1800,493 +1136,6 @@ class ForumResearchAgent {
     );
   }
 
-  /// Stage 1 Semantic Triage: evaluates 100% of candidate titles in compact
-  /// format (sharding by board when > 150 threads) and returns shortlisted IDs,
-  /// deep-read targets, and rough clusters. Gracefully falls back to local
-  /// deterministic scoring if JSON parsing fails.
-  Future<_DailyTriageResult> _runDailyTriage({
-    required String targetDate,
-    required String windowLabel,
-    required List<_DeltaCandidate> candidates,
-    required Map<String, String> tagByThreadId,
-    required AiRunTraceController runTrace,
-    required LlmCancelToken cancelToken,
-  }) async {
-    cancelToken.check();
-    final resolvedTriage = await prompts.resolve(
-      AiPromptKey.dailyTriage,
-      variables: <String, String>{'date': targetDate},
-    );
-
-    // Split into shards by board when candidates exceed comfortable batch size.
-    const maxBatchSize = 150;
-    final shards = <List<_DeltaCandidate>>[];
-    if (candidates.length <= maxBatchSize) {
-      shards.add(candidates);
-    } else {
-      final byBoard = <String, List<_DeltaCandidate>>{};
-      for (final c in candidates) {
-        byBoard.putIfAbsent(c.thread.boardId, () => <_DeltaCandidate>[]).add(c);
-      }
-      for (final group in byBoard.values) {
-        for (var i = 0; i < group.length; i += maxBatchSize) {
-          shards.add(group.skip(i).take(maxBatchSize).toList());
-        }
-      }
-    }
-
-    final validIds = <String>{for (final c in candidates) c.thread.id};
-    final tagToId = <String, String>{
-      for (final e in tagByThreadId.entries) e.value: e.key,
-    };
-
-    Future<_DailyTriageResult?> runShard(
-      int shardIndex,
-      List<_DeltaCandidate> shard,
-    ) async {
-      cancelToken.check();
-      final catalogText = <String>[
-        for (final c in shard)
-          formatCompactDeltaLine(
-            tag: tagByThreadId[c.thread.id] ?? 'T?',
-            thread: c.thread,
-            bucketLabel: c.bucketLabel,
-            repliesPerHour: c.repliesPerHour,
-            deltaReplies: c.deltaReplies,
-            alreadyReported: c.alreadyReported,
-          ),
-      ].join(String.fromCharCode(10));
-
-      final shardHeader = shards.length > 1
-          ? '（分片 ${shardIndex + 1}/${shards.length}，共 ${shard.length} 篇）'
-          : '（全量 ${shard.length} 篇）';
-
-      final userMsg = <String>[
-        '刊期：$targetDate · $windowLabel $shardHeader',
-        '',
-        '候选目录（每行含 [T#]、fid、tid、发帖日、回复/浏览、增速/增量、分桶与标题）：',
-        catalogText,
-        '',
-        '请输出严格 JSON：selected 选 15–25 篇（若候选不足则选高价值全部），deep_read_ids 选 5–8 篇，clusters 归并主题。',
-      ].join(String.fromCharCode(10));
-
-      try {
-        final res = await request.runAgent(
-          forum.siteId,
-          AiFeature.dailyChronicle,
-          systemPrompt: resolvedTriage.text,
-          messages: <LlmMessage>[LlmMessage.user(userMsg)],
-          tools: const [],
-          maxTurns: 1,
-          temperature: 0.2,
-          cancelToken: cancelToken,
-          runTraceController: runTrace,
-          stageLabel: shards.length > 1
-              ? 'Stage 1 · 语义粗筛 #${shardIndex + 1}'
-              : 'Stage 1 · 语义粗筛',
-        );
-        return _parseTriageJson(res.text, validIds: validIds, tagToId: tagToId);
-      } catch (e) {
-        if (e is LlmCancelledException ||
-            e is LlmBudgetExceededException ||
-            e is LlmOutputLimitException) {
-          rethrow;
-        }
-        return null;
-      }
-    }
-
-    // Run shards concurrently with polite parallelism (up to 3).
-    final parsedShards = <_DailyTriageResult>[];
-    const shardConcurrency = 3;
-    for (var i = 0; i < shards.length; i += shardConcurrency) {
-      cancelToken.check();
-      final batch = <Future<_DailyTriageResult?>>[
-        for (var j = i; j < i + shardConcurrency && j < shards.length; j++)
-          runShard(j, shards[j]),
-      ];
-      final results = await Future.wait(batch);
-      for (final r in results) {
-        if (r != null && r.selectedIds.isNotEmpty) {
-          parsedShards.add(r);
-        }
-      }
-    }
-
-    if (parsedShards.isEmpty) {
-      return _heuristicTriageFallback(candidates, shardCount: shards.length);
-    }
-
-    // Round-robin interleave across shards so no single board shard starves
-    // later shards when capping final shortlist to 25 & deep-read to 8.
-    final selected = <String>[];
-    final selectedSet = <String>{};
-    final maxSelLen = parsedShards.fold<int>(
-      0,
-      (prev, s) => s.selectedIds.length > prev ? s.selectedIds.length : prev,
-    );
-    for (var i = 0; i < maxSelLen && selected.length < 25; i++) {
-      for (final s in parsedShards) {
-        if (i < s.selectedIds.length) {
-          final id = s.selectedIds[i];
-          if (selectedSet.add(id)) {
-            selected.add(id);
-            if (selected.length >= 25) break;
-          }
-        }
-      }
-    }
-
-    final deepRead = <String>[];
-    final deepReadSet = <String>{};
-    final maxDeepLen = parsedShards.fold<int>(
-      0,
-      (prev, s) => s.deepReadIds.length > prev ? s.deepReadIds.length : prev,
-    );
-    for (var i = 0; i < maxDeepLen && deepRead.length < 8; i++) {
-      for (final s in parsedShards) {
-        if (i < s.deepReadIds.length) {
-          final id = s.deepReadIds[i];
-          if (selectedSet.contains(id) && deepReadSet.add(id)) {
-            deepRead.add(id);
-            if (deepRead.length >= 8) break;
-          }
-        }
-      }
-    }
-
-    final clusters = <_TriageCluster>[];
-    final maxClusterLen = parsedShards.fold<int>(
-      0,
-      (prev, s) => s.clusters.length > prev ? s.clusters.length : prev,
-    );
-    for (var i = 0; i < maxClusterLen && clusters.length < 10; i++) {
-      for (final s in parsedShards) {
-        if (i < s.clusters.length) {
-          clusters.add(s.clusters[i]);
-          if (clusters.length >= 10) break;
-        }
-      }
-    }
-
-    return _DailyTriageResult(
-      selectedIds: selected,
-      deepReadIds: deepRead,
-      clusters: clusters,
-      shardCount: shards.length,
-      fellBackToHeuristic: false,
-    );
-  }
-
-  static _DailyTriageResult? _parseTriageJson(
-    String rawText, {
-    required Set<String> validIds,
-    required Map<String, String> tagToId,
-  }) {
-    final trimmed = rawText.trim();
-    if (trimmed.isEmpty) return null;
-
-    // Extract JSON object even if wrapped in ```json ... ``` fences.
-    String candidateJson = trimmed;
-    final fenceMatch = RegExp(
-      r'```(?:json)?\s*(\{[\s\S]*?\})\s*```',
-      caseSensitive: false,
-    ).firstMatch(trimmed);
-    if (fenceMatch != null) {
-      candidateJson = fenceMatch.group(1)!;
-    } else {
-      final start = trimmed.indexOf('{');
-      final end = trimmed.lastIndexOf('}');
-      if (start >= 0 && end > start) {
-        candidateJson = trimmed.substring(start, end + 1);
-      }
-    }
-
-    try {
-      final decoded = jsonDecode(candidateJson);
-      if (decoded is! Map) return null;
-      final map = decoded.cast<String, dynamic>();
-
-      String? normalizeId(Object? raw) {
-        if (raw == null) return null;
-        var s = raw.toString().trim();
-        if (s.startsWith('[') && s.endsWith(']')) {
-          s = s.substring(1, s.length - 1).trim();
-        }
-        if (s.startsWith('tid=')) s = s.substring(4).trim();
-        if (validIds.contains(s)) return s;
-        if (tagToId.containsKey(s)) return tagToId[s];
-        return null;
-      }
-
-      List<String> parseIdList(Object? raw) {
-        if (raw is! List) return const <String>[];
-        final out = <String>[];
-        final seen = <String>{};
-        for (final item in raw) {
-          final id = normalizeId(item);
-          if (id != null && seen.add(id)) out.add(id);
-        }
-        return out;
-      }
-
-      final selected = parseIdList(map['selected']);
-      final deepRead = parseIdList(map['deep_read_ids']);
-      final clusters = <_TriageCluster>[];
-      if (map['clusters'] is List) {
-        for (final item in (map['clusters'] as List)) {
-          if (item is! Map) continue;
-          final cm = item.cast<String, dynamic>();
-          final topic = cm['topic']?.toString().trim() ?? '';
-          final reason = cm['reason']?.toString().trim() ?? '';
-          final ids = parseIdList(cm['ids']);
-          if (topic.isNotEmpty && ids.isNotEmpty) {
-            clusters.add(
-              _TriageCluster(topic: topic, ids: ids, reason: reason),
-            );
-          }
-        }
-      }
-      if (selected.isEmpty) return null;
-      return _DailyTriageResult(
-        selectedIds: selected,
-        deepReadIds: deepRead.isNotEmpty ? deepRead : selected.take(6).toList(),
-        clusters: clusters,
-        shardCount: 1,
-        fellBackToHeuristic: false,
-      );
-    } catch (_) {
-      return null;
-    }
-  }
-
-  static _DailyTriageResult _heuristicTriageFallback(
-    List<_DeltaCandidate> candidates, {
-    required int shardCount,
-  }) {
-    final scored = <({_DeltaCandidate item, double score})>[
-      for (final c in candidates) (item: c, score: _scoreCandidate(c)),
-    ]..sort((a, b) => b.score.compareTo(a.score));
-
-    final selected = scored.take(25).map((e) => e.item.thread.id).toList();
-    final deepRead = scored
-        .where(
-          (e) =>
-              e.item.catalogBucket == 'updatedRead' ||
-              e.item.catalogBucket == 'surging' ||
-              e.item.thread.replyCount >= 10,
-        )
-        .take(6)
-        .map((e) => e.item.thread.id)
-        .toList();
-    if (deepRead.isEmpty) {
-      deepRead.addAll(selected.take(5));
-    }
-    return _DailyTriageResult(
-      selectedIds: selected,
-      deepReadIds: deepRead,
-      clusters: const <_TriageCluster>[],
-      shardCount: shardCount,
-      fellBackToHeuristic: true,
-    );
-  }
-
-  static double _scoreCandidate(_DeltaCandidate c) {
-    var score = 0.0;
-    if (c.catalogBucket == 'updatedRead') {
-      score += 40.0 + (c.deltaReplies ?? 0) * 1.5;
-    }
-    if (c.catalogBucket == 'surging') {
-      score += 35.0 + (c.repliesPerHour ?? 0) * 2.5;
-    }
-    if (c.catalogBucket == 'newThread') score += 20.0;
-    score += c.thread.replyCount.clamp(0, 60) * 0.6;
-    if (c.thread.tradeSignal != null) score += 8.0;
-    if (c.alreadyReported) score -= 25.0;
-    return score;
-  }
-
-  static List<_DeltaCandidate> _buildDeltaCandidates(
-    AgentBoardDeltaResult delta,
-  ) {
-    final byId = <String, _DeltaCandidate>{};
-
-    void upsert(_DeltaCandidate next) {
-      final existing = byId[next.thread.id];
-      if (existing == null) {
-        byId[next.thread.id] = next;
-        return;
-      }
-      // Keep highest-priority bucket (updatedRead > surging > newThread) while preserving signals.
-      final priority = <String, int>{
-        'updatedRead': 3,
-        'surging': 2,
-        'newThread': 1,
-      };
-      final winner =
-          (priority[next.catalogBucket] ?? 0) >
-              (priority[existing.catalogBucket] ?? 0)
-          ? next
-          : existing;
-      byId[next.thread.id] = _DeltaCandidate(
-        thread: winner.thread,
-        catalogBucket: winner.catalogBucket,
-        bucketLabel: winner.bucketLabel,
-        repliesPerHour: next.repliesPerHour ?? existing.repliesPerHour,
-        deltaReplies: next.deltaReplies ?? existing.deltaReplies,
-        alreadyReported: next.alreadyReported || existing.alreadyReported,
-      );
-    }
-
-    for (final u in delta.updatedReadThreads) {
-      upsert(
-        _DeltaCandidate(
-          thread: u.thread,
-          catalogBucket: 'updatedRead',
-          bucketLabel: '追更',
-          deltaReplies: u.deltaReplies,
-          alreadyReported: delta.alreadyReportedThreadIds.contains(u.thread.id),
-        ),
-      );
-    }
-    for (final s in delta.surgingThreads) {
-      upsert(
-        _DeltaCandidate(
-          thread: s.thread,
-          catalogBucket: 'surging',
-          bucketLabel: '飙升',
-          repliesPerHour: s.repliesPerHour,
-          alreadyReported: delta.alreadyReportedThreadIds.contains(s.thread.id),
-        ),
-      );
-    }
-    for (final t in delta.newThreads) {
-      upsert(
-        _DeltaCandidate(
-          thread: t,
-          catalogBucket: 'newThread',
-          bucketLabel: '新',
-          alreadyReported: delta.alreadyReportedThreadIds.contains(t.id),
-        ),
-      );
-    }
-    return byId.values.toList();
-  }
-
-  static Map<String, int> _extractPreviouslyReportedReplyCounts(
-    LivingArtifact? existing,
-  ) {
-    if (existing == null) return const <String, int>{};
-    final map = <String, int>{};
-    for (final s in existing.payload.sources) {
-      if (s.threadId != null &&
-          s.threadId!.isNotEmpty &&
-          s.replyCount != null) {
-        final prev = map[s.threadId!];
-        if (prev == null || s.replyCount! > prev) {
-          map[s.threadId!] = s.replyCount!;
-        }
-      }
-    }
-    for (final entry in existing.payload.timelineEntries) {
-      for (final item in entry.scannedCatalog) {
-        if (!item.featured) continue;
-        final prev = map[item.threadId];
-        if (prev == null || item.replyCount > prev) {
-          map[item.threadId] = item.replyCount;
-        }
-      }
-    }
-    return map;
-  }
-
-  static int? _maxTidOf(int? a, int? b) {
-    if (a == null) return b;
-    if (b == null) return a;
-    return a > b ? a : b;
-  }
-
-  /// Parses `### [标签] 标题` blocks from daily delta Markdown into structured items.
-  static List<TimelineDeltaItem> parseTimelineItems(String markdown) {
-    final lines = markdown.split('\n');
-    final items = <TimelineDeltaItem>[];
-    String? curHeadline;
-    var curTag = '';
-    final curBody = StringBuffer();
-
-    void flush() {
-      if (curHeadline == null) return;
-      final bodyText = curBody.toString().trim();
-      final refs = <String>{
-        for (final m in RegExp(
-          r'\[(?:¶\s*)?(T\d+|W\d+|\d+)(?:[·•#][^\]\s]*)?\]',
-        ).allMatches('$curHeadline $bodyText'))
-          m.group(1)!,
-      }.toList();
-      items.add(
-        TimelineDeltaItem(
-          headline: curHeadline!,
-          body: bodyText,
-          tag: curTag,
-          citationKeys: refs,
-          promoteTopicHint: curHeadline,
-        ),
-      );
-      curHeadline = null;
-      curTag = '';
-      curBody.clear();
-    }
-
-    final headingRegex = RegExp(r'^#{2,3}\s+(?:\[([^\]]+)\]\s*)?(.+)$');
-    for (final line in lines) {
-      final trimmed = line.trim();
-      final m = headingRegex.firstMatch(trimmed);
-      if (m != null) {
-        flush();
-        curTag = (m.group(1) ?? '').trim();
-        curHeadline = (m.group(2) ?? '').trim();
-      } else if (curHeadline != null) {
-        if (trimmed.isNotEmpty || curBody.isNotEmpty) {
-          curBody.writeln(line);
-        }
-      }
-    }
-    flush();
-
-    if (items.isEmpty && markdown.trim().isNotEmpty) {
-      final refs = <String>{
-        for (final m in RegExp(
-          r'\[(?:¶\s*)?(T\d+|W\d+|\d+)(?:[·•#][^\]\s]*)?\]',
-        ).allMatches(markdown))
-          m.group(1)!,
-      }.toList();
-      items.add(
-        TimelineDeltaItem(
-          headline: '本期社区增量速览',
-          body: markdown.trim(),
-          tag: '新爆热帖',
-          citationKeys: refs,
-        ),
-      );
-    }
-    return items;
-  }
-
-  static String _extractSectionExcerptForThread(
-    String markdown,
-    String title, {
-    required String fallback,
-  }) {
-    final key = title.length >= 4 ? title.substring(0, 4) : title;
-    for (final line in markdown.split('\n')) {
-      final t = line.trim();
-      if (t.isNotEmpty && t.contains(key)) {
-        return _clip(t.replaceFirst(RegExp(r'^[-*#>\s]+'), ''), 140);
-      }
-    }
-    return fallback;
-  }
-
   static List<ArtifactSourceEntry> _mergeArtifactSources(
     List<ArtifactSourceEntry> existing,
     List<AiCitationSource> incoming, {
@@ -2337,92 +1186,12 @@ class ForumResearchAgent {
     return byIdentity.values.toList();
   }
 
-  static String _hm(DateTime dt) =>
-      '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
-
-  static String _periodLabel(int hour) {
-    if (hour < 11) return '早间';
-    if (hour < 14) return '午间';
-    if (hour < 18) return '午后';
-    return '晚间';
-  }
-
   static String _clip(String text, int maxRunes) {
     final clean = text.replaceAll(RegExp(r'\s+'), ' ').trim();
     final runes = clean.runes.toList();
     if (runes.length <= maxRunes) return clean;
     return '${String.fromCharCodes(runes.take(maxRunes))}…';
   }
-
-  static String _buildCandidatesTsv(
-    List<String> shortlisted,
-    Map<String, _DeltaCandidate> candidateById,
-    Map<String, String> tagByThreadId,
-    Set<String> deepReadSet,
-  ) {
-    final buf = StringBuffer()
-      ..writeln('cite\ttid\tfid\tbucket\treplies\tdeep_read\ttitle');
-    for (final id in shortlisted) {
-      final c = candidateById[id];
-      if (c == null) continue;
-      final tag = tagByThreadId[id] ?? '';
-      final title = c.thread.title.replaceAll(RegExp(r'[\r\n\t]+'), ' ').trim();
-      buf.writeln(
-        '[$tag]\t$id\t${c.thread.boardId}\t${c.bucketLabel}\t${c.thread.replyCount}\t${deepReadSet.contains(id) ? '1' : '0'}\t$title',
-      );
-    }
-    return buf.toString();
-  }
-}
-
-final class _DeltaCandidate {
-  const _DeltaCandidate({
-    required this.thread,
-    required this.catalogBucket,
-    required this.bucketLabel,
-    this.repliesPerHour,
-    this.deltaReplies,
-    this.alreadyReported = false,
-  });
-
-  final ThreadSummary thread;
-
-  /// One of `'newThread'`, `'surging'`, `'updatedRead'`.
-  final String catalogBucket;
-
-  /// Compact Chinese label (`'新'`, `'飙升'`, `'追更'`).
-  final String bucketLabel;
-  final double? repliesPerHour;
-  final int? deltaReplies;
-  final bool alreadyReported;
-}
-
-final class _TriageCluster {
-  const _TriageCluster({
-    required this.topic,
-    required this.ids,
-    required this.reason,
-  });
-
-  final String topic;
-  final List<String> ids;
-  final String reason;
-}
-
-final class _DailyTriageResult {
-  const _DailyTriageResult({
-    required this.selectedIds,
-    required this.deepReadIds,
-    required this.clusters,
-    required this.shardCount,
-    required this.fellBackToHeuristic,
-  });
-
-  final List<String> selectedIds;
-  final List<String> deepReadIds;
-  final List<_TriageCluster> clusters;
-  final int shardCount;
-  final bool fellBackToHeuristic;
 }
 
 /// Pure-Dart Obsidian-compatible Markdown exporter for any [LivingArtifact].
@@ -2470,6 +1239,48 @@ String exportArtifactToMarkdown(LivingArtifact artifact, ForumAdapter adapter) {
   }
 
   if (artifact.kind == LivingArtifactKind.daily) {
+    final catchup = artifact.payload.catchup;
+    if (catchup != null) {
+      for (final ed in catchup.editions.reversed) {
+        if (ed.isQuiet) {
+          buf
+            ..writeln('## ${ed.statusLine ?? '无新回复'}')
+            ..writeln();
+          continue;
+        }
+        buf
+          ..writeln('## 追平 · ${ed.cards.length} 张卡')
+          ..writeln();
+        for (final card in ed.cards) {
+          final uri = adapter.threadWebUri(card.threadId);
+          buf.writeln('### [${card.title}]($uri) (+${card.windowReplies} 回)');
+          if (card.gist != null && card.gist!.isNotEmpty) {
+            buf.writeln(card.gist);
+          }
+          for (final pt in card.points) {
+            buf.writeln(
+              '- ${pt.text} (${pt.floors.map((f) => '#$f').join(', ')})',
+            );
+          }
+          buf.writeln();
+        }
+      }
+      final dayRecap = catchup.recap;
+      if (dayRecap != null) {
+        buf
+          ..writeln('## 日终回顾')
+          ..writeln()
+          ..writeln(dayRecap.dayLine)
+          ..writeln();
+        for (final u in dayRecap.readUpdates) {
+          buf.writeln('- **${u.title}**：${u.after}');
+        }
+        for (final m in dayRecap.missed) {
+          buf.writeln('- 错过：**${m.title}** — ${m.why}（${m.angle}）');
+        }
+        buf.writeln();
+      }
+    }
     for (final entry in artifact.payload.timelineEntries) {
       buf
         ..writeln('## ${entry.windowLabel}')

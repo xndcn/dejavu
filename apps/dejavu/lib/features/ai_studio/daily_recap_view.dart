@@ -1,0 +1,1010 @@
+import 'dart:math' as math;
+
+import 'package:ai_core/ai_core.dart';
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Zero-token local summary shown on a past day before "生成回顾" is tapped (§8.3).
+final class PastDayLocalStats {
+  const PastDayLocalStats({
+    required this.footprints,
+    required this.afterActivityCount,
+    required this.sameBoardActiveCount,
+  });
+
+  final List<AgentDailyFootprintDetail> footprints;
+  final int afterActivityCount;
+  final int sameBoardActiveCount;
+}
+
+/// Renders a past day's frozen "回顾" tab (§8.3).
+class DailyRecapView extends StatelessWidget {
+  const DailyRecapView({
+    required this.dateKey,
+    required this.recap,
+    required this.localStats,
+    required this.running,
+    required this.stageProgress,
+    required this.boardLabel,
+    required this.onGenerateRecap,
+    required this.onStopRecap,
+    required this.onJumpThread,
+    super.key,
+  });
+
+  final String dateKey;
+  final DayRecap? recap;
+  final PastDayLocalStats localStats;
+  final bool running;
+  final AiStageProgress? stageProgress;
+  final String Function(String boardId) boardLabel;
+  final VoidCallback onGenerateRecap;
+  final VoidCallback onStopRecap;
+  final void Function(
+    String threadId,
+    String title,
+    String boardId,
+    String? postId,
+  )
+  onJumpThread;
+
+  static String _hm(int ms) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toLocal();
+    return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _confirmRegenerate(BuildContext context) async {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final confirmed = await showEditorialAdaptiveSheet<bool>(
+      context: context,
+      builder: (ctx, _) => EditorialSheetContainer(
+        title: '重新生成日终回顾？',
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                '将基于 $dateKey 的阅读足迹与同版块讨论重新生成回顾。若新生成失败，会保留当前已冻结版本。',
+                style: type.uiLabel.copyWith(
+                  fontSize: 13,
+                  height: 1.5,
+                  color: tokens.inkSecondary,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                alignment: WrapAlignment.end,
+                children: <Widget>[
+                  EditorialButton(
+                    label: '取消',
+                    variant: EditorialButtonVariant.subtle,
+                    compact: true,
+                    onPressed: () => Navigator.of(ctx).pop(false),
+                  ),
+                  EditorialButton(
+                    key: const Key('confirm_regen_recap_btn'),
+                    label: '确认重新生成',
+                    variant: EditorialButtonVariant.primary,
+                    compact: true,
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirmed == true) {
+      onGenerateRecap();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+
+    if (recap == null) {
+      return _buildUngenerated(tokens, type);
+    }
+    return _buildFrozenRecap(context, tokens, type, recap!);
+  }
+
+  Widget _buildUngenerated(DejavuThemeTokens tokens, DejavuTypography type) {
+    return Column(
+      key: Key('daily_recap_ungenerated_$dateKey'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (running) ...<Widget>[
+          EditorialStageProgressCard(
+            key: const Key('daily_recap_progress_card'),
+            stepIndex: stageProgress?.stepIndex ?? 1,
+            totalSteps: stageProgress?.totalSteps ?? 2,
+            fraction: stageProgress?.fraction ?? 0.2,
+            title: stageProgress?.title ?? '整理当日足迹',
+            detail: stageProgress?.detail,
+            onStop: onStopRecap,
+          ),
+          const SizedBox(height: 16),
+        ] else ...<Widget>[
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: tokens.bgSurface,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text(
+                  '读了 ${localStats.footprints.length} 帖；'
+                  '${localStats.afterActivityCount} 帖在你走后有新楼；'
+                  '同版块 ${localStats.sameBoardActiveCount} 帖当天有讨论',
+                  style: type.uiLabel.copyWith(
+                    fontSize: 13.5,
+                    height: 1.5,
+                    color: tokens.inkPrimary,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: EditorialButton(
+                    key: const Key('daily_recap_generate_btn'),
+                    label: '生成回顾',
+                    icon: FLucideIcons.sparkles,
+                    variant: EditorialButtonVariant.primary,
+                    compact: true,
+                    onPressed: onGenerateRecap,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+        _RecapSectionTitle(label: '原始足迹 (${localStats.footprints.length})'),
+        const SizedBox(height: 8),
+        Container(
+          decoration: BoxDecoration(
+            color: tokens.bgSurface,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          child: Column(
+            children: <Widget>[
+              for (
+                var i = 0;
+                i < localStats.footprints.length;
+                i++
+              ) ...<Widget>[
+                if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
+                InkWell(
+                  onTap: () => onJumpThread(
+                    localStats.footprints[i].threadId,
+                    localStats.footprints[i].title,
+                    localStats.footprints[i].boardId,
+                    localStats.footprints[i].lastReadPostId,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Text(
+                          _hm(localStats.footprints[i].firstOpenedAtMs),
+                          style: type.metaMono.copyWith(
+                            fontSize: 11,
+                            color: tokens.inkMuted,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            localStats.footprints[i].title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type.uiLabel.copyWith(
+                              fontSize: 13,
+                              color: tokens.inkPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          boardLabel(localStats.footprints[i].boardId),
+                          style: type.metaMono.copyWith(
+                            fontSize: 10.5,
+                            color: tokens.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFrozenRecap(
+    BuildContext context,
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    DayRecap recap,
+  ) {
+    final shortDate = dateKey.length >= 10 ? dateKey.substring(5) : dateKey;
+    return Column(
+      key: Key('daily_recap_frozen_$dateKey'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (running) ...<Widget>[
+          EditorialStageProgressCard(
+            key: const Key('daily_recap_progress_card'),
+            stepIndex: stageProgress?.stepIndex ?? 1,
+            totalSteps: stageProgress?.totalSteps ?? 2,
+            fraction: stageProgress?.fraction ?? 0.3,
+            title: stageProgress?.title ?? '正在重新生成回顾',
+            detail: stageProgress?.detail,
+            onStop: onStopRecap,
+          ),
+          const SizedBox(height: 16),
+        ],
+
+        // 1. day_line + 24h rhythm micro-histogram
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: tokens.bgSurface,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.only(left: 11),
+                decoration: BoxDecoration(
+                  border: Border(
+                    left: BorderSide(color: tokens.accentAi, width: 2),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      '✦ 当日阅读轨迹',
+                      style: type.metaMono.copyWith(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.accentAi,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      recap.dayLine,
+                      style: type.readingBody.copyWith(
+                        fontSize: 15,
+                        height: 1.55,
+                        color: tokens.inkPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (recap.hourlyReadCounts.length == 24) ...<Widget>[
+                const SizedBox(height: 12),
+                Divider(height: 1, color: tokens.borderSubtle),
+                const SizedBox(height: 10),
+                _RecapRhythmHistogram(hourlyCounts: recap.hourlyReadCounts),
+              ],
+            ],
+          ),
+        ),
+
+        // 2. Read updates ("你读过的 · 你走后")
+        if (recap.readUpdates.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 18),
+          _RecapSectionTitle(label: '你读过的 · 你走后 (${recap.readUpdates.length})'),
+          const SizedBox(height: 8),
+          for (var i = 0; i < recap.readUpdates.length; i++) ...<Widget>[
+            if (i > 0) const SizedBox(height: 10),
+            _buildReadUpdateCard(tokens, type, recap.readUpdates[i]),
+          ],
+        ],
+
+        // 3. Quiet reads ("安静的足迹", code-generated zero token)
+        if (recap.quietReads.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 18),
+          _RecapSectionTitle(label: '安静的足迹 (${recap.quietReads.length})'),
+          const SizedBox(height: 8),
+          Container(
+            decoration: BoxDecoration(
+              color: tokens.bgSurface,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: Column(
+              children: <Widget>[
+                for (var i = 0; i < recap.quietReads.length; i++) ...<Widget>[
+                  if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
+                  InkWell(
+                    onTap: () => onJumpThread(
+                      recap.quietReads[i].threadId,
+                      recap.quietReads[i].title,
+                      recap.quietReads[i].boardId,
+                      recap.quietReads[i].lastReadPostId,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              recap.quietReads[i].title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: type.uiLabel.copyWith(
+                                fontSize: 12.5,
+                                color: tokens.inkSecondary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            recap.quietReads[i].afterReplies > 0
+                                ? '+${recap.quietReads[i].afterReplies} 回'
+                                : '无新回复',
+                            style: type.metaMono.copyWith(
+                              fontSize: 11,
+                              color: tokens.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+
+        // 4. Missed ("你错过的", D4 footprint-boards only, D5 cardSeen badge)
+        if (recap.missed.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 18),
+          _RecapSectionTitle(label: '你错过的 (${recap.missed.length})'),
+          const SizedBox(height: 8),
+          for (var i = 0; i < recap.missed.length; i++) ...<Widget>[
+            if (i > 0) const SizedBox(height: 10),
+            _buildMissedCard(tokens, type, recap.missed[i]),
+          ],
+        ],
+
+        // 5. Tomorrow ("未完待续")
+        if (recap.tomorrow.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 18),
+          _RecapSectionTitle(label: '未完待续 (${recap.tomorrow.length})'),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: tokens.bgSurface,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                for (var i = 0; i < recap.tomorrow.length; i++) ...<Widget>[
+                  if (i > 0) const SizedBox(height: 8),
+                  InkWell(
+                    onTap: () {
+                      final t = recap.tomorrow[i];
+                      final pid = t.jumpToFloor != null
+                          ? t.postIdByFloor[t.jumpToFloor!]
+                          : null;
+                      onJumpThread(t.threadId, t.title, t.boardId, pid);
+                    },
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          recap.tomorrow[i].title,
+                          style: type.uiLabel.copyWith(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.inkPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        _RecapInlineCitedText(
+                          text: recap.tomorrow[i].text,
+                          baseStyle: type.uiLabel.copyWith(
+                            fontSize: 12.5,
+                            color: tokens.inkSecondary,
+                          ),
+                          recap: recap,
+                          onJumpThread: onJumpThread,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+
+        // 6. Frozen footer + editorial overflow regenerate
+        const SizedBox(height: 18),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                '$shortDate · 已冻结 · 生成于 ${_hm(recap.generatedAtMs)}',
+                style: type.metaMono.copyWith(
+                  fontSize: 11,
+                  color: tokens.inkMuted,
+                ),
+              ),
+            ),
+            Builder(
+              builder: (btnCtx) => InkWell(
+                key: const Key('daily_recap_overflow_menu'),
+                onTap: () => _openRecapOverflowMenu(btnCtx),
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Icon(
+                    FLucideIcons.ellipsis,
+                    size: 15,
+                    color: tokens.inkMuted,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openRecapOverflowMenu(BuildContext context) async {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final anchor = editorialAnchorRectFromContext(context);
+    final isCompact = MediaQuery.sizeOf(context).width < 760;
+
+    Widget menuBody(BuildContext ctx, VoidCallback close) {
+      return InkWell(
+        key: const Key('daily_recap_menu_regen'),
+        onTap: running
+            ? null
+            : () {
+                close();
+                _confirmRegenerate(context);
+              },
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          child: Row(
+            children: <Widget>[
+              Icon(
+                FLucideIcons.refreshCw,
+                size: 14,
+                color: running ? tokens.inkMuted : tokens.inkPrimary,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '重新生成',
+                style: type.uiLabel.copyWith(
+                  color: running ? tokens.inkMuted : tokens.inkPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (isCompact || anchor == null) {
+      await showEditorialAdaptiveSheet<void>(
+        context: context,
+        builder: (ctx, _) => EditorialSheetContainer(
+          title: '回顾选项',
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+            child: menuBody(ctx, () => Navigator.of(ctx).pop()),
+          ),
+        ),
+      );
+    } else {
+      await showEditorialAnchoredPopover<void>(
+        context: context,
+        anchorRect: anchor,
+        width: 176,
+        padding: const EdgeInsets.all(6),
+        builder: menuBody,
+      );
+    }
+  }
+
+  Widget _buildReadUpdateCard(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    RecapReadUpdate item,
+  ) {
+    final jumpFloor = item.jumpToFloor;
+    final jumpPostId = jumpFloor != null ? item.postIdByFloor[jumpFloor] : null;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: tokens.bgSurface,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            item.title,
+            style: type.feedTitle.copyWith(
+              fontSize: 15.5,
+              color: tokens.inkPrimary,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              if (item.afterReplies > 0)
+                Text(
+                  '读后 +${item.afterReplies} 回',
+                  style: type.metaMono.copyWith(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.accentPrimary,
+                  ),
+                ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                  border: Border.all(
+                    color: item.verdict == 'substantive'
+                        ? tokens.accentPrimary
+                        : tokens.borderSubtle,
+                  ),
+                ),
+                child: Text(
+                  item.verdict == 'substantive' ? '实质进展' : '观点为主',
+                  style: type.metaMono.copyWith(
+                    fontSize: 10.5,
+                    color: item.verdict == 'substantive'
+                        ? tokens.accentPrimary
+                        : tokens.inkSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.only(left: 10),
+            decoration: BoxDecoration(
+              border: Border(
+                left: BorderSide(color: tokens.accentAi, width: 2),
+              ),
+            ),
+            child: _RecapInlineCitedText(
+              text: item.after,
+              baseStyle: type.readingBody.copyWith(
+                fontSize: 14,
+                height: 1.55,
+                color: tokens.inkPrimary,
+              ),
+              recap: recap!,
+              onJumpThread: onJumpThread,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: EditorialButton(
+              label: jumpFloor != null ? '从 #$jumpFloor 读起' : '打开原帖',
+              icon: FLucideIcons.arrowUpRight,
+              variant: EditorialButtonVariant.primary,
+              compact: true,
+              onPressed: () => onJumpThread(
+                item.threadId,
+                item.title,
+                item.boardId,
+                jumpPostId,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMissedCard(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    RecapMissedItem item,
+  ) {
+    return Container(
+      key: Key('recap_missed_${item.threadId}'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: tokens.bgSurface,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            item.title,
+            style: type.feedTitle.copyWith(
+              fontSize: 15.5,
+              color: tokens.inkPrimary,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              Text(
+                item.dayReplies != null
+                    ? '当日 +${item.dayReplies} 回'
+                    : '${item.replyCount} 回',
+                style: type.metaMono.copyWith(
+                  fontSize: 11,
+                  color: tokens.accentPrimary,
+                ),
+              ),
+              Text(
+                boardLabel(item.boardId),
+                style: type.metaMono.copyWith(
+                  fontSize: 11,
+                  color: tokens.inkMuted,
+                ),
+              ),
+              if (item.evidence == 'title_only')
+                _RecapPill(
+                  label: '仅据标题',
+                  color: tokens.inkMuted,
+                  borderColor: tokens.borderSubtle,
+                ),
+              if (item.cardSeen)
+                _RecapPill(
+                  label: '看过 AI 卡片',
+                  color: tokens.accentAi,
+                  borderColor: tokens.accentAiBorder,
+                ),
+            ],
+          ),
+          if (item.why.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 8),
+            _RecapInlineCitedText(
+              text: item.why,
+              baseStyle: type.uiLabel.copyWith(
+                fontSize: 13,
+                color: tokens.accentAi,
+                fontWeight: FontWeight.w500,
+              ),
+              recap: recap!,
+              onJumpThread: onJumpThread,
+            ),
+          ],
+          if (item.angle.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 4),
+            _RecapInlineCitedText(
+              text: item.angle,
+              baseStyle: type.readingBody.copyWith(
+                fontSize: 13.5,
+                height: 1.5,
+                color: tokens.inkSecondary,
+              ),
+              recap: recap!,
+              onJumpThread: onJumpThread,
+            ),
+          ],
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: EditorialButton(
+              label: '打开原帖',
+              icon: FLucideIcons.arrowUpRight,
+              variant: EditorialButtonVariant.subtle,
+              compact: true,
+              onPressed: () =>
+                  onJumpThread(item.threadId, item.title, item.boardId, null),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RecapRhythmHistogram extends StatelessWidget {
+  const _RecapRhythmHistogram({required this.hourlyCounts});
+
+  final List<int> hourlyCounts;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final maxCount = hourlyCounts.fold<int>(0, math.max);
+    int? peakHour;
+    if (maxCount > 0) {
+      for (var h = 0; h < 24; h++) {
+        if (hourlyCounts[h] == maxCount) {
+          peakHour = h;
+          break;
+        }
+      }
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                '24h 阅读节律',
+                style: type.metaMono.copyWith(
+                  fontSize: 10.5,
+                  color: tokens.inkMuted,
+                ),
+              ),
+            ),
+            if (peakHour != null)
+              Text(
+                '峰值 ${peakHour.toString().padLeft(2, '0')}:00',
+                style: type.metaMono.copyWith(
+                  fontSize: 10.5,
+                  color: tokens.accentPrimary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 28,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: <Widget>[
+              for (var h = 0; h < 24; h++)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 0.75),
+                    child: Container(
+                      height: maxCount == 0
+                          ? 2
+                          : math.max(2, 26.0 * (hourlyCounts[h] / maxCount)),
+                      decoration: BoxDecoration(
+                        color: hourlyCounts[h] == 0
+                            ? tokens.borderSubtle
+                            : (h == peakHour
+                                  ? tokens.accentPrimary
+                                  : tokens.accentAi.withValues(alpha: 0.65)),
+                        borderRadius: BorderRadius.circular(1.5),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _RecapSectionTitle extends StatelessWidget {
+  const _RecapSectionTitle({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return Row(
+      children: <Widget>[
+        Text(
+          label,
+          style: type.metaMono.copyWith(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: tokens.inkSecondary,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(child: Divider(height: 1, color: tokens.borderSubtle)),
+      ],
+    );
+  }
+}
+
+class _RecapPill extends StatelessWidget {
+  const _RecapPill({
+    required this.label,
+    required this.color,
+    required this.borderColor,
+  });
+
+  final String label;
+  final Color color;
+  final Color borderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final type = DejavuTypography.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+        border: Border.all(color: borderColor),
+      ),
+      child: Text(
+        label,
+        style: type.metaMono.copyWith(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          color: color,
+        ),
+      ),
+    );
+  }
+}
+
+final RegExp _recapInlineTokenRegex = RegExp(r'\[([RM]\d+)(?:#(\d+))?\]');
+
+/// Renders recap prose turning `[R3#22]` / `[M5#10]` / `[R3]` tokens into
+/// compact clickable editorial citation chips (§8.3).
+class _RecapInlineCitedText extends StatelessWidget {
+  const _RecapInlineCitedText({
+    required this.text,
+    required this.baseStyle,
+    required this.recap,
+    required this.onJumpThread,
+  });
+
+  final String text;
+  final TextStyle baseStyle;
+  final DayRecap recap;
+  final void Function(
+    String threadId,
+    String title,
+    String boardId,
+    String? postId,
+  )
+  onJumpThread;
+
+  ({String threadId, String title, String boardId, String? postId})?
+  _resolveRef(String ref, int? floor) {
+    for (final u in recap.readUpdates) {
+      if (u.ref == ref) {
+        return (
+          threadId: u.threadId,
+          title: u.title,
+          boardId: u.boardId,
+          postId: floor != null ? u.postIdByFloor[floor] : null,
+        );
+      }
+    }
+    for (final m in recap.missed) {
+      if (m.ref == ref) {
+        return (
+          threadId: m.threadId,
+          title: m.title,
+          boardId: m.boardId,
+          postId: null,
+        );
+      }
+    }
+    for (final t in recap.tomorrow) {
+      if (t.ref == ref) {
+        return (
+          threadId: t.threadId,
+          title: t.title,
+          boardId: t.boardId,
+          postId: floor != null ? t.postIdByFloor[floor] : null,
+        );
+      }
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final matches = _recapInlineTokenRegex.allMatches(text).toList();
+    if (matches.isEmpty) {
+      return Text(text, style: baseStyle);
+    }
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final m in matches) {
+      if (m.start > cursor) {
+        spans.add(
+          TextSpan(text: text.substring(cursor, m.start), style: baseStyle),
+        );
+      }
+      final ref = m[1]!.toUpperCase();
+      final floor = m[2] != null ? int.tryParse(m[2]!) : null;
+      final target = _resolveRef(ref, floor);
+      final label = floor != null ? '#$floor' : ref;
+      spans.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: InkWell(
+              onTap: target == null
+                  ? null
+                  : () => onJumpThread(
+                      target.threadId,
+                      target.title,
+                      target.boardId,
+                      target.postId,
+                    ),
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: tokens.accentPrimarySoft,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                  border: Border.all(
+                    color: tokens.accentPrimary.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Text(
+                  label,
+                  style: type.metaMono.copyWith(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.accentPrimary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      cursor = m.end;
+    }
+    if (cursor < text.length) {
+      spans.add(TextSpan(text: text.substring(cursor), style: baseStyle));
+    }
+    return Text.rich(TextSpan(children: spans));
+  }
+}

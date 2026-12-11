@@ -364,7 +364,10 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
   // Standalone non-agent prompts (followup refresh / floor explain) do not wrap
   // with buildAgentToolSystemPrompt.
   if (scenarioKey == AiPromptKey.threadQaFollowups ||
-      scenarioKey == AiPromptKey.floorExplainQuestion) {
+      scenarioKey == AiPromptKey.floorExplainQuestion ||
+      scenarioKey == AiPromptKey.dailyCatchupTriage ||
+      scenarioKey == AiPromptKey.dailyCatchupCard ||
+      scenarioKey == AiPromptKey.dailyDayRecap) {
     return FullSystemPromptPreview(
       scenarioKey: scenarioKey,
       scenarioTitle: def.title,

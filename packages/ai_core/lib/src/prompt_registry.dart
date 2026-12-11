@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'stores.dart';
+import 'daily_catchup.dart' show kMaxModelPickedCards;
 import 'trade_intelligence.dart';
 
 extension type const AiPromptKey(String name) {
@@ -11,10 +12,9 @@ extension type const AiPromptKey(String name) {
   static const threadQa = AiPromptKey('threadQa');
   static const threadQaFollowups = AiPromptKey('threadQaFollowups');
   static const floorExplainQuestion = AiPromptKey('floorExplainQuestion');
-  static const dailyRecap = AiPromptKey('dailyRecap');
-  static const dailyDelta = AiPromptKey('dailyDelta');
-  static const dailyTriage = AiPromptKey('dailyTriage');
-  static const dailyPersonalRecap = AiPromptKey('dailyPersonalRecap');
+  static const dailyCatchupTriage = AiPromptKey('dailyCatchupTriage');
+  static const dailyCatchupCard = AiPromptKey('dailyCatchupCard');
+  static const dailyDayRecap = AiPromptKey('dailyDayRecap');
   static const forumGlobalQa = AiPromptKey('forumGlobalQa');
   static const memberProfile = AiPromptKey('memberProfile');
   static const memberProfileQa = AiPromptKey('memberProfileQa');
@@ -93,6 +93,18 @@ const _internalControlCaution =
 const _toolSchemaCaution =
     '高级工具定义：顶部编辑给模型阅读的工具说明（决定何时调用），下方高级区可修改 JSON Schema。切勿随意重命名或删除后端代码读取的字段名，否则工具将返回参数错误。';
 
+const _dailyEvidenceRules =
+    '【共同铁律】\n'
+    '1. 只依据输入材料。材料里没有的事实、数字、日期、结局一律不写，不用常识补全帖子内容。\n'
+    '2. 楼里的说法写成「某楼称」「有楼认为」，不写成事实；禁止使用「已确认」「事实是」「官方宣布」等定性措辞，除非原楼就是这么写的，并且你引用了它。\n'
+    '3. 识别玩笑、反讽、钓鱼标题、段子和俚语，按调侃转述，不当新闻复述。常见俚语：D版=Discovery 版；泥潭=本论坛自称；洋垃圾=海外二手硬件；薅羊毛=领优惠；小仙女=带贬义的戏称，转述时保持中立。\n'
+    '4. 引用只能使用输入中真实出现的编号与楼层，格式见各任务的输出说明。宁可少引，不可错引。\n'
+    '5. 立场：只有出现两种及以上不同看法时才写 positions。每个立场附 quote：从所引楼层「本人所写」的文字中逐字截取 6–20 字，不得改写、拼接、跨楼，也不得截取该楼引用的他人文字（输入中被引用的他人文字已删除，只留〔引 #n〕或〔引〕占位，占位符本身也不得出现在 quote 中）。\n'
+    '6. minority：只有当某立场的引用楼数 ≤ 另一立场引用楼数的三分之一时才标 true；只有一种立场或各立场楼数接近时全部为 false。\n'
+    '7. 只有标题、没有楼层摘录的帖子，只能说「据标题，…」，不得引用楼层，不得推测楼内内容。\n'
+    '8. 语气克制、中立、报刊体。不用感叹号，不用「炸裂」「封神」「震惊」等夸张词。不照抄帖子标题原文作为结论。不点评、不嘲讽楼主或任何用户。\n'
+    '9. 只输出一个合法 JSON 对象。不要 Markdown 代码块，不要任何解释文字。';
+
 class AiPromptDefinition {
   const AiPromptDefinition(
     this.key,
@@ -141,7 +153,6 @@ class AiPromptDefinition {
 }
 
 const _interests = '\n{{user_interests}}';
-const _edition = '\n{{date}}\n{{user_interests}}';
 
 class PromptRegistry {
   const PromptRegistry({
@@ -225,40 +236,81 @@ class PromptRegistry {
       supportsFullOverride: false,
     ),
     AiPromptDefinition(
-      AiPromptKey.dailyRecap,
-      '昨日回顾',
-      '根据阅读足迹串联已读讨论，精选3–5篇遗珠，说明推荐理由与楼内进展。没有足迹时为读者补课。$_edition',
-      '输出 ## 昨日已读脉络 与 ## 昨日可能错过的遗珠。有足够候选时精选 3–5 篇，每项附材料编号（如 [T1]）。',
+      AiPromptKey.dailyCatchupTriage,
+      '追平选稿与议题',
+      '你是 4D4Y 精装报刊《追平》的选稿编辑，刊期 {{date}}。读者手动点了「追平」，想知道自上次追平以来社区的新讨论。下面是本时间窗内有新回复的全部帖子目录（每行一帖，标签 [T#]）。标为「追更」的帖子读者正在追，系统会自动为它们生成卡片，你不需要再选。\n'
+          '\n'
+          '你的两项工作：\n'
+          '1. 选稿：从非追更帖中选出最值得生成「追平卡」的帖子，最多 {{max_cards}} 篇。优先：信息密度高的新帖（教程、资源、行情、经验、实测）；出现争议、转折或结论的帖；稀缺或高性价比的交易帖；回复增量大且标题显示有实质话题的帖。不要因为回复少就漏掉标题极有价值的新帖。纯水帖、无信息量的求助、站务公告不选。\n'
+          '2. 议题：把讲「同一件事」的帖子归为一个议题，方便读者一次看完。同一件事包括：同一新闻或事件（例如两帖都在讲同一场发布会，或同一只股票当天的大跌）、同一产品或对象（同一款手机、同一家公司）、同一场争论的延续（例如几帖都在比较同一价位的几款笔记本）。判断方法：把两帖标题放在一起，读者会认为它们在聊同一件事吗？会就归，不会就不归。宽泛大类不算，例如「数码」「家庭」「经济」「生活」。一个议题至少 2 帖，一帖最多属于一个议题，追更帖也可以归入议题。\n'
+          '\n'
+          '读者偏好：{{user_interests}}',
+      '只输出 JSON：\n'
+          '{"cards":["T#",...],\n'
+          ' "topics":[{"headline":"≤18字，中性重写的议题名，不照抄任一帖标题","threads":["T#","T#",...],"reason":"≤24字，为什么它们是同一件事"}]}\n'
+          'cards 不含追更帖，按优先级从高到低排列，不必凑满上限；topics 中的 threads 可以包含未入选 cards 的帖子（它们在界面上以标题行出现在议题下）。没有合适议题时 topics 为 []。\n'
+          '$_dailyEvidenceRules',
       isEdition: true,
-      summary: '串联当日阅读足迹，并从活跃讨论中精选 3–5 篇遗珠。',
+      supportsFullOverride: false,
+      summary: '追平 Stage 1：从窗口内有新回复的帖子中选出值得精读的帖子并聚合同一件事的议题。',
+      variables: {
+        'date': '刊期',
+        'max_cards': '单期 AI 精读卡上限',
+        'user_interests': '个人阅读偏好',
+      },
     ),
     AiPromptDefinition(
-      AiPromptKey.dailyDelta,
-      '今日增量日报',
-      '作为精装报刊主编，基于粗筛阶段提交的高价值候选清单与聚类建议，撰写自上次水位线至今的高信噪比增量简报。对标注需深读或存在悬念/反转/行情争议的帖子，先通过 sh 读取 /threads/<tid>/{op,posts}.md 或 sql 查询 v_posts，缓存缺失时调用 forum_sync(action="fetch_thread", mode="delta"|"peek") 核实具体正文、价格与观点反转；严禁臆造未查证的楼内细节。$_edition',
-      '按高信噪比条目输出，每条用 `### [标签] 标题` 领衔（标签取自：剧情反转 / 行情异动 / 已读追更 / 新爆热帖 / 深度讨论），正文 1–3 句并附精确 [T#] 或 [#n] 引用。\n$followupProtocolSuffix',
+      AiPromptKey.dailyCatchupCard,
+      '单帖追平卡',
+      '你是 Dejavu《追平》的编辑。读者回来了，只想知道这个帖子「在他上次看到之后」发生了什么。输入包含：帖子标题、主楼摘录（对话的起点）、读者的游标（读到第几楼，或首次看）、今天上一张卡的要点（如有），以及游标之后的新楼层。\n'
+          '\n'
+          '把注意力放在新楼层上，并在主楼语境下说明它们的意义：讨论推进到了哪里，出现了什么新事实、新答案或转折，各方怎么看。已经在上一张卡里讲过的内容不要重复。\n'
+          '\n'
+          '进展评级 verdict：\n'
+          '- substantive：出现以下任一项：新事实或数据、楼主更新或补充、问题得到答案或形成结论、转折（反转、辟谣、成交、撤帖）、可操作的资源或教程；\n'
+          '- minor：只有观点表态、经验分享、追问，没有新事实；\n'
+          '- none：只有水帖、表情、附和、跑题。',
+      '只输出 JSON：\n'
+          '{"verdict":"substantive|minor|none",\n'
+          ' "gist":"≤60字。一句话说清新进展；不写「本帖」，不照抄标题",\n'
+          ' "points":[{"text":"≤40字","floors":[楼层号,...]}],\n'
+          ' "positions":[{"stance":"≤20字","floors":[楼层号,...],"quote":"逐字摘自所引楼层本人文字的6–20字","minority":false}],\n'
+          ' "turn":"≤30字，转折或结论；没有则为 null",\n'
+          ' "jump_to":楼层号}\n'
+          'points 0–3 条，按重要性排序，每条至少引用 1 个楼层。verdict 为 none 时 points、positions 为 []，gist 写「新楼层以闲聊为主」之类的一句话。jump_to 必须是输入中最值得读者先看的那一楼。\n'
+          '$_dailyEvidenceRules',
       isEdition: true,
-      summary: '以 FT Live Blog 活版时间轴方式提炼自上次水位线至今的社区增量。',
-      variables: {'date': '刊期', 'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      summary: '追平 Stage 2：针对单个帖子的增量楼层生成结构化追平卡（进展评级、要点、逐字原话立场与转折）。',
+      variables: {'user_interests': '个人阅读偏好'},
     ),
     AiPromptDefinition(
-      AiPromptKey.dailyTriage,
-      '日报全量语义粗筛',
-      '你是 4D4Y 精装报刊的首席选稿编辑。现在将本轮时间窗内扫描到的全部候选帖（真·新帖、飙升热帖与已读追更）以紧凑目录交给你审阅。请做到 100% 标题覆盖审阅，从中精选 15–25 篇最值得纳入本期日报的帖子（优先发掘高信息密度新帖、高性价比或稀缺交易帖、争议/反转帖，特别注意不要漏掉 0 回复但标题极有价值的新帖），并从中锁定 5–8 篇最需要深读正文/评论核验的帖子。$_edition',
-      '严格只输出合法 JSON 对象，不要包含 Markdown 代码块之外的任何解释文字：\n'
-          '{"selected":["<thread_id>",...],"deep_read_ids":["<thread_id>",...],"clusters":[{"topic":"<主题>","ids":["<thread_id>",...],"reason":"<一句话入选理由>"}]}',
+      AiPromptKey.dailyDayRecap,
+      '日终回顾',
+      '你是 Dejavu《日终回顾》的编辑，日期 {{date}}，这一天已经结束。读者想回看三件事：我今天读了什么；我读完之后，那些帖子在当天又发生了什么；我错过了哪些与我关注领域相关、值得补看的讨论。\n'
+          '\n'
+          '输入：\n'
+          '- [R#] 读者当天的阅读足迹（打开时间、读到的楼层、当天收尾时的回复数），以及部分足迹帖在读者离开后当天新增的楼层；\n'
+          '- [M#] 读者当天没读、但与其足迹在同一版块、当天有新回复的帖子。少数附当天楼层摘录，多数只有标题；标「看过AI卡片」的表示读者只看过它的 AI 追平卡，没有读原帖。\n'
+          '\n'
+          '要求：\n'
+          '1. day_line：一句话描述读者这一天的阅读轨迹（时段 + 兴趣主题），不评价读者。\n'
+          '2. read_updates：只写读者离开后确有进展的足迹帖（verdict 为 substantive 或 minor），讲「你走后」发生了什么。没有进展的帖子不写，系统会另行列出。\n'
+          '3. missed：从 [M#] 中挑 3–5 篇最值得补看的，按与读者足迹的关联度和信息价值排序。why 说明为什么值得看；如果与某个足迹帖相关，引用该 [R#]。只有标题的帖子，angle 以「据标题」开头。\n'
+          '4. tomorrow：0–2 个尚未结束的悬念，例如仍有争议、楼主说会更新、交易未成交。必须有楼层摘录支撑，没有就为 []。\n'
+          '\n'
+          '读者偏好：{{user_interests}}',
+      '只输出 JSON：\n'
+          '{"day_line":"≤50字",\n'
+          ' "read_updates":[{"ref":"R#","verdict":"substantive|minor","after":"≤60字，带 [R#楼] 引用","jump_to":楼层号}],\n'
+          ' "missed":[{"ref":"M#","evidence":"read|title_only","why":"≤40字，可引用 [R#]","angle":"≤40字，这帖在聊什么"}],\n'
+          ' "tomorrow":[{"ref":"R#或M#","text":"≤40字，带 [R#楼] 或 [M#楼] 引用"}]}\n'
+          '引用格式：主题写 [R3]、[M5]；楼层写 [R3#22]、[M5#10]。title_only 的条目不得出现任何楼层引用。verdict 标准同追平卡：substantive=新事实/楼主更新/结论/转折/资源；minor=只有观点与经验；none 不输出。\n'
+          '$_dailyEvidenceRules',
       isEdition: true,
-      summary: '两阶段日报漏斗 Stage 1：对全部候选标题做语义初筛、聚类并锁定需深读帖子。',
-      variables: {'date': '刊期', 'user_interests': '个人阅读偏好'},
-    ),
-    AiPromptDefinition(
-      AiPromptKey.dailyPersonalRecap,
-      '历史日个人回顾',
-      '结合指定日期的本地阅读足迹（/me/footprints/ 与 v_reading_log），先用 1–2 句话复盘当日阅读脉络，再对回复增量 ≥ 5 的已读帖通过 sh 读取 /threads/<tid>/posts.md（缓存缺失时调用 forum_sync(action="fetch_thread", mode="delta")）提炼看完后的剧情续报，并从当日高信噪比未读帖中精选 2–3 篇遗珠。$_edition',
-      '输出 ## 当日阅读脉络、## 已读更新 · 剧情续报、## 未读补看 · 遗珠精选 三个小节，每项附带 [T#] 及代表楼层 [#n]。',
-      isEdition: true,
-      summary: '有足迹的历史日个人复盘：足迹脉络、已读续报与未读遗珠。',
-      variables: {'date': '刊期', 'user_interests': '个人阅读偏好'},
+      supportsFullOverride: false,
+      summary: '过去某天的冻结日终回顾：当日阅读轨迹、你走后进展、同版块错过的讨论与未完悬念。',
+      variables: {'date': '回顾日期', 'user_interests': '个人阅读偏好'},
     ),
     AiPromptDefinition(
       AiPromptKey.forumGlobalQa,
@@ -586,7 +638,7 @@ class PromptRegistry {
     Map<String, String> variables = const {},
   }) {
     final def = definitions.firstWhere((def) => def.key == key);
-    final values = {'user_interests': userInterests, ...variables};
+    final values = _effectiveVariables(key, variables);
     final raw = override?.fullSystemPrompt?.trim();
     final useFull =
         def.supportsFullOverride &&
@@ -619,11 +671,32 @@ class PromptRegistry {
     final def = forKey(key);
     if (def == null) return '';
     final override = await store?.load(key);
-    final values = {'user_interests': userInterests, ...variables};
+    final values = _effectiveVariables(key, variables);
     final template = override?.customInstruction.trim().isNotEmpty == true
         ? override!.customInstruction
         : def.defaultInstruction;
     return _renderTemplate(template, values);
+  }
+
+  Map<String, String> _effectiveVariables(
+    AiPromptKey key,
+    Map<String, String> variables,
+  ) {
+    final values = <String, String>{
+      'user_interests': userInterests,
+      ...variables,
+    };
+    if (key == AiPromptKey.dailyCatchupTriage ||
+        key == AiPromptKey.dailyDayRecap) {
+      if ((values['user_interests'] ?? '').trim().isEmpty) {
+        values['user_interests'] = '（未设置）';
+      }
+    }
+    if (key == AiPromptKey.dailyCatchupTriage &&
+        (values['max_cards'] ?? '').trim().isEmpty) {
+      values['max_cards'] = '$kMaxModelPickedCards';
+    }
+    return values;
   }
 
   /// Resolves a tool's description and JSON Schema, honoring any custom

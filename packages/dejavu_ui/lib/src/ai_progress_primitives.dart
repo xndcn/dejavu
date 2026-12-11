@@ -1412,3 +1412,136 @@ class _EditorialBreathingDotState extends State<EditorialBreathingDot>
     );
   }
 }
+
+/// Structured stage progress card for multi-stage AI workflows (e.g. Daily Catchup
+/// sync -> triage -> cards, Day Recap). Displays real stage step ratio, detail,
+/// 2px determinate/sweep hairline, and an optional Stop action.
+class EditorialStageProgressCard extends StatelessWidget {
+  const EditorialStageProgressCard({
+    required this.stepIndex,
+    required this.totalSteps,
+    required this.fraction,
+    required this.title,
+    this.detail,
+    this.onStop,
+    super.key,
+  });
+
+  final int stepIndex;
+  final int totalSteps;
+  final double fraction;
+  final String title;
+  final String? detail;
+  final VoidCallback? onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final clamped = fraction.clamp(0.0, 1.0);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: tokens.bgSurface,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+        border: Border.all(color: tokens.accentAiBorder),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    EditorialBreathingDot(color: tokens.accentAi, size: 6),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            totalSteps > 1
+                                ? '$title · $stepIndex/$totalSteps'
+                                : title,
+                            style: type.uiLabel.copyWith(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.accentAi,
+                            ),
+                          ),
+                          if (detail != null &&
+                              detail!.trim().isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 2),
+                            Text(
+                              detail!,
+                              style: type.metaMono.copyWith(
+                                fontSize: 11,
+                                color: tokens.inkSecondary,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (onStop != null)
+                  InkWell(
+                    key: const Key('stage_progress_stop_btn'),
+                    onTap: onStop,
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.bgSubtle,
+                        borderRadius: BorderRadius.circular(
+                          DejavuThemeTokens.rSm,
+                        ),
+                        border: Border.all(color: tokens.borderSubtle),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            FLucideIcons.square,
+                            size: 11,
+                            color: tokens.inkPrimary,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            '停止',
+                            style: type.uiLabel.copyWith(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.inkPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          EditorialAiHairline(
+            phase: EditorialAiProgressPhase.tooling,
+            determinateProgress: clamped > 0 ? clamped : null,
+          ),
+        ],
+      ),
+    );
+  }
+}

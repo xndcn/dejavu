@@ -71,7 +71,7 @@ apps/dejavu (组合根 · Riverpod 3 + go_router + Android/Linux)
 | `design-system.md` | `packages/dejavu_ui/`, `apps/dejavu/assets/fonts/` | 12 字体、排印、Forui 桥接、四卡色卡与原语 | `dejavu_ui/test/`, `apps/dejavu/test/font_assets_test.dart` |
 | `app-shell.md` | `apps/dejavu/lib/{main.dart,core/,features/{auth,command_palette}/}` | 入口/路由/DI、三档壳层、窗口、快捷键、登录 | `apps/dejavu/test/{shell,keyboard_shortcuts,login_page}_test.dart` |
 | `feed-reader.md` | `apps/dejavu/lib/features/{feed,reader,gallery}/` | 列表/手势/SWR、IR 渲染、680px 画布、跳页、画廊 | `apps/dejavu/test/{feed,reader,scroll_perf_and_anchor,edge_regressions}_test.dart` |
-| `ai-studio.md` | `apps/dejavu/lib/features/{ai_studio,settings}/` | Markdown 芯片、单帖 AI 室、三核情报局、提示词工坊、账本 | `apps/dejavu/test/{ai_studio,settings}_test.dart` |
+| `ai-studio.md` | `apps/dejavu/lib/features/{ai_studio,settings}/` | Markdown 芯片、单帖 AI 室、日报追平与回顾（`daily_*.dart`）、提示词工坊、账本 | `apps/dejavu/test/{daily_catchup_hub,ai_studio,settings}_test.dart` |
 
 > 跨 Spec 约束：`packages/{forum_core,discuz7_adapter}` 同受 `architecture.md` 约束；`linux_secret_store` 同受 `app-shell.md` 约束；`ai_stores.dart` 同受 `storage.md` 约束。
 

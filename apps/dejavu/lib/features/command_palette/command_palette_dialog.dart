@@ -158,8 +158,8 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       PaletteCommand(
         id: 'nav_daily',
         group: 'AI 情报',
-        title: 'AI 情报 · 日报（活版时间轴）',
-        keywords: 'ai daily chronicle recap digest brief 日报 活版时间轴 昨日回顾 早报',
+        title: 'AI 情报 · 日报（追平与回顾）',
+        keywords: 'ai daily catchup recap digest brief 日报 追平 昨日回顾 早报',
         icon: FLucideIcons.newspaper,
         shortcutHint: '3',
         onRun: () {

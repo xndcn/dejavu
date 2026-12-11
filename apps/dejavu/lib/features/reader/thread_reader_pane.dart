@@ -354,6 +354,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
 
   // Return-to-Collections pill when entered from Collections ("收藏")
   bool _showReturnToCollections = false;
+  bool _showReturnToDaily = false;
 
   // Scheme A reply composer dock state (A2 floating pen pill -> compact / expanded / minimized)
   ReplyDockMode _replyDockMode = ReplyDockMode.resting;
@@ -967,6 +968,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _scrollController.addListener(_onScroll);
     _listController.addListener(_scheduleReadingPositionUpdate);
     _showReturnToCollections = widget.selection.returnToCollections;
+    _showReturnToDaily = widget.selection.returnToDaily;
     if (widget.selection.filterAuthorId != null &&
         widget.selection.filterAuthorId!.isNotEmpty) {
       _filterAuthorId = widget.selection.filterAuthorId;
@@ -1977,6 +1979,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _bookmarkToastTimer?.cancel();
       _bookmarkToast = null;
       _showReturnToCollections = widget.selection.returnToCollections;
+      _showReturnToDaily = widget.selection.returnToDaily;
       _cachedSummary = null;
       _dismissedInlineNudge = false;
       _watchThreadSummary();
@@ -5217,8 +5220,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                   if (_positioningReply)
                     Positioned.fill(child: _buildSkeletonCanvas(tokens, type)),
 
-                  // Jump-Back Context Pill (`← 返回 #X 楼`) + Return-to-Collections Pill + Mobile Return-to-AI Pill
-                  if (_jumpBackOrigin != null || _showReturnToCollections)
+                  // Jump-Back Context Pill (`← 返回 #X 楼`) + Return-to-Collections / Return-to-Daily Pill + Mobile Return-to-AI Pill
+                  if (_jumpBackOrigin != null ||
+                      _showReturnToCollections ||
+                      _showReturnToDaily)
                     Positioned(
                       left: 16,
                       bottom: widget.isWide ? 18 : 74,
@@ -5228,6 +5233,24 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           spacing: 8,
                           runSpacing: 8,
                           children: <Widget>[
+                            if (_showReturnToDaily)
+                              EditorialFloatingPill(
+                                key: const Key('reader_return_daily_pill'),
+                                icon: FLucideIcons.arrowLeft,
+                                label: '返回日报',
+                                accentColor: tokens.accentPrimary,
+                                onTap: () {
+                                  setState(() => _showReturnToDaily = false);
+                                  ref
+                                      .read(activeNavTabProvider.notifier)
+                                      .set(1);
+                                  if (!widget.isWide && widget.onBack != null) {
+                                    widget.onBack!();
+                                  }
+                                },
+                                onDismiss: () =>
+                                    setState(() => _showReturnToDaily = false),
+                              ),
                             if (_showReturnToCollections)
                               EditorialFloatingPill(
                                 key: const Key(
@@ -5295,16 +5318,20 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                       left: 16,
                       right: widget.isWide ? 80 : 16,
                       bottom: widget.isWide
-                          ? (_jumpBackOrigin != null || _showReturnToCollections
+                          ? (_jumpBackOrigin != null ||
+                                    _showReturnToCollections ||
+                                    _showReturnToDaily
                                 ? 62
                                 : 18)
                           : (hideChrome
                                 ? (_jumpBackOrigin != null ||
-                                          _showReturnToCollections
+                                          _showReturnToCollections ||
+                                          _showReturnToDaily
                                       ? 72
                                       : 22)
                                 : (_jumpBackOrigin != null ||
-                                          _showReturnToCollections
+                                          _showReturnToCollections ||
+                                          _showReturnToDaily
                                       ? 122
                                       : 78)),
                       child: SafeArea(

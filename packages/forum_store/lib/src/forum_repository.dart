@@ -1535,13 +1535,15 @@ class ForumRepository {
     return out;
   }
 
-  /// Loads stat snapshots for velocity calculation in Hot Radar.
+  /// Loads stat snapshots for velocity calculation in Hot Radar & Daily Catchup.
   Future<Map<String, List<ThreadStatPoint>>> loadStatSnapshots(
     List<String> threadIds, {
     Duration lookback = const Duration(hours: 24),
+    int? sinceMs,
   }) async {
     if (threadIds.isEmpty) return const <String, List<ThreadStatPoint>>{};
-    final cutoff = _clock().subtract(lookback).millisecondsSinceEpoch;
+    final cutoff =
+        sinceMs ?? _clock().subtract(lookback).millisecondsSinceEpoch;
     final rows =
         await (db.select(db.threadStatSnapshotTable)
               ..where(
@@ -1569,6 +1571,75 @@ class ForumRepository {
           );
     }
     return map;
+  }
+
+  /// Pure-local query of non-sticky threads active in `(fromMs, toMs]`.
+  /// When [allowLaterActivity] is true, includes threads with
+  /// `lastPostAtMs > fromMs` and `createdAtMs <= toMs` so past-day recaps do
+  /// not lose threads that also received replies on subsequent days.
+  Future<List<ThreadSummary>> loadThreadsActiveInWindow({
+    required List<String> boardIds,
+    required int fromMs,
+    required int toMs,
+    bool allowLaterActivity = false,
+    int limit = 300,
+  }) async {
+    final rows =
+        await (db.select(db.threadMetaTable)
+              ..where((t) {
+                Expression<bool> expr =
+                    t.siteId.equals(siteId) &
+                    t.isSticky.equals(false) &
+                    t.lastPostAtMs.isBiggerThanValue(fromMs);
+                if (allowLaterActivity) {
+                  expr = expr & t.createdDateMs.isSmallerOrEqualValue(toMs);
+                } else {
+                  expr = expr & t.lastPostAtMs.isSmallerOrEqualValue(toMs);
+                }
+                if (boardIds.isNotEmpty) {
+                  expr = expr & t.boardId.isIn(boardIds);
+                }
+                return expr;
+              })
+              ..orderBy([(t) => OrderingTerm.desc(t.lastPostAtMs)])
+              ..limit(limit))
+            .get();
+    return rows.map(_metaRowToSummary).toList();
+  }
+
+  /// Pure-local count of non-sticky threads with `lastPostAtMs ∈ (fromMs, toMs]`.
+  Future<int> countLocalActiveThreadsInWindow({
+    required List<String> boardIds,
+    required int fromMs,
+    required int toMs,
+  }) async {
+    final countExpr = db.threadMetaTable.threadId.count();
+    final query = db.selectOnly(db.threadMetaTable)
+      ..addColumns([countExpr])
+      ..where(
+        db.threadMetaTable.siteId.equals(siteId) &
+            db.threadMetaTable.isSticky.equals(false) &
+            db.threadMetaTable.lastPostAtMs.isBiggerThanValue(fromMs) &
+            db.threadMetaTable.lastPostAtMs.isSmallerOrEqualValue(toMs) &
+            (boardIds.isNotEmpty
+                ? db.threadMetaTable.boardId.isIn(boardIds)
+                : const Constant<bool>(true)),
+      );
+    final row = await query.getSingle();
+    return row.read(countExpr) ?? 0;
+  }
+
+  /// Pure-local batch lookup of `read_state` rows for [threadIds].
+  Future<Map<String, ReadStateRow>> loadReadStatesForThreads(
+    List<String> threadIds,
+  ) async {
+    if (threadIds.isEmpty) return const <String, ReadStateRow>{};
+    final rows =
+        await (db.select(db.readStateTable)..where(
+              (t) => t.siteId.equals(siteId) & t.threadId.isIn(threadIds),
+            ))
+            .get();
+    return <String, ReadStateRow>{for (final r in rows) r.threadId: r};
   }
 
   /// Reactive stream of thread IDs that currently have an AI summary.

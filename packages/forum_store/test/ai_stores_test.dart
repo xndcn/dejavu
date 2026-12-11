@@ -219,4 +219,112 @@ void main() {
       expect(csv, contains('"custom,""p"""'));
     },
   );
+
+  test(
+    'DriftLivingArtifactStore round-trips DailyCatchupPayload (editions, seenUpToMs, dismissedCardIds, DayRecap) with legacy compatibility',
+    () async {
+      final store = DriftLivingArtifactStore(db);
+      const artifact = LivingArtifact(
+        siteId: '4d4y',
+        id: 'daily:2026-12-11',
+        kind: LivingArtifactKind.daily,
+        dateKey: '2026-12-11',
+        title: '2026-12-11 日报',
+        watermarkMs: 1700003600000,
+        payload: LivingArtifactPayload(
+          timelineEntries: <TimelineDeltaEntry>[
+            TimelineDeltaEntry(
+              id: 'legacy_1',
+              windowLabel: '旧版',
+              createdAtMs: 1700000000000,
+              watermarkFromMs: 1699990000000,
+              watermarkToMs: 1700000000000,
+              markdown: '### 旧版活版条目',
+            ),
+          ],
+          catchup: DailyCatchupPayload(
+            seenUpToMs: 1700001000000,
+            dismissedCardIds: <String>{'t1:2-10'},
+            editions: <CatchupEdition>[
+              CatchupEdition(
+                id: 'ed_1',
+                fromMs: 1700000000000,
+                toMs: 1700003600000,
+                createdAtMs: 1700003600000,
+                kind: 'cards',
+                topics: <CatchupTopic>[
+                  CatchupTopic(
+                    id: 'topic_1',
+                    headline: '新能源讨论',
+                    reason: '同一品牌',
+                    threadIds: <String>['t1', 't2'],
+                  ),
+                ],
+                cards: <CatchupCard>[
+                  CatchupCard(
+                    id: 't1:2-10',
+                    threadId: 't1',
+                    boardId: '2',
+                    title: '实测帖',
+                    fromFloor: 2,
+                    toFloor: 10,
+                    windowReplies: 9,
+                    following: true,
+                    verdict: 'substantive',
+                    gist: '补充了实测续航',
+                    points: <CardPoint>[
+                      CardPoint(text: '实测十小时', floors: <int>[4]),
+                    ],
+                    positions: <CardPosition>[
+                      CardPosition(
+                        stance: '看好',
+                        floors: <int>[4],
+                        quote: '实测十小时',
+                        minority: false,
+                      ),
+                    ],
+                    jumpToFloor: 4,
+                    postIdByFloor: <int, String>{4: 'p4'},
+                  ),
+                ],
+                rest: <CatchupRestRow>[
+                  CatchupRestRow(
+                    threadId: 't3',
+                    title: '其余帖',
+                    boardId: '2',
+                    lastPostAtMs: 1700003000000,
+                  ),
+                ],
+                candidateCount: 12,
+                cacheHits: 1,
+                model: 'gpt-test',
+              ),
+            ],
+            recap: DayRecap(
+              dayLine: '全天看硬件',
+              quietReads: <RecapQuietRead>[
+                RecapQuietRead(threadId: 'q1', boardId: '2', title: '安静帖'),
+              ],
+              generatedAtMs: 1700010000000,
+              model: 'gpt-test',
+            ),
+          ),
+        ),
+        createdAtMs: 1700000000000,
+        updatedAtMs: 1700003600000,
+      );
+
+      await store.save(artifact);
+      final loaded = await store.loadDaily('4d4y', '2026-12-11');
+      expect(loaded, isNotNull);
+      expect(loaded!.payload.timelineEntries.single.id, 'legacy_1');
+      final c = loaded.payload.catchup!;
+      expect(c.seenUpToMs, 1700001000000);
+      expect(c.dismissedCardIds, contains('t1:2-10'));
+      expect(c.editions.single.cards.single.postIdByFloor[4], 'p4');
+      expect(c.editions.single.topics.single.headline, '新能源讨论');
+      expect(c.recap?.dayLine, '全天看硬件');
+      expect(c.recap?.quietReads.single.threadId, 'q1');
+    },
+  );
 }

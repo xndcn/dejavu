@@ -50,10 +50,10 @@ final class ThreadSelection {
     this.openAiOnEnter = false,
     this.openComposerOnEnter = false,
     this.returnToCollections = false,
+    this.returnToDaily = false,
     this.spotlightOnEnter = false,
     this.spotlightIsAi = false,
   });
-
   final String threadId;
   final PageLocator locator;
   final String? initialTitle;
@@ -65,6 +65,7 @@ final class ThreadSelection {
   final bool openAiOnEnter;
   final bool openComposerOnEnter;
   final bool returnToCollections;
+  final bool returnToDaily;
   final bool spotlightOnEnter;
   final bool spotlightIsAi;
 }
@@ -837,6 +838,11 @@ final livingArtifactStoreProvider = Provider<LivingArtifactStore>(
 /// so global `Esc` strictly peels back modals -> evidence/drawer -> source focus -> unfocus.
 final class IntelligenceHubKeyboardHandle {
   bool Function()? handleEscape;
+  VoidCallback? triggerCatchup;
+  VoidCallback? moveNextCard;
+  VoidCallback? movePrevCard;
+  VoidCallback? openFocusedCard;
+  VoidCallback? dismissFocusedCard;
 }
 
 final intelligenceHubKeyboardHandleProvider =

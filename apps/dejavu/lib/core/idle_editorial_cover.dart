@@ -50,14 +50,27 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
     String? lead;
     var kicker = 'TODAY LIVE CHRONICLE';
     final todayDaily = await livingStore.loadDaily(repo.siteId, todayKey);
-    if (todayDaily != null && todayDaily.payload.timelineEntries.isNotEmpty) {
+    final todayCatchup = todayDaily?.payload.catchup;
+    if (todayCatchup != null && todayCatchup.editions.isNotEmpty) {
+      final latest = todayCatchup.editions.last;
+      lead = latest.isQuiet
+          ? latest.statusLine
+          : (latest.cards.firstOrNull?.gist ??
+                '今日已追平 ${latest.cards.length} 篇讨论');
+      kicker = 'TODAY CATCHUP';
+    } else if (todayDaily != null &&
+        todayDaily.payload.timelineEntries.isNotEmpty) {
       lead = ThreadSummaryService.extractLeadBrief(
         todayDaily.payload.timelineEntries.first.markdown,
       );
       kicker = 'TODAY LIVE CHRONICLE';
     } else {
       final yDaily = await livingStore.loadDaily(repo.siteId, yesterdayKey);
-      if (yDaily != null &&
+      final yDayRecap = yDaily?.payload.catchup?.recap;
+      if (yDayRecap != null && yDayRecap.dayLine.isNotEmpty) {
+        lead = yDayRecap.dayLine;
+        kicker = 'YESTERDAY’S RECAP';
+      } else if (yDaily != null &&
           (yDaily.payload.recap?.summaryMd.isNotEmpty == true ||
               yDaily.payload.timelineEntries.isNotEmpty)) {
         lead = ThreadSummaryService.extractLeadBrief(

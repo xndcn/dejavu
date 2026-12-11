@@ -93,12 +93,13 @@ class ShortcutsCheatsheetDialog extends StatelessWidget {
                             ),
                             SizedBox(height: 18),
                             _ShortcutGroup(
-                              title: '列表浏览',
+                              title: '列表浏览与 AI 日报',
                               items: <(String, String)>[
-                                ('J / K', '下一条 / 上一条（自动滚动）'),
-                                ('Enter / O', '打开当前选中帖子'),
+                                ('J / K', '下一条 / 上一条（列表与追平卡）'),
+                                ('Enter / O', '打开选中帖子 / 跳至追平卡推荐楼层'),
+                                ('E', '将聚焦追平卡标记「已追平」'),
                                 ('U', '开关「只看未读」筛选'),
-                                ('R', '强制刷新当前列表或页'),
+                                ('R', '刷新列表 / 触发今日追平'),
                                 ('Shift+N', '在当前版块发布新主题'),
                               ],
                             ),

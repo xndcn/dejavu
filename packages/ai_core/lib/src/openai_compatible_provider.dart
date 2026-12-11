@@ -626,7 +626,8 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
       var attemptedResponsesUpgrade = false;
       var attemptedReasoningNoneFallback = false;
       var attemptedOmitReasoningFallback = false;
-
+      var attemptedOmitTemperatureFallback = false;
+      var effectiveTemperature = temperature;
       while (true) {
         trace?.resetAttempt();
         final activeClients = <http.Client>[];
@@ -691,7 +692,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
               request: request,
               modelName: modelName,
               maxTokens: maxTokens,
-              temperature: temperature,
+              temperature: effectiveTemperature,
               reasoningEffort: effectiveReasoning,
               enableNativeWebSearch:
                   activeNativeVendor != NativeWebSearchVendor.none,
@@ -718,7 +719,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
             messages: oaiMessages,
             maxTokens: useCompletionTokens ? null : maxTokens,
             maxCompletionTokens: useCompletionTokens ? maxTokens : null,
-            temperature: temperature,
+            temperature: effectiveTemperature,
             reasoningEffort: effectiveReasoning,
             tools: oaiTools,
             toolChoice: oaiToolChoice,
@@ -958,6 +959,15 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
             trace?.negotiation = 'fallback: omit unsupported reasoning_effort';
             attemptedOmitReasoningFallback = true;
             effectiveReasoning = null;
+            continue;
+          }
+          if (!receivedAnyOutput &&
+              !attemptedOmitTemperatureFallback &&
+              effectiveTemperature != null &&
+              _isTemperatureUnsupported(error)) {
+            trace?.negotiation = 'fallback: omit unsupported temperature';
+            attemptedOmitTemperatureFallback = true;
+            effectiveTemperature = null;
             continue;
           }
           if (!receivedAnyOutput &&
@@ -1956,7 +1966,8 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     var attemptedFallback = false;
     var attemptedResponsesFallback = false;
     var attemptedOmitReasoning = false;
-
+    var attemptedOmitTemperature = false;
+    var effectiveTemperature = opts?.temperature;
     while (true) {
       trace?.resetAttempt();
       final reqHttp = cancelToken == null ? null : _clientFactory();
@@ -1976,6 +1987,8 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
               messages,
               opts,
               reasoningEffort: effectiveReasoning,
+              temperatureOverride: effectiveTemperature,
+              omitTemperature: attemptedOmitTemperature,
             ),
             abortTrigger: abortCompleter.future,
           );
@@ -2014,6 +2027,8 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
             opts,
             useCompletionTokens: useCompletionTokens,
             reasoningEffort: effectiveReasoning,
+            temperatureOverride: effectiveTemperature,
+            omitTemperature: attemptedOmitTemperature,
           ),
         );
         if (cancelToken?.isCancelled == true) {
@@ -2046,6 +2061,14 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
           trace?.negotiation = 'fallback: omit unsupported reasoning_effort';
           attemptedOmitReasoning = true;
           effectiveReasoning = null;
+          continue;
+        }
+        if (!attemptedOmitTemperature &&
+            effectiveTemperature != null &&
+            _isTemperatureUnsupported(error)) {
+          trace?.negotiation = 'fallback: omit unsupported temperature';
+          attemptedOmitTemperature = true;
+          effectiveTemperature = null;
           continue;
         }
         if (useResponses &&
@@ -2120,8 +2143,9 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     var attemptedFallback = false;
     var attemptedResponsesFallback = false;
     var attemptedOmitReasoning = false;
+    var attemptedOmitTemperature = false;
+    var effectiveTemperature = opts?.temperature;
     var receivedText = false;
-
     while (true) {
       trace?.resetAttempt();
       final activeStreamClients = <http.Client>[];
@@ -2152,6 +2176,8 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
               messages,
               opts,
               reasoningEffort: effectiveReasoning,
+              temperatureOverride: effectiveTemperature,
+              omitTemperature: attemptedOmitTemperature,
             ),
             abortTrigger: abortCompleter.future,
           )) {
@@ -2219,6 +2245,8 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
             stream: true,
             useCompletionTokens: useCompletionTokens,
             reasoningEffort: effectiveReasoning,
+            temperatureOverride: effectiveTemperature,
+            omitTemperature: attemptedOmitTemperature,
           ),
           abortTrigger: abortCompleter.future,
         )) {
@@ -2266,6 +2294,15 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
           trace?.negotiation = 'fallback: omit unsupported reasoning_effort';
           attemptedOmitReasoning = true;
           effectiveReasoning = null;
+          continue;
+        }
+        if (!receivedText &&
+            !attemptedOmitTemperature &&
+            effectiveTemperature != null &&
+            _isTemperatureUnsupported(error)) {
+          trace?.negotiation = 'fallback: omit unsupported temperature';
+          attemptedOmitTemperature = true;
+          effectiveTemperature = null;
           continue;
         }
         if (!receivedText &&
@@ -2360,18 +2397,32 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     _sharedClient.close();
   }
 
+  static bool _isTemperatureUnsupported(Object error) {
+    if (error is! oai.ApiException || error.statusCode != 400) return false;
+    final msg = error.message.toLowerCase();
+    if (!msg.contains('temperature')) return false;
+    return msg.contains('not supported') ||
+        msg.contains('unsupported') ||
+        msg.contains('does not support') ||
+        msg.contains('only the default');
+  }
+
   oai.ChatCompletionCreateRequest _request(
     List<LlmMessage> messages,
     LlmOptions? opts, {
     bool stream = false,
     required bool useCompletionTokens,
     oai.ReasoningEffort? reasoningEffort,
+    double? temperatureOverride,
+    bool omitTemperature = false,
   }) => oai.ChatCompletionCreateRequest(
     model: opts?.model ?? _model,
     messages: messages.map(_message).toList(growable: false),
     maxTokens: useCompletionTokens ? null : opts?.maxTokens,
     maxCompletionTokens: useCompletionTokens ? opts?.maxTokens : null,
-    temperature: opts?.temperature,
+    temperature: omitTemperature
+        ? null
+        : (temperatureOverride ?? opts?.temperature),
     reasoningEffort: reasoningEffort,
     streamOptions: stream ? const oai.StreamOptions(includeUsage: true) : null,
   );
@@ -2380,6 +2431,8 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     List<LlmMessage> messages,
     LlmOptions? opts, {
     oai.ReasoningEffort? reasoningEffort,
+    double? temperatureOverride,
+    bool omitTemperature = false,
   }) {
     final sysParts = <String>[];
     final items = <oai.Item>[];
@@ -2396,10 +2449,13 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     final maxOut = opts?.maxTokens == null
         ? null
         : (opts!.maxTokens! < 16 ? 16 : opts.maxTokens!);
+    final requestedTemp = omitTemperature
+        ? null
+        : (temperatureOverride ?? opts?.temperature);
     final effectiveTemp =
         reasoningEffort != null && reasoningEffort != oai.ReasoningEffort.none
         ? null
-        : opts?.temperature;
+        : requestedTemp;
     return oai.CreateResponseRequest(
       model: opts?.model ?? _model,
       instructions: sysParts.isEmpty ? null : sysParts.join('\n\n'),

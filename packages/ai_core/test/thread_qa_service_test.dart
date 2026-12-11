@@ -157,7 +157,10 @@ void main() {
         on.availablePrompts.map((p) => p.key),
         contains(AiPromptKey.summaryTrade),
       );
-      expect(await prompt(on, AiPromptKey.dailyDelta, posts), isNotEmpty);
+      expect(
+        await prompt(on, AiPromptKey.dailyCatchupTriage, posts),
+        isNotEmpty,
+      );
     },
   );
   _editorialTests();
@@ -322,108 +325,12 @@ class _QaStore implements ThreadQaStore {
   }
 }
 
-class _Editions
-    implements DailyRecapStore, WatchlistBriefingStore, TopicBroadsheetStore {
-  IntelligenceEdition? value;
-  @override
-  Future<void> save(IntelligenceEdition edition) async {
-    value = edition;
-  }
-
-  @override
-  Future<IntelligenceEdition?> load(String siteId, String dateKey) async =>
-      value;
-}
-
-class _Forum implements IntelligenceSource {
-  final now = DateTime(2026, 11, 27, 10);
-  final calls = <String>[];
-  int peeks = 0;
-  bool noReads = false;
-  @override
-  String get siteId => 'forum';
-  @override
-  BoardIntelligence get intelligence => BoardIntelligence(
-    tradeExtension.catalog,
-    [TradeIntelligence(tradeExtension)],
-  );
-  final tradeExtension = TradeExtension(
-    BoardCatalog(
-      'forum',
-      const [Board(id: '2', name: '讨论'), Board(id: '6', name: '交易')],
-      intelligenceBoardIds: const ['2', '6'],
-      bindings: const {
-        TradeExtension.id: {'6'},
-      },
-    ),
-  );
-  ThreadSummary thread(int i) => ThreadSummary(
-    id: '$i',
-    boardId: i.isEven ? '2' : '6',
-    title: 'NAS $i',
-    authorName: 'A',
-    authorId: '1',
-    createdDate: DateTime(2026, 11, 26),
-    replyCount: 20 + i,
-    viewCount: 100,
-    lastPostAt: now.subtract(const Duration(hours: 15)),
-    lastPosterName: 'B',
-    tradeSignal: i.isOdd
-        ? const TradeSignal(priceText: '¥800', kind: TradeKind.sell)
-        : null,
-  );
-  @override
-  Future<List<ThreadSummary>> cachedCandidates({
-    List<String>? boardIds,
-  }) async => List.generate(
-    8,
-    thread,
-  ).where((t) => boardIds == null || boardIds.contains(t.boardId)).toList();
-  @override
-  Future<int> activeSeconds(String date) async => 120;
-  @override
-  Future<Set<String>> unread(List<ThreadSummary> pool) async => {'1', '3'};
-  @override
-  Future<List<DailyFootprint>> reads(String date) async => noReads
-      ? []
-      : [
-          (
-            source: const EditionSource('0', '2', '昨日帖', lastReadPostId: 'p2'),
-            repliesSeen: 10,
-          ),
-        ];
-  @override
-  Future<ThreadSummary?> metadata(String id) async => thread(int.parse(id));
-  @override
-  Future<List<ThreadSummary>> fetch(
-    String board,
-    int seconds,
-    ThreadListSort sort,
-    LlmCancelToken token,
-  ) async {
-    calls.add('$board/$seconds/${sort.name}');
-    return [thread(1)];
-  }
-
-  @override
-  Future<List<Post>> firstPage(String id, {LlmCancelToken? peek}) async {
-    if (peek != null) peeks++;
-    if (id == '6' && peek != null) throw StateError('offline');
-    return [_makePost(1, 'p1', 'a', '物品已出')];
-  }
-
-  @override
-  Future<Map<String, double>> velocities(List<ThreadSummary> pool) async => {
-    '1': 12,
-  };
-}
-
 void _editorialTests() {
   test(
     'all workshop definitions render isolated overrides, variables, unknown-variable checks, and stable hashes',
     () async {
       const registry = PromptRegistry(userInterests: 'NAS');
-      expect(registry.definitions.length, 28);
+      expect(registry.definitions.length, 27);
       for (final definition in registry.definitions) {
         expect(definition.description, isNotEmpty);
         expect(definition.group, isNotEmpty);
@@ -896,68 +803,6 @@ void _editorialTests() {
       expect(store.value!.turns.single.question, '新问题');
       await service().clearSession('s', 't');
       expect(await service().loadSession('s', 't'), isNull);
-    },
-  );
-  test(
-    'recap reports four stages, computes floor alerts, skips peek and preserves successful edition on cancel',
-    () async {
-      final source = _Forum(), store = _Editions(), ledger = _MemUsageLedger();
-      final provider = _FakeQaProvider((_, _) async* {
-        yield const LlmChunk(text: '## 昨日已读脉络\n[T1]');
-      });
-      final request = EditorialRequest(
-        provider: provider,
-        usageLedger: ledger,
-        model: 'm',
-        clock: () => source.now,
-      );
-      final service = DailyRecapService(source, request, store),
-          progress = <AiStageProgress>[];
-      final result = await service.generate(
-        dateKey: '2026-11-26',
-        cancelToken: LlmCancelToken(),
-        skipPeek: LlmCancelToken(),
-        onProgress: progress.add,
-      );
-      expect(progress.map((p) => p.stepIndex).toSet(), {1, 2, 3, 4});
-      expect(progress.last.fraction, 1);
-      expect(result.alerts.single.deltaReplies, 10);
-      expect(result.alerts.single.lastReadPostId, 'p2');
-      expect(result.stats['seconds'], 120);
-      expect(source.peeks, 6);
-      expect(result.sources.any((s) => s.cached), isTrue);
-      expect(source.calls, [
-        '2/172800/replies',
-        '2/172800/dateline',
-        '6/172800/replies',
-        '6/172800/dateline',
-      ]);
-      source.noReads = true;
-      final skip = LlmCancelToken();
-      await service.generate(
-        dateKey: '2026-11-26',
-        cancelToken: LlmCancelToken(),
-        skipPeek: skip,
-        onProgress: (p) {
-          if (p.canSkip) skip.cancel();
-        },
-      );
-      expect(source.peeks, 6);
-      expect(provider.calls.last.last.content, contains('昨日未上线'));
-      final old = store.value;
-      final token = LlmCancelToken();
-      await expectLater(
-        service.generate(
-          dateKey: '2026-11-26',
-          cancelToken: token,
-          skipPeek: LlmCancelToken(),
-          onProgress: (p) {
-            if (p.stepIndex == 4) token.cancel();
-          },
-        ),
-        throwsA(isA<LlmCancelledException>()),
-      );
-      expect(store.value, same(old));
     },
   );
 }

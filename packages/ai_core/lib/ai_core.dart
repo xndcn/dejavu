@@ -27,9 +27,9 @@ export 'src/llm_trace.dart'
         LlmTraceObserver,
         LlmTraceToolCall,
         generateAiRunId;
-export 'src/daily_recap_service.dart';
+export 'src/daily_catchup.dart';
+export 'src/daily_catchup_validator.dart';
 export 'src/intelligence_source.dart';
-export 'src/daily_digest_service.dart';
 export 'src/external_handoff.dart';
 export 'src/forum_research_agent.dart';
 export 'src/hot_radar_service.dart';

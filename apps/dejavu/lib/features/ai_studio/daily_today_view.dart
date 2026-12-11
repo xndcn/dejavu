@@ -1,0 +1,710 @@
+import 'package:ai_core/ai_core.dart';
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'daily_catchup_card.dart';
+import 'daily_topic_group.dart';
+import 'markdown_editorial_view.dart';
+
+/// Renders Today's Catchup view (and read-only editions list for past days' "当天追平" tab, §8.1).
+class DailyTodayView extends StatefulWidget {
+  const DailyTodayView({
+    required this.editions,
+    required this.dismissedCardIds,
+    required this.preOpenSeenUpToMs,
+    required this.localActiveCount,
+    required this.lastEditionToMs,
+    required this.showCatchupBar,
+    required this.running,
+    required this.stageProgress,
+    required this.streamingEdition,
+    required this.legacyEntries,
+    required this.focusedCardId,
+    required this.developerMode,
+    required this.currentMaxFloorByTid,
+    required this.invalidatedCardIds,
+    required this.regeneratingCardIds,
+    required this.boardLabel,
+    required this.onTriggerCatchup,
+    required this.onStopCatchup,
+    required this.onDiscardPartialEdition,
+    required this.onJumpFloor,
+    required this.onOpenThread,
+    required this.onToggleDismiss,
+    this.onRegenerateCard,
+    this.onPreviewFloor,
+    this.onInspectRunId,
+    this.stickyCatchupBarExternallyRendered = false,
+    super.key,
+  });
+
+  /// Editions sorted ascending by `toMs` (this view renders newest first).
+  final List<CatchupEdition> editions;
+  final Set<String> dismissedCardIds;
+
+  /// Snapshot of `seenUpToMs` captured BEFORE opening the page (for the "上次来访 HH:MM" divider).
+  final int preOpenSeenUpToMs;
+  final int localActiveCount;
+  final int? lastEditionToMs;
+  final bool showCatchupBar;
+  final bool running;
+  final AiStageProgress? stageProgress;
+  final CatchupEdition? streamingEdition;
+  final List<TimelineDeltaEntry> legacyEntries;
+  final String? focusedCardId;
+  final bool developerMode;
+  final Map<String, int> currentMaxFloorByTid;
+  final Set<String> invalidatedCardIds;
+  final Set<String> regeneratingCardIds;
+  final String Function(String boardId) boardLabel;
+  final VoidCallback onTriggerCatchup;
+  final VoidCallback onStopCatchup;
+  final ValueChanged<String> onDiscardPartialEdition;
+  final void Function(CatchupCard card, int floor, String? postId) onJumpFloor;
+  final void Function(String threadId, String title, String boardId)
+  onOpenThread;
+  final ValueChanged<CatchupCard> onToggleDismiss;
+  final ValueChanged<CatchupCard>? onRegenerateCard;
+  final Future<String?> Function(String threadId, int floor, String? postId)?
+  onPreviewFloor;
+  final ValueChanged<String>? onInspectRunId;
+  final bool stickyCatchupBarExternallyRendered;
+
+  @override
+  State<DailyTodayView> createState() => _DailyTodayViewState();
+}
+
+class _DailyTodayViewState extends State<DailyTodayView> {
+  final Set<String> _expandedRestEditions = <String>{};
+  bool _legacyExpanded = false;
+
+  static String _hm(int ms) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toLocal();
+    return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+
+    // Display newest edition on top.
+    final descending = widget.editions.reversed.toList();
+    final hasUnseen =
+        widget.preOpenSeenUpToMs > 0 &&
+        descending.any((e) => e.toMs > widget.preOpenSeenUpToMs);
+    final hasOlder =
+        widget.preOpenSeenUpToMs > 0 &&
+        descending.any((e) => e.toMs <= widget.preOpenSeenUpToMs);
+    final showLastVisitDivider = hasUnseen && hasOlder;
+
+    var dividerInserted = false;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (widget.showCatchupBar &&
+            !widget.stickyCatchupBarExternallyRendered) ...<Widget>[
+          _buildCatchupBarOrProgress(tokens, type),
+          const SizedBox(height: 16),
+        ],
+        if (widget.running && widget.streamingEdition != null) ...<Widget>[
+          _buildEditionBlock(
+            context,
+            tokens,
+            type,
+            widget.streamingEdition!,
+            isLiveStreaming: true,
+          ),
+          const SizedBox(height: 18),
+        ],
+        if (descending.isEmpty &&
+            !widget.running &&
+            widget.legacyEntries.isEmpty) ...<Widget>[
+          EditorialEmptyState(
+            icon: FLucideIcons.sparkles,
+            title: widget.showCatchupBar ? '今天还没有追平记录' : '当天没有追平记录',
+            subtitle: widget.showCatchupBar
+                ? '点击上方「追平」，只看自今天 00:00 以来有新回复的帖子，同类讨论会自动折叠。'
+                : '该日期没有保存追平卡片。',
+          ),
+        ] else ...<Widget>[
+          for (var i = 0; i < descending.length; i++) ...<Widget>[
+            if (showLastVisitDivider &&
+                !dividerInserted &&
+                descending[i].toMs <= widget.preOpenSeenUpToMs) ...<Widget>[
+              () {
+                dividerInserted = true;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: _buildLastVisitDivider(tokens, type),
+                );
+              }(),
+            ],
+            _buildEditionBlock(
+              context,
+              tokens,
+              type,
+              descending[i],
+              isLiveStreaming: false,
+            ),
+            if (i < descending.length - 1) const SizedBox(height: 20),
+          ],
+        ],
+        if (widget.legacyEntries.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 22),
+          _buildLegacySection(tokens, type),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCatchupBarOrProgress(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+  ) {
+    if (widget.running) {
+      final p = widget.stageProgress;
+      return EditorialStageProgressCard(
+        key: const Key('daily_catchup_progress_card'),
+        stepIndex: p?.stepIndex ?? 1,
+        totalSteps: p?.totalSteps ?? 3,
+        fraction: p?.fraction ?? 0.08,
+        title: p?.title ?? '正在同步版块',
+        detail: p?.detail ?? '准备追平窗口…',
+        onStop: widget.onStopCatchup,
+      );
+    }
+
+    final sinceLabel = widget.lastEditionToMs != null
+        ? '自 ${_hm(widget.lastEditionToMs!)} 上次追平'
+        : '自今天 00:00';
+    final countLabel = widget.localActiveCount > 0
+        ? '本地已知 ${widget.localActiveCount} 帖有新回复'
+        : '点击同步最新回复';
+    return Container(
+      key: const Key('daily_catchup_bar'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: tokens.bgSurface,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 8,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          Text(
+            '$sinceLabel · $countLabel',
+            style: type.uiLabel.copyWith(
+              fontSize: 13,
+              color: tokens.inkSecondary,
+            ),
+          ),
+          EditorialButton(
+            key: const Key('daily_catchup_trigger_btn'),
+            label: '追平',
+            icon: FLucideIcons.sparkles,
+            variant: EditorialButtonVariant.primary,
+            compact: true,
+            onPressed: widget.onTriggerCatchup,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLastVisitDivider(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+  ) {
+    return Row(
+      key: const Key('daily_last_visit_divider'),
+      children: <Widget>[
+        Expanded(child: Divider(height: 1, color: tokens.accentPrimary)),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Text(
+            '上次来访 ${_hm(widget.preOpenSeenUpToMs)}',
+            style: type.metaMono.copyWith(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: tokens.accentPrimary,
+            ),
+          ),
+        ),
+        Expanded(child: Divider(height: 1, color: tokens.accentPrimary)),
+      ],
+    );
+  }
+
+  Widget _buildEditionBlock(
+    BuildContext context,
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    CatchupEdition edition, {
+    required bool isLiveStreaming,
+  }) {
+    if (edition.isQuiet) {
+      return Container(
+        key: Key('catchup_edition_quiet_${edition.id}'),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: tokens.bgSubtle,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+          border: Border.all(color: tokens.borderSubtle),
+        ),
+        child: Text(
+          edition.statusLine ??
+              '${_hm(edition.fromMs)}–${_hm(edition.toMs)} · 情报版块无新回复',
+          style: type.metaMono.copyWith(fontSize: 12, color: tokens.inkMuted),
+        ),
+      );
+    }
+
+    final isUnseen =
+        !isLiveStreaming &&
+        widget.preOpenSeenUpToMs > 0 &&
+        edition.toMs > widget.preOpenSeenUpToMs;
+    final totalActive = edition.candidateCount > 0
+        ? edition.candidateCount
+        : edition.cards.length + edition.rest.length;
+
+    // Partition cards into: following, topics, standalone.
+    final cardByTid = <String, CatchupCard>{
+      for (final c in edition.cards) c.threadId: c,
+    };
+    final restByTid = <String, CatchupRestRow>{
+      for (final r in edition.rest) r.threadId: r,
+    };
+    final topicTids = <String>{
+      for (final tp in edition.topics) ...tp.threadIds,
+    };
+
+    final followingCards = edition.cards.where((c) => c.following).toList();
+    final standaloneCards = edition.cards
+        .where((c) => !c.following && !topicTids.contains(c.threadId))
+        .toList();
+    final remainingRest = edition.rest
+        .where((r) => !topicTids.contains(r.threadId))
+        .toList();
+    final restExpanded = _expandedRestEditions.contains(edition.id);
+
+    return Column(
+      key: Key('catchup_edition_${edition.id}'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        // Edition header
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            Text(
+              '${_hm(edition.toMs)} · 覆盖 ${_hm(edition.fromMs)}–${_hm(edition.toMs)}'
+              ' · $totalActive 帖有新回复 · AI 精读 ${edition.cards.length} 帖',
+              style: type.metaMono.copyWith(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: tokens.inkSecondary,
+              ),
+            ),
+            if (isUnseen)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: tokens.accentAiSoft,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                  border: Border.all(color: tokens.accentAiBorder),
+                ),
+                child: Text(
+                  '未看',
+                  style: type.metaMono.copyWith(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.accentAi,
+                  ),
+                ),
+              ),
+            if (edition.triageFellBack)
+              Text(
+                '本期未做议题聚合',
+                style: type.metaMono.copyWith(
+                  fontSize: 10.5,
+                  color: tokens.inkMuted,
+                ),
+              ),
+            if (widget.developerMode &&
+                edition.runId != null &&
+                widget.onInspectRunId != null)
+              InkWell(
+                onTap: () => widget.onInspectRunId!(edition.runId!),
+                child: Text(
+                  'Trace ↗',
+                  style: type.metaMono.copyWith(
+                    fontSize: 10.5,
+                    color: tokens.accentAi,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        if (edition.partial && !isLiveStreaming) ...<Widget>[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: tokens.bgSubtle,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                Text(
+                  '已停止 · 保留已完成 ${edition.cards.length} 张卡，未完成帖移至「其余」',
+                  style: type.uiLabel.copyWith(
+                    fontSize: 12,
+                    color: tokens.inkSecondary,
+                  ),
+                ),
+                EditorialButton(
+                  key: Key('discard_partial_${edition.id}'),
+                  label: '丢弃本期',
+                  variant: EditorialButtonVariant.ghost,
+                  compact: true,
+                  onPressed: () => widget.onDiscardPartialEdition(edition.id),
+                ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+
+        // 1. Following ("你在追的")
+        if (followingCards.isNotEmpty) ...<Widget>[
+          _SectionRule(label: '你在追的 (${followingCards.length})'),
+          const SizedBox(height: 8),
+          for (var i = 0; i < followingCards.length; i++) ...<Widget>[
+            if (i > 0) const SizedBox(height: 10),
+            _buildCardWidget(followingCards[i]),
+          ],
+          const SizedBox(height: 16),
+        ],
+
+        // 2. Topics (B-folding; following cards are shown in "你在追的" above)
+        if (edition.topics.isNotEmpty) ...<Widget>[
+          () {
+            final groups =
+                <
+                      ({
+                        CatchupTopic topic,
+                        List<CatchupCard> cards,
+                        List<CatchupRestRow> restRows,
+                      })
+                    >[
+                      for (final tp in edition.topics)
+                        (
+                          topic: tp,
+                          cards: <CatchupCard>[
+                            for (final tid in tp.threadIds)
+                              if (cardByTid.containsKey(tid) &&
+                                  !cardByTid[tid]!.following)
+                                cardByTid[tid]!,
+                          ],
+                          restRows: <CatchupRestRow>[
+                            for (final tid in tp.threadIds)
+                              if (!cardByTid.containsKey(tid) &&
+                                  restByTid.containsKey(tid))
+                                restByTid[tid]!,
+                          ],
+                        ),
+                    ]
+                    .where((g) => g.cards.isNotEmpty || g.restRows.isNotEmpty)
+                    .toList();
+            if (groups.isEmpty) return const SizedBox.shrink();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                _SectionRule(label: '议题聚合 (${groups.length})'),
+                const SizedBox(height: 8),
+                for (var i = 0; i < groups.length; i++) ...<Widget>[
+                  if (i > 0) const SizedBox(height: 10),
+                  DailyTopicGroup(
+                    topic: groups[i].topic,
+                    cards: groups[i].cards,
+                    restRows: groups[i].restRows,
+                    boardLabel: widget.boardLabel,
+                    dismissedCardIds: widget.dismissedCardIds,
+                    focusedCardId: widget.focusedCardId,
+                    developerMode: widget.developerMode,
+                    currentMaxFloorByTid: widget.currentMaxFloorByTid,
+                    invalidatedCardIds: widget.invalidatedCardIds,
+                    regeneratingCardIds: widget.regeneratingCardIds,
+                    onJumpFloor: widget.onJumpFloor,
+                    onOpenThread: widget.onOpenThread,
+                    onToggleDismiss: widget.onToggleDismiss,
+                    onRegenerateCard: widget.onRegenerateCard,
+                    onPreviewFloor: widget.onPreviewFloor,
+                  ),
+                ],
+                const SizedBox(height: 16),
+              ],
+            );
+          }(),
+        ],
+        // 3. Standalone cards
+        if (standaloneCards.isNotEmpty) ...<Widget>[
+          if (followingCards.isNotEmpty ||
+              edition.topics.isNotEmpty) ...<Widget>[
+            _SectionRule(label: '社区新进展 (${standaloneCards.length})'),
+            const SizedBox(height: 8),
+          ],
+          for (var i = 0; i < standaloneCards.length; i++) ...<Widget>[
+            if (i > 0) const SizedBox(height: 10),
+            _buildCardWidget(standaloneCards[i]),
+          ],
+          const SizedBox(height: 14),
+        ],
+
+        // 4. Rest N threads (collapsible, zero-token)
+        if (remainingRest.isNotEmpty) ...<Widget>[
+          Container(
+            decoration: BoxDecoration(
+              color: tokens.bgSurface,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                InkWell(
+                  key: Key('catchup_rest_toggle_${edition.id}'),
+                  onTap: () => setState(() {
+                    if (!restExpanded) {
+                      _expandedRestEditions.add(edition.id);
+                    } else {
+                      _expandedRestEditions.remove(edition.id);
+                    }
+                  }),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            '其余 ${remainingRest.length} 帖（窗口内有新回复）',
+                            style: type.uiLabel.copyWith(
+                              fontSize: 12.5,
+                              color: tokens.inkSecondary,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          restExpanded
+                              ? FLucideIcons.chevronUp
+                              : FLucideIcons.chevronDown,
+                          size: 14,
+                          color: tokens.inkMuted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (restExpanded) ...<Widget>[
+                  Divider(height: 1, color: tokens.borderSubtle),
+                  for (final row in remainingRest)
+                    InkWell(
+                      onTap: () => widget.onOpenThread(
+                        row.threadId,
+                        row.title,
+                        row.boardId,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                row.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type.uiLabel.copyWith(
+                                  fontSize: 12.5,
+                                  color: tokens.inkPrimary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              row.windowReplies != null
+                                  ? '+${row.windowReplies} 回'
+                                  : '有新回复',
+                              style: type.metaMono.copyWith(
+                                fontSize: 11,
+                                color: tokens.accentPrimary,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              widget.boardLabel(row.boardId),
+                              style: type.metaMono.copyWith(
+                                fontSize: 10.5,
+                                color: tokens.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+
+        // Edition footer
+        if (!isLiveStreaming)
+          Text(
+            '已追平到 ${_hm(edition.toMs)}',
+            style: type.metaMono.copyWith(fontSize: 11, color: tokens.inkMuted),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildCardWidget(CatchupCard card) {
+    return DailyCatchupCard(
+      card: card,
+      boardName: widget.boardLabel(card.boardId),
+      dismissed: widget.dismissedCardIds.contains(card.id),
+      focused: widget.focusedCardId == card.id,
+      developerMode: widget.developerMode,
+      currentMaxFloor: widget.currentMaxFloorByTid[card.threadId],
+      invalidated: widget.invalidatedCardIds.contains(card.id),
+      regenerating: widget.regeneratingCardIds.contains(card.id),
+      onJumpFloor: (f, pid) => widget.onJumpFloor(card, f, pid),
+      onToggleDismiss: () => widget.onToggleDismiss(card),
+      onRegenerate: widget.onRegenerateCard != null
+          ? () => widget.onRegenerateCard!(card)
+          : null,
+      onPreviewFloor: widget.onPreviewFloor,
+    );
+  }
+
+  Widget _buildLegacySection(DejavuThemeTokens tokens, DejavuTypography type) {
+    return Container(
+      key: const Key('daily_legacy_section'),
+      decoration: BoxDecoration(
+        color: tokens.bgSubtle,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          InkWell(
+            key: const Key('daily_legacy_toggle'),
+            onTap: () => setState(() => _legacyExpanded = !_legacyExpanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      '旧版日报（只读 · ${widget.legacyEntries.length} 期）',
+                      style: type.uiLabel.copyWith(
+                        fontSize: 12.5,
+                        color: tokens.inkMuted,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    _legacyExpanded
+                        ? FLucideIcons.chevronUp
+                        : FLucideIcons.chevronDown,
+                    size: 14,
+                    color: tokens.inkMuted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_legacyExpanded) ...<Widget>[
+            Divider(height: 1, color: tokens.borderSubtle),
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  for (
+                    var i = 0;
+                    i < widget.legacyEntries.length;
+                    i++
+                  ) ...<Widget>[
+                    if (i > 0) ...<Widget>[
+                      const SizedBox(height: 12),
+                      Divider(height: 1, color: tokens.borderSubtle),
+                      const SizedBox(height: 12),
+                    ],
+                    Text(
+                      widget.legacyEntries[i].windowLabel,
+                      style: type.metaMono.copyWith(
+                        fontSize: 11,
+                        color: tokens.inkMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    AiEditorialMarkdownView(
+                      markdown: widget.legacyEntries[i].markdown,
+                      enableHoverPopover: false,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionRule extends StatelessWidget {
+  const _SectionRule({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return Row(
+      children: <Widget>[
+        Text(
+          label,
+          style: type.metaMono.copyWith(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: tokens.inkSecondary,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(child: Divider(height: 1, color: tokens.borderSubtle)),
+      ],
+    );
+  }
+}

@@ -215,6 +215,7 @@ final class AiManagedTask {
     this.elapsedMs = 0,
     this.ledger,
     this.stageProgress,
+    this.streamingCatchupEdition,
     this.streamedText = '',
     this.skippedTools = const <String>{},
     this.unreadCompleted = false,
@@ -246,6 +247,7 @@ final class AiManagedTask {
   final int elapsedMs;
   final AiStepLedgerSnapshot? ledger;
   final AiStageProgress? stageProgress;
+  final CatchupEdition? streamingCatchupEdition;
   final String streamedText;
   final Set<String> skippedTools;
   final bool unreadCompleted;
@@ -303,8 +305,8 @@ final class AiManagedTask {
       return p.title.trim();
     }
     return switch (kind) {
-      AiTaskKind.dailyDelta => '正在采集此刻新增量…',
-      AiTaskKind.dailyHistorical => '正在编撰该日社区日报…',
+      AiTaskKind.dailyDelta => '正在追平社区新讨论…',
+      AiTaskKind.dailyHistorical => '正在生成日终回顾…',
       AiTaskKind.artifactQa || AiTaskKind.globalQa => '正在检索核验回答…',
       AiTaskKind.threadSummary => '正在整理全帖脉络…',
       AiTaskKind.threadQa => '正在整理追问回答…',
@@ -354,6 +356,8 @@ final class AiManagedTask {
     bool clearLedger = false,
     AiStageProgress? stageProgress,
     bool clearStageProgress = false,
+    CatchupEdition? streamingCatchupEdition,
+    bool clearStreamingCatchupEdition = false,
     String? streamedText,
     Set<String>? skippedTools,
     bool? unreadCompleted,
@@ -388,6 +392,9 @@ final class AiManagedTask {
     stageProgress: clearStageProgress
         ? null
         : (stageProgress ?? this.stageProgress),
+    streamingCatchupEdition: clearStreamingCatchupEdition
+        ? null
+        : (streamingCatchupEdition ?? this.streamingCatchupEdition),
     streamedText: streamedText ?? this.streamedText,
     skippedTools: skippedTools ?? this.skippedTools,
     unreadCompleted: unreadCompleted ?? this.unreadCompleted,
@@ -1488,8 +1495,8 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       );
     }
 
-    final title = isToday ? '今日活版增量' : '$dateKey 社区日报';
-    final shortTitle = isToday ? '今日日报' : '${dateKey.substring(5)} 日报';
+    final title = isToday ? '今日追平' : '$dateKey 日终回顾';
+    final shortTitle = isToday ? '今日追平' : '${dateKey.substring(5)} 回顾';
     final task = _createInitialTask(
       id: taskId,
       kind: isToday ? AiTaskKind.dailyDelta : AiTaskKind.dailyHistorical,
@@ -1497,7 +1504,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       shortTitle: shortTitle,
       targetRoute: AiTaskTargetRoute(dateKey: dateKey),
       effort: effectiveEffort,
-      initialHeadline: '正在规划查阅路径…',
+      initialHeadline: isToday ? '正在同步版块…' : '正在整理当日足迹…',
       replayPayload: AiTaskReplayPayload(
         dateKey: dateKey,
         effort: effectiveEffort,
@@ -1508,28 +1515,122 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       provider: provider,
       runner: (runtime) async {
         final agent = _buildResearchAgent(settings, provider: provider);
-        final webOn = settings.toWebSearchConfig().isEnabled;
         final result = isToday
-            ? await agent.runDailyDelta(
+            ? await agent.runDailyCatchup(
                 dateKey: dateKey,
-                webSearchEnabled: webOn,
                 cancelToken: runtime.cancelToken,
-                onLedger: (s) => _onLedger(taskId, s, effectiveEffort),
-                onDelta: (d) => _onStreamDelta(taskId, d),
-                onToolSkipRequested: runtime.skippedTools.contains,
+                onProgress: (p) => _onStageProgress(taskId, p),
+                onEditionUpdate: (ed) => _onCatchupEditionUpdate(taskId, ed),
               )
-            : await agent.runHistoricalDaily(
+            : await agent.runDayRecap(
                 dateKey: dateKey,
-                webSearchEnabled: webOn,
                 cancelToken: runtime.cancelToken,
-                onLedger: (s) => _onLedger(taskId, s, effectiveEffort),
-                onDelta: (d) => _onStreamDelta(taskId, d),
-                onToolSkipRequested: runtime.skippedTools.contains,
+                onProgress: (p) => _onStageProgress(taskId, p),
               );
         _completeTask(taskId, resultArtifact: result);
       },
     );
     return slot;
+  }
+
+  /// Regenerates a single catchup card inside [editionId].
+  Future<LivingArtifact> regenerateCatchupCard({
+    required String dateKey,
+    required String editionId,
+    required String cardId,
+    LlmCancelToken? cancelToken,
+    LlmReasoningEffort? effort,
+    LlmProviderBuilder? providerBuilder,
+  }) async {
+    final settings = ref.read(appSettingsProvider);
+    final effectiveEffort = effort ?? settings.llmReasoningEffort;
+    final provider = _createProvider(
+      settings,
+      featureTag: 'dailyChronicle',
+      effort: effectiveEffort,
+      providerBuilder: providerBuilder,
+    );
+    if (provider == null) {
+      throw StateError('尚未配置 AI 模型密钥，请前往「设置 → AI 引擎」完成配置。');
+    }
+    try {
+      final agent = _buildResearchAgent(settings, provider: provider);
+      return await agent.regenerateCatchupCard(
+        dateKey: dateKey,
+        editionId: editionId,
+        cardId: cardId,
+        cancelToken: cancelToken,
+      );
+    } finally {
+      provider.close();
+    }
+  }
+
+  /// Decision D2: advances `seenUpToMs` ONLY when the Daily page actually renders
+  /// an edition with `toMs > seenUpToMs`. Never touches `read_state` or `daily_read_log`.
+  Future<LivingArtifact?> markDailySeenUpTo(String dateKey, int toMs) async {
+    if (toMs <= 0) return null;
+    final repo = ref.read(forumRepositoryProvider);
+    final store = ref.read(livingArtifactStoreProvider);
+    final existing = await store.loadDaily(repo.siteId, dateKey);
+    final catchup = existing?.payload.catchup;
+    if (existing == null || catchup == null) return existing;
+    if (toMs <= catchup.seenUpToMs) return existing;
+    final updatedCatchup = catchup.copyWith(seenUpToMs: toMs);
+    final updated = existing.copyWith(
+      unreadDeltaCount: updatedCatchup.editions
+          .where((e) => e.toMs > toMs)
+          .length,
+      payload: existing.payload.copyWith(catchup: updatedCatchup),
+    );
+    await store.save(updated);
+    return updated;
+  }
+
+  /// Decision D5: toggles "已追平" on a card without modifying `read_state` or `daily_read_log`.
+  Future<LivingArtifact?> toggleCardDismissed(
+    String dateKey,
+    String cardId,
+  ) async {
+    final repo = ref.read(forumRepositoryProvider);
+    final store = ref.read(livingArtifactStoreProvider);
+    final existing = await store.loadDaily(repo.siteId, dateKey);
+    final catchup = existing?.payload.catchup;
+    if (existing == null || catchup == null) return existing;
+    final nextDismissed = Set<String>.of(catchup.dismissedCardIds);
+    if (!nextDismissed.remove(cardId)) {
+      nextDismissed.add(cardId);
+    }
+    final updated = existing.copyWith(
+      payload: existing.payload.copyWith(
+        catchup: catchup.copyWith(dismissedCardIds: nextDismissed),
+      ),
+    );
+    await store.save(updated);
+    return updated;
+  }
+
+  /// Discards a partial edition so `lastEditionToMs` rolls back cleanly (§4.1 step 5).
+  Future<LivingArtifact?> discardCatchupEdition(
+    String dateKey,
+    String editionId,
+  ) async {
+    final repo = ref.read(forumRepositoryProvider);
+    final store = ref.read(livingArtifactStoreProvider);
+    final existing = await store.loadDaily(repo.siteId, dateKey);
+    final catchup = existing?.payload.catchup;
+    if (existing == null || catchup == null) return existing;
+    final remaining = catchup.editions.where((e) => e.id != editionId).toList();
+    final newWatermark = remaining.isEmpty ? 0 : remaining.last.toMs;
+    final updated = existing.copyWith(
+      watermarkMs: newWatermark,
+      payload: existing.payload.copyWith(
+        catchup: catchup.copyWith(editions: remaining),
+      ),
+      updatedAtMs: _nowMs,
+    );
+    await store.save(updated);
+    return updated;
   }
 
   AiTaskStartResult startAiSearch({
@@ -2559,6 +2660,20 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     runtime.streamBuffer.append(delta);
   }
 
+  void _onCatchupEditionUpdate(String taskId, CatchupEdition partialEdition) {
+    if (_disposed || !ref.mounted) return;
+    final existing = state.tasks[taskId];
+    if (existing == null || !existing.isRunning) return;
+    final now = _nowMs;
+    final next = Map<String, AiManagedTask>.of(state.tasks);
+    next[taskId] = existing.copyWith(
+      streamingCatchupEdition: partialEdition,
+      updatedAtMs: now,
+      elapsedMs: existing.liveElapsedMs(now),
+    );
+    state = state.copyWith(tasks: next);
+  }
+
   void _completeTask(
     String taskId, {
     LivingArtifact? resultArtifact,
@@ -2585,6 +2700,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       updatedAtMs: now,
       elapsedMs: existing.liveElapsedMs(now),
       streamedText: '',
+      clearStreamingCatchupEdition: true,
       resultArtifact: resultArtifact,
       resultSummary: resultSummary,
       resultSession: resultSession,

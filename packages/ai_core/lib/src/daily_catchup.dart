@@ -1,0 +1,1626 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:crypto/crypto.dart';
+import 'package:forum_core/forum_core.dart';
+
+import 'intelligence_source.dart' show localDateKey;
+
+const int kFollowLookbackDays = 7;
+const int kCardMaxFloors = 40;
+const int kCardHeadFloors = 8;
+const int kCardTailFloors = 12;
+const int kCardMiddleFloors = 20;
+const int kCardHeadRunes = 200;
+const int kCardTailRunes = 80;
+const int kMinCandidates = 3;
+const int kHighActivityRepliesThreshold = 30;
+const int kMaxModelPickedCards = 10;
+const int kMaxFollowCards = 8;
+const int kMinCardFloors = 3;
+const int kRecapMaxMissedToModel = 30;
+const int kRecapMaxMissedExcerpts = 6;
+const int kRecapMaxMissedExcerptFloors = 10;
+const int kRecapNetworkLookbackDays = 7;
+
+/// Local-calendar catchup time window `[fromMs, toMs]` (strictly `(fromMs, toMs]` for activity).
+final class CatchupWindow {
+  const CatchupWindow({
+    required this.dateKey,
+    required this.fromMs,
+    required this.toMs,
+    required this.todayStartMs,
+  });
+
+  final String dateKey;
+  final int fromMs;
+  final int toMs;
+  final int todayStartMs;
+
+  bool get startsAtMidnight => fromMs <= todayStartMs;
+}
+
+/// Computes today's catchup window in local timezone:
+/// `windowStart = max(todayStart, lastEditionToMs ?? todayStart)`
+/// `windowEnd   = nowLocal`
+CatchupWindow computeCatchupWindow({
+  required DateTime nowLocal,
+  int? lastEditionToMs,
+}) {
+  final local = nowLocal.toLocal();
+  final todayStart = DateTime(local.year, local.month, local.day);
+  final todayStartMs = todayStart.toUtc().millisecondsSinceEpoch;
+  final nowMs = local.toUtc().millisecondsSinceEpoch;
+  var fromMs = lastEditionToMs != null && lastEditionToMs > todayStartMs
+      ? lastEditionToMs
+      : todayStartMs;
+  if (fromMs > nowMs) {
+    fromMs = nowMs;
+  }
+  return CatchupWindow(
+    dateKey: localDateKey(local),
+    fromMs: fromMs,
+    toMs: nowMs,
+    todayStartMs: todayStartMs,
+  );
+}
+
+/// Computes the exact local-calendar day window `(dayStartMs, dayEndMs]` for a `YYYY-MM-DD` key.
+({int startMs, int endMs}) dayWindowMsForDateKey(String dateKey) {
+  final parts = dateKey.split('-');
+  if (parts.length != 3) {
+    throw ArgumentError.value(dateKey, 'dateKey', 'Expected YYYY-MM-DD');
+  }
+  final y = int.parse(parts[0]);
+  final m = int.parse(parts[1]);
+  final d = int.parse(parts[2]);
+  final start = DateTime(y, m, d);
+  final end = DateTime(y, m, d + 1);
+  return (
+    startMs: start.toUtc().millisecondsSinceEpoch,
+    endMs: end.toUtc().millisecondsSinceEpoch,
+  );
+}
+
+/// Decision D6: thread has activity in `(window.fromMs, window.toMs]` and is not sticky.
+/// Brand-new 0-reply threads created inside the window have `lastPostAt` in window and qualify.
+bool isActiveInWindow(ThreadSummary thread, CatchupWindow window) {
+  if (thread.isSticky) return false;
+  final lastMs = thread.lastPostAt.toUtc().millisecondsSinceEpoch;
+  return lastMs > window.fromMs && lastMs <= window.toMs;
+}
+
+/// Snapshot point `(tsMs, replyCount)` used for estimating window reply delta.
+final class ThreadReplySnapshot {
+  const ThreadReplySnapshot({required this.tsMs, required this.replyCount});
+
+  final int tsMs;
+  final int replyCount;
+}
+
+/// Estimates new replies in `(window.fromMs, window.toMs]` using the priority chain (§3.1):
+/// 1. `replyCount` minus latest snapshot with `tsMs <= window.fromMs`
+/// 2. Thread created in window -> `replyCount`
+/// 3. Cached posts with `postedAt ∈ (window.fromMs, window.toMs]`
+/// 4. Otherwise `null` (never fabricate a number).
+int? estimateWindowReplies({
+  required ThreadSummary thread,
+  required CatchupWindow window,
+  List<ThreadReplySnapshot> snapshots = const <ThreadReplySnapshot>[],
+  List<Post> cachedPosts = const <Post>[],
+  DateTime? opPostedAt,
+}) {
+  // 1. Latest snapshot at or before window start
+  ThreadReplySnapshot? baseline;
+  for (final snap in snapshots) {
+    if (snap.tsMs <= window.fromMs) {
+      if (baseline == null || snap.tsMs > baseline.tsMs) {
+        baseline = snap;
+      }
+    }
+  }
+  if (baseline != null) {
+    final diff = thread.replyCount - baseline.replyCount;
+    if (diff >= 0) return diff;
+  }
+
+  // 2. Thread created inside window
+  final opMs = opPostedAt?.toUtc().millisecondsSinceEpoch;
+  if (opMs != null && opMs > window.fromMs && opMs <= window.toMs) {
+    return thread.replyCount;
+  }
+  final createdUtc = thread.createdDate.toUtc();
+  final createdMs = createdUtc.millisecondsSinceEpoch;
+  final isDateOnlyMidnight =
+      createdUtc.hour == 0 &&
+      createdUtc.minute == 0 &&
+      createdUtc.second == 0 &&
+      createdUtc.millisecond == 0;
+  if (!isDateOnlyMidnight) {
+    if (createdMs > window.fromMs && createdMs <= window.toMs) {
+      return thread.replyCount;
+    }
+  } else if (window.startsAtMidnight) {
+    // Discuz 7.2 date-only createdDate is UTC midnight of the forum calendar day.
+    final createdKey =
+        '${createdUtc.year.toString().padLeft(4, '0')}-'
+        '${createdUtc.month.toString().padLeft(2, '0')}-'
+        '${createdUtc.day.toString().padLeft(2, '0')}';
+    if (createdKey == window.dateKey) {
+      return thread.replyCount;
+    }
+  }
+
+  // 3. Cached posts with postedAt in window
+  if (cachedPosts.isNotEmpty) {
+    final inWindow = cachedPosts.where((p) {
+      if (p.isDeleted) return false;
+      final ms = p.postedAt.toUtc().millisecondsSinceEpoch;
+      return ms > window.fromMs && ms <= window.toMs;
+    }).length;
+    if (inWindow > 0) return inWindow;
+  }
+
+  // 4. Unknown -> null
+  return null;
+}
+
+/// Minimal read-state summary needed by pure-Dart follow & floor-range calculations.
+final class ThreadReadCursor {
+  const ThreadReadCursor({
+    required this.lastOpenedAtMs,
+    this.lastReadPostId,
+    this.lastReadSortKey,
+    this.lastReadReplyCount,
+    this.lastReadFloor,
+  });
+
+  final int lastOpenedAtMs;
+  final String? lastReadPostId;
+  final int? lastReadSortKey;
+  final int? lastReadReplyCount;
+  final int? lastReadFloor;
+}
+
+/// §3.3: Thread is in "following" (你在追的) iff:
+/// - `read_state` exists with `lastOpenedAtMs` within recent 7 days of `window.toMs`
+/// - Thread is active in `window`
+/// - At least 1 new floor exists after read cursor and within `window`.
+bool isFollowingCandidate({
+  required ThreadSummary thread,
+  required CatchupWindow window,
+  required ThreadReadCursor? readCursor,
+  List<Post> cachedPosts = const <Post>[],
+  int lookbackDays = kFollowLookbackDays,
+}) {
+  if (readCursor == null) return false;
+  if (!isActiveInWindow(thread, window)) return false;
+
+  final lookbackMs = Duration(days: lookbackDays).inMilliseconds;
+  final ageMs = window.toMs - readCursor.lastOpenedAtMs;
+  if (ageMs < 0 || ageMs > lookbackMs) return false;
+
+  // If cached posts are available, check directly for any post in window after read cursor.
+  final livePosts = cachedPosts.where((p) => !p.isDeleted).toList();
+  if (livePosts.isNotEmpty) {
+    final hasNewInWindow = livePosts.any((p) {
+      final ms = p.postedAt.toUtc().millisecondsSinceEpoch;
+      if (ms <= window.fromMs || ms > window.toMs) return false;
+      if (readCursor.lastReadSortKey != null) {
+        return p.sortKey > readCursor.lastReadSortKey!;
+      }
+      if (readCursor.lastReadFloor != null && p.floor != null) {
+        return p.floor! > readCursor.lastReadFloor!;
+      }
+      return ms > readCursor.lastOpenedAtMs;
+    });
+    if (hasNewInWindow) return true;
+    // If cached posts already reach current replyCount + 1 and none matched, no new floor.
+    if (livePosts.length >= thread.replyCount + 1) {
+      return false;
+    }
+  }
+
+  // Metadata-based check when tail posts are not yet cached.
+  if (readCursor.lastReadReplyCount != null) {
+    return thread.replyCount > readCursor.lastReadReplyCount!;
+  }
+  return thread.lastPostAt.toUtc().millisecondsSinceEpoch >
+      readCursor.lastOpenedAtMs;
+}
+
+/// Computed inclusive floor range `[fromFloor, toFloor]` for a catchup card.
+final class CardFloorRange {
+  const CardFloorRange({required this.fromFloor, required this.toFloor});
+
+  final int fromFloor;
+  final int toFloor;
+
+  int get count => toFloor - fromFloor + 1;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CardFloorRange &&
+      other.fromFloor == fromFloor &&
+      other.toFloor == toFloor;
+
+  @override
+  int get hashCode => Object.hash(fromFloor, toFloor);
+}
+
+/// §3.4:
+/// `fromFloor = max(readCursorFloor + 1, prevCardToFloor + 1, firstWindowFloor)`
+/// `toFloor   = highestKnownFloor`
+/// Returns `null` if no valid floors remain (`fromFloor > toFloor`).
+CardFloorRange? computeCardFloorRange({
+  int? readCursorFloor,
+  int? prevCardToFloor,
+  required int firstWindowFloor,
+  required int highestKnownFloor,
+}) {
+  final afterRead = readCursorFloor != null ? readCursorFloor + 1 : 1;
+  final afterPrevCard = prevCardToFloor != null ? prevCardToFloor + 1 : 1;
+  final fromFloor = math.max(
+    math.max(afterRead, afterPrevCard),
+    math.max(1, firstWindowFloor),
+  );
+  if (fromFloor > highestKnownFloor) return null;
+  return CardFloorRange(fromFloor: fromFloor, toFloor: highestKnownFloor);
+}
+
+/// Resolves a 1-based floor number for each live post sorted by `sortKey`.
+/// When [includeDeleted] is true, deleted posts are retained in the returned
+/// list (used for floor invalidation checks so deleted floors are detected).
+List<({int floor, Post post})> resolvePostFloors(
+  List<Post> posts, {
+  bool includeDeleted = false,
+}) {
+  final sorted =
+      (includeDeleted
+            ? posts.toList()
+            : posts.where((p) => !p.isDeleted).toList())
+        ..sort((a, b) => a.sortKey.compareTo(b.sortKey));
+  final result = <({int floor, Post post})>[];
+  var nextFloor = 1;
+  for (final post in sorted) {
+    final f = (post.floor != null && post.floor! >= 1)
+        ? post.floor!
+        : nextFloor;
+    result.add((floor: f, post: post));
+    nextFloor = math.max(nextFloor + 1, f + 1);
+  }
+  return result;
+}
+
+/// §3.4: Selects at most [maxFloors] (default 40) posts from [windowPosts] (already sorted by floor).
+/// Keeps first 8 and last 12; from middle selects 20 ranked by quote-reference count then own text length,
+/// then re-sorts ascending by floor.
+List<({int floor, Post post})> selectCardFloors(
+  List<({int floor, Post post})> windowPosts, {
+  int maxFloors = kCardMaxFloors,
+  int headCount = kCardHeadFloors,
+  int tailCount = kCardTailFloors,
+}) {
+  if (windowPosts.length <= maxFloors) {
+    return List<({int floor, Post post})>.of(windowPosts);
+  }
+  final sorted = List<({int floor, Post post})>.of(windowPosts)
+    ..sort((a, b) => a.floor.compareTo(b.floor));
+
+  final safeHead = math.min(headCount, sorted.length);
+  final safeTail = math.min(tailCount, sorted.length - safeHead);
+  final middleBudget = math.max(0, maxFloors - safeHead - safeTail);
+
+  final head = sorted.sublist(0, safeHead);
+  final tail = sorted.sublist(sorted.length - safeTail);
+  final middle = sorted.sublist(safeHead, sorted.length - safeTail);
+
+  // Count how many posts in the window quote each post (by postId or #floor).
+  final floorByPostId = <String, int>{
+    for (final entry in sorted) entry.post.id: entry.floor,
+  };
+  final quotedCounts = <int, int>{};
+  for (final entry in sorted) {
+    final citedFloors = <int>{};
+    for (final block in entry.post.content.blocks) {
+      if (block is QuoteBlock && block.postId != null) {
+        final target = floorByPostId[block.postId!];
+        if (target != null && target != entry.floor) {
+          citedFloors.add(target);
+        }
+      } else if (block is TextBlock) {
+        for (final inline in block.inlines) {
+          if (inline is PostRefInline) {
+            final target = floorByPostId[inline.postId];
+            if (target != null && target != entry.floor) {
+              citedFloors.add(target);
+            }
+          }
+        }
+      }
+    }
+    for (final f in citedFloors) {
+      quotedCounts[f] = (quotedCounts[f] ?? 0) + 1;
+    }
+  }
+
+  final rankedMiddle =
+      List<({int floor, Post post, int quotes, int len})>.of(
+        middle.map(
+          (m) => (
+            floor: m.floor,
+            post: m.post,
+            quotes: quotedCounts[m.floor] ?? 0,
+            len: extractOwnPlainText(m.post).runes.length,
+          ),
+        ),
+      )..sort((a, b) {
+        final qCmp = b.quotes.compareTo(a.quotes);
+        if (qCmp != 0) return qCmp;
+        final lCmp = b.len.compareTo(a.len);
+        if (lCmp != 0) return lCmp;
+        return a.floor.compareTo(b.floor);
+      });
+
+  final selected = <({int floor, Post post})>[
+    ...head,
+    for (final m in rankedMiddle.take(middleBudget))
+      (floor: m.floor, post: m.post),
+    ...tail,
+  ]..sort((a, b) => a.floor.compareTo(b.floor));
+
+  return selected;
+}
+
+/// Extracts only the post author's OWN text (all [QuoteBlock]s removed).
+/// Segments separated by quote blocks are joined with `\u0000` when [preserveQuoteBoundary]
+/// is true so quote verification never falsely matches across a stripped quote block.
+String extractOwnPlainText(Post post, {bool preserveQuoteBoundary = false}) {
+  final sep = preserveQuoteBoundary ? '\u0000' : ' ';
+  final segments = <String>[];
+  final current = StringBuffer();
+
+  void flush() {
+    final s = current.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (s.isNotEmpty) segments.add(s);
+    current.clear();
+  }
+
+  for (final block in post.content.blocks) {
+    if (block is QuoteBlock) {
+      flush();
+      continue;
+    }
+    final text = _blockOwnText(block);
+    if (text.isNotEmpty) {
+      if (current.isNotEmpty) current.write(' ');
+      current.write(text);
+    }
+  }
+  flush();
+  return segments.join(sep);
+}
+
+String _blockOwnText(Block block) {
+  switch (block) {
+    case QuoteBlock():
+      return '';
+    case TextBlock():
+      final buf = StringBuffer();
+      for (final inline in block.inlines) {
+        switch (inline) {
+          case TextRun(:final text):
+            buf.write(text);
+          case EmojiInline(:final code):
+            buf.write(code);
+          case PostRefInline(:final label):
+            buf.write(label);
+          case MentionInline(:final name):
+            buf.write('@$name');
+          case FallbackInline(:final text):
+            buf.write(text);
+        }
+      }
+      return buf.toString();
+    case CodeBlock(:final code):
+      return code;
+    case ImageBlock():
+      return '';
+    case EmbedBlock():
+      return '';
+    case FileBlock(:final filename):
+      return filename;
+    case NoticeBlock(:final text):
+      return text;
+    case FallbackBlock(:final text):
+      return text;
+  }
+}
+
+/// Clips [text] to `head 200 runes + '…' + tail 80 runes` (§3.4).
+String clipCatchupText(
+  String text, {
+  int headRunes = kCardHeadRunes,
+  int tailRunes = kCardTailRunes,
+}) {
+  final normalized = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final runes = normalized.runes.toList();
+  if (runes.length <= headRunes + tailRunes) {
+    return normalized;
+  }
+  final head = String.fromCharCodes(runes.take(headRunes)).trimRight();
+  final tail = String.fromCharCodes(
+    runes.skip(runes.length - tailRunes),
+  ).trimLeft();
+  return '$head…$tail';
+}
+
+/// Formats a post body for catchup card / recap LLM input (§3.4):
+/// Replaces [QuoteBlock] with `〔引 #n〕` (when floor resolved) or `〔引〕`,
+/// marks images as `〔图〕`, clips to head 200 + tail 80 runes.
+String formatCatchupPostBody(
+  Post post, {
+  Map<String, int> floorByPostId = const <String, int>{},
+  int headRunes = kCardHeadRunes,
+  int tailRunes = kCardTailRunes,
+}) {
+  final parts = <String>[];
+  for (final block in post.content.blocks) {
+    switch (block) {
+      case QuoteBlock(:final postId):
+        final floor = postId != null ? floorByPostId[postId] : null;
+        parts.add(floor != null ? '〔引 #$floor〕' : '〔引〕');
+      case ImageBlock():
+        parts.add('〔图〕');
+      case EmbedBlock(:final kind):
+        parts.add(kind == EmbedKind.video ? '〔视频〕' : '〔链接〕');
+      case FileBlock(:final filename):
+        parts.add('〔附件:$filename〕');
+      default:
+        final t = _blockOwnText(block).replaceAll(RegExp(r'\s+'), ' ').trim();
+        if (t.isNotEmpty) parts.add(t);
+    }
+  }
+  return clipCatchupText(
+    parts.join(' '),
+    headRunes: headRunes,
+    tailRunes: tailRunes,
+  );
+}
+
+/// Formats a single floor line for catchup card input (§3.4):
+/// `#41 14:29：正文` or `#41 14:29【楼主】：正文` (no username to save tokens).
+String formatCatchupFloorLine({
+  required int floor,
+  required Post post,
+  String? opAuthorId,
+  Map<String, int> floorByPostId = const <String, int>{},
+}) {
+  final local = post.postedAt.toLocal();
+  final hh = local.hour.toString().padLeft(2, '0');
+  final mm = local.minute.toString().padLeft(2, '0');
+  final isOp =
+      opAuthorId != null &&
+      opAuthorId.isNotEmpty &&
+      post.authorId == opAuthorId;
+  final opTag = isOp ? '【楼主】' : '';
+  final body = formatCatchupPostBody(post, floorByPostId: floorByPostId);
+  return '#$floor $hh:$mm$opTag：$body';
+}
+
+/// Computes deterministic sha256 cache key for a catchup card (§3.5):
+/// `(siteId, threadId, fromFloor, toFloor, floorsDigest, promptHash)`.
+String computeCardCacheKey({
+  required String siteId,
+  required String threadId,
+  required int fromFloor,
+  required int toFloor,
+  required List<({int floor, String contentHash})> floorHashes,
+  required String promptHash,
+}) {
+  final sorted = List<({int floor, String contentHash})>.of(floorHashes)
+    ..sort((a, b) => a.floor.compareTo(b.floor));
+  final floorsJoined = sorted
+      .map((e) => '${e.floor}:${e.contentHash}')
+      .join('|');
+  final floorsDigest = sha256.convert(utf8.encode(floorsJoined)).toString();
+  final keySource =
+      '$siteId|$threadId|$fromFloor|$toFloor|$floorsDigest|$promptHash';
+  return sha256.convert(utf8.encode(keySource)).toString().substring(0, 32);
+}
+
+/// Checks whether a persisted card's referenced floors were deleted or modified (§3.5).
+bool isCardInvalidated(
+  CatchupCard card,
+  Map<int, ({String contentHash, bool isDeleted})> currentFloors,
+) {
+  if (card.status != 'ok') return false;
+  if (card.floorContentHashes.isEmpty) return false;
+  final referenced = <int>{
+    for (final pt in card.points) ...pt.floors,
+    for (final ps in card.positions) ...ps.floors,
+    if (card.jumpToFloor != null) card.jumpToFloor!,
+  };
+  for (final f in referenced) {
+    final recordedHash = card.floorContentHashes[f];
+    if (recordedHash == null) continue;
+    final current = currentFloors[f];
+    if (current == null) continue;
+    if (current.isDeleted || current.contentHash != recordedHash) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// ============================================================================
+// Pure-Dart Immutable Storage Models (§5)
+// ============================================================================
+
+/// Root catchup & recap payload persisted inside `LivingArtifactPayload.catchup`
+/// (under `payload_json['catchup']`, zero Drift schema migration).
+final class DailyCatchupPayload {
+  const DailyCatchupPayload({
+    this.schema = 1,
+    this.seenUpToMs = 0,
+    this.editions = const <CatchupEdition>[],
+    this.recap,
+    this.dismissedCardIds = const <String>{},
+  });
+
+  final int schema;
+  final int seenUpToMs;
+
+  /// Editions ordered ascending by [CatchupEdition.toMs].
+  final List<CatchupEdition> editions;
+
+  /// Frozen day recap (past dates only).
+  final DayRecap? recap;
+
+  /// Card IDs marked "已追平" by the user.
+  final Set<String> dismissedCardIds;
+
+  int? get lastEditionToMs => editions.isEmpty ? null : editions.last.toMs;
+
+  bool get hasUnseenEditions => editions.any((e) => e.toMs > seenUpToMs);
+
+  /// Finds the latest card generated for [threadId] across today's editions.
+  CatchupCard? latestCardForThread(String threadId) {
+    for (var i = editions.length - 1; i >= 0; i--) {
+      final ed = editions[i];
+      for (var j = ed.cards.length - 1; j >= 0; j--) {
+        final c = ed.cards[j];
+        if (c.threadId == threadId &&
+            (c.status == 'ok' || c.status == 'zeroToken')) {
+          return c;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Finds a cached card by [cacheKey] across existing editions.
+  CatchupCard? findCardByCacheKey(String cacheKey) {
+    for (var i = editions.length - 1; i >= 0; i--) {
+      for (final c in editions[i].cards) {
+        if (c.cacheKey == cacheKey && c.status == 'ok') {
+          return c;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Set of all thread IDs that appeared as a card in any edition of this day.
+  Set<String> get cardSeenThreadIds => <String>{
+    for (final ed in editions)
+      for (final c in ed.cards)
+        if (c.status == 'ok') c.threadId,
+  };
+
+  DailyCatchupPayload copyWith({
+    int? schema,
+    int? seenUpToMs,
+    List<CatchupEdition>? editions,
+    DayRecap? recap,
+    bool clearRecap = false,
+    Set<String>? dismissedCardIds,
+  }) => DailyCatchupPayload(
+    schema: schema ?? this.schema,
+    seenUpToMs: seenUpToMs ?? this.seenUpToMs,
+    editions: editions ?? this.editions,
+    recap: clearRecap ? null : (recap ?? this.recap),
+    dismissedCardIds: dismissedCardIds ?? this.dismissedCardIds,
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'schema': schema,
+    'seenUpToMs': seenUpToMs,
+    if (editions.isNotEmpty)
+      'editions': editions.map((e) => e.toJson()).toList(),
+    if (recap != null) 'recap': recap!.toJson(),
+    if (dismissedCardIds.isNotEmpty)
+      'dismissedCardIds': dismissedCardIds.toList(),
+  };
+
+  factory DailyCatchupPayload.fromJson(Map<String, dynamic> json) {
+    final parsedEditions =
+        (json['editions'] as List?)
+            ?.whereType<Map<dynamic, dynamic>>()
+            .map((m) => CatchupEdition.fromJson(m.cast<String, dynamic>()))
+            .toList() ??
+        const <CatchupEdition>[];
+    return DailyCatchupPayload(
+      schema: (json['schema'] as num?)?.toInt() ?? 1,
+      seenUpToMs: (json['seenUpToMs'] as num?)?.toInt() ?? 0,
+      editions: parsedEditions,
+      recap: json['recap'] is Map
+          ? DayRecap.fromJson((json['recap'] as Map).cast<String, dynamic>())
+          : null,
+      dismissedCardIds:
+          (json['dismissedCardIds'] as List?)
+              ?.map((e) => e.toString())
+              .where((s) => s.isNotEmpty)
+              .toSet() ??
+          const <String>{},
+    );
+  }
+}
+
+final class CatchupEdition {
+  const CatchupEdition({
+    required this.id,
+    required this.fromMs,
+    required this.toMs,
+    required this.createdAtMs,
+    required this.kind,
+    this.partial = false,
+    this.statusLine,
+    this.topics = const <CatchupTopic>[],
+    this.cards = const <CatchupCard>[],
+    this.rest = const <CatchupRestRow>[],
+    this.triageFellBack = false,
+    this.runId,
+    this.model = '',
+    this.syncedBoardIds = const <String>[],
+    this.candidateCount = 0,
+    this.cacheHits = 0,
+    this.promptTokens = 0,
+    this.completionTokens = 0,
+  });
+
+  final String id;
+  final int fromMs;
+  final int toMs;
+  final int createdAtMs;
+
+  /// `'cards'` | `'quiet'`
+  final String kind;
+  final bool partial;
+  final String? statusLine;
+  final List<CatchupTopic> topics;
+  final List<CatchupCard> cards;
+  final List<CatchupRestRow> rest;
+  final bool triageFellBack;
+  final String? runId;
+  final String model;
+  final List<String> syncedBoardIds;
+  final int candidateCount;
+  final int cacheHits;
+  final int promptTokens;
+  final int completionTokens;
+
+  bool get isQuiet => kind == 'quiet';
+
+  CatchupEdition copyWith({
+    String? id,
+    int? fromMs,
+    int? toMs,
+    int? createdAtMs,
+    String? kind,
+    bool? partial,
+    String? statusLine,
+    bool clearStatusLine = false,
+    List<CatchupTopic>? topics,
+    List<CatchupCard>? cards,
+    List<CatchupRestRow>? rest,
+    bool? triageFellBack,
+    String? runId,
+    String? model,
+    List<String>? syncedBoardIds,
+    int? candidateCount,
+    int? cacheHits,
+    int? promptTokens,
+    int? completionTokens,
+  }) => CatchupEdition(
+    id: id ?? this.id,
+    fromMs: fromMs ?? this.fromMs,
+    toMs: toMs ?? this.toMs,
+    createdAtMs: createdAtMs ?? this.createdAtMs,
+    kind: kind ?? this.kind,
+    partial: partial ?? this.partial,
+    statusLine: clearStatusLine ? null : (statusLine ?? this.statusLine),
+    topics: topics ?? this.topics,
+    cards: cards ?? this.cards,
+    rest: rest ?? this.rest,
+    triageFellBack: triageFellBack ?? this.triageFellBack,
+    runId: runId ?? this.runId,
+    model: model ?? this.model,
+    syncedBoardIds: syncedBoardIds ?? this.syncedBoardIds,
+    candidateCount: candidateCount ?? this.candidateCount,
+    cacheHits: cacheHits ?? this.cacheHits,
+    promptTokens: promptTokens ?? this.promptTokens,
+    completionTokens: completionTokens ?? this.completionTokens,
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'id': id,
+    'fromMs': fromMs,
+    'toMs': toMs,
+    'createdAtMs': createdAtMs,
+    'kind': kind,
+    if (partial) 'partial': partial,
+    if (statusLine != null) 'statusLine': statusLine,
+    if (topics.isNotEmpty) 'topics': topics.map((t) => t.toJson()).toList(),
+    if (cards.isNotEmpty) 'cards': cards.map((c) => c.toJson()).toList(),
+    if (rest.isNotEmpty) 'rest': rest.map((r) => r.toJson()).toList(),
+    if (triageFellBack) 'triageFellBack': triageFellBack,
+    if (runId != null && runId!.isNotEmpty) 'runId': runId,
+    if (model.isNotEmpty) 'model': model,
+    if (syncedBoardIds.isNotEmpty) 'syncedBoardIds': syncedBoardIds,
+    if (candidateCount > 0) 'candidateCount': candidateCount,
+    if (cacheHits > 0) 'cacheHits': cacheHits,
+    if (promptTokens > 0) 'promptTokens': promptTokens,
+    if (completionTokens > 0) 'completionTokens': completionTokens,
+  };
+
+  factory CatchupEdition.fromJson(Map<String, dynamic> json) => CatchupEdition(
+    id: json['id']?.toString() ?? '',
+    fromMs: (json['fromMs'] as num?)?.toInt() ?? 0,
+    toMs: (json['toMs'] as num?)?.toInt() ?? 0,
+    createdAtMs: (json['createdAtMs'] as num?)?.toInt() ?? 0,
+    kind: json['kind']?.toString() ?? 'cards',
+    partial: json['partial'] == true,
+    statusLine: json['statusLine']?.toString(),
+    topics:
+        (json['topics'] as List?)
+            ?.whereType<Map<dynamic, dynamic>>()
+            .map((m) => CatchupTopic.fromJson(m.cast<String, dynamic>()))
+            .toList() ??
+        const <CatchupTopic>[],
+    cards:
+        (json['cards'] as List?)
+            ?.whereType<Map<dynamic, dynamic>>()
+            .map((m) => CatchupCard.fromJson(m.cast<String, dynamic>()))
+            .toList() ??
+        const <CatchupCard>[],
+    rest:
+        (json['rest'] as List?)
+            ?.whereType<Map<dynamic, dynamic>>()
+            .map((m) => CatchupRestRow.fromJson(m.cast<String, dynamic>()))
+            .toList() ??
+        const <CatchupRestRow>[],
+    triageFellBack: json['triageFellBack'] == true,
+    runId: json['runId']?.toString(),
+    model: json['model']?.toString() ?? '',
+    syncedBoardIds:
+        (json['syncedBoardIds'] as List?)
+            ?.map((e) => e.toString())
+            .where((s) => s.isNotEmpty)
+            .toList() ??
+        const <String>[],
+    candidateCount: (json['candidateCount'] as num?)?.toInt() ?? 0,
+    cacheHits: (json['cacheHits'] as num?)?.toInt() ?? 0,
+    promptTokens: (json['promptTokens'] as num?)?.toInt() ?? 0,
+    completionTokens: (json['completionTokens'] as num?)?.toInt() ?? 0,
+  );
+}
+
+final class CatchupTopic {
+  const CatchupTopic({
+    required this.id,
+    required this.headline,
+    required this.reason,
+    required this.threadIds,
+  });
+
+  final String id;
+  final String headline;
+  final String reason;
+  final List<String> threadIds;
+
+  CatchupTopic copyWith({
+    String? id,
+    String? headline,
+    String? reason,
+    List<String>? threadIds,
+  }) => CatchupTopic(
+    id: id ?? this.id,
+    headline: headline ?? this.headline,
+    reason: reason ?? this.reason,
+    threadIds: threadIds ?? this.threadIds,
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'id': id,
+    'headline': headline,
+    'reason': reason,
+    'threadIds': threadIds,
+  };
+
+  factory CatchupTopic.fromJson(Map<String, dynamic> json) => CatchupTopic(
+    id: json['id']?.toString() ?? '',
+    headline: json['headline']?.toString() ?? '',
+    reason: json['reason']?.toString() ?? '',
+    threadIds:
+        (json['threadIds'] as List?)
+            ?.map((e) => e.toString())
+            .where((s) => s.isNotEmpty)
+            .toList() ??
+        const <String>[],
+  );
+}
+
+final class CardPoint {
+  const CardPoint({required this.text, required this.floors});
+
+  final String text;
+  final List<int> floors;
+
+  CardPoint copyWith({String? text, List<int>? floors}) =>
+      CardPoint(text: text ?? this.text, floors: floors ?? this.floors);
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'text': text,
+    'floors': floors,
+  };
+
+  factory CardPoint.fromJson(Map<String, dynamic> json) {
+    final rawFloors = (json['floors'] ?? json['refs']) as List?;
+    return CardPoint(
+      text: json['text']?.toString() ?? '',
+      floors:
+          rawFloors
+              ?.map((e) => (e is num) ? e.toInt() : int.tryParse(e.toString()))
+              .whereType<int>()
+              .toList() ??
+          const <int>[],
+    );
+  }
+}
+
+final class CardPosition {
+  const CardPosition({
+    required this.stance,
+    required this.floors,
+    required this.quote,
+    this.minority = false,
+  });
+
+  final String stance;
+  final List<int> floors;
+  final String quote;
+  final bool minority;
+
+  CardPosition copyWith({
+    String? stance,
+    List<int>? floors,
+    String? quote,
+    bool? minority,
+  }) => CardPosition(
+    stance: stance ?? this.stance,
+    floors: floors ?? this.floors,
+    quote: quote ?? this.quote,
+    minority: minority ?? this.minority,
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'stance': stance,
+    'floors': floors,
+    'quote': quote,
+    'minority': minority,
+  };
+
+  factory CardPosition.fromJson(Map<String, dynamic> json) {
+    final rawFloors = (json['floors'] ?? json['refs']) as List?;
+    return CardPosition(
+      stance: json['stance']?.toString() ?? '',
+      floors:
+          rawFloors
+              ?.map((e) => (e is num) ? e.toInt() : int.tryParse(e.toString()))
+              .whereType<int>()
+              .toList() ??
+          const <int>[],
+      quote: json['quote']?.toString() ?? '',
+      minority: json['minority'] == true,
+    );
+  }
+}
+
+final class CatchupCard {
+  const CatchupCard({
+    required this.id,
+    required this.threadId,
+    required this.boardId,
+    required this.title,
+    required this.fromFloor,
+    required this.toFloor,
+    required this.windowReplies,
+    this.following = false,
+    this.readCursorFloor,
+    this.cacheKey = '',
+    this.status = 'ok',
+    this.verdict,
+    this.gist,
+    this.turn,
+    this.points = const <CardPoint>[],
+    this.positions = const <CardPosition>[],
+    this.jumpToFloor,
+    this.postIdByFloor = const <int, String>{},
+    this.droppedClaims = 0,
+    this.droppedReasons = const <String>[],
+    this.errorMessage,
+    this.floorContentHashes = const <int, String>{},
+    this.debugInputPreview,
+    this.debugRawOutput,
+  });
+
+  static String cardId(String threadId, int fromFloor, int toFloor) =>
+      '$threadId:$fromFloor-$toFloor';
+
+  final String id;
+  final String threadId;
+  final String boardId;
+  final String title;
+  final int fromFloor;
+  final int toFloor;
+  final int windowReplies;
+  final bool following;
+  final int? readCursorFloor;
+  final String cacheKey;
+
+  /// `'ok'` | `'zeroToken'` | `'failed'` | `'invalidated'`
+  final String status;
+
+  /// `'substantive'` | `'minor'` | `'none'`
+  final String? verdict;
+  final String? gist;
+  final String? turn;
+  final List<CardPoint> points;
+  final List<CardPosition> positions;
+  final int? jumpToFloor;
+  final Map<int, String> postIdByFloor;
+  final int droppedClaims;
+  final List<String> droppedReasons;
+  final String? errorMessage;
+  final Map<int, String> floorContentHashes;
+  final String? debugInputPreview;
+  final String? debugRawOutput;
+
+  CatchupCard copyWith({
+    String? id,
+    String? threadId,
+    String? boardId,
+    String? title,
+    int? fromFloor,
+    int? toFloor,
+    int? windowReplies,
+    bool? following,
+    int? readCursorFloor,
+    String? cacheKey,
+    String? status,
+    String? verdict,
+    String? gist,
+    String? turn,
+    bool clearTurn = false,
+    List<CardPoint>? points,
+    List<CardPosition>? positions,
+    int? jumpToFloor,
+    Map<int, String>? postIdByFloor,
+    int? droppedClaims,
+    List<String>? droppedReasons,
+    String? errorMessage,
+    bool clearErrorMessage = false,
+    Map<int, String>? floorContentHashes,
+    String? debugInputPreview,
+    String? debugRawOutput,
+  }) => CatchupCard(
+    id: id ?? this.id,
+    threadId: threadId ?? this.threadId,
+    boardId: boardId ?? this.boardId,
+    title: title ?? this.title,
+    fromFloor: fromFloor ?? this.fromFloor,
+    toFloor: toFloor ?? this.toFloor,
+    windowReplies: windowReplies ?? this.windowReplies,
+    following: following ?? this.following,
+    readCursorFloor: readCursorFloor ?? this.readCursorFloor,
+    cacheKey: cacheKey ?? this.cacheKey,
+    status: status ?? this.status,
+    verdict: verdict ?? this.verdict,
+    gist: gist ?? this.gist,
+    turn: clearTurn ? null : (turn ?? this.turn),
+    points: points ?? this.points,
+    positions: positions ?? this.positions,
+    jumpToFloor: jumpToFloor ?? this.jumpToFloor,
+    postIdByFloor: postIdByFloor ?? this.postIdByFloor,
+    droppedClaims: droppedClaims ?? this.droppedClaims,
+    droppedReasons: droppedReasons ?? this.droppedReasons,
+    errorMessage: clearErrorMessage
+        ? null
+        : (errorMessage ?? this.errorMessage),
+    floorContentHashes: floorContentHashes ?? this.floorContentHashes,
+    debugInputPreview: debugInputPreview ?? this.debugInputPreview,
+    debugRawOutput: debugRawOutput ?? this.debugRawOutput,
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'id': id,
+    'threadId': threadId,
+    'boardId': boardId,
+    'title': title,
+    'fromFloor': fromFloor,
+    'toFloor': toFloor,
+    'windowReplies': windowReplies,
+    if (following) 'following': following,
+    if (readCursorFloor != null) 'readCursorFloor': readCursorFloor,
+    if (cacheKey.isNotEmpty) 'cacheKey': cacheKey,
+    'status': status,
+    if (verdict != null) 'verdict': verdict,
+    if (gist != null) 'gist': gist,
+    if (turn != null) 'turn': turn,
+    if (points.isNotEmpty) 'points': points.map((p) => p.toJson()).toList(),
+    if (positions.isNotEmpty)
+      'positions': positions.map((p) => p.toJson()).toList(),
+    if (jumpToFloor != null) 'jumpToFloor': jumpToFloor,
+    if (postIdByFloor.isNotEmpty)
+      'postIdByFloor': <String, String>{
+        for (final e in postIdByFloor.entries) '${e.key}': e.value,
+      },
+    if (droppedClaims > 0) 'droppedClaims': droppedClaims,
+    if (droppedReasons.isNotEmpty) 'droppedReasons': droppedReasons,
+    if (errorMessage != null) 'errorMessage': errorMessage,
+    if (floorContentHashes.isNotEmpty)
+      'floorContentHashes': <String, String>{
+        for (final e in floorContentHashes.entries) '${e.key}': e.value,
+      },
+    if (debugInputPreview != null) 'debugInputPreview': debugInputPreview,
+    if (debugRawOutput != null) 'debugRawOutput': debugRawOutput,
+  };
+
+  factory CatchupCard.fromJson(Map<String, dynamic> json) => CatchupCard(
+    id: json['id']?.toString() ?? '',
+    threadId: json['threadId']?.toString() ?? '',
+    boardId: json['boardId']?.toString() ?? '',
+    title: json['title']?.toString() ?? '',
+    fromFloor: (json['fromFloor'] as num?)?.toInt() ?? 1,
+    toFloor: (json['toFloor'] as num?)?.toInt() ?? 1,
+    windowReplies: (json['windowReplies'] as num?)?.toInt() ?? 0,
+    following: json['following'] == true,
+    readCursorFloor: (json['readCursorFloor'] as num?)?.toInt(),
+    cacheKey: json['cacheKey']?.toString() ?? '',
+    status: json['status']?.toString() ?? 'ok',
+    verdict: json['verdict']?.toString(),
+    gist: json['gist']?.toString(),
+    turn: json['turn']?.toString(),
+    points:
+        (json['points'] as List?)
+            ?.whereType<Map<dynamic, dynamic>>()
+            .map((m) => CardPoint.fromJson(m.cast<String, dynamic>()))
+            .toList() ??
+        const <CardPoint>[],
+    positions:
+        (json['positions'] as List?)
+            ?.whereType<Map<dynamic, dynamic>>()
+            .map((m) => CardPosition.fromJson(m.cast<String, dynamic>()))
+            .toList() ??
+        const <CardPosition>[],
+    jumpToFloor: (json['jumpToFloor'] as num?)?.toInt(),
+    postIdByFloor: _decodeIntStringMap(json['postIdByFloor']),
+    droppedClaims: (json['droppedClaims'] as num?)?.toInt() ?? 0,
+    droppedReasons:
+        (json['droppedReasons'] as List?)
+            ?.map((e) => e.toString())
+            .where((s) => s.isNotEmpty)
+            .toList() ??
+        const <String>[],
+    errorMessage: json['errorMessage']?.toString(),
+    floorContentHashes: _decodeIntStringMap(json['floorContentHashes']),
+    debugInputPreview: json['debugInputPreview']?.toString(),
+    debugRawOutput: json['debugRawOutput']?.toString(),
+  );
+}
+
+final class CatchupRestRow {
+  const CatchupRestRow({
+    required this.threadId,
+    required this.title,
+    required this.boardId,
+    this.windowReplies,
+    required this.lastPostAtMs,
+    this.following = false,
+    this.readCursorFloor,
+  });
+
+  final String threadId;
+  final String title;
+  final String boardId;
+  final int? windowReplies;
+  final int lastPostAtMs;
+  final bool following;
+  final int? readCursorFloor;
+
+  CatchupRestRow copyWith({
+    String? threadId,
+    String? title,
+    String? boardId,
+    int? windowReplies,
+    bool clearWindowReplies = false,
+    int? lastPostAtMs,
+    bool? following,
+    int? readCursorFloor,
+  }) => CatchupRestRow(
+    threadId: threadId ?? this.threadId,
+    title: title ?? this.title,
+    boardId: boardId ?? this.boardId,
+    windowReplies: clearWindowReplies
+        ? null
+        : (windowReplies ?? this.windowReplies),
+    lastPostAtMs: lastPostAtMs ?? this.lastPostAtMs,
+    following: following ?? this.following,
+    readCursorFloor: readCursorFloor ?? this.readCursorFloor,
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'threadId': threadId,
+    'title': title,
+    'boardId': boardId,
+    if (windowReplies != null) 'windowReplies': windowReplies,
+    'lastPostAtMs': lastPostAtMs,
+    if (following) 'following': following,
+    if (readCursorFloor != null) 'readCursorFloor': readCursorFloor,
+  };
+
+  factory CatchupRestRow.fromJson(Map<String, dynamic> json) => CatchupRestRow(
+    threadId: (json['threadId'] ?? json['tid'])?.toString() ?? '',
+    title: json['title']?.toString() ?? '',
+    boardId: json['boardId']?.toString() ?? '',
+    windowReplies: (json['windowReplies'] as num?)?.toInt(),
+    lastPostAtMs:
+        ((json['lastPostAtMs'] ?? json['lastPostAt']) as num?)?.toInt() ?? 0,
+    following: json['following'] == true,
+    readCursorFloor: (json['readCursorFloor'] as num?)?.toInt(),
+  );
+}
+
+// ── DayRecap (Frozen Past-Day Recap) ─────────────────────────────────────────
+
+final class RecapReadUpdate {
+  const RecapReadUpdate({
+    required this.ref,
+    required this.threadId,
+    required this.boardId,
+    required this.title,
+    required this.verdict,
+    required this.after,
+    this.jumpToFloor,
+    this.afterReplies = 0,
+    this.readCursorFloor,
+    this.postIdByFloor = const <int, String>{},
+  });
+
+  final String ref;
+  final String threadId;
+  final String boardId;
+  final String title;
+
+  /// `'substantive'` | `'minor'`
+  final String verdict;
+  final String after;
+  final int? jumpToFloor;
+  final int afterReplies;
+  final int? readCursorFloor;
+  final Map<int, String> postIdByFloor;
+
+  RecapReadUpdate copyWith({
+    String? ref,
+    String? threadId,
+    String? boardId,
+    String? title,
+    String? verdict,
+    String? after,
+    int? jumpToFloor,
+    int? afterReplies,
+    int? readCursorFloor,
+    Map<int, String>? postIdByFloor,
+  }) => RecapReadUpdate(
+    ref: ref ?? this.ref,
+    threadId: threadId ?? this.threadId,
+    boardId: boardId ?? this.boardId,
+    title: title ?? this.title,
+    verdict: verdict ?? this.verdict,
+    after: after ?? this.after,
+    jumpToFloor: jumpToFloor ?? this.jumpToFloor,
+    afterReplies: afterReplies ?? this.afterReplies,
+    readCursorFloor: readCursorFloor ?? this.readCursorFloor,
+    postIdByFloor: postIdByFloor ?? this.postIdByFloor,
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'ref': ref,
+    'threadId': threadId,
+    'boardId': boardId,
+    'title': title,
+    'verdict': verdict,
+    'after': after,
+    if (jumpToFloor != null) 'jumpToFloor': jumpToFloor,
+    if (afterReplies > 0) 'afterReplies': afterReplies,
+    if (readCursorFloor != null) 'readCursorFloor': readCursorFloor,
+    if (postIdByFloor.isNotEmpty)
+      'postIdByFloor': <String, String>{
+        for (final e in postIdByFloor.entries) '${e.key}': e.value,
+      },
+  };
+
+  factory RecapReadUpdate.fromJson(Map<String, dynamic> json) =>
+      RecapReadUpdate(
+        ref: json['ref']?.toString() ?? '',
+        threadId: json['threadId']?.toString() ?? '',
+        boardId: json['boardId']?.toString() ?? '',
+        title: json['title']?.toString() ?? '',
+        verdict: json['verdict']?.toString() ?? 'minor',
+        after: json['after']?.toString() ?? '',
+        jumpToFloor: (json['jumpToFloor'] as num?)?.toInt(),
+        afterReplies: (json['afterReplies'] as num?)?.toInt() ?? 0,
+        readCursorFloor: (json['readCursorFloor'] as num?)?.toInt(),
+        postIdByFloor: _decodeIntStringMap(json['postIdByFloor']),
+      );
+}
+
+final class RecapQuietRead {
+  const RecapQuietRead({
+    required this.threadId,
+    required this.boardId,
+    required this.title,
+    this.afterReplies = 0,
+    this.readCursorFloor,
+    this.firstOpenedAtMs = 0,
+    this.lastReadPostId,
+  });
+
+  final String threadId;
+  final String boardId;
+  final String title;
+  final int afterReplies;
+  final int? readCursorFloor;
+  final int firstOpenedAtMs;
+  final String? lastReadPostId;
+
+  RecapQuietRead copyWith({
+    String? threadId,
+    String? boardId,
+    String? title,
+    int? afterReplies,
+    int? readCursorFloor,
+    int? firstOpenedAtMs,
+    String? lastReadPostId,
+  }) => RecapQuietRead(
+    threadId: threadId ?? this.threadId,
+    boardId: boardId ?? this.boardId,
+    title: title ?? this.title,
+    afterReplies: afterReplies ?? this.afterReplies,
+    readCursorFloor: readCursorFloor ?? this.readCursorFloor,
+    firstOpenedAtMs: firstOpenedAtMs ?? this.firstOpenedAtMs,
+    lastReadPostId: lastReadPostId ?? this.lastReadPostId,
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'threadId': threadId,
+    'boardId': boardId,
+    'title': title,
+    if (afterReplies > 0) 'afterReplies': afterReplies,
+    if (readCursorFloor != null) 'readCursorFloor': readCursorFloor,
+    if (firstOpenedAtMs > 0) 'firstOpenedAtMs': firstOpenedAtMs,
+    if (lastReadPostId != null) 'lastReadPostId': lastReadPostId,
+  };
+
+  factory RecapQuietRead.fromJson(Map<String, dynamic> json) => RecapQuietRead(
+    threadId: json['threadId']?.toString() ?? '',
+    boardId: json['boardId']?.toString() ?? '',
+    title: json['title']?.toString() ?? '',
+    afterReplies: (json['afterReplies'] as num?)?.toInt() ?? 0,
+    readCursorFloor: (json['readCursorFloor'] as num?)?.toInt(),
+    firstOpenedAtMs: (json['firstOpenedAtMs'] as num?)?.toInt() ?? 0,
+    lastReadPostId: json['lastReadPostId']?.toString(),
+  );
+}
+
+final class RecapMissedItem {
+  const RecapMissedItem({
+    required this.ref,
+    required this.threadId,
+    required this.boardId,
+    required this.title,
+    this.replyCount = 0,
+    this.dayReplies,
+    required this.evidence,
+    required this.why,
+    required this.angle,
+    this.cardSeen = false,
+  });
+
+  final String ref;
+  final String threadId;
+  final String boardId;
+  final String title;
+  final int replyCount;
+  final int? dayReplies;
+
+  /// `'read'` | `'title_only'`
+  final String evidence;
+  final String why;
+  final String angle;
+  final bool cardSeen;
+
+  RecapMissedItem copyWith({
+    String? ref,
+    String? threadId,
+    String? boardId,
+    String? title,
+    int? replyCount,
+    int? dayReplies,
+    String? evidence,
+    String? why,
+    String? angle,
+    bool? cardSeen,
+  }) => RecapMissedItem(
+    ref: ref ?? this.ref,
+    threadId: threadId ?? this.threadId,
+    boardId: boardId ?? this.boardId,
+    title: title ?? this.title,
+    replyCount: replyCount ?? this.replyCount,
+    dayReplies: dayReplies ?? this.dayReplies,
+    evidence: evidence ?? this.evidence,
+    why: why ?? this.why,
+    angle: angle ?? this.angle,
+    cardSeen: cardSeen ?? this.cardSeen,
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'ref': ref,
+    'threadId': threadId,
+    'boardId': boardId,
+    'title': title,
+    if (replyCount > 0) 'replyCount': replyCount,
+    if (dayReplies != null) 'dayReplies': dayReplies,
+    'evidence': evidence,
+    'why': why,
+    'angle': angle,
+    if (cardSeen) 'cardSeen': cardSeen,
+  };
+
+  factory RecapMissedItem.fromJson(Map<String, dynamic> json) =>
+      RecapMissedItem(
+        ref: json['ref']?.toString() ?? '',
+        threadId: json['threadId']?.toString() ?? '',
+        boardId: json['boardId']?.toString() ?? '',
+        title: json['title']?.toString() ?? '',
+        replyCount: (json['replyCount'] as num?)?.toInt() ?? 0,
+        dayReplies: (json['dayReplies'] as num?)?.toInt(),
+        evidence: json['evidence']?.toString() ?? 'title_only',
+        why: json['why']?.toString() ?? '',
+        angle: json['angle']?.toString() ?? '',
+        cardSeen: json['cardSeen'] == true,
+      );
+}
+
+final class RecapTomorrowItem {
+  const RecapTomorrowItem({
+    required this.ref,
+    required this.threadId,
+    this.boardId = '',
+    required this.title,
+    required this.text,
+    this.jumpToFloor,
+    this.postIdByFloor = const <int, String>{},
+  });
+
+  final String ref;
+  final String threadId;
+  final String boardId;
+  final String title;
+  final String text;
+  final int? jumpToFloor;
+  final Map<int, String> postIdByFloor;
+
+  RecapTomorrowItem copyWith({
+    String? ref,
+    String? threadId,
+    String? boardId,
+    String? title,
+    String? text,
+    int? jumpToFloor,
+    Map<int, String>? postIdByFloor,
+  }) => RecapTomorrowItem(
+    ref: ref ?? this.ref,
+    threadId: threadId ?? this.threadId,
+    boardId: boardId ?? this.boardId,
+    title: title ?? this.title,
+    text: text ?? this.text,
+    jumpToFloor: jumpToFloor ?? this.jumpToFloor,
+    postIdByFloor: postIdByFloor ?? this.postIdByFloor,
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'ref': ref,
+    'threadId': threadId,
+    if (boardId.isNotEmpty) 'boardId': boardId,
+    'title': title,
+    'text': text,
+    if (jumpToFloor != null) 'jumpToFloor': jumpToFloor,
+    if (postIdByFloor.isNotEmpty)
+      'postIdByFloor': <String, String>{
+        for (final e in postIdByFloor.entries) '${e.key}': e.value,
+      },
+  };
+
+  factory RecapTomorrowItem.fromJson(Map<String, dynamic> json) =>
+      RecapTomorrowItem(
+        ref: json['ref']?.toString() ?? '',
+        threadId: json['threadId']?.toString() ?? '',
+        boardId: json['boardId']?.toString() ?? '',
+        title: json['title']?.toString() ?? '',
+        text: json['text']?.toString() ?? '',
+        jumpToFloor: (json['jumpToFloor'] as num?)?.toInt(),
+        postIdByFloor: _decodeIntStringMap(json['postIdByFloor']),
+      );
+}
+
+final class DayRecap {
+  const DayRecap({
+    required this.dayLine,
+    this.readUpdates = const <RecapReadUpdate>[],
+    this.quietReads = const <RecapQuietRead>[],
+    this.missed = const <RecapMissedItem>[],
+    this.tomorrow = const <RecapTomorrowItem>[],
+    required this.generatedAtMs,
+    this.runId,
+    this.model = '',
+    this.totalReadCount = 0,
+    this.activeSeconds = 0,
+    this.hourlyReadCounts = const <int>[],
+    this.footprintBoardIds = const <String>[],
+    this.droppedClaims = 0,
+    this.droppedReasons = const <String>[],
+  });
+
+  final String dayLine;
+  final List<RecapReadUpdate> readUpdates;
+  final List<RecapQuietRead> quietReads;
+  final List<RecapMissedItem> missed;
+  final List<RecapTomorrowItem> tomorrow;
+  final int generatedAtMs;
+  final String? runId;
+  final String model;
+  final int totalReadCount;
+  final int activeSeconds;
+  final List<int> hourlyReadCounts;
+  final List<String> footprintBoardIds;
+  final int droppedClaims;
+  final List<String> droppedReasons;
+
+  DayRecap copyWith({
+    String? dayLine,
+    List<RecapReadUpdate>? readUpdates,
+    List<RecapQuietRead>? quietReads,
+    List<RecapMissedItem>? missed,
+    List<RecapTomorrowItem>? tomorrow,
+    int? generatedAtMs,
+    String? runId,
+    String? model,
+    int? totalReadCount,
+    int? activeSeconds,
+    List<int>? hourlyReadCounts,
+    List<String>? footprintBoardIds,
+    int? droppedClaims,
+    List<String>? droppedReasons,
+  }) => DayRecap(
+    dayLine: dayLine ?? this.dayLine,
+    readUpdates: readUpdates ?? this.readUpdates,
+    quietReads: quietReads ?? this.quietReads,
+    missed: missed ?? this.missed,
+    tomorrow: tomorrow ?? this.tomorrow,
+    generatedAtMs: generatedAtMs ?? this.generatedAtMs,
+    runId: runId ?? this.runId,
+    model: model ?? this.model,
+    totalReadCount: totalReadCount ?? this.totalReadCount,
+    activeSeconds: activeSeconds ?? this.activeSeconds,
+    hourlyReadCounts: hourlyReadCounts ?? this.hourlyReadCounts,
+    footprintBoardIds: footprintBoardIds ?? this.footprintBoardIds,
+    droppedClaims: droppedClaims ?? this.droppedClaims,
+    droppedReasons: droppedReasons ?? this.droppedReasons,
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'dayLine': dayLine,
+    if (readUpdates.isNotEmpty)
+      'readUpdates': readUpdates.map((u) => u.toJson()).toList(),
+    if (quietReads.isNotEmpty)
+      'quietReads': quietReads.map((q) => q.toJson()).toList(),
+    if (missed.isNotEmpty) 'missed': missed.map((m) => m.toJson()).toList(),
+    if (tomorrow.isNotEmpty)
+      'tomorrow': tomorrow.map((t) => t.toJson()).toList(),
+    'generatedAtMs': generatedAtMs,
+    if (runId != null && runId!.isNotEmpty) 'runId': runId,
+    if (model.isNotEmpty) 'model': model,
+    if (totalReadCount > 0) 'totalReadCount': totalReadCount,
+    if (activeSeconds > 0) 'activeSeconds': activeSeconds,
+    if (hourlyReadCounts.isNotEmpty) 'hourlyReadCounts': hourlyReadCounts,
+    if (footprintBoardIds.isNotEmpty) 'footprintBoardIds': footprintBoardIds,
+    if (droppedClaims > 0) 'droppedClaims': droppedClaims,
+    if (droppedReasons.isNotEmpty) 'droppedReasons': droppedReasons,
+  };
+
+  factory DayRecap.fromJson(Map<String, dynamic> json) => DayRecap(
+    dayLine: json['dayLine']?.toString() ?? '',
+    readUpdates:
+        (json['readUpdates'] as List?)
+            ?.whereType<Map<dynamic, dynamic>>()
+            .map((m) => RecapReadUpdate.fromJson(m.cast<String, dynamic>()))
+            .toList() ??
+        const <RecapReadUpdate>[],
+    quietReads:
+        (json['quietReads'] as List?)
+            ?.whereType<Map<dynamic, dynamic>>()
+            .map((m) => RecapQuietRead.fromJson(m.cast<String, dynamic>()))
+            .toList() ??
+        const <RecapQuietRead>[],
+    missed:
+        (json['missed'] as List?)
+            ?.whereType<Map<dynamic, dynamic>>()
+            .map((m) => RecapMissedItem.fromJson(m.cast<String, dynamic>()))
+            .toList() ??
+        const <RecapMissedItem>[],
+    tomorrow:
+        (json['tomorrow'] as List?)
+            ?.whereType<Map<dynamic, dynamic>>()
+            .map((m) => RecapTomorrowItem.fromJson(m.cast<String, dynamic>()))
+            .toList() ??
+        const <RecapTomorrowItem>[],
+    generatedAtMs: (json['generatedAtMs'] as num?)?.toInt() ?? 0,
+    runId: json['runId']?.toString(),
+    model: json['model']?.toString() ?? '',
+    totalReadCount: (json['totalReadCount'] as num?)?.toInt() ?? 0,
+    activeSeconds: (json['activeSeconds'] as num?)?.toInt() ?? 0,
+    hourlyReadCounts:
+        (json['hourlyReadCounts'] as List?)
+            ?.map((e) => (e is num) ? e.toInt() : int.tryParse(e.toString()))
+            .whereType<int>()
+            .toList() ??
+        const <int>[],
+    footprintBoardIds:
+        (json['footprintBoardIds'] as List?)
+            ?.map((e) => e.toString())
+            .where((s) => s.isNotEmpty)
+            .toList() ??
+        const <String>[],
+    droppedClaims: (json['droppedClaims'] as num?)?.toInt() ?? 0,
+    droppedReasons:
+        (json['droppedReasons'] as List?)
+            ?.map((e) => e.toString())
+            .where((s) => s.isNotEmpty)
+            .toList() ??
+        const <String>[],
+  );
+}
+
+Map<int, String> _decodeIntStringMap(Object? raw) {
+  if (raw is! Map) return const <int, String>{};
+  final out = <int, String>{};
+  for (final e in raw.entries) {
+    final k = int.tryParse(e.key.toString());
+    if (k != null && e.value != null) {
+      out[k] = e.value.toString();
+    }
+  }
+  return out;
+}

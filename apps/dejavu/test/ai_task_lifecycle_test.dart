@@ -20,6 +20,7 @@ import 'package:dejavu/features/feed/feed_velocity.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -97,12 +98,13 @@ class _StubAdapter implements ForumAdapter {
   _StubAdapter({
     this.threads = const <ThreadSummary>[],
     this.failFirstFetchCount = 0,
+    this.customPosts,
   });
 
   final List<ThreadSummary> threads;
   int failFirstFetchCount;
+  final List<Post>? customPosts;
   int fetchThreadPageCalls = 0;
-
   @override
   String get siteId => '4d4y';
   @override
@@ -144,21 +146,23 @@ class _StubAdapter implements ForumAdapter {
       failFirstFetchCount--;
       throw const SocketException('Connection reset by peer');
     }
-    final posts = <Post>[
-      Post(
-        id: 'p_${threadId}_1',
-        sortKey: 1,
-        floor: 1,
-        authorName: 'alice',
-        authorId: '1',
-        postedAt: DateTime.utc(2026, 12, 7, 10, 0),
-        rawHtml: '<p>正文</p>',
-        contentHash: 'h1',
-        content: Content(<Block>[
-          TextBlock(<Inline>[TextRun('帖子 $threadId 首楼核心内容')]),
-        ]),
-      ),
-    ];
+    final posts =
+        customPosts ??
+        <Post>[
+          Post(
+            id: 'p_${threadId}_1',
+            sortKey: 1,
+            floor: 1,
+            authorName: 'alice',
+            authorId: '1',
+            postedAt: DateTime.utc(2026, 12, 7, 10, 0),
+            rawHtml: '<p>正文</p>',
+            contentHash: 'h1',
+            content: Content(<Block>[
+              TextBlock(<Inline>[TextRun('帖子 $threadId 首楼核心内容')]),
+            ]),
+          ),
+        ];
     return ThreadPage(
       threadId: threadId,
       title: '测试帖 $threadId',
@@ -198,9 +202,26 @@ class _ControlledLlmProvider implements LlmProvider {
     LlmCancelToken? cancelToken,
   }) async {
     cancelToken?.check();
-    return const LlmResponse(
-      text: '{"featured_ids":[],"deep_read_ids":[],"clusters":[]}',
-      usage: LlmUsage(promptTokens: 12, completionTokens: 10),
+    if (gate != null && !gate!.isCompleted) {
+      final cancelled = Completer<void>();
+      if (cancelToken?.isCancelled == true) {
+        cancelled.complete();
+      } else {
+        cancelToken?.addListener(() {
+          if (!cancelled.isCompleted) cancelled.complete();
+        });
+      }
+      await Future.any<void>(<Future<void>>[gate!.future, cancelled.future]);
+      if (cancelToken?.isCancelled == true) {
+        throw const LlmCancelledException();
+      }
+    }
+    return LlmResponse(
+      text: chunks.isNotEmpty
+          ? chunks.join()
+          : '{"day_line":"昨日回顾","read_updates":[],"missed":[],"tomorrow":[]}',
+      usage: const LlmUsage(promptTokens: 30, completionTokens: 24),
+      finishReason: 'stop',
     );
   }
 
@@ -862,9 +883,40 @@ void main() {
           () => Future<void>.delayed(const Duration(milliseconds: 50)),
         );
         final gate = Completer<void>();
-        final histKey = localDateKey(
-          DateTime.now().subtract(const Duration(days: 1)),
-        );
+        final histDay = DateTime.now().subtract(const Duration(days: 1));
+        final histKey = localDateKey(histDay);
+        await tester.runAsync(() async {
+          await env.deps.database
+              .into(env.deps.database.threadMetaTable)
+              .insertOnConflictUpdate(
+                ThreadMetaTableCompanion.insert(
+                  siteId: '4d4y',
+                  threadId: 'hist_t1',
+                  boardId: '2',
+                  title: '昨日实测帖',
+                  authorName: 'alice',
+                  authorId: 'u1',
+                  createdDateMs: histDay.toUtc().millisecondsSinceEpoch,
+                  replyCount: const Value<int>(10),
+                  viewCount: const Value<int>(100),
+                  lastPostAtMs: histDay.toUtc().millisecondsSinceEpoch,
+                  lastPosterName: 'bob',
+                  fetchedAtMs: histDay.toUtc().millisecondsSinceEpoch,
+                ),
+              );
+          await env.deps.database
+              .into(env.deps.database.dailyReadLogTable)
+              .insertOnConflictUpdate(
+                DailyReadLogTableCompanion.insert(
+                  siteId: '4d4y',
+                  dateKey: histKey,
+                  threadId: 'hist_t1',
+                  firstOpenedAtMs: histDay.toUtc().millisecondsSinceEpoch,
+                  lastOpenedAtMs: histDay.toUtc().millisecondsSinceEpoch,
+                  lastReplyCountSeen: const Value<int>(2),
+                ),
+              );
+        });
         container.read(activeNavTabProvider.notifier).set(1);
         container.read(selectedHubDateProvider.notifier).set(histKey);
         container
@@ -875,13 +927,10 @@ void main() {
               providerBuilder: (_) => _ControlledLlmProvider(
                 gate: gate,
                 chunks: const <String>[
-                  '### [新爆热帖] PICO 4 Ultra 实测\n正在流式吐字并生成完整的增量简报内容…',
-                  '\n收尾总结。',
+                  '{"day_line":"昨日关注硬件实测","read_updates":[],"missed":[],"tomorrow":[]}',
                 ],
               ),
             );
-
-        // Wrap in MediaQuery with disableAnimations=true so repeating tickers don't spin.
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: container,
@@ -914,12 +963,13 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
-        // Live node is shown on IntelligenceHub and empty-state text is NEVER shown!
-        expect(find.byKey(const Key('timeline_running_node')), findsOneWidget);
-        expect(find.text('该日尚未生成归档时间轴'), findsNothing);
-        // No floating companion pill on IntelligenceHub (doesn't overlap ComposerDock)
+        // Stage progress card is shown on IntelligenceHub and empty state is NOT shown!
+        expect(
+          find.byKey(const Key('daily_recap_progress_card')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('past_day_empty_state')), findsNothing);
         expect(find.byKey(const Key('ai_companion_pill')), findsNothing);
-
         // Switch to Feed tab -> Companion Pill appears & task keeps running!
         await tester.tap(find.text('版块'));
         await tester.pump();
@@ -949,13 +999,15 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
-        // Switch back to Intelligence -> live node still mounted with live progress!
+        // Switch back to Intelligence -> stage progress card still mounted!
         await tester.tap(find.text('情报'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
-        expect(find.byKey(const Key('timeline_running_node')), findsOneWidget);
-        expect(find.text('该日尚未生成归档时间轴'), findsNothing);
-        await tester.pumpWidget(const SizedBox.shrink());
+        expect(
+          find.byKey(const Key('daily_recap_progress_card')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('past_day_empty_state')), findsNothing);
         await tester.pump(const Duration(milliseconds: 50));
         await tester.runAsync(() async {
           container.read(aiTaskOrchestratorProvider.notifier).cancelAll();
@@ -1415,6 +1467,22 @@ void main() {
                 lastPosterName: 'bob',
               ),
             ],
+            customPosts: <Post>[
+              for (var i = 1; i <= 5; i++)
+                Post(
+                  id: 'p_t1_$i',
+                  sortKey: i,
+                  floor: i,
+                  authorName: i == 1 ? 'alice' : 'u$i',
+                  authorId: '$i',
+                  postedAt: nowUtc.subtract(Duration(minutes: 30 - i)),
+                  rawHtml: '<p>正文 $i</p>',
+                  contentHash: 'h_t1_$i',
+                  content: Content(<Block>[
+                    TextBlock(<Inline>[TextRun('第 $i 楼实测非常稳定')]),
+                  ]),
+                ),
+            ],
           ),
         );
         final bridge = _RecordingAiBackgroundBridge();
@@ -1467,11 +1535,18 @@ void main() {
             .startDailyRun(
               dateKey: todayKey,
               isToday: true,
-              providerBuilder: (_) => _ControlledLlmProvider(gate: dailyGate),
+              providerBuilder: (_) => _ControlledLlmProvider(
+                gate: dailyGate,
+                chunks: const <String>[
+                  '{"verdict":"substantive","gist":"新增实测反馈","points":[{"text":"多楼实测稳定","floors":[2]}],"positions":[],"turn":null,"jump_to":2}',
+                ],
+              ),
             );
         expect(res.status, AiTaskStartStatus.started);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
         await tester.pump(const Duration(milliseconds: 80));
-
         // 2) Switch to Feed and open a thread (pushes /thread/t_1 onto GoRouter!)
         container.read(activeNavTabProvider.notifier).set(0);
         await tester.pump();

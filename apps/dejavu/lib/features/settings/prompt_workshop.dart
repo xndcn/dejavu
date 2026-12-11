@@ -302,7 +302,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
       return _definition.key;
     }
     if (_definition.key == AiPromptKey.agentWebEditionPolicy) {
-      return AiPromptKey.dailyDelta;
+      return AiPromptKey.forumGlobalQa;
     }
     if (_definition.key == AiPromptKey.agentVfsToolGuide ||
         _definition.key == AiPromptKey.toolSql ||
@@ -337,6 +337,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
       'date': localDateKey(DateTime.now()),
       'floor': '#12',
       'author_name': '示例坛友',
+      'max_cards': '10',
     };
 
     var selectedScenario = initialScenario ?? _defaultFullPreviewScenarioKey();

@@ -4,6 +4,7 @@ import 'package:forum_core/forum_core.dart';
 
 import 'citations.dart';
 import 'intelligence_source.dart';
+import 'daily_catchup.dart';
 import 'llm_provider.dart';
 
 /// Pure-Dart data provider contract backing Dejavu's VFS + Read-Only SQL +
@@ -415,6 +416,29 @@ final class AgentLivingArtifactView {
   final String markdownBody;
 }
 
+/// Detailed daily reading footprint row exposed to [ForumResearchAgent.runDayRecap].
+final class AgentDailyFootprintDetail {
+  const AgentDailyFootprintDetail({
+    required this.threadId,
+    required this.boardId,
+    required this.title,
+    required this.firstOpenedAtMs,
+    required this.lastOpenedAtMs,
+    this.lastReplyCountSeen,
+    this.lastReadPostId,
+    this.currentReplyCount,
+  });
+
+  final String threadId;
+  final String boardId;
+  final String title;
+  final int firstOpenedAtMs;
+  final int lastOpenedAtMs;
+  final int? lastReplyCountSeen;
+  final String? lastReadPostId;
+  final int? currentReplyCount;
+}
+
 abstract class AgentForumContext {
   String get siteId;
   BoardCatalog get catalog;
@@ -627,6 +651,114 @@ abstract class AgentForumContext {
     String? id,
     int limit = 100,
   }) async => const <AgentLivingArtifactView>[];
+
+  /// Politely syncs a single board's recent thread list for catchup Stage 0.
+  /// Returns `true` on network success, `false` when degraded to local cache.
+  Future<bool> syncBoardWindow(
+    String boardId, {
+    required DateTime since,
+    LlmCancelToken? cancelToken,
+  }) async {
+    if (cancelToken?.isCancelled == true) throw const LlmCancelledException();
+    final res = await getBoardDelta(
+      boardId: boardId,
+      since: since,
+      cancelToken: cancelToken,
+    );
+    return !res.offlineDegraded;
+  }
+
+  /// Pure-local query of non-sticky threads active in `(fromMs, toMs]`.
+  /// When [allowLaterActivity] is true (used for past-day recaps), includes
+  /// threads whose `lastPostAtMs > fromMs` and `createdDate <= toMs` even if
+  /// newer replies arrived on later days after `toMs`.
+  Future<List<ThreadSummary>> loadThreadsActiveInWindow({
+    required List<String> boardIds,
+    required int fromMs,
+    required int toMs,
+    bool allowLaterActivity = false,
+    int limit = 300,
+  }) async {
+    final hours = ((toMs - fromMs) / 3600000).ceil().clamp(24, 336);
+    final seen = <String, ThreadSummary>{};
+    final targets = boardIds.isEmpty ? const <String>['all'] : boardIds;
+    for (final b in targets) {
+      final list = await listBoardThreads(
+        boardId: b,
+        sort: ThreadListSort.lastPost,
+        hours: hours,
+      );
+      for (final t in list) {
+        if (t.isSticky) continue;
+        final ms = t.lastPostAt.toUtc().millisecondsSinceEpoch;
+        final createdMs = t.createdDate.toUtc().millisecondsSinceEpoch;
+        final inWindow = allowLaterActivity
+            ? (ms > fromMs && createdMs <= toMs)
+            : (ms > fromMs && ms <= toMs);
+        if (inWindow) {
+          seen[t.id] = t;
+        }
+      }
+    }
+    final sorted = seen.values.toList()
+      ..sort((a, b) => b.lastPostAt.compareTo(a.lastPostAt));
+    return sorted.take(limit).toList();
+  }
+
+  /// Pure-local historical reply-count snapshots for [threadIds] used to estimate
+  /// window reply deltas without fabricating counts.
+  Future<Map<String, List<ThreadReplySnapshot>>> loadThreadReplySnapshots(
+    List<String> threadIds, {
+    int? beforeOrAtMs,
+  }) async => const <String, List<ThreadReplySnapshot>>{};
+
+  /// Pure-local read cursors (`read_state`) for [threadIds].
+  Future<Map<String, ThreadReadCursor>> loadThreadReadCursors(
+    List<String> threadIds,
+  ) async => const <String, ThreadReadCursor>{};
+
+  /// Loads posts for [threadId], optionally doing polite network sync when
+  /// [allowNetwork] is true and cached posts do not yet cover the latest replies.
+  Future<List<Post>> ensureThreadPostsForRange(
+    String threadId, {
+    int? sinceFloor,
+    bool allowNetwork = true,
+    LlmCancelToken? cancelToken,
+  }) async {
+    if (cancelToken?.isCancelled == true) throw const LlmCancelledException();
+    final cached = await loadCachedThreadPosts(threadId);
+    if (!allowNetwork) return cached;
+    if (cached.isNotEmpty) return cached;
+    final delta = await readThreadDelta(threadId, cancelToken: cancelToken);
+    return delta.posts;
+  }
+
+  /// Pure-local ordered reading footprints for [dateKey] (sorted by `firstOpenedAtMs` ASC).
+  Future<List<AgentDailyFootprintDetail>> loadDailyFootprintDetails(
+    String dateKey,
+  ) async {
+    final fp = await readingFootprint(dateKey, minReplyDelta: 0);
+    final day = dayWindowMsForDateKey(dateKey);
+    final out = <AgentDailyFootprintDetail>[];
+    for (var i = 0; i < fp.reads.length; i++) {
+      final r = fp.reads[i];
+      final meta = await loadCachedThreadMeta(r.source.threadId);
+      final openedMs = day.startMs + (i + 1) * 60000;
+      out.add(
+        AgentDailyFootprintDetail(
+          threadId: r.source.threadId,
+          boardId: r.source.boardId,
+          title: r.source.title,
+          firstOpenedAtMs: openedMs,
+          lastOpenedAtMs: openedMs,
+          lastReplyCountSeen: r.repliesSeen,
+          lastReadPostId: r.source.lastReadPostId,
+          currentReplyCount: meta?.replyCount,
+        ),
+      );
+    }
+    return out;
+  }
 }
 
 /// Extracted link / embed item from Content IR (`TextRun.href` / `EmbedBlock.url`).

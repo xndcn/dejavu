@@ -343,6 +343,30 @@ class _DejavuKeyboardShortcutsLayerState
       reader.refresh?.call();
       return true;
     }
+    if (activeTab == 1) {
+      final hub = ref.read(intelligenceHubKeyboardHandleProvider);
+      if (key == LogicalKeyboardKey.keyR && !shift) {
+        hub.triggerCatchup?.call();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyJ ||
+          key == LogicalKeyboardKey.arrowDown) {
+        hub.moveNextCard?.call();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyK || key == LogicalKeyboardKey.arrowUp) {
+        hub.movePrevCard?.call();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.enter) {
+        hub.openFocusedCard?.call();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyE && !shift) {
+        hub.dismissFocusedCard?.call();
+        return true;
+      }
+    }
     if (key == LogicalKeyboardKey.keyN && shift && activeTab == 0) {
       feed.openNewThread?.call();
       return true;

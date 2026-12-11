@@ -254,29 +254,24 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('复杂表格降级内容'), findsOneWidget);
 
-      // 2. Pure Daily Intelligence Hub at 320px / 1.5x (no dossier tab, Plan B masthead + composer)
+      // 2. Daily Catchup Hub at 320px / 1.5x (zero overflow, no legacy dossier/composer)
       await tester.pumpWidget(
         wrap(IntelligenceHubPage(onOpenThread: (_) {}, onOpenSettings: () {})),
       );
-      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 80));
       expect(tester.takeException(), isNull);
 
       expect(find.byKey(const Key('hub_tab_dossiers')), findsNothing);
+      expect(find.byKey(const Key('hub_masthead_title')), findsOneWidget);
       expect(find.byKey(const Key('hub_goto_ai_search_btn')), findsOneWidget);
+      expect(find.byKey(const Key('daily_catchup_bar')), findsOneWidget);
       expect(
-        find.byKey(const Key('hub_daily_effort_selector')),
+        find.byKey(const Key('daily_catchup_trigger_btn')),
         findsOneWidget,
       );
-      expect(find.byKey(const Key('daily_check_delta_btn')), findsOneWidget);
-      expect(
-        find.byKey(const Key('hub_composer_effort_selector')),
-        findsOneWidget,
-      );
-      expect(find.byKey(const Key('composer_send_btn')), findsOneWidget);
       expect(find.text('联网'), findsNothing);
       expect(find.text('联网关'), findsNothing);
       expect(tester.takeException(), isNull);
-
       // Cached summary header with effort selector + refresh button at 320dp + 1.5x -> zero overflow.
       await deps.summaryStore.save(
         StoredSummary(

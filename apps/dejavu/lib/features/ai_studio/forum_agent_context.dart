@@ -723,4 +723,188 @@ class ForumAgentContext extends AgentForumContext {
     String? id,
     int limit = 100,
   }) => _sqlExecutor.loadLivingArtifacts(kind: kind, id: id, limit: limit);
+
+  @override
+  Future<bool> syncBoardWindow(
+    String boardId, {
+    required DateTime since,
+    LlmCancelToken? cancelToken,
+  }) async {
+    cancelToken?.check();
+    final elapsedSeconds = repository.now
+        .toUtc()
+        .difference(since.toUtc())
+        .inSeconds;
+    final filterSeconds = _alignWindowFilterSeconds(elapsedSeconds);
+    return _syncBoardForDelta(
+      boardId,
+      filterSeconds: filterSeconds,
+      cancelToken: cancelToken,
+    );
+  }
+
+  @override
+  Future<List<ThreadSummary>> loadThreadsActiveInWindow({
+    required List<String> boardIds,
+    required int fromMs,
+    required int toMs,
+    bool allowLaterActivity = false,
+    int limit = 300,
+  }) => repository.loadThreadsActiveInWindow(
+    boardIds: boardIds,
+    fromMs: fromMs,
+    toMs: toMs,
+    allowLaterActivity: allowLaterActivity,
+    limit: limit,
+  );
+  @override
+  Future<Map<String, List<ThreadReplySnapshot>>> loadThreadReplySnapshots(
+    List<String> threadIds, {
+    int? beforeOrAtMs,
+  }) async {
+    if (threadIds.isEmpty) return const <String, List<ThreadReplySnapshot>>{};
+    final sinceMs = beforeOrAtMs != null
+        ? beforeOrAtMs - const Duration(days: 7).inMilliseconds
+        : null;
+    final raw = await repository.loadStatSnapshots(
+      threadIds,
+      lookback: const Duration(days: 7),
+      sinceMs: sinceMs,
+    );
+    return <String, List<ThreadReplySnapshot>>{
+      for (final e in raw.entries)
+        e.key: <ThreadReplySnapshot>[
+          for (final pt in e.value)
+            ThreadReplySnapshot(
+              tsMs: pt.timestamp.toUtc().millisecondsSinceEpoch,
+              replyCount: pt.replyCount,
+            ),
+        ],
+    };
+  }
+
+  @override
+  Future<Map<String, ThreadReadCursor>> loadThreadReadCursors(
+    List<String> threadIds,
+  ) async {
+    final rows = await repository.loadReadStatesForThreads(threadIds);
+    return <String, ThreadReadCursor>{
+      for (final e in rows.entries)
+        e.key: ThreadReadCursor(
+          lastOpenedAtMs: e.value.lastOpenedAtMs,
+          lastReadPostId: e.value.lastReadPostId,
+          lastReadSortKey: e.value.lastReadSortKey,
+          lastReadReplyCount: e.value.lastReadReplyCount,
+        ),
+    };
+  }
+
+  @override
+  Future<List<Post>> ensureThreadPostsForRange(
+    String threadId, {
+    int? sinceFloor,
+    bool allowNetwork = true,
+    LlmCancelToken? cancelToken,
+  }) async {
+    cancelToken?.check();
+    var cached = await repository.loadCachedThreadPosts(threadId);
+    if (!allowNetwork) {
+      return cached.where((p) => !p.isDeleted).toList();
+    }
+    final meta = await repository.cachedThread(threadId);
+    final expectedFloors = meta != null ? meta.replyCount + 1 : 0;
+    final resolved = resolvePostFloors(cached);
+    final hasOp = resolved.isNotEmpty && resolved.first.floor == 1;
+    final maxFloor = resolved.isNotEmpty ? resolved.last.floor : 0;
+    int? totalPages;
+    var pageSize = 50;
+
+    if (!hasOp) {
+      try {
+        final first = await repository.refreshThreadPage(
+          threadId,
+          const PageNumber(1),
+          priority: RequestPriority.prefetch,
+          cancellation: cancelToken,
+        );
+        totalPages = first.totalPages;
+        if (first.posts.length >= 10) pageSize = first.posts.length;
+      } catch (e) {
+        if (e is LlmCancelledException || cancelToken?.isCancelled == true) {
+          throw const LlmCancelledException();
+        }
+      }
+    }
+    if (expectedFloors > 0 && maxFloor < expectedFloors) {
+      try {
+        final last = await repository.refreshThreadPage(
+          threadId,
+          const LastPage(),
+          priority: RequestPriority.prefetch,
+          cancellation: cancelToken,
+        );
+        totalPages = last.totalPages;
+      } catch (e) {
+        if (e is LlmCancelledException || cancelToken?.isCancelled == true) {
+          throw const LlmCancelledException();
+        }
+      }
+    }
+
+    // Polite intermediate page fill when a thread grew across >1 page within the window.
+    if (totalPages != null && totalPages > 2) {
+      final startFloor = sinceFloor ?? 1;
+      final startPage = ((startFloor - 1) ~/ pageSize) + 1;
+      final cachedPages = await repository.loadCachedThreadPages(threadId);
+      var fetchedExtra = 0;
+      for (var p = totalPages - 1; p >= startPage && p >= 2; p--) {
+        if (fetchedExtra >= 3) break;
+        if (cachedPages.containsKey(p)) continue;
+        cancelToken?.check();
+        try {
+          await repository.refreshThreadPage(
+            threadId,
+            PageNumber(p),
+            priority: RequestPriority.prefetch,
+            cancellation: cancelToken,
+          );
+          fetchedExtra++;
+        } catch (e) {
+          if (e is LlmCancelledException || cancelToken?.isCancelled == true) {
+            throw const LlmCancelledException();
+          }
+          break;
+        }
+      }
+    }
+
+    cached = await repository.loadCachedThreadPosts(threadId);
+    return cached.where((p) => !p.isDeleted).toList();
+  }
+
+  @override
+  Future<List<AgentDailyFootprintDetail>> loadDailyFootprintDetails(
+    String dateKey,
+  ) async {
+    final rows = await repository.loadDailyReads(dateKey);
+    if (rows.isEmpty) return const <AgentDailyFootprintDetail>[];
+    final out = <AgentDailyFootprintDetail>[];
+    for (final row in rows) {
+      final meta = await repository.cachedThread(row.threadId);
+      out.add(
+        AgentDailyFootprintDetail(
+          threadId: row.threadId,
+          boardId: meta?.boardId ?? '',
+          title: meta?.title ?? '主题 #${row.threadId}',
+          firstOpenedAtMs: row.firstOpenedAtMs,
+          lastOpenedAtMs: row.lastOpenedAtMs,
+          lastReplyCountSeen: row.lastReplyCountSeen,
+          lastReadPostId: row.lastReadPostId,
+          currentReplyCount: meta?.replyCount,
+        ),
+      );
+    }
+    out.sort((a, b) => a.firstOpenedAtMs.compareTo(b.firstOpenedAtMs));
+    return out;
+  }
 }

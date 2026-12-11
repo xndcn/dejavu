@@ -2,6 +2,7 @@ import 'package:forum_core/forum_core.dart';
 
 import 'citations.dart';
 import 'step_ledger.dart';
+import 'daily_catchup.dart';
 
 /// Canonical kind for every unified AI intelligence artifact.
 enum LivingArtifactKind { daily, adHocQa, memberProfile }
@@ -551,6 +552,7 @@ final class LivingArtifactPayload {
   const LivingArtifactPayload({
     this.timelineEntries = const <TimelineDeltaEntry>[],
     this.recap,
+    this.catchup,
     this.summaryMd = '',
     this.consensusMd = '',
     this.minorityMd = '',
@@ -568,6 +570,7 @@ final class LivingArtifactPayload {
 
   final List<TimelineDeltaEntry> timelineEntries;
   final PersonalRecapPayload? recap;
+  final DailyCatchupPayload? catchup;
   final String summaryMd;
   final String consensusMd;
   final String minorityMd;
@@ -589,6 +592,8 @@ final class LivingArtifactPayload {
     List<TimelineDeltaEntry>? timelineEntries,
     PersonalRecapPayload? recap,
     bool clearRecap = false,
+    DailyCatchupPayload? catchup,
+    bool clearCatchup = false,
     String? summaryMd,
     String? consensusMd,
     String? minorityMd,
@@ -605,6 +610,7 @@ final class LivingArtifactPayload {
   }) => LivingArtifactPayload(
     timelineEntries: timelineEntries ?? this.timelineEntries,
     recap: clearRecap ? null : (recap ?? this.recap),
+    catchup: clearCatchup ? null : (catchup ?? this.catchup),
     summaryMd: summaryMd ?? this.summaryMd,
     consensusMd: consensusMd ?? this.consensusMd,
     minorityMd: minorityMd ?? this.minorityMd,
@@ -624,6 +630,7 @@ final class LivingArtifactPayload {
     if (timelineEntries.isNotEmpty)
       'timelineEntries': timelineEntries.map((e) => e.toJson()).toList(),
     if (recap != null) 'recap': recap!.toJson(),
+    if (catchup != null) 'catchup': catchup!.toJson(),
     if (summaryMd.isNotEmpty) 'summaryMd': summaryMd,
     if (consensusMd.isNotEmpty) 'consensusMd': consensusMd,
     if (minorityMd.isNotEmpty) 'minorityMd': minorityMd,
@@ -652,6 +659,11 @@ final class LivingArtifactPayload {
     recap: json['recap'] is Map
         ? PersonalRecapPayload.fromJson(
             (json['recap'] as Map).cast<String, dynamic>(),
+          )
+        : null,
+    catchup: json['catchup'] is Map
+        ? DailyCatchupPayload.fromJson(
+            (json['catchup'] as Map).cast<String, dynamic>(),
           )
         : null,
     summaryMd: json['summaryMd']?.toString() ?? '',

@@ -49,4 +49,56 @@ void main() {
       }
     },
   );
+
+  test(
+    'daily catchup prompts register new keys, retire old keys, protect protocolGuard, and fill （未设置）',
+    () async {
+      const registry = PromptRegistry(userInterests: '');
+      expect(registry.definitions.length, 27);
+      expect(registry.forKey(AiPromptKey.dailyCatchupTriage), isNotNull);
+      expect(registry.forKey(AiPromptKey.dailyCatchupCard), isNotNull);
+      expect(registry.forKey(AiPromptKey.dailyDayRecap), isNotNull);
+      expect(registry.forKey(const AiPromptKey('dailyDelta')), isNull);
+      expect(registry.forKey(const AiPromptKey('dailyTriage')), isNull);
+      expect(registry.forKey(const AiPromptKey('dailyPersonalRecap')), isNull);
+      expect(registry.forKey(const AiPromptKey('dailyRecap')), isNull);
+
+      for (final key in const <AiPromptKey>[
+        AiPromptKey.dailyCatchupTriage,
+        AiPromptKey.dailyCatchupCard,
+        AiPromptKey.dailyDayRecap,
+      ]) {
+        final def = registry.forKey(key)!;
+        expect(def.supportsFullOverride, isFalse);
+        expect(def.protocolGuard, contains('【共同铁律】'));
+        final resolved = await registry.resolve(
+          key,
+          variables: const {'date': '2026-12-11'},
+        );
+        expect(resolved.text, contains('【共同铁律】'));
+        expect(resolved.text, isNot(contains('{{')));
+      }
+
+      final triage = await registry.resolve(
+        AiPromptKey.dailyCatchupTriage,
+        variables: const {'date': '2026-12-11'},
+      );
+      expect(triage.text, contains('读者偏好：（未设置）'));
+      expect(triage.text, contains('最多 10 篇'));
+
+      final recap = await registry.resolve(
+        AiPromptKey.dailyDayRecap,
+        variables: const {'date': '2026-12-10'},
+      );
+      expect(recap.text, contains('读者偏好：（未设置）'));
+
+      // Full system prompt preview treats catchup/recap as standalone (no VFS tools).
+      final fullPreview = composeFullSystemPromptPreview(
+        registry: registry,
+        scenarioKey: AiPromptKey.dailyCatchupCard,
+      );
+      expect(fullPreview.tools, isEmpty);
+      expect(fullPreview.systemPrompt, contains('【共同铁律】'));
+    },
+  );
 }

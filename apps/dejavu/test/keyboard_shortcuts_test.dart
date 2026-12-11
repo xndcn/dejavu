@@ -418,7 +418,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('专题（活档案与持续追踪）'), findsNothing);
-      expect(find.text('AI 情报 · 日报（活版时间轴）'), findsOneWidget);
+      expect(find.text('AI 情报 · 日报（追平与回顾）'), findsOneWidget);
       final aiSearchCmd = find.text('AI 搜索 · 查本地知识库与全站论坛');
       await tester.ensureVisible(aiSearchCmd);
       await tester.tap(aiSearchCmd);

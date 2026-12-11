@@ -1,11 +1,7 @@
-import 'dart:io';
-
 import 'package:ai_core/ai_core.dart';
 import 'package:ai_core/src/llm_trace.dart' show LlmTraceRecorder;
-import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:genkit/genkit.dart' as gk;
-import 'package:html/parser.dart' as html_parser;
 import 'package:test/test.dart';
 
 class _InMemoryLivingStore implements LivingArtifactStore {
@@ -89,10 +85,10 @@ class _InMemoryUsageLedger implements UsageLedger {
 }
 
 class _StubLlmProvider implements LlmProvider {
-  _StubLlmProvider(this.responses, {this.finishReason});
+  _StubLlmProvider(this.responses);
 
   final List<String> responses;
-  final String? finishReason;
+  final String? finishReason = null;
   int calls = 0;
 
   @override
@@ -141,9 +137,9 @@ class _StubLlmProvider implements LlmProvider {
 }
 
 class _RichAgentForumContext extends AgentForumContext {
-  _RichAgentForumContext({this.hasFootprint = true});
+  _RichAgentForumContext();
 
-  bool hasFootprint;
+  bool hasFootprint = true;
   int remoteSearchCalls = 0;
   int? simulatedCooldown;
 
@@ -513,9 +509,9 @@ void main() {
 
         // Verify PromptRegistry defines all 5 VFS/Web tool schemas & scenarios
         const registry = PromptRegistry();
-        expect(registry.forKey(AiPromptKey.dailyDelta), isNotNull);
-        expect(registry.forKey(AiPromptKey.dailyTriage), isNotNull);
-        expect(registry.forKey(AiPromptKey.dailyPersonalRecap), isNotNull);
+        expect(registry.forKey(AiPromptKey.dailyCatchupTriage), isNotNull);
+        expect(registry.forKey(AiPromptKey.dailyCatchupCard), isNotNull);
+        expect(registry.forKey(AiPromptKey.dailyDayRecap), isNotNull);
         expect(registry.forKey(AiPromptKey.forumGlobalQa), isNotNull);
         expect(registry.forKey(AiPromptKey.agentVfsToolGuide), isNotNull);
         expect(registry.forKey(AiPromptKey.toolSql), isNotNull);
@@ -528,95 +524,6 @@ void main() {
   });
 
   group('ForumResearchAgent workflows & Obsidian export', () {
-    test(
-      'runDailyDelta prepends independent trajectory nodes and strips followups',
-      () async {
-        final store = _InMemoryLivingStore();
-        final ledger = _InMemoryUsageLedger();
-        final forum = _RichAgentForumContext();
-
-        var now = DateTime.utc(2026, 12, 3, 6, 0);
-        final provider = _StubLlmProvider(<String>[
-          '{"selected":["t_new","t_surge","t_read"],"deep_read_ids":["t_new"],"clusters":[{"topic":"Mac Mini","ids":["t_new"],"reason":"低价成交"}]}',
-          '### [行情异动] Mac Mini M4 跌破 3500\n二手区出现多笔低价成交 [T1]\n$followupMarker\n- 最低成交价是多少？\n- 16G 够用吗？',
-          '{"selected":["t_surge"],"deep_read_ids":["t_surge"],"clusters":[{"topic":"NAS","ids":["t_surge"],"reason":"实测反转"}]}',
-          '### [剧情反转] NAS 静音硬盘实测反转\n原帖楼主更新了噪音曲线 [T2]',
-        ]);
-
-        final agent = ForumResearchAgent(
-          request: EditorialRequest(
-            provider: provider,
-            usageLedger: ledger,
-            model: 'stub-model',
-            clock: () => now,
-          ),
-          store: store,
-          forum: forum,
-          clock: () => now,
-        );
-
-        final streamed = StringBuffer();
-        final first = await agent.runDailyDelta(
-          dateKey: '2026-12-03',
-          onDelta: streamed.write,
-        );
-        expect(streamed.toString(), isNot(contains(followupMarker)));
-        expect(first.payload.timelineEntries, hasLength(1));
-        expect(first.payload.timelineEntries.first.items.single.tag, '行情异动');
-        expect(first.payload.suggestedFollowups, hasLength(2));
-
-        // Run a second delta later in the day; first node & its steps remain intact.
-        now = DateTime.utc(2026, 12, 3, 13, 0);
-        final second = await agent.runDailyDelta(dateKey: '2026-12-03');
-        expect(second.payload.timelineEntries, hasLength(2));
-        expect(second.payload.timelineEntries[0].items.single.tag, '剧情反转');
-        expect(second.payload.timelineEntries[1].items.single.tag, '行情异动');
-        expect(
-          second.payload.timelineEntries[0].id,
-          isNot(second.payload.timelineEntries[1].id),
-        );
-      },
-    );
-
-    test(
-      'runHistoricalDaily conditionally builds PersonalRecap when footprint exists and omits it otherwise',
-      () async {
-        final store = _InMemoryLivingStore();
-        final ledger = _InMemoryUsageLedger();
-        final forum = _RichAgentForumContext(hasFootprint: true);
-        final provider = _StubLlmProvider(<String>[
-          '### [新爆热帖] 昨日社区讨论\n社区热议硬盘降价 [T1]',
-          '## 当日阅读脉络\n昨日集中关注硬件评测。\n## 已读更新 · 剧情续报\n昨日已读长帖 新增结论。\n## 未读补看 · 遗珠精选\n推荐补看。',
-          '### [新爆热帖] 无足迹日讨论\n补课版时间轴 [T1]',
-        ]);
-
-        final agent = ForumResearchAgent(
-          request: EditorialRequest(
-            provider: provider,
-            usageLedger: ledger,
-            model: 'stub-model',
-          ),
-          store: store,
-          forum: forum,
-        );
-
-        final withFootprint = await agent.runHistoricalDaily(
-          dateKey: '2026-12-02',
-        );
-        expect(withFootprint.payload.recap, isNotNull);
-        expect(withFootprint.payload.recap!.readCount, 1);
-        expect(withFootprint.payload.recap!.followups, hasLength(1));
-        expect(withFootprint.payload.recap!.rawFootprints, hasLength(1));
-
-        forum.hasFootprint = false;
-        final withoutFootprint = await agent.runHistoricalDaily(
-          dateKey: '2026-12-01',
-        );
-        expect(withoutFootprint.payload.recap, isNull);
-        expect(withoutFootprint.payload.timelineEntries, hasLength(1));
-      },
-    );
-
     test(
       'askArtifact, askForumGlobal (local vs remote + multi-turn), cancel safety, and exportArtifactToMarkdown work end-to-end',
       () async {
@@ -761,184 +668,6 @@ void main() {
     );
 
     test(
-      'preserves old artifact on LlmOutputLimitException and LlmCancelledException',
-      () async {
-        final store = _InMemoryLivingStore();
-        final ledger = _InMemoryUsageLedger();
-        final forum = _RichAgentForumContext();
-
-        const oldArtifact = LivingArtifact(
-          siteId: '4d4y',
-          id: 'daily:2026-12-03',
-          kind: LivingArtifactKind.daily,
-          dateKey: '2026-12-03',
-          title: '保留旧版',
-          payload: LivingArtifactPayload(
-            timelineEntries: <TimelineDeltaEntry>[
-              TimelineDeltaEntry(
-                id: 'old_1',
-                windowLabel: '旧节点',
-                createdAtMs: 100,
-                watermarkFromMs: 50,
-                watermarkToMs: 100,
-                markdown: '旧正文',
-              ),
-            ],
-          ),
-          createdAtMs: 100,
-          updatedAtMs: 100,
-        );
-        await store.save(oldArtifact);
-
-        final truncatedAgent = ForumResearchAgent(
-          request: EditorialRequest(
-            provider: _StubLlmProvider(const <String>[
-              '被截断的正文',
-            ], finishReason: 'length'),
-            usageLedger: ledger,
-            model: 'stub-model',
-          ),
-          store: store,
-          forum: forum,
-        );
-
-        await expectLater(
-          truncatedAgent.runDailyDelta(dateKey: '2026-12-03'),
-          throwsA(isA<LlmOutputLimitException>()),
-        );
-        expect(ledger.records, hasLength(1));
-        final stillOld = await store.loadDaily('4d4y', '2026-12-03');
-        expect(stillOld!.payload.timelineEntries.single.id, 'old_1');
-
-        final cancelled = LlmCancelToken()..cancel();
-        await expectLater(
-          truncatedAgent.runDailyDelta(
-            dateKey: '2026-12-03',
-            cancelToken: cancelled,
-          ),
-          throwsA(isA<LlmCancelledException>()),
-        );
-        expect(
-          (await store.loadDaily(
-            '4d4y',
-            '2026-12-03',
-          ))!.payload.timelineEntries.single.id,
-          'old_1',
-        );
-      },
-    );
-
-    test(
-      'Plan B 2-stage funnel: 100% title coverage across fid=2 & fid=6 sharding (>150), JSON parse fallback, quiet short-circuit, dual-stage ledger & scannedCatalog persistence',
-      () async {
-        final store = _InMemoryLivingStore();
-        final ledger = _InMemoryUsageLedger();
-        final seenPrompts = <String>[];
-
-        final shardedForum = _BulkDeltaForumContext(
-          fid2Count: 105,
-          fid6Count: 75,
-        );
-        final recordingProvider = _RecordingStubLlmProvider(
-          responses: <String>[
-            // Shard 1 (fid=2, 105 threads) valid JSON selecting a 0-reply gem
-            r'''```json
-{"selected":["20001","20002"],"deep_read_ids":["20001"],"clusters":[{"topic":"硬件实测","ids":["20001"],"reason":"0回复高价值新帖"}]}
-```''',
-            // Shard 2 (fid=6, 75 threads) valid JSON
-            '{"selected":["60001"],"deep_read_ids":["60001"],"clusters":[{"topic":"交易好价","ids":["60001"],"reason":"高性价比二手"}]}',
-            // Stage 2 chief editor prose
-            '''### [新爆热帖] 实测 0 回复新帖 [T1]
-正文引用 [T1] 与交易帖 [T106]。''',
-          ],
-          onMessages: (msgs) => seenPrompts.add(
-            msgs.map((m) => m.content).join(String.fromCharCode(10)),
-          ),
-        );
-
-        final agent = ForumResearchAgent(
-          request: EditorialRequest(
-            provider: recordingProvider,
-            usageLedger: ledger,
-            model: 'stub-model',
-          ),
-          store: store,
-          forum: shardedForum,
-        );
-
-        final artifact = await agent.runDailyDelta(dateKey: '2026-12-04');
-        // 2 Stage 1 shards + 1 Stage 2 editorial call = 3 usage ledger entries
-        expect(ledger.records, hasLength(3));
-        // Every single thread ID across fid=2 and fid=6 appeared in Stage 1 prompts (100% title coverage)
-        final stage1Combined = seenPrompts
-            .take(2)
-            .join(String.fromCharCode(10));
-        expect(stage1Combined, contains('tid=20001'));
-        expect(stage1Combined, contains('tid=20105'));
-        expect(stage1Combined, contains('tid=60001'));
-        expect(stage1Combined, contains('tid=60075'));
-        // Watermark max tid persisted
-        expect(artifact.watermarkMaxTid, 60075);
-        // Zero-token scannedCatalog persisted with all 180 threads
-        final entry = artifact.payload.timelineEntries.first;
-        expect(entry.scannedCatalog, hasLength(180));
-        expect(
-          entry.scannedCatalog.where((e) => e.featured).length,
-          greaterThanOrEqualTo(1),
-        );
-        expect(entry.runId, isNotNull);
-
-        // Fallback test: when Stage 1 returns malformed JSON, local heuristic fallback keeps Stage 2 running cleanly
-        final fallbackProvider = _RecordingStubLlmProvider(
-          responses: <String>[
-            'not valid json at all',
-            'not valid json either',
-            '''### [新爆热帖] 降级兜底成稿
-成功基于启发式候选完成撰写 [T1]''',
-          ],
-          onMessages: (_) {},
-        );
-        final fallbackAgent = ForumResearchAgent(
-          request: EditorialRequest(
-            provider: fallbackProvider,
-            usageLedger: ledger,
-            model: 'stub-model',
-          ),
-          store: store,
-          forum: shardedForum,
-        );
-        final fallbackArtifact = await fallbackAgent.runDailyDelta(
-          dateKey: '2026-12-05',
-        );
-        expect(
-          fallbackArtifact.payload.timelineEntries.first.markdown,
-          contains('降级兜底成稿'),
-        );
-
-        // Quiet window short-circuit: 0 candidates consumes 0 LLM calls
-        final quietForum = _BulkDeltaForumContext(fid2Count: 0, fid6Count: 0);
-        final ledgerBeforeQuiet = ledger.records.length;
-        final quietAgent = ForumResearchAgent(
-          request: EditorialRequest(
-            provider: fallbackProvider,
-            usageLedger: ledger,
-            model: 'stub-model',
-          ),
-          store: store,
-          forum: quietForum,
-        );
-        final quietArtifact = await quietAgent.runDailyDelta(
-          dateKey: '2026-12-06',
-        );
-        expect(ledger.records.length, ledgerBeforeQuiet);
-        expect(
-          quietArtifact.payload.timelineEntries.first.markdown,
-          contains('暂无显著新增或异动'),
-        );
-      },
-    );
-
-    test(
       'AiRunTraceController aggregates stages, LLM turns, tool calls, reasoning, per-message bounded structuredMessages, and redacts secrets',
       () {
         final observer = _CapturingRunObserver();
@@ -1026,165 +755,6 @@ void main() {
         final jsonStr = run.toJson().toString();
         expect(jsonStr, isNot(contains('my-secret-token')));
         expect(jsonStr, isNot(contains('sk-secret12345')));
-      },
-    );
-
-    test(
-      'Plan B funnel on real scrubbed d-fid2.html + d-fid6.html fixtures covers 100% non-sticky titles and preserves cross-edition sources',
-      () async {
-        final fid2Bytes = await File(
-          '../discuz7_adapter/test/fixtures/d-fid2.html',
-        ).readAsBytes();
-        final fid6Bytes = await File(
-          '../discuz7_adapter/test/fixtures/d-fid6.html',
-        ).readAsBytes();
-        final fid2Page = DiscuzThreadListParser.parse(
-          html_parser.parse(decodeGbkResponse(fid2Bytes)),
-          boardId: '2',
-          requestedPage: 1,
-          mode: ThreadListMode.latest,
-        );
-        final fid6Page = DiscuzThreadListParser.parse(
-          html_parser.parse(decodeGbkResponse(fid6Bytes)),
-          boardId: '6',
-          requestedPage: 1,
-          mode: ThreadListMode.latest,
-          isBuySellSection: true,
-        );
-        final realThreads = <ThreadSummary>[
-          ...fid2Page.threads.where((t) => !t.isSticky),
-          ...fid6Page.threads.where((t) => !t.isSticky),
-        ];
-        expect(realThreads.length, greaterThan(40));
-
-        final store = _InMemoryLivingStore();
-        final ledger = _InMemoryUsageLedger();
-        final capturedUserPrompts = <String>[];
-        final firstId = realThreads.first.id;
-        final secondId = realThreads[1].id;
-        final provider = _RecordingStubLlmProvider(
-          responses: <String>[
-            '{"selected":["$firstId","$secondId"],"deep_read_ids":["$firstId"],"clusters":[{"topic":"真实样本直通","ids":["$firstId"],"reason":"真帖验证"}]}',
-            '### [新爆热帖] 真实样本首刊报道\n围绕真实版面样本展开 [¶ T1·#1]。',
-          ],
-          onMessages: (msgs) => capturedUserPrompts.add(msgs.last.content),
-        );
-        final forum = _FixtureDeltaForumContext(realThreads);
-        final agent = ForumResearchAgent(
-          request: EditorialRequest(
-            provider: provider,
-            usageLedger: ledger,
-            model: 'stub-model',
-          ),
-          store: store,
-          forum: forum,
-        );
-
-        final artifact = await agent.runDailyDelta(dateKey: '2026-12-07');
-        final entry = artifact.payload.timelineEntries.single;
-        expect(entry.scannedCatalog.length, realThreads.length);
-        // 100% of real fixture thread IDs appear in Stage 1 triage prompt.
-        for (final t in realThreads) {
-          expect(capturedUserPrompts.first, contains('tid=${t.id}'));
-        }
-        // Compound citation [¶ T1·#1] marks firstId as featured.
-        expect(
-          entry.scannedCatalog
-              .firstWhere((e) => e.threadId == firstId)
-              .featured,
-          isTrue,
-        );
-        expect(artifact.watermarkMaxTid, isNotNull);
-        expect(
-          artifact.payload.sources.map((s) => s.threadId),
-          contains(firstId),
-        );
-
-        // Second edition referencing a different thread must NOT overwrite Edition 1's source.
-        final provider2 = _RecordingStubLlmProvider(
-          responses: <String>[
-            '{"selected":["$secondId"],"deep_read_ids":[],"clusters":[]}',
-            '### [新爆热帖] 二刊新动态\n跟进第二篇 [T1]。',
-          ],
-          onMessages: (_) {},
-        );
-        final agent2 = ForumResearchAgent(
-          request: EditorialRequest(
-            provider: provider2,
-            usageLedger: ledger,
-            model: 'stub-model',
-          ),
-          store: store,
-          forum: _FixtureDeltaForumContext([realThreads[1]]),
-        );
-        final artifact2 = await agent2.runDailyDelta(dateKey: '2026-12-07');
-        expect(
-          artifact2.payload.sources.map((s) => s.threadId),
-          containsAll(<String>[firstId, secondId]),
-        );
-      },
-    );
-
-    test(
-      'Daily Stage 1 semantic triage honors configured budget.maxOutputTokens instead of clamping to 900',
-      () async {
-        final store = _InMemoryLivingStore();
-        final ledger = _InMemoryUsageLedger();
-        final seenMaxTokens = <int?>[];
-        final provider = _MaxTokensCapturingProvider(
-          responses: const <({String text, String? finishReason})>[
-            (
-              text:
-                  '{"selected":["20001"],"deep_read_ids":["20001"],"clusters":[]}',
-              finishReason: 'stop',
-            ),
-            (text: '### [新爆热帖] 首篇动态\n测试内容 [T1]。', finishReason: 'stop'),
-          ],
-          onMaxTokens: seenMaxTokens.add,
-        );
-        final agent = ForumResearchAgent(
-          request: EditorialRequest(
-            provider: provider,
-            usageLedger: ledger,
-            model: 'stub-reasoning-model',
-            budget: const AiBudgetConfig(maxOutputTokens: 3200),
-          ),
-          store: store,
-          forum: _BulkDeltaForumContext(fid2Count: 3, fid6Count: 0),
-        );
-
-        await agent.runDailyDelta(dateKey: '2026-12-07');
-        expect(seenMaxTokens, isNotEmpty);
-        expect(seenMaxTokens.first, 3200);
-
-        // When Stage 1 itself hits length truncation, the thrown exception must
-        // report the user's actual configured limit (3200), never a hardcoded 900.
-        final truncatingProvider = _MaxTokensCapturingProvider(
-          responses: const <({String text, String? finishReason})>[
-            (text: '{"selected":["20001"', finishReason: 'length'),
-          ],
-          onMaxTokens: (_) {},
-        );
-        final truncatingAgent = ForumResearchAgent(
-          request: EditorialRequest(
-            provider: truncatingProvider,
-            usageLedger: ledger,
-            model: 'stub-reasoning-model',
-            budget: const AiBudgetConfig(maxOutputTokens: 3200),
-          ),
-          store: _InMemoryLivingStore(),
-          forum: _BulkDeltaForumContext(fid2Count: 3, fid6Count: 0),
-        );
-        await expectLater(
-          () => truncatingAgent.runDailyDelta(dateKey: '2026-12-07'),
-          throwsA(
-            isA<LlmOutputLimitException>().having(
-              (e) => e.limit,
-              'limit',
-              3200,
-            ),
-          ),
-        );
       },
     );
 
@@ -1392,98 +962,6 @@ void main() {
   });
 }
 
-class _MaxTokensCapturingProvider implements LlmProvider {
-  _MaxTokensCapturingProvider({
-    required this.responses,
-    required this.onMaxTokens,
-  });
-
-  final List<({String text, String? finishReason})> responses;
-  final void Function(int? maxTokens) onMaxTokens;
-  int _idx = 0;
-
-  @override
-  String get id => 'max-tokens-stub';
-
-  @override
-  Future<LlmResponse> chat(
-    List<LlmMessage> messages, {
-    LlmOptions? opts,
-    LlmCancelToken? cancelToken,
-  }) async {
-    onMaxTokens(opts?.maxTokens);
-    final next =
-        responses[_idx < responses.length ? _idx++ : responses.length - 1];
-    return LlmResponse(
-      text: next.text,
-      finishReason: next.finishReason,
-      usage: const LlmUsage(promptTokens: 40, completionTokens: 20),
-    );
-  }
-
-  @override
-  Stream<LlmChunk> stream(
-    List<LlmMessage> messages, {
-    LlmOptions? opts,
-    LlmCancelToken? cancelToken,
-  }) async* {
-    onMaxTokens(opts?.maxTokens);
-    final next =
-        responses[_idx < responses.length ? _idx++ : responses.length - 1];
-    yield LlmChunk(
-      text: next.text,
-      finishReason: next.finishReason,
-      usage: const LlmUsage(promptTokens: 40, completionTokens: 20),
-    );
-  }
-
-  @override
-  Future<List<String>> listModels({LlmCancelToken? cancelToken}) async =>
-      const <String>['stub-reasoning-model'];
-
-  @override
-  Future<Duration> testConnection({LlmCancelToken? cancelToken}) async =>
-      const Duration(milliseconds: 5);
-
-  @override
-  void close() {}
-}
-
-class _FixtureDeltaForumContext extends _RichAgentForumContext {
-  _FixtureDeltaForumContext(this.threads);
-  final List<ThreadSummary> threads;
-
-  @override
-  Future<AgentBoardDeltaResult> getBoardDelta({
-    String? boardId,
-    required DateTime since,
-    double minVelocity = 1.5,
-    bool unreadOnly = false,
-    int? prevMaxTid,
-    Map<String, int> previouslyReportedReplyCounts = const <String, int>{},
-    int limit = 250,
-    LlmCancelToken? cancelToken,
-  }) async {
-    int? maxTid;
-    for (final t in threads) {
-      final parsed = int.tryParse(t.id);
-      if (parsed != null && (maxTid == null || parsed > maxTid)) {
-        maxTid = parsed;
-      }
-    }
-    return AgentBoardDeltaResult(
-      newThreads: threads,
-      surgingThreads: const [],
-      updatedReadThreads: const [],
-      totalScanned: threads.length,
-      totalNew: threads.length,
-      totalSurging: 0,
-      totalUpdatedRead: 0,
-      maxObservedTid: maxTid,
-    );
-  }
-}
-
 class _CapturingRunObserver implements AiRunTraceObserver {
   final List<AiRunTrace> started = <AiRunTrace>[];
   final List<AiTraceSpan> spans = <AiTraceSpan>[];
@@ -1501,96 +979,6 @@ class _CapturingRunObserver implements AiRunTraceObserver {
 
   @override
   void onRunFinish(AiRunTrace run) => finished.add(run);
-}
-
-class _RecordingStubLlmProvider extends _StubLlmProvider {
-  _RecordingStubLlmProvider({
-    required List<String> responses,
-    required this.onMessages,
-  }) : super(responses);
-
-  final void Function(List<LlmMessage> messages) onMessages;
-
-  @override
-  Future<LlmResponse> chat(
-    List<LlmMessage> messages, {
-    LlmOptions? opts,
-    LlmCancelToken? cancelToken,
-  }) {
-    onMessages(messages);
-    return super.chat(messages, opts: opts, cancelToken: cancelToken);
-  }
-
-  @override
-  Stream<LlmChunk> stream(
-    List<LlmMessage> messages, {
-    LlmOptions? opts,
-    LlmCancelToken? cancelToken,
-  }) {
-    onMessages(messages);
-    return super.stream(messages, opts: opts, cancelToken: cancelToken);
-  }
-}
-
-class _BulkDeltaForumContext extends _RichAgentForumContext {
-  _BulkDeltaForumContext({required this.fid2Count, required this.fid6Count});
-
-  final int fid2Count;
-  final int fid6Count;
-
-  @override
-  Future<AgentBoardDeltaResult> getBoardDelta({
-    String? boardId,
-    required DateTime since,
-    double minVelocity = 1.5,
-    bool unreadOnly = false,
-    int? prevMaxTid,
-    Map<String, int> previouslyReportedReplyCounts = const <String, int>{},
-    int limit = 250,
-    LlmCancelToken? cancelToken,
-  }) async {
-    final threads = <ThreadSummary>[
-      for (var i = 1; i <= fid2Count; i++)
-        ThreadSummary(
-          id: '${20000 + i}',
-          boardId: '2',
-          title: 'Discovery 新帖 #$i${i == 1 ? '（0回复干货）' : ''}',
-          authorName: 'u_$i',
-          authorId: '$i',
-          createdDate: DateTime.utc(2026, 12, 4),
-          replyCount: i == 1 ? 0 : i % 20,
-          viewCount: 100 + i,
-          lastPostAt: DateTime.utc(2026, 12, 4, 10),
-          lastPosterName: 'b',
-        ),
-      for (var i = 1; i <= fid6Count; i++)
-        ThreadSummary(
-          id: '${60000 + i}',
-          boardId: '6',
-          title: '出闲置显卡 #$i 3200包邮',
-          authorName: 'seller_$i',
-          authorId: '${100 + i}',
-          createdDate: DateTime.utc(2026, 12, 4),
-          replyCount: i % 10,
-          viewCount: 80 + i,
-          lastPostAt: DateTime.utc(2026, 12, 4, 11),
-          lastPosterName: 'buyer',
-          tradeSignal: const TradeSignal(
-            kind: TradeKind.sell,
-            priceText: '¥3200',
-          ),
-        ),
-    ];
-    final maxTid = threads.isEmpty ? null : 60000 + fid6Count;
-    return AgentBoardDeltaResult(
-      newThreads: threads,
-      totalScanned: threads.length,
-      totalNew: threads.length,
-      totalSurging: 0,
-      totalUpdatedRead: 0,
-      maxObservedTid: maxTid,
-    );
-  }
 }
 
 class _MemberProfileForumContext extends _RichAgentForumContext {

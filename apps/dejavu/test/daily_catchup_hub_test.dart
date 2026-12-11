@@ -1,0 +1,729 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:ai_core/ai_core.dart';
+import 'package:dejavu/core/avatar_cache.dart';
+import 'package:dejavu/core/discuz_reparser.dart';
+import 'package:dejavu/core/keyboard_shortcuts.dart';
+import 'package:dejavu/core/providers.dart';
+import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/features/ai_studio/intelligence_hub_page.dart';
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _CountingAdapter implements ForumAdapter {
+  int networkCalls = 0;
+
+  @override
+  String get siteId => '4d4y';
+  @override
+  String get displayName => '4D4Y';
+  @override
+  Set<ForumCapability> get capabilities => const <ForumCapability>{};
+  @override
+  Stream<SessionState> get sessionChanges => const Stream<SessionState>.empty();
+  @override
+  Future<Session> login(LoginRequest request) => throw UnimplementedError();
+  @override
+  Future<Session?> restoreSession() async => null;
+  @override
+  Future<void> logout() async {}
+  @override
+  Future<List<Board>> fetchBoards() async => const <Board>[];
+
+  @override
+  Future<ThreadListPage> fetchThreadList(
+    String boardId, {
+    int page = 1,
+    ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
+    TransferProgressCallback? onProgress,
+  }) async {
+    networkCalls++;
+    return ThreadListPage(
+      boardId: boardId,
+      page: page,
+      totalPages: 1,
+      threads: const <ThreadSummary>[],
+    );
+  }
+
+  @override
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) async {
+    networkCalls++;
+    return ThreadPage(
+      threadId: threadId,
+      title: 'T',
+      boardId: '2',
+      page: 1,
+      totalPages: 1,
+      posts: const <Post>[],
+    );
+  }
+
+  @override
+  Uri threadWebUri(String threadId, {String? postId}) =>
+      Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=$threadId');
+  @override
+  Uri? avatarUri(String userId) => null;
+  @override
+  Future<void> close() async {}
+}
+
+class _CountingLlmProvider implements LlmProvider {
+  int calls = 0;
+
+  @override
+  String get id => 'counting';
+
+  @override
+  Future<LlmResponse> chat(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async {
+    calls++;
+    return const LlmResponse(
+      text: '{}',
+      usage: LlmUsage(promptTokens: 30, completionTokens: 20),
+      finishReason: 'stop',
+    );
+  }
+
+  @override
+  Stream<LlmChunk> stream(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async* {
+    final res = await chat(messages, opts: opts, cancelToken: cancelToken);
+    yield LlmChunk(
+      text: res.text,
+      usage: res.usage,
+      finishReason: res.finishReason,
+    );
+  }
+
+  @override
+  Future<List<String>> listModels({LlmCancelToken? cancelToken}) async =>
+      const <String>['gpt-test'];
+  @override
+  Future<Duration> testConnection({LlmCancelToken? cancelToken}) async =>
+      Duration.zero;
+  @override
+  void close() {}
+}
+
+Future<
+  ({
+    AppDependencies deps,
+    SharedPreferences prefs,
+    _CountingAdapter adapter,
+    Directory tmp,
+    DejavuDatabase db,
+  })
+>
+_setupEnv() async {
+  SharedPreferences.setMockInitialValues(<String, Object>{
+    'llmModel': 'gpt-test',
+  });
+  final prefs = await SharedPreferences.getInstance();
+  final db = DejavuDatabase(NativeDatabase.memory());
+  final tmp = Directory.systemTemp.createTempSync('dejavu_catchup_hub_');
+  final adapter = _CountingAdapter();
+  final scheduler = RequestScheduler(
+    minSpacing: Duration.zero,
+    maxSpacing: Duration.zero,
+  );
+  final repo = ForumRepository(
+    adapter: adapter,
+    db: db,
+    scheduler: scheduler,
+    reparser: const DiscuzIsolateReparser(useIsolate: false),
+  );
+  final secretStore = MemorySecretStore();
+  await secretStore.writeApiKey('sk-test-key');
+  final deps = AppDependencies(
+    adapter: adapter,
+    database: db,
+    scheduler: scheduler,
+    repository: repo,
+    prefetcher: Prefetcher(repo),
+    summaryStore: DriftSummaryStore(db),
+    hotRadarStore: DriftHotRadarStore(db),
+    dailyDigestStore: DriftDailyDigestStore(db),
+    usageLedger: DriftUsageLedger(db),
+    cacheEvictor: CacheEvictor(db),
+    historyPruner: HistoryPruner(db),
+    avatarCache: AvatarDiskCache(tmp),
+    prefs: prefs,
+    secretStore: secretStore,
+  );
+  return (deps: deps, prefs: prefs, adapter: adapter, tmp: tmp, db: db);
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+  }
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets(
+    'Daily Catchup Hub: zero-network open, last-visit divider & seenUpToMs advance, topic folding, dismiss/undo without touching read_state (D5), 4 card states, floor chip jump, recap ungenerated/frozen, shortcuts, 3 breakpoints & 3 themes at 320px 1.5x',
+    (tester) async {
+      final env = await _setupEnv();
+      addTearDown(() async {
+        env.deps.scheduler.close();
+        await tester.runAsync(env.db.close);
+        if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        await tester.binding.setSurfaceSize(null);
+      });
+
+      final now = DateTime.now();
+      final todayKey = localDateKey(now);
+      final yesterday = DateTime(now.year, now.month, now.day - 1, 14, 0);
+      final yesterdayKey = localDateKey(yesterday);
+      final twoDaysAgoKey = localDateKey(
+        DateTime(now.year, now.month, now.day - 2, 12),
+      );
+
+      final ed1ToMs = DateTime(
+        now.year,
+        now.month,
+        now.day,
+        10,
+        0,
+      ).toUtc().millisecondsSinceEpoch;
+      final ed2ToMs = DateTime(
+        now.year,
+        now.month,
+        now.day,
+        15,
+        30,
+      ).toUtc().millisecondsSinceEpoch;
+
+      // Seed local thread_meta (t_stale has higher replyCount -> triggers +N 楼未纳入 badge;
+      // t_inv has edited contentHash -> triggers 原楼已变动 invalidated state;
+      // t_local_new is active after ed2ToMs -> counted in zero-network catchup bar).
+      await tester.runAsync(() async {
+        final db = env.db;
+        Future<void> insertMeta(
+          String tid,
+          String title,
+          int replies,
+          int lastPostMs,
+        ) => db
+            .into(db.threadMetaTable)
+            .insertOnConflictUpdate(
+              ThreadMetaTableCompanion.insert(
+                siteId: '4d4y',
+                threadId: tid,
+                boardId: '2',
+                title: title,
+                authorName: 'alice',
+                authorId: 'u1',
+                createdDateMs: ed1ToMs,
+                replyCount: Value<int>(replies),
+                viewCount: const Value<int>(200),
+                lastPostAtMs: lastPostMs,
+                lastPosterName: 'bob',
+                fetchedAtMs: lastPostMs,
+              ),
+            );
+
+        await insertMeta('t_follow', '我在追的实测帖', 15, ed2ToMs);
+        await insertMeta('t_inv', '原楼已改的帖', 8, ed2ToMs);
+        await insertMeta(
+          't_local_new',
+          '窗内新活跃帖',
+          12,
+          now.toUtc().millisecondsSinceEpoch,
+        );
+        await insertMeta(
+          't_yest_read',
+          '昨日读过的帖',
+          20,
+          yesterday.toUtc().millisecondsSinceEpoch,
+        );
+
+        // Insert cached post for t_inv with CHANGED hash so card becomes invalidated!
+        await db
+            .into(db.postCacheTable)
+            .insertOnConflictUpdate(
+              PostCacheTableCompanion.insert(
+                siteId: '4d4y',
+                threadId: 't_inv',
+                postId: 'p_inv_4',
+                sortKey: 4,
+                floor: const Value<int>(4),
+                authorName: 'bob',
+                authorId: 'u2',
+                postedAtMs: ed2ToMs,
+                contentJson: '{"blocks":[]}',
+                plainText: const Value<String>('编辑后的内容'),
+                rawHtml: '编辑后的内容',
+                contentHash: 'NEW_HASH_CHANGED',
+                parserVersion: 1,
+                fetchedAtMs: ed2ToMs,
+              ),
+            );
+
+        // Seed yesterday's footprint ONLY (twoDaysAgo has none).
+        await db
+            .into(db.dailyReadLogTable)
+            .insertOnConflictUpdate(
+              DailyReadLogTableCompanion.insert(
+                siteId: '4d4y',
+                dateKey: yesterdayKey,
+                threadId: 't_yest_read',
+                firstOpenedAtMs: yesterday.toUtc().millisecondsSinceEpoch,
+                lastOpenedAtMs: yesterday.toUtc().millisecondsSinceEpoch,
+                lastReplyCountSeen: const Value<int>(10),
+              ),
+            );
+      });
+
+      final livingStore = DriftLivingArtifactStore(env.db);
+      // Seed today with TWO editions; seenUpToMs = ed1ToMs so ed2 is UNSEEN -> divider appears!
+      await livingStore.save(
+        LivingArtifact(
+          siteId: '4d4y',
+          id: LivingArtifact.dailyId(todayKey),
+          kind: LivingArtifactKind.daily,
+          dateKey: todayKey,
+          title: '$todayKey 日报',
+          watermarkMs: ed2ToMs,
+          payload: LivingArtifactPayload(
+            timelineEntries: <TimelineDeltaEntry>[
+              TimelineDeltaEntry(
+                id: 'legacy_old',
+                windowLabel: '旧版 08:00–09:00',
+                createdAtMs: ed1ToMs,
+                watermarkFromMs: ed1ToMs - 3600000,
+                watermarkToMs: ed1ToMs,
+                markdown: '### 旧版 Markdown 只读条目',
+              ),
+            ],
+            catchup: DailyCatchupPayload(
+              seenUpToMs: ed1ToMs,
+              editions: <CatchupEdition>[
+                CatchupEdition(
+                  id: 'ed_1',
+                  fromMs: ed1ToMs - 3600000,
+                  toMs: ed1ToMs,
+                  createdAtMs: ed1ToMs,
+                  kind: 'cards',
+                  candidateCount: 4,
+                  syncedBoardIds: const <String>['2'],
+                  cards: const <CatchupCard>[
+                    CatchupCard(
+                      id: 't_zero:1-2',
+                      threadId: 't_zero',
+                      boardId: '2',
+                      title: '少量新回复的零Token卡',
+                      fromFloor: 1,
+                      toFloor: 2,
+                      windowReplies: 2,
+                      status: 'zeroToken',
+                      jumpToFloor: 2,
+                    ),
+                  ],
+                ),
+                CatchupEdition(
+                  id: 'ed_2',
+                  fromMs: ed1ToMs,
+                  toMs: ed2ToMs,
+                  createdAtMs: ed2ToMs,
+                  kind: 'cards',
+                  candidateCount: 12,
+                  cacheHits: 1,
+                  promptTokens: 320,
+                  completionTokens: 140,
+                  syncedBoardIds: const <String>['2'],
+                  topics: const <CatchupTopic>[
+                    CatchupTopic(
+                      id: 'tp_1',
+                      headline: '合成议题折叠组',
+                      reason: '同场发布会的不同角度',
+                      threadIds: <String>['t_tp_a', 't_tp_b'],
+                    ),
+                  ],
+                  cards: const <CatchupCard>[
+                    CatchupCard(
+                      id: 't_follow:6-10',
+                      threadId: 't_follow',
+                      boardId: '2',
+                      title: '我在追的实测帖',
+                      fromFloor: 6,
+                      toFloor:
+                          10, // thread_meta has replyCount 15 (16 floors) -> +6 楼未纳入!
+                      windowReplies: 5,
+                      following: true,
+                      readCursorFloor: 5,
+                      status: 'ok',
+                      verdict: 'substantive',
+                      gist: '有楼补充了长测功耗曲线',
+                      points: <CardPoint>[
+                        CardPoint(text: '实测续航十小时', floors: <int>[8]),
+                      ],
+                      positions: <CardPosition>[
+                        CardPosition(
+                          stance: '认可续航',
+                          floors: <int>[8, 9],
+                          quote: '实测十小时很稳',
+                          minority: false,
+                        ),
+                      ],
+                      turn: '楼主公布了完整测试数据',
+                      jumpToFloor: 8,
+                      postIdByFloor: <int, String>{8: 'pid_follow_8'},
+                    ),
+                    CatchupCard(
+                      id: 't_tp_a:2-9',
+                      threadId: 't_tp_a',
+                      boardId: '2',
+                      title: '议题帖甲',
+                      fromFloor: 2,
+                      toFloor: 9,
+                      windowReplies: 8,
+                      status: 'ok',
+                      verdict: 'minor',
+                      gist: '议题帖甲的核心进展摘要',
+                      jumpToFloor: 3,
+                    ),
+                    CatchupCard(
+                      id: 't_inv:2-6',
+                      threadId: 't_inv',
+                      boardId: '2',
+                      title: '原楼已改的帖',
+                      fromFloor: 2,
+                      toFloor: 6,
+                      windowReplies: 5,
+                      status: 'ok',
+                      verdict: 'minor',
+                      gist: '旧要点必须被隐藏',
+                      points: <CardPoint>[
+                        CardPoint(text: '引用四楼', floors: <int>[4]),
+                      ],
+                      floorContentHashes: <int, String>{4: 'OLD_HASH'},
+                    ),
+                    CatchupCard(
+                      id: 't_fail:1-5',
+                      threadId: 't_fail',
+                      boardId: '2',
+                      title: '生成失败的帖',
+                      fromFloor: 1,
+                      toFloor: 5,
+                      windowReplies: 5,
+                      status: 'failed',
+                      errorMessage: '上游超时',
+                    ),
+                  ],
+                  rest: <CatchupRestRow>[
+                    CatchupRestRow(
+                      threadId: 't_tp_b',
+                      title: '议题帖乙（标题行）',
+                      boardId: '2',
+                      windowReplies: 4,
+                      lastPostAtMs: ed2ToMs,
+                    ),
+                    CatchupRestRow(
+                      threadId: 't_rest_1',
+                      title: '其余普通帖',
+                      boardId: '2',
+                      windowReplies: null,
+                      lastPostAtMs: ed2ToMs,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          createdAtMs: ed1ToMs,
+          updatedAtMs: ed2ToMs,
+        ),
+      );
+
+      final llm = _CountingLlmProvider();
+      ThreadSelection? opened;
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(env.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: env.prefs,
+              initialSecretStore: env.deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // ── 1. Expanded (1280x860) desktop walkthrough ───────────────────────
+      await tester.binding.setSurfaceSize(const Size(1280, 860));
+      container.read(activeNavTabProvider.notifier).set(1);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: DejavuKeyboardShortcutsLayer(
+              onOpenCommandPalette: () {},
+              child: Scaffold(
+                body: IntelligenceHubPage(
+                  onOpenThread: (sel) => opened = sel,
+                  onOpenSettings: () {},
+                  providerBuilder: (_) => llm,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await _settle(tester);
+
+      // Zero network & zero LLM calls on open (D3)
+      expect(env.adapter.networkCalls, 0);
+      expect(llm.calls, 0);
+
+      // Masthead, catchup bar, Expanded 276px rail panel, and last-visit divider
+      expect(find.byKey(const Key('hub_masthead_title')), findsOneWidget);
+      expect(find.byKey(const Key('daily_catchup_bar')), findsOneWidget);
+      expect(find.byKey(const Key('daily_rail_panel')), findsOneWidget);
+      expect(find.byKey(const Key('daily_last_visit_divider')), findsOneWidget);
+      expect(find.textContaining('本地已知 1 帖有新回复'), findsOneWidget);
+
+      // seenUpToMs advanced to ed2ToMs ONLY after the page rendered it (D2)
+      final afterView = await tester.runAsync(
+        () => livingStore.loadDaily('4d4y', todayKey),
+      );
+      expect(afterView?.payload.catchup?.seenUpToMs, ed2ToMs);
+
+      // All 4 card states rendered accurately:
+      // 1) Stale badge +6 楼未纳入 on t_follow
+      expect(find.text('+6 楼未纳入'), findsOneWidget);
+      // 2) Invalidated card hides old gist and shows 原楼已变动
+      expect(find.text('旧要点必须被隐藏'), findsNothing);
+      expect(find.textContaining('原楼已变动'), findsOneWidget);
+      // 3) Failed card shows error & retry
+      expect(find.textContaining('生成失败 · 上游超时'), findsOneWidget);
+      // 4) Zero-token card renders without AI section
+      expect(find.text('少量新回复的零Token卡'), findsOneWidget);
+
+      // Topic B-folding: collapsed by default -> tap expands full card
+      expect(find.byKey(const Key('catchup_card_t_tp_a:2-9')), findsNothing);
+      await tester.ensureVisible(
+        find.byKey(const Key('catchup_topic_toggle_tp_1')),
+      );
+      await tester.tap(find.byKey(const Key('catchup_topic_toggle_tp_1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('catchup_card_t_tp_a:2-9')), findsOneWidget);
+
+      // Floor chip jump on t_follow opens reader at pid_follow_8
+      final chip = find.byKey(const Key('floor_chip_t_follow_8')).first;
+      await tester.ensureVisible(chip);
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(opened?.threadId, 't_follow');
+      expect(opened?.locator, const ContainingPost('pid_follow_8'));
+
+      // Dismiss ("已追平") & Undo: MUST NOT modify read_state or daily_read_log (D5)!
+      final dismissBtn = find.byKey(
+        const Key('catchup_card_dismiss_t_follow:6-10'),
+      );
+      await tester.ensureVisible(dismissBtn);
+      await tester.tap(dismissBtn);
+      await _settle(tester);
+      expect(
+        find.byKey(const Key('catchup_card_dismissed_t_follow:6-10')),
+        findsOneWidget,
+      );
+      final readStateAfterDismiss = await tester.runAsync(
+        () => env.deps.repository.loadReadProgress('t_follow'),
+      );
+      expect(readStateAfterDismiss, isNull);
+      final todayReadsAfterDismiss = await tester.runAsync(
+        () => env.deps.repository.loadDailyReads(todayKey),
+      );
+      expect(todayReadsAfterDismiss, isEmpty);
+
+      // Undo restores full card
+      final undoBtn = find.byKey(const Key('catchup_card_undo_t_follow:6-10'));
+      await tester.ensureVisible(undoBtn);
+      await tester.tap(undoBtn);
+      await _settle(tester);
+      expect(
+        find.byKey(const Key('catchup_card_t_follow:6-10')),
+        findsOneWidget,
+      );
+
+      // Keyboard shortcuts: J focuses first card, E dismisses it, Esc clears focus
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+      await _settle(tester);
+      expect(
+        find.byKey(const Key('catchup_card_dismissed_t_follow:6-10')),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      // Legacy Markdown section is preserved read-only at footer
+      await tester.ensureVisible(find.byKey(const Key('daily_legacy_toggle')));
+      await tester.tap(find.byKey(const Key('daily_legacy_toggle')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('旧版 Markdown 只读条目'), findsOneWidget);
+
+      // ── 2. Past day with footprint (ungenerated -> frozen recap) ─────────
+      await tester.tap(find.byKey(Key('date_ruler_$yesterdayKey')));
+      await _settle(tester);
+      expect(
+        find.byKey(Key('daily_recap_ungenerated_$yesterdayKey')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('读了 1 帖'), findsOneWidget);
+      expect(find.byKey(const Key('daily_recap_generate_btn')), findsOneWidget);
+
+      // Seed frozen DayRecap and reload date to verify frozen rendering
+      await livingStore.save(
+        LivingArtifact(
+          siteId: '4d4y',
+          id: LivingArtifact.dailyId(yesterdayKey),
+          kind: LivingArtifactKind.daily,
+          dateKey: yesterdayKey,
+          title: '$yesterdayKey 日报',
+          payload: LivingArtifactPayload(
+            catchup: DailyCatchupPayload(
+              recap: DayRecap(
+                dayLine: '下午浏览了系统优化讨论',
+                readUpdates: const <RecapReadUpdate>[
+                  RecapReadUpdate(
+                    ref: 'R1',
+                    threadId: 't_yest_read',
+                    boardId: '2',
+                    title: '昨日读过的帖',
+                    verdict: 'substantive',
+                    after: '后续补充了补丁方案 [R1#12]',
+                    jumpToFloor: 12,
+                    afterReplies: 6,
+                  ),
+                ],
+                quietReads: const <RecapQuietRead>[
+                  RecapQuietRead(
+                    threadId: 't_quiet_y',
+                    boardId: '2',
+                    title: '安静足迹帖',
+                    afterReplies: 0,
+                  ),
+                ],
+                missed: const <RecapMissedItem>[
+                  RecapMissedItem(
+                    ref: 'M1',
+                    threadId: 't_missed_y',
+                    boardId: '2',
+                    title: '同版块错过帖',
+                    replyCount: 30,
+                    dayReplies: 30,
+                    evidence: 'title_only',
+                    why: '与 [R1] 主题相关',
+                    angle: '据标题讨论同领域方案',
+                    cardSeen: true,
+                  ),
+                ],
+                generatedAtMs: ed1ToMs,
+                totalReadCount: 2,
+                hourlyReadCounts: List<int>.generate(
+                  24,
+                  (h) => h == 14 ? 2 : 0,
+                ),
+                footprintBoardIds: const <String>['2'],
+              ),
+            ),
+          ),
+          createdAtMs: ed1ToMs,
+          updatedAtMs: ed1ToMs,
+        ),
+      );
+      // Switch away to empty past day (verifies empty state) then back to yesterday
+      await tester.tap(find.byKey(Key('date_ruler_$twoDaysAgoKey')));
+      await _settle(tester);
+      expect(find.byKey(const Key('past_day_empty_state')), findsOneWidget);
+
+      await tester.tap(find.byKey(Key('date_ruler_$yesterdayKey')));
+      await _settle(tester);
+      expect(
+        find.byKey(Key('daily_recap_frozen_$yesterdayKey')),
+        findsOneWidget,
+      );
+      expect(find.text('下午浏览了系统优化讨论'), findsOneWidget);
+      expect(find.text('仅据标题'), findsOneWidget);
+      expect(find.text('看过 AI 卡片'), findsOneWidget);
+      expect(find.textContaining('已冻结'), findsOneWidget);
+
+      // ── 3. Medium (900px) & Compact 320px + 1.5x across all 3 themes ────
+      await tester.tap(find.byKey(Key('date_ruler_$todayKey')));
+      await _settle(tester);
+
+      // Medium hides fixed rail panel and exposes sheet button
+      await tester.binding.setSurfaceSize(const Size(900, 800));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('daily_rail_panel')), findsNothing);
+      expect(find.byKey(const Key('hub_rail_sheet_btn')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Compact 320px + 1.5x across 素宣 / 松烟 / 玄漆: zero overflow!
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      for (final themeTokens in DejavuThemeTokens.builtInThemes) {
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(themeTokens),
+              home: MediaQuery(
+                data: const MediaQueryData(
+                  size: Size(320, 640),
+                  textScaler: TextScaler.linear(1.5),
+                ),
+                child: Scaffold(
+                  body: IntelligenceHubPage(
+                    onOpenThread: (_) {},
+                    onOpenSettings: () {},
+                    providerBuilder: (_) => llm,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await _settle(tester);
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
+}
