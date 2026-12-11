@@ -3,12 +3,12 @@ import 'dart:math' as math;
 
 import 'package:ai_core/ai_core.dart' show extractWebDomain;
 import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
-
 import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
 import 'ai_studio_ui_bridge.dart';
@@ -108,11 +108,105 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
 
   static final RegExp _orderedListLineRegex = RegExp(r'^\d+[.)]\s');
 
+  /// Preprocessing fix for CommonMark §6.2's well-known CJK flanking edge case:
+  /// When `**` is adjacent to CJK punctuation (`：`, `）`, `”`, `》`, `】`, `？`,
+  /// `！`, etc.) and immediately followed/preceded by a non-whitespace CJK word
+  /// character (e.g. `**怎么选：**折叠屏`, `看**“有2只梨”**不错`), strict
+  /// CommonMark refuses to treat `**` as right/left-flanking.
+  /// We also keep a `md.Text`-level fallback in [_parseTextWithCjkEmphasisFallback]
+  /// for any remaining literal `**...**` spans.
+  static final RegExp _cjkBoldFallbackRegex = RegExp(r'\*\*([^*\n]+?)\*\*');
+
+  /// Matches CJK / full-width punctuation immediately inside `**...**` that
+  /// breaks CommonMark right-flanking when followed by non-whitespace/non-punct.
+  static final RegExp _cjkPunctBeforeCloseBold = RegExp(
+    r'([：；，。！？、）］】》」』”’…—~～])\*\*(?=[^\s\p{P}])',
+    unicode: true,
+  );
+
+  /// Matches CJK / full-width opening punctuation right after opening `**`
+  /// when preceded by a non-whitespace/non-punctuation character.
+  static final RegExp _cjkPunctAfterOpenBold = RegExp(
+    r'(?<=[^\s\p{P}])\*\*(?=[（［【《「『“‘])',
+    unicode: true,
+  );
+
+  /// Zero-width space injected strictly outside code blocks/inline code so
+  /// CommonMark treats CJK-punctuation-bounded `**` as valid flanking runs,
+  /// then stripped from rendered text nodes.
+  static const String _cjkFlankSentinel = '\u200B';
+
+  static String _normalizeCjkEmphasisForCommonMark(String raw) {
+    if (!raw.contains('**')) return raw;
+    final lines = raw.split('\n');
+    var inFence = false;
+    var fenceMarker = '';
+    final out = StringBuffer();
+    for (var i = 0; i < lines.length; i++) {
+      if (i > 0) out.write('\n');
+      final line = lines[i];
+      final trimmed = line.trimLeft();
+      if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+        final marker = trimmed.substring(0, 3);
+        if (!inFence) {
+          inFence = true;
+          fenceMarker = marker;
+        } else if (marker == fenceMarker) {
+          inFence = false;
+          fenceMarker = '';
+        }
+        out.write(line);
+        continue;
+      }
+      if (inFence || !line.contains('**')) {
+        out.write(line);
+        continue;
+      }
+      // Preserve inline code spans (`...`) verbatim.
+      var cursor = 0;
+      while (cursor < line.length) {
+        final tick = line.indexOf('`', cursor);
+        if (tick < 0) {
+          out.write(_patchCjkFlankingSegment(line.substring(cursor)));
+          break;
+        }
+        if (tick > cursor) {
+          out.write(_patchCjkFlankingSegment(line.substring(cursor, tick)));
+        }
+        var ticksEnd = tick;
+        while (ticksEnd < line.length && line.codeUnitAt(ticksEnd) == 0x60) {
+          ticksEnd++;
+        }
+        final delim = line.substring(tick, ticksEnd);
+        final closeTick = line.indexOf(delim, ticksEnd);
+        if (closeTick < 0) {
+          out.write(line.substring(tick));
+          break;
+        }
+        out.write(line.substring(tick, closeTick + delim.length));
+        cursor = closeTick + delim.length;
+      }
+    }
+    return out.toString();
+  }
+
+  static String _patchCjkFlankingSegment(String segment) {
+    if (!segment.contains('**')) return segment;
+    return segment
+        .replaceAllMapped(
+          _cjkPunctBeforeCloseBold,
+          (m) => '${m.group(1)}**$_cjkFlankSentinel',
+        )
+        .replaceAllMapped(
+          _cjkPunctAfterOpenBold,
+          (_) => '$_cjkFlankSentinel**',
+        );
+  }
+
   static md.Document _createDocument() => md.Document(
     extensionSet: md.ExtensionSet.gitHubFlavored,
     encodeHtml: false,
   );
-
   ProviderContainer? _maybeContainer() {
     try {
       return ProviderScope.containerOf(context, listen: false);
@@ -383,7 +477,8 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
   ) {
     if (raw.trim().isEmpty) return;
     final doc = _createDocument();
-    final nodes = doc.parseLines(raw.split('\n'));
+    final preprocessed = _normalizeCjkEmphasisForCommonMark(raw);
+    final nodes = doc.parseLines(preprocessed.split('\n'));
     for (final node in nodes) {
       final built = _buildBlockNode(
         node,
@@ -959,9 +1054,11 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
             in (tr.children ?? const <md.Node>[]).whereType<md.Element>().where(
               (e) => e.tag == 'th' || e.tag == 'td',
             )) {
+          final nodes = cell.children ?? const <md.Node>[];
           cells.add(
             _TableCellData(
-              nodes: cell.children ?? const <md.Node>[],
+              nodes: nodes,
+              plainText: _plainTextOfNodes(nodes).replaceAll(_brTagRegex, '\n'),
               align: _parseCellAlign(cell),
               isHeader: cell.tag == 'th',
             ),
@@ -992,185 +1089,16 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     );
     if (colCount == 0) return const SizedBox.shrink();
 
-    // Estimate natural column widths in CJK-aware display units so narrow
-    // columns (e.g. name / price) stay compact while prose columns breathe.
-    final colUnits = List<double>.filled(colCount, 6.0);
-    for (final row in allRows) {
-      for (var c = 0; c < row.length; c++) {
-        final units = _displayUnitsOf(_plainTextOfNodes(row[c].nodes));
-        if (units > colUnits[c]) {
-          colUnits[c] = math.min(units, 34.0);
-        }
-      }
-    }
-
-    final headerStyle = type.uiLabel.copyWith(
-      fontSize: (type.bodyFontSize - 2.0).clamp(11.5, 14.5),
-      fontWeight: FontWeight.w700,
-      color: tokens.inkPrimary,
-      height: 1.45,
-    );
-    final cellStyle = type.readingBody.copyWith(
-      fontSize: (type.bodyFontSize - 1.5).clamp(12.0, 15.5),
-      height: 1.52,
-      color: tokens.inkPrimary,
-    );
-
-    Widget renderCell(_TableCellData? cell, {required bool isHeader}) {
-      final style = isHeader ? headerStyle : cellStyle;
-      if (cell == null || cell.nodes.isEmpty) {
-        return const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: SizedBox.shrink(),
-        );
-      }
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        child: Text.rich(
-          TextSpan(
-            style: style,
-            children: _buildInlineNodes(
-              cell.nodes,
-              tokens: tokens,
-              type: type,
-              orderedCitations: orderedCitations,
-              useDesktopPopover: useDesktopPopover,
-            ),
-          ),
-          textAlign: cell.align,
-        ),
-      );
-    }
-
-    return Padding(
-      key: const Key('editorial_markdown_table'),
-      padding: const EdgeInsets.only(top: 6, bottom: 12),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final availWidth = constraints.maxWidth.isFinite
-              ? math.max(180.0, constraints.maxWidth - 2.0)
-              : 620.0;
-          final textScale = (MediaQuery.textScalerOf(context).scale(13) / 13.0)
-              .clamp(1.0, 1.45);
-          final maxColCap = math.max(availWidth * 0.82, 236.0);
-          final minColFloor = (112.0 * textScale).clamp(112.0, maxColCap);
-          final desired = <double>[
-            for (final u in colUnits)
-              ((u * 7.8 + 28.0) * textScale).clamp(minColFloor, maxColCap),
-          ];
-          final totalDesired = desired.fold<double>(0, (a, b) => a + b);
-          final needsScroll = totalDesired > availWidth + 1.0;
-
-          final colWidths = <int, TableColumnWidth>{};
-          if (needsScroll) {
-            for (var c = 0; c < colCount; c++) {
-              colWidths[c] = FixedColumnWidth(desired[c]);
-            }
-          } else {
-            final ratio = availWidth / math.max(totalDesired, 1.0);
-            for (var c = 0; c < colCount; c++) {
-              colWidths[c] = FixedColumnWidth(desired[c] * ratio);
-            }
-          }
-
-          final tableRows = <TableRow>[
-            for (final row in headerRows)
-              TableRow(
-                decoration: BoxDecoration(
-                  color: tokens.bgSubtle,
-                  border: Border(
-                    bottom: BorderSide(color: tokens.borderStrong),
-                  ),
-                ),
-                children: <Widget>[
-                  for (var c = 0; c < colCount; c++)
-                    renderCell(c < row.length ? row[c] : null, isHeader: true),
-                ],
-              ),
-            for (var r = 0; r < bodyRows.length; r++)
-              TableRow(
-                decoration: BoxDecoration(
-                  color: r.isOdd
-                      ? tokens.bgCanvas.withValues(alpha: 0.48)
-                      : Colors.transparent,
-                ),
-                children: <Widget>[
-                  for (var c = 0; c < colCount; c++)
-                    renderCell(
-                      c < bodyRows[r].length ? bodyRows[r][c] : null,
-                      isHeader: false,
-                    ),
-                ],
-              ),
-          ];
-
-          final tableWidget = Table(
-            columnWidths: colWidths,
-            defaultVerticalAlignment: TableCellVerticalAlignment.top,
-            border: TableBorder(
-              horizontalInside: BorderSide(color: tokens.borderSubtle),
-              verticalInside: BorderSide(
-                color: tokens.borderSubtle.withValues(alpha: 0.55),
-              ),
-            ),
-            children: tableRows,
-          );
-
-          return Container(
-            decoration: BoxDecoration(
-              color: tokens.bgSurface,
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: tableWidget,
-                  ),
-                  if (needsScroll)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.bgSubtle.withValues(alpha: 0.55),
-                        border: Border(
-                          top: BorderSide(color: tokens.borderSubtle),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: <Widget>[
-                          Icon(
-                            FLucideIcons.moveHorizontal,
-                            size: 11,
-                            color: tokens.inkMuted,
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              '左右滑动查看 · $colCount 列 × ${bodyRows.length} 行',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: type.metaMono.copyWith(
-                                fontSize: 10,
-                                color: tokens.inkMuted,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          );
-        },
+    return _EditorialMarkdownTable(
+      headerRows: headerRows,
+      bodyRows: bodyRows,
+      colCount: colCount,
+      buildCellInlines: (nodes) => _buildInlineNodes(
+        nodes,
+        tokens: tokens,
+        type: type,
+        orderedCitations: orderedCitations,
+        useDesktopPopover: useDesktopPopover,
       ),
     );
   }
@@ -1192,7 +1120,7 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
   }
 
   static String _plainTextOf(md.Node node) {
-    if (node is md.Text) return node.text;
+    if (node is md.Text) return node.text.replaceAll(_cjkFlankSentinel, '');
     if (node is md.Element) {
       if (node.tag == 'br') return '\n';
       return _plainTextOfNodes(node.children ?? const <md.Node>[]);
@@ -1230,9 +1158,11 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     final spans = <InlineSpan>[];
     for (final node in nodes) {
       if (node is md.Text) {
-        final normalized = node.text.replaceAll(_brTagRegex, '\n');
+        final normalized = node.text
+            .replaceAll(_cjkFlankSentinel, '')
+            .replaceAll(_brTagRegex, '\n');
         spans.addAll(
-          _parseCitationTokens(
+          _parseTextWithCjkEmphasisFallback(
             normalized,
             tokens: tokens,
             type: type,
@@ -1333,6 +1263,78 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
             ),
           );
       }
+    }
+    return spans;
+  }
+
+  List<InlineSpan> _parseTextWithCjkEmphasisFallback(
+    String text, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<EditorialCitationData> orderedCitations,
+    required bool useDesktopPopover,
+  }) {
+    if (!text.contains('**')) {
+      return _parseCitationTokens(
+        text,
+        tokens: tokens,
+        type: type,
+        orderedCitations: orderedCitations,
+        useDesktopPopover: useDesktopPopover,
+      );
+    }
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final match in _cjkBoldFallbackRegex.allMatches(text)) {
+      final inner = match.group(1) ?? '';
+      // Preserve literal `**` if inner is empty or bounded by spaces (`** x **`).
+      if (inner.isEmpty || inner.startsWith(' ') || inner.endsWith(' ')) {
+        continue;
+      }
+      if (match.start > cursor) {
+        spans.addAll(
+          _parseCitationTokens(
+            text.substring(cursor, match.start),
+            tokens: tokens,
+            type: type,
+            orderedCitations: orderedCitations,
+            useDesktopPopover: useDesktopPopover,
+          ),
+        );
+      }
+      spans.add(
+        TextSpan(
+          style: const TextStyle(fontWeight: FontWeight.w600),
+          children: _parseCitationTokens(
+            inner,
+            tokens: tokens,
+            type: type,
+            orderedCitations: orderedCitations,
+            useDesktopPopover: useDesktopPopover,
+          ),
+        ),
+      );
+      cursor = match.end;
+    }
+    if (cursor == 0) {
+      return _parseCitationTokens(
+        text,
+        tokens: tokens,
+        type: type,
+        orderedCitations: orderedCitations,
+        useDesktopPopover: useDesktopPopover,
+      );
+    }
+    if (cursor < text.length) {
+      spans.addAll(
+        _parseCitationTokens(
+          text.substring(cursor),
+          tokens: tokens,
+          type: type,
+          orderedCitations: orderedCitations,
+          useDesktopPopover: useDesktopPopover,
+        ),
+      );
     }
     return spans;
   }
@@ -1598,11 +1600,737 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
 final class _TableCellData {
   const _TableCellData({
     required this.nodes,
+    required this.plainText,
     required this.align,
     required this.isHeader,
   });
 
   final List<md.Node> nodes;
+  final String plainText;
   final TextAlign align;
   final bool isHeader;
+}
+
+enum _TableColumnKind { rankIndex, numeric, shortLabel, prose }
+
+final class _TableColumnStats {
+  const _TableColumnStats({
+    required this.kind,
+    required this.headerUnits,
+    required this.p75Units,
+    required this.maxUnits,
+  });
+
+  final _TableColumnKind kind;
+  final double headerUnits;
+  final double p75Units;
+  final double maxUnits;
+}
+
+/// Plan A Smart 3-Tier Responsive Editorial Table:
+/// 1. Wide viewports (`>= 520dp` effective width): P75 semantic Fit-Before-Scroll
+///    table (index / numeric / shortLabel / prose) that prevents a single long
+///    cell from hijacking column width; scrolls horizontally only when truly wide
+///    with a dynamic right-edge fade scrim.
+/// 2. Narrow viewports + compact tables (2–3 short cols): Fit-Before-Scroll
+///    renders the full table on screen with zero horizontal scrolling.
+/// 3. Narrow viewports + multi-column prose or wide tables: defaults to clean
+///    Digital Broadsheet Stacked Editorial Cards (Column 0 as card title,
+///    remaining columns as labeled vertical fields with full inline citation
+///    chips) with a one-tap `表格 ⇄ 卡片` toggle + TSV copy.
+class _EditorialMarkdownTable extends StatefulWidget {
+  const _EditorialMarkdownTable({
+    required this.headerRows,
+    required this.bodyRows,
+    required this.colCount,
+    required this.buildCellInlines,
+  });
+
+  final List<List<_TableCellData>> headerRows;
+  final List<List<_TableCellData>> bodyRows;
+  final int colCount;
+  final List<InlineSpan> Function(List<md.Node> nodes) buildCellInlines;
+
+  @override
+  State<_EditorialMarkdownTable> createState() =>
+      _EditorialMarkdownTableState();
+}
+
+class _EditorialMarkdownTableState extends State<_EditorialMarkdownTable> {
+  final ScrollController _hScrollCtrl = ScrollController();
+  bool? _userPrefersCards;
+  bool _canScrollLeft = false;
+  bool _canScrollRight = false;
+  bool _copied = false;
+  Timer? _copiedTimer;
+
+  static final RegExp _indexCellRegex = RegExp(r'^\d{1,3}\.?$');
+  static final RegExp _numericCellRegex = RegExp(
+    r'^[+-]?[\d,.$¥€£%/:~～\-]+(?:\s*(?:元|万|k|K|M|G|GB|TB|ms|s|分钟|小时|天|年|%|楼|帖|条|次))?$',
+  );
+  static final RegExp _prosePunctRegex = RegExp(
+    r'([，。；]|\[(?:T|P|W)\d+\]|\[\d+\])',
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _hScrollCtrl.addListener(_updateScrollEdges);
+  }
+
+  @override
+  void dispose() {
+    _copiedTimer?.cancel();
+    _hScrollCtrl.removeListener(_updateScrollEdges);
+    _hScrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _updateScrollEdges() {
+    if (!_hScrollCtrl.hasClients) return;
+    final pos = _hScrollCtrl.position;
+    final left = pos.pixels > 2.0;
+    final right = pos.pixels < pos.maxScrollExtent - 2.0;
+    if (left != _canScrollLeft || right != _canScrollRight) {
+      setState(() {
+        _canScrollLeft = left;
+        _canScrollRight = right;
+      });
+    }
+  }
+
+  void _copyAsTsv() {
+    final buf = StringBuffer();
+    for (final row in <List<_TableCellData>>[
+      ...widget.headerRows,
+      ...widget.bodyRows,
+    ]) {
+      for (var c = 0; c < widget.colCount; c++) {
+        if (c > 0) buf.write('\t');
+        if (c < row.length) {
+          buf.write(
+            row[c].plainText.replaceAll('\n', ' ').replaceAll('\t', ' ').trim(),
+          );
+        }
+      }
+      buf.writeln();
+    }
+    unawaited(Clipboard.setData(ClipboardData(text: buf.toString().trim())));
+    unawaited(HapticFeedback.lightImpact());
+    _copiedTimer?.cancel();
+    setState(() => _copied = true);
+    _copiedTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  List<_TableColumnStats> _analyzeColumns() {
+    final stats = <_TableColumnStats>[];
+    for (var c = 0; c < widget.colCount; c++) {
+      final headerText =
+          widget.headerRows.isNotEmpty && c < widget.headerRows.first.length
+          ? widget.headerRows.first[c].plainText.trim()
+          : '';
+      final headerU = _AiEditorialMarkdownViewState._displayUnitsOf(headerText);
+      final bodyUnits = <double>[];
+      var indexHits = 0;
+      var numericHits = 0;
+      var proseHits = 0;
+      var nonEmpty = 0;
+
+      for (final row in widget.bodyRows) {
+        if (c >= row.length) continue;
+        final t = row[c].plainText.trim();
+        if (t.isEmpty) continue;
+        nonEmpty++;
+        final u = _AiEditorialMarkdownViewState._displayUnitsOf(t);
+        bodyUnits.add(u);
+        if (_indexCellRegex.hasMatch(t)) indexHits++;
+        if (_numericCellRegex.hasMatch(t) && u <= 14.0) numericHits++;
+        if (u > 18.0 || _prosePunctRegex.hasMatch(t)) proseHits++;
+      }
+
+      bodyUnits.sort();
+      final p75 = bodyUnits.isEmpty
+          ? headerU
+          : bodyUnits[((bodyUnits.length - 1) * 0.75).round()];
+      final maxU = bodyUnits.isEmpty ? headerU : bodyUnits.last;
+
+      final _TableColumnKind kind;
+      if (c == 0 &&
+          nonEmpty > 0 &&
+          indexHits == nonEmpty &&
+          (headerText.isEmpty ||
+              headerText == '#' ||
+              headerText == '序号' ||
+              headerText == '排名' ||
+              headerText.toLowerCase() == 'no.')) {
+        kind = _TableColumnKind.rankIndex;
+      } else if (nonEmpty > 0 && numericHits / nonEmpty >= 0.8) {
+        kind = _TableColumnKind.numeric;
+      } else if (p75 > 16.0 ||
+          maxU > 28.0 ||
+          (nonEmpty > 0 && proseHits / nonEmpty >= 0.35)) {
+        kind = _TableColumnKind.prose;
+      } else {
+        kind = _TableColumnKind.shortLabel;
+      }
+
+      stats.add(
+        _TableColumnStats(
+          kind: kind,
+          headerUnits: headerU,
+          p75Units: p75,
+          maxUnits: maxU,
+        ),
+      );
+    }
+    return stats;
+  }
+
+  ({List<double> widths, bool needsScroll}) _solveColumnWidths({
+    required List<_TableColumnStats> cols,
+    required double availWidth,
+    required double textScale,
+    required bool isNarrow,
+  }) {
+    final charW = 6.9 * textScale;
+    const pad = 20.0;
+    final mins = <double>[];
+    final prefs = <double>[];
+
+    for (final col in cols) {
+      switch (col.kind) {
+        case _TableColumnKind.rankIndex:
+          final w = (40.0 * textScale).clamp(36.0, 56.0);
+          mins.add(w);
+          prefs.add(w);
+        case _TableColumnKind.numeric:
+          final lo = (math.max(col.p75Units, col.headerUnits) * charW + pad)
+              .clamp(56.0 * textScale, 108.0 * textScale);
+          final hi = (math.max(col.maxUnits, col.headerUnits) * charW + pad)
+              .clamp(lo, 132.0 * textScale);
+          mins.add(lo);
+          prefs.add(hi);
+        case _TableColumnKind.shortLabel:
+          final cap = isNarrow
+              ? math.min(availWidth * 0.35, 142.0 * textScale)
+              : math.min(availWidth * 0.30, 190.0 * textScale);
+          final weighted = col.p75Units * 0.72 + col.maxUnits * 0.28;
+          final lo = math.min(
+            cap,
+            math.max(
+              68.0 * textScale,
+              math.min(col.headerUnits, 10.0) * charW + pad,
+            ),
+          );
+          final hi = (math.max(weighted, col.headerUnits) * charW + pad).clamp(
+            lo,
+            cap,
+          );
+          mins.add(lo);
+          prefs.add(hi);
+        case _TableColumnKind.prose:
+          final cap = isNarrow
+              ? math.max(availWidth * 0.62, 184.0)
+              : math.min(availWidth * 0.54, 268.0 * textScale);
+          final lo = math.min(cap, (isNarrow ? 104.0 : 128.0) * textScale);
+          final weighted = col.p75Units * 0.80 + col.maxUnits * 0.20;
+          final hi = (math.max(weighted, col.headerUnits) * charW + pad).clamp(
+            lo,
+            cap,
+          );
+          mins.add(lo);
+          prefs.add(hi);
+      }
+    }
+
+    final sumPref = prefs.fold<double>(0, (a, b) => a + b);
+    final sumMin = mins.fold<double>(0, (a, b) => a + b);
+
+    // Case 1: Fits comfortably -> fill availWidth by expanding prose columns first.
+    if (sumPref <= availWidth) {
+      final widths = List<double>.of(prefs);
+      final extra = availWidth - sumPref;
+      if (extra > 0.5) {
+        final proseIdx = <int>[
+          for (var i = 0; i < cols.length; i++)
+            if (cols[i].kind == _TableColumnKind.prose) i,
+        ];
+        final targets = proseIdx.isNotEmpty
+            ? proseIdx
+            : <int>[
+                for (var i = 0; i < cols.length; i++)
+                  if (cols[i].kind != _TableColumnKind.rankIndex) i,
+              ];
+        final targetSum = targets.fold<double>(0, (a, i) => a + prefs[i]);
+        if (targetSum > 0) {
+          for (final i in targets) {
+            widths[i] += extra * (prefs[i] / targetSum);
+          }
+        }
+      }
+      return (widths: widths, needsScroll: false);
+    }
+
+    // Case 2: Fit-Before-Scroll -> shrink prose first, then shortLabel, down to mins.
+    if (sumMin <= availWidth) {
+      final widths = List<double>.of(prefs);
+      var deficit = sumPref - availWidth;
+      for (final targetKind in const <_TableColumnKind>[
+        _TableColumnKind.prose,
+        _TableColumnKind.shortLabel,
+        _TableColumnKind.numeric,
+      ]) {
+        if (deficit <= 0.5) break;
+        var slackSum = 0.0;
+        for (var i = 0; i < cols.length; i++) {
+          if (cols[i].kind == targetKind) {
+            slackSum += math.max(0.0, widths[i] - mins[i]);
+          }
+        }
+        if (slackSum <= 0) continue;
+        final take = math.min(deficit, slackSum);
+        for (var i = 0; i < cols.length; i++) {
+          if (cols[i].kind == targetKind) {
+            final slack = math.max(0.0, widths[i] - mins[i]);
+            widths[i] -= take * (slack / slackSum);
+          }
+        }
+        deficit -= take;
+      }
+      return (widths: widths, needsScroll: false);
+    }
+
+    // Case 3: Truly wider than viewport -> comfortable scrollable column widths.
+    final widths = <double>[
+      for (var i = 0; i < cols.length; i++)
+        cols[i].kind == _TableColumnKind.prose
+            ? mins[i] + (prefs[i] - mins[i]) * 0.45
+            : mins[i] + (prefs[i] - mins[i]) * 0.25,
+    ];
+    return (widths: widths, needsScroll: true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final cols = _analyzeColumns();
+    final canRenderCards =
+        widget.headerRows.isNotEmpty &&
+        widget.bodyRows.isNotEmpty &&
+        widget.colCount >= 2;
+
+    return Padding(
+      key: const Key('editorial_markdown_table'),
+      padding: const EdgeInsets.only(top: 6, bottom: 12),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final availWidth = constraints.maxWidth.isFinite
+              ? math.max(180.0, constraints.maxWidth - 2.0)
+              : 620.0;
+          final textScale = (MediaQuery.textScalerOf(context).scale(13) / 13.0)
+              .clamp(1.0, 1.45);
+          final effectiveWidth = availWidth / textScale;
+          final isNarrow = effectiveWidth < 520.0;
+
+          final solved = _solveColumnWidths(
+            cols: cols,
+            availWidth: availWidth,
+            textScale: textScale,
+            isNarrow: isNarrow,
+          );
+          final hasLongProse = cols.any(
+            (c) => c.kind == _TableColumnKind.prose && c.maxUnits >= 18.0,
+          );
+          final autoCards =
+              canRenderCards &&
+              isNarrow &&
+              (solved.needsScroll || (widget.colCount >= 3 && hasLongProse));
+          final showCards = canRenderCards && (_userPrefersCards ?? autoCards);
+          final showModeToggle = canRenderCards && (isNarrow || showCards);
+
+          if (!showCards && solved.needsScroll) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _updateScrollEdges();
+            });
+          }
+
+          return Container(
+            decoration: BoxDecoration(
+              color: tokens.bgSurface,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  _buildHeaderBar(
+                    tokens: tokens,
+                    type: type,
+                    showCards: showCards,
+                    showModeToggle: showModeToggle,
+                  ),
+                  if (showCards)
+                    _buildStackedCards(tokens: tokens, type: type, cols: cols)
+                  else
+                    _buildHorizontalTable(
+                      tokens: tokens,
+                      type: type,
+                      widths: solved.widths,
+                      needsScroll: solved.needsScroll,
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildHeaderBar({
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required bool showCards,
+    required bool showModeToggle,
+  }) {
+    final rowCount = widget.bodyRows.length;
+    final metaText = showCards
+        ? '$rowCount 条 · ${widget.colCount} 项'
+        : '$rowCount 行 × ${widget.colCount} 列';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: tokens.bgSubtle.withValues(alpha: 0.65),
+        border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(
+            showCards ? FLucideIcons.layoutList : FLucideIcons.table,
+            size: 12,
+            color: tokens.inkMuted,
+          ),
+          const SizedBox(width: 5),
+          Expanded(
+            child: Text(
+              metaText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.metaMono.copyWith(
+                fontSize: 10.5,
+                color: tokens.inkMuted,
+              ),
+            ),
+          ),
+          if (showModeToggle) ...<Widget>[
+            const SizedBox(width: 6),
+            InkWell(
+              key: const Key('editorial_table_mode_toggle'),
+              onTap: () {
+                unawaited(HapticFeedback.selectionClick());
+                setState(() => _userPrefersCards = !showCards);
+              },
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: tokens.accentAiSoft,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                  border: Border.all(color: tokens.accentAiBorder),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      showCards ? FLucideIcons.table : FLucideIcons.layoutList,
+                      size: 11,
+                      color: tokens.accentAi,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      showCards ? '表格' : '卡片',
+                      style: type.metaMono.copyWith(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.accentAi,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(width: 6),
+          InkWell(
+            key: const Key('editorial_table_copy_btn'),
+            onTap: _copyAsTsv,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    _copied ? FLucideIcons.check : FLucideIcons.copy,
+                    size: 11.5,
+                    color: _copied ? tokens.semanticPositive : tokens.inkMuted,
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    _copied ? '已复制' : '复制',
+                    style: type.metaMono.copyWith(
+                      fontSize: 10.5,
+                      color: _copied
+                          ? tokens.semanticPositive
+                          : tokens.inkMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStackedCards({
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<_TableColumnStats> cols,
+  }) {
+    final headers = widget.headerRows.first;
+    final titleCol =
+        cols.isNotEmpty &&
+            cols.first.kind == _TableColumnKind.rankIndex &&
+            widget.colCount >= 2
+        ? 1
+        : 0;
+    final titleStyle = type.uiLabel.copyWith(
+      fontSize: (type.bodyFontSize - 1.0).clamp(13.0, 16.0),
+      fontWeight: FontWeight.w700,
+      color: tokens.inkPrimary,
+      height: 1.4,
+    );
+    final fieldStyle = type.readingBody.copyWith(
+      fontSize: (type.bodyFontSize - 1.5).clamp(12.5, 15.5),
+      height: 1.55,
+      color: tokens.inkPrimary,
+    );
+
+    return Column(
+      key: const Key('editorial_markdown_table_cards'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (var r = 0; r < widget.bodyRows.length; r++) ...<Widget>[
+          if (r > 0)
+            Divider(height: 1, thickness: 1, color: tokens.borderSubtle),
+          Container(
+            color: r.isOdd
+                ? tokens.bgCanvas.withValues(alpha: 0.35)
+                : Colors.transparent,
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Expanded(
+                      child: titleCol < widget.bodyRows[r].length
+                          ? Text.rich(
+                              TextSpan(
+                                style: titleStyle,
+                                children: widget.buildCellInlines(
+                                  widget.bodyRows[r][titleCol].nodes,
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      (r + 1).toString().padLeft(2, '0'),
+                      style: type.metaMono.copyWith(
+                        fontSize: 10.5,
+                        color: tokens.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+                for (var c = 0; c < widget.colCount; c++)
+                  if (c != titleCol &&
+                      !(c == 0 && titleCol == 1) &&
+                      c < widget.bodyRows[r].length &&
+                      widget.bodyRows[r][c].plainText
+                          .trim()
+                          .isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 7),
+                    if (c < headers.length &&
+                        headers[c].plainText.trim().isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text(
+                          headers[c].plainText.trim(),
+                          style: type.metaMono.copyWith(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.inkMuted,
+                          ),
+                        ),
+                      ),
+                    Text.rich(
+                      TextSpan(
+                        style: fieldStyle,
+                        children: widget.buildCellInlines(
+                          widget.bodyRows[r][c].nodes,
+                        ),
+                      ),
+                    ),
+                  ],
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildHorizontalTable({
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<double> widths,
+    required bool needsScroll,
+  }) {
+    final headerStyle = type.uiLabel.copyWith(
+      fontSize: (type.bodyFontSize - 2.0).clamp(11.5, 14.5),
+      fontWeight: FontWeight.w700,
+      color: tokens.inkPrimary,
+      height: 1.45,
+    );
+    final cellStyle = type.readingBody.copyWith(
+      fontSize: (type.bodyFontSize - 1.5).clamp(12.0, 15.5),
+      height: 1.52,
+      color: tokens.inkPrimary,
+    );
+
+    Widget renderCell(_TableCellData? cell, {required bool isHeader}) {
+      final style = isHeader ? headerStyle : cellStyle;
+      if (cell == null || cell.nodes.isEmpty) {
+        return const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 9, vertical: 7.5),
+          child: SizedBox.shrink(),
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7.5),
+        child: Text.rich(
+          TextSpan(style: style, children: widget.buildCellInlines(cell.nodes)),
+          textAlign: cell.align,
+        ),
+      );
+    }
+
+    final colWidths = <int, TableColumnWidth>{
+      for (var c = 0; c < widths.length; c++) c: FixedColumnWidth(widths[c]),
+    };
+
+    final tableWidget = Table(
+      columnWidths: colWidths,
+      defaultVerticalAlignment: TableCellVerticalAlignment.top,
+      border: TableBorder(
+        horizontalInside: BorderSide(color: tokens.borderSubtle),
+        verticalInside: BorderSide(
+          color: tokens.borderSubtle.withValues(alpha: 0.45),
+        ),
+      ),
+      children: <TableRow>[
+        for (final row in widget.headerRows)
+          TableRow(
+            decoration: BoxDecoration(
+              color: tokens.bgSubtle.withValues(alpha: 0.72),
+              border: Border(bottom: BorderSide(color: tokens.borderStrong)),
+            ),
+            children: <Widget>[
+              for (var c = 0; c < widget.colCount; c++)
+                renderCell(c < row.length ? row[c] : null, isHeader: true),
+            ],
+          ),
+        for (var r = 0; r < widget.bodyRows.length; r++)
+          TableRow(
+            decoration: BoxDecoration(
+              color: r.isOdd
+                  ? tokens.bgCanvas.withValues(alpha: 0.42)
+                  : Colors.transparent,
+            ),
+            children: <Widget>[
+              for (var c = 0; c < widget.colCount; c++)
+                renderCell(
+                  c < widget.bodyRows[r].length ? widget.bodyRows[r][c] : null,
+                  isHeader: false,
+                ),
+            ],
+          ),
+      ],
+    );
+
+    if (!needsScroll) return tableWidget;
+
+    return Stack(
+      children: <Widget>[
+        SingleChildScrollView(
+          controller: _hScrollCtrl,
+          scrollDirection: Axis.horizontal,
+          child: tableWidget,
+        ),
+        if (_canScrollLeft)
+          Positioned(
+            top: 0,
+            bottom: 0,
+            left: 0,
+            width: 20,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: <Color>[
+                      tokens.bgSurface.withValues(alpha: 0.92),
+                      tokens.bgSurface.withValues(alpha: 0.0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (_canScrollRight)
+          Positioned(
+            top: 0,
+            bottom: 0,
+            right: 0,
+            width: 24,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: <Color>[
+                      tokens.bgSurface.withValues(alpha: 0.0),
+                      tokens.bgSurface.withValues(alpha: 0.94),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }

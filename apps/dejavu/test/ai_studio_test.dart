@@ -266,9 +266,14 @@ final app = 'Dejavu';
         expect(tester.takeException(), isNull);
       }
 
-      // Rendered as a real Table widget (no raw `|---|---|---|` pipe rows!).
+      // Narrow 320dp 1.5x prose table auto-renders as Stacked Editorial Cards
+      // (zero raw pipe rows, zero horizontal scroll, inline citation tappable).
       expect(find.byKey(const Key('editorial_markdown_table')), findsOneWidget);
-      expect(find.byType(Table), findsOneWidget);
+      expect(
+        find.byKey(const Key('editorial_markdown_table_cards')),
+        findsOneWidget,
+      );
+      expect(find.byType(Table), findsNothing);
       expect(find.textContaining('|---|'), findsNothing);
       expect(find.textContaining('HiPDA 液态毛玻璃版'), findsOneWidget);
       expect(find.textContaining('2026全新发布HiPD…'), findsNWidgets(2));
@@ -276,15 +281,149 @@ final app = 'Dejavu';
       expect(find.textContaining('1.'), findsOneWidget);
       expect(find.textContaining('2.'), findsOneWidget);
 
-      // Scroll horizontally into view inside the 320dp table and tap the inline citation chip!
-      final tableChip = find.textContaining('2026全新发布HiPD…').first;
-      await tester.ensureVisible(tableChip);
+      // Tap inline citation chip directly inside the stacked card.
+      final cardChip = find.textContaining('2026全新发布HiPD…').first;
+      await tester.ensureVisible(cardChip);
       await tester.pumpAndSettle();
-      await tester.tap(tableChip);
+      await tester.tap(cardChip);
       await tester.pump();
       expect(selected?.key, 'T14');
+
+      // Toggle to Table view and back on narrow viewport without overflow.
+      final toggleBtn = find.byKey(const Key('editorial_table_mode_toggle'));
+      expect(toggleBtn, findsOneWidget);
+      await tester.ensureVisible(toggleBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(toggleBtn);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Table), findsOneWidget);
+      expect(
+        find.byKey(const Key('editorial_markdown_table_cards')),
+        findsNothing,
+      );
+
+      // Copy TSV button gives instant feedback without throwing.
+      await tester.tap(find.byKey(const Key('editorial_table_copy_btn')));
+      await tester.pump();
+      expect(find.text('已复制'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
     },
   );
+
+  testWidgets(
+    'AiEditorialMarkdownView uses Fit-Before-Scroll on desktop and keeps compact short tables tabular on mobile',
+    (tester) async {
+      const proseTableMd = '''
+| 客户端 | 特点 | AI 参与方式 |
+| --- | --- | --- |
+| **HiPDA Android 液态毛玻璃版** | 原生界面，适配折叠屏与平板三栏 | 作者称让 AI 写了全新客户端 |
+| DiscoveryOSX | 手机平板通用 | 全程靠 WorkBuddy |
+| DBer | 轻量快速 | 辅助重构列表 |
+''';
+      // Desktop 680dp: renders directly as a full-width Table with zero horizontal scroll.
+      await tester.binding.setSurfaceSize(const Size(680, 500));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              padding: EdgeInsets.all(12),
+              child: AiEditorialMarkdownView(markdown: proseTableMd),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Table), findsOneWidget);
+      expect(
+        find.byKey(const Key('editorial_markdown_table_cards')),
+        findsNothing,
+      );
+      // No horizontal SingleChildScrollView needed when Fit-Before-Scroll succeeds.
+      final hScrollFinder = find.descendant(
+        of: find.byKey(const Key('editorial_markdown_table')),
+        matching: find.byType(SingleChildScrollView),
+      );
+      expect(hScrollFinder, findsNothing);
+
+      // Narrow 360dp compact 3-col numeric/short table stays tabular with zero horizontal scroll!
+      const compactMd = '''
+| 型号 | 价格 | 状态 |
+| --- | ---: | :---: |
+| M4 | 5999元 | 现货 |
+| M3 | 4200元 | 二手 |
+''';
+      await tester.binding.setSurfaceSize(const Size(360, 500));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.songYan),
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              padding: EdgeInsets.all(12),
+              child: AiEditorialMarkdownView(markdown: compactMd),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Table), findsOneWidget);
+      expect(
+        find.byKey(const Key('editorial_markdown_table_cards')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('editorial_markdown_table')),
+          matching: find.byType(SingleChildScrollView),
+        ),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'AiEditorialMarkdownView renders CJK punctuation-adjacent bold (**怎么选：**折叠屏 / **避坑：** / **“有2只梨”**) without leaving literal asterisks',
+    (tester) async {
+      const sampleMd = '''
+**怎么选：**折叠屏和平板可先看毛玻璃版；喜欢**“有2只梨”**不错。
+
+**避坑：**这些功能主要来自作者帖，`keep **literal** in code`。
+
+```markdown
+**code_fence_literal：**保留原样
+```
+''';
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              padding: EdgeInsets.all(12),
+              child: AiEditorialMarkdownView(markdown: sampleMd),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('怎么选：'), findsOneWidget);
+      expect(find.textContaining('避坑：'), findsOneWidget);
+      expect(find.textContaining('**怎么选：**'), findsNothing);
+      expect(find.textContaining('**避坑：**'), findsNothing);
+      expect(find.textContaining('**“有2只梨”**'), findsNothing);
+      // Code spans and fenced code blocks must stay untouched.
+      expect(find.textContaining('keep **literal** in code'), findsOneWidget);
+      expect(
+        find.textContaining('**code_fence_literal：**保留原样'),
+        findsOneWidget,
+      );
+    },
+  );
+
   testWidgets(
     'ThreadSummaryPanel streams summary, resolves [n] citation clicks, and safely preserves cache on cancel',
     (tester) async {
