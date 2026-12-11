@@ -1404,6 +1404,57 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   bool get _supportsPosting =>
       ref.read(forumAdapterProvider) is WritableForumAdapter;
 
+  bool get _supportsEditing =>
+      ref.read(forumAdapterProvider) is EditableForumAdapter;
+
+  bool _canEditPost(Post post) {
+    if (!_supportsEditing || post.isDeleted) return false;
+    if (post.canEdit) return true;
+    final session = ref.read(currentSessionProvider);
+    return session != null &&
+        session.userId.isNotEmpty &&
+        session.userId == post.authorId;
+  }
+
+  Future<void> _openEditPostModal(Post post) async {
+    final adapter = ref.read(forumAdapterProvider);
+    if (adapter is! EditableForumAdapter) return;
+    final boardId = _boardId.isNotEmpty
+        ? _boardId
+        : (widget.selection.boardId ?? '');
+    final boardName = boardId.isNotEmpty
+        ? ref.read(boardCatalogProvider).label(boardId)
+        : '';
+    var postPage = 1;
+    for (final entry in _loadedPages.entries) {
+      if (entry.value.any((p) => p.id == post.id)) {
+        postPage = entry.key;
+        break;
+      }
+    }
+    final existingDraft = await ref
+        .read(composeDraftStoreProvider)
+        .getDraft(ComposeDraft.editPostDraftId(adapter.siteId, post.id));
+    if (!mounted) return;
+    final res = await openEditPostComposerModal(
+      context,
+      boardId: boardId,
+      boardName: boardName,
+      threadId: widget.selection.threadId,
+      postId: post.id,
+      page: postPage,
+      threadTitle: _title,
+      isFirstPost: post.floor == 1,
+      initialDraft: existingDraft,
+    );
+    if (!mounted || res == null) return;
+    if (res.deleted && post.floor == 1) {
+      widget.onBack?.call();
+      return;
+    }
+    unawaited(_loadSelection(force: true));
+  }
+
   ComposeTarget _targetFromPost(Post post, {String? excerptOverride}) {
     final plain = (excerptOverride ?? post.content.plainText())
         .replaceAll(RegExp(r'\s+'), ' ')
@@ -3811,6 +3862,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                           mode: ReplyTargetMode.quote,
                                         )
                                       : null,
+                                  onEditFloor: _canEditPost(post)
+                                      ? () =>
+                                            unawaited(_openEditPostModal(post))
+                                      : null,
+                                  isFirstPost: post.floor == 1,
                                   onAskFloor: askFloor,
                                   isBookmarked:
                                       savedNote?.explicitBookmark ?? false,
@@ -3844,6 +3900,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                           targetPost: post,
                                           mode: ReplyTargetMode.quote,
                                         )
+                                      : null,
+                                  onEditFloor: _canEditPost(post)
+                                      ? () =>
+                                            unawaited(_openEditPostModal(post))
                                       : null,
                                   onAskFloor: askFloor,
                                   isBookmarked:
@@ -4331,6 +4391,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                               targetPost: post,
                               mode: ReplyTargetMode.quote,
                             )
+                          : null,
+                      onEditFloor: _canEditPost(post)
+                          ? () => unawaited(_openEditPostModal(post))
                           : null,
                       onTapClientTagUrl: post.clientTagUrl == null
                           ? null
@@ -6350,6 +6413,8 @@ Future<void> _showFloorContextMenu(
   Offset globalPos, {
   VoidCallback? onReplyFloor,
   VoidCallback? onQuoteFloor,
+  VoidCallback? onEditFloor,
+  bool isFirstPost = false,
   required VoidCallback? onAskFloor,
   required VoidCallback onCopyPlainText,
   required VoidCallback onCopyPostLink,
@@ -6374,6 +6439,11 @@ Future<void> _showFloorContextMenu(
         const PopupMenuItem<String>(value: 'reply', child: Text('回复此楼')),
       if (onQuoteFloor != null)
         const PopupMenuItem<String>(value: 'quote', child: Text('引用此楼')),
+      if (onEditFloor != null)
+        PopupMenuItem<String>(
+          value: 'edit_post',
+          child: Text(isFirstPost ? '编辑此主题' : '编辑此楼'),
+        ),
       if (isBookmarked) ...<PopupMenuEntry<String>>[
         if (onEditNote != null)
           PopupMenuItem<String>(
@@ -6405,6 +6475,8 @@ Future<void> _showFloorContextMenu(
       onReplyFloor?.call();
     case 'quote':
       onQuoteFloor?.call();
+    case 'edit_post':
+      onEditFloor?.call();
     case 'add_bookmark':
       onAddBookmark?.call();
     case 'edit_note':
@@ -6427,6 +6499,7 @@ Future<void> _showMobileFloorActionSheet(
   required Post post,
   VoidCallback? onReplyFloor,
   VoidCallback? onQuoteFloor,
+  VoidCallback? onEditFloor,
   required VoidCallback? onAskFloor,
   required VoidCallback onCopyPlainText,
   required VoidCallback onCopyPostLink,
@@ -6441,119 +6514,137 @@ Future<void> _showMobileFloorActionSheet(
   final floorLabel = post.floor != null ? '#${post.floor} 楼' : '该楼层';
   await showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: Colors.transparent,
-    builder: (ctx) => EditorialSheetContainer(
-      title: '$floorLabel · ${post.authorName}',
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-      child: Material(
-        type: MaterialType.transparency,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (onReplyFloor != null)
-              ListTile(
-                leading: Icon(
-                  FLucideIcons.reply,
-                  size: 18,
-                  color: tokens.accentPrimary,
-                ),
-                title: const Text('回复此楼'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  onReplyFloor.call();
-                },
-              ),
-            if (onQuoteFloor != null)
-              ListTile(
-                leading: Icon(
-                  FLucideIcons.quote,
-                  size: 18,
-                  color: tokens.accentPrimary,
-                ),
-                title: const Text('引用此楼'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  onQuoteFloor.call();
-                },
-              ),
-            if (isBookmarked) ...<Widget>[
-              if (onEditNote != null)
+    builder: (ctx) => SingleChildScrollView(
+      child: EditorialSheetContainer(
+        title: '$floorLabel · ${post.authorName}',
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (onReplyFloor != null)
                 ListTile(
+                  leading: Icon(
+                    FLucideIcons.reply,
+                    size: 18,
+                    color: tokens.accentPrimary,
+                  ),
+                  title: const Text('回复此楼'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    onReplyFloor.call();
+                  },
+                ),
+              if (onQuoteFloor != null)
+                ListTile(
+                  leading: Icon(
+                    FLucideIcons.quote,
+                    size: 18,
+                    color: tokens.accentPrimary,
+                  ),
+                  title: const Text('引用此楼'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    onQuoteFloor.call();
+                  },
+                ),
+              if (onEditFloor != null)
+                ListTile(
+                  key: const Key('floor_sheet_edit_post'),
                   leading: Icon(
                     FLucideIcons.penLine,
                     size: 18,
                     color: tokens.accentPrimary,
                   ),
-                  title: Text(hasNote ? '编辑此楼批注' : '写一句批注'),
+                  title: Text(post.floor == 1 ? '编辑此主题' : '编辑此楼'),
                   onTap: () {
                     Navigator.pop(ctx);
-                    onEditNote.call();
+                    onEditFloor.call();
                   },
                 ),
-              if (onRemoveBookmark != null)
+              if (isBookmarked) ...<Widget>[
+                if (onEditNote != null)
+                  ListTile(
+                    leading: Icon(
+                      FLucideIcons.penLine,
+                      size: 18,
+                      color: tokens.accentPrimary,
+                    ),
+                    title: Text(hasNote ? '编辑此楼批注' : '写一句批注'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      onEditNote.call();
+                    },
+                  ),
+                if (onRemoveBookmark != null)
+                  ListTile(
+                    leading: Icon(
+                      FLucideIcons.bookmarkMinus,
+                      size: 18,
+                      color: tokens.semanticDanger,
+                    ),
+                    title: const Text('取消收楼'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      onRemoveBookmark.call();
+                    },
+                  ),
+              ] else if (onAddBookmark != null)
+                ListTile(
+                  leading: EditorialBookmarkGlyph(
+                    saved: false,
+                    size: 18,
+                    cutoutColor: tokens.bgSurface,
+                  ),
+                  title: const Text('收楼为本机快照'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    onAddBookmark.call();
+                  },
+                ),
+              if (onAskFloor != null)
                 ListTile(
                   leading: Icon(
-                    FLucideIcons.bookmarkMinus,
+                    FLucideIcons.sparkles,
                     size: 18,
-                    color: tokens.semanticDanger,
+                    color: DejavuThemeTokens.of(context).accentAi,
                   ),
-                  title: const Text('取消收楼'),
+                  title: const Text('问 AI 解读本楼'),
                   onTap: () {
                     Navigator.pop(ctx);
-                    onRemoveBookmark.call();
+                    onAskFloor.call();
                   },
                 ),
-            ] else if (onAddBookmark != null)
               ListTile(
-                leading: EditorialBookmarkGlyph(
-                  saved: false,
-                  size: 18,
-                  cutoutColor: tokens.bgSurface,
-                ),
-                title: const Text('收楼为本机快照'),
+                leading: const Icon(FLucideIcons.copy, size: 18),
+                title: const Text('复制本楼纯文本'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  onAddBookmark.call();
+                  onCopyPlainText();
                 },
               ),
-            if (onAskFloor != null)
               ListTile(
-                leading: Icon(
-                  FLucideIcons.sparkles,
-                  size: 18,
-                  color: DejavuThemeTokens.of(context).accentAi,
-                ),
-                title: const Text('问 AI 解读本楼'),
+                leading: const Icon(FLucideIcons.link, size: 18),
+                title: const Text('复制原楼链接'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  onAskFloor.call();
+                  onCopyPostLink();
                 },
               ),
-            ListTile(
-              leading: const Icon(FLucideIcons.copy, size: 18),
-              title: const Text('复制本楼纯文本'),
-              onTap: () {
-                Navigator.pop(ctx);
-                onCopyPlainText();
-              },
-            ),
-            ListTile(
-              leading: const Icon(FLucideIcons.link, size: 18),
-              title: const Text('复制原楼链接'),
-              onTap: () {
-                Navigator.pop(ctx);
-                onCopyPostLink();
-              },
-            ),
-            ListTile(
-              leading: const Icon(FLucideIcons.externalLink, size: 18),
-              title: const Text('在浏览器中打开本楼'),
-              onTap: () {
-                Navigator.pop(ctx);
-                onOpenPostInBrowser();
-              },
-            ),
-          ],
+              ListTile(
+                leading: const Icon(FLucideIcons.externalLink, size: 18),
+                title: const Text('在浏览器中打开本楼'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  onOpenPostInBrowser();
+                },
+              ),
+            ],
+          ),
         ),
       ),
     ),
@@ -6903,6 +6994,7 @@ class _FloorCard extends StatelessWidget {
     this.onRemoveBookmark,
     this.onReplyFloor,
     this.onQuoteFloor,
+    this.onEditFloor,
     this.onAskFloor,
     this.onTapAuthor,
     this.onTapClientTagUrl,
@@ -6935,6 +7027,7 @@ class _FloorCard extends StatelessWidget {
   final VoidCallback? onRemoveBookmark;
   final VoidCallback? onReplyFloor;
   final VoidCallback? onQuoteFloor;
+  final VoidCallback? onEditFloor;
   final VoidCallback? onAskFloor;
   final VoidCallback? onTapAuthor;
   final VoidCallback? onTapClientTagUrl;
@@ -6984,6 +7077,7 @@ class _FloorCard extends StatelessWidget {
           post: post,
           onReplyFloor: onReplyFloor,
           onQuoteFloor: onQuoteFloor,
+          onEditFloor: onEditFloor,
           onAskFloor: onAskFloor,
           isBookmarked: savedNote?.explicitBookmark ?? false,
           hasNote: savedNote?.hasNote ?? false,
@@ -7028,6 +7122,8 @@ class _FloorCard extends StatelessWidget {
                                 details.globalPosition,
                                 onReplyFloor: onReplyFloor,
                                 onQuoteFloor: onQuoteFloor,
+                                onEditFloor: onEditFloor,
+                                isFirstPost: post.floor == 1,
                                 onAskFloor: onAskFloor,
                                 isBookmarked:
                                     savedNote?.explicitBookmark ?? false,
@@ -7099,6 +7195,8 @@ class _FloorCard extends StatelessWidget {
                           details.globalPosition,
                           onReplyFloor: onReplyFloor,
                           onQuoteFloor: onQuoteFloor,
+                          onEditFloor: onEditFloor,
+                          isFirstPost: post.floor == 1,
                           onAskFloor: onAskFloor,
                           isBookmarked: savedNote?.explicitBookmark ?? false,
                           hasNote: savedNote?.hasNote ?? false,

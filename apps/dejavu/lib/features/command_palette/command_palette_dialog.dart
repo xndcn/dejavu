@@ -223,18 +223,34 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         },
       ),
       PaletteCommand(
+        id: 'nav_my_activity',
+        group: '导航',
+        title: '打开我的发言（主题 / 回帖 / 草稿）',
+        keywords: 'activity my threads posts 发言 我的发帖 我的回帖 主题 回帖',
+        icon: FLucideIcons.penLine,
+        onRun: () {
+          ref
+              .read(activityLaunchIntentProvider.notifier)
+              .set(const ActivityLaunchIntent(initialTabIndex: 0));
+          ref
+              .read(meWorkspaceSectionProvider.notifier)
+              .set(MeWorkspaceSection.activity);
+          ref.read(activeNavTabProvider.notifier).set(2);
+        },
+      ),
+      PaletteCommand(
         id: 'nav_local_drafts',
         group: '导航',
         title: '打开本地草稿箱',
-        keywords: 'draft drafts compose 草稿 本地草稿箱 发帖 回帖',
+        keywords: 'draft drafts compose 草稿 本地草稿箱 发帖 回帖 发言',
         icon: FLucideIcons.fileEdit,
         onRun: () {
           ref
-              .read(footprintLaunchIntentProvider.notifier)
-              .set(const FootprintLaunchIntent(initialTabIndex: 1));
+              .read(activityLaunchIntentProvider.notifier)
+              .set(const ActivityLaunchIntent(initialTabIndex: 2));
           ref
               .read(meWorkspaceSectionProvider.notifier)
-              .set(MeWorkspaceSection.footprint);
+              .set(MeWorkspaceSection.activity);
           ref.read(activeNavTabProvider.notifier).set(2);
         },
       ),

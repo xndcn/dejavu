@@ -10,6 +10,7 @@ import 'package:dejavu/features/collections/collections_page.dart';
 import 'package:dejavu/features/compose/editorial_composer.dart';
 import 'package:dejavu/features/feed/feed_page.dart';
 import 'package:dejavu/features/profile/footprint_page.dart';
+import 'package:dejavu/features/profile/my_activity_page.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
@@ -22,22 +23,31 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _FakeWritableAdapter implements WritableForumAdapter {
+class _FakeWritableAdapter
+    implements EditableForumAdapter, MyActivityForumAdapter {
   _FakeWritableAdapter({
     required this.threadPages,
     this.threads = const <ThreadSummary>[],
+    this.myThreads = const <MyThreadEntry>[],
+    this.myPosts = const <MyPostEntry>[],
+    this.editExistingAttachments = const <ExistingPostAttachment>[],
+    this.editPrefilledBody = '原始正文内容',
     this.failWithCooldownOnce = false,
     this.offlineMode = false,
   });
 
   final Map<int, ThreadPage> threadPages;
   final List<ThreadSummary> threads;
+  final List<MyThreadEntry> myThreads;
+  final List<MyPostEntry> myPosts;
+  final List<ExistingPostAttachment> editExistingAttachments;
+  final String editPrefilledBody;
   bool failWithCooldownOnce;
   bool offlineMode;
   final List<ReplyRequest> submittedReplies = <ReplyRequest>[];
   final List<CreateThreadRequest> submittedThreads = <CreateThreadRequest>[];
+  final List<EditPostRequest> submittedEdits = <EditPostRequest>[];
   int uploadCalls = 0;
-
   @override
   String get siteId => '4d4y';
   @override
@@ -45,6 +55,8 @@ class _FakeWritableAdapter implements WritableForumAdapter {
   @override
   Set<ForumCapability> get capabilities => const <ForumCapability>{
     ForumCapability.posting,
+    ForumCapability.editing,
+    ForumCapability.myActivity,
   };
   @override
   Stream<SessionState> get sessionChanges => const Stream<SessionState>.empty();
@@ -180,6 +192,63 @@ class _FakeWritableAdapter implements WritableForumAdapter {
     );
   }
 
+  @override
+  Future<ComposeFormSpec> prepareEditPost({
+    required String threadId,
+    required String postId,
+    String? boardId,
+    int page = 1,
+    ForumCancellation? cancellation,
+  }) async {
+    if (offlineMode) throw const NetworkException('当前无网络');
+    final isFirst = postId == '75008004';
+    return ComposeFormSpec(
+      formhash: '00000000',
+      posttime: '1796779599',
+      boardId: boardId ?? '2',
+      threadId: threadId,
+      postId: postId,
+      page: page,
+      isFirstPost: isFirst,
+      initialSubject: isFirst ? '硬件开箱与长期体验' : '',
+      canDelete: true,
+      allowAttach: true,
+      uploadUid: '1',
+      uploadHash: 'hash00',
+      prefilledMessage: editPrefilledBody,
+      existingAttachments: editExistingAttachments,
+    );
+  }
+
+  @override
+  Future<PostSubmitResult> editPost(
+    EditPostRequest request, {
+    ForumCancellation? cancellation,
+  }) async {
+    if (offlineMode) throw const NetworkException('网络中断');
+    submittedEdits.add(request);
+    return PostSubmitResult(
+      threadId: request.threadId,
+      postId: request.postId,
+      boardId: request.boardId,
+      page: request.page,
+      deleted: request.deletePost,
+    );
+  }
+
+  @override
+  Future<MyThreadsPage> fetchMyThreads({
+    int page = 1,
+    String? pagePath,
+    ForumCancellation? cancellation,
+  }) async => MyThreadsPage(items: myThreads, page: page, totalPages: 1);
+
+  @override
+  Future<MyPostsPage> fetchMyPosts({
+    int page = 1,
+    String? pagePath,
+    ForumCancellation? cancellation,
+  }) async => MyPostsPage(items: myPosts, page: page, totalPages: 1);
   @override
   Uri threadWebUri(String threadId, {String? postId}) =>
       Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=$threadId');
@@ -623,12 +692,25 @@ void main() {
         await tester.pump(const Duration(milliseconds: 200));
         expect(find.byKey(const Key('collections_tab_drafts')), findsNothing);
 
-        // FootprintPage ("足迹") hosts "阅读足迹" & "本地草稿" with unified filter popover/sheet.
+        // FootprintPage ("足迹") is now pure reading history (no drafts tab).
+        await tester.pumpWidget(
+          _appShell(
+            deps,
+            const FootprintPage(),
+            size: const Size(320, 720),
+            textScale: 1.5,
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.byKey(const Key('footprint_tab_drafts')), findsNothing);
+
+        // MyActivityPage ("发言") hosts 已发主题 / 已发回帖 / 本地草稿 with unified filter & sort.
         ThreadSelection? openedSelection;
         await tester.pumpWidget(
           _appShell(
             deps,
-            FootprintPage(onOpenThread: (s) => openedSelection = s),
+            MyActivityPage(onOpenThread: (s) => openedSelection = s),
             size: const Size(320, 720),
             textScale: 1.5,
           ),
@@ -636,11 +718,11 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
 
-        expect(find.text('足迹'), findsOneWidget);
-        expect(find.byKey(const Key('footprint_tab_drafts')), findsOneWidget);
+        expect(find.text('发言'), findsOneWidget);
+        expect(find.byKey(const Key('activity_tab_drafts')), findsOneWidget);
         expect(find.text('本地草稿'), findsOneWidget);
 
-        await tester.tap(find.byKey(const Key('footprint_tab_drafts')));
+        await tester.tap(find.byKey(const Key('activity_tab_drafts')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
 
@@ -650,7 +732,7 @@ void main() {
         expect(find.text('出闲置机械键盘'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
-        // Open unified filter sheet and filter by kind ("仅看回帖").
+        // Open unified filter sheet and filter by kind ("回帖").
         await tester.tap(find.byKey(const Key('draft_filter_btn')));
         await tester.pumpAndSettle();
         expect(
@@ -1339,6 +1421,301 @@ void main() {
         expect(find.byKey(const Key('mobile_reply_dock')), findsOneWidget);
         expect(find.text('引用二楼并补充续航测试数据'), findsOneWidget);
         expect(find.textContaining('李四'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'MyActivityPage displays threads/posts, edits with existing attachment deletion, and supports delete confirmation',
+      (tester) async {
+        final adapter = _FakeWritableAdapter(
+          threadPages: <int, ThreadPage>{1: _sampleThreadPage()},
+          myThreads: <MyThreadEntry>[
+            MyThreadEntry(
+              threadId: '3479930',
+              title: '硬件开箱与长期体验',
+              boardId: '2',
+              boardName: 'Discovery',
+              lastPosterName: '李四',
+              lastPostAt: DateTime.utc(2026, 12, 10, 12, 0),
+            ),
+          ],
+          myPosts: <MyPostEntry>[
+            MyPostEntry(
+              postId: '75011019',
+              threadId: '3479930',
+              threadTitle: '硬件开箱与长期体验',
+              boardId: '2',
+              boardName: 'Discovery',
+              excerpt: '美丽小废物',
+              postedAt: DateTime.utc(2026, 12, 10, 13, 0),
+            ),
+          ],
+          editPrefilledBody: '美丽小废物\n\n[attachimg]6185227[/attachimg]',
+          editExistingAttachments: const <ExistingPostAttachment>[
+            ExistingPostAttachment(
+              aid: '6185227',
+              filename: 'Smug_AI_Passport_Sticker.jpg',
+              isImage: true,
+            ),
+          ],
+        );
+        final deps = await _createDeps(adapter);
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump(const Duration(milliseconds: 50));
+          deps.scheduler.close();
+          deps.disposeImages();
+          await tester.runAsync(deps.database.close);
+        });
+
+        await tester.pumpWidget(
+          _appShell(deps, const MyActivityPage(), size: const Size(900, 760)),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        expect(find.text('硬件开箱与长期体验'), findsOneWidget);
+
+        // Switch to 已发回帖 and open edit modal
+        await tester.tap(find.byKey(const Key('activity_tab_posts')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.text('美丽小废物'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const ValueKey<String>('my_post_edit_75011019')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        expect(
+          find.byKey(const Key('desktop_edit_post_composer_dialog')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('composer_edit_source_banner')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('existing_att_chip_6185227')),
+          findsOneWidget,
+        );
+
+        // Mark existing attachment for deletion, update text, and save
+        await tester.tap(
+          find.byKey(const Key('existing_att_toggle_del_6185227')),
+        );
+        await tester.pump();
+        await tester.enterText(
+          find.byKey(const Key('composer_markdown_input')),
+          '修改后的回帖正文内容',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('composer_submit_button')));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pumpAndSettle();
+        expect(adapter.submittedEdits.length, 1);
+        expect(adapter.submittedEdits.single.postId, '75011019');
+        expect(
+          adapter.submittedEdits.single.deleteAttachmentIds,
+          contains('6185227'),
+        );
+        expect(adapter.submittedEdits.single.body, '修改后的回帖正文内容');
+        expect(adapter.submittedEdits.single.deletePost, isFalse);
+
+        // Re-open edit modal and verify two-step delete confirmation
+        await tester.tap(
+          find.byKey(const ValueKey<String>('my_post_edit_75011019')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.tap(find.byKey(const Key('composer_delete_post_btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('确认删除此楼回帖？'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const Key('composer_confirm_delete_post_btn')),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pumpAndSettle();
+
+        expect(adapter.submittedEdits.length, 2);
+        expect(adapter.submittedEdits.last.deletePost, isTrue);
+      },
+    );
+
+    testWidgets(
+      'reader shows no inline edit button on floor header, but provides edit action in long-press menu for editable floors',
+      (tester) async {
+        final editablePage = ThreadPage(
+          threadId: '3479930',
+          title: '硬件开箱与长期体验',
+          page: 1,
+          totalPages: 1,
+          boardId: '2',
+          posts: <Post>[
+            Post(
+              id: '75008004',
+              sortKey: 75008004,
+              floor: 1,
+              authorName: 'testuser',
+              authorId: '1',
+              postedAt: DateTime.utc(2026, 12, 8, 12, 0),
+              content: Content(<Block>[
+                TextBlock(const <Inline>[TextRun('这是我发的首楼内容')]),
+              ]),
+              rawHtml: '',
+              contentHash: 'h1',
+              canEdit: true,
+            ),
+          ],
+        );
+        final adapter = _FakeWritableAdapter(
+          threadPages: <int, ThreadPage>{1: editablePage},
+          editPrefilledBody: '这是我发的首楼内容',
+        );
+        final deps = await _createDeps(adapter);
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump(const Duration(milliseconds: 50));
+          deps.scheduler.close();
+          deps.disposeImages();
+          await tester.runAsync(deps.database.close);
+        });
+
+        await tester.pumpWidget(
+          _appShell(
+            deps,
+            const ThreadReaderPane(
+              selection: ThreadSelection(
+                threadId: '3479930',
+                locator: PageNumber(1),
+                boardId: '2',
+              ),
+              isWide: false,
+            ),
+            size: const Size(420, 760),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // No inline edit button in reader body/header
+        expect(find.text('编辑此主题'), findsNothing);
+        expect(find.text('编辑此楼'), findsNothing);
+
+        // Long-press floor header reveals edit menu item
+        await tester.longPress(
+          find.byKey(const ValueKey<String>('floor_header_75008004')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('floor_sheet_edit_post')), findsOneWidget);
+        expect(find.text('编辑此主题'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'MyActivityPage and mobile edit sheet stay zero-overflow at 320dp x 1.5x and separate discard-draft from delete-post',
+      (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        final adapter = _FakeWritableAdapter(
+          threadPages: <int, ThreadPage>{1: _sampleThreadPage()},
+          myThreads: <MyThreadEntry>[
+            MyThreadEntry(
+              threadId: '3479930',
+              title: '超长主题标题验证在320dp窄屏一点五倍字号下绝不溢出屏幕边界',
+              boardId: '2',
+              boardName: 'Discovery',
+              lastPosterName: '测试用户',
+              lastPostAt: DateTime.utc(2026, 12, 10, 12, 0),
+            ),
+          ],
+          myPosts: <MyPostEntry>[
+            MyPostEntry(
+              postId: '75011019',
+              threadId: '3479930',
+              threadTitle: '超长主题标题验证在320dp窄屏一点五倍字号下绝不溢出屏幕边界',
+              boardId: '2',
+              boardName: 'Discovery',
+              excerpt: '窄屏大字号回帖摘录验收文本内容。',
+              postedAt: DateTime.utc(2026, 12, 10, 13, 0),
+            ),
+          ],
+          editPrefilledBody: '窄屏大字号回帖摘录验收文本内容。',
+          editExistingAttachments: const <ExistingPostAttachment>[
+            ExistingPostAttachment(
+              aid: '6185227',
+              filename: 'VeryLongAttachmentFileNameForNarrowScreenCheck.jpg',
+              isImage: true,
+            ),
+          ],
+        );
+        final deps = await _createDeps(adapter);
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump(const Duration(milliseconds: 50));
+          deps.scheduler.close();
+          deps.disposeImages();
+          await tester.runAsync(deps.database.close);
+        });
+
+        await tester.pumpWidget(
+          _appShell(deps, const MyActivityPage(), size: const Size(320, 680)),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(tester.takeException(), isNull);
+
+        // Switch to posts & drafts tabs at 320dp x 1.5x
+        await tester.tap(find.byKey(const Key('activity_tab_posts')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.byKey(const Key('activity_tab_drafts')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        // Open mobile edit sheet at 320dp x 1.5x and verify discard-draft separates from delete-post
+        await tester.tap(find.byKey(const Key('activity_tab_posts')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey<String>('my_post_edit_75011019')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(
+          find.byKey(const Key('mobile_edit_post_composer_sheet')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('composer_delete_post_btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('composer_discard_edit_draft_btn')),
+          findsNothing,
+        );
+
+        // After typing, discard-edit-draft icon appears separately from red delete-post button
+        await tester.enterText(
+          find.byKey(const Key('composer_markdown_input')),
+          '修改了正文但决定先放弃草稿',
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const Key('composer_discard_edit_draft_btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('composer_delete_post_btn')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
       },
     );
   });

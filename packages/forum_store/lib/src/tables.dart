@@ -33,6 +33,7 @@ class PostCacheTable extends Table {
   TextColumn get contentHash => text()();
   IntColumn get changedAtMs => integer().nullable()();
   BoolColumn get isDeleted => boolean().withDefault(const Constant(false))();
+  BoolColumn get canEdit => boolean().withDefault(const Constant(false))();
   IntColumn get fetchedAtMs => integer()();
 
   @override
@@ -533,4 +534,72 @@ class ComposeDraftTable extends Table {
 
   @override
   Set<Column<Object>> get primaryKey => <Column<Object>>{id};
+}
+
+@DataClassName('MyThreadMirrorRow')
+@TableIndex(name: 'my_thread_mirror_order_idx', columns: {#siteId, #pageOrder})
+class MyThreadMirrorTable extends Table {
+  @override
+  String get tableName => 'my_thread_mirror';
+
+  TextColumn get siteId => text()();
+  TextColumn get threadId => text()();
+  TextColumn get title => text()();
+  TextColumn get boardId => text()();
+  TextColumn get boardName => text().withDefault(const Constant(''))();
+  TextColumn get status => text().withDefault(const Constant('common'))();
+  TextColumn get statusLabel => text().withDefault(const Constant('正常'))();
+  TextColumn get lastPosterName => text().withDefault(const Constant(''))();
+  IntColumn get lastPostAtMs => integer().nullable()();
+  BoolColumn get isLocked => boolean().withDefault(const Constant(false))();
+  IntColumn get pageOrder => integer().withDefault(const Constant(0))();
+  IntColumn get syncedAtMs => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, threadId};
+}
+
+@DataClassName('MyPostMirrorRow')
+@TableIndex(name: 'my_post_mirror_order_idx', columns: {#siteId, #pageOrder})
+class MyPostMirrorTable extends Table {
+  @override
+  String get tableName => 'my_post_mirror';
+
+  TextColumn get siteId => text()();
+  TextColumn get postId => text()();
+  TextColumn get threadId => text()();
+  TextColumn get threadTitle => text()();
+  TextColumn get boardId => text()();
+  TextColumn get boardName => text().withDefault(const Constant(''))();
+  TextColumn get excerpt => text().withDefault(const Constant(''))();
+  TextColumn get status => text().withDefault(const Constant('common'))();
+  TextColumn get statusLabel => text().withDefault(const Constant('正常'))();
+  IntColumn get postedAtMs => integer().nullable()();
+  BoolColumn get isLocked => boolean().withDefault(const Constant(false))();
+  IntColumn get pageOrder => integer().withDefault(const Constant(0))();
+  IntColumn get syncedAtMs => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, postId};
+}
+
+@DataClassName('AuthoredPostSourceRow')
+@TableIndex(
+  name: 'authored_post_source_thread_idx',
+  columns: {#siteId, #threadId},
+)
+class AuthoredPostSourceTable extends Table {
+  @override
+  String get tableName => 'authored_post_source';
+
+  TextColumn get siteId => text()();
+  TextColumn get postId => text()();
+  TextColumn get threadId => text()();
+  TextColumn get subject => text().withDefault(const Constant(''))();
+  TextColumn get markdownBody => text()();
+  TextColumn get bbcodeHash => text().withDefault(const Constant(''))();
+  IntColumn get updatedAtMs => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, postId};
 }

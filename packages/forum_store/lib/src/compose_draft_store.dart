@@ -6,7 +6,7 @@ import 'package:forum_core/forum_core.dart';
 import 'database.dart';
 import 'tables.dart';
 
-enum ComposeDraftKind { reply, newThread }
+enum ComposeDraftKind { reply, newThread, editPost }
 
 /// Persistent local draft for either a reply (one per thread) or a new thread
 /// (multiple drafts supported per board).
@@ -60,6 +60,10 @@ final class ComposeDraft {
     final ts = (now ?? DateTime.now().toUtc()).microsecondsSinceEpoch;
     return 'newthread:$siteId:$boardId:$ts';
   }
+
+  /// Canonical stable draft ID for editing an existing post (`edit:<siteId>:<postId>`).
+  static String editPostDraftId(String siteId, String postId) =>
+      'edit:$siteId:$postId';
 
   /// Whether this draft contains any meaningful user input worth persisting.
   bool get hasContent =>
@@ -167,6 +171,13 @@ class ComposeDraftStore {
       (row) => row == null ? null : _rowToDraft(row),
     );
   }
+
+  /// Lightweight table-change notification stream (zero active Drift query
+  /// subscription) so callers can refresh draft counts without holding an open
+  /// Drift `watch` query during test teardown.
+  Stream<void> get draftChanges => _db
+      .tableUpdates(TableUpdateQuery.onTable(_db.composeDraftTable))
+      .map((_) {});
 
   /// Loads a single draft by primary key.
   Future<ComposeDraft?> getDraft(String draftId) async {
@@ -371,11 +382,17 @@ class ComposeDraftStore {
     }).toList();
   }
 
-  static String _kindToDb(ComposeDraftKind kind) =>
-      kind == ComposeDraftKind.newThread ? 'newthread' : 'reply';
+  static String _kindToDb(ComposeDraftKind kind) => switch (kind) {
+    ComposeDraftKind.newThread => 'newthread',
+    ComposeDraftKind.editPost => 'editpost',
+    ComposeDraftKind.reply => 'reply',
+  };
 
-  static ComposeDraftKind _kindFromDb(String raw) =>
-      raw == 'newthread' ? ComposeDraftKind.newThread : ComposeDraftKind.reply;
+  static ComposeDraftKind _kindFromDb(String raw) => switch (raw) {
+    'newthread' => ComposeDraftKind.newThread,
+    'editpost' => ComposeDraftKind.editPost,
+    _ => ComposeDraftKind.reply,
+  };
 
   static ComposeDraft _rowToDraft(ComposeDraftRow row) {
     final attachments = <ComposeAttachment>[];

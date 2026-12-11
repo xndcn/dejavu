@@ -68,6 +68,9 @@ class EditorialComposerWorkspace extends ConsumerStatefulWidget {
     super.key,
     this.threadId,
     this.threadTitle = '',
+    this.postId,
+    this.editPage = 1,
+    this.isFirstPostEdit,
     this.initialDraft,
     this.initialTarget,
     this.initialTargetMode = ReplyTargetMode.reply,
@@ -89,6 +92,9 @@ class EditorialComposerWorkspace extends ConsumerStatefulWidget {
   final String boardName;
   final String? threadId;
   final String threadTitle;
+  final String? postId;
+  final int editPage;
+  final bool? isFirstPostEdit;
   final ComposeDraft? initialDraft;
   final ComposeTarget? initialTarget;
   final ReplyTargetMode initialTargetMode;
@@ -120,6 +126,7 @@ class EditorialComposerWorkspaceState
   bool _submittedOrDiscarded = false;
   bool _hasUnsavedChanges = false;
   bool _persistedInStore = false;
+  bool _suppressTextListener = false;
   String _lastSubjectText = '';
   String _lastBodyText = '';
   late final TextEditingController _subjectController;
@@ -146,6 +153,16 @@ class EditorialComposerWorkspaceState
   bool _optimizeImages = true;
 
   DateTime? _lastSavedAt;
+  // Edit-post mode state: dual-track Markdown / BBCode source & existing attachments.
+  bool _bbcodeMode = false;
+  bool _matchedLocalMarkdown = false;
+  String? _serverPrefilledBbcode;
+  String? _matchedLocalMarkdownText;
+  bool _editHydratedFromServer = false;
+  List<ExistingPostAttachment> _existingAttachments =
+      const <ExistingPostAttachment>[];
+  final Set<String> _deletedExistingAids = <String>{};
+  bool _deletingPost = false;
 
   bool _submitting = false;
   String? _submitError;
@@ -155,6 +172,12 @@ class EditorialComposerWorkspaceState
   Timer? _cooldownTimer;
 
   bool get isNewThread => widget.kind == ComposeDraftKind.newThread;
+  bool get isEditPost => widget.kind == ComposeDraftKind.editPost;
+  bool get isEditingFirstPost =>
+      isEditPost && (_formSpec?.isFirstPost ?? widget.isFirstPostEdit ?? false);
+  bool get showsSubjectRow => isNewThread || isEditingFirstPost;
+  String get _effectiveEditPostId =>
+      (widget.postId ?? widget.initialDraft?.target?.postId ?? '').trim();
 
   /// Updates the reply/quote target in-place without disturbing the user's
   /// already-typed Markdown body.
@@ -225,7 +248,9 @@ class EditorialComposerWorkspaceState
     final draft = widget.initialDraft;
     _draftId =
         draft?.id ??
-        (isNewThread
+        (isEditPost
+            ? ComposeDraft.editPostDraftId(_siteId, _effectiveEditPostId)
+            : isNewThread
             ? ComposeDraft.newThreadDraftId(_siteId, widget.boardId)
             : ComposeDraft.replyDraftId(_siteId, widget.threadId ?? ''));
     _createdAt = draft?.createdAt ?? DateTime.now().toUtc();
@@ -236,7 +261,16 @@ class EditorialComposerWorkspaceState
     _bodyController.text = draft?.markdownBody ?? '';
     _lastSubjectText = _subjectController.text;
     _lastBodyText = _bodyController.text;
-    _target = widget.initialTarget ?? draft?.target;
+    _target = isEditPost
+        ? (draft?.target ??
+              (_effectiveEditPostId.isNotEmpty
+                  ? ComposeTarget(
+                      postId: _effectiveEditPostId,
+                      authorName: '',
+                      floor: widget.isFirstPostEdit == true ? 1 : null,
+                    )
+                  : null))
+        : (widget.initialTarget ?? draft?.target);
     _targetMode = widget.initialTarget != null
         ? widget.initialTargetMode
         : (draft?.targetMode ?? widget.initialTargetMode);
@@ -249,6 +283,15 @@ class EditorialComposerWorkspaceState
     _formSpec = null;
     _formError = null;
     _submitError = null;
+    _bbcodeMode = false;
+    _matchedLocalMarkdown = false;
+    _serverPrefilledBbcode = null;
+    _matchedLocalMarkdownText = null;
+    _editHydratedFromServer =
+        isEditPost && draft != null && draft.markdownBody.trim().isNotEmpty;
+    _existingAttachments = const <ExistingPostAttachment>[];
+    _deletedExistingAids.clear();
+    _deletingPost = false;
   }
 
   @override
@@ -261,6 +304,7 @@ class EditorialComposerWorkspaceState
         oldWidget.kind != widget.kind ||
         oldWidget.boardId != widget.boardId ||
         oldWidget.threadId != widget.threadId ||
+        oldWidget.postId != widget.postId ||
         (oldWidget.initialDraft?.id != widget.initialDraft?.id &&
             widget.initialDraft?.id != _draftId);
     final hydratedLateDraft =
@@ -318,6 +362,7 @@ class EditorialComposerWorkspaceState
   }
 
   void _onTextChanged() {
+    if (_suppressTextListener) return;
     final subjectChanged = _subjectController.text != _lastSubjectText;
     final bodyChanged = _bodyController.text != _lastBodyText;
     if (!subjectChanged && !bodyChanged) return;
@@ -389,7 +434,17 @@ class EditorialComposerWorkspaceState
 
   Future<void> _loadFormSpec() async {
     final adapter = ref.read(forumAdapterProvider);
-    if (adapter is! WritableForumAdapter) return;
+    if (isEditPost) {
+      if (adapter is! EditableForumAdapter) {
+        setState(() {
+          _loadingForm = false;
+          _formError = '当前论坛适配器暂不支持编辑帖子';
+        });
+        return;
+      }
+    } else if (adapter is! WritableForumAdapter) {
+      return;
+    }
     if (!mounted) return;
     _formSpecCancel?.cancel();
     final gen = ++_formSpecRequestGen;
@@ -401,16 +456,43 @@ class EditorialComposerWorkspaceState
       _isOffline = false;
     });
     try {
-      final spec = isNewThread
-          ? await adapter.prepareNewThread(widget.boardId, cancellation: cancel)
-          : await adapter.prepareReply(
-              widget.threadId ?? '',
-              boardId: widget.boardId,
-              targetPostId: _target?.postId,
-              mode: _target != null ? _targetMode : null,
-              cancellation: cancel,
-            );
+      final ComposeFormSpec spec;
+      if (isEditPost) {
+        final editable = adapter as EditableForumAdapter;
+        spec = await editable.prepareEditPost(
+          threadId: widget.threadId ?? '',
+          postId: _effectiveEditPostId,
+          boardId: widget.boardId.isNotEmpty ? widget.boardId : null,
+          page: widget.editPage,
+          cancellation: cancel,
+        );
+      } else {
+        final writable = adapter as WritableForumAdapter;
+        spec = isNewThread
+            ? await writable.prepareNewThread(
+                widget.boardId,
+                cancellation: cancel,
+              )
+            : await writable.prepareReply(
+                widget.threadId ?? '',
+                boardId: widget.boardId,
+                targetPostId: _target?.postId,
+                mode: _target != null ? _targetMode : null,
+                cancellation: cancel,
+              );
+      }
       if (!mounted || gen != _formSpecRequestGen || cancel.isCancelled) return;
+
+      AuthoredPostSource? localSource;
+      if (isEditPost && _effectiveEditPostId.isNotEmpty) {
+        try {
+          localSource = await ref
+              .read(myActivityStoreProvider)
+              .getAuthoredSource(_siteId, _effectiveEditPostId);
+        } catch (_) {}
+      }
+      if (!mounted || gen != _formSpecRequestGen || cancel.isCancelled) return;
+
       setState(() {
         _formSpec = spec;
         _loadingForm = false;
@@ -420,6 +502,59 @@ class EditorialComposerWorkspaceState
             spec.defaultWatchReplies &&
             !_options.watchReplies) {
           _options = _options.copyWith(watchReplies: true);
+        }
+        if (isEditPost) {
+          _existingAttachments = spec.existingAttachments;
+          final serverBbcode = spec.prefilledMessage ?? '';
+          _serverPrefilledBbcode = serverBbcode;
+          final serverHash = MyActivityStore.normalizeAndHashBbcode(
+            serverBbcode,
+          );
+          final matchedLocal =
+              localSource != null &&
+              localSource.markdownBody.trim().isNotEmpty &&
+              (localSource.bbcodeHash.isEmpty ||
+                  localSource.bbcodeHash == serverHash);
+          _matchedLocalMarkdown = matchedLocal;
+          _matchedLocalMarkdownText = matchedLocal
+              ? localSource.markdownBody
+              : null;
+
+          if (!_editHydratedFromServer) {
+            _editHydratedFromServer = true;
+            _bbcodeMode = !matchedLocal;
+            _suppressTextListener = true;
+            try {
+              if (spec.initialSubject != null &&
+                  _subjectController.text.trim().isEmpty) {
+                _subjectController.text = spec.initialSubject!;
+                _lastSubjectText = _subjectController.text;
+              }
+              if (_selectedTypeId == null && spec.initialTypeId != null) {
+                _selectedTypeId = spec.initialTypeId;
+              }
+              if (spec.initialOptions != null && widget.initialDraft == null) {
+                _options = spec.initialOptions!;
+              }
+              final nextBody = matchedLocal
+                  ? localSource.markdownBody
+                  : serverBbcode;
+              _bodyController.text = nextBody;
+              _lastBodyText = nextBody;
+              _hasUnsavedChanges = false;
+            } finally {
+              _suppressTextListener = false;
+            }
+          } else {
+            // Restored from an edit draft: infer BBCode mode if body contains raw BBCode tags
+            if (!matchedLocal &&
+                RegExp(
+                  r'\[(?:b|i|u|url|img|quote|code|color|size|attachimg|list)\b',
+                  caseSensitive: false,
+                ).hasMatch(_bodyController.text)) {
+              _bbcodeMode = true;
+            }
+          }
         }
       });
     } on NetworkException {
@@ -438,7 +573,7 @@ class EditorialComposerWorkspaceState
       if (!mounted || gen != _formSpecRequestGen || cancel.isCancelled) return;
       setState(() {
         _loadingForm = false;
-        _formError = '准备发帖表单失败：$e';
+        _formError = isEditPost ? '加载编辑表单失败：$e' : '准备发帖表单失败：$e';
       });
     }
   }
@@ -619,6 +754,193 @@ class EditorialComposerWorkspaceState
     }
   }
 
+  void _toggleDeleteExistingAttachment(String aid) {
+    setState(() {
+      if (_deletedExistingAids.contains(aid)) {
+        _deletedExistingAids.remove(aid);
+      } else {
+        _deletedExistingAids.add(aid);
+      }
+      _hasUnsavedChanges = true;
+    });
+  }
+
+  void _insertExistingAttachmentIntoBody(ExistingPostAttachment att) {
+    final token = _bbcodeMode
+        ? (att.isImage
+              ? '[attachimg]${att.aid}[/attachimg]'
+              : '[attach]${att.aid}[/attach]')
+        : '![${att.filename}](attach:${att.aid})';
+    final sel = _bodyController.selection;
+    final text = _bodyController.text;
+    final pos = sel.isValid && sel.start >= 0 ? sel.start : text.length;
+    final next = '${text.substring(0, pos)}$token${text.substring(pos)}';
+    _bodyController.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: pos + token.length),
+    );
+    _bodyFocus.requestFocus();
+  }
+
+  void _switchEditSourceMode(bool toBbcode) {
+    if (!isEditPost || _bbcodeMode == toBbcode) return;
+    setState(() {
+      _bbcodeMode = toBbcode;
+      _suppressTextListener = true;
+      try {
+        if (toBbcode && _serverPrefilledBbcode != null && !_hasUnsavedChanges) {
+          _bodyController.text = _serverPrefilledBbcode!;
+          _lastBodyText = _bodyController.text;
+        } else if (!toBbcode &&
+            _matchedLocalMarkdownText != null &&
+            !_hasUnsavedChanges) {
+          _bodyController.text = _matchedLocalMarkdownText!;
+          _lastBodyText = _bodyController.text;
+        }
+      } finally {
+        _suppressTextListener = false;
+      }
+    });
+  }
+
+  Future<void> _confirmDeletePost() async {
+    if (!isEditPost || _submitting || _deletingPost) return;
+    final adapter = ref.read(forumAdapterProvider);
+    if (adapter is! EditableForumAdapter) return;
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final firstPost = isEditingFirstPost;
+    final confirmed = await showEditorialAdaptiveSheet<bool>(
+      context: context,
+      desktopMaxWidth: 400,
+      builder: (sheetCtx, isDialog) => EditorialSheetContainer(
+        title: firstPost ? '确认删除此主题？' : '确认删除此楼回帖？',
+        subtitle: '操作将直接提交至 4D4Y 服务端且无法撤销',
+        isDialog: isDialog,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              firstPost
+                  ? '仅无回复的主题允许删除。确认后将向 4D4Y 提交删除请求并清除本机对应编辑草稿。'
+                  : '确认后将向 4D4Y 删除本条回帖（pid=$_effectiveEditPostId）并同步移除本机草稿与发言镜像记录。',
+              style: type.readingBody.copyWith(
+                fontSize: 13.5,
+                color: tokens.inkSecondary,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: <Widget>[
+                EditorialButton(
+                  label: '取消',
+                  variant: EditorialButtonVariant.subtle,
+                  onPressed: () => Navigator.of(sheetCtx).pop(false),
+                ),
+                const SizedBox(width: 8),
+                EditorialButton(
+                  key: const Key('composer_confirm_delete_post_btn'),
+                  label: firstPost ? '确认删除主题' : '确认删除回帖',
+                  icon: FLucideIcons.trash2,
+                  variant: EditorialButtonVariant.primary,
+                  onPressed: () => Navigator.of(sheetCtx).pop(true),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final cancel = _ComposeCancellation();
+    _activeCancellation = cancel;
+    setState(() {
+      _deletingPost = true;
+      _submitting = true;
+      _submitError = null;
+    });
+    try {
+      final spec =
+          _formSpec ??
+          await adapter.prepareEditPost(
+            threadId: widget.threadId ?? '',
+            postId: _effectiveEditPostId,
+            boardId: widget.boardId.isNotEmpty ? widget.boardId : null,
+            page: widget.editPage,
+            cancellation: cancel,
+          );
+      final result = await adapter.editPost(
+        EditPostRequest(
+          boardId: spec.boardId ?? widget.boardId,
+          threadId: widget.threadId ?? '',
+          postId: _effectiveEditPostId,
+          page: spec.page ?? widget.editPage,
+          subject: _subjectController.text.trim(),
+          typeId: _selectedTypeId,
+          body: _bodyController.text.trim(),
+          formSpec: spec,
+          options: _options,
+          deletePost: true,
+        ),
+        cancellation: cancel,
+      );
+      _submittedOrDiscarded = true;
+      _hasUnsavedChanges = false;
+      _persistedInStore = false;
+      _lastSavedAt = null;
+      widget.onDraftSaved?.call(null);
+      await _draftStore.deleteDraft(_draftId);
+      await _imageProcessor.cleanupDraftFiles(_draftId);
+      final activityStore = ref.read(myActivityStoreProvider);
+      await activityStore.deleteAuthoredSource(_siteId, _effectiveEditPostId);
+      if (firstPost && (widget.threadId?.isNotEmpty ?? false)) {
+        await activityStore.removeMirroredThread(_siteId, widget.threadId!);
+      } else {
+        await activityStore.removeMirroredPost(_siteId, _effectiveEditPostId);
+      }
+      unawaited(HapticFeedback.mediumImpact());
+      if (!mounted) return;
+      setState(() {
+        _deletingPost = false;
+        _submitting = false;
+      });
+      widget.onSubmitted?.call(
+        PostSubmitResult(
+          threadId: result.threadId.isNotEmpty
+              ? result.threadId
+              : (widget.threadId ?? ''),
+          postId: _effectiveEditPostId,
+          boardId: result.boardId ?? spec.boardId ?? widget.boardId,
+          page: result.page ?? spec.page ?? widget.editPage,
+          redirectUrl: result.redirectUrl,
+          message: result.message ?? (firstPost ? '主题已删除' : '回帖已删除'),
+          deleted: true,
+        ),
+      );
+    } on ForumException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _deletingPost = false;
+        _submitting = false;
+        _submitError = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _deletingPost = false;
+        _submitting = false;
+        _submitError = '删除失败：$e';
+      });
+    } finally {
+      if (_activeCancellation == cancel) {
+        _activeCancellation = null;
+      }
+    }
+  }
+
   Future<void> _submit() async {
     if (_submitting || _cooldownSeconds > 0) return;
     if (_isOffline) {
@@ -627,27 +949,37 @@ class EditorialComposerWorkspaceState
     }
 
     final adapter = ref.read(forumAdapterProvider);
-    if (adapter is! WritableForumAdapter) {
+    if (isEditPost) {
+      if (adapter is! EditableForumAdapter) {
+        setState(() => _submitError = '当前论坛适配器未启用编辑能力');
+        return;
+      }
+    } else if (adapter is! WritableForumAdapter) {
       setState(() => _submitError = '当前论坛适配器未启用发帖能力');
       return;
     }
 
     final subject = _subjectController.text.trim();
-    final markdown = _bodyController.text.trim();
+    final rawBody = _bodyController.text.trim();
     final minChars = _formSpec?.minChars ?? 5;
+    final keptExistingCount = _existingAttachments
+        .where((a) => !_deletedExistingAids.contains(a.aid))
+        .length;
 
-    if (isNewThread && subject.isEmpty) {
+    if (showsSubjectRow && subject.isEmpty) {
       setState(() => _submitError = '请先填写主题标题');
       _subjectFocus.requestFocus();
       return;
     }
-    if (isNewThread &&
+    if (showsSubjectRow &&
         (_formSpec?.typeRequired ?? false) &&
         (_selectedTypeId == null || _selectedTypeId!.isEmpty)) {
       setState(() => _submitError = '该版块必须选择主题分类后才能发布');
       return;
     }
-    if (markdown.runes.length < minChars && _attachments.isEmpty) {
+    if (rawBody.runes.length < minChars &&
+        _attachments.isEmpty &&
+        keptExistingCount == 0) {
       setState(() => _submitError = '正文至少需要 $minChars 个字符');
       _bodyFocus.requestFocus();
       return;
@@ -663,22 +995,44 @@ class EditorialComposerWorkspaceState
     try {
       // Ensure we have a fresh form spec matching current target.
       var spec = _formSpec;
-      spec ??= isNewThread
-          ? await adapter.prepareNewThread(widget.boardId, cancellation: cancel)
-          : await adapter.prepareReply(
-              widget.threadId ?? '',
-              boardId: widget.boardId,
-              targetPostId: _target?.postId,
-              mode: _target != null ? _targetMode : null,
-              cancellation: cancel,
-            );
+      if (spec == null) {
+        if (isEditPost) {
+          spec = await (adapter as EditableForumAdapter).prepareEditPost(
+            threadId: widget.threadId ?? '',
+            postId: _effectiveEditPostId,
+            boardId: widget.boardId.isNotEmpty ? widget.boardId : null,
+            page: widget.editPage,
+            cancellation: cancel,
+          );
+        } else {
+          final writable = adapter as WritableForumAdapter;
+          spec = isNewThread
+              ? await writable.prepareNewThread(
+                  widget.boardId,
+                  cancellation: cancel,
+                )
+              : await writable.prepareReply(
+                  widget.threadId ?? '',
+                  boardId: widget.boardId,
+                  targetPostId: _target?.postId,
+                  mode: _target != null ? _targetMode : null,
+                  cancellation: cancel,
+                );
+        }
+      }
       if (mounted) {
         setState(() => _formSpec = spec);
       }
 
-      // Upload any attachments not yet uploaded (preserving already-uploaded aids on retry).
+      // Upload any newly staged attachments not yet uploaded.
+      final writableAdapter = adapter as WritableForumAdapter;
       final localToAid = <String, String>{};
       final attachDescs = <String, String>{};
+      // Include kept existing attachment IDs so `attach:<aid>` maps cleanly in Markdown mode.
+      for (final existing in _existingAttachments) {
+        if (_deletedExistingAids.contains(existing.aid)) continue;
+        localToAid[existing.aid] = existing.aid;
+      }
       for (var i = 0; i < _attachments.length; i++) {
         if (cancel.isCancelled) {
           throw const NetworkException('上传已取消');
@@ -711,14 +1065,14 @@ class EditorialComposerWorkspaceState
             ? 'image/gif'
             : 'image/jpeg';
         try {
-          final uploaded = await adapter.uploadImage(
+          final uploaded = await writableAdapter.uploadImage(
             UploadImageRequest(
               filename: att.filename,
               bytes: bytes,
               mimeType: mime,
               uploadUid: spec.uploadUid!,
               uploadHash: spec.uploadHash!,
-              boardId: widget.boardId,
+              boardId: spec.boardId ?? widget.boardId,
               threadId: widget.threadId,
             ),
             cancellation: cancel,
@@ -743,7 +1097,6 @@ class EditorialComposerWorkspaceState
           _updateAttachment(att.localId, att);
           localToAid[att.localId] = uploaded.aid;
           attachDescs[uploaded.aid] = att.description;
-          // Persist uploaded aid immediately so any subsequent error never loses it.
           unawaited(_persistDraftNow(silent: true));
         } catch (uploadErr) {
           _updateAttachment(
@@ -759,38 +1112,145 @@ class EditorialComposerWorkspaceState
         }
       }
 
-      // Compile Markdown to Discuz! 7.2 BBCode with resolved aids.
-      final compiled = MarkdownComposeCompiler.compileToBbcode(
-        markdown,
-        localIdToAid: localToAid,
-      );
+      // Compile Markdown -> BBCode unless editing in raw BBCode safe mode.
+      String finalBbcode;
+      if (isEditPost && _bbcodeMode) {
+        finalBbcode = rawBody;
+        // Resolve any newly inserted `attach:<localId>` placeholders if user added images in BBCode mode.
+        for (final entry in localToAid.entries) {
+          finalBbcode = finalBbcode.replaceAll(
+            RegExp('!\\[[^\\]]*\\]\\(attach:${RegExp.escape(entry.key)}\\)'),
+            '[attachimg]${entry.value}[/attachimg]',
+          );
+        }
+        // Strip deleted existing attachment tags cleanly so dead `[attachimg]aid[/attachimg]` aren't left behind.
+        for (final delAid in _deletedExistingAids) {
+          finalBbcode = finalBbcode.replaceAll(
+            RegExp(
+              '\\[attach(?:img)?\\]$delAid\\[/attach(?:img)?\\]',
+              caseSensitive: false,
+            ),
+            '',
+          );
+        }
+        finalBbcode = finalBbcode.trim();
+      } else {
+        var mdSource = rawBody;
+        for (final delAid in _deletedExistingAids) {
+          mdSource = mdSource.replaceAll(
+            RegExp('!\\[[^\\]]*\\]\\(attach:$delAid\\)'),
+            '',
+          );
+        }
+        final compiled = MarkdownComposeCompiler.compileToBbcode(
+          mdSource.trim(),
+          localIdToAid: localToAid,
+        );
+        finalBbcode = compiled.bbcode;
+      }
 
-      final result = isNewThread
-          ? await adapter.createThread(
-              CreateThreadRequest(
-                boardId: widget.boardId,
-                title: subject,
-                body: compiled.bbcode,
-                typeId: _selectedTypeId,
-                formSpec: spec,
-                attachmentDescriptions: attachDescs,
-                options: _options,
-              ),
-              cancellation: cancel,
-            )
-          : await adapter.createReply(
-              ReplyRequest(
-                threadId: widget.threadId ?? '',
-                boardId: widget.boardId,
-                body: compiled.bbcode,
-                target: _target,
-                targetMode: _targetMode,
-                formSpec: spec,
-                attachmentDescriptions: attachDescs,
-                options: _options,
-              ),
-              cancellation: cancel,
-            );
+      final PostSubmitResult result;
+      if (isEditPost) {
+        final editable = adapter as EditableForumAdapter;
+        result = await editable.editPost(
+          EditPostRequest(
+            boardId: spec.boardId ?? widget.boardId,
+            threadId: widget.threadId ?? '',
+            postId: _effectiveEditPostId,
+            page: spec.page ?? widget.editPage,
+            subject: isEditingFirstPost ? subject : '',
+            typeId: isEditingFirstPost ? _selectedTypeId : null,
+            body: finalBbcode,
+            formSpec: spec,
+            attachmentDescriptions: attachDescs,
+            deleteAttachmentIds: _deletedExistingAids.toList(growable: false),
+            options: _options,
+          ),
+          cancellation: cancel,
+        );
+      } else if (isNewThread) {
+        result = await writableAdapter.createThread(
+          CreateThreadRequest(
+            boardId: widget.boardId,
+            title: subject,
+            body: finalBbcode,
+            typeId: _selectedTypeId,
+            formSpec: spec,
+            attachmentDescriptions: attachDescs,
+            options: _options,
+          ),
+          cancellation: cancel,
+        );
+      } else {
+        result = await writableAdapter.createReply(
+          ReplyRequest(
+            threadId: widget.threadId ?? '',
+            boardId: widget.boardId,
+            body: finalBbcode,
+            target: _target,
+            targetMode: _targetMode,
+            formSpec: spec,
+            attachmentDescriptions: attachDescs,
+            options: _options,
+          ),
+          cancellation: cancel,
+        );
+      }
+
+      // Persist local Markdown source for lossless future re-editing.
+      final activityStore = ref.read(myActivityStoreProvider);
+      final savedPid = isEditPost ? _effectiveEditPostId : result.postId;
+      if (savedPid != null && savedPid.isNotEmpty) {
+        if (isEditPost && _bbcodeMode) {
+          // Edited in raw BBCode -> invalidate stale Markdown source so next edit stays safe in BBCode.
+          await activityStore.deleteAuthoredSource(_siteId, savedPid);
+        } else {
+          // Rewrite local attachment ids -> remote aids in saved Markdown source.
+          var persistedMd = rawBody;
+          for (final entry in localToAid.entries) {
+            if (entry.key != entry.value) {
+              persistedMd = persistedMd.replaceAll(
+                'attach:${entry.key}',
+                'attach:${entry.value}',
+              );
+            }
+          }
+          await activityStore.saveAuthoredSource(
+            siteId: _siteId,
+            postId: savedPid,
+            threadId: result.threadId.isNotEmpty
+                ? result.threadId
+                : (widget.threadId ?? ''),
+            subject: showsSubjectRow ? subject : '',
+            markdownBody: persistedMd,
+            bbcodeHash: MyActivityStore.normalizeAndHashBbcode(finalBbcode),
+          );
+        }
+      }
+      if (isEditPost) {
+        if (isEditingFirstPost &&
+            subject.isNotEmpty &&
+            (widget.threadId?.isNotEmpty ?? false)) {
+          await activityStore.updateMirroredThreadTitle(
+            _siteId,
+            widget.threadId!,
+            subject,
+          );
+        } else if (!isEditingFirstPost && _effectiveEditPostId.isNotEmpty) {
+          final plainExcerpt = finalBbcode
+              .replaceAll(RegExp(r'\[/?[^\]]+\]'), ' ')
+              .replaceAll(RegExp(r'\s+'), ' ')
+              .trim();
+          final clipped = plainExcerpt.length > 100
+              ? '${plainExcerpt.substring(0, 100)}…'
+              : plainExcerpt;
+          await activityStore.updateMirroredPostExcerpt(
+            _siteId,
+            _effectiveEditPostId,
+            clipped,
+          );
+        }
+      }
 
       // Success: remove draft & staged image files cleanly.
       _submittedOrDiscarded = true;
@@ -832,7 +1292,7 @@ class EditorialComposerWorkspaceState
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _submitError = '发送失败：$e';
+        _submitError = isEditPost ? '保存修改失败：$e' : '发送失败：$e';
       });
       unawaited(_persistDraftNow(silent: true));
     } finally {
@@ -872,7 +1332,7 @@ class EditorialComposerWorkspaceState
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Text(
-              '如果稍后还想继续编辑，可直接收起书写坞，草稿会自动保存在「我的 → 足迹 → 本地草稿」。',
+              '如果稍后还想继续编辑，可直接收起书写坞，草稿会自动保存在「我的 → 发言 → 本地草稿」。',
               style: type.readingBody.copyWith(
                 fontSize: 13.5,
                 color: tokens.inkSecondary,
@@ -949,7 +1409,7 @@ class EditorialComposerWorkspaceState
                   value: _options.watchReplies,
                   onChanged: (v) => update(_options.copyWith(watchReplies: v)),
                 ),
-                if (isNewThread)
+                if (showsSubjectRow)
                   _OptionRow(
                     label: '倒序看帖',
                     value: _options.reverseOrder,
@@ -978,17 +1438,38 @@ class EditorialComposerWorkspaceState
 
   Widget _buildPreviewCanvas(DejavuThemeTokens tokens, DejavuTypography type) {
     final settings = ref.watch(appSettingsProvider);
+    final previewAttachments = <ComposeAttachment>[
+      ..._attachments,
+      for (final ex in _existingAttachments)
+        if (!_deletedExistingAids.contains(ex.aid) &&
+            ex.isImage &&
+            ex.thumbnailUrl != null &&
+            ex.thumbnailUrl!.isNotEmpty)
+          ComposeAttachment(
+            localId: ex.aid,
+            filePath: ex.thumbnailUrl!,
+            filename: ex.filename,
+            sizeBytes: 0,
+            remoteAid: ex.aid,
+            status: ComposeAttachmentStatus.uploaded,
+          ),
+    ];
+    final previewSource = (isEditPost && _bbcodeMode)
+        ? _bbcodeToPreviewMarkdown(_bodyController.text)
+        : _bodyController.text;
     final compiled = MarkdownComposeCompiler.compileToContent(
-      _bodyController.text,
-      target: _target,
+      previewSource,
+      target: isEditPost ? null : _target,
       mode: _targetMode,
-      attachments: _attachments,
+      attachments: previewAttachments,
       threadId: widget.threadId,
     );
     if (compiled.content.isEmpty) {
       return Center(
         child: Text(
-          '尚无正文内容 · 切换至「撰写」开始输入 Markdown',
+          isEditPost && _bbcodeMode
+              ? '尚无正文内容 · 切换至「撰写」编辑 BBCode 源码'
+              : '尚无正文内容 · 切换至「撰写」开始输入 Markdown',
           style: type.uiLabel.copyWith(color: tokens.inkMuted),
         ),
       );
@@ -1003,7 +1484,8 @@ class EditorialComposerWorkspaceState
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              if (isNewThread && _subjectController.text.trim().isNotEmpty) ...[
+              if (showsSubjectRow &&
+                  _subjectController.text.trim().isNotEmpty) ...[
                 Text(
                   _subjectController.text.trim(),
                   style: type.threadHeroTitle,
@@ -1069,12 +1551,15 @@ class EditorialComposerWorkspaceState
   }
 
   Widget _buildEditorField(DejavuThemeTokens tokens, DejavuTypography type) {
-    final hint = isNewThread
+    final hint = isEditPost
+        ? (_bbcodeMode
+              ? '正在以 BBCode 无损模式编辑原帖正文（保留既有标签与排版）…'
+              : '正在以 Markdown 模式编辑原帖正文…')
+        : isNewThread
         ? '正文支持 Markdown（加粗、引用、代码块、链接与配图）…'
         : (_target != null
               ? '回复 ${_target!.authorName}…（支持 Markdown）'
               : '写下你的回复…（支持 Markdown，Ctrl+Enter 发送）');
-
     final field = Focus(
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent &&
@@ -1267,16 +1752,21 @@ class EditorialComposerWorkspaceState
     final minChars = _formSpec?.minChars ?? 5;
     final bodyLen = _bodyController.text.trim().runes.length;
     final needsType =
-        isNewThread &&
+        showsSubjectRow &&
         (_formSpec?.typeRequired ?? false) &&
         (_selectedTypeId == null || _selectedTypeId!.isEmpty);
+    final keptExistingCount = _existingAttachments
+        .where((a) => !_deletedExistingAids.contains(a.aid))
+        .length;
     final canSend =
         !_submitting &&
+        !(isEditPost && _loadingForm && !_editHydratedFromServer) &&
         _cooldownSeconds == 0 &&
         !needsType &&
-        (!isNewThread || _subjectController.text.trim().isNotEmpty) &&
-        (bodyLen >= minChars || _attachments.isNotEmpty);
-
+        (!showsSubjectRow || _subjectController.text.trim().isNotEmpty) &&
+        (bodyLen >= minChars ||
+            _attachments.isNotEmpty ||
+            keptExistingCount > 0);
     final trailingToolbar = <Widget>[
       if (widget.onMinimize != null)
         _SmallIconAction(
@@ -1365,7 +1855,11 @@ class EditorialComposerWorkspaceState
         Divider(height: 1, color: tokens.borderSubtle),
 
         // New-thread subject + category row
-        if (isNewThread) ...<Widget>[
+        // Edit-post dual-track source banner (Markdown lossless vs BBCode safe mode)
+        if (isEditPost) _buildEditSourceBanner(tokens, type),
+
+        // New-thread or first-post-edit subject + category row
+        if (showsSubjectRow) ...<Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
             child: Center(
@@ -1407,7 +1901,7 @@ class EditorialComposerWorkspaceState
         ],
 
         // Structured Reply ↔ Quote target bar
-        if (!isNewThread && _target != null)
+        if (!isNewThread && !isEditPost && _target != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
             child: EditorialReplyTargetBar(
@@ -1452,6 +1946,40 @@ class EditorialComposerWorkspaceState
               actionLabel: '重连',
               onAction: _loadFormSpec,
               wrapActionOnNarrow: true,
+            ),
+          ),
+        if (isEditPost && _loadingForm && !_editHydratedFromServer)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: tokens.bgSubtle,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                border: Border.all(color: tokens.borderSubtle),
+              ),
+              child: Row(
+                children: <Widget>[
+                  SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 1.6,
+                      color: tokens.accentPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '正在读取 4D4Y 原帖内容与附件列表…',
+                      style: type.uiLabel.copyWith(
+                        fontSize: 12,
+                        color: tokens.inkSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         if (_formError != null)
@@ -1519,6 +2047,11 @@ class EditorialComposerWorkspaceState
             },
           ),
 
+        // Existing server attachments bar (edit-post mode: mark/undo delete or insert tag)
+        if (isEditPost && _existingAttachments.isNotEmpty) ...<Widget>[
+          Divider(height: 1, color: tokens.borderSubtle),
+          _buildExistingAttachmentsBar(tokens, type),
+        ],
         // Attachment strip (when attachments exist or in expanded/newThread mode)
         if (_attachments.isNotEmpty) ...<Widget>[
           Divider(height: 1, color: tokens.borderSubtle),
@@ -1598,19 +2131,37 @@ class EditorialComposerWorkspaceState
                     tooltip: '发帖选项（签名/关注回复等）',
                     onTap: _openOptionsSheet,
                   ),
-                  _SmallIconAction(
-                    icon: FLucideIcons.trash2,
-                    tooltip: '丢弃草稿',
-                    onTap: _confirmDiscard,
-                  ),
+                  if (isEditPost && (_persistedInStore || _hasUnsavedChanges))
+                    _SmallIconAction(
+                      key: const Key('composer_discard_edit_draft_btn'),
+                      icon: FLucideIcons.rotateCcw,
+                      tooltip: '放弃本次编辑草稿',
+                      onTap: _confirmDiscard,
+                    ),
+                  if (isEditPost && (_formSpec?.canDelete ?? false))
+                    _SmallIconAction(
+                      key: const Key('composer_delete_post_btn'),
+                      icon: FLucideIcons.trash2,
+                      tooltip: isEditingFirstPost
+                          ? '删除此主题（需二次确认）'
+                          : '删除此楼回帖（需二次确认）',
+                      color: tokens.semanticDanger,
+                      onTap: _confirmDeletePost,
+                    )
+                  else if (!isEditPost)
+                    _SmallIconAction(
+                      icon: FLucideIcons.trash2,
+                      tooltip: '丢弃草稿',
+                      onTap: _confirmDiscard,
+                    ),
                   const SizedBox(width: 6),
                   if (_submitting)
                     EditorialButton(
-                      label: '取消发送',
+                      label: _deletingPost ? '删除中…' : '取消发送',
                       icon: FLucideIcons.square,
                       variant: EditorialButtonVariant.subtle,
                       compact: true,
-                      onPressed: _cancelActiveSubmit,
+                      onPressed: _deletingPost ? null : _cancelActiveSubmit,
                     )
                   else
                     EditorialButton(
@@ -1619,8 +2170,14 @@ class EditorialComposerWorkspaceState
                           ? '暂存离线草稿'
                           : _cooldownSeconds > 0
                           ? '冷却 ${_cooldownSeconds}s'
+                          : isEditPost
+                          ? '保存修改'
                           : (isNewThread ? '发布主题' : '发送回复'),
-                      icon: _isOffline ? FLucideIcons.save : FLucideIcons.send,
+                      icon: _isOffline
+                          ? FLucideIcons.save
+                          : (isEditPost
+                                ? FLucideIcons.check
+                                : FLucideIcons.send),
                       compact: true,
                       onPressed: (_isOffline || canSend) ? _submit : null,
                     ),
@@ -1639,18 +2196,276 @@ class EditorialComposerWorkspaceState
     final s = dt.second.toString().padLeft(2, '0');
     return '$h:$m:$s';
   }
+
+  Widget _buildEditSourceBanner(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+  ) {
+    final isMd = !_bbcodeMode;
+    final bg = isMd ? tokens.semanticPositiveSoft : tokens.semanticWarningSoft;
+    final fg = isMd ? tokens.semanticPositive : tokens.semanticWarning;
+    final message = isMd
+        ? (_matchedLocalMarkdown
+              ? '已命中本机 Markdown 源码 · 保存时将无损编译为 BBCode'
+              : 'Markdown 撰写模式 · 保存时将编译为 Discuz BBCode')
+        : 'BBCode 无损保护模式 · 保留原帖标签与排印，支持增删附图';
+    return Container(
+      key: const Key('composer_edit_source_banner'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: bg,
+        border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(
+            isMd ? FLucideIcons.fileCode : FLucideIcons.shieldCheck,
+            size: 13.5,
+            color: fg,
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: type.uiLabel.copyWith(fontSize: 11.5, color: fg),
+            ),
+          ),
+          const SizedBox(width: 8),
+          InkWell(
+            key: const Key('composer_toggle_source_mode_btn'),
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+            onTap: () => _switchEditSourceMode(!_bbcodeMode),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: tokens.bgSurface,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+                border: Border.all(color: tokens.borderSubtle),
+              ),
+              child: Text(
+                isMd ? '切到 BBCode' : '切到 Markdown',
+                style: type.metaMono.copyWith(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.inkPrimary,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildExistingAttachmentsBar(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+  ) {
+    final delCount = _deletedExistingAids.length;
+    return Container(
+      key: const Key('composer_existing_attachments_bar'),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      color: tokens.bgCanvas,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Flexible(
+                child: Text(
+                  '原帖既有附件 (${_existingAttachments.length})',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.microCaps.copyWith(color: tokens.inkMuted),
+                ),
+              ),
+              if (delCount > 0) ...<Widget>[
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    '保存时将删除 $delCount 项',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: type.metaMono.copyWith(
+                      fontSize: 10.5,
+                      color: tokens.semanticDanger,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: <Widget>[
+                for (final att in _existingAttachments) ...<Widget>[
+                  Builder(
+                    builder: (context) {
+                      final markedDel = _deletedExistingAids.contains(att.aid);
+                      return Container(
+                        key: Key('existing_att_chip_${att.aid}'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: markedDel
+                              ? tokens.semanticDangerSoft
+                              : tokens.bgSurface,
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rSm,
+                          ),
+                          border: Border.all(
+                            color: markedDel
+                                ? tokens.semanticDangerBorder
+                                : tokens.borderSubtle,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              att.isImage
+                                  ? FLucideIcons.image
+                                  : FLucideIcons.paperclip,
+                              size: 13,
+                              color: markedDel
+                                  ? tokens.semanticDanger
+                                  : tokens.accentPrimary,
+                            ),
+                            const SizedBox(width: 5),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 160),
+                              child: Text(
+                                att.filename,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type.uiLabel.copyWith(
+                                  fontSize: 11.5,
+                                  color: markedDel
+                                      ? tokens.semanticDanger
+                                      : tokens.inkPrimary,
+                                  decoration: markedDel
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                ),
+                              ),
+                            ),
+                            if (!markedDel) ...<Widget>[
+                              const SizedBox(width: 4),
+                              Tooltip(
+                                message: '插入到光标处',
+                                child: InkWell(
+                                  onTap: () =>
+                                      _insertExistingAttachmentIntoBody(att),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(2),
+                                    child: Icon(
+                                      FLucideIcons.plus,
+                                      size: 12,
+                                      color: tokens.inkSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(width: 4),
+                            Tooltip(
+                              message: markedDel ? '撤销删除' : '标记提交时删除',
+                              child: InkWell(
+                                key: Key('existing_att_toggle_del_${att.aid}'),
+                                onTap: () =>
+                                    _toggleDeleteExistingAttachment(att.aid),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(2),
+                                  child: Icon(
+                                    markedDel
+                                        ? FLucideIcons.rotateCcw
+                                        : FLucideIcons.x,
+                                    size: 12.5,
+                                    color: markedDel
+                                        ? tokens.semanticDanger
+                                        : tokens.inkMuted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(width: 6),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _bbcodeToPreviewMarkdown(String rawBbcode) {
+    var out = rawBbcode.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    out = out.replaceAllMapped(
+      RegExp(r'\[attachimg\](\d+)\[/attachimg\]', caseSensitive: false),
+      (m) => '![附图 #${m.group(1)}](attach:${m.group(1)})',
+    );
+    out = out.replaceAllMapped(
+      RegExp(r'\[b\](.*?)\[/b\]', caseSensitive: false, dotAll: true),
+      (m) => '**${m.group(1)}**',
+    );
+    out = out.replaceAllMapped(
+      RegExp(r'\[i\](.*?)\[/i\]', caseSensitive: false, dotAll: true),
+      (m) => '*${m.group(1)}*',
+    );
+    out = out.replaceAllMapped(
+      RegExp(
+        r'\[url=([^\]]+)\](.*?)\[/url\]',
+        caseSensitive: false,
+        dotAll: true,
+      ),
+      (m) => '[${m.group(2)}](${m.group(1)})',
+    );
+    out = out.replaceAllMapped(
+      RegExp(r'\[quote\](.*?)\[/quote\]', caseSensitive: false, dotAll: true),
+      (m) => m.group(1)!.trim().split('\n').map((line) => '> $line').join('\n'),
+    );
+    out = out.replaceAllMapped(
+      RegExp(r'\[code\](.*?)\[/code\]', caseSensitive: false, dotAll: true),
+      (m) => '```\n${m.group(1)!.trim()}\n```',
+    );
+    out = out.replaceAll(
+      RegExp(
+        r'\[/?(?:color|size|font|align|list)[^\]]*\]',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    out = out.replaceAll('[*]', '- ');
+    return out;
+  }
 }
 
 class _SmallIconAction extends StatelessWidget {
   const _SmallIconAction({
+    super.key,
     required this.icon,
     required this.tooltip,
     required this.onTap,
+    this.color,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback onTap;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -1662,7 +2477,7 @@ class _SmallIconAction extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(6),
-          child: Icon(icon, size: 15, color: tokens.inkSecondary),
+          child: Icon(icon, size: 15, color: color ?? tokens.inkSecondary),
         ),
       ),
     );
@@ -1848,6 +2663,226 @@ Future<PostSubmitResult?> openNewThreadComposerModal(
                     kind: ComposeDraftKind.newThread,
                     boardId: boardId,
                     boardName: boardName,
+                    initialDraft: initialDraft,
+                    compact: false,
+                    isMobile: false,
+                    allowSplit: true,
+                    isFullModal: true,
+                    onSubmitted: (res) => Navigator.of(dialogCtx).pop(res),
+                    onClose: () => Navigator.of(dialogCtx).pop(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// Opens the shared centered broadsheet modal (desktop) or 92% bottom sheet
+/// (mobile) for editing an existing thread first post or reply.
+///
+/// Returns [PostSubmitResult] on successful edit or deletion (`result.deleted`).
+Future<PostSubmitResult?> openEditPostComposerModal(
+  BuildContext context, {
+  required String boardId,
+  required String boardName,
+  required String threadId,
+  required String postId,
+  int page = 1,
+  String threadTitle = '',
+  bool? isFirstPost,
+  ComposeDraft? initialDraft,
+}) {
+  final width = MediaQuery.sizeOf(context).width;
+  final isMobile = width < 760;
+  final titleLabel = isFirstPost == true
+      ? '编辑主题 · ${boardName.isNotEmpty ? boardName : threadTitle}'
+      : '编辑回帖 · ${threadTitle.isNotEmpty ? threadTitle : '#$postId'}';
+
+  if (isMobile) {
+    return showModalBottomSheet<PostSubmitResult>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        final tokens = DejavuThemeTokens.of(sheetCtx);
+        final type = DejavuTypography.of(sheetCtx);
+        final media = MediaQuery.of(sheetCtx);
+        return LayoutBuilder(
+          builder: (layoutCtx, constraints) {
+            final kb = media.viewInsets.bottom;
+            final maxAboveIme = (constraints.maxHeight - kb).clamp(
+              0.0,
+              constraints.maxHeight,
+            );
+            final topGap = maxAboveIme > 320 ? 12.0 : 0.0;
+            final maxSheetHeight = (maxAboveIme - topGap).clamp(
+              0.0,
+              maxAboveIme,
+            );
+            final targetHeight = (constraints.maxHeight * 0.92).clamp(
+              0.0,
+              maxSheetHeight,
+            );
+            return Padding(
+              padding: EdgeInsets.only(bottom: kb),
+              child: SizedBox(
+                key: const Key('mobile_edit_post_composer_sheet'),
+                height: targetHeight,
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(DejavuThemeTokens.rLg),
+                  ),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: tokens.bgSurface,
+                      border: Border(
+                        top: BorderSide(
+                          color: tokens.isDark
+                              ? tokens.borderStrong
+                              : tokens.borderSubtle,
+                        ),
+                      ),
+                    ),
+                    child: SafeArea(
+                      top: false,
+                      child: Column(
+                        children: <Widget>[
+                          Center(
+                            child: Container(
+                              width: 36,
+                              height: 4,
+                              margin: const EdgeInsets.only(top: 8, bottom: 4),
+                              decoration: BoxDecoration(
+                                color: tokens.borderStrong,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+                            child: Row(
+                              children: <Widget>[
+                                Icon(
+                                  FLucideIcons.penLine,
+                                  size: 13.5,
+                                  color: tokens.accentPrimary,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    titleLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: type.uiLabel.copyWith(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: tokens.inkPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Divider(height: 1, color: tokens.borderSubtle),
+                          Expanded(
+                            child: EditorialComposerWorkspace(
+                              kind: ComposeDraftKind.editPost,
+                              boardId: boardId,
+                              boardName: boardName,
+                              threadId: threadId,
+                              threadTitle: threadTitle,
+                              postId: postId,
+                              editPage: page,
+                              isFirstPostEdit: isFirstPost,
+                              initialDraft: initialDraft,
+                              compact: false,
+                              isMobile: true,
+                              allowSplit: false,
+                              onSubmitted: (res) =>
+                                  Navigator.of(sheetCtx).pop(res),
+                              onClose: () => Navigator.of(sheetCtx).pop(),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  return showDialog<PostSubmitResult>(
+    context: context,
+    useRootNavigator: true,
+    barrierColor: Colors.black.withValues(alpha: 0.42),
+    builder: (dialogCtx) {
+      final tokens = DejavuThemeTokens.of(dialogCtx);
+      final type = DejavuTypography.of(dialogCtx);
+      final size = MediaQuery.sizeOf(dialogCtx);
+      return Dialog(
+        key: const Key('desktop_edit_post_composer_dialog'),
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 28),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 880,
+            maxHeight: (size.height * 0.86).clamp(460, 780),
+          ),
+          child: DejavuSurface(
+            elevated: true,
+            borderRadius: DejavuThemeTokens.rLg,
+            borderColor: tokens.isDark
+                ? tokens.borderStrong
+                : tokens.borderSubtle,
+            child: Column(
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        FLucideIcons.penLine,
+                        size: 15,
+                        color: tokens.accentPrimary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          titleLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.uiLabel.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const KeyCapBadge('Ctrl+Enter 保存'),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: tokens.borderSubtle),
+                Expanded(
+                  child: EditorialComposerWorkspace(
+                    kind: ComposeDraftKind.editPost,
+                    boardId: boardId,
+                    boardName: boardName,
+                    threadId: threadId,
+                    threadTitle: threadTitle,
+                    postId: postId,
+                    editPage: page,
+                    isFirstPostEdit: isFirstPost,
                     initialDraft: initialDraft,
                     compact: false,
                     isMobile: false,

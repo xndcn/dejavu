@@ -355,6 +355,77 @@ final class UploadedAttachment {
   int get hashCode => Object.hash(aid, isImage, rawResponse);
 }
 
+/// An existing server-side attachment already bound to a post being edited.
+final class ExistingPostAttachment {
+  const ExistingPostAttachment({
+    required this.aid,
+    required this.filename,
+    this.isImage = true,
+    this.thumbnailUrl,
+    this.description = '',
+    this.sizeLabel,
+  });
+
+  final String aid;
+  final String filename;
+  final bool isImage;
+  final String? thumbnailUrl;
+  final String description;
+  final String? sizeLabel;
+
+  ExistingPostAttachment copyWith({
+    String? aid,
+    String? filename,
+    bool? isImage,
+    String? thumbnailUrl,
+    String? description,
+    String? sizeLabel,
+  }) {
+    return ExistingPostAttachment(
+      aid: aid ?? this.aid,
+      filename: filename ?? this.filename,
+      isImage: isImage ?? this.isImage,
+      thumbnailUrl: thumbnailUrl ?? this.thumbnailUrl,
+      description: description ?? this.description,
+      sizeLabel: sizeLabel ?? this.sizeLabel,
+    );
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'aid': aid,
+    'filename': filename,
+    'isImage': isImage,
+    if (thumbnailUrl != null) 'thumbnailUrl': thumbnailUrl,
+    'description': description,
+    if (sizeLabel != null) 'sizeLabel': sizeLabel,
+  };
+
+  factory ExistingPostAttachment.fromJson(Map<String, Object?> json) {
+    return ExistingPostAttachment(
+      aid: (json['aid'] ?? '').toString(),
+      filename: (json['filename'] ?? '').toString(),
+      isImage: json['isImage'] as bool? ?? true,
+      thumbnailUrl: json['thumbnailUrl']?.toString(),
+      description: (json['description'] ?? '').toString(),
+      sizeLabel: json['sizeLabel']?.toString(),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ExistingPostAttachment &&
+      other.aid == aid &&
+      other.filename == filename &&
+      other.isImage == isImage &&
+      other.thumbnailUrl == thumbnailUrl &&
+      other.description == description &&
+      other.sizeLabel == sizeLabel;
+
+  @override
+  int get hashCode =>
+      Object.hash(aid, filename, isImage, thumbnailUrl, description, sizeLabel);
+}
+
 /// Form specification scraped from the forum's compose page (`post.php`).
 final class ComposeFormSpec {
   ComposeFormSpec({
@@ -362,6 +433,15 @@ final class ComposeFormSpec {
     required this.posttime,
     this.boardId,
     this.threadId,
+    this.postId,
+    this.page,
+    this.isFirstPost = false,
+    this.initialSubject,
+    this.initialTypeId,
+    this.canDelete = false,
+    this.initialOptions,
+    List<ExistingPostAttachment> existingAttachments =
+        const <ExistingPostAttachment>[],
     this.actionUrl,
     this.minChars = 5,
     this.maxChars = 100000,
@@ -388,12 +468,23 @@ final class ComposeFormSpec {
   }) : availableTypes = List<BoardThreadType>.unmodifiable(availableTypes),
        allowedImageExtensions = List<String>.unmodifiable(
          allowedImageExtensions,
+       ),
+       existingAttachments = List<ExistingPostAttachment>.unmodifiable(
+         existingAttachments,
        );
 
   final String formhash;
   final String posttime;
   final String? boardId;
   final String? threadId;
+  final String? postId;
+  final int? page;
+  final bool isFirstPost;
+  final String? initialSubject;
+  final String? initialTypeId;
+  final bool canDelete;
+  final ComposeOptions? initialOptions;
+  final List<ExistingPostAttachment> existingAttachments;
   final String? actionUrl;
   final int minChars;
   final int maxChars;
@@ -432,6 +523,7 @@ final class PostSubmitResult {
     this.redirectUrl,
     this.moderated = false,
     this.message,
+    this.deleted = false,
   });
 
   final String threadId;
@@ -441,6 +533,7 @@ final class PostSubmitResult {
   final String? redirectUrl;
   final bool moderated;
   final String? message;
+  final bool deleted;
 
   @override
   bool operator ==(Object other) =>
@@ -451,7 +544,8 @@ final class PostSubmitResult {
       other.page == page &&
       other.redirectUrl == redirectUrl &&
       other.moderated == moderated &&
-      other.message == message;
+      other.message == message &&
+      other.deleted == deleted;
 
   @override
   int get hashCode => Object.hash(
@@ -462,5 +556,6 @@ final class PostSubmitResult {
     redirectUrl,
     moderated,
     message,
+    deleted,
   );
 }

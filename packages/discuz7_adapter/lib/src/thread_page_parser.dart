@@ -94,6 +94,8 @@ abstract final class DiscuzThreadPageParser {
         authorId: authorId,
         authorName: authorName,
       );
+      final canEdit =
+          table.querySelector('a.editpost[href*="action=edit"]') != null;
 
       posts.add(
         Post(
@@ -111,6 +113,7 @@ abstract final class DiscuzThreadPageParser {
           rawHtml: rawHtmlBuffer.toString(),
           contentHash: contentHash,
           authorPreview: authorPreview,
+          canEdit: canEdit,
         ),
       );
     }

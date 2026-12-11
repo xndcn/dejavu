@@ -16,6 +16,8 @@ enum ForumCapability {
   search,
   favorites,
   posting,
+  editing,
+  myActivity,
 }
 
 final class Board {
@@ -220,6 +222,7 @@ final class Post {
     this.changedAt,
     this.isDeleted = false,
     this.authorPreview,
+    this.canEdit = false,
   });
 
   final String id;
@@ -238,6 +241,7 @@ final class Post {
   final DateTime? changedAt;
   final bool isDeleted;
   final AuthorPreview? authorPreview;
+  final bool canEdit;
 
   Post copyWith({
     int? floor,
@@ -250,6 +254,7 @@ final class Post {
     DateTime? changedAt,
     bool? isDeleted,
     AuthorPreview? authorPreview,
+    bool? canEdit,
   }) {
     return Post(
       id: id,
@@ -268,6 +273,7 @@ final class Post {
       changedAt: changedAt ?? this.changedAt,
       isDeleted: isDeleted ?? this.isDeleted,
       authorPreview: authorPreview ?? this.authorPreview,
+      canEdit: canEdit ?? this.canEdit,
     );
   }
 
@@ -288,7 +294,8 @@ final class Post {
       other.rawHtml == rawHtml &&
       other.contentHash == contentHash &&
       other.changedAt == changedAt &&
-      other.isDeleted == isDeleted;
+      other.isDeleted == isDeleted &&
+      other.canEdit == canEdit;
 
   @override
   int get hashCode => Object.hash(
@@ -307,6 +314,7 @@ final class Post {
     contentHash,
     changedAt,
     isDeleted,
+    canEdit,
   );
 }
 

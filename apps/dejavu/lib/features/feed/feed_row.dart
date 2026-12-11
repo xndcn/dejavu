@@ -77,6 +77,7 @@ class EditorialFeedRow extends StatefulWidget {
     this.showFavoriteIndicator = true,
     this.onToggleFavorite,
     this.swipeEndActionOverride,
+    this.onEditThread,
     this.highlightQuery,
   });
 
@@ -118,6 +119,7 @@ class EditorialFeedRow extends StatefulWidget {
   final bool showFavoriteIndicator;
   final VoidCallback? onToggleFavorite;
   final SwipeActionConfig? swipeEndActionOverride;
+  final VoidCallback? onEditThread;
   final String? highlightQuery;
   @override
   State<EditorialFeedRow> createState() => _EditorialFeedRowState();
@@ -469,6 +471,11 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
               widget.isFavorited ? '取消收藏此主题（4D4Y）' : '收藏此主题（同步至 4D4Y）',
             ),
           ),
+        if (widget.onEditThread != null)
+          const PopupMenuItem<String>(
+            value: 'edit_thread',
+            child: Text('编辑主题'),
+          ),
         if (widget.onMarkRead != null &&
             widget.readState != ThreadReadVisualState.caughtUp)
           const PopupMenuItem<String>(value: 'mark_read', child: Text('标记为已读')),
@@ -483,6 +490,8 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
         widget.onOpenReplies();
       case 'toggle_favorite':
         widget.onToggleFavorite?.call();
+      case 'edit_thread':
+        widget.onEditThread?.call();
       case 'ai_background':
         widget.onBackgroundAiSummary?.call();
       case 'ai':
@@ -610,6 +619,20 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                     onTap: () {
                       Navigator.pop(ctx);
                       widget.onToggleFavorite?.call();
+                    },
+                  ),
+                if (widget.onEditThread != null)
+                  ListTile(
+                    key: const Key('feed_sheet_edit_thread'),
+                    leading: Icon(
+                      FLucideIcons.penLine,
+                      size: 18,
+                      color: tokens.accentPrimary,
+                    ),
+                    title: const Text('编辑主题'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      widget.onEditThread?.call();
                     },
                   ),
                 if (widget.onMarkRead != null &&

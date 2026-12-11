@@ -150,5 +150,72 @@ void main() {
         expect(ForumCapability.values, contains(ForumCapability.posting));
       },
     );
+
+    test(
+      'ExistingPostAttachment, MyActivityStatus, MyThreadEntry/MyPostEntry, and Post.canEdit',
+      () {
+        const att = ExistingPostAttachment(
+          aid: '6185227',
+          filename: 'photo.jpg',
+          isImage: true,
+          thumbnailUrl: 'https://img02.4d4y.com/a.jpg',
+          description: 'desc',
+        );
+        final roundTrip = ExistingPostAttachment.fromJson(att.toJson());
+        expect(roundTrip, equals(att));
+        expect(roundTrip.hashCode, equals(att.hashCode));
+        final editedAtt = att.copyWith(description: 'new');
+        expect(editedAtt.description, 'new');
+        expect(editedAtt, isNot(equals(att)));
+
+        expect(MyActivityStatus.parse('正常'), MyActivityStatus.common);
+        expect(MyActivityStatus.parse('关闭'), MyActivityStatus.closed);
+        expect(MyActivityStatus.parse('待审核'), MyActivityStatus.pendingAudit);
+        expect(MyActivityStatus.parse('aduit'), MyActivityStatus.pendingAudit);
+        expect(MyActivityStatus.parse('回收站'), MyActivityStatus.recycleBin);
+        expect(MyActivityStatus.pendingAudit.discuzFilterValue, 'aduit');
+        expect(
+          MyActivityStatus.fromStorageKey(
+            MyActivityStatus.pendingAudit.storageKey,
+          ),
+          MyActivityStatus.pendingAudit,
+        );
+
+        final t1 = MyThreadEntry(
+          threadId: '1743897',
+          title: '众筹分享',
+          boardId: '2',
+          boardName: 'Discovery',
+          lastPosterName: 'alice',
+          lastPostAt: DateTime.utc(2026, 12, 10, 12, 0),
+        );
+        final tp1 = MyThreadsPage(items: <MyThreadEntry>[t1], page: 1);
+        final tp2 = MyThreadsPage(items: <MyThreadEntry>[t1], page: 1);
+        expect(tp1, equals(tp2));
+        expect(tp1.hashCode, equals(tp2.hashCode));
+
+        final p1 = MyPostEntry(
+          postId: '75011019',
+          threadId: '3479930',
+          threadTitle: '电工们玩过AI PASSPORT吗？',
+          boardId: '2',
+          boardName: 'Discovery',
+          excerpt: '美丽小废物',
+          postedAt: DateTime.utc(2026, 12, 9, 11, 5),
+        );
+        final pp1 = MyPostsPage(items: <MyPostEntry>[p1], page: 1);
+        final pp2 = MyPostsPage(items: <MyPostEntry>[p1], page: 1);
+        expect(pp1, equals(pp2));
+        expect(pp1.hashCode, equals(pp2.hashCode));
+
+        expect(
+          ForumCapability.values,
+          containsAll(<ForumCapability>[
+            ForumCapability.editing,
+            ForumCapability.myActivity,
+          ]),
+        );
+      },
+    );
   });
 }

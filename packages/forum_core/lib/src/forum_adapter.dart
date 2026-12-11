@@ -1,4 +1,5 @@
 import 'compose.dart';
+import 'my_activity.dart';
 import 'favorites.dart';
 import 'models.dart';
 import 'trade_signal.dart';
@@ -158,6 +159,76 @@ abstract interface class WritableForumAdapter implements ForumAdapter {
 
   Future<PostSubmitResult> createThread(
     CreateThreadRequest request, {
+    ForumCancellation? cancellation,
+  });
+}
+
+/// Request payload for editing or deleting an existing post (`post.php?action=edit`).
+final class EditPostRequest {
+  const EditPostRequest({
+    required this.boardId,
+    required this.threadId,
+    required this.postId,
+    required this.body,
+    this.page = 1,
+    this.subject = '',
+    this.typeId,
+    this.formSpec,
+    this.attachmentDescriptions = const <String, String>{},
+    this.deleteAttachmentIds = const <String>[],
+    this.options = const ComposeOptions(),
+    this.deletePost = false,
+  });
+
+  final String boardId;
+  final String threadId;
+  final String postId;
+  final int page;
+  final String subject;
+  final String? typeId;
+  final String body;
+  final ComposeFormSpec? formSpec;
+
+  /// Newly uploaded or updated attachment descriptions submitted via `attachnew[aid][description]`.
+  final Map<String, String> attachmentDescriptions;
+
+  /// Existing server attachment `aid`s marked for deletion via `attachdel[]`.
+  final List<String> deleteAttachmentIds;
+
+  final ComposeOptions options;
+
+  /// When `true`, submits `delete=1` (subject to server permission).
+  final bool deletePost;
+}
+
+/// Optional write extension for adapters that support editing/deleting existing posts.
+abstract interface class EditableForumAdapter implements WritableForumAdapter {
+  Future<ComposeFormSpec> prepareEditPost({
+    required String threadId,
+    required String postId,
+    String? boardId,
+    int page = 1,
+    ForumCancellation? cancellation,
+  });
+
+  Future<PostSubmitResult> editPost(
+    EditPostRequest request, {
+    ForumCancellation? cancellation,
+  });
+}
+
+/// Optional read contract for fetching the logged-in user's own authored
+/// threads and replies (`my.php?item=threads` / `my.php?item=posts`).
+abstract interface class MyActivityForumAdapter implements ForumAdapter {
+  Future<MyThreadsPage> fetchMyThreads({
+    int page = 1,
+    String? pagePath,
+    ForumCancellation? cancellation,
+  });
+
+  Future<MyPostsPage> fetchMyPosts({
+    int page = 1,
+    String? pagePath,
     ForumCancellation? cancellation,
   });
 }

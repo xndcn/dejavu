@@ -1435,6 +1435,7 @@ class _StorageAccountSettingsPanelState
     await ref.read(collectionsStoreProvider).clearRemoteFavoritesMirror();
     final siteId = ref.read(forumAdapterProvider).siteId;
     await ref.read(composeDraftStoreProvider).clearRemoteAttachmentAids(siteId);
+    await ref.read(myActivityStoreProvider).clearRemoteActivityMirror(siteId);
     await ref.read(forumAdapterProvider).logout();
     await ref.read(currentSessionProvider.notifier).clearSession();
     widget.onLoggedOut();

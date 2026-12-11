@@ -1943,6 +1943,7 @@ class ForumRepository {
                   item.changedAt?.toUtc().millisecondsSinceEpoch,
                 ),
                 isDeleted: const Value<bool>(false),
+                canEdit: Value<bool>(post.canEdit),
                 fetchedAtMs: nowMs,
               ),
             );
@@ -2162,6 +2163,7 @@ class ForumRepository {
                 isUtc: true,
               ),
         isDeleted: row.isDeleted,
+        canEdit: row.canEdit,
       );
     }
 
@@ -2189,6 +2191,7 @@ class ForumRepository {
           ? null
           : DateTime.fromMillisecondsSinceEpoch(row.changedAtMs!, isUtc: true),
       isDeleted: row.isDeleted,
+      canEdit: row.canEdit,
     );
   }
 

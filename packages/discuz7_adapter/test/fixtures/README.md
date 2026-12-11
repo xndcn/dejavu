@@ -30,10 +30,13 @@
 | `d-post-reply-3479930.html` | 2026-12-09 真实登录态 `post.php?action=reply&fid=2&tid=3479930`（已脱敏） | 高级回帖表单、附件上传表单与 `noticeauthor` 空字段 |
 | `d-post-reppost-3479930.html` | 2026-12-09 真实登录态 `post.php?action=reply&...&reppost=75008004`（已脱敏） | 回复指定楼层预填：`noticeauthor=r\|...`、`noticetrimstr` 回复头与提醒摘要 |
 | `d-post-repquote-3479930.html` | 2026-12-09 真实登录态 `post.php?action=reply&...&repquote=75008004`（已脱敏） | 引用指定楼层预填：`noticeauthor=q\|...`、`[quote]...[/quote]` 预填与提醒摘要 |
+| `d-post-edit-reply-3479930.html` | 2026-12-11 真实登录态 `post.php?action=edit&fid=2&tid=3479930&pid=75011019&page=1`（已脱敏） | 回帖编辑表单：`editsubmit=yes`、隐藏 `fid`/`tid`/`pid`/`page`、`delete=1` 删楼复选框、预填 `[attachimg]6185227[/attachimg]` 与既有图片列表 `image_td_6185227` / `delImgAttach` |
 | `d-space-self.html` | 2026-11-27 真实登录态 `space.php`（已脱敏为 `testuser`/`uid=1`） | 本人空间资料、在线时长（总计/本月/升级剩余）、积分、信用评价、IP 已脱敏 |
 | `d-space-141634.html` | 2026-11-27 真实登录态 `space.php?uid=141634`（已脱敏） | 他人空间资料、发帖数级别/星标、每日均帖、页面访问量、信用评价、搜索帖子入口 |
 | `d-user-threads-141634.html` | 2026-11-27 真实登录态 `search.php?srchuid=141634`（已脱敏） | 用户主题搜索结果表、精华/图片标记、版块名与 `searchid` 分页 |
 | `d-favorites-thread.html` | 2026-12-08 真实登录态 `my.php?item=favorites&type=thread`（已脱敏） | 主题收藏列表（75 条）、`delete[]` / `favsubmit` 删除表单、版块链接、末回与 5 页分页 |
+| `d-my-threads.html` | 2026-12-11 真实登录态 `my.php?item=threads`（已脱敏） | 我的主题列表、状态列与末回信息（含 `filter` 选择框） |
+| `d-my-posts.html` | 2026-12-11 真实登录态 `my.php?item=posts`（已脱敏） | 我的回复列表（58 条双行 `<tr>`、`redirect.php?goto=findpost&pid=...&ptid=...`、版块/状态/回复时间与 `th.lighttxt` 正文摘录） |
 | `d-search-form.html` | 2026-12-10 真实登录态 `GET search.php`（已脱敏） | 4D4Y 搜索表单、`formhash`、`srchtype`、作者/主题范围/时间/排序与多选版块 `srchfid[]` 目录 |
 | `d-search-results-p1.html` / `d-search-results-p2.html` | 登录态提交 GBK「键盘」并跟随真实 HTTP 302、下一页 GET；保留每页前两行 DOM，改写标题、作者、ID、计数与日期 | 离线验证两页身份不同、主题跳转与下一页解析；样本中的数字不代表线上统计 |
 | `d-search-title-results.html` | 2026-12-10 真实登录态 `search.php` 标题检索 `"Apple"`（已脱敏） | 48 条标题结果表、8585 命中计数与 1000 上限提示、`srchfid%5B0%5D=all` GET 分页（20 页） |

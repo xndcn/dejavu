@@ -19,6 +19,7 @@ export 'src/notes_markdown_exporter.dart';
 export 'src/forum_adapter.dart';
 export 'src/forum_link.dart';
 export 'src/models.dart';
+export 'src/my_activity.dart';
 export 'src/trade_signal.dart';
 export 'src/user_profile.dart';
 

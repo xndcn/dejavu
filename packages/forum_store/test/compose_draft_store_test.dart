@@ -224,5 +224,96 @@ void main() {
         await repaired.close();
       },
     );
+
+    test(
+      'MyActivityStore mirrors threads/posts, tracks Markdown sources, handles editPost drafts, and clears mirrors on logout',
+      () async {
+        final activityStore = MyActivityStore(db);
+        final now = DateTime.utc(2026, 12, 11, 8, 0);
+
+        await activityStore.replaceMyThreads('4d4y', <MyThreadEntry>[
+          MyThreadEntry(
+            threadId: '3479930',
+            title: '便携墨水屏评测',
+            boardId: '2',
+            boardName: 'Discovery',
+            lastPosterName: 'alice',
+            lastPostAt: now,
+          ),
+        ]);
+        await activityStore.replaceMyPosts('4d4y', <MyPostEntry>[
+          MyPostEntry(
+            postId: '75011019',
+            threadId: '3479930',
+            threadTitle: '便携墨水屏评测',
+            boardId: '2',
+            boardName: 'Discovery',
+            excerpt: '美丽小废物',
+            postedAt: now,
+          ),
+        ]);
+
+        final hash = MyActivityStore.normalizeAndHashBbcode('[b]你好[/b]');
+        await activityStore.saveAuthoredSource(
+          siteId: '4d4y',
+          postId: '75011019',
+          threadId: '3479930',
+          markdownBody: '**你好**',
+          bbcodeHash: hash,
+        );
+
+        final threads = await activityStore.watchMyThreads('4d4y').first;
+        expect(threads.single.entry.title, '便携墨水屏评测');
+        final posts = await activityStore.watchMyPosts('4d4y').first;
+        expect(posts.single.entry.postId, '75011019');
+        expect(posts.single.hasLocalMarkdownSource, isTrue);
+
+        final counts = await activityStore.watchMyActivityCounts('4d4y').first;
+        expect(counts.threadCount, 1);
+        expect(counts.postCount, 1);
+
+        final src = await activityStore.getAuthoredSource('4d4y', '75011019');
+        expect(src?.markdownBody, '**你好**');
+        expect(src?.bbcodeHash, hash);
+
+        await activityStore.updateMirroredThreadTitle('4d4y', '3479930', '新标题');
+        await activityStore.updateMirroredPostExcerpt(
+          '4d4y',
+          '75011019',
+          '新摘录',
+        );
+        expect(
+          (await activityStore.watchMyThreads('4d4y').first).single.entry.title,
+          '新标题',
+        );
+        expect(
+          (await activityStore.watchMyPosts('4d4y').first).single.entry.excerpt,
+          '新摘录',
+        );
+
+        // editPost draft round-trip
+        final editDraft = ComposeDraft(
+          id: ComposeDraft.editPostDraftId('4d4y', '75011019'),
+          siteId: '4d4y',
+          kind: ComposeDraftKind.editPost,
+          boardId: '2',
+          boardName: 'Discovery',
+          threadId: '3479930',
+          threadTitle: '新标题',
+          markdownBody: '编辑中的草稿',
+          target: const ComposeTarget(postId: '75011019', authorName: ''),
+          updatedAt: now,
+          createdAt: now,
+        );
+        await store.upsertDraft(editDraft);
+        final loadedEdit = await store.getDraft(editDraft.id);
+        expect(loadedEdit?.kind, ComposeDraftKind.editPost);
+        expect(loadedEdit?.target?.postId, '75011019');
+
+        await activityStore.clearRemoteActivityMirror('4d4y');
+        expect(await activityStore.watchMyThreads('4d4y').first, isEmpty);
+        expect(await activityStore.watchMyPosts('4d4y').first, isEmpty);
+      },
+    );
   });
 }

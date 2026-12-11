@@ -16,6 +16,9 @@ const kProtectedTables = {
   'local_post_note',
   'local_post_highlight',
   'compose_draft',
+  'my_thread_mirror',
+  'my_post_mirror',
+  'authored_post_source',
 };
 const kEvictableTables = {'post_cache', 'thread_page'};
 const _cacheTables = {
@@ -42,6 +45,9 @@ const _descriptions = {
   'local_post_note': '本机楼层永久快照与批注',
   'local_post_highlight': '本机楼层多色划线与句级批注',
   'compose_draft': '本机发帖与回帖草稿',
+  'my_thread_mirror': '4D4Y 我的已发主题镜像',
+  'my_post_mirror': '4D4Y 我的已发回帖镜像',
+  'authored_post_source': '本机发帖 Markdown 源码索引',
 };
 
 typedef TableStorageStat = ({

@@ -3120,7 +3120,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('me_menu_ai')));
+      final desktopAiMenu = find.byKey(const Key('me_menu_ai'));
+      await tester.ensureVisible(desktopAiMenu);
+      await tester.pumpAndSettle();
+      await tester.tap(desktopAiMenu);
       await tester.pumpAndSettle();
       await tester.tap(
         find.descendant(

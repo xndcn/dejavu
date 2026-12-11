@@ -9,6 +9,7 @@ export 'src/collections_store.dart';
 export 'src/compose_draft_store.dart';
 export 'src/database.dart';
 export 'src/forum_repository.dart';
+export 'src/my_activity_store.dart';
 export 'src/page_reconciler.dart';
 export 'src/prefetcher.dart';
 export 'src/profile_stats_store.dart';

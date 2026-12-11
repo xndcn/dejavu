@@ -1,0 +1,1331 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=gbk" />
+<title> 4D4Y  </title>
+<meta name="keywords" content="" />
+<meta name="generator" content="Discuz! 7.2" />
+<meta name="description" content=" 4D4Y  - Board" />
+<meta name="MSSmartTagsPreventParsing" content="True" />
+<meta http-equiv="MSThemeCompatible" content="Yes" />
+<meta http-equiv="x-ua-compatible" content="ie=7" />
+<link rel="archives" title="4D4Y" href="https://www.4d4y.com/forum/archiver/" />
+<link rel="stylesheet" type="text/css" href="https://img02.4d4y.com/forum/forumdata/cache/style_1_common.css?WB2" /><link rel="stylesheet" type="text/css" href="https://img02.4d4y.com/forum/forumdata/cache/scriptstyle_1_my.css?WB2" />
+<script type="text/javascript">var STYLEID = '1', IMGDIR = 'images/default', VERHASH = 'WB2', charset = 'gbk', discuz_uid = 1, cookiedomain = '', cookiepath = '/', attackevasive = '0', disallowfloat = 'login|register|sendpm|newthread|reply|viewratings|viewwarning|viewthreadmod|viewvote|tradeorder|activity|debate|nav|usergroups|task', creditnotice = ',', gid = 0, fid = parseInt('0'), tid = parseInt('0')</script>
+<script src="https://img02.4d4y.com/forum/forumdata/cache/common.js?WB2" type="text/javascript"></script>
+</head>
+
+<body id="my" onkeydown="if(event.keyCode==27) return false;">
+
+<div id="append_parent"></div><div id="ajaxwaitid"></div>
+
+<div id="header">
+<div class="wrap s_clear">
+<h2><a href="index.php" title="4D4Y"><img src="templates/default/images/logo.gif" alt="4D4Y" border="0" /></a></h2>
+<div id="umenu">
+<cite><a href="space.php?uid=1" class="noborder">testuser</a></cite>
+<span class="pipe">|</span>
+<a id="myprompt" href="notice.php" >提醒</a>
+<span id="myprompt_check"></span>
+<a href="pm.php" id="pm_ntc" target="_blank">短消息</a>
+
+<span class="pipe">|</span>
+<a href="memcp.php">个人中心</a>
+<a href="logging.php?action=logout&amp;formhash=00000000">退出</a>
+</div>
+<div id="ad_headerbanner"></div>
+<div id="menu">
+<ul>
+<li class="menu_1"><a href="index.php" hidefocus="true" id="mn_index">论坛</a></li><li class="menu_2"><a href="search.php" hidefocus="true" id="mn_search">搜索</a></li></ul>
+<script type="text/javascript">
+var currentMenu = $('mn_') ? $('mn_') : $('mn_index');
+currentMenu.parentNode.className = 'current';
+</script>
+</div>
+</div>
+<div id="myprompt_menu" style="display:none" class="promptmenu">
+<div class="promptcontent">
+<ul class="s_clear"><li style="display:none"><a id="prompt_pm" href="pm.php?filter=newpm" target="_blank">私人消息 (0)</a></li><li style="display:none"><a id="prompt_announcepm" href="pm.php?filter=announcepm" target="_blank">公共消息 (0)</a></li><li style="display:none"><a id="prompt_systempm" href="notice.php?filter=systempm" target="_blank">系统消息 (0)</a></li><li style="display:none"><a id="prompt_friend" href="notice.php?filter=friend" target="_blank">好友消息 (0)</a></li><li style="display:none"><a id="prompt_threads" href="notice.php?filter=threads" target="_blank">帖子消息 (0)</a></li></ul>
+</div>
+</div>
+</div>
+<div id="nav">
+<a href="index.php">4D4Y</a> &raquo;
+我的帖子
+</div>
+<div id="wrap" class="wrap with_side s_clear">
+<div class="main">
+<div class="content">
+<div class="itemtitle s_clear">
+<h1>我的帖子</h1>
+<div class="right"><select onchange="location.href='my.php?item=posts&srchfid=' + this.value"><option>全部版块</option><optgroup label="--4D4Y"><option value="6">Buy & Sell 交易服务区</option><option value="63">&nbsp; &nbsp; &nbsp; 已完成交易</option></optgroup><optgroup label="--技术版区"><option value="7">Geek Talks · 奇客怪谈</option><option value="62">&nbsp; &nbsp; &nbsp; Joggler</option><option value="9">Smartphone</option><option value="56">iPhone, iPod Touch，iPad</option><option value="60">Android, Chrome, & Google</option><option value="12">PalmOS ，Treo</option><option value="40">&nbsp; &nbsp; &nbsp; Palm芝麻宝典</option><option value="22">麦客爱苹果</option><option value="14">Windows Mobile，PocketPC，HPC</option><option value="50">DC,NB,MP3,Gadgets...</option></optgroup><optgroup label="--生活版区"><option value="2">Discovery</option><option value="70">&nbsp; &nbsp; &nbsp; 俄乌战争</option><option value="64">&nbsp; &nbsp; &nbsp; 只讨论2.0</option><option value="24">意欲蔓延</option><option value="23">随笔与个人文集</option><option value="25">吃喝玩乐</option><option value="51">La Femme</option></optgroup><optgroup label="--其它"></optgroup></select></div>
+<ul>
+<li><a href="my.php?item=threads" hidefocus="true"><span>主题</span></a></li>
+<li class="current"><a href="my.php?item=posts" hidefocus="true"><span>回复</span></a></li>
+<li class="pipe">|</li>
+<li id="polls" ><a href="my.php?item=polls" hidefocus="true"><span>投票</span></a></li>
+<li id="rewards" onmouseover="showMenu({'ctrlid':this.id})"><a href="my.php?item=reward&amp;type=stats" hidefocus="true" class="dropmenu"><span>悬赏</span></a></li>
+<li id="activities" onmouseover="showMenu({'ctrlid':this.id})"><a href="my.php?item=activities&amp;type=orig" hidefocus="true" class="dropmenu"><span>活动</span></a></li>
+<li id="debates" onmouseover="showMenu({'ctrlid':this.id})"><a href="my.php?item=debate&amp;type=orig" hidefocus="true" class="dropmenu"><span>辩论</span></a></li>
+<li id="trades" onmouseover="showMenu({'ctrlid':this.id})"><a href="my.php?item=tradestats" hidefocus="true" class="dropmenu"><span>商品</span></a></li></ul>
+</div>
+<div class="threadlist datalist">
+<table cellspacing="0" cellpadding="0" summary="我的回复" class="datatable">
+<thead class="colplural">
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th>主题</th>
+<td class="forum">版块</td>
+<td class="nums">
+<select onchange="window.location='my.php?item=posts&filter=' + this.value + ''">
+<option value="">状态</option>
+<option value="recyclebin">回收站</option>
+<option value="aduit">待审核</option>
+<option value="close">关闭</option>
+<option value="common">正常</option>
+</option>
+</td>
+<td class="lastpost"><cite>回复时间</cite></td>
+</tr>
+</thead>
+<tbody><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=75011019&amp;ptid=3479930" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=75011019&amp;ptid=3479930" target="_blank">电工们玩过AI PASSPORT吗？</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=2" target="_blank">Discovery</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2026-12-9 19:05</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">美丽小废物</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=70020062&amp;ptid=3275533" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=70020062&amp;ptid=3275533" target="_blank">江西的炒菜，全国第一</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=2" target="_blank">Discovery</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2024-4-11 14:18</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">南丰人路过...
+水粉出了南丰再也没吃到过</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=70017793&amp;ptid=3275444" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=70017793&amp;ptid=3275444" target="_blank">这是骗子？叫我输入银行卡交易密码</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=2" target="_blank">Discovery</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2024-4-11 10:05</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">不是，假的政府网站你信了，真的反诈提醒你反而以为是假警察&#128514;</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=42605949&amp;ptid=2126338" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=42605949&amp;ptid=2126338" target="_blank">爱否评测：双摄人像模式究竟哪家强，补充P10勘误</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2017-7-3 23:40</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">现在看圈外人谈手机太可笑了。
+R11和米6的人像模式和高通几乎没有任何关系</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=37481439&amp;ptid=1904103" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=37481439&amp;ptid=1904103" target="_blank">心有灵犀还是感同身受？</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-7-13 16:59</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">如果你能多花一分钟时间看看的话你就不会来发这个帖子了</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=37457525&amp;ptid=1903077" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=37457525&amp;ptid=1903077" target="_blank">什么是IP?</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-7-12 07:53</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  九州剑王 
+
+    半导体行业国际上都用这个词，你用google搜索一下ip core就知道了</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=37257136&amp;ptid=1894523" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=37257136&amp;ptid=1894523" target="_blank">互联网工资还真是高啊</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-6-28 11:49</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  direct9 
+
+    前单位写一万个也没有用吧...如果所有权给了单位的话...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=37240013&amp;ptid=1893014" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=37240013&amp;ptid=1893014" target="_blank">@小米公司发言人，建议推出智能家庭pc客户端</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-6-27 11:03</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">技术上来说是有可能的。
+目前智能家庭ios版上的插件是基于react-native的，移植到pc上是可行的</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=37192640&amp;ptid=1890423" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=37192640&amp;ptid=1890423" target="_blank">西藏的秘密战争，究竟发生了什么？（上下）</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-6-23 23:32</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  may_1015 
+
+    都是契约精神的体现。协议上没说的难道就不能做了？</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=37162381&amp;ptid=1890423" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=37162381&amp;ptid=1890423" target="_blank">西藏的秘密战争，究竟发生了什么？（上下）</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-6-22 07:59</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">“《十七条协议》中有一点非常重要，那就是“十七条”里没有说中共可以在那里建党，只是说中国人民解放军可 ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=37121866&amp;ptid=1888412" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=37121866&amp;ptid=1888412" target="_blank">小米笔记本，年轻人的第一台笔记本，百慕大苹果神舟笔记本</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-6-19 14:40</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  gj91 
+
+    谁说解锁等于放弃保修的？？
+解锁影响的是因root导致的硬件损坏不保修。
+简单的例子就是r ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=37057009&amp;ptid=1885580" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=37057009&amp;ptid=1885580" target="_blank">小米魅族也是有意思 有note3我也有 你发布3s我也跟上</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-6-15 08:43</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">这个是早就规划好的机型，按照研发进度发布的。你总不会以为魅族出了note3，小米几天内就能把3S做出来吧...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=37048980&amp;ptid=1885235" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=37048980&amp;ptid=1885235" target="_blank">小米手环2的实时心率</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-6-14 16:27</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  一口一 
+
+    光电式的心率表都可能有这个问题。
+另外小米手环2已经解决了这个问题</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=37026322&amp;ptid=1884239" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=37026322&amp;ptid=1884239" target="_blank">MIUI8还蛮好用的</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-6-13 09:41</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">多任务界面从miui7开始就是这样的了</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=37015838&amp;ptid=1883805" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=37015838&amp;ptid=1883805" target="_blank">小米的东西，感觉除了手机，其他的都相当不错啊。这个新出的电热水壶，有点中毒！</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-6-12 15:02</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">现在就是用新品牌啊，“米家”</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36977150&amp;ptid=1882084" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36977150&amp;ptid=1882084" target="_blank">fdsaasfdsdfa</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-6-9 18:11</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  春梦 
+
+    支持快充，但没有标配快充充电头。得自己配一个</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36965749&amp;ptid=1881664" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36965749&amp;ptid=1881664" target="_blank">ZT 村妇小谢</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-6-8 19:26</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">为什么突然冒出个抚州人</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36949155&amp;ptid=1880910" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36949155&amp;ptid=1880910" target="_blank">新的tinkpad X1yoga 上面居然有sim卡，没有宣传</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-6-7 18:19</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">thinkpad自带sim卡槽好多年了啊...带卡槽但不一定带wwan卡的。需要自己装一个</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36939145&amp;ptid=1880098" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36939145&amp;ptid=1880098" target="_blank">miui 8.0可以切断关联唤醒了麽？</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-6-7 07:02</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  guoqz 
+
+    不需要内测资格，官网直接下载。确实是测试版，bug免不了</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36931762&amp;ptid=1880098" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36931762&amp;ptid=1880098" target="_blank">miui 8.0可以切断关联唤醒了麽？</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-6-6 16:05</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  guoqz 
+
+    小米max升miui8很容易的，官网下载了rom文件后放在手机里面，然后在“系统更新”里面选择 ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36863036&amp;ptid=1877151" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36863036&amp;ptid=1877151" target="_blank">ZT 阶级的固化可能已经明显到不用讨论了</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-6-2 07:05</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  黄日华 
+
+    不是一作的话完全有可能</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36805361&amp;ptid=1874673" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36805361&amp;ptid=1874673" target="_blank">小米4其实是一个好手机</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-5-29 12:54</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  godzillaqqq 
+
+    这是官方出的木质后盖，有实木的也有竹子的</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36803818&amp;ptid=1874613" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36803818&amp;ptid=1874613" target="_blank">小米净水器的一号滤芯PP棉锯开后1,2,3倍使用寿命对比，结论我的使用情况用3倍妥妥的</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=2" target="_blank">Discovery</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-5-29 11:09</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  bshao1013 
+
+    水龙头上有开关，可以自由切换自来水还是过滤水</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36798654&amp;ptid=1874440" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36798654&amp;ptid=1874440" target="_blank">小米的死穴</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-5-28 22:23</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">小米有松果</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36745506&amp;ptid=1871755" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36745506&amp;ptid=1871755" target="_blank">小米Max到手 这个手机的确可以的</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-5-25 16:37</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  onlyalex 
+
+    已经解释过了，ERM震动是Y轴和Z轴两个方向震，所以会有整体在震的感觉。LRA是只有垂直 ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36742940&amp;ptid=1871755" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36742940&amp;ptid=1871755" target="_blank">小米Max到手 这个手机的确可以的</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-5-25 14:15</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">关于震动我来解释一下...
+震动马达主流有三种，一种是ERM，靠偏心转子旋转带来震动感。另一种是LRA，线性谐 ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36731549&amp;ptid=1871109" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36731549&amp;ptid=1871109" target="_blank">不吹不黑，咱们理智的聊聊VIVO</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-5-24 20:23</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  chrisjichi 
+
+    开发者模式是Android自带的，只要是Android手机都有，和oppo没有一毛钱关系</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36718540&amp;ptid=1871192" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36718540&amp;ptid=1871192" target="_blank">你们别被GCD推崇的量子通讯给骗了，我高速你们真相。</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-5-24 07:46</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  zhxutao 
+
+    量子加密的基础也是量子纠缠</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36621475&amp;ptid=1867218" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36621475&amp;ptid=1867218" target="_blank">广东人反被联通撸</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-5-17 20:39</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  kony 
+
+    广东一直是移动的大本营</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36589087&amp;ptid=1865693" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36589087&amp;ptid=1865693" target="_blank">配合这个软件，小米网络收音机可以当音箱用了。</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-5-15 21:57</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  shrugged 
+
+    这个固件已经交给生态链公司自己维护了...应该不会再添加新功能了...抱歉</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36589034&amp;ptid=1865693" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36589034&amp;ptid=1865693" target="_blank">配合这个软件，小米网络收音机可以当音箱用了。</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-5-15 21:54</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  lovemu 
+
+    突然对自己的代码重新获得了信心</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36586269&amp;ptid=1865693" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36586269&amp;ptid=1865693" target="_blank">配合这个软件，小米网络收音机可以当音箱用了。</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-5-15 18:50</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">airplay代码是本人写的在测试中确实遇到过沙沙响的bug，是网络环境差加上用的开源解码器导致的。在出货 ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=36055737&amp;ptid=1842701" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=36055737&amp;ptid=1842701" target="_blank">卡片式短信是一加先搞的啊</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-4-11 09:20</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">你说的是“对话式”短信吧...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=35578470&amp;ptid=1778950" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=35578470&amp;ptid=1778950" target="_blank">众筹的小米网络收音机到了，可是悲剧了</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-3-9 20:29</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">iOS客户端很早就有了啊，你更新下小米智能家庭App看看</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=35467055&amp;ptid=1817210" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=35467055&amp;ptid=1817210" target="_blank">D个冷门的，老年人听书、音乐的便携设备</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-3-2 12:50</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">计划是3月中旬开卖</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=35466241&amp;ptid=1817210" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=35466241&amp;ptid=1817210" target="_blank">D个冷门的，老年人听书、音乐的便携设备</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-3-2 11:59</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">小米网络收音机
+节目来自喜马拉雅，你可以帮他先收藏好节目，然后就可以脱离手机使用了</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=35051276&amp;ptid=1799362" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+<img src="https://img02.4d4y.com/forum/images/icons/icon10.gif" class="icon" /></td>
+<th><a href="redirect.php?goto=findpost&amp;pid=35051276&amp;ptid=1799362" target="_blank">有没有弄过android分布式编译的？速度能提高多少？</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-1-31 11:32</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">不太明白这样做的意义是什么？
+为什么要反复完整编译呢？</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=34754515&amp;ptid=1786888" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=34754515&amp;ptid=1786888" target="_blank">这他妈的是什么火星科技？手机信号干扰器？</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-1-11 16:44</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">全频带阻塞干扰</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=34641156&amp;ptid=1781423" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=34641156&amp;ptid=1781423" target="_blank">小米网络收音机比较垃圾，不建议买……</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-1-4 17:18</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  精品man 
+
+
+   谢谢关注，据说3月份开卖...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=34638423&amp;ptid=1781423" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=34638423&amp;ptid=1781423" target="_blank">小米网络收音机比较垃圾，不建议买……</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-1-4 14:51</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">不是Linux，是一个rtos。
+我们测试过，网络状况良好的情况下大概40s左右出声音。
+硬件的初始化大 ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=34629298&amp;ptid=1781751" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=34629298&amp;ptid=1781751" target="_blank">小米网络收音机不能关机？</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2016-1-3 22:56</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">这个和小米智能家居的产品设计有关系。目前智能家居的产品，绝大多数都是没有“关机”的，wifi是始终保持在 ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=34564685&amp;ptid=1778950" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=34564685&amp;ptid=1778950" target="_blank">众筹的小米网络收音机到了，可是悲剧了</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2015-12-30 11:41</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">和手机没有关系。重点关注下“智能家庭”app是否升级到最新版本</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=34563404&amp;ptid=1778950" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=34563404&amp;ptid=1778950" target="_blank">众筹的小米网络收音机到了，可是悲剧了</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2015-12-30 10:31</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">连接的是同一个wifi热点吗？
+看下“智能家庭”app是否升级到最新版了。
+
+ios版内测已经通过了，很快就会 ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=34141888&amp;ptid=1760933" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=34141888&amp;ptid=1760933" target="_blank">小米手机一个比较可怕的问题，就是USB口的设计不合理。不是那种梯形的，而是方形的。</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2015-12-3 17:57</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  sorame 
+
+
+    自己看
+wiki里写的很清楚</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=34140322&amp;ptid=1760933" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=34140322&amp;ptid=1760933" target="_blank">小米手机一个比较可怕的问题，就是USB口的设计不合理。不是那种梯形的，而是方形的。</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2015-12-3 16:31</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">这个方形的接口是micro-AB接口
+根据USB规范，如果设备支持USB OTG的话，插口应该选用这种方形的micro  ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=33766761&amp;ptid=1745430" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=33766761&amp;ptid=1745430" target="_blank">妻子亲热时急拿手机抢购致丈夫生殖器断裂</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2015-11-12 10:59</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  utopia716 
+
+
+    亲，麻烦看一下站内短消息啊，联系不上你啊...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=33742498&amp;ptid=1743897" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+<img src="https://img02.4d4y.com/forum/images/icons/icon2.gif" class="icon" /></td>
+<th><a href="redirect.php?goto=findpost&amp;pid=33742498&amp;ptid=1743897" target="_blank">忙活了半年，终于开始众筹了！（抽奖结束）</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2015-11-10 21:07</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">我只是这个收音机固件的一个小小程序员，非常感谢各位的支持
+这个收音机卖得好不好对我也没有任何影响，这 ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=33742405&amp;ptid=1743897" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+<img src="https://img02.4d4y.com/forum/images/icons/icon2.gif" class="icon" /></td>
+<th><a href="redirect.php?goto=findpost&amp;pid=33742405&amp;ptid=1743897" target="_blank">忙活了半年，终于开始众筹了！（抽奖结束）</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2015-11-10 21:02</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">密码是echo -n &quot;20151111&quot; | md5sum
+
+中奖楼层分别是35楼的utopia716和111楼的autolin
+
+我没想到大家竟 ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=33742223&amp;ptid=1743897" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+<img src="https://img02.4d4y.com/forum/images/icons/icon2.gif" class="icon" /></td>
+<th><a href="redirect.php?goto=findpost&amp;pid=33742223&amp;ptid=1743897" target="_blank">忙活了半年，终于开始众筹了！（抽奖结束）</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2015-11-10 20:51</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">好了，抽奖活动到此为止，感谢大家支持！</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=33732915&amp;ptid=1743893" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=33732915&amp;ptid=1743893" target="_blank">小米又来新品了，网络收音机。。。</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2015-11-10 11:38</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  timwl 
+
+
+    iOS版的App正在紧张开发中，众筹之后不久应该就会上线的。
+另外iOS设备可以通过Air ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=33732341&amp;ptid=1743897" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+<img src="https://img02.4d4y.com/forum/images/icons/icon2.gif" class="icon" /></td>
+<th><a href="redirect.php?goto=findpost&amp;pid=33732341&amp;ptid=1743897" target="_blank">忙活了半年，终于开始众筹了！（抽奖结束）</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2015-11-10 11:14</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">抽奖完成。请看楼的说明我只是这个收音机固件的一个小小程序员，非常感谢各位的支持
+这个收音机卖得好 ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=26092655&amp;ptid=1417117" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_lock.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=26092655&amp;ptid=1417117" target="_blank">亚马逊同步，20美金！沙冰杯！可官网验货！</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=63" target="_blank">已完成交易</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2014-6-6 00:17</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">zoku.com.cn，这个真的是官网吗？？？
+whois信息：
+
+
+另外，在真正的官网：
+上说明了：
+
+
+最后，大 ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=22920800&amp;ptid=1283395" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=22920800&amp;ptid=1283395" target="_blank">D版有朋友在小米公司上班的吗？</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2013-10-22 11:13</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">有道理！谢谢点醒！现在诱惑就是在小米是去做底层相关的东西，而在其他公司顶多做点客户端相关的活 ...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=22917219&amp;ptid=1283395" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=22917219&amp;ptid=1283395" target="_blank">D版有朋友在小米公司上班的吗？</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2013-10-22 00:34</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">HR说的数比12*13多挺多的...不然我也不会纠结了...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=22914469&amp;ptid=1283395" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=22914469&amp;ptid=1283395" target="_blank">D版有朋友在小米公司上班的吗？</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2013-10-21 21:12</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">回复  smilodon 
+
+
+   谢谢！
+请问5*12或者6*10是按照个人意愿还是岗位来的呢？</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=22914422&amp;ptid=1283395" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=22914422&amp;ptid=1283395" target="_blank">D版有朋友在小米公司上班的吗？</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2013-10-21 21:09</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">谢谢！苦逼毕业生纠结offer中...</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=22914327&amp;ptid=1283395" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=22914327&amp;ptid=1283395" target="_blank">D版有朋友在小米公司上班的吗？</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2013-10-21 21:03</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">求问ID求私聊...谢谢！</th>
+</tr><tr>
+<td class="folder">
+<a href="redirect.php?goto=findpost&amp;pid=22914107&amp;ptid=1283395" target="_blank">
+<img src="https://img02.4d4y.com/forum/images/default/folder_common.gif" /></a>
+</td>
+<td class="icon">
+&nbsp;</td>
+<th><a href="redirect.php?goto=findpost&amp;pid=22914107&amp;ptid=1283395" target="_blank">D版有朋友在小米公司上班的吗？</a></th>
+<td class="forum"><a href="forumdisplay.php?fid=67" target="_blank">历史遗迹</a></td>
+<td class="nums">正常</td>
+<td class="lastpost">
+<em>2013-10-21 20:46</em>
+</td>
+</tr>
+<tr>
+<td class="folder">&nbsp;</td>
+<td class="icon">&nbsp;</td>
+<th colspan="4" class="lighttxt">你们的工作时间是？网上传闻的6*12小时是真的吗？</th>
+</tr></tbody>
+</table>
+</div>
+<ul class="popupmenu_popup titlemenu_popup" id="rewards_menu" style="display: none">
+<li ><a href="my.php?item=reward&amp;type=question">我发起的</a></li>
+<li ><a href="my.php?item=reward&amp;type=answer">我参与的</a></li>
+<li ><a href="my.php?item=reward&amp;type=stats">统计</a></li>
+</ul>
+<ul class="popupmenu_popup titlemenu_popup" id="activities_menu" style="display: none">
+<li ><a href="my.php?item=activities&amp;type=orig">我发起的</a></li>
+<li ><a href="my.php?item=activities&amp;type=apply">我参与的</a></li>
+</ul>
+<ul class="popupmenu_popup titlemenu_popup" id="debates_menu" style="display: none">
+<li ><a href="my.php?item=debate&amp;type=orig">我发起的</a></li>
+<li ><a href="my.php?item=debate&amp;type=reply">我参与的</a></li>
+</ul>
+<ul class="popupmenu_popup titlemenu_popup" id="trades_menu" style="display: none">
+<li ><a href="my.php?item=buytrades">买</a></li>
+<li ><a href="my.php?item=tradethreads">卖</a></li>
+<li ><a href="my.php?item=selltrades&amp;filter=all">卖家交易记录</a></li>
+<li ><a href="my.php?item=tradestats">交易记录</a></li>
+<li><a href="eccredit.php?uid=1" target="_blank">信用评价</a></li>
+</ul>
+</div>
+</div>
+<div class="side"><h2>个人中心</h2>
+<div class="sideinner">
+<ul class="tabs">
+<li><a href="memcp.php?action=profile&amp;typeid=3" id="uploadavatar" prompt="uploadavatar">修改头像</a></li>
+<li><a href="memcp.php?action=profile&amp;typeid=2">个人资料</a></li>
+<li><a href="pm.php">短消息</a></li>
+<li><a href="notice.php">提醒</a></li>
+<li><a href="my.php?item=buddylist&amp;">我的好友</a></li>
+</ul>
+</div>
+
+<hr class="shadowline" />
+
+<div class="sideinner">
+<ul class="tabs">
+<li class="current"><a href="my.php?item=threads">我的帖子</a></li>
+<li><a href="my.php?item=favorites&amp;type=thread">我的收藏</a></li>
+<li><a href="my.php?item=attention&amp;type=thread">我的关注</a></li>
+</ul>
+</div>
+
+<hr class="shadowline" />
+
+<div class="sideinner">
+<ul class="tabs">
+<li><a href="memcp.php?action=credits">积分</a></li>
+<li><a href="memcp.php?action=usergroups">用户组</a></li>
+<li><a href="task.php">论坛任务</a></li>
+<li><a href="medal.php">勋章</a></li></ul>
+</div>
+
+<hr class="shadowline" />
+
+<div class="sideinner">
+<ul class="tabs">
+<li><a href="memcp.php?action=profile&amp;typeid=5">论坛个性化设定</a></li>
+<li><a href="memcp.php?action=profile&amp;typeid=1">密码和安全问题</a></li>
+</ul>
+</div>
+
+<hr class="shadowline" />
+
+<div class="sideinner">
+<ul class="tabs">
+<li>积分: 0</li><li>威望: 0 </li><li>金钱: 0 </li></ul>
+</div>
+</div>
+</div>
+
+<script type="text/javascript">
+function attentionToggleShow(id) {
+checkbox = $(id);
+url = window.location.href;
+if(checkbox.checked) {
+url = url.replace('&filter=new', '');
+url = url.replace('filter=new&', '');
+} else {
+if(url.indexOf('filter=all') != -1) {
+url = url.replace('filter=all', 'filter=new');
+} else {
+url += '&filter=new';
+}
+}
+window.location = url;
+}
+</script></div><div id="ad_footerbanner1"></div><div id="ad_footerbanner2"></div><div id="ad_footerbanner3"></div>
+
+<div id="footer">
+<div class="wrap s_clear">
+<div id="footlink">
+<p>
+<strong><a href="https://www.4d4y.com/" target="_blank">4D4Y</a></strong>
+<span class="pipe">|</span><a href="/cdn-cgi/l/email-protection#1876777a777c61582c7c2c61367b7775">联系我们</a>
+<span class="pipe">|</span><a href="stats.php">论坛统计</a></p>
+<p class="smalltext">
+GMT+8, 2026-12-11 12:59.
+</p>
+</div>
+<div id="rightinfo">
+<p>Powered by Discuz!</p>
+<p></p>
+
+
+
+</div></div>
+</div>
+<script data-cfasync="false" src="/cdn-cgi/scripts/5c5dd728/cloudflare-static/email-decode.min.js"></script><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"5139f259ef7446659a350f2ed7f97713","r":1,"spa":2}' crossorigin="anonymous"></script>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a681eb900a9204f7',t:'MTc5Njk2NTE2OA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a681eb900a9204f7',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
+

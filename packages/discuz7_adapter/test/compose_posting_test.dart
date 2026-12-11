@@ -659,4 +659,217 @@ https://www.bilibili.com/video/BV1xx411c7mD
       await adapter.close();
     });
   });
+
+  group('My Activity (my.php?item=threads/posts) & Edit Post Fixtures', () {
+    test('parses real scrubbed d-my-threads.html fixture', () {
+      final doc = html_parser.parse(_fixtureHtml('d-my-threads.html'));
+      final page = DiscuzMyActivityParser.parseThreads(doc);
+      expect(page.page, 1);
+      expect(page.totalPages, 1);
+      expect(page.items.length, 2);
+      expect(page.items.first.threadId, '1743897');
+      expect(page.items.first.title, contains('众筹'));
+      expect(page.items.first.boardId, '67');
+      expect(page.items.first.boardName, '历史遗迹');
+      expect(page.items.first.status, MyActivityStatus.common);
+      expect(page.items.first.lastPosterName, 'gree黑豆');
+      expect(page.items.first.lastPostAt, isNotNull);
+      expect(page.items.last.threadId, '1283395');
+    });
+
+    test(
+      'parses real scrubbed d-my-posts.html fixture (58 dual-row posts)',
+      () {
+        final doc = html_parser.parse(_fixtureHtml('d-my-posts.html'));
+        final page = DiscuzMyActivityParser.parsePosts(doc);
+        expect(page.page, 1);
+        expect(page.items.length, 58);
+        final first = page.items.first;
+        expect(first.postId, '75011019');
+        expect(first.threadId, '3479930');
+        expect(first.threadTitle, contains('AI PASSPORT'));
+        expect(first.boardId, '2');
+        expect(first.boardName, 'Discovery');
+        expect(first.excerpt, '美丽小废物');
+        expect(first.status, MyActivityStatus.common);
+        expect(first.postedAt, isNotNull);
+      },
+    );
+
+    test(
+      'parses real scrubbed d-post-edit-reply-3479930.html edit form & existing image',
+      () {
+        final doc = html_parser.parse(
+          _fixtureHtml('d-post-edit-reply-3479930.html'),
+        );
+        final spec = DiscuzPostFormParser.parseForm(doc);
+        expect(spec.formhash, '00000000');
+        expect(spec.boardId, '2');
+        expect(spec.threadId, '3479930');
+        expect(spec.postId, '75011019');
+        expect(spec.page, 1);
+        expect(spec.isFirstPost, isFalse);
+        expect(spec.canDelete, isTrue);
+        expect(spec.prefilledMessage, contains('美丽小废物'));
+        expect(
+          spec.prefilledMessage,
+          contains('[attachimg]6185227[/attachimg]'),
+        );
+        expect(spec.existingAttachments.length, 1);
+        final att = spec.existingAttachments.single;
+        expect(att.aid, '6185227');
+        expect(att.filename, 'Smug_AI_Passport_Sticker.jpg');
+        expect(att.isImage, isTrue);
+        expect(att.thumbnailUrl, contains('attachments/'));
+      },
+    );
+
+    test(
+      'thread_page_parser sets Post.canEdit from a.editpost in real fixture',
+      () {
+        final doc = html_parser.parse(
+          _fixtureHtml('d-thread-3479930-after-reply.html'),
+        );
+        final page = DiscuzThreadPageParser.parse(doc, threadId: '3479930');
+        final ownPost = page.posts.firstWhere((p) => p.id == '75011019');
+        final otherPost = page.posts.firstWhere((p) => p.id != '75011019');
+        expect(ownPost.canEdit, isTrue);
+        expect(otherPost.canEdit, isFalse);
+      },
+    );
+
+    test(
+      'Discuz7Adapter prepareEditPost, editPost (attachdel[] + attachnew), deletePost, and fetchMyThreads/Posts',
+      () async {
+        final stub = _StubHttpClientAdapter((options, bodyBytes) async {
+          final path = options.uri.toString();
+          if (path.contains('my.php?item=threads')) {
+            return ResponseBody.fromBytes(
+              _fixtureBytes('d-my-threads.html'),
+              200,
+            );
+          }
+          if (path.contains('my.php?item=posts')) {
+            return ResponseBody.fromBytes(
+              _fixtureBytes('d-my-posts.html'),
+              200,
+            );
+          }
+          if (options.method == 'GET' && path.contains('action=edit')) {
+            return ResponseBody.fromBytes(
+              _fixtureBytes('d-post-edit-reply-3479930.html'),
+              200,
+            );
+          }
+          if (options.method == 'POST' && path.contains('editsubmit=yes')) {
+            final body = String.fromCharCodes(bodyBytes ?? Uint8List(0));
+            if (body.contains('delete=1')) {
+              return ResponseBody.fromString(
+                '',
+                302,
+                headers: <String, List<String>>{
+                  'location': <String>['forumdisplay.php?fid=2'],
+                },
+              );
+            }
+            return ResponseBody.fromString(
+              '',
+              302,
+              headers: <String, List<String>>{
+                'location': <String>[
+                  'viewthread.php?tid=3479930&page=1&extra=#pid75011019',
+                ],
+              },
+            );
+          }
+          return ResponseBody.fromString('not found', 404);
+        });
+
+        final adapter = Discuz7Adapter(
+          useIsolate: false,
+          cookieJar: CookieJar(),
+          httpClientFactory: (jar, base) =>
+              Dio(BaseOptions(baseUrl: base.toString()))
+                ..httpClientAdapter = stub,
+        );
+        expect(adapter.capabilities, contains(ForumCapability.editing));
+        expect(adapter.capabilities, contains(ForumCapability.myActivity));
+
+        final myThreads = await adapter.fetchMyThreads();
+        expect(myThreads.items.length, 2);
+        final myPosts = await adapter.fetchMyPosts();
+        expect(myPosts.items.length, 58);
+
+        final spec = await adapter.prepareEditPost(
+          threadId: '3479930',
+          postId: '75011019',
+          boardId: '2',
+        );
+        expect(spec.existingAttachments.single.aid, '6185227');
+
+        final edited = await adapter.editPost(
+          EditPostRequest(
+            boardId: '2',
+            threadId: '3479930',
+            postId: '75011019',
+            body: '修改后的正文内容',
+            formSpec: spec,
+            deleteAttachmentIds: const <String>['6185227', '6185228'],
+            attachmentDescriptions: const <String, String>{'6190001': '新配图'},
+          ),
+        );
+        expect(edited.threadId, '3479930');
+        expect(edited.postId, '75011019');
+        expect(edited.deleted, isFalse);
+        final editBody = String.fromCharCodes(stub.requestBodies.last);
+        expect(editBody, contains('attachdel%5B%5D=6185227'));
+        expect(editBody, contains('attachdel%5B%5D=6185228'));
+        expect(editBody, contains('attachnew%5B6190001%5D%5Bdescription%5D='));
+
+        final deleted = await adapter.editPost(
+          EditPostRequest(
+            boardId: '2',
+            threadId: '3479930',
+            postId: '75011019',
+            body: '修改后的正文内容',
+            formSpec: spec,
+            deletePost: true,
+          ),
+        );
+        expect(deleted.deleted, isTrue);
+        await adapter.close();
+      },
+    );
+
+    test(
+      'authoritative JS var isfirstpost=0 overrides non-empty reply subject',
+      () {
+        const html = '''
+<html><body>
+<form id="postform" method="post" action="post.php?action=edit&amp;extra=&amp;editsubmit=yes&amp;mod=">
+<input type="hidden" name="formhash" value="abcd1234" />
+<input type="hidden" name="posttime" value="1765400000" />
+<input type="hidden" name="fid" value="2" />
+<input type="hidden" name="tid" value="3479930" />
+<input type="hidden" name="pid" value="75011019" />
+<input name="subject" id="subject" value="Re: 某个回帖小标题" />
+<textarea name="message" id="e_textarea">回复内容测试</textarea>
+</form>
+<script type="text/javascript">var isfirstpost = 0;</script>
+</body></html>''';
+        final spec = DiscuzPostFormParser.parseForm(html_parser.parse(html));
+        expect(spec.isFirstPost, isFalse);
+        expect(spec.initialSubject, 'Re: 某个回帖小标题');
+
+        final opHtml = html.replaceFirst(
+          'var isfirstpost = 0;',
+          "var isfirstpost = parseInt('1');",
+        );
+        final opSpec = DiscuzPostFormParser.parseForm(
+          html_parser.parse(opHtml),
+        );
+        expect(opSpec.isFirstPost, isTrue);
+      },
+    );
+  });
 }

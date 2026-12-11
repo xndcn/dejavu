@@ -647,6 +647,23 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         _handlingExpiry = false;
       }
     });
+    if (ref.read(currentSessionProvider) == null) {
+      unawaited(
+        adapter
+            .restoreSession()
+            .then((restored) {
+              if (!mounted || restored == null) return;
+              if (ref.read(currentSessionProvider) == null) {
+                unawaited(
+                  ref
+                      .read(currentSessionProvider.notifier)
+                      .setSession(restored),
+                );
+              }
+            })
+            .catchError((_) {}),
+      );
+    }
   }
 
   @override

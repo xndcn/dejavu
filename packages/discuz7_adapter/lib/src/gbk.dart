@@ -168,3 +168,17 @@ String encodeGbkFormBody(
       .map((e) => '${encodeGbkFormComponent(e.key)}=${encodeValue(e.value)}')
       .join('&');
 }
+
+/// Encodes ordered form field entries (allowing repeated keys such as
+/// `attachdel[]`) as GBK URL-encoded form body.
+String encodeGbkFormEntries(
+  Iterable<MapEntry<String, String>> entries, {
+  bool preserveBmpEntities = false,
+}) {
+  final encodeValue = preserveBmpEntities
+      ? encodeGbkFormComponentPreservingBmpEntities
+      : encodeGbkFormComponent;
+  return entries
+      .map((e) => '${encodeGbkFormComponent(e.key)}=${encodeValue(e.value)}')
+      .join('&');
+}

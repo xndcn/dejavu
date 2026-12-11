@@ -117,6 +117,8 @@ class _DejavuKeyboardShortcutsLayerState
           (ref.read(meWorkspaceSectionProvider) ==
                   MeWorkspaceSection.collections ||
               ref.read(meWorkspaceSectionProvider) ==
+                  MeWorkspaceSection.activity ||
+              ref.read(meWorkspaceSectionProvider) ==
                   MeWorkspaceSection.footprint)) {
         final openArchiveFind = ref
             .read(collectionsKeyboardHandleProvider)
@@ -222,6 +224,8 @@ class _DejavuKeyboardShortcutsLayerState
       if (ref.read(activeNavTabProvider) == 2 &&
           (ref.read(meWorkspaceSectionProvider) ==
                   MeWorkspaceSection.collections ||
+              ref.read(meWorkspaceSectionProvider) ==
+                  MeWorkspaceSection.activity ||
               ref.read(meWorkspaceSectionProvider) ==
                   MeWorkspaceSection.footprint) &&
           (ref.read(collectionsKeyboardHandleProvider).handleEscape?.call() ??

@@ -15,6 +15,7 @@ import 'favorites_parser.dart';
 import 'gbk.dart';
 import 'http_client_factory.dart';
 import 'markdown_compose_compiler.dart';
+import 'my_activity_parser.dart';
 import 'page_guard.dart';
 import 'post_form_parser.dart';
 import 'search_parser.dart';
@@ -27,6 +28,8 @@ import 'user_threads_parser.dart';
 class Discuz7Adapter
     implements
         WritableForumAdapter,
+        EditableForumAdapter,
+        MyActivityForumAdapter,
         UserProfileAdapter,
         SearchForumAdapter,
         FavoriteForumAdapter,
@@ -91,6 +94,8 @@ class Discuz7Adapter
     ForumCapability.search,
     ForumCapability.favorites,
     ForumCapability.posting,
+    ForumCapability.editing,
+    ForumCapability.myActivity,
   };
 
   @override
@@ -970,6 +975,197 @@ class Discuz7Adapter
     );
     _expiredNotified = false;
     return result;
+  }
+
+  @override
+  Future<ComposeFormSpec> prepareEditPost({
+    required String threadId,
+    required String postId,
+    String? boardId,
+    int page = 1,
+    ForumCancellation? cancellation,
+  }) async {
+    final normalizedTid = threadId.trim();
+    final normalizedPid = postId.trim();
+    if (normalizedTid.isEmpty || int.tryParse(normalizedTid) == null) {
+      throw ArgumentError.value(threadId, 'threadId', 'must be numeric');
+    }
+    if (normalizedPid.isEmpty || int.tryParse(normalizedPid) == null) {
+      throw ArgumentError.value(postId, 'postId', 'must be numeric');
+    }
+    final safePage = page < 1 ? 1 : page;
+    final query = <String, String>{
+      'action': 'edit',
+      if (boardId != null && boardId.trim().isNotEmpty) 'fid': boardId.trim(),
+      'tid': normalizedTid,
+      'pid': normalizedPid,
+      'page': '$safePage',
+    };
+    final response = await _sendRequest(
+      'post.php',
+      cancellation: cancellation,
+      queryParameters: query,
+    );
+    final spec = await _parse(response, (document, _, _) {
+      return DiscuzPostFormParser.parseForm(
+        document,
+        fallbackBoardId: boardId,
+        fallbackThreadId: normalizedTid,
+        fallbackPostId: normalizedPid,
+        fallbackPage: safePage,
+      );
+    });
+    if (spec.requiresVerification) {
+      throw const ChallengeRequiredException(
+        '当前编辑需要填写验证码或验证问答，暂不支持客户端直改，请在浏览器中编辑',
+      );
+    }
+    _expiredNotified = false;
+    return spec;
+  }
+
+  @override
+  Future<PostSubmitResult> editPost(
+    EditPostRequest request, {
+    ForumCancellation? cancellation,
+  }) async {
+    final normalizedTid = request.threadId.trim();
+    final normalizedPid = request.postId.trim();
+    if (normalizedTid.isEmpty || int.tryParse(normalizedTid) == null) {
+      throw ArgumentError.value(
+        request.threadId,
+        'threadId',
+        'must be numeric',
+      );
+    }
+    if (normalizedPid.isEmpty || int.tryParse(normalizedPid) == null) {
+      throw ArgumentError.value(request.postId, 'postId', 'must be numeric');
+    }
+    final spec =
+        request.formSpec ??
+        await prepareEditPost(
+          threadId: normalizedTid,
+          postId: normalizedPid,
+          boardId: request.boardId.trim().isNotEmpty ? request.boardId : null,
+          page: request.page,
+          cancellation: cancellation,
+        );
+    if (spec.requiresVerification) {
+      throw const ChallengeRequiredException(
+        '当前编辑需要填写验证码或验证问答，暂不支持客户端直改，请在浏览器中编辑',
+      );
+    }
+    final effectiveBoardId = (spec.boardId ?? request.boardId).trim();
+    final effectivePage = spec.page ?? (request.page < 1 ? 1 : request.page);
+    if (!request.deletePost) {
+      if (spec.isFirstPost && request.subject.trim().isEmpty) {
+        throw const ForbiddenException('请输入主题标题');
+      }
+      final selectedType = request.typeId?.trim() ?? '';
+      if (spec.isFirstPost &&
+          spec.typeRequired &&
+          (selectedType.isEmpty || selectedType == '0')) {
+        throw const ForbiddenException('该版块要求选择主题分类后才能保存');
+      }
+    }
+
+    final entries = <MapEntry<String, String>>[
+      MapEntry<String, String>('formhash', spec.formhash),
+      MapEntry<String, String>('posttime', spec.posttime),
+      const MapEntry<String, String>('wysiwyg', '0'),
+      MapEntry<String, String>('fid', effectiveBoardId),
+      MapEntry<String, String>('tid', normalizedTid),
+      MapEntry<String, String>('pid', normalizedPid),
+      MapEntry<String, String>('page', '$effectivePage'),
+      if (spec.isFirstPost && (request.typeId?.trim().isNotEmpty ?? false))
+        MapEntry<String, String>('typeid', request.typeId!.trim()),
+      MapEntry<String, String>('subject', request.subject.trim()),
+      MapEntry<String, String>('message', request.body.trim()),
+      if (request.deletePost) const MapEntry<String, String>('delete', '1'),
+      if (request.options.useSignature)
+        const MapEntry<String, String>('usesig', '1'),
+      if (request.options.reverseOrder && spec.isFirstPost)
+        const MapEntry<String, String>('ordertype', '1'),
+      if (request.options.disableUrlParse)
+        const MapEntry<String, String>('parseurloff', '1'),
+      if (request.options.disableSmilies)
+        const MapEntry<String, String>('smileyoff', '1'),
+    ];
+    for (final entry in request.attachmentDescriptions.entries) {
+      final aid = entry.key.trim();
+      if (aid.isEmpty) continue;
+      entries.add(
+        MapEntry<String, String>('attachnew[$aid][description]', entry.value),
+      );
+    }
+    for (final aidRaw in request.deleteAttachmentIds) {
+      final aid = aidRaw.trim();
+      if (aid.isEmpty) continue;
+      entries.add(MapEntry<String, String>('attachdel[]', aid));
+    }
+
+    final actionPath = (spec.actionUrl != null && spec.actionUrl!.isNotEmpty)
+        ? spec.actionUrl!
+        : 'post.php?action=edit&extra=&editsubmit=yes&mod=';
+
+    final response = await _sendRequest(
+      actionPath,
+      method: 'POST',
+      data: encodeGbkFormEntries(entries, preserveBmpEntities: true),
+      contentType: 'application/x-www-form-urlencoded',
+      followRedirects: false,
+      cancellation: cancellation,
+    );
+
+    final result = await _parseSubmitResult(
+      response,
+      fallbackThreadId: normalizedTid,
+      fallbackBoardId: effectiveBoardId.isNotEmpty ? effectiveBoardId : null,
+    );
+    _expiredNotified = false;
+    return result;
+  }
+
+  @override
+  Future<MyThreadsPage> fetchMyThreads({
+    int page = 1,
+    String? pagePath,
+    ForumCancellation? cancellation,
+  }) async {
+    final safePage = page < 1 ? 1 : page;
+    final targetPath = (pagePath != null && pagePath.trim().isNotEmpty)
+        ? pagePath.trim()
+        : 'my.php?item=threads${safePage > 1 ? '&page=$safePage' : ''}';
+    final response = await _sendRequest(targetPath, cancellation: cancellation);
+    final parsed = await _parse(response, (document, _, _) {
+      return DiscuzMyActivityParser.parseThreads(
+        document,
+        requestedPage: safePage,
+      );
+    });
+    _expiredNotified = false;
+    return parsed;
+  }
+
+  @override
+  Future<MyPostsPage> fetchMyPosts({
+    int page = 1,
+    String? pagePath,
+    ForumCancellation? cancellation,
+  }) async {
+    final safePage = page < 1 ? 1 : page;
+    final targetPath = (pagePath != null && pagePath.trim().isNotEmpty)
+        ? pagePath.trim()
+        : 'my.php?item=posts${safePage > 1 ? '&page=$safePage' : ''}';
+    final response = await _sendRequest(targetPath, cancellation: cancellation);
+    final parsed = await _parse(response, (document, _, _) {
+      return DiscuzMyActivityParser.parsePosts(
+        document,
+        requestedPage: safePage,
+      );
+    });
+    _expiredNotified = false;
+    return parsed;
   }
 
   Future<PostSubmitResult> _parseSubmitResult(

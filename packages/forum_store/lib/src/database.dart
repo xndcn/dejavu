@@ -32,13 +32,16 @@ part 'database.g.dart';
     LocalPostNoteTable,
     LocalPostHighlightTable,
     ComposeDraftTable,
+    MyThreadMirrorTable,
+    MyPostMirrorTable,
+    AuthoredPostSourceTable,
   ],
 )
 class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 17;
+  int get schemaVersion => 18;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -264,6 +267,38 @@ class DejavuDatabase extends _$DejavuDatabase {
           );
         }
       }
+      if (from < 18) {
+        final postCacheExists = await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'post_cache'",
+        ).get();
+        if (postCacheExists.isNotEmpty) {
+          await _addColumnIfMissing(
+            m,
+            'post_cache',
+            postCacheTable,
+            postCacheTable.canEdit,
+            'can_edit',
+          );
+        }
+        await _createTableIfMissing(
+          m,
+          'my_thread_mirror',
+          myThreadMirrorTable,
+          indices: <Index>[myThreadMirrorOrderIdx],
+        );
+        await _createTableIfMissing(
+          m,
+          'my_post_mirror',
+          myPostMirrorTable,
+          indices: <Index>[myPostMirrorOrderIdx],
+        );
+        await _createTableIfMissing(
+          m,
+          'authored_post_source',
+          authoredPostSourceTable,
+          indices: <Index>[authoredPostSourceThreadIdx],
+        );
+      }
     },
     beforeOpen: (details) async {
       // Defensive repair: ensure v12/v13 protected tables exist even if an
@@ -302,6 +337,27 @@ class DejavuDatabase extends _$DejavuDatabase {
             postCacheTable.clientTagUrl,
             'client_tag_url',
           );
+        }
+        if (existing.contains('post_cache')) {
+          await _addColumnIfMissing(
+            m,
+            'post_cache',
+            postCacheTable,
+            postCacheTable.canEdit,
+            'can_edit',
+          );
+        }
+        if (!existing.contains('my_thread_mirror')) {
+          await m.createTable(myThreadMirrorTable);
+          await m.createIndex(myThreadMirrorOrderIdx);
+        }
+        if (!existing.contains('my_post_mirror')) {
+          await m.createTable(myPostMirrorTable);
+          await m.createIndex(myPostMirrorOrderIdx);
+        }
+        if (!existing.contains('authored_post_source')) {
+          await m.createTable(authoredPostSourceTable);
+          await m.createIndex(authoredPostSourceThreadIdx);
         }
         if (!existing.contains('local_post_highlight')) {
           await m.createTable(localPostHighlightTable);
@@ -398,6 +454,24 @@ class DejavuDatabase extends _$DejavuDatabase {
     final exists = cols.any((row) => row.read<String>('name') == columnName);
     if (!exists) {
       await m.addColumn(table, column);
+    }
+  }
+
+  Future<void> _createTableIfMissing(
+    Migrator m,
+    String tableName,
+    TableInfo<Table, Object?> table, {
+    List<Index> indices = const <Index>[],
+  }) async {
+    final exists = await customSelect(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?1",
+      variables: <Variable<Object>>[Variable.withString(tableName)],
+    ).get();
+    if (exists.isEmpty) {
+      await m.createTable(table);
+      for (final index in indices) {
+        await m.createIndex(index);
+      }
     }
   }
 

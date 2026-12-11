@@ -16,6 +16,7 @@ import '../../core/settings_state.dart';
 import '../collections/collections_page.dart';
 import '../debug/debug_workbench_page.dart';
 import '../profile/footprint_page.dart';
+import '../profile/my_activity_page.dart';
 import '../profile/profile_widgets.dart';
 import '../search/contextual_find_bar.dart';
 import 'settings_subpages.dart';
@@ -53,8 +54,25 @@ const List<_SettingsSearchTarget> _kSearchTargets = <_SettingsSearchTarget>[
     ],
   ),
   _SettingsSearchTarget(
+    section: MeWorkspaceSection.activity,
+    subTabLabel: '发言（主题 / 回帖 / 草稿）',
+    keywords: <String>[
+      '发言',
+      '我的发帖',
+      '我的回帖',
+      '已发主题',
+      '已发回帖',
+      '编辑',
+      '草稿',
+      '草稿箱',
+      'draft',
+      'posts',
+      'threads',
+    ],
+  ),
+  _SettingsSearchTarget(
     section: MeWorkspaceSection.footprint,
-    subTabLabel: '足迹与本地草稿',
+    subTabLabel: '阅读足迹',
     keywords: <String>[
       '足迹',
       '阅读足迹',
@@ -63,10 +81,6 @@ const List<_SettingsSearchTarget> _kSearchTargets = <_SettingsSearchTarget>[
       '浏览记录',
       'footprint',
       'history',
-      '草稿',
-      '草稿箱',
-      'draft',
-      '发帖',
     ],
   ),
   _SettingsSearchTarget(
@@ -262,6 +276,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   );
   int _draftCount = 0;
   StreamSubscription<void>? _countsSub;
+  StreamSubscription<void>? _activityCountsSub;
+  StreamSubscription<void>? _draftsCountSub;
+  ({int threadCount, int postCount}) _activityCounts = (
+    threadCount: 0,
+    postCount: 0,
+  );
 
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
@@ -278,8 +298,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     ) {
       if (mounted) unawaited(_loadCollectionCounts());
     });
+    _activityCountsSub = ref
+        .read(myActivityStoreProvider)
+        .activityChanges
+        .listen((_) {
+          if (mounted) unawaited(_loadActivityCounts());
+        });
+    _draftsCountSub = ref.read(composeDraftStoreProvider).draftChanges.listen((
+      _,
+    ) {
+      if (mounted) unawaited(_loadDraftCount());
+    });
     unawaited(_loadCollectionCounts());
     unawaited(_loadDraftCount());
+    unawaited(_loadActivityCounts());
   }
 
   Future<void> _loadDraftCount() async {
@@ -290,6 +322,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           .searchDrafts(siteId, '', limit: 1000);
       if (mounted && drafts.length != _draftCount) {
         setState(() => _draftCount = drafts.length);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadActivityCounts() async {
+    try {
+      final siteId = ref.read(forumAdapterProvider).siteId;
+      final counts = await ref
+          .read(myActivityStoreProvider)
+          .loadMyActivityCounts(siteId);
+      if (mounted && counts != _activityCounts) {
+        setState(() => _activityCounts = counts);
       }
     } catch (_) {}
   }
@@ -309,6 +353,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   void dispose() {
     unawaited(_readSub?.cancel());
     unawaited(_countsSub?.cancel());
+    unawaited(_activityCountsSub?.cancel());
+    unawaited(_draftsCountSub?.cancel());
     _removeSectionHistory();
     _searchCtrl.dispose();
     super.dispose();
@@ -405,6 +451,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (section == MeWorkspaceSection.overview) {
       unawaited(_loadLocalTelemetry());
       unawaited(_loadDraftCount());
+      unawaited(_loadActivityCounts());
     }
   }
 
@@ -413,6 +460,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       MeWorkspaceSection.collections => CollectionsPage(
         onBack: _closeMobileSection,
         onReturnToFeed: _returnFromCollectionsToFeed,
+        onOpenThread: widget.onOpenThread,
+      ),
+      MeWorkspaceSection.activity => MyActivityPage(
+        onBack: _closeMobileSection,
         onOpenThread: widget.onOpenThread,
       ),
       MeWorkspaceSection.footprint => FootprintPage(
@@ -453,6 +504,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         .set(MeWorkspaceSection.overview);
     unawaited(_loadLocalTelemetry());
     unawaited(_loadDraftCount());
+    unawaited(_loadActivityCounts());
   }
 
   void _returnFromCollectionsToFeed() {
@@ -464,7 +516,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   void _handleMobileSectionSystemBack() {
     final section = ref.read(meWorkspaceSectionProvider);
-    if (section == MeWorkspaceSection.collections) {
+    if (section == MeWorkspaceSection.collections ||
+        section == MeWorkspaceSection.activity) {
       final handled =
           ref.read(collectionsKeyboardHandleProvider).handleEscape?.call() ??
           false;
@@ -588,6 +641,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final detailWidth =
         (activeSection == MeWorkspaceSection.debug ||
             activeSection == MeWorkspaceSection.collections ||
+            activeSection == MeWorkspaceSection.activity ||
             activeSection == MeWorkspaceSection.footprint)
         ? 1060.0
         : 760.0;
@@ -699,6 +753,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       onOpenThread: widget.onOpenThread,
                       embeddedInDesktopWorkbench: true,
                     )
+                  : activeSection == MeWorkspaceSection.activity
+                  ? MyActivityPage(
+                      onOpenThread: widget.onOpenThread,
+                      embeddedInDesktopWorkbench: true,
+                    )
                   : activeSection == MeWorkspaceSection.footprint
                   ? FootprintPage(
                       onOpenThread: widget.onOpenThread,
@@ -739,6 +798,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 const DebugWorkbenchPage(),
                               MeWorkspaceSection.collections => CollectionsPage(
                                 onReturnToFeed: _returnFromCollectionsToFeed,
+                                onOpenThread: widget.onOpenThread,
+                                embeddedInDesktopWorkbench: true,
+                              ),
+                              MeWorkspaceSection.activity => MyActivityPage(
                                 onOpenThread: widget.onOpenThread,
                                 embeddedInDesktopWorkbench: true,
                               ),
@@ -908,22 +971,28 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final counts = _collectionCounts;
     final totalThreadsRead = _insights?.totalThreadsRead ?? 0;
     final weekThreadsOpened = _insights?.weekThreadsOpened ?? 0;
-
     final draftCount = _draftCount;
+    final myThreads = _activityCounts.threadCount;
+    final myPosts = _activityCounts.postCount;
+    final activityTotal = myThreads + myPosts + draftCount;
+
     final favPart = counts.uncaughtFavoriteCount > 0
-        ? '主题 ${counts.favoriteCount} (${counts.uncaughtFavoriteCount}新)'
-        : '主题 ${counts.favoriteCount}';
-    final collectionsSub = '$favPart · 笔记 ${counts.noteCount}';
-    final footprintSub = draftCount > 0
-        ? (weekThreadsOpened > 0
-              ? '本周 $weekThreadsOpened 帖 · 草稿 $draftCount'
-              : '已读 $totalThreadsRead · 草稿 $draftCount')
-        : (weekThreadsOpened > 0 ? '本周 $weekThreadsOpened 帖 · 全部' : '本地阅读记录');
+        ? '主题${counts.favoriteCount}(${counts.uncaughtFavoriteCount}新)'
+        : '主题${counts.favoriteCount}';
+    final collectionsSub = '$favPart · 笔记${counts.noteCount}';
+    final activitySub = draftCount > 0
+        ? (myThreads + myPosts > 0
+              ? '帖$myThreads·回$myPosts·草稿$draftCount'
+              : '草稿 $draftCount')
+        : (myThreads + myPosts > 0 ? '帖$myThreads · 回$myPosts' : '发帖与回帖');
+    final footprintSub = weekThreadsOpened > 0
+        ? '本周 $weekThreadsOpened 帖'
+        : '本地阅读记录';
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final scale = MediaQuery.textScalerOf(context).scale(14) / 14.0;
-        final stackVertically = constraints.maxWidth < 280 * scale;
+        final twoPlusOne = constraints.maxWidth < 400 * scale;
 
         final collectionsCard = _MeAssetCard(
           key: const Key('me_asset_card_collections'),
@@ -938,6 +1007,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           accentColor: tokens.accentPrimary,
           onTap: () => _selectSection(MeWorkspaceSection.collections),
         );
+        final activityCard = _MeAssetCard(
+          key: const Key('me_asset_card_activity'),
+          iconWidget: Icon(
+            FLucideIcons.penLine,
+            size: 15,
+            color: tokens.accentPrimary,
+          ),
+          title: '发言',
+          countLabel: '$activityTotal',
+          subtitle: activitySub,
+          accentColor: tokens.accentPrimary,
+          onTap: () => _selectSection(MeWorkspaceSection.activity),
+        );
         final footprintCard = _MeAssetCard(
           key: const Key('me_asset_card_footprint'),
           iconWidget: Icon(
@@ -946,17 +1028,39 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             color: tokens.inkSecondary,
           ),
           title: '足迹',
-          countLabel: '${totalThreadsRead + draftCount}',
+          countLabel: '$totalThreadsRead',
           subtitle: footprintSub,
           accentColor: tokens.inkPrimary,
           onTap: () => _selectSection(MeWorkspaceSection.footprint),
         );
 
-        if (stackVertically) {
+        if (twoPlusOne) {
+          final stackAll = constraints.maxWidth < 260 * scale;
+          if (stackAll) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                collectionsCard,
+                const SizedBox(height: 8),
+                activityCard,
+                const SizedBox(height: 8),
+                footprintCard,
+              ],
+            );
+          }
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              collectionsCard,
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Expanded(child: collectionsCard),
+                    const SizedBox(width: 8),
+                    Expanded(child: activityCard),
+                  ],
+                ),
+              ),
               const SizedBox(height: 8),
               footprintCard,
             ],
@@ -967,7 +1071,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               Expanded(child: collectionsCard),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
+              Expanded(child: activityCard),
+              const SizedBox(width: 8),
               Expanded(child: footprintCard),
             ],
           ),
@@ -1561,9 +1667,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         title: '收藏',
         subtitle: '$favPart · 笔记 ${counts.noteCount}',
       );
+      final myThreads = _activityCounts.threadCount;
+      final myPosts = _activityCounts.postCount;
+      final draftPart = _draftCount > 0 ? ' · 草稿 $_draftCount' : '';
+      addEntry(
+        key: const Key('me_menu_activity'),
+        section: MeWorkspaceSection.activity,
+        icon: FLucideIcons.penLine,
+        iconColor: tokens.accentPrimary,
+        iconBg: tokens.accentPrimarySoft,
+        title: '发言',
+        subtitle: (myThreads + myPosts) > 0
+            ? '主题 $myThreads · 回帖 $myPosts$draftPart'
+            : '已发主题 · 回帖${draftPart.isNotEmpty ? draftPart : ' · 本地草稿'}',
+      );
       final totalThreadsRead = _insights?.totalThreadsRead ?? 0;
       final weekThreadsOpened = _insights?.weekThreadsOpened ?? 0;
-      final draftPart = _draftCount > 0 ? ' · 草稿 $_draftCount' : '';
       addEntry(
         key: const Key('me_menu_footprint'),
         section: MeWorkspaceSection.footprint,
@@ -1572,8 +1691,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         iconBg: tokens.bgSubtle,
         title: '足迹',
         subtitle: weekThreadsOpened > 0
-            ? '累计 $totalThreadsRead 帖 · 本周 $weekThreadsOpened 帖$draftPart'
-            : '累计 $totalThreadsRead 帖${draftPart.isNotEmpty ? draftPart : ' · 本地阅读记录'}',
+            ? '累计 $totalThreadsRead 帖 · 本周 $weekThreadsOpened 帖'
+            : '累计 $totalThreadsRead 帖 · 本地阅读记录',
       );
     }
     addEntry(

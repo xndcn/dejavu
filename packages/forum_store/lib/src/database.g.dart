@@ -229,6 +229,21 @@ class $PostCacheTableTable extends PostCacheTable
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _canEditMeta = const VerificationMeta(
+    'canEdit',
+  );
+  @override
+  late final GeneratedColumn<bool> canEdit = GeneratedColumn<bool>(
+    'can_edit',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("can_edit" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   static const VerificationMeta _fetchedAtMsMeta = const VerificationMeta(
     'fetchedAtMs',
   );
@@ -262,6 +277,7 @@ class $PostCacheTableTable extends PostCacheTable
     contentHash,
     changedAtMs,
     isDeleted,
+    canEdit,
     fetchedAtMs,
   ];
   @override
@@ -442,6 +458,12 @@ class $PostCacheTableTable extends PostCacheTable
         isDeleted.isAcceptableOrUnknown(data['is_deleted']!, _isDeletedMeta),
       );
     }
+    if (data.containsKey('can_edit')) {
+      context.handle(
+        _canEditMeta,
+        canEdit.isAcceptableOrUnknown(data['can_edit']!, _canEditMeta),
+      );
+    }
     if (data.containsKey('fetched_at_ms')) {
       context.handle(
         _fetchedAtMsMeta,
@@ -542,6 +564,10 @@ class $PostCacheTableTable extends PostCacheTable
         DriftSqlType.bool,
         data['${effectivePrefix}is_deleted'],
       )!,
+      canEdit: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}can_edit'],
+      )!,
       fetchedAtMs: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}fetched_at_ms'],
@@ -576,6 +602,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
   final String contentHash;
   final int? changedAtMs;
   final bool isDeleted;
+  final bool canEdit;
   final int fetchedAtMs;
   const PostCacheRow({
     required this.siteId,
@@ -598,6 +625,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     required this.contentHash,
     this.changedAtMs,
     required this.isDeleted,
+    required this.canEdit,
     required this.fetchedAtMs,
   });
   @override
@@ -637,6 +665,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
       map['changed_at_ms'] = Variable<int>(changedAtMs);
     }
     map['is_deleted'] = Variable<bool>(isDeleted);
+    map['can_edit'] = Variable<bool>(canEdit);
     map['fetched_at_ms'] = Variable<int>(fetchedAtMs);
     return map;
   }
@@ -677,6 +706,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
           ? const Value.absent()
           : Value(changedAtMs),
       isDeleted: Value(isDeleted),
+      canEdit: Value(canEdit),
       fetchedAtMs: Value(fetchedAtMs),
     );
   }
@@ -709,6 +739,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
       contentHash: serializer.fromJson<String>(json['contentHash']),
       changedAtMs: serializer.fromJson<int?>(json['changedAtMs']),
       isDeleted: serializer.fromJson<bool>(json['isDeleted']),
+      canEdit: serializer.fromJson<bool>(json['canEdit']),
       fetchedAtMs: serializer.fromJson<int>(json['fetchedAtMs']),
     );
   }
@@ -736,6 +767,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
       'contentHash': serializer.toJson<String>(contentHash),
       'changedAtMs': serializer.toJson<int?>(changedAtMs),
       'isDeleted': serializer.toJson<bool>(isDeleted),
+      'canEdit': serializer.toJson<bool>(canEdit),
       'fetchedAtMs': serializer.toJson<int>(fetchedAtMs),
     };
   }
@@ -761,6 +793,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     String? contentHash,
     Value<int?> changedAtMs = const Value.absent(),
     bool? isDeleted,
+    bool? canEdit,
     int? fetchedAtMs,
   }) => PostCacheRow(
     siteId: siteId ?? this.siteId,
@@ -785,6 +818,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     contentHash: contentHash ?? this.contentHash,
     changedAtMs: changedAtMs.present ? changedAtMs.value : this.changedAtMs,
     isDeleted: isDeleted ?? this.isDeleted,
+    canEdit: canEdit ?? this.canEdit,
     fetchedAtMs: fetchedAtMs ?? this.fetchedAtMs,
   );
   PostCacheRow copyWithCompanion(PostCacheTableCompanion data) {
@@ -827,6 +861,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
           ? data.changedAtMs.value
           : this.changedAtMs,
       isDeleted: data.isDeleted.present ? data.isDeleted.value : this.isDeleted,
+      canEdit: data.canEdit.present ? data.canEdit.value : this.canEdit,
       fetchedAtMs: data.fetchedAtMs.present
           ? data.fetchedAtMs.value
           : this.fetchedAtMs,
@@ -856,6 +891,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
           ..write('contentHash: $contentHash, ')
           ..write('changedAtMs: $changedAtMs, ')
           ..write('isDeleted: $isDeleted, ')
+          ..write('canEdit: $canEdit, ')
           ..write('fetchedAtMs: $fetchedAtMs')
           ..write(')'))
         .toString();
@@ -883,6 +919,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
     contentHash,
     changedAtMs,
     isDeleted,
+    canEdit,
     fetchedAtMs,
   ]);
   @override
@@ -909,6 +946,7 @@ class PostCacheRow extends DataClass implements Insertable<PostCacheRow> {
           other.contentHash == this.contentHash &&
           other.changedAtMs == this.changedAtMs &&
           other.isDeleted == this.isDeleted &&
+          other.canEdit == this.canEdit &&
           other.fetchedAtMs == this.fetchedAtMs);
 }
 
@@ -933,6 +971,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
   final Value<String> contentHash;
   final Value<int?> changedAtMs;
   final Value<bool> isDeleted;
+  final Value<bool> canEdit;
   final Value<int> fetchedAtMs;
   final Value<int> rowid;
   const PostCacheTableCompanion({
@@ -956,6 +995,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     this.contentHash = const Value.absent(),
     this.changedAtMs = const Value.absent(),
     this.isDeleted = const Value.absent(),
+    this.canEdit = const Value.absent(),
     this.fetchedAtMs = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -980,6 +1020,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     required String contentHash,
     this.changedAtMs = const Value.absent(),
     this.isDeleted = const Value.absent(),
+    this.canEdit = const Value.absent(),
     required int fetchedAtMs,
     this.rowid = const Value.absent(),
   }) : siteId = Value(siteId),
@@ -1015,6 +1056,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     Expression<String>? contentHash,
     Expression<int>? changedAtMs,
     Expression<bool>? isDeleted,
+    Expression<bool>? canEdit,
     Expression<int>? fetchedAtMs,
     Expression<int>? rowid,
   }) {
@@ -1039,6 +1081,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
       if (contentHash != null) 'content_hash': contentHash,
       if (changedAtMs != null) 'changed_at_ms': changedAtMs,
       if (isDeleted != null) 'is_deleted': isDeleted,
+      if (canEdit != null) 'can_edit': canEdit,
       if (fetchedAtMs != null) 'fetched_at_ms': fetchedAtMs,
       if (rowid != null) 'rowid': rowid,
     });
@@ -1065,6 +1108,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     Value<String>? contentHash,
     Value<int?>? changedAtMs,
     Value<bool>? isDeleted,
+    Value<bool>? canEdit,
     Value<int>? fetchedAtMs,
     Value<int>? rowid,
   }) {
@@ -1089,6 +1133,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
       contentHash: contentHash ?? this.contentHash,
       changedAtMs: changedAtMs ?? this.changedAtMs,
       isDeleted: isDeleted ?? this.isDeleted,
+      canEdit: canEdit ?? this.canEdit,
       fetchedAtMs: fetchedAtMs ?? this.fetchedAtMs,
       rowid: rowid ?? this.rowid,
     );
@@ -1157,6 +1202,9 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
     if (isDeleted.present) {
       map['is_deleted'] = Variable<bool>(isDeleted.value);
     }
+    if (canEdit.present) {
+      map['can_edit'] = Variable<bool>(canEdit.value);
+    }
     if (fetchedAtMs.present) {
       map['fetched_at_ms'] = Variable<int>(fetchedAtMs.value);
     }
@@ -1189,6 +1237,7 @@ class PostCacheTableCompanion extends UpdateCompanion<PostCacheRow> {
           ..write('contentHash: $contentHash, ')
           ..write('changedAtMs: $changedAtMs, ')
           ..write('isDeleted: $isDeleted, ')
+          ..write('canEdit: $canEdit, ')
           ..write('fetchedAtMs: $fetchedAtMs, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -16010,6 +16059,1962 @@ class ComposeDraftTableCompanion extends UpdateCompanion<ComposeDraftRow> {
   }
 }
 
+class $MyThreadMirrorTableTable extends MyThreadMirrorTable
+    with TableInfo<$MyThreadMirrorTableTable, MyThreadMirrorRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MyThreadMirrorTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<String> threadId = GeneratedColumn<String>(
+    'thread_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _boardIdMeta = const VerificationMeta(
+    'boardId',
+  );
+  @override
+  late final GeneratedColumn<String> boardId = GeneratedColumn<String>(
+    'board_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _boardNameMeta = const VerificationMeta(
+    'boardName',
+  );
+  @override
+  late final GeneratedColumn<String> boardName = GeneratedColumn<String>(
+    'board_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('common'),
+  );
+  static const VerificationMeta _statusLabelMeta = const VerificationMeta(
+    'statusLabel',
+  );
+  @override
+  late final GeneratedColumn<String> statusLabel = GeneratedColumn<String>(
+    'status_label',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('正常'),
+  );
+  static const VerificationMeta _lastPosterNameMeta = const VerificationMeta(
+    'lastPosterName',
+  );
+  @override
+  late final GeneratedColumn<String> lastPosterName = GeneratedColumn<String>(
+    'last_poster_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _lastPostAtMsMeta = const VerificationMeta(
+    'lastPostAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> lastPostAtMs = GeneratedColumn<int>(
+    'last_post_at_ms',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _isLockedMeta = const VerificationMeta(
+    'isLocked',
+  );
+  @override
+  late final GeneratedColumn<bool> isLocked = GeneratedColumn<bool>(
+    'is_locked',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_locked" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _pageOrderMeta = const VerificationMeta(
+    'pageOrder',
+  );
+  @override
+  late final GeneratedColumn<int> pageOrder = GeneratedColumn<int>(
+    'page_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _syncedAtMsMeta = const VerificationMeta(
+    'syncedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> syncedAtMs = GeneratedColumn<int>(
+    'synced_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    threadId,
+    title,
+    boardId,
+    boardName,
+    status,
+    statusLabel,
+    lastPosterName,
+    lastPostAtMs,
+    isLocked,
+    pageOrder,
+    syncedAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'my_thread_mirror';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MyThreadMirrorRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_threadIdMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('board_id')) {
+      context.handle(
+        _boardIdMeta,
+        boardId.isAcceptableOrUnknown(data['board_id']!, _boardIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_boardIdMeta);
+    }
+    if (data.containsKey('board_name')) {
+      context.handle(
+        _boardNameMeta,
+        boardName.isAcceptableOrUnknown(data['board_name']!, _boardNameMeta),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('status_label')) {
+      context.handle(
+        _statusLabelMeta,
+        statusLabel.isAcceptableOrUnknown(
+          data['status_label']!,
+          _statusLabelMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_poster_name')) {
+      context.handle(
+        _lastPosterNameMeta,
+        lastPosterName.isAcceptableOrUnknown(
+          data['last_poster_name']!,
+          _lastPosterNameMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_post_at_ms')) {
+      context.handle(
+        _lastPostAtMsMeta,
+        lastPostAtMs.isAcceptableOrUnknown(
+          data['last_post_at_ms']!,
+          _lastPostAtMsMeta,
+        ),
+      );
+    }
+    if (data.containsKey('is_locked')) {
+      context.handle(
+        _isLockedMeta,
+        isLocked.isAcceptableOrUnknown(data['is_locked']!, _isLockedMeta),
+      );
+    }
+    if (data.containsKey('page_order')) {
+      context.handle(
+        _pageOrderMeta,
+        pageOrder.isAcceptableOrUnknown(data['page_order']!, _pageOrderMeta),
+      );
+    }
+    if (data.containsKey('synced_at_ms')) {
+      context.handle(
+        _syncedAtMsMeta,
+        syncedAtMs.isAcceptableOrUnknown(
+          data['synced_at_ms']!,
+          _syncedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_syncedAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, threadId};
+  @override
+  MyThreadMirrorRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MyThreadMirrorRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_id'],
+      )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      boardId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}board_id'],
+      )!,
+      boardName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}board_name'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      statusLabel: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status_label'],
+      )!,
+      lastPosterName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_poster_name'],
+      )!,
+      lastPostAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_post_at_ms'],
+      ),
+      isLocked: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_locked'],
+      )!,
+      pageOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}page_order'],
+      )!,
+      syncedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}synced_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $MyThreadMirrorTableTable createAlias(String alias) {
+    return $MyThreadMirrorTableTable(attachedDatabase, alias);
+  }
+}
+
+class MyThreadMirrorRow extends DataClass
+    implements Insertable<MyThreadMirrorRow> {
+  final String siteId;
+  final String threadId;
+  final String title;
+  final String boardId;
+  final String boardName;
+  final String status;
+  final String statusLabel;
+  final String lastPosterName;
+  final int? lastPostAtMs;
+  final bool isLocked;
+  final int pageOrder;
+  final int syncedAtMs;
+  const MyThreadMirrorRow({
+    required this.siteId,
+    required this.threadId,
+    required this.title,
+    required this.boardId,
+    required this.boardName,
+    required this.status,
+    required this.statusLabel,
+    required this.lastPosterName,
+    this.lastPostAtMs,
+    required this.isLocked,
+    required this.pageOrder,
+    required this.syncedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['thread_id'] = Variable<String>(threadId);
+    map['title'] = Variable<String>(title);
+    map['board_id'] = Variable<String>(boardId);
+    map['board_name'] = Variable<String>(boardName);
+    map['status'] = Variable<String>(status);
+    map['status_label'] = Variable<String>(statusLabel);
+    map['last_poster_name'] = Variable<String>(lastPosterName);
+    if (!nullToAbsent || lastPostAtMs != null) {
+      map['last_post_at_ms'] = Variable<int>(lastPostAtMs);
+    }
+    map['is_locked'] = Variable<bool>(isLocked);
+    map['page_order'] = Variable<int>(pageOrder);
+    map['synced_at_ms'] = Variable<int>(syncedAtMs);
+    return map;
+  }
+
+  MyThreadMirrorTableCompanion toCompanion(bool nullToAbsent) {
+    return MyThreadMirrorTableCompanion(
+      siteId: Value(siteId),
+      threadId: Value(threadId),
+      title: Value(title),
+      boardId: Value(boardId),
+      boardName: Value(boardName),
+      status: Value(status),
+      statusLabel: Value(statusLabel),
+      lastPosterName: Value(lastPosterName),
+      lastPostAtMs: lastPostAtMs == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastPostAtMs),
+      isLocked: Value(isLocked),
+      pageOrder: Value(pageOrder),
+      syncedAtMs: Value(syncedAtMs),
+    );
+  }
+
+  factory MyThreadMirrorRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MyThreadMirrorRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      threadId: serializer.fromJson<String>(json['threadId']),
+      title: serializer.fromJson<String>(json['title']),
+      boardId: serializer.fromJson<String>(json['boardId']),
+      boardName: serializer.fromJson<String>(json['boardName']),
+      status: serializer.fromJson<String>(json['status']),
+      statusLabel: serializer.fromJson<String>(json['statusLabel']),
+      lastPosterName: serializer.fromJson<String>(json['lastPosterName']),
+      lastPostAtMs: serializer.fromJson<int?>(json['lastPostAtMs']),
+      isLocked: serializer.fromJson<bool>(json['isLocked']),
+      pageOrder: serializer.fromJson<int>(json['pageOrder']),
+      syncedAtMs: serializer.fromJson<int>(json['syncedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'threadId': serializer.toJson<String>(threadId),
+      'title': serializer.toJson<String>(title),
+      'boardId': serializer.toJson<String>(boardId),
+      'boardName': serializer.toJson<String>(boardName),
+      'status': serializer.toJson<String>(status),
+      'statusLabel': serializer.toJson<String>(statusLabel),
+      'lastPosterName': serializer.toJson<String>(lastPosterName),
+      'lastPostAtMs': serializer.toJson<int?>(lastPostAtMs),
+      'isLocked': serializer.toJson<bool>(isLocked),
+      'pageOrder': serializer.toJson<int>(pageOrder),
+      'syncedAtMs': serializer.toJson<int>(syncedAtMs),
+    };
+  }
+
+  MyThreadMirrorRow copyWith({
+    String? siteId,
+    String? threadId,
+    String? title,
+    String? boardId,
+    String? boardName,
+    String? status,
+    String? statusLabel,
+    String? lastPosterName,
+    Value<int?> lastPostAtMs = const Value.absent(),
+    bool? isLocked,
+    int? pageOrder,
+    int? syncedAtMs,
+  }) => MyThreadMirrorRow(
+    siteId: siteId ?? this.siteId,
+    threadId: threadId ?? this.threadId,
+    title: title ?? this.title,
+    boardId: boardId ?? this.boardId,
+    boardName: boardName ?? this.boardName,
+    status: status ?? this.status,
+    statusLabel: statusLabel ?? this.statusLabel,
+    lastPosterName: lastPosterName ?? this.lastPosterName,
+    lastPostAtMs: lastPostAtMs.present ? lastPostAtMs.value : this.lastPostAtMs,
+    isLocked: isLocked ?? this.isLocked,
+    pageOrder: pageOrder ?? this.pageOrder,
+    syncedAtMs: syncedAtMs ?? this.syncedAtMs,
+  );
+  MyThreadMirrorRow copyWithCompanion(MyThreadMirrorTableCompanion data) {
+    return MyThreadMirrorRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      title: data.title.present ? data.title.value : this.title,
+      boardId: data.boardId.present ? data.boardId.value : this.boardId,
+      boardName: data.boardName.present ? data.boardName.value : this.boardName,
+      status: data.status.present ? data.status.value : this.status,
+      statusLabel: data.statusLabel.present
+          ? data.statusLabel.value
+          : this.statusLabel,
+      lastPosterName: data.lastPosterName.present
+          ? data.lastPosterName.value
+          : this.lastPosterName,
+      lastPostAtMs: data.lastPostAtMs.present
+          ? data.lastPostAtMs.value
+          : this.lastPostAtMs,
+      isLocked: data.isLocked.present ? data.isLocked.value : this.isLocked,
+      pageOrder: data.pageOrder.present ? data.pageOrder.value : this.pageOrder,
+      syncedAtMs: data.syncedAtMs.present
+          ? data.syncedAtMs.value
+          : this.syncedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MyThreadMirrorRow(')
+          ..write('siteId: $siteId, ')
+          ..write('threadId: $threadId, ')
+          ..write('title: $title, ')
+          ..write('boardId: $boardId, ')
+          ..write('boardName: $boardName, ')
+          ..write('status: $status, ')
+          ..write('statusLabel: $statusLabel, ')
+          ..write('lastPosterName: $lastPosterName, ')
+          ..write('lastPostAtMs: $lastPostAtMs, ')
+          ..write('isLocked: $isLocked, ')
+          ..write('pageOrder: $pageOrder, ')
+          ..write('syncedAtMs: $syncedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    siteId,
+    threadId,
+    title,
+    boardId,
+    boardName,
+    status,
+    statusLabel,
+    lastPosterName,
+    lastPostAtMs,
+    isLocked,
+    pageOrder,
+    syncedAtMs,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MyThreadMirrorRow &&
+          other.siteId == this.siteId &&
+          other.threadId == this.threadId &&
+          other.title == this.title &&
+          other.boardId == this.boardId &&
+          other.boardName == this.boardName &&
+          other.status == this.status &&
+          other.statusLabel == this.statusLabel &&
+          other.lastPosterName == this.lastPosterName &&
+          other.lastPostAtMs == this.lastPostAtMs &&
+          other.isLocked == this.isLocked &&
+          other.pageOrder == this.pageOrder &&
+          other.syncedAtMs == this.syncedAtMs);
+}
+
+class MyThreadMirrorTableCompanion extends UpdateCompanion<MyThreadMirrorRow> {
+  final Value<String> siteId;
+  final Value<String> threadId;
+  final Value<String> title;
+  final Value<String> boardId;
+  final Value<String> boardName;
+  final Value<String> status;
+  final Value<String> statusLabel;
+  final Value<String> lastPosterName;
+  final Value<int?> lastPostAtMs;
+  final Value<bool> isLocked;
+  final Value<int> pageOrder;
+  final Value<int> syncedAtMs;
+  final Value<int> rowid;
+  const MyThreadMirrorTableCompanion({
+    this.siteId = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.title = const Value.absent(),
+    this.boardId = const Value.absent(),
+    this.boardName = const Value.absent(),
+    this.status = const Value.absent(),
+    this.statusLabel = const Value.absent(),
+    this.lastPosterName = const Value.absent(),
+    this.lastPostAtMs = const Value.absent(),
+    this.isLocked = const Value.absent(),
+    this.pageOrder = const Value.absent(),
+    this.syncedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  MyThreadMirrorTableCompanion.insert({
+    required String siteId,
+    required String threadId,
+    required String title,
+    required String boardId,
+    this.boardName = const Value.absent(),
+    this.status = const Value.absent(),
+    this.statusLabel = const Value.absent(),
+    this.lastPosterName = const Value.absent(),
+    this.lastPostAtMs = const Value.absent(),
+    this.isLocked = const Value.absent(),
+    this.pageOrder = const Value.absent(),
+    required int syncedAtMs,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       threadId = Value(threadId),
+       title = Value(title),
+       boardId = Value(boardId),
+       syncedAtMs = Value(syncedAtMs);
+  static Insertable<MyThreadMirrorRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? threadId,
+    Expression<String>? title,
+    Expression<String>? boardId,
+    Expression<String>? boardName,
+    Expression<String>? status,
+    Expression<String>? statusLabel,
+    Expression<String>? lastPosterName,
+    Expression<int>? lastPostAtMs,
+    Expression<bool>? isLocked,
+    Expression<int>? pageOrder,
+    Expression<int>? syncedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (threadId != null) 'thread_id': threadId,
+      if (title != null) 'title': title,
+      if (boardId != null) 'board_id': boardId,
+      if (boardName != null) 'board_name': boardName,
+      if (status != null) 'status': status,
+      if (statusLabel != null) 'status_label': statusLabel,
+      if (lastPosterName != null) 'last_poster_name': lastPosterName,
+      if (lastPostAtMs != null) 'last_post_at_ms': lastPostAtMs,
+      if (isLocked != null) 'is_locked': isLocked,
+      if (pageOrder != null) 'page_order': pageOrder,
+      if (syncedAtMs != null) 'synced_at_ms': syncedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  MyThreadMirrorTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? threadId,
+    Value<String>? title,
+    Value<String>? boardId,
+    Value<String>? boardName,
+    Value<String>? status,
+    Value<String>? statusLabel,
+    Value<String>? lastPosterName,
+    Value<int?>? lastPostAtMs,
+    Value<bool>? isLocked,
+    Value<int>? pageOrder,
+    Value<int>? syncedAtMs,
+    Value<int>? rowid,
+  }) {
+    return MyThreadMirrorTableCompanion(
+      siteId: siteId ?? this.siteId,
+      threadId: threadId ?? this.threadId,
+      title: title ?? this.title,
+      boardId: boardId ?? this.boardId,
+      boardName: boardName ?? this.boardName,
+      status: status ?? this.status,
+      statusLabel: statusLabel ?? this.statusLabel,
+      lastPosterName: lastPosterName ?? this.lastPosterName,
+      lastPostAtMs: lastPostAtMs ?? this.lastPostAtMs,
+      isLocked: isLocked ?? this.isLocked,
+      pageOrder: pageOrder ?? this.pageOrder,
+      syncedAtMs: syncedAtMs ?? this.syncedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<String>(threadId.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (boardId.present) {
+      map['board_id'] = Variable<String>(boardId.value);
+    }
+    if (boardName.present) {
+      map['board_name'] = Variable<String>(boardName.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (statusLabel.present) {
+      map['status_label'] = Variable<String>(statusLabel.value);
+    }
+    if (lastPosterName.present) {
+      map['last_poster_name'] = Variable<String>(lastPosterName.value);
+    }
+    if (lastPostAtMs.present) {
+      map['last_post_at_ms'] = Variable<int>(lastPostAtMs.value);
+    }
+    if (isLocked.present) {
+      map['is_locked'] = Variable<bool>(isLocked.value);
+    }
+    if (pageOrder.present) {
+      map['page_order'] = Variable<int>(pageOrder.value);
+    }
+    if (syncedAtMs.present) {
+      map['synced_at_ms'] = Variable<int>(syncedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MyThreadMirrorTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('threadId: $threadId, ')
+          ..write('title: $title, ')
+          ..write('boardId: $boardId, ')
+          ..write('boardName: $boardName, ')
+          ..write('status: $status, ')
+          ..write('statusLabel: $statusLabel, ')
+          ..write('lastPosterName: $lastPosterName, ')
+          ..write('lastPostAtMs: $lastPostAtMs, ')
+          ..write('isLocked: $isLocked, ')
+          ..write('pageOrder: $pageOrder, ')
+          ..write('syncedAtMs: $syncedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $MyPostMirrorTableTable extends MyPostMirrorTable
+    with TableInfo<$MyPostMirrorTableTable, MyPostMirrorRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MyPostMirrorTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _postIdMeta = const VerificationMeta('postId');
+  @override
+  late final GeneratedColumn<String> postId = GeneratedColumn<String>(
+    'post_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<String> threadId = GeneratedColumn<String>(
+    'thread_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _threadTitleMeta = const VerificationMeta(
+    'threadTitle',
+  );
+  @override
+  late final GeneratedColumn<String> threadTitle = GeneratedColumn<String>(
+    'thread_title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _boardIdMeta = const VerificationMeta(
+    'boardId',
+  );
+  @override
+  late final GeneratedColumn<String> boardId = GeneratedColumn<String>(
+    'board_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _boardNameMeta = const VerificationMeta(
+    'boardName',
+  );
+  @override
+  late final GeneratedColumn<String> boardName = GeneratedColumn<String>(
+    'board_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _excerptMeta = const VerificationMeta(
+    'excerpt',
+  );
+  @override
+  late final GeneratedColumn<String> excerpt = GeneratedColumn<String>(
+    'excerpt',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('common'),
+  );
+  static const VerificationMeta _statusLabelMeta = const VerificationMeta(
+    'statusLabel',
+  );
+  @override
+  late final GeneratedColumn<String> statusLabel = GeneratedColumn<String>(
+    'status_label',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('正常'),
+  );
+  static const VerificationMeta _postedAtMsMeta = const VerificationMeta(
+    'postedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> postedAtMs = GeneratedColumn<int>(
+    'posted_at_ms',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _isLockedMeta = const VerificationMeta(
+    'isLocked',
+  );
+  @override
+  late final GeneratedColumn<bool> isLocked = GeneratedColumn<bool>(
+    'is_locked',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_locked" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _pageOrderMeta = const VerificationMeta(
+    'pageOrder',
+  );
+  @override
+  late final GeneratedColumn<int> pageOrder = GeneratedColumn<int>(
+    'page_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _syncedAtMsMeta = const VerificationMeta(
+    'syncedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> syncedAtMs = GeneratedColumn<int>(
+    'synced_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    postId,
+    threadId,
+    threadTitle,
+    boardId,
+    boardName,
+    excerpt,
+    status,
+    statusLabel,
+    postedAtMs,
+    isLocked,
+    pageOrder,
+    syncedAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'my_post_mirror';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MyPostMirrorRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('post_id')) {
+      context.handle(
+        _postIdMeta,
+        postId.isAcceptableOrUnknown(data['post_id']!, _postIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_postIdMeta);
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_threadIdMeta);
+    }
+    if (data.containsKey('thread_title')) {
+      context.handle(
+        _threadTitleMeta,
+        threadTitle.isAcceptableOrUnknown(
+          data['thread_title']!,
+          _threadTitleMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_threadTitleMeta);
+    }
+    if (data.containsKey('board_id')) {
+      context.handle(
+        _boardIdMeta,
+        boardId.isAcceptableOrUnknown(data['board_id']!, _boardIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_boardIdMeta);
+    }
+    if (data.containsKey('board_name')) {
+      context.handle(
+        _boardNameMeta,
+        boardName.isAcceptableOrUnknown(data['board_name']!, _boardNameMeta),
+      );
+    }
+    if (data.containsKey('excerpt')) {
+      context.handle(
+        _excerptMeta,
+        excerpt.isAcceptableOrUnknown(data['excerpt']!, _excerptMeta),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('status_label')) {
+      context.handle(
+        _statusLabelMeta,
+        statusLabel.isAcceptableOrUnknown(
+          data['status_label']!,
+          _statusLabelMeta,
+        ),
+      );
+    }
+    if (data.containsKey('posted_at_ms')) {
+      context.handle(
+        _postedAtMsMeta,
+        postedAtMs.isAcceptableOrUnknown(
+          data['posted_at_ms']!,
+          _postedAtMsMeta,
+        ),
+      );
+    }
+    if (data.containsKey('is_locked')) {
+      context.handle(
+        _isLockedMeta,
+        isLocked.isAcceptableOrUnknown(data['is_locked']!, _isLockedMeta),
+      );
+    }
+    if (data.containsKey('page_order')) {
+      context.handle(
+        _pageOrderMeta,
+        pageOrder.isAcceptableOrUnknown(data['page_order']!, _pageOrderMeta),
+      );
+    }
+    if (data.containsKey('synced_at_ms')) {
+      context.handle(
+        _syncedAtMsMeta,
+        syncedAtMs.isAcceptableOrUnknown(
+          data['synced_at_ms']!,
+          _syncedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_syncedAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, postId};
+  @override
+  MyPostMirrorRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MyPostMirrorRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      postId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}post_id'],
+      )!,
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_id'],
+      )!,
+      threadTitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_title'],
+      )!,
+      boardId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}board_id'],
+      )!,
+      boardName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}board_name'],
+      )!,
+      excerpt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}excerpt'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      statusLabel: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status_label'],
+      )!,
+      postedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}posted_at_ms'],
+      ),
+      isLocked: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_locked'],
+      )!,
+      pageOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}page_order'],
+      )!,
+      syncedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}synced_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $MyPostMirrorTableTable createAlias(String alias) {
+    return $MyPostMirrorTableTable(attachedDatabase, alias);
+  }
+}
+
+class MyPostMirrorRow extends DataClass implements Insertable<MyPostMirrorRow> {
+  final String siteId;
+  final String postId;
+  final String threadId;
+  final String threadTitle;
+  final String boardId;
+  final String boardName;
+  final String excerpt;
+  final String status;
+  final String statusLabel;
+  final int? postedAtMs;
+  final bool isLocked;
+  final int pageOrder;
+  final int syncedAtMs;
+  const MyPostMirrorRow({
+    required this.siteId,
+    required this.postId,
+    required this.threadId,
+    required this.threadTitle,
+    required this.boardId,
+    required this.boardName,
+    required this.excerpt,
+    required this.status,
+    required this.statusLabel,
+    this.postedAtMs,
+    required this.isLocked,
+    required this.pageOrder,
+    required this.syncedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['post_id'] = Variable<String>(postId);
+    map['thread_id'] = Variable<String>(threadId);
+    map['thread_title'] = Variable<String>(threadTitle);
+    map['board_id'] = Variable<String>(boardId);
+    map['board_name'] = Variable<String>(boardName);
+    map['excerpt'] = Variable<String>(excerpt);
+    map['status'] = Variable<String>(status);
+    map['status_label'] = Variable<String>(statusLabel);
+    if (!nullToAbsent || postedAtMs != null) {
+      map['posted_at_ms'] = Variable<int>(postedAtMs);
+    }
+    map['is_locked'] = Variable<bool>(isLocked);
+    map['page_order'] = Variable<int>(pageOrder);
+    map['synced_at_ms'] = Variable<int>(syncedAtMs);
+    return map;
+  }
+
+  MyPostMirrorTableCompanion toCompanion(bool nullToAbsent) {
+    return MyPostMirrorTableCompanion(
+      siteId: Value(siteId),
+      postId: Value(postId),
+      threadId: Value(threadId),
+      threadTitle: Value(threadTitle),
+      boardId: Value(boardId),
+      boardName: Value(boardName),
+      excerpt: Value(excerpt),
+      status: Value(status),
+      statusLabel: Value(statusLabel),
+      postedAtMs: postedAtMs == null && nullToAbsent
+          ? const Value.absent()
+          : Value(postedAtMs),
+      isLocked: Value(isLocked),
+      pageOrder: Value(pageOrder),
+      syncedAtMs: Value(syncedAtMs),
+    );
+  }
+
+  factory MyPostMirrorRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MyPostMirrorRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      postId: serializer.fromJson<String>(json['postId']),
+      threadId: serializer.fromJson<String>(json['threadId']),
+      threadTitle: serializer.fromJson<String>(json['threadTitle']),
+      boardId: serializer.fromJson<String>(json['boardId']),
+      boardName: serializer.fromJson<String>(json['boardName']),
+      excerpt: serializer.fromJson<String>(json['excerpt']),
+      status: serializer.fromJson<String>(json['status']),
+      statusLabel: serializer.fromJson<String>(json['statusLabel']),
+      postedAtMs: serializer.fromJson<int?>(json['postedAtMs']),
+      isLocked: serializer.fromJson<bool>(json['isLocked']),
+      pageOrder: serializer.fromJson<int>(json['pageOrder']),
+      syncedAtMs: serializer.fromJson<int>(json['syncedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'postId': serializer.toJson<String>(postId),
+      'threadId': serializer.toJson<String>(threadId),
+      'threadTitle': serializer.toJson<String>(threadTitle),
+      'boardId': serializer.toJson<String>(boardId),
+      'boardName': serializer.toJson<String>(boardName),
+      'excerpt': serializer.toJson<String>(excerpt),
+      'status': serializer.toJson<String>(status),
+      'statusLabel': serializer.toJson<String>(statusLabel),
+      'postedAtMs': serializer.toJson<int?>(postedAtMs),
+      'isLocked': serializer.toJson<bool>(isLocked),
+      'pageOrder': serializer.toJson<int>(pageOrder),
+      'syncedAtMs': serializer.toJson<int>(syncedAtMs),
+    };
+  }
+
+  MyPostMirrorRow copyWith({
+    String? siteId,
+    String? postId,
+    String? threadId,
+    String? threadTitle,
+    String? boardId,
+    String? boardName,
+    String? excerpt,
+    String? status,
+    String? statusLabel,
+    Value<int?> postedAtMs = const Value.absent(),
+    bool? isLocked,
+    int? pageOrder,
+    int? syncedAtMs,
+  }) => MyPostMirrorRow(
+    siteId: siteId ?? this.siteId,
+    postId: postId ?? this.postId,
+    threadId: threadId ?? this.threadId,
+    threadTitle: threadTitle ?? this.threadTitle,
+    boardId: boardId ?? this.boardId,
+    boardName: boardName ?? this.boardName,
+    excerpt: excerpt ?? this.excerpt,
+    status: status ?? this.status,
+    statusLabel: statusLabel ?? this.statusLabel,
+    postedAtMs: postedAtMs.present ? postedAtMs.value : this.postedAtMs,
+    isLocked: isLocked ?? this.isLocked,
+    pageOrder: pageOrder ?? this.pageOrder,
+    syncedAtMs: syncedAtMs ?? this.syncedAtMs,
+  );
+  MyPostMirrorRow copyWithCompanion(MyPostMirrorTableCompanion data) {
+    return MyPostMirrorRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      postId: data.postId.present ? data.postId.value : this.postId,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      threadTitle: data.threadTitle.present
+          ? data.threadTitle.value
+          : this.threadTitle,
+      boardId: data.boardId.present ? data.boardId.value : this.boardId,
+      boardName: data.boardName.present ? data.boardName.value : this.boardName,
+      excerpt: data.excerpt.present ? data.excerpt.value : this.excerpt,
+      status: data.status.present ? data.status.value : this.status,
+      statusLabel: data.statusLabel.present
+          ? data.statusLabel.value
+          : this.statusLabel,
+      postedAtMs: data.postedAtMs.present
+          ? data.postedAtMs.value
+          : this.postedAtMs,
+      isLocked: data.isLocked.present ? data.isLocked.value : this.isLocked,
+      pageOrder: data.pageOrder.present ? data.pageOrder.value : this.pageOrder,
+      syncedAtMs: data.syncedAtMs.present
+          ? data.syncedAtMs.value
+          : this.syncedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MyPostMirrorRow(')
+          ..write('siteId: $siteId, ')
+          ..write('postId: $postId, ')
+          ..write('threadId: $threadId, ')
+          ..write('threadTitle: $threadTitle, ')
+          ..write('boardId: $boardId, ')
+          ..write('boardName: $boardName, ')
+          ..write('excerpt: $excerpt, ')
+          ..write('status: $status, ')
+          ..write('statusLabel: $statusLabel, ')
+          ..write('postedAtMs: $postedAtMs, ')
+          ..write('isLocked: $isLocked, ')
+          ..write('pageOrder: $pageOrder, ')
+          ..write('syncedAtMs: $syncedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    siteId,
+    postId,
+    threadId,
+    threadTitle,
+    boardId,
+    boardName,
+    excerpt,
+    status,
+    statusLabel,
+    postedAtMs,
+    isLocked,
+    pageOrder,
+    syncedAtMs,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MyPostMirrorRow &&
+          other.siteId == this.siteId &&
+          other.postId == this.postId &&
+          other.threadId == this.threadId &&
+          other.threadTitle == this.threadTitle &&
+          other.boardId == this.boardId &&
+          other.boardName == this.boardName &&
+          other.excerpt == this.excerpt &&
+          other.status == this.status &&
+          other.statusLabel == this.statusLabel &&
+          other.postedAtMs == this.postedAtMs &&
+          other.isLocked == this.isLocked &&
+          other.pageOrder == this.pageOrder &&
+          other.syncedAtMs == this.syncedAtMs);
+}
+
+class MyPostMirrorTableCompanion extends UpdateCompanion<MyPostMirrorRow> {
+  final Value<String> siteId;
+  final Value<String> postId;
+  final Value<String> threadId;
+  final Value<String> threadTitle;
+  final Value<String> boardId;
+  final Value<String> boardName;
+  final Value<String> excerpt;
+  final Value<String> status;
+  final Value<String> statusLabel;
+  final Value<int?> postedAtMs;
+  final Value<bool> isLocked;
+  final Value<int> pageOrder;
+  final Value<int> syncedAtMs;
+  final Value<int> rowid;
+  const MyPostMirrorTableCompanion({
+    this.siteId = const Value.absent(),
+    this.postId = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.threadTitle = const Value.absent(),
+    this.boardId = const Value.absent(),
+    this.boardName = const Value.absent(),
+    this.excerpt = const Value.absent(),
+    this.status = const Value.absent(),
+    this.statusLabel = const Value.absent(),
+    this.postedAtMs = const Value.absent(),
+    this.isLocked = const Value.absent(),
+    this.pageOrder = const Value.absent(),
+    this.syncedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  MyPostMirrorTableCompanion.insert({
+    required String siteId,
+    required String postId,
+    required String threadId,
+    required String threadTitle,
+    required String boardId,
+    this.boardName = const Value.absent(),
+    this.excerpt = const Value.absent(),
+    this.status = const Value.absent(),
+    this.statusLabel = const Value.absent(),
+    this.postedAtMs = const Value.absent(),
+    this.isLocked = const Value.absent(),
+    this.pageOrder = const Value.absent(),
+    required int syncedAtMs,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       postId = Value(postId),
+       threadId = Value(threadId),
+       threadTitle = Value(threadTitle),
+       boardId = Value(boardId),
+       syncedAtMs = Value(syncedAtMs);
+  static Insertable<MyPostMirrorRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? postId,
+    Expression<String>? threadId,
+    Expression<String>? threadTitle,
+    Expression<String>? boardId,
+    Expression<String>? boardName,
+    Expression<String>? excerpt,
+    Expression<String>? status,
+    Expression<String>? statusLabel,
+    Expression<int>? postedAtMs,
+    Expression<bool>? isLocked,
+    Expression<int>? pageOrder,
+    Expression<int>? syncedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (postId != null) 'post_id': postId,
+      if (threadId != null) 'thread_id': threadId,
+      if (threadTitle != null) 'thread_title': threadTitle,
+      if (boardId != null) 'board_id': boardId,
+      if (boardName != null) 'board_name': boardName,
+      if (excerpt != null) 'excerpt': excerpt,
+      if (status != null) 'status': status,
+      if (statusLabel != null) 'status_label': statusLabel,
+      if (postedAtMs != null) 'posted_at_ms': postedAtMs,
+      if (isLocked != null) 'is_locked': isLocked,
+      if (pageOrder != null) 'page_order': pageOrder,
+      if (syncedAtMs != null) 'synced_at_ms': syncedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  MyPostMirrorTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? postId,
+    Value<String>? threadId,
+    Value<String>? threadTitle,
+    Value<String>? boardId,
+    Value<String>? boardName,
+    Value<String>? excerpt,
+    Value<String>? status,
+    Value<String>? statusLabel,
+    Value<int?>? postedAtMs,
+    Value<bool>? isLocked,
+    Value<int>? pageOrder,
+    Value<int>? syncedAtMs,
+    Value<int>? rowid,
+  }) {
+    return MyPostMirrorTableCompanion(
+      siteId: siteId ?? this.siteId,
+      postId: postId ?? this.postId,
+      threadId: threadId ?? this.threadId,
+      threadTitle: threadTitle ?? this.threadTitle,
+      boardId: boardId ?? this.boardId,
+      boardName: boardName ?? this.boardName,
+      excerpt: excerpt ?? this.excerpt,
+      status: status ?? this.status,
+      statusLabel: statusLabel ?? this.statusLabel,
+      postedAtMs: postedAtMs ?? this.postedAtMs,
+      isLocked: isLocked ?? this.isLocked,
+      pageOrder: pageOrder ?? this.pageOrder,
+      syncedAtMs: syncedAtMs ?? this.syncedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (postId.present) {
+      map['post_id'] = Variable<String>(postId.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<String>(threadId.value);
+    }
+    if (threadTitle.present) {
+      map['thread_title'] = Variable<String>(threadTitle.value);
+    }
+    if (boardId.present) {
+      map['board_id'] = Variable<String>(boardId.value);
+    }
+    if (boardName.present) {
+      map['board_name'] = Variable<String>(boardName.value);
+    }
+    if (excerpt.present) {
+      map['excerpt'] = Variable<String>(excerpt.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (statusLabel.present) {
+      map['status_label'] = Variable<String>(statusLabel.value);
+    }
+    if (postedAtMs.present) {
+      map['posted_at_ms'] = Variable<int>(postedAtMs.value);
+    }
+    if (isLocked.present) {
+      map['is_locked'] = Variable<bool>(isLocked.value);
+    }
+    if (pageOrder.present) {
+      map['page_order'] = Variable<int>(pageOrder.value);
+    }
+    if (syncedAtMs.present) {
+      map['synced_at_ms'] = Variable<int>(syncedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MyPostMirrorTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('postId: $postId, ')
+          ..write('threadId: $threadId, ')
+          ..write('threadTitle: $threadTitle, ')
+          ..write('boardId: $boardId, ')
+          ..write('boardName: $boardName, ')
+          ..write('excerpt: $excerpt, ')
+          ..write('status: $status, ')
+          ..write('statusLabel: $statusLabel, ')
+          ..write('postedAtMs: $postedAtMs, ')
+          ..write('isLocked: $isLocked, ')
+          ..write('pageOrder: $pageOrder, ')
+          ..write('syncedAtMs: $syncedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AuthoredPostSourceTableTable extends AuthoredPostSourceTable
+    with TableInfo<$AuthoredPostSourceTableTable, AuthoredPostSourceRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AuthoredPostSourceTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _postIdMeta = const VerificationMeta('postId');
+  @override
+  late final GeneratedColumn<String> postId = GeneratedColumn<String>(
+    'post_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<String> threadId = GeneratedColumn<String>(
+    'thread_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _subjectMeta = const VerificationMeta(
+    'subject',
+  );
+  @override
+  late final GeneratedColumn<String> subject = GeneratedColumn<String>(
+    'subject',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _markdownBodyMeta = const VerificationMeta(
+    'markdownBody',
+  );
+  @override
+  late final GeneratedColumn<String> markdownBody = GeneratedColumn<String>(
+    'markdown_body',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bbcodeHashMeta = const VerificationMeta(
+    'bbcodeHash',
+  );
+  @override
+  late final GeneratedColumn<String> bbcodeHash = GeneratedColumn<String>(
+    'bbcode_hash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _updatedAtMsMeta = const VerificationMeta(
+    'updatedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtMs = GeneratedColumn<int>(
+    'updated_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    postId,
+    threadId,
+    subject,
+    markdownBody,
+    bbcodeHash,
+    updatedAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'authored_post_source';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AuthoredPostSourceRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('post_id')) {
+      context.handle(
+        _postIdMeta,
+        postId.isAcceptableOrUnknown(data['post_id']!, _postIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_postIdMeta);
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_threadIdMeta);
+    }
+    if (data.containsKey('subject')) {
+      context.handle(
+        _subjectMeta,
+        subject.isAcceptableOrUnknown(data['subject']!, _subjectMeta),
+      );
+    }
+    if (data.containsKey('markdown_body')) {
+      context.handle(
+        _markdownBodyMeta,
+        markdownBody.isAcceptableOrUnknown(
+          data['markdown_body']!,
+          _markdownBodyMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_markdownBodyMeta);
+    }
+    if (data.containsKey('bbcode_hash')) {
+      context.handle(
+        _bbcodeHashMeta,
+        bbcodeHash.isAcceptableOrUnknown(data['bbcode_hash']!, _bbcodeHashMeta),
+      );
+    }
+    if (data.containsKey('updated_at_ms')) {
+      context.handle(
+        _updatedAtMsMeta,
+        updatedAtMs.isAcceptableOrUnknown(
+          data['updated_at_ms']!,
+          _updatedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, postId};
+  @override
+  AuthoredPostSourceRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AuthoredPostSourceRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      postId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}post_id'],
+      )!,
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_id'],
+      )!,
+      subject: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}subject'],
+      )!,
+      markdownBody: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}markdown_body'],
+      )!,
+      bbcodeHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bbcode_hash'],
+      )!,
+      updatedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $AuthoredPostSourceTableTable createAlias(String alias) {
+    return $AuthoredPostSourceTableTable(attachedDatabase, alias);
+  }
+}
+
+class AuthoredPostSourceRow extends DataClass
+    implements Insertable<AuthoredPostSourceRow> {
+  final String siteId;
+  final String postId;
+  final String threadId;
+  final String subject;
+  final String markdownBody;
+  final String bbcodeHash;
+  final int updatedAtMs;
+  const AuthoredPostSourceRow({
+    required this.siteId,
+    required this.postId,
+    required this.threadId,
+    required this.subject,
+    required this.markdownBody,
+    required this.bbcodeHash,
+    required this.updatedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['post_id'] = Variable<String>(postId);
+    map['thread_id'] = Variable<String>(threadId);
+    map['subject'] = Variable<String>(subject);
+    map['markdown_body'] = Variable<String>(markdownBody);
+    map['bbcode_hash'] = Variable<String>(bbcodeHash);
+    map['updated_at_ms'] = Variable<int>(updatedAtMs);
+    return map;
+  }
+
+  AuthoredPostSourceTableCompanion toCompanion(bool nullToAbsent) {
+    return AuthoredPostSourceTableCompanion(
+      siteId: Value(siteId),
+      postId: Value(postId),
+      threadId: Value(threadId),
+      subject: Value(subject),
+      markdownBody: Value(markdownBody),
+      bbcodeHash: Value(bbcodeHash),
+      updatedAtMs: Value(updatedAtMs),
+    );
+  }
+
+  factory AuthoredPostSourceRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AuthoredPostSourceRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      postId: serializer.fromJson<String>(json['postId']),
+      threadId: serializer.fromJson<String>(json['threadId']),
+      subject: serializer.fromJson<String>(json['subject']),
+      markdownBody: serializer.fromJson<String>(json['markdownBody']),
+      bbcodeHash: serializer.fromJson<String>(json['bbcodeHash']),
+      updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'postId': serializer.toJson<String>(postId),
+      'threadId': serializer.toJson<String>(threadId),
+      'subject': serializer.toJson<String>(subject),
+      'markdownBody': serializer.toJson<String>(markdownBody),
+      'bbcodeHash': serializer.toJson<String>(bbcodeHash),
+      'updatedAtMs': serializer.toJson<int>(updatedAtMs),
+    };
+  }
+
+  AuthoredPostSourceRow copyWith({
+    String? siteId,
+    String? postId,
+    String? threadId,
+    String? subject,
+    String? markdownBody,
+    String? bbcodeHash,
+    int? updatedAtMs,
+  }) => AuthoredPostSourceRow(
+    siteId: siteId ?? this.siteId,
+    postId: postId ?? this.postId,
+    threadId: threadId ?? this.threadId,
+    subject: subject ?? this.subject,
+    markdownBody: markdownBody ?? this.markdownBody,
+    bbcodeHash: bbcodeHash ?? this.bbcodeHash,
+    updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+  );
+  AuthoredPostSourceRow copyWithCompanion(
+    AuthoredPostSourceTableCompanion data,
+  ) {
+    return AuthoredPostSourceRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      postId: data.postId.present ? data.postId.value : this.postId,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      subject: data.subject.present ? data.subject.value : this.subject,
+      markdownBody: data.markdownBody.present
+          ? data.markdownBody.value
+          : this.markdownBody,
+      bbcodeHash: data.bbcodeHash.present
+          ? data.bbcodeHash.value
+          : this.bbcodeHash,
+      updatedAtMs: data.updatedAtMs.present
+          ? data.updatedAtMs.value
+          : this.updatedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AuthoredPostSourceRow(')
+          ..write('siteId: $siteId, ')
+          ..write('postId: $postId, ')
+          ..write('threadId: $threadId, ')
+          ..write('subject: $subject, ')
+          ..write('markdownBody: $markdownBody, ')
+          ..write('bbcodeHash: $bbcodeHash, ')
+          ..write('updatedAtMs: $updatedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    siteId,
+    postId,
+    threadId,
+    subject,
+    markdownBody,
+    bbcodeHash,
+    updatedAtMs,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AuthoredPostSourceRow &&
+          other.siteId == this.siteId &&
+          other.postId == this.postId &&
+          other.threadId == this.threadId &&
+          other.subject == this.subject &&
+          other.markdownBody == this.markdownBody &&
+          other.bbcodeHash == this.bbcodeHash &&
+          other.updatedAtMs == this.updatedAtMs);
+}
+
+class AuthoredPostSourceTableCompanion
+    extends UpdateCompanion<AuthoredPostSourceRow> {
+  final Value<String> siteId;
+  final Value<String> postId;
+  final Value<String> threadId;
+  final Value<String> subject;
+  final Value<String> markdownBody;
+  final Value<String> bbcodeHash;
+  final Value<int> updatedAtMs;
+  final Value<int> rowid;
+  const AuthoredPostSourceTableCompanion({
+    this.siteId = const Value.absent(),
+    this.postId = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.subject = const Value.absent(),
+    this.markdownBody = const Value.absent(),
+    this.bbcodeHash = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AuthoredPostSourceTableCompanion.insert({
+    required String siteId,
+    required String postId,
+    required String threadId,
+    this.subject = const Value.absent(),
+    required String markdownBody,
+    this.bbcodeHash = const Value.absent(),
+    required int updatedAtMs,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       postId = Value(postId),
+       threadId = Value(threadId),
+       markdownBody = Value(markdownBody),
+       updatedAtMs = Value(updatedAtMs);
+  static Insertable<AuthoredPostSourceRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? postId,
+    Expression<String>? threadId,
+    Expression<String>? subject,
+    Expression<String>? markdownBody,
+    Expression<String>? bbcodeHash,
+    Expression<int>? updatedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (postId != null) 'post_id': postId,
+      if (threadId != null) 'thread_id': threadId,
+      if (subject != null) 'subject': subject,
+      if (markdownBody != null) 'markdown_body': markdownBody,
+      if (bbcodeHash != null) 'bbcode_hash': bbcodeHash,
+      if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AuthoredPostSourceTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? postId,
+    Value<String>? threadId,
+    Value<String>? subject,
+    Value<String>? markdownBody,
+    Value<String>? bbcodeHash,
+    Value<int>? updatedAtMs,
+    Value<int>? rowid,
+  }) {
+    return AuthoredPostSourceTableCompanion(
+      siteId: siteId ?? this.siteId,
+      postId: postId ?? this.postId,
+      threadId: threadId ?? this.threadId,
+      subject: subject ?? this.subject,
+      markdownBody: markdownBody ?? this.markdownBody,
+      bbcodeHash: bbcodeHash ?? this.bbcodeHash,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (postId.present) {
+      map['post_id'] = Variable<String>(postId.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<String>(threadId.value);
+    }
+    if (subject.present) {
+      map['subject'] = Variable<String>(subject.value);
+    }
+    if (markdownBody.present) {
+      map['markdown_body'] = Variable<String>(markdownBody.value);
+    }
+    if (bbcodeHash.present) {
+      map['bbcode_hash'] = Variable<String>(bbcodeHash.value);
+    }
+    if (updatedAtMs.present) {
+      map['updated_at_ms'] = Variable<int>(updatedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AuthoredPostSourceTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('postId: $postId, ')
+          ..write('threadId: $threadId, ')
+          ..write('subject: $subject, ')
+          ..write('markdownBody: $markdownBody, ')
+          ..write('bbcodeHash: $bbcodeHash, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$DejavuDatabase extends GeneratedDatabase {
   _$DejavuDatabase(QueryExecutor e) : super(e);
   $DejavuDatabaseManager get managers => $DejavuDatabaseManager(this);
@@ -16062,6 +18067,12 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
       $LocalPostHighlightTableTable(this);
   late final $ComposeDraftTableTable composeDraftTable =
       $ComposeDraftTableTable(this);
+  late final $MyThreadMirrorTableTable myThreadMirrorTable =
+      $MyThreadMirrorTableTable(this);
+  late final $MyPostMirrorTableTable myPostMirrorTable =
+      $MyPostMirrorTableTable(this);
+  late final $AuthoredPostSourceTableTable authoredPostSourceTable =
+      $AuthoredPostSourceTableTable(this);
   late final Index postCacheThreadIdx = Index(
     'post_cache_thread_idx',
     'CREATE INDEX post_cache_thread_idx ON post_cache (site_id, thread_id, sort_key)',
@@ -16114,6 +18125,18 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     'compose_draft_lookup_idx',
     'CREATE INDEX compose_draft_lookup_idx ON compose_draft (site_id, kind, thread_id)',
   );
+  late final Index myThreadMirrorOrderIdx = Index(
+    'my_thread_mirror_order_idx',
+    'CREATE INDEX my_thread_mirror_order_idx ON my_thread_mirror (site_id, page_order)',
+  );
+  late final Index myPostMirrorOrderIdx = Index(
+    'my_post_mirror_order_idx',
+    'CREATE INDEX my_post_mirror_order_idx ON my_post_mirror (site_id, page_order)',
+  );
+  late final Index authoredPostSourceThreadIdx = Index(
+    'authored_post_source_thread_idx',
+    'CREATE INDEX authored_post_source_thread_idx ON authored_post_source (site_id, thread_id)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -16143,6 +18166,9 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     localPostNoteTable,
     localPostHighlightTable,
     composeDraftTable,
+    myThreadMirrorTable,
+    myPostMirrorTable,
+    authoredPostSourceTable,
     postCacheThreadIdx,
     postCacheAuthorIdx,
     aiHotRadarLookupIdx,
@@ -16156,6 +18182,9 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     localPostHighlightThreadIdx,
     composeDraftSiteUpdatedIdx,
     composeDraftLookupIdx,
+    myThreadMirrorOrderIdx,
+    myPostMirrorOrderIdx,
+    authoredPostSourceThreadIdx,
   ];
 }
 
@@ -16181,6 +18210,7 @@ typedef $$PostCacheTableTableCreateCompanionBuilder =
       required String contentHash,
       Value<int?> changedAtMs,
       Value<bool> isDeleted,
+      Value<bool> canEdit,
       required int fetchedAtMs,
       Value<int> rowid,
     });
@@ -16206,6 +18236,7 @@ typedef $$PostCacheTableTableUpdateCompanionBuilder =
       Value<String> contentHash,
       Value<int?> changedAtMs,
       Value<bool> isDeleted,
+      Value<bool> canEdit,
       Value<int> fetchedAtMs,
       Value<int> rowid,
     });
@@ -16316,6 +18347,11 @@ class $$PostCacheTableTableFilterComposer
 
   ColumnFilters<bool> get isDeleted => $composableBuilder(
     column: $table.isDeleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get canEdit => $composableBuilder(
+    column: $table.canEdit,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -16434,6 +18470,11 @@ class $$PostCacheTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get canEdit => $composableBuilder(
+    column: $table.canEdit,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get fetchedAtMs => $composableBuilder(
     column: $table.fetchedAtMs,
     builder: (column) => ColumnOrderings(column),
@@ -16527,6 +18568,9 @@ class $$PostCacheTableTableAnnotationComposer
   GeneratedColumn<bool> get isDeleted =>
       $composableBuilder(column: $table.isDeleted, builder: (column) => column);
 
+  GeneratedColumn<bool> get canEdit =>
+      $composableBuilder(column: $table.canEdit, builder: (column) => column);
+
   GeneratedColumn<int> get fetchedAtMs => $composableBuilder(
     column: $table.fetchedAtMs,
     builder: (column) => column,
@@ -16590,6 +18634,7 @@ class $$PostCacheTableTableTableManager
                 Value<String> contentHash = const Value.absent(),
                 Value<int?> changedAtMs = const Value.absent(),
                 Value<bool> isDeleted = const Value.absent(),
+                Value<bool> canEdit = const Value.absent(),
                 Value<int> fetchedAtMs = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PostCacheTableCompanion(
@@ -16613,6 +18658,7 @@ class $$PostCacheTableTableTableManager
                 contentHash: contentHash,
                 changedAtMs: changedAtMs,
                 isDeleted: isDeleted,
+                canEdit: canEdit,
                 fetchedAtMs: fetchedAtMs,
                 rowid: rowid,
               ),
@@ -16638,6 +18684,7 @@ class $$PostCacheTableTableTableManager
                 required String contentHash,
                 Value<int?> changedAtMs = const Value.absent(),
                 Value<bool> isDeleted = const Value.absent(),
+                Value<bool> canEdit = const Value.absent(),
                 required int fetchedAtMs,
                 Value<int> rowid = const Value.absent(),
               }) => PostCacheTableCompanion.insert(
@@ -16661,6 +18708,7 @@ class $$PostCacheTableTableTableManager
                 contentHash: contentHash,
                 changedAtMs: changedAtMs,
                 isDeleted: isDeleted,
+                canEdit: canEdit,
                 fetchedAtMs: fetchedAtMs,
                 rowid: rowid,
               ),
@@ -24404,6 +26452,1031 @@ typedef $$ComposeDraftTableTableProcessedTableManager =
       ComposeDraftRow,
       PrefetchHooks Function()
     >;
+typedef $$MyThreadMirrorTableTableCreateCompanionBuilder =
+    MyThreadMirrorTableCompanion Function({
+      required String siteId,
+      required String threadId,
+      required String title,
+      required String boardId,
+      Value<String> boardName,
+      Value<String> status,
+      Value<String> statusLabel,
+      Value<String> lastPosterName,
+      Value<int?> lastPostAtMs,
+      Value<bool> isLocked,
+      Value<int> pageOrder,
+      required int syncedAtMs,
+      Value<int> rowid,
+    });
+typedef $$MyThreadMirrorTableTableUpdateCompanionBuilder =
+    MyThreadMirrorTableCompanion Function({
+      Value<String> siteId,
+      Value<String> threadId,
+      Value<String> title,
+      Value<String> boardId,
+      Value<String> boardName,
+      Value<String> status,
+      Value<String> statusLabel,
+      Value<String> lastPosterName,
+      Value<int?> lastPostAtMs,
+      Value<bool> isLocked,
+      Value<int> pageOrder,
+      Value<int> syncedAtMs,
+      Value<int> rowid,
+    });
+
+class $$MyThreadMirrorTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $MyThreadMirrorTableTable> {
+  $$MyThreadMirrorTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get boardId => $composableBuilder(
+    column: $table.boardId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get boardName => $composableBuilder(
+    column: $table.boardName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get statusLabel => $composableBuilder(
+    column: $table.statusLabel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastPosterName => $composableBuilder(
+    column: $table.lastPosterName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastPostAtMs => $composableBuilder(
+    column: $table.lastPostAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isLocked => $composableBuilder(
+    column: $table.isLocked,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get pageOrder => $composableBuilder(
+    column: $table.pageOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncedAtMs => $composableBuilder(
+    column: $table.syncedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$MyThreadMirrorTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $MyThreadMirrorTableTable> {
+  $$MyThreadMirrorTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get boardId => $composableBuilder(
+    column: $table.boardId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get boardName => $composableBuilder(
+    column: $table.boardName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get statusLabel => $composableBuilder(
+    column: $table.statusLabel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastPosterName => $composableBuilder(
+    column: $table.lastPosterName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastPostAtMs => $composableBuilder(
+    column: $table.lastPostAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isLocked => $composableBuilder(
+    column: $table.isLocked,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get pageOrder => $composableBuilder(
+    column: $table.pageOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get syncedAtMs => $composableBuilder(
+    column: $table.syncedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$MyThreadMirrorTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $MyThreadMirrorTableTable> {
+  $$MyThreadMirrorTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get threadId =>
+      $composableBuilder(column: $table.threadId, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get boardId =>
+      $composableBuilder(column: $table.boardId, builder: (column) => column);
+
+  GeneratedColumn<String> get boardName =>
+      $composableBuilder(column: $table.boardName, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get statusLabel => $composableBuilder(
+    column: $table.statusLabel,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get lastPosterName => $composableBuilder(
+    column: $table.lastPosterName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lastPostAtMs => $composableBuilder(
+    column: $table.lastPostAtMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get isLocked =>
+      $composableBuilder(column: $table.isLocked, builder: (column) => column);
+
+  GeneratedColumn<int> get pageOrder =>
+      $composableBuilder(column: $table.pageOrder, builder: (column) => column);
+
+  GeneratedColumn<int> get syncedAtMs => $composableBuilder(
+    column: $table.syncedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$MyThreadMirrorTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $MyThreadMirrorTableTable,
+          MyThreadMirrorRow,
+          $$MyThreadMirrorTableTableFilterComposer,
+          $$MyThreadMirrorTableTableOrderingComposer,
+          $$MyThreadMirrorTableTableAnnotationComposer,
+          $$MyThreadMirrorTableTableCreateCompanionBuilder,
+          $$MyThreadMirrorTableTableUpdateCompanionBuilder,
+          (
+            MyThreadMirrorRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $MyThreadMirrorTableTable,
+              MyThreadMirrorRow
+            >,
+          ),
+          MyThreadMirrorRow,
+          PrefetchHooks Function()
+        > {
+  $$MyThreadMirrorTableTableTableManager(
+    _$DejavuDatabase db,
+    $MyThreadMirrorTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MyThreadMirrorTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$MyThreadMirrorTableTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$MyThreadMirrorTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> threadId = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String> boardId = const Value.absent(),
+                Value<String> boardName = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String> statusLabel = const Value.absent(),
+                Value<String> lastPosterName = const Value.absent(),
+                Value<int?> lastPostAtMs = const Value.absent(),
+                Value<bool> isLocked = const Value.absent(),
+                Value<int> pageOrder = const Value.absent(),
+                Value<int> syncedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MyThreadMirrorTableCompanion(
+                siteId: siteId,
+                threadId: threadId,
+                title: title,
+                boardId: boardId,
+                boardName: boardName,
+                status: status,
+                statusLabel: statusLabel,
+                lastPosterName: lastPosterName,
+                lastPostAtMs: lastPostAtMs,
+                isLocked: isLocked,
+                pageOrder: pageOrder,
+                syncedAtMs: syncedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String threadId,
+                required String title,
+                required String boardId,
+                Value<String> boardName = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String> statusLabel = const Value.absent(),
+                Value<String> lastPosterName = const Value.absent(),
+                Value<int?> lastPostAtMs = const Value.absent(),
+                Value<bool> isLocked = const Value.absent(),
+                Value<int> pageOrder = const Value.absent(),
+                required int syncedAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => MyThreadMirrorTableCompanion.insert(
+                siteId: siteId,
+                threadId: threadId,
+                title: title,
+                boardId: boardId,
+                boardName: boardName,
+                status: status,
+                statusLabel: statusLabel,
+                lastPosterName: lastPosterName,
+                lastPostAtMs: lastPostAtMs,
+                isLocked: isLocked,
+                pageOrder: pageOrder,
+                syncedAtMs: syncedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$MyThreadMirrorTableTable, MyThreadMirrorRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $MyThreadMirrorTableTable,
+                    MyThreadMirrorRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$MyThreadMirrorTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $MyThreadMirrorTableTable,
+      MyThreadMirrorRow,
+      $$MyThreadMirrorTableTableFilterComposer,
+      $$MyThreadMirrorTableTableOrderingComposer,
+      $$MyThreadMirrorTableTableAnnotationComposer,
+      $$MyThreadMirrorTableTableCreateCompanionBuilder,
+      $$MyThreadMirrorTableTableUpdateCompanionBuilder,
+      (
+        MyThreadMirrorRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $MyThreadMirrorTableTable,
+          MyThreadMirrorRow
+        >,
+      ),
+      MyThreadMirrorRow,
+      PrefetchHooks Function()
+    >;
+typedef $$MyPostMirrorTableTableCreateCompanionBuilder =
+    MyPostMirrorTableCompanion Function({
+      required String siteId,
+      required String postId,
+      required String threadId,
+      required String threadTitle,
+      required String boardId,
+      Value<String> boardName,
+      Value<String> excerpt,
+      Value<String> status,
+      Value<String> statusLabel,
+      Value<int?> postedAtMs,
+      Value<bool> isLocked,
+      Value<int> pageOrder,
+      required int syncedAtMs,
+      Value<int> rowid,
+    });
+typedef $$MyPostMirrorTableTableUpdateCompanionBuilder =
+    MyPostMirrorTableCompanion Function({
+      Value<String> siteId,
+      Value<String> postId,
+      Value<String> threadId,
+      Value<String> threadTitle,
+      Value<String> boardId,
+      Value<String> boardName,
+      Value<String> excerpt,
+      Value<String> status,
+      Value<String> statusLabel,
+      Value<int?> postedAtMs,
+      Value<bool> isLocked,
+      Value<int> pageOrder,
+      Value<int> syncedAtMs,
+      Value<int> rowid,
+    });
+
+class $$MyPostMirrorTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $MyPostMirrorTableTable> {
+  $$MyPostMirrorTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get postId => $composableBuilder(
+    column: $table.postId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadTitle => $composableBuilder(
+    column: $table.threadTitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get boardId => $composableBuilder(
+    column: $table.boardId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get boardName => $composableBuilder(
+    column: $table.boardName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get excerpt => $composableBuilder(
+    column: $table.excerpt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get statusLabel => $composableBuilder(
+    column: $table.statusLabel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get postedAtMs => $composableBuilder(
+    column: $table.postedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isLocked => $composableBuilder(
+    column: $table.isLocked,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get pageOrder => $composableBuilder(
+    column: $table.pageOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncedAtMs => $composableBuilder(
+    column: $table.syncedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$MyPostMirrorTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $MyPostMirrorTableTable> {
+  $$MyPostMirrorTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get postId => $composableBuilder(
+    column: $table.postId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadTitle => $composableBuilder(
+    column: $table.threadTitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get boardId => $composableBuilder(
+    column: $table.boardId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get boardName => $composableBuilder(
+    column: $table.boardName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get excerpt => $composableBuilder(
+    column: $table.excerpt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get statusLabel => $composableBuilder(
+    column: $table.statusLabel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get postedAtMs => $composableBuilder(
+    column: $table.postedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isLocked => $composableBuilder(
+    column: $table.isLocked,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get pageOrder => $composableBuilder(
+    column: $table.pageOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get syncedAtMs => $composableBuilder(
+    column: $table.syncedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$MyPostMirrorTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $MyPostMirrorTableTable> {
+  $$MyPostMirrorTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get postId =>
+      $composableBuilder(column: $table.postId, builder: (column) => column);
+
+  GeneratedColumn<String> get threadId =>
+      $composableBuilder(column: $table.threadId, builder: (column) => column);
+
+  GeneratedColumn<String> get threadTitle => $composableBuilder(
+    column: $table.threadTitle,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get boardId =>
+      $composableBuilder(column: $table.boardId, builder: (column) => column);
+
+  GeneratedColumn<String> get boardName =>
+      $composableBuilder(column: $table.boardName, builder: (column) => column);
+
+  GeneratedColumn<String> get excerpt =>
+      $composableBuilder(column: $table.excerpt, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get statusLabel => $composableBuilder(
+    column: $table.statusLabel,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get postedAtMs => $composableBuilder(
+    column: $table.postedAtMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get isLocked =>
+      $composableBuilder(column: $table.isLocked, builder: (column) => column);
+
+  GeneratedColumn<int> get pageOrder =>
+      $composableBuilder(column: $table.pageOrder, builder: (column) => column);
+
+  GeneratedColumn<int> get syncedAtMs => $composableBuilder(
+    column: $table.syncedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$MyPostMirrorTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $MyPostMirrorTableTable,
+          MyPostMirrorRow,
+          $$MyPostMirrorTableTableFilterComposer,
+          $$MyPostMirrorTableTableOrderingComposer,
+          $$MyPostMirrorTableTableAnnotationComposer,
+          $$MyPostMirrorTableTableCreateCompanionBuilder,
+          $$MyPostMirrorTableTableUpdateCompanionBuilder,
+          (
+            MyPostMirrorRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $MyPostMirrorTableTable,
+              MyPostMirrorRow
+            >,
+          ),
+          MyPostMirrorRow,
+          PrefetchHooks Function()
+        > {
+  $$MyPostMirrorTableTableTableManager(
+    _$DejavuDatabase db,
+    $MyPostMirrorTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MyPostMirrorTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$MyPostMirrorTableTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$MyPostMirrorTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> postId = const Value.absent(),
+                Value<String> threadId = const Value.absent(),
+                Value<String> threadTitle = const Value.absent(),
+                Value<String> boardId = const Value.absent(),
+                Value<String> boardName = const Value.absent(),
+                Value<String> excerpt = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String> statusLabel = const Value.absent(),
+                Value<int?> postedAtMs = const Value.absent(),
+                Value<bool> isLocked = const Value.absent(),
+                Value<int> pageOrder = const Value.absent(),
+                Value<int> syncedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MyPostMirrorTableCompanion(
+                siteId: siteId,
+                postId: postId,
+                threadId: threadId,
+                threadTitle: threadTitle,
+                boardId: boardId,
+                boardName: boardName,
+                excerpt: excerpt,
+                status: status,
+                statusLabel: statusLabel,
+                postedAtMs: postedAtMs,
+                isLocked: isLocked,
+                pageOrder: pageOrder,
+                syncedAtMs: syncedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String postId,
+                required String threadId,
+                required String threadTitle,
+                required String boardId,
+                Value<String> boardName = const Value.absent(),
+                Value<String> excerpt = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String> statusLabel = const Value.absent(),
+                Value<int?> postedAtMs = const Value.absent(),
+                Value<bool> isLocked = const Value.absent(),
+                Value<int> pageOrder = const Value.absent(),
+                required int syncedAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => MyPostMirrorTableCompanion.insert(
+                siteId: siteId,
+                postId: postId,
+                threadId: threadId,
+                threadTitle: threadTitle,
+                boardId: boardId,
+                boardName: boardName,
+                excerpt: excerpt,
+                status: status,
+                statusLabel: statusLabel,
+                postedAtMs: postedAtMs,
+                isLocked: isLocked,
+                pageOrder: pageOrder,
+                syncedAtMs: syncedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$MyPostMirrorTableTable, MyPostMirrorRow>(table),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $MyPostMirrorTableTable,
+                    MyPostMirrorRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$MyPostMirrorTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $MyPostMirrorTableTable,
+      MyPostMirrorRow,
+      $$MyPostMirrorTableTableFilterComposer,
+      $$MyPostMirrorTableTableOrderingComposer,
+      $$MyPostMirrorTableTableAnnotationComposer,
+      $$MyPostMirrorTableTableCreateCompanionBuilder,
+      $$MyPostMirrorTableTableUpdateCompanionBuilder,
+      (
+        MyPostMirrorRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $MyPostMirrorTableTable,
+          MyPostMirrorRow
+        >,
+      ),
+      MyPostMirrorRow,
+      PrefetchHooks Function()
+    >;
+typedef $$AuthoredPostSourceTableTableCreateCompanionBuilder =
+    AuthoredPostSourceTableCompanion Function({
+      required String siteId,
+      required String postId,
+      required String threadId,
+      Value<String> subject,
+      required String markdownBody,
+      Value<String> bbcodeHash,
+      required int updatedAtMs,
+      Value<int> rowid,
+    });
+typedef $$AuthoredPostSourceTableTableUpdateCompanionBuilder =
+    AuthoredPostSourceTableCompanion Function({
+      Value<String> siteId,
+      Value<String> postId,
+      Value<String> threadId,
+      Value<String> subject,
+      Value<String> markdownBody,
+      Value<String> bbcodeHash,
+      Value<int> updatedAtMs,
+      Value<int> rowid,
+    });
+
+class $$AuthoredPostSourceTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $AuthoredPostSourceTableTable> {
+  $$AuthoredPostSourceTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get postId => $composableBuilder(
+    column: $table.postId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get subject => $composableBuilder(
+    column: $table.subject,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get markdownBody => $composableBuilder(
+    column: $table.markdownBody,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bbcodeHash => $composableBuilder(
+    column: $table.bbcodeHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AuthoredPostSourceTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $AuthoredPostSourceTableTable> {
+  $$AuthoredPostSourceTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get postId => $composableBuilder(
+    column: $table.postId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get subject => $composableBuilder(
+    column: $table.subject,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get markdownBody => $composableBuilder(
+    column: $table.markdownBody,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bbcodeHash => $composableBuilder(
+    column: $table.bbcodeHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AuthoredPostSourceTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $AuthoredPostSourceTableTable> {
+  $$AuthoredPostSourceTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get postId =>
+      $composableBuilder(column: $table.postId, builder: (column) => column);
+
+  GeneratedColumn<String> get threadId =>
+      $composableBuilder(column: $table.threadId, builder: (column) => column);
+
+  GeneratedColumn<String> get subject =>
+      $composableBuilder(column: $table.subject, builder: (column) => column);
+
+  GeneratedColumn<String> get markdownBody => $composableBuilder(
+    column: $table.markdownBody,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get bbcodeHash => $composableBuilder(
+    column: $table.bbcodeHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$AuthoredPostSourceTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $AuthoredPostSourceTableTable,
+          AuthoredPostSourceRow,
+          $$AuthoredPostSourceTableTableFilterComposer,
+          $$AuthoredPostSourceTableTableOrderingComposer,
+          $$AuthoredPostSourceTableTableAnnotationComposer,
+          $$AuthoredPostSourceTableTableCreateCompanionBuilder,
+          $$AuthoredPostSourceTableTableUpdateCompanionBuilder,
+          (
+            AuthoredPostSourceRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $AuthoredPostSourceTableTable,
+              AuthoredPostSourceRow
+            >,
+          ),
+          AuthoredPostSourceRow,
+          PrefetchHooks Function()
+        > {
+  $$AuthoredPostSourceTableTableTableManager(
+    _$DejavuDatabase db,
+    $AuthoredPostSourceTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AuthoredPostSourceTableTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$AuthoredPostSourceTableTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$AuthoredPostSourceTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> postId = const Value.absent(),
+                Value<String> threadId = const Value.absent(),
+                Value<String> subject = const Value.absent(),
+                Value<String> markdownBody = const Value.absent(),
+                Value<String> bbcodeHash = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AuthoredPostSourceTableCompanion(
+                siteId: siteId,
+                postId: postId,
+                threadId: threadId,
+                subject: subject,
+                markdownBody: markdownBody,
+                bbcodeHash: bbcodeHash,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String postId,
+                required String threadId,
+                Value<String> subject = const Value.absent(),
+                required String markdownBody,
+                Value<String> bbcodeHash = const Value.absent(),
+                required int updatedAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => AuthoredPostSourceTableCompanion.insert(
+                siteId: siteId,
+                postId: postId,
+                threadId: threadId,
+                subject: subject,
+                markdownBody: markdownBody,
+                bbcodeHash: bbcodeHash,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $AuthoredPostSourceTableTable,
+                    AuthoredPostSourceRow
+                  >(table),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $AuthoredPostSourceTableTable,
+                    AuthoredPostSourceRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AuthoredPostSourceTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $AuthoredPostSourceTableTable,
+      AuthoredPostSourceRow,
+      $$AuthoredPostSourceTableTableFilterComposer,
+      $$AuthoredPostSourceTableTableOrderingComposer,
+      $$AuthoredPostSourceTableTableAnnotationComposer,
+      $$AuthoredPostSourceTableTableCreateCompanionBuilder,
+      $$AuthoredPostSourceTableTableUpdateCompanionBuilder,
+      (
+        AuthoredPostSourceRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $AuthoredPostSourceTableTable,
+          AuthoredPostSourceRow
+        >,
+      ),
+      AuthoredPostSourceRow,
+      PrefetchHooks Function()
+    >;
 
 class $DejavuDatabaseManager {
   final _$DejavuDatabase _db;
@@ -24474,4 +27547,13 @@ class $DejavuDatabaseManager {
       );
   $$ComposeDraftTableTableTableManager get composeDraftTable =>
       $$ComposeDraftTableTableTableManager(_db, _db.composeDraftTable);
+  $$MyThreadMirrorTableTableTableManager get myThreadMirrorTable =>
+      $$MyThreadMirrorTableTableTableManager(_db, _db.myThreadMirrorTable);
+  $$MyPostMirrorTableTableTableManager get myPostMirrorTable =>
+      $$MyPostMirrorTableTableTableManager(_db, _db.myPostMirrorTable);
+  $$AuthoredPostSourceTableTableTableManager get authoredPostSourceTable =>
+      $$AuthoredPostSourceTableTableTableManager(
+        _db,
+        _db.authoredPostSourceTable,
+      );
 }

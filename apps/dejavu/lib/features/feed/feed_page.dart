@@ -1235,6 +1235,58 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     );
   }
 
+  Future<void> _editOwnThread(ThreadSummary thread) async {
+    final adapter = ref.read(forumAdapterProvider);
+    if (adapter is! EditableForumAdapter) return;
+    final repo = ref.read(forumRepositoryProvider);
+    String? firstPostId;
+    try {
+      final cached = await repo.loadCachedThreadPages(thread.id);
+      final p1 = cached[1];
+      if (p1 != null && p1.isNotEmpty) {
+        firstPostId =
+            (p1.where((p) => p.floor == 1).firstOrNull ?? p1.first).id;
+      }
+      if (firstPostId == null || firstPostId.isEmpty) {
+        final fresh = await repo.refreshThreadPage(
+          thread.id,
+          const PageNumber(1),
+        );
+        firstPostId =
+            (fresh.posts.where((p) => p.floor == 1).firstOrNull ??
+                    fresh.posts.firstOrNull)
+                ?.id;
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => _errorMessage = e is ForumException ? e.message : '无法加载主题首楼',
+        );
+      }
+      return;
+    }
+    if (!mounted || firstPostId == null || firstPostId.isEmpty) return;
+    final existingDraft = await ref
+        .read(composeDraftStoreProvider)
+        .getDraft(ComposeDraft.editPostDraftId(adapter.siteId, firstPostId));
+    if (!mounted) return;
+    final boardName = ref.read(boardCatalogProvider).label(thread.boardId);
+    final res = await openEditPostComposerModal(
+      context,
+      boardId: thread.boardId,
+      boardName: boardName,
+      threadId: thread.id,
+      postId: firstPostId,
+      page: 1,
+      threadTitle: thread.title,
+      isFirstPost: true,
+      initialDraft: existingDraft,
+    );
+    if (!mounted || res == null) return;
+    _latestSnapshots.remove(thread.boardId);
+    unawaited(_reload(force: true, isStartup: false));
+  }
+
   void _moveKeyboardSelection(int delta) {
     final items = _visibleThreads(
       widget.memberTopics == null
@@ -1864,6 +1916,15 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                                         currentlyFavorited: isFavorited,
                                       ),
                                     )
+                                  : null,
+                              onEditThread:
+                                  adapter is EditableForumAdapter &&
+                                      ref
+                                              .watch(currentSessionProvider)
+                                              ?.userId ==
+                                          thread.authorId &&
+                                      thread.authorId.isNotEmpty
+                                  ? () => unawaited(_editOwnThread(thread))
                                   : null,
                               onQuickAiSummary: () {
                                 _highlightedIndex = index;

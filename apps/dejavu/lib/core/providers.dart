@@ -91,6 +91,7 @@ final class AiStudioLaunchIntent {
 enum MeWorkspaceSection {
   overview,
   collections,
+  activity,
   footprint,
   appearance,
   ai,
@@ -148,6 +149,7 @@ final class AppDependencies {
     ProfileStatsStore? profileStatsStore,
     CollectionsStore? collectionsStore,
     ComposeDraftStore? composeDraftStore,
+    MyActivityStore? myActivityStore,
     UnifiedLocalSearchStore? unifiedLocalSearchStore,
     ComposeImageProcessor? composeImageProcessor,
     this.supportDirPath,
@@ -173,6 +175,7 @@ final class AppDependencies {
              tradeEnabled: () => tradeExtensionPreference(prefs),
            ),
        composeDraftStore = composeDraftStore ?? ComposeDraftStore(database),
+       myActivityStore = myActivityStore ?? MyActivityStore(database),
        composeImageProcessor =
            composeImageProcessor ??
            ComposeImageProcessor(
@@ -207,6 +210,7 @@ final class AppDependencies {
   final ProfileStatsStore profileStatsStore;
   final CollectionsStore collectionsStore;
   final ComposeDraftStore composeDraftStore;
+  final MyActivityStore myActivityStore;
   final ComposeImageProcessor composeImageProcessor;
   final UnifiedLocalSearchStore unifiedLocalSearchStore;
   final String? supportDirPath;
@@ -419,6 +423,10 @@ final composeDraftStoreProvider = Provider<ComposeDraftStore>(
   (ref) => ref.watch(appDependenciesProvider).composeDraftStore,
 );
 
+final myActivityStoreProvider = Provider<MyActivityStore>(
+  (ref) => ref.watch(appDependenciesProvider).myActivityStore,
+);
+
 final composeImageProcessorProvider = Provider<ComposeImageProcessor>(
   (ref) => ref.watch(appDependenciesProvider).composeImageProcessor,
 );
@@ -510,29 +518,30 @@ final collectionsLaunchIntentProvider =
       name: 'collectionsLaunchIntentProvider',
     );
 
-/// Optional deep-link launch intent into Footprint ("足迹") page
-/// (e.g. Command Palette -> 打开本地草稿箱).
-final class FootprintLaunchIntent {
-  const FootprintLaunchIntent({this.initialTabIndex = 0});
+/// Keyboard/Escape handle registered by the active Collections page so global
+/// `Esc` peels back sheets -> note editor -> search focus -> return.
 
-  /// `0` = 阅读足迹, `1` = 本地草稿.
+/// Optional deep-link launch intent into My Activity ("发言") page
+/// (e.g. Command Palette -> 打开本地草稿箱 / 我的发言).
+final class ActivityLaunchIntent {
+  const ActivityLaunchIntent({this.initialTabIndex = 0});
+
+  /// `0` = 已发主题, `1` = 已发回帖, `2` = 本地草稿.
   final int initialTabIndex;
 }
 
-class _FootprintLaunchIntentNotifier extends Notifier<FootprintLaunchIntent?> {
+class _ActivityLaunchIntentNotifier extends Notifier<ActivityLaunchIntent?> {
   @override
-  FootprintLaunchIntent? build() => null;
-  void set(FootprintLaunchIntent? value) => state = value;
+  ActivityLaunchIntent? build() => null;
+  void set(ActivityLaunchIntent? value) => state = value;
 }
 
-final footprintLaunchIntentProvider =
-    NotifierProvider<_FootprintLaunchIntentNotifier, FootprintLaunchIntent?>(
-      _FootprintLaunchIntentNotifier.new,
-      name: 'footprintLaunchIntentProvider',
+final activityLaunchIntentProvider =
+    NotifierProvider<_ActivityLaunchIntentNotifier, ActivityLaunchIntent?>(
+      _ActivityLaunchIntentNotifier.new,
+      name: 'activityLaunchIntentProvider',
     );
 
-/// Keyboard/Escape handle registered by the active Collections page so global
-/// `Esc` peels back sheets -> note editor -> search focus -> return.
 final class CollectionsKeyboardHandle {
   bool Function()? handleEscape;
   VoidCallback? openFindBar;
