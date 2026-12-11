@@ -175,6 +175,7 @@ final class AutoArchivedExternalReply {
     required this.appLabel,
     required this.matchedCitationCount,
     required this.replyHash,
+    this.summaryMode,
     this.previousSummary,
     this.qaTurnId,
     this.previousQaSession,
@@ -187,6 +188,7 @@ final class AutoArchivedExternalReply {
   final String appLabel;
   final int matchedCitationCount;
   final String replyHash;
+  final SummaryMode? summaryMode;
   final StoredSummary? previousSummary;
   final String? qaTurnId;
   final StoredThreadQaSession? previousQaSession;
@@ -447,9 +449,11 @@ class ExternalAiHandoffController extends Notifier<ExternalAiHandoffState> {
 
       if (pending.kind == ExternalHandoffKind.threadSummary) {
         final summaryStore = ref.read(summaryStoreProvider);
+        final targetMode = pending.mode ?? SummaryMode.standard;
         final existing = await summaryStore.load(
           pending.siteId,
           pending.threadId,
+          mode: targetMode,
         );
         if (existing != null) {
           // Strict preserve-old policy: never overwrite an existing summary.
@@ -475,6 +479,7 @@ class ExternalAiHandoffController extends Notifier<ExternalAiHandoffState> {
             appLabel: pending.displayAppLabel,
             matchedCitationCount: detected.matchedCitationCount,
             replyHash: detected.replyHash,
+            summaryMode: targetMode,
           ),
           checkedHashes: nextChecked,
           archiveRevision: state.archiveRevision + 1,
@@ -572,9 +577,14 @@ class ExternalAiHandoffController extends Notifier<ExternalAiHandoffState> {
     final pendingReplace = state.pendingReplace;
     if (pendingReplace == null) return;
     final now = _clock();
+    final targetMode = pendingReplace.handoff.mode ?? SummaryMode.standard;
     final previousSummary = await ref
         .read(summaryStoreProvider)
-        .load(pendingReplace.handoff.siteId, pendingReplace.handoff.threadId);
+        .load(
+          pendingReplace.handoff.siteId,
+          pendingReplace.handoff.threadId,
+          mode: targetMode,
+        );
     await _saveSummaryArchive(
       pendingReplace.handoff,
       pendingReplace.reply,
@@ -589,6 +599,7 @@ class ExternalAiHandoffController extends Notifier<ExternalAiHandoffState> {
         appLabel: pendingReplace.handoff.displayAppLabel,
         matchedCitationCount: pendingReplace.reply.matchedCitationCount,
         replyHash: pendingReplace.reply.replyHash,
+        summaryMode: targetMode,
         previousSummary: previousSummary,
       ),
       archiveRevision: state.archiveRevision + 1,
@@ -610,7 +621,11 @@ class ExternalAiHandoffController extends Notifier<ExternalAiHandoffState> {
       if (archived.previousSummary != null) {
         await summaryStore.save(archived.previousSummary!);
       } else {
-        await summaryStore.delete(archived.siteId, archived.threadId);
+        await summaryStore.delete(
+          archived.siteId,
+          archived.threadId,
+          mode: archived.summaryMode,
+        );
       }
     } else {
       final qaStore = ref.read(threadQaStoreProvider);

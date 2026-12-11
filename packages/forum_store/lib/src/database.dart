@@ -41,7 +41,7 @@ class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 18;
+  int get schemaVersion => 19;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -299,6 +299,9 @@ class DejavuDatabase extends _$DejavuDatabase {
           indices: <Index>[authoredPostSourceThreadIdx],
         );
       }
+      if (from < 19) {
+        await _migrateAiSummaryToCompositePk(m);
+      }
     },
     beforeOpen: (details) async {
       // Defensive repair: ensure v12/v13 protected tables exist even if an
@@ -378,6 +381,9 @@ class DejavuDatabase extends _$DejavuDatabase {
           );
           await _ensurePostSearchFts();
         }
+        if (existing.contains('ai_summary')) {
+          await _migrateAiSummaryToCompositePk(m);
+        }
       }
     },
   );
@@ -441,6 +447,56 @@ class DejavuDatabase extends _$DejavuDatabase {
         mode: InsertMode.insertOrIgnore,
       );
     }
+  }
+
+  /// Migrates `ai_summary` from PK `(site_id, thread_id)` to `(site_id, thread_id, mode)`
+  /// idempotently so each lens keeps its own cached summary without overwriting others.
+  Future<void> _migrateAiSummaryToCompositePk(Migrator m) async {
+    final cols = await customSelect('PRAGMA table_info(ai_summary)').get();
+    if (cols.isEmpty) return;
+    final pkCols = <String>{
+      for (final row in cols)
+        if (row.read<int>('pk') > 0) row.read<String>('name'),
+    };
+    if (pkCols.contains('site_id') &&
+        pkCols.contains('thread_id') &&
+        pkCols.contains('mode')) {
+      return;
+    }
+    final colNames = cols.map((r) => r.read<String>('name')).toSet();
+    await customStatement(
+      'ALTER TABLE ai_summary RENAME TO _ai_summary_old_v18',
+    );
+    await m.createTable(aiSummaryTable);
+    String pick(String name, String fallbackExpr) =>
+        colNames.contains(name) ? name : fallbackExpr;
+    await customStatement('''
+      INSERT OR REPLACE INTO ai_summary (
+        site_id, thread_id, covered_until_sort_key, covered_post_count,
+        summary_md, post_ids_by_sequence_json, citations_json,
+        suggested_followups_json, audit_summary, steps_json, elapsed_ms,
+        mode, model, prompt_hash, prompt_version, created_at_ms
+      )
+      SELECT
+        ${pick('site_id', "'4d4y'")},
+        thread_id,
+        covered_until_sort_key,
+        covered_post_count,
+        summary_md,
+        post_ids_by_sequence_json,
+        ${pick('citations_json', "'[]'")},
+        ${pick('suggested_followups_json', "'[]'")},
+        ${pick('audit_summary', "''")},
+        ${pick('steps_json', "'[]'")},
+        ${pick('elapsed_ms', '0')},
+        COALESCE(NULLIF(${pick('mode', "'standard'")}, ''), 'standard'),
+        model,
+        ${pick('prompt_hash', "''")},
+        prompt_version,
+        created_at_ms
+      FROM _ai_summary_old_v18
+    ''');
+    await customStatement('DROP TABLE _ai_summary_old_v18');
   }
 
   Future<void> _addColumnIfMissing(

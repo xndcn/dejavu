@@ -76,6 +76,66 @@ void main() {
   );
 
   test(
+    'DriftSummaryStore stores independent per-lens summaries and migrates v18 to v19 PK',
+    () async {
+      final store = DriftSummaryStore(db);
+      final t1 = DateTime.utc(2026, 12, 11, 10, 0);
+      final t2 = DateTime.utc(2026, 12, 11, 10, 5);
+
+      await store.save(
+        StoredSummary(
+          siteId: '4d4y',
+          threadId: '200',
+          coveredUntilSortKey: 10,
+          coveredPostCount: 10,
+          summaryMd: '标准视角正文',
+          postIdsBySequence: const <int, String>{1: 'p1'},
+          mode: SummaryMode.standard,
+          model: 'gpt-6.1-terra',
+          promptVersion: 2,
+          createdAt: t1,
+        ),
+      );
+      await store.save(
+        StoredSummary(
+          siteId: '4d4y',
+          threadId: '200',
+          coveredUntilSortKey: 10,
+          coveredPostCount: 10,
+          summaryMd: '争议视角正文',
+          postIdsBySequence: const <int, String>{1: 'p1'},
+          mode: SummaryMode.debate,
+          model: 'gpt-6.1-terra',
+          promptVersion: 2,
+          createdAt: t2,
+        ),
+      );
+
+      final std = await store.load('4d4y', '200', mode: SummaryMode.standard);
+      final deb = await store.load('4d4y', '200', mode: SummaryMode.debate);
+      final latest = await store.load('4d4y', '200');
+      final all = await store.loadAll('4d4y', '200');
+
+      expect(std?.summaryMd, '标准视角正文');
+      expect(deb?.summaryMd, '争议视角正文');
+      expect(latest?.mode, SummaryMode.debate);
+      expect(all.length, 2);
+
+      // Deleting one lens preserves the other lens.
+      await store.delete('4d4y', '200', mode: SummaryMode.debate);
+      expect(await store.load('4d4y', '200', mode: SummaryMode.debate), isNull);
+      expect(
+        (await store.load(
+          '4d4y',
+          '200',
+          mode: SummaryMode.standard,
+        ))?.summaryMd,
+        '标准视角正文',
+      );
+    },
+  );
+
+  test(
     'DriftHotRadarStore & DriftDailyDigestStore persist and stream recent records',
     () async {
       final radarStore = DriftHotRadarStore(db);

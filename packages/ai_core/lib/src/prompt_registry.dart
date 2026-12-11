@@ -75,7 +75,8 @@ class PromptOverride {
 }
 
 const followupMarker = '<!--DEJAVU_FOLLOWUPS-->';
-const _floorGuard = '每个事实或观点须用对应楼层 [n] 标注。帖子未提及时请明确说明。';
+const _floorGuard =
+    '每个事实或观点须在句末或分句尾用对应楼层 [n] 标注（如「16楼认为……[16]」），切勿将 [n] 直接放在「楼」字前作主语或定语。帖子未提及时请明确说明。';
 
 /// Shared protocol suffix appended to final thread summary & Q&A responses so
 /// the model emits 3 grounded follow-up questions in a single pass without an

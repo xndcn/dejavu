@@ -357,7 +357,10 @@ class CollectionsStore {
         m.has_image AS meta_has_image, m.has_attachment AS meta_has_attachment,
         m.is_digest AS meta_is_digest,
         r.last_read_post_id, r.last_read_reply_count, r.last_opened_at_ms,
-        CASE WHEN s.thread_id IS NOT NULL THEN 1 ELSE 0 END AS has_ai_summary,
+        EXISTS(
+          SELECT 1 FROM ai_summary s
+          WHERE s.site_id = f.site_id AND s.thread_id = f.thread_id
+        ) AS has_ai_summary,
         (SELECT COUNT(*) FROM local_post_note n
          WHERE n.site_id = f.site_id AND n.thread_id = f.thread_id) AS note_count
       FROM forum_favorite_thread f
@@ -365,8 +368,6 @@ class CollectionsStore {
         ON m.site_id = f.site_id AND m.thread_id = f.thread_id
       LEFT JOIN read_state r
         ON r.site_id = f.site_id AND r.thread_id = f.thread_id
-      LEFT JOIN ai_summary s
-        ON s.site_id = f.site_id AND s.thread_id = f.thread_id
       WHERE ${whereClauses.join(' AND ')}
       ORDER BY $orderByClause
     ''';

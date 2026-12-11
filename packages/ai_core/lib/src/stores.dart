@@ -100,10 +100,19 @@ final class StoredSummary {
 }
 
 abstract interface class SummaryStore {
-  Future<StoredSummary?> load(String siteId, String threadId);
-  Stream<StoredSummary?> watch(String siteId, String threadId);
+  Future<StoredSummary?> load(
+    String siteId,
+    String threadId, {
+    SummaryMode? mode,
+  });
+  Future<List<StoredSummary>> loadAll(String siteId, String threadId);
+  Stream<StoredSummary?> watch(
+    String siteId,
+    String threadId, {
+    SummaryMode? mode,
+  });
   Future<void> save(StoredSummary summary);
-  Future<void> delete(String siteId, String threadId);
+  Future<void> delete(String siteId, String threadId, {SummaryMode? mode});
 }
 
 final class HotRadarItem {

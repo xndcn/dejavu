@@ -85,6 +85,59 @@ class _DailyTopicGroupState extends State<DailyTopicGroup> {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final hasExpandableCards = widget.cards.isNotEmpty;
+
+    final headerContent = Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 12, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  widget.topic.headline,
+                  style: type.feedTitle.copyWith(
+                    fontSize: 16.5,
+                    height: 1.32,
+                    color: tokens.inkPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '$_totalThreads 帖'
+                '${_totalReplies > 0 ? ' · +$_totalReplies 回' : ''}',
+                style: type.metaMono.copyWith(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.accentPrimary,
+                ),
+              ),
+              if (hasExpandableCards) ...<Widget>[
+                const SizedBox(width: 6),
+                Icon(
+                  _expanded ? FLucideIcons.chevronUp : FLucideIcons.chevronDown,
+                  size: 15,
+                  color: tokens.inkMuted,
+                ),
+              ],
+            ],
+          ),
+          if (widget.topic.reason.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 4),
+            Text(
+              widget.topic.reason,
+              style: type.uiLabel.copyWith(
+                fontSize: 12,
+                color: tokens.inkMuted,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
 
     return Container(
       key: Key('catchup_topic_${widget.topic.id}'),
@@ -96,73 +149,29 @@ class _DailyTopicGroupState extends State<DailyTopicGroup> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          InkWell(
-            key: Key('catchup_topic_toggle_${widget.topic.id}'),
-            onTap: () => setState(() => _expanded = !_expanded),
-            borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 12, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          widget.topic.headline,
-                          style: type.feedTitle.copyWith(
-                            fontSize: 16.5,
-                            height: 1.32,
-                            color: tokens.inkPrimary,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '$_totalThreads 帖'
-                        '${_totalReplies > 0 ? ' · +$_totalReplies 回' : ''}',
-                        style: type.metaMono.copyWith(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: tokens.accentPrimary,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Icon(
-                        _expanded
-                            ? FLucideIcons.chevronUp
-                            : FLucideIcons.chevronDown,
-                        size: 15,
-                        color: tokens.inkMuted,
-                      ),
-                    ],
-                  ),
-                  if (widget.topic.reason.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 4),
-                    Text(
-                      widget.topic.reason,
-                      style: type.uiLabel.copyWith(
-                        fontSize: 12,
-                        color: tokens.inkMuted,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
+          if (hasExpandableCards)
+            InkWell(
+              key: Key('catchup_topic_toggle_${widget.topic.id}'),
+              onTap: () => setState(() => _expanded = !_expanded),
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+              child: headerContent,
+            )
+          else
+            headerContent,
           Divider(height: 1, color: tokens.borderSubtle),
-          AnimatedSize(
-            duration: reduceMotion
-                ? Duration.zero
-                : const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: _expanded
-                ? _buildExpandedContent(tokens, type)
-                : _buildCollapsedSummary(tokens, type),
-          ),
+          if (hasExpandableCards)
+            AnimatedSize(
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: _expanded
+                  ? _buildExpandedContent(tokens, type)
+                  : _buildCollapsedSummary(tokens, type),
+            )
+          else
+            _buildCollapsedSummary(tokens, type),
         ],
       ),
     );

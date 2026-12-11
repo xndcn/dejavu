@@ -114,8 +114,11 @@ class ThreadSummaryService {
     );
   }
 
-  Future<StoredSummary?> loadCached(String siteId, String threadId) =>
-      summaryStore.load(siteId, threadId);
+  Future<StoredSummary?> loadCached(
+    String siteId,
+    String threadId, {
+    SummaryMode? mode,
+  }) => summaryStore.load(siteId, threadId, mode: mode);
 
   Future<ThreadSummaryResult> summarize({
     required String siteId,
@@ -141,7 +144,7 @@ class ThreadSummaryService {
       mode,
       variables: {'board_name': boardName},
     );
-    final existing = await summaryStore.load(siteId, threadId);
+    final existing = await summaryStore.load(siteId, threadId, mode: mode);
     final highestSortKey = posts.last.sortKey;
 
     final canReuseExact =

@@ -4085,7 +4085,7 @@ class $AiSummaryTableTable extends AiSummaryTable
   }
 
   @override
-  Set<GeneratedColumn> get $primaryKey => {siteId, threadId};
+  Set<GeneratedColumn> get $primaryKey => {siteId, threadId, mode};
   @override
   AiSummaryRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';

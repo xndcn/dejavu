@@ -1,6 +1,6 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v18（v18 为 `post_cache` 新增 `can_edit` 列，并新增受保护表 `my_thread_mirror`、`my_post_mirror` 与 `authored_post_source` 支撑「发言」页镜像与无损 Markdown 源码编辑）
+> 状态：Schema v19（v19 将 `ai_summary` 主键升级为 `(site_id, thread_id, mode)` 支持单帖多视角独立缓存且支持 v1–v18 无损升级）
 > 核对日期：2026-12-11
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
@@ -8,7 +8,7 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 24 表定义与数据库（Schema v17，支持 v1–v16 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart` |
+| Drift 27 表定义与数据库（Schema v19，支持 v1–v18 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
 | 主题收藏镜像、本机楼层永久快照与多色划线存储（`CollectionsStore`） | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) | `packages/forum_store/test/collections_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | `ForumRepository.resolveReplyLanding` 按已存打开时间跨页找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |

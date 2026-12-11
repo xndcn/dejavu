@@ -152,7 +152,11 @@ class AiSummaryTable extends Table {
   IntColumn get createdAtMs => integer()();
 
   @override
-  Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, threadId};
+  Set<Column<Object>> get primaryKey => <Column<Object>>{
+    siteId,
+    threadId,
+    mode,
+  };
 }
 
 @DataClassName('AiHotRadarRow')

@@ -12,19 +12,44 @@ class DriftSummaryStore implements SummaryStore {
   final DejavuDatabase _db;
 
   @override
-  Future<StoredSummary?> load(String siteId, String threadId) async {
-    final row =
-        await (_db.select(_db.aiSummaryTable)..where(
-              (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
-            ))
-            .getSingleOrNull();
+  Future<StoredSummary?> load(
+    String siteId,
+    String threadId, {
+    SummaryMode? mode,
+  }) async {
+    final query = _db.select(_db.aiSummaryTable)
+      ..where((t) {
+        final base = t.siteId.equals(siteId) & t.threadId.equals(threadId);
+        return mode == null ? base : base & t.mode.equals(mode.name);
+      })
+      ..orderBy([(t) => OrderingTerm.desc(t.createdAtMs)])
+      ..limit(1);
+    final row = await query.getSingleOrNull();
     return row == null ? null : _toDomain(row);
   }
 
   @override
-  Stream<StoredSummary?> watch(String siteId, String threadId) {
+  Future<List<StoredSummary>> loadAll(String siteId, String threadId) async {
     final query = _db.select(_db.aiSummaryTable)
-      ..where((t) => t.siteId.equals(siteId) & t.threadId.equals(threadId));
+      ..where((t) => t.siteId.equals(siteId) & t.threadId.equals(threadId))
+      ..orderBy([(t) => OrderingTerm.desc(t.createdAtMs)]);
+    final rows = await query.get();
+    return rows.map(_toDomain).toList(growable: false);
+  }
+
+  @override
+  Stream<StoredSummary?> watch(
+    String siteId,
+    String threadId, {
+    SummaryMode? mode,
+  }) {
+    final query = _db.select(_db.aiSummaryTable)
+      ..where((t) {
+        final base = t.siteId.equals(siteId) & t.threadId.equals(threadId);
+        return mode == null ? base : base & t.mode.equals(mode.name);
+      })
+      ..orderBy([(t) => OrderingTerm.desc(t.createdAtMs)])
+      ..limit(1);
     return query.watchSingleOrNull().map(
       (row) => row == null ? null : _toDomain(row),
     );
@@ -67,9 +92,15 @@ class DriftSummaryStore implements SummaryStore {
   }
 
   @override
-  Future<void> delete(String siteId, String threadId) async {
-    await (_db.delete(_db.aiSummaryTable)
-          ..where((t) => t.siteId.equals(siteId) & t.threadId.equals(threadId)))
+  Future<void> delete(
+    String siteId,
+    String threadId, {
+    SummaryMode? mode,
+  }) async {
+    await (_db.delete(_db.aiSummaryTable)..where((t) {
+          final base = t.siteId.equals(siteId) & t.threadId.equals(threadId);
+          return mode == null ? base : base & t.mode.equals(mode.name);
+        }))
         .go();
   }
 

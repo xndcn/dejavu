@@ -2753,6 +2753,190 @@ final app = 'Dejavu';
       await tester.runAsync(db.close);
     },
   );
+
+  testWidgets(
+    'ThreadSummaryPanel keeps compact #n floor chips, pins close button on single-row mobile header, and preserves per-lens cached summaries',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'aiEnabled': true,
+        'llmBaseUrl': 'https://api.openai.com/v1',
+        'llmModel': 'gpt-6.1-terra',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final adapter = _StubAdapter();
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final tempDir = Directory.systemTemp.createTempSync('dejavu_lens_');
+      addTearDown(() async {
+        scheduler.close();
+        await tester.runAsync(db.close);
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+      final secretStore = MemorySecretStore();
+      await secretStore.writeApiKey('sk-test-123');
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tempDir),
+        prefs: prefs,
+        secretStore: secretStore,
+      );
+      await deps.summaryStore.save(
+        StoredSummary(
+          siteId: '4d4y',
+          threadId: 't_multi',
+          coveredUntilSortKey: 2,
+          coveredPostCount: 2,
+          summaryMd: '## 概要\n标准视角结论 [2]',
+          postIdsBySequence: const <int, String>{1: 'p1', 2: 'p2'},
+          mode: SummaryMode.standard,
+          model: 'gpt-6.1-terra',
+          promptVersion: 2,
+          createdAt: DateTime.utc(2026, 12, 11, 10, 0),
+        ),
+      );
+      await deps.summaryStore.save(
+        StoredSummary(
+          siteId: '4d4y',
+          threadId: 't_multi',
+          coveredUntilSortKey: 2,
+          coveredPostCount: 2,
+          summaryMd: '## 核心争议焦点\n争议视角结论 [2]',
+          postIdsBySequence: const <int, String>{1: 'p1', 2: 'p2'},
+          mode: SummaryMode.debate,
+          model: 'gpt-6.1-terra',
+          promptVersion: 2,
+          createdAt: DateTime.utc(2026, 12, 11, 10, 5),
+        ),
+      );
+      await db
+          .into(db.postCacheTable)
+          .insert(
+            PostCacheTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: 't_multi',
+              postId: 'p2',
+              floor: const Value<int>(2),
+              sortKey: 2,
+              authorId: 'u2',
+              authorName: 'long_author_name_should_hide_inline',
+              postedAtMs: DateTime.utc(
+                2026,
+                12,
+                11,
+                9,
+                0,
+              ).millisecondsSinceEpoch,
+              rawHtml: '<p>二楼正文</p>',
+              contentJson:
+                  '{"blocks":[{"type":"text","inlines":[{"type":"text","text":"二楼正文"}]}]}',
+              contentHash: 'h2',
+              parserVersion: 1,
+              fetchedAtMs: DateTime.utc(
+                2026,
+                12,
+                11,
+                9,
+                5,
+              ).millisecondsSinceEpoch,
+            ),
+          );
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.binding.setSurfaceSize(const Size(390, 760));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: ThreadSummaryPanel(
+                selection: const ThreadSelection(
+                  threadId: 't_multi',
+                  locator: PageNumber(1),
+                  boardId: '2',
+                ),
+                onLocatePost: (_) {},
+                onOpenSettings: () {},
+                onClose: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+
+      // Compact header pins close button on the same top row as mode switcher.
+      final modeSwitchRect = tester.getRect(find.text('脉络总结'));
+      final closeRect = tester.getRect(find.byTooltip('收起 AI 侧栏 (S / Esc)'));
+      expect(
+        (closeRect.center.dy - modeSwitchRect.center.dy).abs(),
+        lessThan(12),
+      );
+      expect(closeRect.right, greaterThan(340));
+
+      // Compact floor chip omits inline author suffix, but tapping reveals it in docked bar.
+      expect(find.text('#2'), findsOneWidget);
+      expect(find.text('long_author_name_should_hide_inline'), findsNothing);
+      await tester.tap(find.text('#2'));
+      await tester.pump();
+      expect(
+        find.text('#2 · long_author_name_should_hide_inline'),
+        findsOneWidget,
+      );
+
+      // Switching lenses loads cached debate summary, then switching to uncached takeaways shows empty state.
+      expect(find.textContaining('标准视角结论'), findsOneWidget);
+      await tester.tap(find.text('争议与正反方'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('争议视角结论'), findsOneWidget);
+      await tester.tap(find.text('干货清单'));
+      await tester.pumpAndSettle();
+      expect(find.text('开始 AI 总结'), findsOneWidget);
+      // Switching back still has cached standard summary intact.
+      await tester.tap(find.text('综合脉络'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('标准视角结论'), findsOneWidget);
+    },
+  );
 }
 
 class _FakeExternalAiBridge implements ExternalAiHandoffBridge {

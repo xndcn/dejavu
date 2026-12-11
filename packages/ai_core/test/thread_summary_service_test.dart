@@ -7,23 +7,60 @@ import 'package:forum_core/forum_core.dart';
 import 'package:test/test.dart';
 
 class _InMemorySummaryStore implements SummaryStore {
-  StoredSummary? current;
+  final Map<String, StoredSummary> _byMode = <String, StoredSummary>{};
+
+  StoredSummary? get current => _byMode.values.isEmpty
+      ? null
+      : (_byMode.values.toList()
+              ..sort((a, b) => b.createdAt.compareTo(a.createdAt)))
+            .first;
 
   @override
-  Future<StoredSummary?> load(String siteId, String threadId) async => current;
-
-  @override
-  Stream<StoredSummary?> watch(String siteId, String threadId) =>
-      Stream<StoredSummary?>.value(current);
-
-  @override
-  Future<void> save(StoredSummary summary) async {
-    current = summary;
+  Future<StoredSummary?> load(
+    String siteId,
+    String threadId, {
+    SummaryMode? mode,
+  }) async {
+    if (mode != null) return _byMode['$siteId:$threadId:${mode.name}'];
+    final matching =
+        _byMode.values
+            .where((s) => s.siteId == siteId && s.threadId == threadId)
+            .toList()
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return matching.isEmpty ? null : matching.first;
   }
 
   @override
-  Future<void> delete(String siteId, String threadId) async {
-    current = null;
+  Future<List<StoredSummary>> loadAll(String siteId, String threadId) async =>
+      _byMode.values
+          .where((s) => s.siteId == siteId && s.threadId == threadId)
+          .toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+  @override
+  Stream<StoredSummary?> watch(
+    String siteId,
+    String threadId, {
+    SummaryMode? mode,
+  }) => Stream<StoredSummary?>.fromFuture(load(siteId, threadId, mode: mode));
+
+  @override
+  Future<void> save(StoredSummary summary) async {
+    _byMode['${summary.siteId}:${summary.threadId}:${summary.mode.name}'] =
+        summary;
+  }
+
+  @override
+  Future<void> delete(
+    String siteId,
+    String threadId, {
+    SummaryMode? mode,
+  }) async {
+    if (mode != null) {
+      _byMode.remove('$siteId:$threadId:${mode.name}');
+      return;
+    }
+    _byMode.removeWhere((_, v) => v.siteId == siteId && v.threadId == threadId);
   }
 }
 

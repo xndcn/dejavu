@@ -570,7 +570,7 @@ class ProfileStatsStore {
     final aiSummaryCount =
         (await _db
                 .customSelect(
-                  'SELECT COUNT(*) AS cnt FROM ai_summary WHERE site_id = ?',
+                  'SELECT COUNT(DISTINCT thread_id) AS cnt FROM ai_summary WHERE site_id = ?',
                   variables: <Variable<Object>>[Variable.withString(siteId)],
                 )
                 .getSingle())
@@ -679,14 +679,15 @@ class ProfileStatsStore {
                  COALESCE(m.is_digest, 0) AS is_digest,
                  CASE WHEN m.list_fetched_at_ms IS NULL THEN COALESCE(r.last_read_reply_count, m.reply_count, 0)
                       ELSE m.reply_count END AS reply_count,
-                 CASE WHEN s.thread_id IS NOT NULL THEN 1 ELSE 0 END AS has_ai_summary,
-                 (SELECT COUNT(*) FROM local_post_note n
-                  WHERE n.site_id = r.site_id AND n.thread_id = r.thread_id) AS note_count
+                EXISTS(
+                  SELECT 1 FROM ai_summary s
+                  WHERE s.site_id = r.site_id AND s.thread_id = r.thread_id
+                ) AS has_ai_summary,
+                (SELECT COUNT(*) FROM local_post_note n
+                 WHERE n.site_id = r.site_id AND n.thread_id = r.thread_id) AS note_count
           FROM read_state r
           LEFT JOIN thread_meta m
             ON m.site_id = r.site_id AND m.thread_id = r.thread_id
-          LEFT JOIN ai_summary s
-            ON s.site_id = r.site_id AND s.thread_id = r.thread_id
           WHERE ${whereParts.join(' AND ')}
           ORDER BY $orderByClause
           LIMIT ? OFFSET ?

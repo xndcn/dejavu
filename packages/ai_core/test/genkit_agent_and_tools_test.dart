@@ -2698,20 +2698,46 @@ class _MemSummaryStore implements SummaryStore {
   final Map<String, StoredSummary> _map = <String, StoredSummary>{};
 
   @override
-  Future<StoredSummary?> load(String siteId, String threadId) async =>
-      _map['$siteId:$threadId'];
-
-  @override
-  Stream<StoredSummary?> watch(String siteId, String threadId) =>
-      Stream<StoredSummary?>.value(_map['$siteId:$threadId']);
-
-  @override
-  Future<void> save(StoredSummary summary) async {
-    _map['${summary.siteId}:${summary.threadId}'] = summary;
+  Future<StoredSummary?> load(
+    String siteId,
+    String threadId, {
+    SummaryMode? mode,
+  }) async {
+    if (mode != null) return _map['$siteId:$threadId:${mode.name}'];
+    final list = await loadAll(siteId, threadId);
+    return list.isEmpty ? null : list.first;
   }
 
   @override
-  Future<void> delete(String siteId, String threadId) async {
-    _map.remove('$siteId:$threadId');
+  Future<List<StoredSummary>> loadAll(String siteId, String threadId) async =>
+      _map.values
+          .where((s) => s.siteId == siteId && s.threadId == threadId)
+          .toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+  @override
+  Stream<StoredSummary?> watch(
+    String siteId,
+    String threadId, {
+    SummaryMode? mode,
+  }) => Stream<StoredSummary?>.fromFuture(load(siteId, threadId, mode: mode));
+
+  @override
+  Future<void> save(StoredSummary summary) async {
+    _map['${summary.siteId}:${summary.threadId}:${summary.mode.name}'] =
+        summary;
+  }
+
+  @override
+  Future<void> delete(
+    String siteId,
+    String threadId, {
+    SummaryMode? mode,
+  }) async {
+    if (mode != null) {
+      _map.remove('$siteId:$threadId:${mode.name}');
+      return;
+    }
+    _map.removeWhere((_, v) => v.siteId == siteId && v.threadId == threadId);
   }
 }

@@ -37,6 +37,7 @@ class AiEditorialMarkdownView extends StatefulWidget {
     this.citationsByKey = const <String, EditorialCitationData>{},
     this.isStreaming = false,
     this.enableHoverPopover = true,
+    this.compactFloorCitations = false,
     this.onSelectCitation,
   });
 
@@ -56,6 +57,11 @@ class AiEditorialMarkdownView extends StatefulWidget {
   final Map<String, EditorialCitationData> citationsByKey;
   final bool isStreaming;
   final bool enableHoverPopover;
+
+  /// When true, renders in-thread floor citations (`[n]`) as compact `#n`
+  /// chips without inline author suffixes so narrow mobile/sidebar prose
+  /// stays readable; full author & excerpt remain available on tap.
+  final bool compactFloorCitations;
   final ValueChanged<EditorialCitationData>? onSelectCitation;
 
   @override
@@ -1464,11 +1470,14 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
       );
     }
 
+    final compactFloor =
+        widget.compactFloorCitations &&
+        data.voice == EditorialCitationVoice.floor;
     final chip = AiCitationChip(
       label: fallbackLabel,
       voice: data.voice,
       code: data.code,
-      contextLabel: data.contextLabel,
+      contextLabel: compactFloor ? null : data.contextLabel,
       onTap: handleTap,
     );
 

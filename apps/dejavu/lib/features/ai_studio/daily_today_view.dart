@@ -177,12 +177,23 @@ class _DailyTodayViewState extends State<DailyTodayView> {
       );
     }
 
-    final sinceLabel = widget.lastEditionToMs != null
-        ? '自 ${_hm(widget.lastEditionToMs!)} 上次追平'
-        : '自今天 00:00';
-    final countLabel = widget.localActiveCount > 0
-        ? '本地已知 ${widget.localActiveCount} 帖有新回复'
-        : '点击同步最新回复';
+    final String statusText;
+    if (widget.lastEditionToMs == null) {
+      statusText = widget.localActiveCount > 0
+          ? '自今天 00:00 · 本地已知 ${widget.localActiveCount} 帖有新回复'
+          : '自今天 00:00 · 点击同步最新回复';
+    } else if (widget.localActiveCount > 0) {
+      statusText =
+          '自 ${_hm(widget.lastEditionToMs!)} 上次追平 · 本地已知 ${widget.localActiveCount} 帖有新回复';
+    } else {
+      final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final justCaughtUp =
+          nowMs >= widget.lastEditionToMs! &&
+          nowMs - widget.lastEditionToMs! < 60000;
+      statusText = justCaughtUp
+          ? '已是最新（${_hm(widget.lastEditionToMs!)}）'
+          : '自 ${_hm(widget.lastEditionToMs!)} 上次追平 · 点击同步最新回复';
+    }
     return Container(
       key: const Key('daily_catchup_bar'),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
@@ -198,7 +209,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: <Widget>[
           Text(
-            '$sinceLabel · $countLabel',
+            statusText,
             style: type.uiLabel.copyWith(
               fontSize: 13,
               color: tokens.inkSecondary,

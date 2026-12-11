@@ -175,9 +175,11 @@ class _DailyCatchupCardState extends State<DailyCatchupCard> {
     String status,
   ) {
     final card = widget.card;
-    final cursorText = card.readCursorFloor != null
-        ? '你读到第 ${card.readCursorFloor! > 0 ? card.readCursorFloor! - 1 : 0} 回'
-        : '首次';
+    final cursorFloor = card.readCursorFloor;
+    final cursorText = cursorFloor == null
+        ? '首次'
+        : (cursorFloor <= 1 ? '仅读过主楼' : '读到 #$cursorFloor');
+    final titleJumpFloor = card.jumpToFloor ?? card.fromFloor;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -186,12 +188,20 @@ class _DailyCatchupCardState extends State<DailyCatchupCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Expanded(
-              child: Text(
-                card.title,
-                style: type.feedTitle.copyWith(
-                  fontSize: 16,
-                  height: 1.35,
-                  color: tokens.inkPrimary,
+              child: InkWell(
+                key: Key('catchup_card_title_${card.id}'),
+                onTap: () => widget.onJumpFloor(
+                  titleJumpFloor,
+                  card.postIdByFloor[titleJumpFloor],
+                ),
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                child: Text(
+                  card.title,
+                  style: type.feedTitle.copyWith(
+                    fontSize: 16,
+                    height: 1.35,
+                    color: tokens.inkPrimary,
+                  ),
                 ),
               ),
             ),
@@ -511,10 +521,6 @@ class _DailyCatchupCardState extends State<DailyCatchupCard> {
       runSpacing: 6,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
-        Text(
-          card.windowReplies > 0 ? '+${card.windowReplies} 回' : '有新回复',
-          style: type.metaMono.copyWith(fontSize: 12, color: tokens.inkMuted),
-        ),
         EditorialButton(
           key: Key('catchup_card_jump_${card.id}'),
           label: '从 #$jumpFloor 读起',
@@ -523,6 +529,14 @@ class _DailyCatchupCardState extends State<DailyCatchupCard> {
           compact: true,
           onPressed: () =>
               widget.onJumpFloor(jumpFloor, card.postIdByFloor[jumpFloor]),
+        ),
+        EditorialButton(
+          key: Key('catchup_card_dismiss_${card.id}'),
+          label: '已追平',
+          icon: FLucideIcons.check,
+          variant: EditorialButtonVariant.ghost,
+          compact: true,
+          onPressed: widget.onToggleDismiss,
         ),
       ],
     );
@@ -895,6 +909,8 @@ class _FloorChipState extends State<_FloorChip> {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    final isCompactWidth =
+        MediaQuery.sizeOf(context).width < DejavuThemeTokens.mediumBreakpoint;
     return CompositedTransformTarget(
       link: _link,
       child: MouseRegion(
@@ -904,7 +920,11 @@ class _FloorChipState extends State<_FloorChip> {
           key: Key('floor_chip_${widget.threadId}_${widget.floor}'),
           onTap: () {
             _removeOverlay();
-            widget.onJump();
+            if (isCompactWidth && widget.onPreview != null) {
+              unawaited(_showPreviewSheet(context));
+            } else {
+              widget.onJump();
+            }
           },
           onLongPress: () => _showPreviewSheet(context),
           borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),

@@ -73,6 +73,13 @@ final class DailyCatchupPipeline {
       nowLocal: nowLocal,
       lastEditionToMs: prevCatchup.lastEditionToMs,
     );
+    var effectiveToMs = window.toMs;
+    CatchupWindow activeWindow() => CatchupWindow(
+      dateKey: window.dateKey,
+      fromMs: window.fromMs,
+      toMs: effectiveToMs,
+      todayStartMs: window.todayStartMs,
+    );
     final fromLocal = DateTime.fromMillisecondsSinceEpoch(
       window.fromMs,
       isUtc: true,
@@ -143,18 +150,40 @@ final class DailyCatchupPipeline {
       });
 
       token.check();
+      // Advance window upper bound when wall clock progressed during Stage 0
+      // sync (guarding against mocked past clocks in tests by capping delta),
+      // and allow up to +90s forum-server clock/minute-rounding skew so threads
+      // synced at the exact same minute don't leak past `toMs` immediately after
+      // catchup finishes.
+      final wallNowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+      if (wallNowMs > effectiveToMs && wallNowMs - effectiveToMs < 600000) {
+        effectiveToMs = wallNowMs;
+      }
+      const kClockSkewGraceMs = 90000;
+      final queryUpperMs = effectiveToMs + kClockSkewGraceMs;
+      final syncedWindow = CatchupWindow(
+        dateKey: window.dateKey,
+        fromMs: window.fromMs,
+        toMs: queryUpperMs,
+        todayStartMs: window.todayStartMs,
+      );
       final activeThreads =
           (await forum.loadThreadsActiveInWindow(
                 boardIds: boards,
-                fromMs: window.fromMs,
-                toMs: window.toMs,
+                fromMs: syncedWindow.fromMs,
+                toMs: syncedWindow.toMs,
               ))
               .where(
                 (t) =>
-                    isActiveInWindow(t, window) &&
+                    isActiveInWindow(t, syncedWindow) &&
                     !_isStaffAnnouncementThread(t, forum.catalog),
               )
               .toList();
+      for (final t in activeThreads) {
+        final ms = t.lastPostAt.toUtc().millisecondsSinceEpoch;
+        if (ms > effectiveToMs) effectiveToMs = ms;
+      }
+      final finalWindow = activeWindow();
       final ids = activeThreads.map((t) => t.id).toList();
       final snapshotsByTid = ids.isEmpty
           ? const <String, List<ThreadReplySnapshot>>{}
@@ -174,21 +203,21 @@ final class DailyCatchupPipeline {
         var cachedPosts = const <Post>[];
         var est = estimateWindowReplies(
           thread: thread,
-          window: window,
+          window: finalWindow,
           snapshots: snaps,
         );
         if (est == null || cursor != null) {
           cachedPosts = await forum.loadCachedThreadPosts(thread.id);
           est ??= estimateWindowReplies(
             thread: thread,
-            window: window,
+            window: finalWindow,
             snapshots: snaps,
             cachedPosts: cachedPosts,
           );
         }
         final following = isFollowingCandidate(
           thread: thread,
-          window: window,
+          window: finalWindow,
           readCursor: cursor,
           cachedPosts: cachedPosts,
         );
@@ -237,14 +266,18 @@ final class DailyCatchupPipeline {
           (!hasFollowing &&
               candidates.length < kMinCandidates &&
               !hasHighActivity)) {
+        final toLocal = DateTime.fromMillisecondsSinceEpoch(
+          effectiveToMs,
+          isUtc: true,
+        ).toLocal();
         final statusLine = candidates.isEmpty
-            ? '${_hm(fromLocal)}–${_hm(nowLocal)} · 情报版块无新回复'
-            : '${_hm(fromLocal)}–${_hm(nowLocal)} · 仅 ${candidates.length} 帖有少量新回复，未达追平门槛';
+            ? '${_hm(fromLocal)}–${_hm(toLocal)} · 情报版块无新回复'
+            : '${_hm(fromLocal)}–${_hm(toLocal)} · 仅 ${candidates.length} 帖有少量新回复，未达追平门槛';
         final quietEdition = CatchupEdition(
           id: editionId,
-          fromMs: window.fromMs,
-          toMs: window.toMs,
-          createdAtMs: window.toMs,
+          fromMs: finalWindow.fromMs,
+          toMs: effectiveToMs,
+          createdAtMs: effectiveToMs,
           kind: 'quiet',
           statusLine: statusLine,
           rest: <CatchupRestRow>[for (final c in candidates) c.toRestRow()],
@@ -404,9 +437,9 @@ final class DailyCatchupPipeline {
         ];
         return CatchupEdition(
           id: editionId,
-          fromMs: window.fromMs,
-          toMs: window.toMs,
-          createdAtMs: window.toMs,
+          fromMs: finalWindow.fromMs,
+          toMs: effectiveToMs,
+          createdAtMs: effectiveToMs,
           kind: 'cards',
           partial: partial,
           topics: validTopics,
@@ -434,7 +467,7 @@ final class DailyCatchupPipeline {
             try {
               final outcome = await _buildSingleCard(
                 candidate: cand,
-                window: window,
+                window: finalWindow,
                 prevCatchup: prevCatchup,
                 cardPrompt: cardPrompt,
                 bypassCache: false,

@@ -726,4 +726,212 @@ void main() {
       await tester.pump();
     },
   );
+
+  testWidgets(
+    'Daily Catchup mobile polish: floor-based read cursor, clickable title, zeroToken dismiss, rest-only topic flattened, and compact floor chip tap-to-preview',
+    (tester) async {
+      final env = await _setupEnv();
+      addTearDown(() async {
+        env.deps.scheduler.close();
+        await tester.runAsync(env.db.close);
+        if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        await tester.binding.setSurfaceSize(null);
+      });
+      final livingStore = DriftLivingArtifactStore(env.db);
+      final now = DateTime.now();
+      final todayKey = localDateKey(now);
+      final todayStartMs = DateTime(
+        now.year,
+        now.month,
+        now.day,
+      ).toUtc().millisecondsSinceEpoch;
+      final edToMs = todayStartMs + const Duration(hours: 10).inMilliseconds;
+
+      await env.db
+          .into(env.db.postCacheTable)
+          .insert(
+            PostCacheTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: 't_op_read',
+              postId: 'pid_5',
+              floor: const Value<int>(5),
+              sortKey: 5,
+              authorId: 'u5',
+              authorName: 'alice',
+              postedAtMs: edToMs - 1000,
+              rawHtml: '<p>原楼实测摘录</p>',
+              contentJson:
+                  '{"schema":1,"blocks":[{"type":"text","inlines":[{"type":"text","text":"原楼实测摘录"}]}]}',
+              contentHash: 'h5',
+              parserVersion: 1,
+              fetchedAtMs: edToMs,
+            ),
+          );
+
+      const cardMain = CatchupCard(
+        id: 't_op_read:2-6',
+        threadId: 't_op_read',
+        boardId: '2',
+        title: '只读过主楼的测试帖',
+        fromFloor: 2,
+        toFloor: 6,
+        windowReplies: 5,
+        following: true,
+        readCursorFloor: 1,
+        status: 'ok',
+        verdict: 'substantive',
+        gist: '新回复补充了实测数据。',
+        points: <CardPoint>[
+          CardPoint(text: '五楼给出实测结论', floors: <int>[5]),
+        ],
+        jumpToFloor: 5,
+        postIdByFloor: <int, String>{5: 'pid_5'},
+      );
+      const cardZero = CatchupCard(
+        id: 't_zero:10-11',
+        threadId: 't_zero',
+        boardId: '2',
+        title: '零Token边界卡片',
+        fromFloor: 10,
+        toFloor: 11,
+        windowReplies: 2,
+        following: false,
+        readCursorFloor: 9,
+        status: 'zeroToken',
+        jumpToFloor: 10,
+        postIdByFloor: <int, String>{10: 'pid_10'},
+      );
+      final edition = CatchupEdition(
+        id: 'ed_mobile',
+        fromMs: todayStartMs,
+        toMs: edToMs,
+        createdAtMs: edToMs,
+        kind: 'cards',
+        topics: const <CatchupTopic>[
+          CatchupTopic(
+            id: 'tp_rest_only',
+            headline: '纯标题议题组',
+            threadIds: <String>['t_r1', 't_r2'],
+            reason: '两帖均未生成AI卡',
+          ),
+        ],
+        cards: const <CatchupCard>[cardMain, cardZero],
+        rest: <CatchupRestRow>[
+          CatchupRestRow(
+            threadId: 't_r1',
+            boardId: '2',
+            title: '纯标题帖一',
+            windowReplies: 1,
+            lastPostAtMs: edToMs - 2000,
+          ),
+          CatchupRestRow(
+            threadId: 't_r2',
+            boardId: '2',
+            title: '纯标题帖二',
+            windowReplies: 2,
+            lastPostAtMs: edToMs - 1000,
+          ),
+        ],
+        candidateCount: 4,
+      );
+      await livingStore.save(
+        LivingArtifact(
+          siteId: '4d4y',
+          id: 'daily:$todayKey',
+          kind: LivingArtifactKind.daily,
+          title: '$todayKey · AI 日报',
+          watermarkMs: edToMs,
+          payload: LivingArtifactPayload(
+            catchup: DailyCatchupPayload(
+              seenUpToMs: edToMs,
+              editions: <CatchupEdition>[edition],
+            ),
+          ),
+          createdAtMs: edToMs,
+          updatedAtMs: edToMs,
+        ),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(env.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: env.prefs,
+              initialSecretStore: env.deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      ThreadSelection? opened;
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: MediaQuery(
+              data: const MediaQueryData(size: Size(390, 844)),
+              child: Scaffold(
+                body: IntelligenceHubPage(
+                  onOpenThread: (s) => opened = s,
+                  onOpenSettings: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await _settle(tester);
+
+      // 1. Read cursor renders natural floor wording, never "你读到第 0 回".
+      expect(find.text('仅读过主楼'), findsOneWidget);
+      expect(find.text('读到 #9'), findsOneWidget);
+      expect(find.textContaining('第 0 回'), findsNothing);
+
+      // 2. Rest-only topic group is flattened (no redundant toggle header).
+      expect(find.text('纯标题议题组'), findsOneWidget);
+      expect(
+        find.byKey(const Key('catchup_topic_toggle_tp_rest_only')),
+        findsNothing,
+      );
+
+      // 3. Zero-token card exposes dismiss button and omits duplicate "+2 回".
+      expect(find.text('+2 回'), findsNWidgets(2));
+      expect(
+        find.byKey(const Key('catchup_card_dismiss_t_zero:10-11')),
+        findsOneWidget,
+      );
+
+      // 4. Compact width tap on #5 opens preview sheet instead of jumping directly.
+      final chip = find.byKey(const Key('floor_chip_t_op_read_5')).first;
+      await tester.ensureVisible(chip);
+      await tester.pumpAndSettle();
+      await tester.tap(chip);
+      await _settle(tester);
+      expect(opened, isNull);
+      expect(find.text('#5 原楼摘录'), findsOneWidget);
+      expect(find.textContaining('原楼实测摘录'), findsOneWidget);
+      await tester.tap(find.text('跳至 #5'));
+      await tester.pumpAndSettle();
+      expect(opened?.threadId, 't_op_read');
+      expect(opened?.locator, const ContainingPost('pid_5'));
+
+      // 5. Tapping card title opens the thread directly at recommended floor.
+      opened = null;
+      await tester.ensureVisible(
+        find.byKey(const Key('catchup_card_title_t_op_read:2-6')),
+      );
+      await tester.tap(
+        find.byKey(const Key('catchup_card_title_t_op_read:2-6')),
+      );
+      await tester.pumpAndSettle();
+      expect(opened?.threadId, 't_op_read');
+    },
+  );
 }

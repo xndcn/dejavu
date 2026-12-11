@@ -788,11 +788,12 @@ class UnifiedLocalSearchStore {
 
     for (final row in summaryRows) {
       final tid = row.read<String>('thread_id');
+      final mode = row.readNullable<String>('mode') ?? 'standard';
       final title = row.readNullable<String>('thread_title');
       final md = row.read<String>('summary_md');
       hits.add(
         UnifiedLocalHit(
-          id: 'ai_sum_$tid',
+          id: 'ai_sum_${tid}_$mode',
           category: LocalSearchCategory.ai,
           title: (title != null && title.isNotEmpty) ? title : '帖子 #$tid 摘要',
           snippet: buildContextSnippet(md, terms),
