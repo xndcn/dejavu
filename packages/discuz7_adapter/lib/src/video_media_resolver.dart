@@ -44,9 +44,15 @@ final class VideoCancellationToken implements ForumCancellation {
 enum ResolvedVideoPlatform { bilibili, douyin, xiaohongshu, directVideo }
 
 /// Classification of the resolved destination so non-video shares (e.g.
-/// Xiaohongshu normal photo notes or Douyin image albums) degrade honestly
-/// instead of rendering a broken video player.
-enum ResolvedMediaKind { video, imageNote, unavailable }
+/// Xiaohongshu normal photo notes, Douyin image albums, or live rooms) degrade
+/// or render in their exact native mode instead of a broken VOD player.
+enum ResolvedMediaKind {
+  video,
+  liveStream,
+  liveOffline,
+  imageNote,
+  unavailable,
+}
 
 /// Resolved metadata and optional playable media stream for one shared URL.
 final class ResolvedVideoMedia {
@@ -60,6 +66,7 @@ final class ResolvedVideoMedia {
     this.author,
     this.coverUrl,
     this.durationSeconds,
+    this.liveViewerCount,
     this.width,
     this.height,
     this.streamUrl,
@@ -78,6 +85,7 @@ final class ResolvedVideoMedia {
   final String? author;
   final String? coverUrl;
   final int? durationSeconds;
+  final int? liveViewerCount;
   final int? width;
   final int? height;
   final String? streamUrl;
@@ -99,20 +107,38 @@ final class ResolvedVideoMedia {
     return w / h;
   }
 
+  bool get isLiveKind =>
+      kind == ResolvedMediaKind.liveStream ||
+      kind == ResolvedMediaKind.liveOffline;
+
+  bool get isLiveStream => kind == ResolvedMediaKind.liveStream;
+
   bool get isPlayableVideo =>
-      kind == ResolvedMediaKind.video &&
+      (kind == ResolvedMediaKind.video ||
+          kind == ResolvedMediaKind.liveStream) &&
       streamUrl != null &&
       streamUrl!.isNotEmpty;
 
-  bool get isMetadataFresh =>
-      DateTime.now().difference(resolvedAt) < const Duration(hours: 6);
+  bool isMetadataFreshAt(DateTime now) {
+    final ttl = isLiveKind
+        ? const Duration(seconds: 30)
+        : const Duration(hours: 6);
+    return now.difference(resolvedAt) < ttl;
+  }
 
-  /// Stream URLs from Bilibili / Douyin / Xiaohongshu CDNs carry short-lived
-  /// signatures; refresh stream URLs older than 20 minutes on play.
-  bool get isStreamFresh =>
-      isPlayableVideo &&
-      DateTime.now().difference(resolvedAt) < const Duration(minutes: 20);
+  bool get isMetadataFresh => isMetadataFreshAt(DateTime.now());
 
+  /// Stream URLs carry short-lived signatures; live rooms expire aggressively
+  /// (30s) so viewers always verify live status and edge URLs.
+  bool isStreamFreshAt(DateTime now) {
+    if (!isPlayableVideo) return false;
+    final ttl = isLiveStream
+        ? const Duration(seconds: 30)
+        : const Duration(minutes: 20);
+    return now.difference(resolvedAt) < ttl;
+  }
+
+  bool get isStreamFresh => isStreamFreshAt(DateTime.now());
   Map<String, Object?> toMetadataJson() => <String, Object?>{
     'sourceUrl': sourceUrl,
     'canonicalUrl': canonicalUrl,
@@ -175,6 +201,7 @@ final class ResolvedVideoMedia {
     String? author,
     String? coverUrl,
     int? durationSeconds,
+    int? liveViewerCount,
     int? width,
     int? height,
     String? streamUrl,
@@ -192,6 +219,7 @@ final class ResolvedVideoMedia {
     author: author ?? this.author,
     coverUrl: coverUrl ?? this.coverUrl,
     durationSeconds: durationSeconds ?? this.durationSeconds,
+    liveViewerCount: liveViewerCount ?? this.liveViewerCount,
     width: width ?? this.width,
     height: height ?? this.height,
     streamUrl: streamUrl ?? this.streamUrl,
@@ -457,7 +485,8 @@ class VideoMediaResolver {
     try {
       final loaded = await p.loadAll();
       for (final entry in loaded.entries) {
-        if (entry.value.kind != ResolvedMediaKind.unavailable) {
+        if (entry.value.kind != ResolvedMediaKind.unavailable &&
+            !entry.value.isLiveKind) {
           _cache.putIfAbsent(entry.key, () => entry.value);
         }
       }
@@ -474,6 +503,7 @@ class VideoMediaResolver {
   Future<ResolvedVideoMedia> resolve(
     ProjectedVideoShare share, {
     bool resolveStream = false,
+    bool forceRefresh = false,
     ForumCancellation? cancellation,
   }) async {
     if (cancellation?.isCancelled ?? false) {
@@ -497,15 +527,18 @@ class VideoMediaResolver {
       return direct;
     }
 
-    final cached = _cache[key];
+    final cached = forceRefresh ? null : _cache[key];
     if (cached != null && cached.kind != ResolvedMediaKind.unavailable) {
-      if (!resolveStream && cached.isMetadataFresh) return cached;
+      final now = _clock();
+      if (!resolveStream && cached.isMetadataFreshAt(now)) return cached;
       if (resolveStream &&
-          (cached.kind != ResolvedMediaKind.video || cached.isStreamFresh)) {
+          ((cached.kind != ResolvedMediaKind.video &&
+                  cached.kind != ResolvedMediaKind.liveStream &&
+                  cached.kind != ResolvedMediaKind.liveOffline) ||
+              cached.isStreamFreshAt(now))) {
         return cached;
       }
     }
-
     final map = resolveStream ? _inFlightStream : _inFlightMeta;
     final existing = map[key];
     if (existing != null) {
@@ -546,10 +579,31 @@ class VideoMediaResolver {
           cachedMeta: cachedMeta,
           cancellation: cancellation,
         );
+      case VideoShareKind.bilibiliLive:
+        return _resolveBilibiliLive(
+          share,
+          roomId: share.share.videoId,
+          resolveStream: resolveStream,
+          cancellation: cancellation,
+        );
       case VideoShareKind.douyinVideo || VideoShareKind.douyinShort:
         return _resolveDouyin(share, cancellation: cancellation);
+      case VideoShareKind.douyinLive:
+        return _resolveDouyinLive(
+          share,
+          landingUri: share.share.uri,
+          roomId: share.share.videoId,
+          cancellation: cancellation,
+        );
       case VideoShareKind.xiaohongshuNote:
         return _resolveXiaohongshu(share, cancellation: cancellation);
+      case VideoShareKind.xiaohongshuLive:
+        return _resolveXiaohongshuLive(
+          share,
+          roomId: share.share.videoId,
+          landingUri: share.share.uri,
+          cancellation: cancellation,
+        );
     }
   }
 
@@ -578,11 +632,21 @@ class VideoMediaResolver {
       );
       if (hop != null) {
         canonicalUri = hop;
+        if (hop.host.toLowerCase() == 'live.bilibili.com') {
+          final liveRoomId = RegExp(
+            r'^/(?:h5/)?([0-9]{1,12})/?$',
+          ).firstMatch(hop.path)?.group(1);
+          return _resolveBilibiliLive(
+            share,
+            roomId: liveRoomId,
+            resolveStream: resolveStream,
+            cancellation: cancellation,
+          );
+        }
         bvid = _bvidInUrl.firstMatch(hop.toString())?.group(1);
         aid = _aidInUrl.firstMatch(hop.path)?.group(1);
       }
     }
-
     if (bvid == null && aid == null) {
       return ResolvedVideoMedia(
         sourceUrl: sourceUrl,
@@ -890,14 +954,28 @@ class VideoMediaResolver {
       );
       if (hop != null) {
         canonicalUri = hop;
+        final hopHost = hop.host.toLowerCase();
         final path = hop.path.toLowerCase();
+        if (hopHost == 'webcast.amemv.com' || hopHost == 'live.douyin.com') {
+          final roomId =
+              RegExp(
+                r'/reflow/([0-9]{10,22})',
+              ).firstMatch(hop.path)?.group(1) ??
+              RegExp(r'^/([0-9]{5,20})/?$').firstMatch(hop.path)?.group(1) ??
+              hop.queryParameters['room_id'];
+          return _resolveDouyinLive(
+            share,
+            landingUri: hop,
+            roomId: roomId,
+            cancellation: cancellation,
+          );
+        }
         if (path.contains('/note/') || path.contains('/slides/')) {
           isImagePost = true;
         }
         awemeId = _douyinIdInUrl.firstMatch(hop.path)?.group(1);
       }
     }
-
     if (awemeId == null) {
       return ResolvedVideoMedia(
         sourceUrl: sourceUrl,
@@ -1092,7 +1170,17 @@ class VideoMediaResolver {
       }
     }
 
-    // Check query param hint `type=normal` vs `type=video` when present.
+    final xhsLiveMatch = RegExp(
+      r'^/livestream/([0-9]{8,22})/?$',
+    ).firstMatch(landingUri.path);
+    if (xhsLiveMatch != null) {
+      return _resolveXiaohongshuLive(
+        share,
+        roomId: xhsLiveMatch.group(1),
+        landingUri: landingUri,
+        cancellation: cancellation,
+      );
+    }
     final typeHint = landingUri.queryParameters['type']?.toLowerCase();
 
     // Build a multi-UA + path fallback ladder:
@@ -1464,6 +1552,642 @@ class VideoMediaResolver {
     }
   }
 
+  Future<ResolvedVideoMedia> _resolveBilibiliLive(
+    ProjectedVideoShare share, {
+    required String? roomId,
+    required bool resolveStream,
+    required ForumCancellation? cancellation,
+  }) async {
+    final sourceUrl = share.cacheKey;
+    if (roomId == null || roomId.isEmpty) {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: share.share.uri.toString(),
+        platform: ResolvedVideoPlatform.bilibili,
+        kind: ResolvedMediaKind.unavailable,
+        resolvedAt: _clock(),
+        title: share.fallbackTitle ?? 'B 站直播间',
+        noteReason: '未能解析 B 站直播房间号',
+      );
+    }
+
+    final canonical = 'https://live.bilibili.com/$roomId';
+    final infoUri = Uri.https(
+      'api.live.bilibili.com',
+      '/room/v1/Room/get_info',
+      <String, String>{'room_id': roomId},
+    );
+    final infoResp = await _transport.get(
+      infoUri,
+      headers: const <String, String>{
+        'User-Agent': desktopUserAgent,
+        'Referer': 'https://live.bilibili.com/',
+      },
+      cancellation: cancellation,
+    );
+    final infoJson = _tryDecodeJsonMap(infoResp.body);
+    final data = infoJson?['data'];
+    if (infoJson == null ||
+        infoJson['code'] != 0 ||
+        data is! Map<String, Object?>) {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: canonical,
+        platform: ResolvedVideoPlatform.bilibili,
+        kind: ResolvedMediaKind.unavailable,
+        resolvedAt: _clock(),
+        title: share.fallbackTitle ?? 'B 站直播间 $roomId',
+        mediaId: roomId,
+        noteReason: '暂无法获取 B 站直播间状态',
+      );
+    }
+
+    final realRoomId = (data['room_id']?.toString() ?? roomId).trim();
+    final liveStatus = (data['live_status'] as num?)?.toInt() ?? 0;
+    final uid = (data['uid'] as num?)?.toInt();
+    final title = (data['title'] as String?)?.trim();
+    final rawCover =
+        (data['user_cover'] as String?) ?? (data['keyframe'] as String?);
+    final coverUrl = rawCover != null && rawCover.startsWith('http://')
+        ? rawCover.replaceFirst('http://', 'https://')
+        : (rawCover != null && rawCover.isNotEmpty ? rawCover : null);
+    final viewers = (data['online'] as num?)?.toInt();
+    final isLive = liveStatus == 1;
+    final cleanCanonical = 'https://live.bilibili.com/$realRoomId';
+
+    String? author = share.fallbackAuthor;
+    if (uid != null && uid > 0) {
+      try {
+        final masterResp = await _transport.get(
+          Uri.https('api.live.bilibili.com', '/live_user/v1/Master/info', {
+            'uid': '$uid',
+          }),
+          headers: const <String, String>{
+            'User-Agent': desktopUserAgent,
+            'Referer': 'https://live.bilibili.com/',
+          },
+          cancellation: cancellation,
+        );
+        final masterJson = _tryDecodeJsonMap(masterResp.body);
+        final masterData = masterJson?['data'];
+        final masterInfo = masterData is Map<String, Object?>
+            ? masterData['info']
+            : null;
+        final uname = masterInfo is Map<String, Object?>
+            ? (masterInfo['uname'] as String?)?.trim()
+            : null;
+        if (uname != null && uname.isNotEmpty) {
+          author = uname;
+        }
+      } on VideoResolutionCancelledException {
+        rethrow;
+      } catch (_) {
+        // Author lookup is best-effort; never block room playback.
+      }
+    }
+
+    if (!isLive) {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: cleanCanonical,
+        platform: ResolvedVideoPlatform.bilibili,
+        kind: ResolvedMediaKind.liveOffline,
+        resolvedAt: _clock(),
+        title: (title != null && title.isNotEmpty)
+            ? title
+            : (share.fallbackTitle ?? 'B 站直播间 $realRoomId'),
+        author: author,
+        coverUrl: coverUrl,
+        mediaId: realRoomId,
+        noteReason: liveStatus == 2 ? '直播间轮播中，非实时直播' : '主播暂未开播',
+      );
+    }
+
+    final streamCandidates = <String>[];
+    if (resolveStream) {
+      final playUri = Uri.https(
+        'api.live.bilibili.com',
+        '/xlive/web-room/v2/index/getRoomPlayInfo',
+        <String, String>{
+          'room_id': realRoomId,
+          'protocol': '0,1',
+          'format': '0,1,2',
+          'codec': '0,1',
+          'qn': '10000',
+          'platform': 'web',
+        },
+      );
+      final playResp = await _transport.get(
+        playUri,
+        headers: <String, String>{
+          'User-Agent': desktopUserAgent,
+          'Referer': cleanCanonical,
+        },
+        cancellation: cancellation,
+      );
+      final playJson = _tryDecodeJsonMap(playResp.body);
+      final playData = playJson?['data'];
+      if (playData is Map<String, Object?>) {
+        final playurlInfo = playData['playurl_info'];
+        final playurl = playurlInfo is Map<String, Object?>
+            ? playurlInfo['playurl']
+            : null;
+        final streams = playurl is Map<String, Object?>
+            ? playurl['stream']
+            : null;
+        if (streams is List<Object?>) {
+          // Collect HLS/FLV streams prioritizing H.264 (avc) then HEVC.
+          final hlsAvc = <String>[];
+          final flvAvc = <String>[];
+          final other = <String>[];
+          for (final s in streams) {
+            if (s is! Map<String, Object?>) continue;
+            final proto = s['protocol_name'] as String? ?? '';
+            final formats = s['format'];
+            if (formats is! List<Object?>) continue;
+            for (final f in formats) {
+              if (f is! Map<String, Object?>) continue;
+              final codecs = f['codec'];
+              if (codecs is! List<Object?>) continue;
+              for (final c in codecs) {
+                if (c is! Map<String, Object?>) continue;
+                final codecName = c['codec_name'] as String? ?? '';
+                final baseUrl = c['base_url'] as String? ?? '';
+                final urlInfos = c['url_info'];
+                if (baseUrl.isEmpty || urlInfos is! List<Object?>) continue;
+                for (final info in urlInfos) {
+                  if (info is! Map<String, Object?>) continue;
+                  final host = info['host'] as String? ?? '';
+                  final extra = info['extra'] as String? ?? '';
+                  if (host.isEmpty) continue;
+                  final full = '$host$baseUrl$extra';
+                  if (proto == 'http_hls' && codecName == 'avc') {
+                    if (!hlsAvc.contains(full)) hlsAvc.add(full);
+                  } else if (proto == 'http_stream' && codecName == 'avc') {
+                    if (!flvAvc.contains(full)) flvAvc.add(full);
+                  } else {
+                    if (!other.contains(full)) other.add(full);
+                  }
+                }
+              }
+            }
+          }
+          streamCandidates
+            ..addAll(hlsAvc)
+            ..addAll(flvAvc)
+            ..addAll(other);
+        }
+      }
+    }
+
+    return ResolvedVideoMedia(
+      sourceUrl: sourceUrl,
+      canonicalUrl: cleanCanonical,
+      platform: ResolvedVideoPlatform.bilibili,
+      kind: ResolvedMediaKind.liveStream,
+      resolvedAt: _clock(),
+      title: (title != null && title.isNotEmpty)
+          ? title
+          : (share.fallbackTitle ?? 'B 站直播间 $realRoomId'),
+      author: author,
+      coverUrl: coverUrl,
+      liveViewerCount: viewers,
+      width: 16,
+      height: 9,
+      streamUrl: streamCandidates.isNotEmpty ? streamCandidates.first : null,
+      backupStreamUrls: streamCandidates.length > 1
+          ? List<String>.unmodifiable(streamCandidates.sublist(1))
+          : const <String>[],
+      streamHeaders: <String, String>{
+        'User-Agent': desktopUserAgent,
+        'Referer': cleanCanonical,
+      },
+      mediaId: realRoomId,
+    );
+  }
+
+  Future<ResolvedVideoMedia> _resolveDouyinLive(
+    ProjectedVideoShare share, {
+    required Uri landingUri,
+    required String? roomId,
+    required ForumCancellation? cancellation,
+  }) async {
+    final sourceUrl = share.cacheKey;
+    final secUserId = landingUri.queryParameters['sec_user_id'] ?? '';
+    final fallbackCanonical = roomId != null && roomId.isNotEmpty
+        ? 'https://live.douyin.com/$roomId'
+        : landingUri.toString();
+
+    if (roomId == null || roomId.isEmpty) {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: fallbackCanonical,
+        platform: ResolvedVideoPlatform.douyin,
+        kind: ResolvedMediaKind.unavailable,
+        resolvedAt: _clock(),
+        title: share.fallbackTitle ?? '抖音直播',
+        author: share.fallbackAuthor,
+        noteReason: '未能解析抖音直播间 ID',
+      );
+    }
+
+    // Mobile reflow room info endpoint works without login cookies when given
+    // room_id (and optional sec_user_id from short-link redirect).
+    final reflowUri = Uri.https(
+      'webcast.amemv.com',
+      '/webcast/room/reflow/info/',
+      <String, String>{
+        'type_id': '0',
+        'live_id': '1',
+        'room_id': roomId,
+        if (secUserId.isNotEmpty) 'sec_user_id': secUserId,
+        'version_code': '99.99.99',
+        'app_id': '1128',
+      },
+    );
+    final resp = await _transport.get(
+      reflowUri,
+      headers: const <String, String>{
+        'User-Agent': mobileUserAgent,
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+      },
+      cancellation: cancellation,
+    );
+    final jsonMap = _tryDecodeJsonMap(resp.body);
+    final data = jsonMap?['data'];
+    final room = data is Map<String, Object?> ? data['room'] : null;
+    if (room is! Map<String, Object?>) {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: fallbackCanonical,
+        platform: ResolvedVideoPlatform.douyin,
+        kind: ResolvedMediaKind.liveOffline,
+        resolvedAt: _clock(),
+        title: share.fallbackTitle ?? '抖音直播间',
+        author: share.fallbackAuthor,
+        mediaId: roomId,
+        noteReason: '直播已结束或房间暂不可访问',
+      );
+    }
+
+    final status = (room['status'] as num?)?.toInt() ?? 0;
+    final title = (room['title'] as String?)?.trim();
+    final owner = room['owner'] is Map<String, Object?>
+        ? room['owner']! as Map<String, Object?>
+        : null;
+    final nickname = (owner?['nickname'] as String?)?.trim();
+    final webRid = owner?['web_rid']?.toString().trim();
+    final canonical = (webRid != null && webRid.isNotEmpty)
+        ? 'https://live.douyin.com/$webRid'
+        : fallbackCanonical;
+    final coverUrl =
+        _firstUrlListEntry(room['cover']) ??
+        _firstUrlListEntry(owner?['avatar_large']);
+    final viewers = (room['user_count'] as num?)?.toInt();
+    final isLive = status == 2;
+
+    final resolvedTitle = (title != null && title.isNotEmpty)
+        ? title
+        : (nickname != null && nickname.isNotEmpty)
+        ? '$nickname 的直播间'
+        : (share.fallbackTitle ?? '抖音直播间');
+
+    if (!isLive) {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: canonical,
+        platform: ResolvedVideoPlatform.douyin,
+        kind: ResolvedMediaKind.liveOffline,
+        resolvedAt: _clock(),
+        title: resolvedTitle,
+        author: nickname ?? share.fallbackAuthor,
+        coverUrl: coverUrl,
+        mediaId: webRid ?? roomId,
+        noteReason: '主播已下播',
+      );
+    }
+
+    final streamMap = room['stream_url'] is Map<String, Object?>
+        ? room['stream_url']! as Map<String, Object?>
+        : const <String, Object?>{};
+    final candidates = <String>[];
+    void addLiveUrl(Object? raw) {
+      if (raw is! String || raw.isEmpty) return;
+      final normalized = raw.startsWith('http://')
+          ? raw.replaceFirst('http://', 'https://')
+          : raw;
+      if (!candidates.contains(normalized)) {
+        candidates.add(normalized);
+      }
+    }
+
+    // Prefer HLS (FULL_HD1 > HD1 > SD1 > default hls_pull_url) then FLV backups.
+    final hlsMap = streamMap['hls_pull_url_map'];
+    if (hlsMap is Map<String, Object?>) {
+      for (final q in const <String>['FULL_HD1', 'HD1', 'SD1', 'SD2']) {
+        addLiveUrl(hlsMap[q]);
+      }
+      for (final v in hlsMap.values) {
+        addLiveUrl(v);
+      }
+    }
+    addLiveUrl(streamMap['hls_pull_url']);
+    final flvMap = streamMap['flv_pull_url'];
+    if (flvMap is Map<String, Object?>) {
+      for (final q in const <String>['FULL_HD1', 'HD1', 'SD1', 'SD2']) {
+        addLiveUrl(flvMap[q]);
+      }
+      for (final v in flvMap.values) {
+        addLiveUrl(v);
+      }
+    }
+    addLiveUrl(streamMap['rtmp_pull_url']);
+
+    // Detect portrait vs landscape from stream resolution when reported;
+    // default to 9:16 portrait for mobile Douyin live streams.
+    var width = 9;
+    var height = 16;
+    final extra = streamMap['live_core_sdk_data'];
+    if (extra is Map<String, Object?>) {
+      final pullData = extra['pull_data'];
+      if (pullData is Map<String, Object?>) {
+        final opts = pullData['options'];
+        if (opts is Map<String, Object?>) {
+          final defQ = opts['default_quality'];
+          if (defQ is Map<String, Object?>) {
+            final res = defQ['resolution'] as String?;
+            if (res != null && res.contains('x')) {
+              final parts = res.split('x');
+              final w = int.tryParse(parts[0]);
+              final h = int.tryParse(parts[1]);
+              if (w != null && h != null && w > 0 && h > 0) {
+                width = w;
+                height = h;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return ResolvedVideoMedia(
+      sourceUrl: sourceUrl,
+      canonicalUrl: canonical,
+      platform: ResolvedVideoPlatform.douyin,
+      kind: candidates.isNotEmpty
+          ? ResolvedMediaKind.liveStream
+          : ResolvedMediaKind.liveOffline,
+      resolvedAt: _clock(),
+      title: resolvedTitle,
+      author: nickname ?? share.fallbackAuthor,
+      coverUrl: coverUrl,
+      liveViewerCount: viewers,
+      width: width,
+      height: height,
+      streamUrl: candidates.isNotEmpty ? candidates.first : null,
+      backupStreamUrls: candidates.length > 1
+          ? List<String>.unmodifiable(candidates.sublist(1))
+          : const <String>[],
+      streamHeaders: const <String, String>{'User-Agent': mobileUserAgent},
+      mediaId: webRid ?? roomId,
+      noteReason: candidates.isEmpty ? '暂未获取到直播拉流地址' : null,
+    );
+  }
+
+  Future<ResolvedVideoMedia> _resolveXiaohongshuLive(
+    ProjectedVideoShare share, {
+    required String? roomId,
+    required Uri landingUri,
+    required ForumCancellation? cancellation,
+  }) async {
+    final sourceUrl = share.cacheKey;
+    final requestedRoomId = roomId?.trim();
+    final canonical = requestedRoomId != null && requestedRoomId.isNotEmpty
+        ? 'https://www.xiaohongshu.com/livestream/$requestedRoomId'
+        : _cleanXhsCanonical(landingUri);
+
+    if (requestedRoomId == null || requestedRoomId.isEmpty) {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: canonical,
+        platform: ResolvedVideoPlatform.xiaohongshu,
+        kind: ResolvedMediaKind.unavailable,
+        resolvedAt: _clock(),
+        title: share.fallbackTitle ?? '小红书直播间',
+        noteReason: '未能解析小红书直播房间号',
+      );
+    }
+
+    final resp = await _transport.get(
+      Uri.parse(canonical),
+      headers: const <String, String>{
+        'User-Agent': mobileUserAgent,
+        'Accept':
+            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+        'Referer': 'https://www.xiaohongshu.com/',
+      },
+      followRedirects: false,
+      cancellation: cancellation,
+    );
+    final state = extractInitialStateJson(resp.body);
+    final liveStreamState = state?['liveStream'] is Map<String, Object?>
+        ? state!['liveStream']! as Map<String, Object?>
+        : null;
+    final roomData = state?['roomData'] ?? liveStreamState?['roomData'];
+    final roomInfo = roomData is Map<String, Object?>
+        ? roomData['roomInfo']
+        : null;
+    if (roomData is! Map<String, Object?> ||
+        roomInfo is! Map<String, Object?>) {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: canonical,
+        platform: ResolvedVideoPlatform.xiaohongshu,
+        kind: ResolvedMediaKind.unavailable,
+        resolvedAt: _clock(),
+        title: share.fallbackTitle ?? '小红书直播间',
+        mediaId: requestedRoomId,
+        noteReason: '页面暂不可访问或需原站查看',
+      );
+    }
+
+    final responseRoomId = (roomInfo['roomId'] ?? roomInfo['room_id'])
+        ?.toString()
+        .trim();
+    final status = (roomInfo['status'] as num?)?.toInt();
+    final liveStatus = (roomData['liveStatus'] as String?)?.toLowerCase();
+    final title =
+        (roomInfo['roomTitle'] as String?)?.trim() ??
+        (roomInfo['title'] as String?)?.trim();
+    final hostInfo = roomData['hostInfo'] is Map<String, Object?>
+        ? roomData['hostInfo']! as Map<String, Object?>
+        : (roomInfo['hostInfo'] is Map<String, Object?>
+              ? roomInfo['hostInfo']! as Map<String, Object?>
+              : null);
+    final author =
+        (hostInfo?['nickname'] as String?)?.trim() ??
+        (hostInfo?['nickName'] as String?)?.trim() ??
+        share.fallbackAuthor;
+    final rawCover =
+        (roomInfo['roomCover'] as String?) ??
+        (roomInfo['cover'] as String?) ??
+        (hostInfo?['avatar'] as String?);
+    final coverUrl = rawCover != null && rawCover.startsWith('http://')
+        ? rawCover.replaceFirst('http://', 'https://')
+        : (rawCover != null && rawCover.isNotEmpty ? rawCover : null);
+    final liveViewerCount =
+        (roomInfo['onlineCount'] as num?)?.toInt() ??
+        (roomInfo['viewerCount'] as num?)?.toInt();
+    // Strict anti-pollution contract (PureLive 2026-09 audit):
+    // Offline pages omit roomId and attach `nextRoomInfo.pullConfig` from
+    // another streamer. NEVER read `nextRoomInfo` or `replayInfo`, and require
+    // exact `responseRoomId == requestedRoomId`, `status == 2`, `liveStatus == 'success'`.
+    final isOffline =
+        status == 3 ||
+        liveStatus == 'end' ||
+        responseRoomId == null ||
+        responseRoomId.isEmpty;
+    if (isOffline) {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: canonical,
+        platform: ResolvedVideoPlatform.xiaohongshu,
+        kind: ResolvedMediaKind.liveOffline,
+        resolvedAt: _clock(),
+        title: (title != null && title.isNotEmpty)
+            ? title
+            : (share.fallbackTitle ?? '小红书直播间'),
+        author: author,
+        coverUrl: coverUrl,
+        mediaId: requestedRoomId,
+        noteReason: '直播已结束',
+      );
+    }
+
+    if (responseRoomId != requestedRoomId ||
+        status != 2 ||
+        (liveStatus != null && liveStatus != 'success')) {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: canonical,
+        platform: ResolvedVideoPlatform.xiaohongshu,
+        kind: ResolvedMediaKind.unavailable,
+        resolvedAt: _clock(),
+        title: (title != null && title.isNotEmpty)
+            ? title
+            : (share.fallbackTitle ?? '小红书直播间'),
+        author: author,
+        coverUrl: coverUrl,
+        mediaId: requestedRoomId,
+        noteReason: '直播间状态异常，请点击原站查看',
+      );
+    }
+
+    // Restrict stream extraction to public free rooms (`monetizeType == 0` and
+    // no non-zero joinLimitTypes).
+    final monetizeType = (roomInfo['monetizeType'] as num?)?.toInt() ?? 0;
+    final joinLimits = roomInfo['joinLimitTypes'];
+    final hasJoinRestriction =
+        joinLimits is List<Object?> &&
+        joinLimits.any((e) => e is num && e.toInt() != 0);
+    if (monetizeType != 0 || hasJoinRestriction) {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: canonical,
+        platform: ResolvedVideoPlatform.xiaohongshu,
+        kind: ResolvedMediaKind.unavailable,
+        resolvedAt: _clock(),
+        title: (title != null && title.isNotEmpty)
+            ? title
+            : (share.fallbackTitle ?? '小红书直播间'),
+        author: author,
+        coverUrl: coverUrl,
+        mediaId: requestedRoomId,
+        noteReason: '该直播间存在付费或观看门槛，请前往原站观看',
+      );
+    }
+
+    // Extract HLS/FLV URLs strictly scoped to `/live/{requestedRoomId}.(m3u8|flv)`
+    // on xhscdn hosts from `roomInfo.pullConfig` (never nextRoomInfo).
+    final pullConfig = roomInfo['pullConfig'];
+    final hlsUrls = <String>[];
+    final flvUrls = <String>[];
+    void collectPullUrls(Object? node) {
+      if (node is String) {
+        final trimmed = node.trim();
+        if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+          final nested = _tryDecodeJsonMap(trimmed);
+          if (nested != null) collectPullUrls(nested);
+          return;
+        }
+        final uri = Uri.tryParse(trimmed);
+        if (uri == null ||
+            (!uri.isScheme('http') && !uri.isScheme('https')) ||
+            uri.userInfo.isNotEmpty) {
+          return;
+        }
+        final host = uri.host.toLowerCase();
+        if (!host.endsWith('.xhscdn.com')) return;
+        final path = uri.path;
+        final expectedM3u8 = '/live/$requestedRoomId.m3u8';
+        final expectedFlv = '/live/$requestedRoomId.flv';
+        if (path == expectedM3u8) {
+          final norm = trimmed.startsWith('http://')
+              ? trimmed.replaceFirst('http://', 'https://')
+              : trimmed;
+          if (!hlsUrls.contains(norm)) hlsUrls.add(norm);
+        } else if (path == expectedFlv) {
+          final norm = trimmed.startsWith('http://')
+              ? trimmed.replaceFirst('http://', 'https://')
+              : trimmed;
+          if (!flvUrls.contains(norm)) flvUrls.add(norm);
+        }
+        return;
+      }
+      if (node is List<Object?>) {
+        for (final item in node) {
+          collectPullUrls(item);
+        }
+      } else if (node is Map<String, Object?>) {
+        for (final value in node.values) {
+          collectPullUrls(value);
+        }
+      }
+    }
+
+    collectPullUrls(pullConfig);
+    final allStreams = <String>[...hlsUrls, ...flvUrls];
+
+    return ResolvedVideoMedia(
+      sourceUrl: sourceUrl,
+      canonicalUrl: canonical,
+      platform: ResolvedVideoPlatform.xiaohongshu,
+      kind: allStreams.isNotEmpty
+          ? ResolvedMediaKind.liveStream
+          : ResolvedMediaKind.unavailable,
+      resolvedAt: _clock(),
+      title: (title != null && title.isNotEmpty)
+          ? title
+          : (share.fallbackTitle ?? '小红书直播间'),
+      author: author,
+      coverUrl: coverUrl,
+      liveViewerCount: liveViewerCount,
+      width: 9,
+      height: 16,
+      streamUrl: allStreams.isNotEmpty ? allStreams.first : null,
+      backupStreamUrls: allStreams.length > 1
+          ? List<String>.unmodifiable(allStreams.sublist(1))
+          : const <String>[],
+      streamHeaders: const <String, String>{
+        'User-Agent': mobileUserAgent,
+        'Referer': 'https://www.xiaohongshu.com/',
+      },
+      mediaId: requestedRoomId,
+      noteReason: allStreams.isEmpty ? '未提取到可播放直播流' : null,
+    );
+  }
+
   void _putCache(String key, ResolvedVideoMedia value) {
     _cache.remove(key);
     _cache[key] = value;
@@ -1473,12 +2197,20 @@ class VideoMediaResolver {
     _schedulePersist();
   }
 
+  Map<String, ResolvedVideoMedia> _persistableSnapshot() =>
+      <String, ResolvedVideoMedia>{
+        for (final entry in _cache.entries)
+          if (entry.value.kind != ResolvedMediaKind.unavailable &&
+              !entry.value.isLiveKind)
+            entry.key: entry.value,
+      };
+
   void _schedulePersist() {
     final p = _persistence;
     if (p == null) return;
     _persistDebounce?.cancel();
     _persistDebounce = Timer(const Duration(milliseconds: 600), () {
-      final snapshot = Map<String, ResolvedVideoMedia>.of(_cache);
+      final snapshot = _persistableSnapshot();
       unawaited(p.saveAll(snapshot).catchError((_) {}));
     });
   }
@@ -1488,11 +2220,7 @@ class VideoMediaResolver {
     _persistDebounce = null;
     final p = _persistence;
     if (p != null && _cache.isNotEmpty) {
-      unawaited(
-        p
-            .saveAll(Map<String, ResolvedVideoMedia>.of(_cache))
-            .catchError((_) {}),
-      );
+      unawaited(p.saveAll(_persistableSnapshot()).catchError((_) {}));
     }
     _cache.clear();
     _inFlightMeta.clear();

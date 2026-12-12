@@ -20,7 +20,7 @@
 | `linux_secret_store` | [`packages/linux_secret_store/lib/flutter_secure_storage_linux.dart`](../../packages/linux_secret_store/lib/flutter_secure_storage_linux.dart) | 纯 Dart Linux Secret Service (`secret-tool`) 联邦实现，免 `libsecret-1-dev` 编译依赖 |
 | `apps/dejavu` | [`apps/dejavu/pubspec.yaml`](../../apps/dejavu/pubspec.yaml) | 组合根，装配所有包，支持 Android + Linux |
 
-[视频分享样本](../../packages/discuz7_adapter/test/fixtures/d-video-shares.html)（19 楼 GBK 节选）在 [脱敏工具](../../tool/scrub_fixture.dart) 登记。该 GBK 样本由多个帖子的局部 DOM 组合，原链接标识和分享尾码均替换，离线测试禁止跟随短链。应用组合根（`apps/dejavu`）通过 `video_player` + `fvp`（libmdk）提供 Android 与 Linux 双端应用内视频播放；纯 Dart 核心包继续保持零 Flutter 依赖。
+[视频分享样本](../../packages/discuz7_adapter/test/fixtures/d-video-shares.html)（20 楼 GBK 节选）在 [脱敏工具](../../tool/scrub_fixture.dart) 登记。该 GBK 样本由多个帖子的局部 DOM 组合，原链接标识和分享尾码均替换，离线测试禁止跟随短链。应用组合根（`apps/dejavu`）通过 `video_player` + `fvp`（libmdk）提供 Android 与 Linux 双端应用内视频与直播流播放；纯 Dart 核心包继续保持零 Flutter 依赖。
 
 ## 约束
 - 纯 Dart 核心包（`forum_core`、`discuz7_adapter`、`ai_core`、`forum_store`）禁止依赖 `package:flutter`。

@@ -168,7 +168,9 @@ void registerEditorialVideoPlayerBackend() {
           'player': <String, String>{
             'buffer': '1500+4000',
             'demux.buffer.ranges': '4',
+            'avio.reconnect': '1',
             'avio.reconnect_streamed': '1',
+            'avio.reconnect_delay_max': '4',
           },
         },
       );

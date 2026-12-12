@@ -4,9 +4,12 @@ import 'package:forum_core/forum_core.dart';
 enum VideoShareKind {
   bilibiliVideo,
   bilibiliShort,
+  bilibiliLive,
   douyinVideo,
   douyinShort,
+  douyinLive,
   xiaohongshuNote,
+  xiaohongshuLive,
 }
 
 typedef VideoShare = ({VideoShareKind kind, Uri uri, String? videoId});
@@ -41,11 +44,19 @@ final class ProjectedVideoShare {
       platformHint ??
       switch (share.kind) {
         VideoShareKind.bilibiliVideo ||
-        VideoShareKind.bilibiliShort => VideoPlatform.bilibili,
+        VideoShareKind.bilibiliShort ||
+        VideoShareKind.bilibiliLive => VideoPlatform.bilibili,
         VideoShareKind.douyinVideo ||
-        VideoShareKind.douyinShort => VideoPlatform.douyin,
-        VideoShareKind.xiaohongshuNote => VideoPlatform.directVideo,
+        VideoShareKind.douyinShort ||
+        VideoShareKind.douyinLive => VideoPlatform.douyin,
+        VideoShareKind.xiaohongshuNote ||
+        VideoShareKind.xiaohongshuLive => VideoPlatform.directVideo,
       };
+
+  bool get isExplicitLive =>
+      share.kind == VideoShareKind.bilibiliLive ||
+      share.kind == VideoShareKind.douyinLive ||
+      share.kind == VideoShareKind.xiaohongshuLive;
 }
 
 /// Visual-only projection of a [TextBlock] after stripping mechanical share
@@ -79,9 +90,15 @@ abstract final class VideoShareRecognizer {
   static final _trailing = RegExp(r'[.,;!?\)\]]+$');
   static final _short = RegExp(r'^/[a-zA-Z0-9_-]+/?$');
   static final _bili = RegExp(r'^/video/(BV[a-zA-Z0-9]{10}|av[0-9]+)/?$');
+  static final _biliLive = RegExp(r'^/(?:h5/)?([0-9]{1,12})/?$');
   static final _douyin = RegExp(r'^/video/([0-9]{15,20})/?$');
   static final _douyinShare = RegExp(r'^/share/video/([0-9]{15,20})/?$');
+  static final _douyinLive = RegExp(r'^/([0-9]{5,20})/?$');
+  static final _douyinReflow = RegExp(
+    r'^/douyin/webcast/reflow/([0-9]{10,22})/?$',
+  );
   static final _note = RegExp(r'^/(explore|discovery/item)/[a-fA-F0-9]{24}/?$');
+  static final _xhsLive = RegExp(r'^/livestream/([0-9]{8,22})/?$');
   static final _shortNote = RegExp(r'^/o/[a-zA-Z0-9_-]+/?$');
 
   /// Broken BBCode anchors observed on 4D4Y where a trailing `]title` leaked
@@ -94,7 +111,7 @@ abstract final class VideoShareRecognizer {
   /// Matches Douyin share tokens such as `3.14`, `:01pm`, `05/15`, `ZMW:/`,
   /// `[email protected]`, `复制打开抖音(极速版)...`, `复制此链接，打开Dou音搜索...`.
   static final _douyinLeadingNoise = RegExp(
-    r'^(?:(?:\d+\.\d+|:\d{1,2}[ap]m|\d{2}/\d{2}|[A-Za-z]{2,4}:/|\[email\s*protected\]|\S+@\S+)\s*)+',
+    r'^(?:(?:\d+\.\d+|\d+[-–—]|:\d{1,2}[ap]m|\d{2}/\d{2}|[A-Za-z]{2,4}:/|\[email\s*protected\]|\S+@\S+)\s*)+',
     caseSensitive: false,
   );
   static final _douyinTrailingNoise = RegExp(
@@ -104,9 +121,10 @@ abstract final class VideoShareRecognizer {
   static final _douyinCopyPrefix = RegExp(
     r'复制打开抖音(?:极速版)?[，,]\s*看看(?:【([^】]{1,48})】)?\s*',
   );
+  static final _douyinLiveCopy = RegExp(
+    r'(?:#在抖音[，,]?记录美好生活#\s*)?【([^】]{1,48})】\s*正在直播[^\n]*?(?:直接观看直播[！!]?|打开【抖音】[^\n]*?$)',
+  );
   static final _douyinAuthorWorkSuffix = RegExp(r'的作品$');
-
-  /// Matches Bilibili share title wrapper `【... -哔哩哔哩】`.
   static final _biliShareBracket = RegExp(r'【(.+?)\s*[-－—]\s*哔哩哔哩】\s*$');
 
   /// Matches Xiaohongshu dynamic share tails observed on 4D4Y:
@@ -183,6 +201,15 @@ abstract final class VideoShareRecognizer {
       case 'bilibili.com' || 'www.bilibili.com' || 'm.bilibili.com':
         final id = _bili.firstMatch(path)?[1];
         if (id != null) return share(VideoShareKind.bilibiliVideo, id);
+      case 'live.bilibili.com':
+        final id = _biliLive.firstMatch(path)?[1];
+        if (id != null) {
+          return (
+            kind: VideoShareKind.bilibiliLive,
+            uri: Uri.https('live.bilibili.com', '/$id'),
+            videoId: id,
+          );
+        }
       case 'v.douyin.com':
         if (isHttps && _short.hasMatch(path)) {
           return share(VideoShareKind.douyinShort);
@@ -191,13 +218,25 @@ abstract final class VideoShareRecognizer {
         final pattern = host == 'www.iesdouyin.com' ? _douyinShare : _douyin;
         final id = pattern.firstMatch(path)?[1];
         if (id != null) return share(VideoShareKind.douyinVideo, id);
+      case 'live.douyin.com':
+        final id = _douyinLive.firstMatch(path)?[1];
+        if (id != null) return share(VideoShareKind.douyinLive, id);
+      case 'webcast.amemv.com':
+        final id = _douyinReflow.firstMatch(path)?[1];
+        if (id != null) return share(VideoShareKind.douyinLive, id);
       case 'xhslink.com' || 'xhslink.cn':
         if (isHttps && _shortNote.hasMatch(path)) {
           return share(VideoShareKind.xiaohongshuNote);
         }
       case 'www.xiaohongshu.com' || 'xiaohongshu.com':
-        if (isHttps && _note.hasMatch(path)) {
-          return share(VideoShareKind.xiaohongshuNote);
+        if (isHttps) {
+          final liveId = _xhsLive.firstMatch(path)?[1];
+          if (liveId != null) {
+            return share(VideoShareKind.xiaohongshuLive, liveId);
+          }
+          if (_note.hasMatch(path)) {
+            return share(VideoShareKind.xiaohongshuNote);
+          }
         }
     }
     return null;
@@ -492,36 +531,56 @@ abstract final class VideoShareRecognizer {
 
     final isDouyinBoilerplate =
         m.share.kind == VideoShareKind.douyinShort ||
-        m.share.kind == VideoShareKind.douyinVideo;
+        m.share.kind == VideoShareKind.douyinVideo ||
+        m.share.kind == VideoShareKind.douyinLive;
     final isBili =
         m.share.kind == VideoShareKind.bilibiliShort ||
-        m.share.kind == VideoShareKind.bilibiliVideo;
-    final isXhs = m.share.kind == VideoShareKind.xiaohongshuNote;
+        m.share.kind == VideoShareKind.bilibiliVideo ||
+        m.share.kind == VideoShareKind.bilibiliLive;
+    final isXhs =
+        m.share.kind == VideoShareKind.xiaohongshuNote ||
+        m.share.kind == VideoShareKind.xiaohongshuLive;
 
-    // 1. Douyin share copywriting
+    // 1. Douyin share copywriting (VOD + live room shares)
     if (isDouyinBoilerplate &&
         (_douyinCopyPrefix.hasMatch(before) ||
+            _douyinLiveCopy.hasMatch(before) ||
             _douyinLeadingNoise.hasMatch(before) ||
             _douyinTrailingNoise.hasMatch(after) ||
             (before.isEmpty && after.isEmpty))) {
       String? author;
       var bodyTitle = before;
       bodyTitle = bodyTitle.replaceFirst(_douyinLeadingNoise, '').trim();
-      final copyMatch = _douyinCopyPrefix.firstMatch(bodyTitle);
-      if (copyMatch != null) {
-        final rawAuthor = copyMatch.group(1)?.trim();
+      final liveMatch = _douyinLiveCopy.firstMatch(bodyTitle);
+      String? prefixComment;
+      if (liveMatch != null) {
+        prefixComment = bodyTitle.substring(0, liveMatch.start).trim();
+        final rawAuthor = liveMatch.group(1)?.trim();
         if (rawAuthor != null && rawAuthor.isNotEmpty) {
-          author = rawAuthor.replaceFirst(_douyinAuthorWorkSuffix, '').trim();
-          if (author.isEmpty) author = null;
+          author = rawAuthor;
         }
-        bodyTitle = bodyTitle.substring(copyMatch.end).trim();
+        bodyTitle = author != null ? '$author 的直播间' : '抖音直播';
+      } else {
+        final copyMatch = _douyinCopyPrefix.firstMatch(bodyTitle);
+        if (copyMatch != null) {
+          final rawAuthor = copyMatch.group(1)?.trim();
+          if (rawAuthor != null && rawAuthor.isNotEmpty) {
+            author = rawAuthor.replaceFirst(_douyinAuthorWorkSuffix, '').trim();
+            if (author.isEmpty) author = null;
+          }
+          bodyTitle = bodyTitle.substring(copyMatch.end).trim();
+        }
       }
       final anchorTitle = _cleanAnchorTitle(m.anchorText, m.rawHref);
       final title = bodyTitle.isNotEmpty
           ? bodyTitle
           : anchorTitle?.replaceFirst(RegExp(r'\s*[-－—]\s*抖音$'), '').trim();
-      // Preserve any real user commentary appended after the Douyin tail tokens.
+      // Preserve any real user commentary before live share or after tail tokens.
       final cleanedAfter = after.replaceFirst(_douyinTrailingNoise, '').trim();
+      final mergedComment = [
+        if (prefixComment != null && prefixComment.isNotEmpty) prefixComment,
+        if (cleanedAfter.isNotEmpty) cleanedAfter,
+      ].join(' ').trim();
       return (
         projected: [
           ProjectedVideoShare(
@@ -532,10 +591,9 @@ abstract final class VideoShareRecognizer {
             rawShareText: trimmedFull,
           ),
         ],
-        commentary: cleanedAfter.isNotEmpty ? cleanedAfter : null,
+        commentary: mergedComment.isNotEmpty ? mergedComment : null,
       );
     }
-
     // 2. Bilibili app share copywriting: `【标题-哔哩哔哩】 https://b23.tv/...`
     if (isBili) {
       final biliMatch = _biliShareBracket.firstMatch(before);

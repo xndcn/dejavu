@@ -77,9 +77,14 @@ String _platformLabel(ProjectedVideoShare share, ResolvedVideoMedia? resolved) {
     };
   }
   return switch (share.share.kind) {
-    VideoShareKind.bilibiliVideo || VideoShareKind.bilibiliShort => 'BILIBILI',
-    VideoShareKind.douyinVideo || VideoShareKind.douyinShort => 'DOUYIN',
-    VideoShareKind.xiaohongshuNote => 'XIAOHONGSHU',
+    VideoShareKind.bilibiliVideo ||
+    VideoShareKind.bilibiliShort ||
+    VideoShareKind.bilibiliLive => 'BILIBILI',
+    VideoShareKind.douyinVideo ||
+    VideoShareKind.douyinShort ||
+    VideoShareKind.douyinLive => 'DOUYIN',
+    VideoShareKind.xiaohongshuNote ||
+    VideoShareKind.xiaohongshuLive => 'XIAOHONGSHU',
   };
 }
 
@@ -96,10 +101,24 @@ String _shortPlatformTag(
     };
   }
   return switch (share.share.kind) {
-    VideoShareKind.bilibiliVideo || VideoShareKind.bilibiliShort => 'B站',
-    VideoShareKind.douyinVideo || VideoShareKind.douyinShort => '抖音',
-    VideoShareKind.xiaohongshuNote => '小红书',
+    VideoShareKind.bilibiliVideo ||
+    VideoShareKind.bilibiliShort ||
+    VideoShareKind.bilibiliLive => 'B站',
+    VideoShareKind.douyinVideo ||
+    VideoShareKind.douyinShort ||
+    VideoShareKind.douyinLive => '抖音',
+    VideoShareKind.xiaohongshuNote || VideoShareKind.xiaohongshuLive => '小红书',
   };
+}
+
+/// Formats viewer counts compactly for live room badges (`32 人在看`, `1.2万人在看`).
+String formatLiveViewerCount(int? viewers) {
+  if (viewers == null || viewers <= 0) return '';
+  if (viewers >= 10000) {
+    final wan = viewers / 10000.0;
+    return '${wan.toStringAsFixed(wan >= 10 ? 0 : 1)}万人在看';
+  }
+  return '$viewers 人在看';
 }
 
 /// Default assumed aspect ratio before silent metadata resolution returns true
@@ -107,10 +126,12 @@ String _shortPlatformTag(
 /// direct streams default to 16:9 landscape to minimize reflow.
 double defaultAspectRatioForShare(ProjectedVideoShare share) =>
     switch (share.share.kind) {
-      VideoShareKind.douyinShort => 9 / 16,
-      VideoShareKind.xiaohongshuNote => 3 / 4,
+      VideoShareKind.douyinShort || VideoShareKind.douyinLive => 9 / 16,
+      VideoShareKind.xiaohongshuNote || VideoShareKind.xiaohongshuLive => 3 / 4,
       VideoShareKind.douyinVideo => 9 / 16,
-      VideoShareKind.bilibiliVideo || VideoShareKind.bilibiliShort => 16 / 9,
+      VideoShareKind.bilibiliVideo ||
+      VideoShareKind.bilibiliShort ||
+      VideoShareKind.bilibiliLive => 16 / 9,
     };
 
 /// Renders a single B1-B editorial video card (inline cinema stage with
@@ -271,7 +292,7 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
     }
   }
 
-  Future<void> _loadMetadataSilently() async {
+  Future<void> _loadMetadataSilently({bool forceRefresh = false}) async {
     if (_resolvingMeta) return;
     _metaCancel?.cancel();
     final cancel = VideoCancellationToken();
@@ -281,9 +302,15 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
       final result = await widget.environment.resolver.resolve(
         widget.share,
         resolveStream: false,
+        forceRefresh: forceRefresh,
         cancellation: cancel,
       );
       if (!mounted || cancel.isCancelled) return;
+      if (result.kind == ResolvedMediaKind.liveOffline &&
+          widget.environment.coordinator.isActive(widget.playerKey) &&
+          !widget.environment.coordinator.hasFullscreen) {
+        unawaited(widget.environment.coordinator.stop(widget.playerKey));
+      }
       _preserveAboveViewport();
       setState(() {
         _resolved = result;
@@ -297,7 +324,10 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
     }
   }
 
-  Future<void> _startInlinePlayback({bool immediateSurface = true}) async {
+  Future<void> _startInlinePlayback({
+    bool immediateSurface = true,
+    bool forceRefresh = false,
+  }) async {
     if (_resolvingPlay) return;
     _playCancel?.cancel();
     final cancel = VideoCancellationToken();
@@ -308,13 +338,18 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
     });
 
     final existingMedia = _resolved;
-    final hasFreshStream = existingMedia != null && existingMedia.isStreamFresh;
+    final hasFreshStream =
+        !forceRefresh && existingMedia != null && existingMedia.isStreamFresh;
     DeferredEditorialVideoSession? deferred;
 
     if (immediateSurface) {
       deferred = DeferredEditorialVideoSession(
         initialAspectRatio: _effectiveAspectRatio,
-        initialStageLabel: hasFreshStream ? '连接视频流' : '解析视频流',
+        initialStageLabel: hasFreshStream
+            ? '连接视频流'
+            : (widget.share.isExplicitLive || existingMedia?.isLiveKind == true)
+            ? '连接直播间'
+            : '解析视频流',
       );
       await widget.environment.coordinator.activate(widget.playerKey, deferred);
     }
@@ -323,6 +358,7 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
       final media = await widget.environment.resolver.resolve(
         widget.share,
         resolveStream: true,
+        forceRefresh: forceRefresh,
         cancellation: cancel,
       );
       if (!mounted ||
@@ -342,6 +378,24 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
         return;
       }
 
+      if (media.kind == ResolvedMediaKind.liveOffline) {
+        final offlineMsg = media.noteReason ?? '主播已下播';
+        final inFullscreen =
+            widget.environment.coordinator.fullscreenKey == widget.playerKey;
+        if (inFullscreen && deferred != null) {
+          deferred.reportError(offlineMsg);
+        } else if (deferred != null) {
+          await widget.environment.coordinator.stop(widget.playerKey);
+        }
+        if (mounted) {
+          setState(() {
+            _resolvingPlay = false;
+            _playError = offlineMsg;
+          });
+        }
+        return;
+      }
+
       final candidateUris = <Uri>[
         for (final raw in media.candidateStreamUrls) ?Uri.tryParse(raw),
       ];
@@ -356,7 +410,6 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
         }
         return;
       }
-
       EditorialVideoSession? initializedSession;
       Object? lastError;
       for (var i = 0; i < candidateUris.length; i++) {
@@ -446,6 +499,7 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
     final aspect = session.state.value.aspectRatio > 0.1
         ? session.state.value.aspectRatio
         : (media?.aspectRatio ?? defaultAspectRatioForShare(widget.share));
+    final isLive = media?.isLiveStream ?? widget.share.isExplicitLive;
     coord.setFullscreenKey(widget.playerKey);
     try {
       await Navigator.of(context, rootNavigator: true).push<void>(
@@ -454,11 +508,23 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
           barrierDismissible: false,
           pageBuilder: (_, _, _) => EditorialVideoDarkroomPage(
             session: session,
+            coordinator: coord,
+            playerKey: widget.playerKey,
             platformLabel: _platformLabel(widget.share, media),
             title: _displayTitle,
             aspectRatio: aspect,
             canonicalUrl: media?.canonicalUrl ?? widget.share.cacheKey,
             posterBackdrop: backdrop,
+            isLive: isLive,
+            liveViewerCount: media?.liveViewerCount,
+            onReconnectLive: isLive
+                ? () => unawaited(
+                    _startInlinePlayback(
+                      immediateSurface: true,
+                      forceRefresh: true,
+                    ),
+                  )
+                : null,
             onOpenExternalUrl: widget.environment.onOpenExternalUrl,
           ),
           transitionsBuilder: (_, anim, _, child) =>
@@ -504,10 +570,13 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
     final media = _resolved;
 
     // Honest degradation when resolved destination is an image note (non-video)
+    // or an offline live broadcast room.
     if (media != null && media.kind == ResolvedMediaKind.imageNote) {
       return _buildNonVideoNoteCard(context, tokens, type, media);
     }
-
+    if (media != null && media.kind == ResolvedMediaKind.liveOffline) {
+      return _buildLiveOfflineCard(context, tokens, type, media);
+    }
     final isPlayingHere =
         widget.environment.coordinator.isActive(widget.playerKey) &&
         widget.environment.coordinator.activeSession != null &&
@@ -737,7 +806,13 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
     double? frameAspectRatio,
   }) {
     final coverUrl = _resolved?.coverUrl ?? widget.share.thumbnailUrl;
-    final durationLabel = formatVideoDuration(_resolved?.durationSeconds);
+    final isLive = _resolved?.isLiveStream ?? widget.share.isExplicitLive;
+    final durationLabel = isLive
+        ? '观看直播'
+        : formatVideoDuration(_resolved?.durationSeconds);
+    final viewerText = isLive
+        ? formatLiveViewerCount(_resolved?.liveViewerCount)
+        : '';
 
     Widget buildPosterLayer({required bool showTransferProgress}) =>
         _VideoPosterBackdrop(
@@ -769,6 +844,19 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
         session: widget.environment.coordinator.activeSession!,
         compact: compactControls,
         posterBackdrop: backdrop,
+        isLive: isLive,
+        liveViewerCount: _resolved?.liveViewerCount,
+        onReconnectLive: isLive
+            ? () => unawaited(
+                _startInlinePlayback(
+                  immediateSurface: true,
+                  forceRefresh: true,
+                ),
+              )
+            : null,
+        onLiveEndedCheck: isLive
+            ? () => unawaited(_loadMetadataSilently(forceRefresh: true))
+            : null,
         onStop: () {
           _playCancel?.cancel();
           unawaited(widget.environment.coordinator.stop(widget.playerKey));
@@ -786,7 +874,6 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
       }
       return playerSurface;
     }
-
     Widget posterLayer = buildPosterLayer(showTransferProgress: true);
     if (frameAspectRatio != null) {
       posterLayer = ColoredBox(
@@ -826,7 +913,16 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
                 ),
               ),
             ),
-            if (widget.topLeftBadge != null)
+            if (isLive)
+              Positioned(
+                left: 8,
+                top: 8,
+                child: _LiveStatusBadge(
+                  key: ValueKey('video_live_badge_${widget.playerKey}'),
+                  viewerText: viewerText,
+                ),
+              )
+            else if (widget.topLeftBadge != null)
               Positioned(
                 left: 8,
                 top: 8,
@@ -1128,6 +1224,175 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
                     _CardCompactIconButton(
                       icon: FLucideIcons.externalLink,
                       tooltip: '在原站打开',
+                      onTap: () => widget.environment.onOpenExternalUrl(
+                        media.canonicalUrl,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_rawDrawerOpen) _buildRawShareDrawer(context, tokens, type),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Compact archive card shown when a shared live room has ended or is not
+  /// currently broadcasting — never renders a broken playback stage.
+  Widget _buildLiveOfflineCard(
+    BuildContext context,
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    ResolvedVideoMedia media,
+  ) {
+    final hasRaw = (widget.share.rawShareText?.trim().isNotEmpty ?? false);
+    final author = _displayAuthor;
+    return SelectionContainer.disabled(
+      child: _EditorialMediaSurface(
+        key: ValueKey('video_live_offline_${widget.playerKey}'),
+        radius: DejavuThemeTokens.rMd,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              onTap: () =>
+                  widget.environment.onOpenExternalUrl(media.canonicalUrl),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rSm,
+                      ),
+                      child: SizedBox(
+                        width: 52,
+                        height: 52,
+                        child: _VideoPosterBackdrop(
+                          coverUrl: media.coverUrl,
+                          platform: _platformLabel(widget.share, media),
+                          dimInDarkMode: widget.dimImagesInDarkMode,
+                          imageStore: widget.environment.imageStore,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 11),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                _platformLabel(widget.share, media),
+                                style: type.microCaps.copyWith(
+                                  fontSize: 10,
+                                  color: tokens.inkSecondary,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.bgSubtle,
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(
+                                    color: tokens.borderSubtle,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 5,
+                                      height: 5,
+                                      decoration: BoxDecoration(
+                                        color: tokens.inkMuted,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '已下播',
+                                      style: type.uiLabel.copyWith(
+                                        fontSize: 10,
+                                        color: tokens.inkSecondary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (author != null) ...[
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    '@$author',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: type.metaMono.copyWith(
+                                      fontSize: 10,
+                                      color: tokens.inkMuted,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            _displayTitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: type.uiLabel.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (media.noteReason != null) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              media.noteReason!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: type.metaMono.copyWith(
+                                fontSize: 10.5,
+                                color: tokens.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    _CardCompactIconButton(
+                      key: ValueKey('video_live_refresh_${widget.playerKey}'),
+                      icon: FLucideIcons.refreshCw,
+                      label: _resolvingMeta ? '刷新中' : '刷新',
+                      tooltip: '重新检查直播间开播状态',
+                      onTap: () =>
+                          unawaited(_loadMetadataSilently(forceRefresh: true)),
+                    ),
+                    if (hasRaw)
+                      _CardCompactIconButton(
+                        key: ValueKey('video_raw_toggle_${widget.playerKey}'),
+                        icon: FLucideIcons.quote,
+                        label: '口令',
+                        tooltip: '查看或收起原始分享口令',
+                        active: _rawDrawerOpen,
+                        onTap: () =>
+                            setState(() => _rawDrawerOpen = !_rawDrawerOpen),
+                      ),
+                    _CardCompactIconButton(
+                      icon: FLucideIcons.externalLink,
+                      tooltip: '在原站查看主页或回放',
                       onTap: () => widget.environment.onOpenExternalUrl(
                         media.canonicalUrl,
                       ),
@@ -1463,9 +1728,15 @@ class _EditorialVideoRunState extends State<EditorialVideoRun> {
     final resolved = _resolved[idx];
     final isDocked = _dockedIndex == idx;
     final isNote = resolved?.kind == ResolvedMediaKind.imageNote;
+    final isLive = resolved?.isLiveStream ?? share.isExplicitLive;
+    final isLiveOffline = resolved?.kind == ResolvedMediaKind.liveOffline;
     final coverUrl = resolved?.coverUrl ?? share.thumbnailUrl;
     final durationLabel = isNote
         ? '图文'
+        : isLiveOffline
+        ? '已下播'
+        : isLive
+        ? '直播'
         : formatVideoDuration(resolved?.durationSeconds);
     final title = resolved?.title ?? share.fallbackTitle;
     final showTitle = tile.width >= 185 && title != null && title.isNotEmpty;
@@ -1621,20 +1892,29 @@ class EditorialVideoDarkroomPage extends StatefulWidget {
     required this.aspectRatio,
     required this.canonicalUrl,
     required this.onOpenExternalUrl,
+    this.coordinator,
+    this.playerKey,
     this.posterBackdrop,
+    this.isLive = false,
+    this.liveViewerCount,
+    this.onReconnectLive,
     this.orientationHandler,
     super.key,
   });
 
   final EditorialVideoSession session;
+  final ReaderVideoPlaybackCoordinator? coordinator;
+  final String? playerKey;
   final String platformLabel;
   final String title;
   final double aspectRatio;
   final String canonicalUrl;
   final ValueChanged<String> onOpenExternalUrl;
   final Widget? posterBackdrop;
+  final bool isLive;
+  final int? liveViewerCount;
+  final VoidCallback? onReconnectLive;
 
-  /// Optional override for testing orientation lock/restore without platform
   /// channels. Defaults to [SystemChrome.setPreferredOrientations].
   final Future<void> Function(List<DeviceOrientation> orientations)?
   orientationHandler;
@@ -1647,6 +1927,7 @@ class EditorialVideoDarkroomPage extends StatefulWidget {
 class _EditorialVideoDarkroomPageState
     extends State<EditorialVideoDarkroomPage> {
   final _focusNode = FocusNode();
+  late EditorialVideoSession _currentSession;
   bool _chromeVisible = true;
   bool _lockedLandscape = false;
 
@@ -1658,7 +1939,9 @@ class _EditorialVideoDarkroomPageState
   @override
   void initState() {
     super.initState();
-    widget.session.state.addListener(_onSessionStateChanged);
+    _currentSession = _resolveCurrentSession();
+    _currentSession.state.addListener(_onSessionStateChanged);
+    widget.coordinator?.addListener(_onCoordinatorChanged);
     _applyLandscapeIfNeeded();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focusNode.requestFocus();
@@ -1667,10 +1950,32 @@ class _EditorialVideoDarkroomPageState
 
   @override
   void dispose() {
-    widget.session.state.removeListener(_onSessionStateChanged);
+    widget.coordinator?.removeListener(_onCoordinatorChanged);
+    _currentSession.state.removeListener(_onSessionStateChanged);
     _restoreOrientation();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  EditorialVideoSession _resolveCurrentSession() {
+    final coord = widget.coordinator;
+    final key = widget.playerKey;
+    if (coord != null &&
+        key != null &&
+        coord.isActive(key) &&
+        coord.activeSession != null) {
+      return coord.activeSession!;
+    }
+    return widget.session;
+  }
+
+  void _onCoordinatorChanged() {
+    final next = _resolveCurrentSession();
+    if (identical(next, _currentSession)) return;
+    _currentSession.state.removeListener(_onSessionStateChanged);
+    _currentSession = next;
+    _currentSession.state.addListener(_onSessionStateChanged);
+    if (mounted) setState(() {});
   }
 
   void _onSessionStateChanged() {
@@ -1682,7 +1987,7 @@ class _EditorialVideoDarkroomPageState
   void _applyLandscapeIfNeeded() {
     if (_lockedLandscape) return;
     if (!_isMobilePlatform && widget.orientationHandler == null) return;
-    final snapRatio = widget.session.state.value.aspectRatio;
+    final snapRatio = _currentSession.state.value.aspectRatio;
     final effectiveRatio = snapRatio > 0.1 ? snapRatio : widget.aspectRatio;
     if (effectiveRatio < 1.05) return;
     _lockedLandscape = true;
@@ -1713,13 +2018,13 @@ class _EditorialVideoDarkroomPageState
   }
 
   void _seekRelative(Duration delta) {
-    final snap = widget.session.state.value;
+    final snap = _currentSession.state.value;
     if (snap.duration <= Duration.zero) return;
     final nextMs = (snap.position + delta).inMilliseconds.clamp(
       0,
       snap.duration.inMilliseconds,
     );
-    unawaited(widget.session.seekTo(Duration(milliseconds: nextMs)));
+    unawaited(_currentSession.seekTo(Duration(milliseconds: nextMs)));
   }
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
@@ -1730,22 +2035,29 @@ class _EditorialVideoDarkroomPageState
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.keyK) {
-      final playing = widget.session.state.value.playing;
-      unawaited(playing ? widget.session.pause() : widget.session.play());
+      final playing = _currentSession.state.value.playing;
+      if (!playing && widget.isLive && widget.onReconnectLive != null) {
+        widget.onReconnectLive!();
+      } else {
+        unawaited(playing ? _currentSession.pause() : _currentSession.play());
+      }
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.keyJ) {
+    if (!widget.isLive &&
+        (key == LogicalKeyboardKey.arrowLeft ||
+            key == LogicalKeyboardKey.keyJ)) {
       _seekRelative(const Duration(seconds: -5));
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.arrowRight ||
-        key == LogicalKeyboardKey.keyL) {
+    if (!widget.isLive &&
+        (key == LogicalKeyboardKey.arrowRight ||
+            key == LogicalKeyboardKey.keyL)) {
       _seekRelative(const Duration(seconds: 5));
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.keyM) {
-      final muted = widget.session.state.value.isMuted;
-      unawaited(widget.session.setVolume(muted ? 1.0 : 0.0));
+      final muted = _currentSession.state.value.isMuted;
+      unawaited(_currentSession.setVolume(muted ? 1.0 : 0.0));
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -1766,7 +2078,7 @@ class _EditorialVideoDarkroomPageState
           children: [
             Center(
               child: ValueListenableBuilder<VideoPlaybackSnapshot>(
-                valueListenable: widget.session.state,
+                valueListenable: _currentSession.state,
                 builder: (context, snap, _) {
                   final ratio = snap.aspectRatio > 0.1
                       ? snap.aspectRatio
@@ -1774,9 +2086,12 @@ class _EditorialVideoDarkroomPageState
                   return AspectRatio(
                     aspectRatio: ratio.clamp(0.45, 2.4),
                     child: _InlineVideoPlayerSurface(
-                      session: widget.session,
+                      session: _currentSession,
                       compact: false,
                       posterBackdrop: widget.posterBackdrop,
+                      isLive: widget.isLive,
+                      liveViewerCount: widget.liveViewerCount,
+                      onReconnectLive: widget.onReconnectLive,
                       showFullscreenButton: false,
                       isFullscreenDarkroom: true,
                       onStop: () => Navigator.of(context).maybePop(),
@@ -1878,6 +2193,10 @@ class _InlineVideoPlayerSurface extends StatefulWidget {
     required this.onStop,
     required this.onFullscreen,
     this.posterBackdrop,
+    this.isLive = false,
+    this.liveViewerCount,
+    this.onReconnectLive,
+    this.onLiveEndedCheck,
     this.showFullscreenButton = true,
     this.isFullscreenDarkroom = false,
     this.onChromeVisibilityChanged,
@@ -1888,6 +2207,10 @@ class _InlineVideoPlayerSurface extends StatefulWidget {
   final VoidCallback onStop;
   final VoidCallback onFullscreen;
   final Widget? posterBackdrop;
+  final bool isLive;
+  final int? liveViewerCount;
+  final VoidCallback? onReconnectLive;
+  final VoidCallback? onLiveEndedCheck;
   final bool showFullscreenButton;
   final bool isFullscreenDarkroom;
   final ValueChanged<bool>? onChromeVisibilityChanged;
@@ -1933,8 +2256,19 @@ class _InlineVideoPlayerSurfaceState extends State<_InlineVideoPlayerSurface> {
     super.dispose();
   }
 
+  bool _notifiedLiveEnd = false;
+
   void _onPlaybackStateChanged() {
     final snap = widget.session.state.value;
+    // If a live stream hits EOF / error, re-check room status once so an ended
+    // broadcast transitions cleanly to the offline archive card.
+    if (widget.isLive &&
+        !_notifiedLiveEnd &&
+        (snap.completed || snap.hasError) &&
+        widget.onLiveEndedCheck != null) {
+      _notifiedLiveEnd = true;
+      widget.onLiveEndedCheck!();
+    }
     // Never hide controls while paused, errored, or completed (industry rule:
     // paused viewers are mid-decision and should not need an extra tap).
     if (!snap.playing || snap.hasError || snap.completed) {
@@ -1998,6 +2332,12 @@ class _InlineVideoPlayerSurfaceState extends State<_InlineVideoPlayerSurface> {
       unawaited(widget.session.pause());
       _setControlsVisible(true, scheduleHide: false);
     } else {
+      if (widget.isLive && widget.onReconnectLive != null) {
+        // Re-join live edge on resume so viewers don't watch stale frames.
+        widget.onReconnectLive!();
+        _setControlsVisible(true, scheduleHide: true);
+        return;
+      }
       if (snap.completed) {
         unawaited(widget.session.seekTo(Duration.zero));
       }
@@ -2007,7 +2347,7 @@ class _InlineVideoPlayerSurfaceState extends State<_InlineVideoPlayerSurface> {
   }
 
   void _seekRelative(VideoPlaybackSnapshot snap, Duration delta) {
-    if (snap.duration <= Duration.zero) return;
+    if (widget.isLive || snap.duration <= Duration.zero) return;
     final nextMs = (snap.position + delta).inMilliseconds.clamp(
       0,
       snap.duration.inMilliseconds,
@@ -2019,6 +2359,10 @@ class _InlineVideoPlayerSurfaceState extends State<_InlineVideoPlayerSurface> {
   }
 
   void _handleDoubleTap(VideoPlaybackSnapshot snap, double width) {
+    if (widget.isLive) {
+      _togglePlayPause(snap);
+      return;
+    }
     final dx = _lastDoubleTapLocalPos?.dx;
     if (dx == null || width <= 0 || snap.duration <= Duration.zero) {
       _togglePlayPause(snap);
@@ -2121,7 +2465,9 @@ class _InlineVideoPlayerSurfaceState extends State<_InlineVideoPlayerSurface> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (!isTight && snap.duration > Duration.zero) ...[
+                          if (!widget.isLive &&
+                              !isTight &&
+                              snap.duration > Duration.zero) ...[
                             _CenterTransportCircle(
                               icon: FLucideIcons.rotateCcw,
                               label: '10',
@@ -2146,7 +2492,9 @@ class _InlineVideoPlayerSurfaceState extends State<_InlineVideoPlayerSurface> {
                             emphasized: true,
                             onTap: () => _togglePlayPause(snap),
                           ),
-                          if (!isTight && snap.duration > Duration.zero) ...[
+                          if (!widget.isLive &&
+                              !isTight &&
+                              snap.duration > Duration.zero) ...[
                             const SizedBox(width: 24),
                             _CenterTransportCircle(
                               icon: FLucideIcons.rotateCw,
@@ -2448,182 +2796,183 @@ class _InlineVideoPlayerSurfaceState extends State<_InlineVideoPlayerSurface> {
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    // Scrub bar with generous touch target (32-40px)
-                                    LayoutBuilder(
-                                      builder: (context, barConstraints) {
-                                        final barW = math.max(
-                                          1.0,
-                                          barConstraints.maxWidth,
-                                        );
-                                        void updateScrub(double dx) {
-                                          setState(() {
-                                            _scrubbing = true;
-                                            _scrubFraction = (dx / barW).clamp(
-                                              0.0,
-                                              1.0,
-                                            );
-                                          });
-                                        }
-
-                                        void commitScrub() {
-                                          final frac = _scrubFraction;
-                                          setState(() {
-                                            _scrubbing = false;
-                                            _scrubFraction = null;
-                                          });
-                                          if (frac != null &&
-                                              snap.duration > Duration.zero) {
-                                            unawaited(
-                                              widget.session.seekTo(
-                                                Duration(
-                                                  milliseconds:
-                                                      (snap
-                                                                  .duration
-                                                                  .inMilliseconds *
-                                                              frac)
-                                                          .round(),
-                                                ),
-                                              ),
-                                            );
+                                    // Scrub bar only for VOD (hidden in Live Mode)
+                                    if (!widget.isLive)
+                                      LayoutBuilder(
+                                        builder: (context, barConstraints) {
+                                          final barW = math.max(
+                                            1.0,
+                                            barConstraints.maxWidth,
+                                          );
+                                          void updateScrub(double dx) {
+                                            setState(() {
+                                              _scrubbing = true;
+                                              _scrubFraction = (dx / barW)
+                                                  .clamp(0.0, 1.0);
+                                            });
                                           }
-                                          _scheduleAutoHideIfPlaying();
-                                        }
 
-                                        final trackHeight = _scrubbing
-                                            ? 5.0
-                                            : 3.0;
-                                        final thumbSize = _scrubbing
-                                            ? 14.0
-                                            : 10.0;
-                                        return GestureDetector(
-                                          behavior: HitTestBehavior.opaque,
-                                          onTapDown: (d) {
-                                            if (snap.duration <=
-                                                Duration.zero) {
-                                              return;
-                                            }
-                                            final frac =
-                                                (d.localPosition.dx / barW)
-                                                    .clamp(0.0, 1.0);
-                                            unawaited(
-                                              widget.session.seekTo(
-                                                Duration(
-                                                  milliseconds:
-                                                      (snap
-                                                                  .duration
-                                                                  .inMilliseconds *
-                                                              frac)
-                                                          .round(),
+                                          void commitScrub() {
+                                            final frac = _scrubFraction;
+                                            setState(() {
+                                              _scrubbing = false;
+                                              _scrubFraction = null;
+                                            });
+                                            if (frac != null &&
+                                                snap.duration > Duration.zero) {
+                                              unawaited(
+                                                widget.session.seekTo(
+                                                  Duration(
+                                                    milliseconds:
+                                                        (snap
+                                                                    .duration
+                                                                    .inMilliseconds *
+                                                                frac)
+                                                            .round(),
+                                                  ),
                                                 ),
-                                              ),
-                                            );
+                                              );
+                                            }
                                             _scheduleAutoHideIfPlaying();
-                                          },
-                                          onHorizontalDragStart: (d) {
-                                            _autoHideTimer?.cancel();
-                                            updateScrub(d.localPosition.dx);
-                                          },
-                                          onHorizontalDragUpdate: (d) =>
-                                              updateScrub(d.localPosition.dx),
-                                          onHorizontalDragEnd: (_) =>
-                                              commitScrub(),
-                                          child: SizedBox(
-                                            height: widget.isFullscreenDarkroom
-                                                ? 36
-                                                : 28,
-                                            child: Center(
-                                              child: SizedBox(
-                                                height: trackHeight,
-                                                child: Stack(
-                                                  clipBehavior: Clip.none,
-                                                  alignment:
-                                                      Alignment.centerLeft,
-                                                  children: [
-                                                    // Track background
-                                                    ClipRRect(
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            2,
-                                                          ),
-                                                      child: ColoredBox(
-                                                        color: Colors.white
-                                                            .withValues(
-                                                              alpha: 0.22,
+                                          }
+
+                                          final trackHeight = _scrubbing
+                                              ? 5.0
+                                              : 3.0;
+                                          final thumbSize = _scrubbing
+                                              ? 14.0
+                                              : 10.0;
+                                          return GestureDetector(
+                                            behavior: HitTestBehavior.opaque,
+                                            onTapDown: (d) {
+                                              if (snap.duration <=
+                                                  Duration.zero) {
+                                                return;
+                                              }
+                                              final frac =
+                                                  (d.localPosition.dx / barW)
+                                                      .clamp(0.0, 1.0);
+                                              unawaited(
+                                                widget.session.seekTo(
+                                                  Duration(
+                                                    milliseconds:
+                                                        (snap
+                                                                    .duration
+                                                                    .inMilliseconds *
+                                                                frac)
+                                                            .round(),
+                                                  ),
+                                                ),
+                                              );
+                                              _scheduleAutoHideIfPlaying();
+                                            },
+                                            onHorizontalDragStart: (d) {
+                                              _autoHideTimer?.cancel();
+                                              updateScrub(d.localPosition.dx);
+                                            },
+                                            onHorizontalDragUpdate: (d) =>
+                                                updateScrub(d.localPosition.dx),
+                                            onHorizontalDragEnd: (_) =>
+                                                commitScrub(),
+                                            child: SizedBox(
+                                              height:
+                                                  widget.isFullscreenDarkroom
+                                                  ? 36
+                                                  : 28,
+                                              child: Center(
+                                                child: SizedBox(
+                                                  height: trackHeight,
+                                                  child: Stack(
+                                                    clipBehavior: Clip.none,
+                                                    alignment:
+                                                        Alignment.centerLeft,
+                                                    children: [
+                                                      // Track background
+                                                      ClipRRect(
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              2,
                                                             ),
-                                                        child:
-                                                            const SizedBox.expand(),
-                                                      ),
-                                                    ),
-                                                    // Buffered progress track
-                                                    if (bufferedProgress > 0)
-                                                      FractionallySizedBox(
-                                                        key: const ValueKey(
-                                                          'video_buffered_bar',
+                                                        child: ColoredBox(
+                                                          color: Colors.white
+                                                              .withValues(
+                                                                alpha: 0.22,
+                                                              ),
+                                                          child:
+                                                              const SizedBox.expand(),
                                                         ),
+                                                      ),
+                                                      // Buffered progress track
+                                                      if (bufferedProgress > 0)
+                                                        FractionallySizedBox(
+                                                          key: const ValueKey(
+                                                            'video_buffered_bar',
+                                                          ),
+                                                          widthFactor:
+                                                              bufferedProgress,
+                                                          child: ClipRRect(
+                                                            borderRadius:
+                                                                BorderRadius.circular(
+                                                                  2,
+                                                                ),
+                                                            child: ColoredBox(
+                                                              color: Colors
+                                                                  .white
+                                                                  .withValues(
+                                                                    alpha: 0.48,
+                                                                  ),
+                                                              child:
+                                                                  const SizedBox.expand(),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      // Played progress track
+                                                      FractionallySizedBox(
                                                         widthFactor:
-                                                            bufferedProgress,
+                                                            shownProgress,
                                                         child: ClipRRect(
                                                           borderRadius:
                                                               BorderRadius.circular(
                                                                 2,
                                                               ),
                                                           child: ColoredBox(
-                                                            color: Colors.white
-                                                                .withValues(
-                                                                  alpha: 0.48,
-                                                                ),
+                                                            color: dark
+                                                                .accentPrimary,
                                                             child:
                                                                 const SizedBox.expand(),
                                                           ),
                                                         ),
                                                       ),
-                                                    // Played progress track
-                                                    FractionallySizedBox(
-                                                      widthFactor:
-                                                          shownProgress,
-                                                      child: ClipRRect(
-                                                        borderRadius:
-                                                            BorderRadius.circular(
-                                                              2,
+                                                      // Scrub thumb dot
+                                                      Positioned(
+                                                        left:
+                                                            (barW *
+                                                                shownProgress) -
+                                                            thumbSize / 2,
+                                                        child: Container(
+                                                          width: thumbSize,
+                                                          height: thumbSize,
+                                                          decoration: BoxDecoration(
+                                                            color:
+                                                                dark.inkPrimary,
+                                                            shape:
+                                                                BoxShape.circle,
+                                                            border: Border.all(
+                                                              color: dark
+                                                                  .accentPrimary,
+                                                              width: 1.5,
                                                             ),
-                                                        child: ColoredBox(
-                                                          color: dark
-                                                              .accentPrimary,
-                                                          child:
-                                                              const SizedBox.expand(),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                    // Scrub thumb dot
-                                                    Positioned(
-                                                      left:
-                                                          (barW *
-                                                              shownProgress) -
-                                                          thumbSize / 2,
-                                                      child: Container(
-                                                        width: thumbSize,
-                                                        height: thumbSize,
-                                                        decoration: BoxDecoration(
-                                                          color:
-                                                              dark.inkPrimary,
-                                                          shape:
-                                                              BoxShape.circle,
-                                                          border: Border.all(
-                                                            color: dark
-                                                                .accentPrimary,
-                                                            width: 1.5,
                                                           ),
                                                         ),
                                                       ),
-                                                    ),
-                                                  ],
+                                                    ],
+                                                  ),
                                                 ),
                                               ),
                                             ),
-                                          ),
-                                        );
-                                      },
-                                    ),
+                                          );
+                                        },
+                                      ),
                                     Row(
                                       children: [
                                         _PlayerIconAction(
@@ -2634,18 +2983,48 @@ class _InlineVideoPlayerSurfaceState extends State<_InlineVideoPlayerSurface> {
                                           onTap: () => _togglePlayPause(snap),
                                         ),
                                         const SizedBox(width: 4),
-                                        Flexible(
-                                          child: Text(
-                                            '${_formatPlaybackDuration(shownPosition)} / ${_formatPlaybackDuration(snap.duration)}'
-                                            '${(!isTight && transferSpeed.isNotEmpty) ? ' · $transferSpeed' : ''}',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: type.metaMono.copyWith(
-                                              fontSize: 10.5,
-                                              color: dark.inkPrimary,
+                                        if (widget.isLive) ...[
+                                          Flexible(
+                                            child: _LiveStatusBadge(
+                                              key: const ValueKey(
+                                                'video_player_live_badge',
+                                              ),
+                                              viewerText: isTight
+                                                  ? ''
+                                                  : (transferSpeed.isNotEmpty
+                                                        ? transferSpeed
+                                                        : formatLiveViewerCount(
+                                                            widget
+                                                                .liveViewerCount,
+                                                          )),
                                             ),
                                           ),
-                                        ),
+                                          if (widget.onReconnectLive !=
+                                              null) ...[
+                                            const SizedBox(width: 4),
+                                            _DarkroomPillButton(
+                                              key: const ValueKey(
+                                                'video_live_reconnect_btn',
+                                              ),
+                                              icon: FLucideIcons.refreshCw,
+                                              label: isTight ? null : '追齐实时',
+                                              tooltip: '重连直播流并追齐最新画面',
+                                              onTap: widget.onReconnectLive!,
+                                            ),
+                                          ],
+                                        ] else
+                                          Flexible(
+                                            child: Text(
+                                              '${_formatPlaybackDuration(shownPosition)} / ${_formatPlaybackDuration(snap.duration)}'
+                                              '${(!isTight && transferSpeed.isNotEmpty) ? ' · $transferSpeed' : ''}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: type.metaMono.copyWith(
+                                                fontSize: 10.5,
+                                                color: dark.inkPrimary,
+                                              ),
+                                            ),
+                                          ),
                                         const Spacer(),
                                         if (widget.isFullscreenDarkroom) ...[
                                           _DarkroomPillButton(
@@ -2659,25 +3038,30 @@ class _InlineVideoPlayerSurfaceState extends State<_InlineVideoPlayerSurface> {
                                           ),
                                           const SizedBox(width: 5),
                                         ],
-                                        _DarkroomPillButton(
-                                          label: speedLabel,
-                                          tooltip: '切换倍速',
-                                          onTap: () {
-                                            final idx = _speeds.indexOf(
-                                              snap.playbackSpeed,
-                                            );
-                                            final next =
-                                                _speeds[(idx + 1) %
-                                                    _speeds.length];
-                                            unawaited(
-                                              widget.session.setPlaybackSpeed(
-                                                next,
-                                              ),
-                                            );
-                                            _scheduleAutoHideIfPlaying();
-                                          },
-                                        ),
-                                        const SizedBox(width: 4),
+                                        if (!widget.isLive) ...[
+                                          _DarkroomPillButton(
+                                            key: const ValueKey(
+                                              'video_speed_cycle_btn',
+                                            ),
+                                            label: speedLabel,
+                                            tooltip: '切换倍速',
+                                            onTap: () {
+                                              final idx = _speeds.indexOf(
+                                                snap.playbackSpeed,
+                                              );
+                                              final next =
+                                                  _speeds[(idx + 1) %
+                                                      _speeds.length];
+                                              unawaited(
+                                                widget.session.setPlaybackSpeed(
+                                                  next,
+                                                ),
+                                              );
+                                              _scheduleAutoHideIfPlaying();
+                                            },
+                                          ),
+                                          const SizedBox(width: 4),
+                                        ],
                                         _PlayerIconAction(
                                           icon: snap.isMuted
                                               ? FLucideIcons.volumeX
@@ -2724,7 +3108,7 @@ class _InlineVideoPlayerSurfaceState extends State<_InlineVideoPlayerSurface> {
                   ),
                   // 9. Quiet 2px bottom hairline progress + buffer bar when
                   //    controls are hidden (YouTube/Bilibili standard).
-                  if (!_controlsVisible)
+                  if (!_controlsVisible && !widget.isLive)
                     Positioned(
                       left: 0,
                       right: 0,
@@ -2906,6 +3290,55 @@ class _BottomRightPlayPill extends StatelessWidget {
               color: dark.inkPrimary,
               fontWeight: FontWeight.w500,
               height: 1.1,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Restrained editorial live badge (`● LIVE` + optional viewer/speed detail)
+/// using only existing `xuanQi` tokens (`accentPrimary` vermilion dot).
+class _LiveStatusBadge extends StatelessWidget {
+  const _LiveStatusBadge({this.viewerText = '', super.key});
+
+  final String viewerText;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = DejavuThemeTokens.xuanQi;
+    final type = DejavuTypography.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: dark.bgCanvas.withValues(alpha: 0.78),
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: dark.accentPrimary,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              viewerText.isNotEmpty ? 'LIVE · $viewerText' : 'LIVE',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.metaMono.copyWith(
+                fontSize: 10,
+                color: dark.inkPrimary,
+                fontWeight: FontWeight.w600,
+                height: 1.1,
+              ),
             ),
           ),
         ],

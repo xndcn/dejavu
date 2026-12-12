@@ -34,7 +34,9 @@ final class FileVideoMetadataCachePersistence
         final v = entry.value;
         if (v is! Map<String, Object?>) continue;
         final media = ResolvedVideoMedia.fromMetadataJson(v);
-        if (media != null && media.kind != ResolvedMediaKind.unavailable) {
+        if (media != null &&
+            media.kind != ResolvedMediaKind.unavailable &&
+            !media.isLiveKind) {
           result[entry.key] = media;
         }
       }
@@ -52,7 +54,10 @@ final class FileVideoMetadataCachePersistence
       await dir.create(recursive: true);
       final encoded = <String, Object?>{};
       for (final entry in entries.entries) {
-        if (entry.value.kind == ResolvedMediaKind.unavailable) continue;
+        if (entry.value.kind == ResolvedMediaKind.unavailable ||
+            entry.value.isLiveKind) {
+          continue;
+        }
         encoded[entry.key] = entry.value.toMetadataJson();
       }
       final target = File(p.join(dir.path, _filename));

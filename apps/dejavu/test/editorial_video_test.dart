@@ -1050,6 +1050,125 @@ void main() {
       expect(find.text('缓冲中 · 60% · 512 KB/s'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Live stream card renders LIVE badge, hides VOD scrub/speed controls in Live player mode, and transitions cleanly to compact offline archive card',
+    (tester) async {
+      var isOnline = true;
+      final openedExternal = <String>[];
+      final coordinator = ReaderVideoPlaybackCoordinator();
+      addTearDown(coordinator.dispose);
+
+      final resolver = VideoMediaResolver(
+        transport: _FakeHttpTransport((uri, headers, followRedirects) async {
+          if (uri.host == 'v.douyin.com') {
+            return (
+              statusCode: 302,
+              location:
+                  'https://webcast.amemv.com/douyin/webcast/reflow/7718410226793319206?sec_user_id=MS4wLjAB_demo',
+              body: '',
+              finalUrl: uri.toString(),
+            );
+          }
+          return (
+            statusCode: 200,
+            location: null,
+            body: jsonEncode({
+              'status_code': 0,
+              'data': {
+                'room': {
+                  'id_str': '7718410226793319206',
+                  'status': isOnline ? 2 : 4,
+                  'title': '深夜聊天室',
+                  'user_count': 312,
+                  'owner': {'nickname': '测试主播'},
+                  'stream_url': {
+                    'hls_pull_url':
+                        'https://pull-hls-l26.douyincdn.com/stage/live.m3u8',
+                  },
+                },
+              },
+            }),
+            finalUrl: uri.toString(),
+          );
+        }),
+      );
+      addTearDown(resolver.dispose);
+
+      final content = Content(<Block>[
+        TextBlock(const <Inline>[
+          TextRun(
+            '1- #在抖音，记录美好生活#【测试主播】正在直播，来和我一起支持Ta吧。复制下方链接，打开【抖音】，直接观看直播！ https://v.douyin.com/DEMO020/ :3pm',
+          ),
+        ]),
+      ]);
+      final env = ReaderVideoEnvironment(
+        resolver: resolver,
+        coordinator: coordinator,
+        onOpenExternalUrl: openedExternal.add,
+        sessionFactory: (uri, headers) =>
+            _FakeVideoSession(uri, headers, initialRatio: 9 / 16),
+      );
+
+      await tester.pumpWidget(
+        _wrapReader(
+          PostContentView(
+            content: content,
+            postId: 'p_live_1',
+            videoEnvironment: env,
+            onLocatePost: (_) {},
+            onOpenImage: (_, _) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Live card shows LIVE badge + viewer count + "观看直播" pill
+      expect(
+        find.byKey(const ValueKey('video_live_badge_video_p_live_1_0')),
+        findsOneWidget,
+      );
+      expect(find.text('LIVE · 312 人在看'), findsOneWidget);
+      expect(find.text('观看直播'), findsOneWidget);
+
+      // 2. Tap Watch Live -> Live Player Mode hides VOD scrub bar & speed cycle, shows LIVE badge + Reconnect
+      await tester.tap(
+        find.byKey(const ValueKey('video_stage_video_p_live_1_0')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('video_player_live_badge')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('video_live_reconnect_btn')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('video_scrub_bar')), findsNothing);
+      expect(find.byKey(const ValueKey('video_speed_cycle_btn')), findsNothing);
+
+      // 3. Simulate broadcast ended + click Reconnect -> degrades cleanly to compact offline archive card
+      isOnline = false;
+      await tester.tap(find.byKey(const ValueKey('video_live_reconnect_btn')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('video_live_offline_video_p_live_1_0')),
+        findsOneWidget,
+      );
+      expect(find.text('已下播'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('video_live_refresh_video_p_live_1_0')),
+        findsOneWidget,
+      );
+      expect(find.text('刷新'), findsOneWidget);
+
+      // Open external link works on offline archive card
+      await tester.tap(find.byTooltip('在原站查看主页或回放'));
+      await tester.pump();
+      expect(openedExternal, isNotEmpty);
+      await tester.pump(const Duration(seconds: 4));
+    },
+  );
 }
 
 final class _FailingInitSession extends _FakeVideoSession {

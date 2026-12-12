@@ -13,7 +13,7 @@ void main() {
       PageGuard.inspect(html).document,
       threadId: '1',
     ).posts;
-    expect(posts, hasLength(19));
+    expect(posts, hasLength(20));
     final results = <List<String>>[];
     for (final post in posts) {
       final content = post.content;
@@ -50,6 +50,7 @@ void main() {
       ['bilibiliVideo'], // 17 (残缺 BBCode 锚点)
       ['xiaohongshuNote'], // 18 (复制好文字，去【小红书】解锁完整内容~)
       ['xiaohongshuNote'], // 19 (存好这段口令，去【小红书】查看原文~)
+      ['douyinShort'], // 20 (抖音直播分享口令 tid=3480521 脱敏变体)
     ]);
 
     // Existing post 6 prose preserved
@@ -274,6 +275,52 @@ void main() {
         blockIndex: 2,
       );
       expect(yt, isNull);
+    },
+  );
+
+  test(
+    'recognizes Bilibili, Douyin, and Xiaohongshu live URLs & denoises live boilerplate',
+    () {
+      final biliLive = VideoShareRecognizer.recognize(
+        'https://live.bilibili.com/21452505?from=search',
+      )!;
+      expect(biliLive.kind, VideoShareKind.bilibiliLive);
+      expect(biliLive.videoId, '21452505');
+      expect(biliLive.uri.toString(), 'https://live.bilibili.com/21452505');
+
+      final dyWeb = VideoShareRecognizer.recognize(
+        'https://live.douyin.com/80017709309?enter_from=share',
+      )!;
+      expect(dyWeb.kind, VideoShareKind.douyinLive);
+      expect(dyWeb.videoId, '80017709309');
+
+      final dyReflow = VideoShareRecognizer.recognize(
+        'https://webcast.amemv.com/douyin/webcast/reflow/7718410226793319206?sec_user_id=MS4wLjAB_demo',
+      )!;
+      expect(dyReflow.kind, VideoShareKind.douyinLive);
+      expect(dyReflow.videoId, '7718410226793319206');
+      expect(dyReflow.uri.queryParameters['sec_user_id'], 'MS4wLjAB_demo');
+
+      final xhsLive = VideoShareRecognizer.recognize(
+        'https://www.xiaohongshu.com/livestream/569824912345678901?room_id=569824912345678901',
+      )!;
+      expect(xhsLive.kind, VideoShareKind.xiaohongshuLive);
+      expect(xhsLive.videoId, '569824912345678901');
+
+      // Douyin live share copywriting (tid=3480521 pattern) + user prefix commentary
+      final content = DiscuzContentParser.parseRawHtml(
+        '挺有意思的一场直播\n'
+        '1- #在抖音，记录美好生活#【测试主播】正在直播，来和我一起支持Ta吧。复制下方链接，打开【抖音】，直接观看直播！ '
+        '<a href="https://v.douyin.com/DEMO020/" target="_blank">https://v.douyin.com/DEMO020/</a> '
+        '<a class="__cf_email__" data-cfemail="01404143" href="/cdn-cgi/l/email-protection">[email protected]</a> :3pm',
+      ).content;
+      final block = content.blocks.single as TextBlock;
+      final proj = VideoShareRecognizer.projectTextBlock(block, blockIndex: 0)!;
+      expect(proj.shares, hasLength(1));
+      expect(proj.shares.single.fallbackAuthor, '测试主播');
+      expect(proj.shares.single.fallbackTitle, '测试主播 的直播间');
+      expect(proj.remainingLines, ['挺有意思的一场直播']);
+      expect(proj.shares.single.rawShareText, contains('正在直播'));
     },
   );
 }

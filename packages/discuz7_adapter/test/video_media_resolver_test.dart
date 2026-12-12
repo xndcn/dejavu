@@ -728,6 +728,382 @@ void main() {
       resolver.dispose();
     },
   );
+
+  test(
+    'Douyin short link landing on webcast reflow resolves liveStream & liveOffline with 30s TTL and zero disk persistence',
+    () async {
+      var roomStatus = 2; // 2 = live, 4 = ended
+      var reflowCalls = 0;
+      final transport = _FakeVideoTransport((
+        uri,
+        headers,
+        followRedirects,
+      ) async {
+        if (uri.host == 'v.douyin.com') {
+          expect(followRedirects, isFalse);
+          return (
+            statusCode: 302,
+            location:
+                'https://webcast.amemv.com/douyin/webcast/reflow/7718410226793319206?sec_user_id=MS4wLjAB_demo&utm_source=copy',
+            body: '',
+            finalUrl: uri.toString(),
+          );
+        }
+        if (uri.path == '/webcast/room/reflow/info/') {
+          reflowCalls++;
+          expect(uri.queryParameters['room_id'], '7718410226793319206');
+          expect(uri.queryParameters['sec_user_id'], 'MS4wLjAB_demo');
+          return (
+            statusCode: 200,
+            location: null,
+            body: jsonEncode({
+              'status_code': 0,
+              'data': {
+                'room': {
+                  'id_str': '7718410226793319206',
+                  'status': roomStatus,
+                  'title': '深夜聊天室',
+                  'user_count': 428,
+                  'owner': {'nickname': '测试主播'},
+                  'cover': {
+                    'url_list': ['https://p3-webcast.douyinpic.com/cover.jpg'],
+                  },
+                  'stream_url': {
+                    'hls_pull_url':
+                        'http://pull-hls-l26.douyincdn.com/stage/stream-demo.m3u8',
+                    'flv_pull_url': {
+                      'FULL_HD1':
+                          'http://pull-flv-l26.douyincdn.com/stage/stream-demo.flv',
+                    },
+                    'live_core_sdk_data': {
+                      'pull_data': {
+                        'stream_data': jsonEncode({
+                          'data': {
+                            'origin': {
+                              'main': {
+                                'hls':
+                                    'https://pull-hls-l26.douyincdn.com/stage/origin.m3u8',
+                                'flv':
+                                    'https://pull-flv-l26.douyincdn.com/stage/origin.flv',
+                              },
+                            },
+                          },
+                        }),
+                      },
+                    },
+                  },
+                },
+              },
+            }),
+            finalUrl: uri.toString(),
+          );
+        }
+        return (statusCode: 404, location: null, body: '', finalUrl: '$uri');
+      });
+
+      final saved = <String, ResolvedVideoMedia>{};
+      final persistence = _InMemoryMetadataPersistence(saved);
+      var now = DateTime.utc(2026, 12, 13, 10, 0, 0);
+      final resolver = VideoMediaResolver(
+        transport: transport,
+        persistence: persistence,
+        clock: () => now,
+      );
+      final share = ProjectedVideoShare(
+        share: VideoShareRecognizer.recognize('https://v.douyin.com/DEMO020/')!,
+        sourceBlockIndex: 0,
+      );
+
+      final live = await resolver.resolve(share, resolveStream: true);
+      expect(live.platform, ResolvedVideoPlatform.douyin);
+      expect(live.kind, ResolvedMediaKind.liveStream);
+      expect(live.isLiveStream, isTrue);
+      expect(live.isPlayableVideo, isTrue);
+      expect(live.title, '深夜聊天室');
+      expect(live.author, '测试主播');
+      expect(live.liveViewerCount, 428);
+      expect(
+        live.streamUrl,
+        'https://pull-hls-l26.douyincdn.com/stage/stream-demo.m3u8',
+      );
+      expect(live.backupStreamUrls, isNotEmpty);
+      expect(live.candidateStreamUrls.first, endsWith('.m3u8'));
+
+      // Within 30s TTL -> cached in memory without new network call
+      now = now.add(const Duration(seconds: 15));
+      final cached = await resolver.resolve(share, resolveStream: true);
+      expect(cached.kind, ResolvedMediaKind.liveStream);
+      expect(reflowCalls, 1);
+
+      // After 30s TTL -> refreshes room status and transitions to liveOffline
+      roomStatus = 4;
+      now = now.add(const Duration(seconds: 20));
+      final offline = await resolver.resolve(share, resolveStream: false);
+      expect(offline.kind, ResolvedMediaKind.liveOffline);
+      expect(offline.isPlayableVideo, isFalse);
+      expect(offline.streamUrl, isNull);
+      expect(reflowCalls, 2);
+
+      // Dispose persists only durable VOD metadata, never ephemeral live status
+      resolver.dispose();
+      expect(saved, isEmpty);
+    },
+  );
+
+  test(
+    'Bilibili live room resolves online HLS/FLV streams via get_info + getRoomPlayInfo and offline room cleanly',
+    () async {
+      final transport = _FakeVideoTransport((
+        uri,
+        headers,
+        followRedirects,
+      ) async {
+        if (uri.path == '/room/v1/Room/get_info') {
+          final id = uri.queryParameters['room_id'];
+          if (id == '666') {
+            return (
+              statusCode: 200,
+              location: null,
+              body: jsonEncode({
+                'code': 0,
+                'data': {
+                  'room_id': 666001,
+                  'uid': 1001,
+                  'live_status': 1,
+                  'title': '星际争霸实况',
+                  'online': 12800,
+                  'user_cover': 'http://i0.hdslb.com/bfs/live/cover666.jpg',
+                },
+              }),
+              finalUrl: uri.toString(),
+            );
+          }
+          return (
+            statusCode: 200,
+            location: null,
+            body: jsonEncode({
+              'code': 0,
+              'data': {
+                'room_id': 21452505,
+                'uid': 2002,
+                'live_status': 0,
+                'title': '晚间选秀赛',
+                'online': 0,
+                'user_cover': 'https://i0.hdslb.com/bfs/live/offline.jpg',
+              },
+            }),
+            finalUrl: uri.toString(),
+          );
+        }
+        if (uri.path == '/live_user/v1/Master/info') {
+          return (
+            statusCode: 200,
+            location: null,
+            body: jsonEncode({
+              'code': 0,
+              'data': {
+                'info': {'uname': '黄旭东'},
+              },
+            }),
+            finalUrl: uri.toString(),
+          );
+        }
+        if (uri.path == '/xlive/web-room/v2/index/getRoomPlayInfo') {
+          expect(uri.queryParameters['room_id'], '666001');
+          return (
+            statusCode: 200,
+            location: null,
+            body: jsonEncode({
+              'code': 0,
+              'data': {
+                'live_status': 1,
+                'playurl_info': {
+                  'playurl': {
+                    'stream': [
+                      {
+                        'protocol_name': 'http_hls',
+                        'format': [
+                          {
+                            'format_name': 'fmp4',
+                            'codec': [
+                              {
+                                'codec_name': 'avc',
+                                'base_url': '/live-bvc/avc/index.m3u8',
+                                'url_info': [
+                                  {
+                                    'host': 'https://d1.bilivideo.com',
+                                    'extra': '?token=abc',
+                                  },
+                                ],
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                      {
+                        'protocol_name': 'http_stream',
+                        'format': [
+                          {
+                            'format_name': 'flv',
+                            'codec': [
+                              {
+                                'codec_name': 'avc',
+                                'base_url': '/live-bvc/avc/stream.flv',
+                                'url_info': [
+                                  {
+                                    'host': 'https://d2.bilivideo.com',
+                                    'extra': '?token=def',
+                                  },
+                                ],
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+            }),
+            finalUrl: uri.toString(),
+          );
+        }
+        return (statusCode: 404, location: null, body: '', finalUrl: '$uri');
+      });
+
+      final resolver = VideoMediaResolver(transport: transport);
+      final onlineShare = ProjectedVideoShare(
+        share: VideoShareRecognizer.recognize('https://live.bilibili.com/666')!,
+        sourceBlockIndex: 0,
+      );
+      final online = await resolver.resolve(onlineShare, resolveStream: true);
+      expect(online.platform, ResolvedVideoPlatform.bilibili);
+      expect(online.kind, ResolvedMediaKind.liveStream);
+      expect(online.title, '星际争霸实况');
+      expect(online.author, '黄旭东');
+      expect(online.liveViewerCount, 12800);
+      expect(
+        online.streamUrl,
+        'https://d1.bilivideo.com/live-bvc/avc/index.m3u8?token=abc',
+      );
+      expect(
+        online.backupStreamUrls,
+        contains('https://d2.bilivideo.com/live-bvc/avc/stream.flv?token=def'),
+      );
+      expect(
+        online.streamHeaders['Referer'],
+        'https://live.bilibili.com/666001',
+      );
+
+      final offlineShare = ProjectedVideoShare(
+        share: VideoShareRecognizer.recognize(
+          'https://live.bilibili.com/21452505',
+        )!,
+        sourceBlockIndex: 1,
+      );
+      final offline = await resolver.resolve(offlineShare, resolveStream: true);
+      expect(offline.kind, ResolvedMediaKind.liveOffline);
+      expect(offline.isPlayableVideo, isFalse);
+      expect(offline.title, '晚间选秀赛');
+      expect(offline.coverUrl, 'https://i0.hdslb.com/bfs/live/offline.jpg');
+      resolver.dispose();
+    },
+  );
+
+  test(
+    'Xiaohongshu livestream rejects recommendation-polluted nextRoomInfo & paid rooms while playing valid public rooms',
+    () async {
+      final transport = _FakeVideoTransport((
+        uri,
+        headers,
+        followRedirects,
+      ) async {
+        if (uri.path.endsWith('/569824910001')) {
+          // Offline room whose SSR contains unrelated nextRoomInfo recommendation
+          return (
+            statusCode: 200,
+            location: null,
+            body:
+                '<html><script>window.__INITIAL_STATE__={"liveStream":{'
+                '"roomData":{"roomInfo":{"roomId":"569824910001","roomTitle":"已结束的手工直播","status":3,"monetizeType":0,'
+                '"hostInfo":{"nickname":"手工老师"},"roomCover":"https://ci.xiaohongshu.com/c1.jpg"},'
+                '"nextRoomInfo":{"roomId":"569824999999","roomTitle":"推荐的陌生主播","status":2,'
+                '"pullConfig":{"hlsUrl":"https://live-hls.xhscdn.com/live/569824999999.m3u8"}}}}}</script></html>',
+            finalUrl: uri.toString(),
+          );
+        }
+        if (uri.path.endsWith('/569824910002')) {
+          // Paid/restricted room (monetizeType != 0)
+          return (
+            statusCode: 200,
+            location: null,
+            body:
+                '<html><script>window.__INITIAL_STATE__={"liveStream":{'
+                '"roomData":{"roomInfo":{"roomId":"569824910002","roomTitle":"付费课程直播","status":2,"monetizeType":1,'
+                '"hostInfo":{"nickname":"讲师"}}}}}</script></html>',
+            finalUrl: uri.toString(),
+          );
+        }
+        // Valid public live room 569824910003
+        return (
+          statusCode: 200,
+          location: null,
+          body:
+              '<html><script>window.__INITIAL_STATE__={"liveStream":{'
+              '"roomData":{"roomInfo":{"roomId":"569824910003","roomTitle":"周末咖啡拉花","status":2,"monetizeType":0,'
+              '"onlineCount":89,"hostInfo":{"nickname":"咖啡师"},'
+              '"roomCover":"https://ci.xiaohongshu.com/coffee.jpg",'
+              '"pullConfig":{"hlsUrl":"http://live-hls.xhscdn.com/live/569824910003.m3u8",'
+              '"flvUrl":"http://live-flv.xhscdn.com/live/569824910003.flv"}}}}}</script></html>',
+          finalUrl: uri.toString(),
+        );
+      });
+      final resolver = VideoMediaResolver(transport: transport);
+
+      final ended = await resolver.resolve(
+        ProjectedVideoShare(
+          share: VideoShareRecognizer.recognize(
+            'https://www.xiaohongshu.com/livestream/569824910001',
+          )!,
+          sourceBlockIndex: 0,
+        ),
+        resolveStream: true,
+      );
+      expect(ended.kind, ResolvedMediaKind.liveOffline);
+      expect(ended.streamUrl, isNull);
+      expect(ended.title, '已结束的手工直播');
+
+      final paid = await resolver.resolve(
+        ProjectedVideoShare(
+          share: VideoShareRecognizer.recognize(
+            'https://www.xiaohongshu.com/livestream/569824910002',
+          )!,
+          sourceBlockIndex: 1,
+        ),
+        resolveStream: true,
+      );
+      expect(paid.kind, ResolvedMediaKind.unavailable);
+      expect(paid.noteReason, contains('付费'));
+
+      final publicLive = await resolver.resolve(
+        ProjectedVideoShare(
+          share: VideoShareRecognizer.recognize(
+            'https://www.xiaohongshu.com/livestream/569824910003',
+          )!,
+          sourceBlockIndex: 2,
+        ),
+        resolveStream: true,
+      );
+      expect(publicLive.kind, ResolvedMediaKind.liveStream);
+      expect(publicLive.isPlayableVideo, isTrue);
+      expect(
+        publicLive.streamUrl,
+        'https://live-hls.xhscdn.com/live/569824910003.m3u8',
+      );
+      expect(publicLive.liveViewerCount, 89);
+      resolver.dispose();
+    },
+  );
 }
 
 final class _InMemoryMetadataPersistence
