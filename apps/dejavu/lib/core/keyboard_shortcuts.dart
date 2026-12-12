@@ -218,6 +218,10 @@ class _DejavuKeyboardShortcutsLayerState
           false) {
         return true;
       }
+      if (ref.read(readerKeyboardHandleProvider).handleVideoEscape?.call() ??
+          false) {
+        return true;
+      }
       if (ref.read(activeNavTabProvider) == 1 &&
           (ref
                   .read(intelligenceHubKeyboardHandleProvider)

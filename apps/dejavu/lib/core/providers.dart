@@ -23,6 +23,7 @@ import 'forum_image_store.dart';
 import 'image_save_service.dart';
 import 'network_policy_monitor.dart';
 import 'settings_state.dart';
+import 'video_metadata_cache.dart';
 
 /// Forum search context used by the shared feed when browsing an author's topics.
 typedef MemberTopics = ({String userId, String username, String? searchPath});
@@ -146,6 +147,7 @@ final class AppDependencies {
     ForumImageStore? imageStore,
     this.attachmentService,
     NetworkPolicyMonitor? networkPolicy,
+    VideoMediaResolver? videoMediaResolver,
     ImageSaveService? imageSaveService,
     ProfileStatsStore? profileStatsStore,
     CollectionsStore? collectionsStore,
@@ -158,6 +160,7 @@ final class AppDependencies {
        imageStore = imageStore ?? ForumImageStore(null),
        networkPolicy = networkPolicy ?? NetworkPolicyMonitor(),
        _imageSaveService = imageSaveService,
+       videoMediaResolver = videoMediaResolver ?? VideoMediaResolver(),
        storageInspector = StorageInspector(database),
        profileStatsStore =
            profileStatsStore ??
@@ -203,6 +206,7 @@ final class AppDependencies {
   final ForumImageStore imageStore;
   final ForumAttachmentService? attachmentService;
   final NetworkPolicyMonitor networkPolicy;
+  final VideoMediaResolver videoMediaResolver;
   final ImageSaveService? _imageSaveService;
   late final ImageSaveService imageSaveService =
       _imageSaveService ?? ImageSaveService(imageStore);
@@ -251,10 +255,12 @@ final class AppDependencies {
 
     Directory? avatarDir;
     var imageDir = Directory(p.join(supportDir.path, 'post_images'));
+    var videoMetaDir = Directory(p.join(supportDir.path, 'video_meta'));
     try {
       final cacheDir = await getApplicationCacheDirectory();
       avatarDir = Directory(p.join(cacheDir.path, 'avatars'));
       imageDir = Directory(p.join(cacheDir.path, 'post_images'));
+      videoMetaDir = Directory(p.join(cacheDir.path, 'video_meta'));
     } catch (error, stackTrace) {
       FlutterError.reportError(
         FlutterErrorDetails(exception: error, stack: stackTrace),
@@ -267,6 +273,10 @@ final class AppDependencies {
       cookieHeader: forumCookieHeader,
     );
     await images.initialize();
+    final videoResolver = VideoMediaResolver(
+      persistence: FileVideoMetadataCachePersistence(videoMetaDir),
+    );
+    await videoResolver.initialize();
     await initializeBoardDirectory(repository, prefs);
     final deps = AppDependencies(
       debugHub: hub,
@@ -289,6 +299,7 @@ final class AppDependencies {
         onSessionExpired: adapter.notifySessionExpired,
       ),
       networkPolicy: NetworkPolicyMonitor()..start(),
+      videoMediaResolver: videoResolver,
       prefs: prefs,
       secretStore: PlatformSecretStore(),
       supportDirPath: supportDir.path,
@@ -313,6 +324,7 @@ final class AppDependencies {
     networkPolicy.dispose();
     imageStore.dispose();
     attachmentService?.dispose();
+    videoMediaResolver.dispose();
   }
 
   /// Creates a fresh [LlmProvider] from current settings (caller owns `close()`).

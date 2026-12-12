@@ -1,0 +1,1502 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:forum_core/forum_core.dart';
+
+import 'video_share_recognizer.dart';
+
+/// Platform identity for resolved external media.
+/// Thrown when a video metadata or stream resolution request is cancelled.
+final class VideoResolutionCancelledException implements Exception {
+  const VideoResolutionCancelledException();
+}
+
+/// Mutable [ForumCancellation] controller used by video cards and callers.
+final class VideoCancellationToken implements ForumCancellation {
+  bool _cancelled = false;
+  final List<void Function()> _listeners = <void Function()>[];
+
+  @override
+  bool get isCancelled => _cancelled;
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    final copy = List<void Function()>.of(_listeners);
+    _listeners.clear();
+    for (final listener in copy) {
+      listener();
+    }
+  }
+
+  @override
+  void Function() addListener(void Function() listener) {
+    if (_cancelled) {
+      listener();
+      return () {};
+    }
+    _listeners.add(listener);
+    return () => _listeners.remove(listener);
+  }
+}
+
+enum ResolvedVideoPlatform { bilibili, douyin, xiaohongshu, directVideo }
+
+/// Classification of the resolved destination so non-video shares (e.g.
+/// Xiaohongshu normal photo notes or Douyin image albums) degrade honestly
+/// instead of rendering a broken video player.
+enum ResolvedMediaKind { video, imageNote, unavailable }
+
+/// Resolved metadata and optional playable media stream for one shared URL.
+final class ResolvedVideoMedia {
+  const ResolvedVideoMedia({
+    required this.sourceUrl,
+    required this.canonicalUrl,
+    required this.platform,
+    required this.kind,
+    required this.resolvedAt,
+    this.title,
+    this.author,
+    this.coverUrl,
+    this.durationSeconds,
+    this.width,
+    this.height,
+    this.streamUrl,
+    this.backupStreamUrls = const <String>[],
+    this.streamHeaders = const <String, String>{},
+    this.mediaId,
+    this.noteReason,
+  });
+
+  final String sourceUrl;
+  final String canonicalUrl;
+  final ResolvedVideoPlatform platform;
+  final ResolvedMediaKind kind;
+  final DateTime resolvedAt;
+  final String? title;
+  final String? author;
+  final String? coverUrl;
+  final int? durationSeconds;
+  final int? width;
+  final int? height;
+  final String? streamUrl;
+  final List<String> backupStreamUrls;
+  final Map<String, String> streamHeaders;
+  final String? mediaId;
+  final String? noteReason;
+
+  /// Ordered list of candidate playable stream URLs (primary followed by backups).
+  List<String> get candidateStreamUrls => <String>[
+    if (streamUrl != null && streamUrl!.isNotEmpty) streamUrl!,
+    for (final u in backupStreamUrls)
+      if (u.isNotEmpty && u != streamUrl) u,
+  ];
+  double? get aspectRatio {
+    final w = width;
+    final h = height;
+    if (w == null || h == null || w <= 0 || h <= 0) return null;
+    return w / h;
+  }
+
+  bool get isPlayableVideo =>
+      kind == ResolvedMediaKind.video &&
+      streamUrl != null &&
+      streamUrl!.isNotEmpty;
+
+  bool get isMetadataFresh =>
+      DateTime.now().difference(resolvedAt) < const Duration(hours: 6);
+
+  /// Stream URLs from Bilibili / Douyin / Xiaohongshu CDNs carry short-lived
+  /// signatures; refresh stream URLs older than 20 minutes on play.
+  bool get isStreamFresh =>
+      isPlayableVideo &&
+      DateTime.now().difference(resolvedAt) < const Duration(minutes: 20);
+
+  Map<String, Object?> toMetadataJson() => <String, Object?>{
+    'sourceUrl': sourceUrl,
+    'canonicalUrl': canonicalUrl,
+    'platform': platform.name,
+    'kind': kind.name,
+    'resolvedAt': resolvedAt.toUtc().toIso8601String(),
+    'title': ?title,
+    'author': ?author,
+    'coverUrl': ?coverUrl,
+    'durationSeconds': ?durationSeconds,
+    'width': ?width,
+    'height': ?height,
+    'mediaId': ?mediaId,
+    'noteReason': ?noteReason,
+  };
+
+  static ResolvedVideoMedia? fromMetadataJson(Map<String, Object?> json) {
+    final sourceUrl = json['sourceUrl'];
+    final canonicalUrl = json['canonicalUrl'];
+    final platformName = json['platform'];
+    final kindName = json['kind'];
+    final resolvedAtStr = json['resolvedAt'];
+    if (sourceUrl is! String ||
+        canonicalUrl is! String ||
+        platformName is! String ||
+        kindName is! String ||
+        resolvedAtStr is! String) {
+      return null;
+    }
+    final platform = ResolvedVideoPlatform.values
+        .where((e) => e.name == platformName)
+        .firstOrNull;
+    final kind = ResolvedMediaKind.values
+        .where((e) => e.name == kindName)
+        .firstOrNull;
+    final resolvedAt = DateTime.tryParse(resolvedAtStr);
+    if (platform == null || kind == null || resolvedAt == null) return null;
+    return ResolvedVideoMedia(
+      sourceUrl: sourceUrl,
+      canonicalUrl: canonicalUrl,
+      platform: platform,
+      kind: kind,
+      resolvedAt: resolvedAt,
+      title: json['title'] as String?,
+      author: json['author'] as String?,
+      coverUrl: json['coverUrl'] as String?,
+      durationSeconds: (json['durationSeconds'] as num?)?.toInt(),
+      width: (json['width'] as num?)?.toInt(),
+      height: (json['height'] as num?)?.toInt(),
+      mediaId: json['mediaId'] as String?,
+      noteReason: json['noteReason'] as String?,
+    );
+  }
+
+  ResolvedVideoMedia copyWith({
+    String? canonicalUrl,
+    ResolvedMediaKind? kind,
+    DateTime? resolvedAt,
+    String? title,
+    String? author,
+    String? coverUrl,
+    int? durationSeconds,
+    int? width,
+    int? height,
+    String? streamUrl,
+    List<String>? backupStreamUrls,
+    Map<String, String>? streamHeaders,
+    String? mediaId,
+    String? noteReason,
+  }) => ResolvedVideoMedia(
+    sourceUrl: sourceUrl,
+    canonicalUrl: canonicalUrl ?? this.canonicalUrl,
+    platform: platform,
+    kind: kind ?? this.kind,
+    resolvedAt: resolvedAt ?? this.resolvedAt,
+    title: title ?? this.title,
+    author: author ?? this.author,
+    coverUrl: coverUrl ?? this.coverUrl,
+    durationSeconds: durationSeconds ?? this.durationSeconds,
+    width: width ?? this.width,
+    height: height ?? this.height,
+    streamUrl: streamUrl ?? this.streamUrl,
+    backupStreamUrls: backupStreamUrls ?? this.backupStreamUrls,
+    streamHeaders: streamHeaders ?? this.streamHeaders,
+    mediaId: mediaId ?? this.mediaId,
+    noteReason: noteReason ?? this.noteReason,
+  );
+}
+
+/// Optional persistent metadata cache hook (keyed by share sourceUrl) so video
+/// titles, covers, durations, and aspect ratios survive process restarts.
+abstract interface class VideoMetadataCachePersistence {
+  Future<Map<String, ResolvedVideoMedia>> loadAll();
+  Future<void> saveAll(Map<String, ResolvedVideoMedia> entries);
+}
+
+/// Abstract transport used by [VideoMediaResolver] so production Dio and
+/// offline unit tests share the exact same parsing logic without network IO.
+abstract interface class VideoHttpTransport {
+  Future<({int statusCode, String? location, String body, String finalUrl})>
+  get(
+    Uri uri, {
+    required Map<String, String> headers,
+    bool followRedirects = true,
+    ForumCancellation? cancellation,
+  });
+
+  void close();
+}
+
+/// Default [Dio]-backed transport for [VideoMediaResolver].
+///
+/// Manually follows redirect chains when [followRedirects] is true so cookies
+/// set by intermediate redirects (e.g., Xiaohongshu `xhslink.cn` -> `xiaohongshu.com`
+/// `acw_tc` / `abRequestId`) are preserved and forwarded to subsequent hops.
+final class DioVideoHttpTransport implements VideoHttpTransport {
+  DioVideoHttpTransport({Dio? dio})
+    : _ownsDio = dio == null,
+      _dio =
+          dio ??
+          Dio(
+            BaseOptions(
+              connectTimeout: const Duration(seconds: 10),
+              receiveTimeout: const Duration(seconds: 15),
+              responseType: ResponseType.plain,
+              validateStatus: (_) => true,
+            ),
+          );
+
+  final Dio _dio;
+  final bool _ownsDio;
+  final Map<String, Map<String, String>> _sessionCookies =
+      <String, Map<String, String>>{};
+
+  String _cookieBucketKey(Uri uri) {
+    final host = uri.host.toLowerCase();
+    if (host == 'xiaohongshu.com' || host.endsWith('.xiaohongshu.com')) {
+      return 'xiaohongshu.com';
+    }
+    return host;
+  }
+
+  void _captureCookies(Uri uri, Headers responseHeaders) {
+    final setCookies = responseHeaders['set-cookie'];
+    if (setCookies == null || setCookies.isEmpty) return;
+    final bucket = _sessionCookies.putIfAbsent(
+      _cookieBucketKey(uri),
+      () => <String, String>{},
+    );
+    for (final raw in setCookies) {
+      final firstPart = raw.split(';').first.trim();
+      final eq = firstPart.indexOf('=');
+      if (eq <= 0) continue;
+      final name = firstPart.substring(0, eq).trim();
+      final value = firstPart.substring(eq + 1).trim();
+      if (name.isNotEmpty) {
+        bucket[name] = value;
+      }
+    }
+  }
+
+  String? _mergedCookieHeader(Uri uri, String? explicitCookie) {
+    final bucket = _sessionCookies[_cookieBucketKey(uri)];
+    if (bucket == null || bucket.isEmpty) return explicitCookie;
+    final merged = <String, String>{...bucket};
+    if (explicitCookie != null && explicitCookie.isNotEmpty) {
+      for (final part in explicitCookie.split(';')) {
+        final trimmed = part.trim();
+        final eq = trimmed.indexOf('=');
+        if (eq <= 0) continue;
+        merged[trimmed.substring(0, eq).trim()] = trimmed
+            .substring(eq + 1)
+            .trim();
+      }
+    }
+    return merged.entries.map((e) => '${e.key}=${e.value}').join('; ');
+  }
+
+  @override
+  Future<({int statusCode, String? location, String body, String finalUrl})>
+  get(
+    Uri uri, {
+    required Map<String, String> headers,
+    bool followRedirects = true,
+    ForumCancellation? cancellation,
+  }) async {
+    if (cancellation?.isCancelled ?? false) {
+      throw const VideoResolutionCancelledException();
+    }
+    final cancelToken = CancelToken();
+    final removeListener = cancellation?.addListener(() {
+      if (!cancelToken.isCancelled) {
+        cancelToken.cancel('cancelled');
+      }
+    });
+    try {
+      var currentUri = uri;
+      final maxHops = followRedirects ? 6 : 0;
+      for (var hop = 0; hop <= maxHops; hop++) {
+        if (cancellation?.isCancelled ?? false) {
+          throw const VideoResolutionCancelledException();
+        }
+        final reqHeaders = Map<String, String>.of(headers);
+        final mergedCookie = _mergedCookieHeader(
+          currentUri,
+          reqHeaders['Cookie'] ?? reqHeaders['cookie'],
+        );
+        if (mergedCookie != null && mergedCookie.isNotEmpty) {
+          reqHeaders['Cookie'] = mergedCookie;
+        }
+        final response = await _dio.getUri<String>(
+          currentUri,
+          cancelToken: cancelToken,
+          options: Options(
+            headers: reqHeaders,
+            followRedirects: false,
+            maxRedirects: 0,
+            responseType: ResponseType.plain,
+            validateStatus: (_) => true,
+          ),
+        );
+        _captureCookies(currentUri, response.headers);
+        final status = response.statusCode ?? 0;
+        final location = response.headers.value('location');
+        if (followRedirects &&
+            status >= 300 &&
+            status < 400 &&
+            location != null &&
+            location.isNotEmpty &&
+            hop < maxHops) {
+          currentUri = currentUri.resolve(location);
+          continue;
+        }
+        return (
+          statusCode: status,
+          location: location,
+          body: response.data ?? '',
+          finalUrl: currentUri.toString(),
+        );
+      }
+      return (
+        statusCode: 0,
+        location: null,
+        body: '',
+        finalUrl: currentUri.toString(),
+      );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel ||
+          (cancellation?.isCancelled ?? false)) {
+        throw const VideoResolutionCancelledException();
+      }
+      rethrow;
+    } finally {
+      removeListener?.call();
+    }
+  }
+
+  @override
+  void close() {
+    _sessionCookies.clear();
+    if (_ownsDio) {
+      _dio.close(force: true);
+    }
+  }
+}
+
+/// Client-side, login-free media metadata & playable stream resolver for
+/// Bilibili, Douyin, Xiaohongshu, and direct video URLs.
+///
+/// - Lightweight metadata mode (`resolveStream: false`) fetches cover, title,
+///   author, duration, and natural aspect ratio for B1-B contact-sheet layout
+///   without requesting video stream URLs until playback starts (except where
+///   the single SSR/Feed payload already contains the stream).
+/// - Playback mode (`resolveStream: true`) resolves direct MP4 stream URLs
+///   plus required HTTP headers (e.g., Bilibili `Referer`).
+/// - Deduplicates concurrent in-flight lookups and caches results in memory.
+class VideoMediaResolver {
+  VideoMediaResolver({
+    VideoHttpTransport? transport,
+    DateTime Function()? clock,
+    int maxCacheEntries = 240,
+    VideoMetadataCachePersistence? persistence,
+  }) : _transport = transport ?? DioVideoHttpTransport(),
+       _clock = clock ?? DateTime.now,
+       _maxCacheEntries = maxCacheEntries,
+       _persistence = persistence;
+
+  static const String desktopUserAgent =
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  static const String mobileUserAgent =
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+  static const String iosSafariUserAgent =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) '
+      'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 '
+      'Mobile/15E148 Safari/604.1';
+
+  static final RegExp _bvidInUrl = RegExp(r'(BV[0-9A-Za-z]{10})');
+  static final RegExp _aidInUrl = RegExp(r'/video/av(\d+)');
+  static final RegExp _douyinIdInUrl = RegExp(
+    r'/(?:share/)?(?:video|note|slides)/(\d{15,20})',
+  );
+  static final RegExp _ogTitleRe = RegExp(
+    r'''<meta[^>]+(?:property|name)=["']og:title["'][^>]+content=["']([^"']+)["']''',
+    caseSensitive: false,
+  );
+  static final RegExp _ogImageRe = RegExp(
+    r'''<meta[^>]+(?:property|name)=["']og:image["'][^>]+content=["']([^"']+)["']''',
+    caseSensitive: false,
+  );
+  static final RegExp _ogVideoRe = RegExp(
+    r'''<meta[^>]+(?:property|name)=["']og:video["'][^>]+content=["']([^"']+)["']''',
+    caseSensitive: false,
+  );
+  static final RegExp _ogTypeRe = RegExp(
+    r'''<meta[^>]+(?:property|name)=["']og:type["'][^>]+content=["']([^"']+)["']''',
+    caseSensitive: false,
+  );
+
+  final VideoHttpTransport _transport;
+  final DateTime Function() _clock;
+  final int _maxCacheEntries;
+  final VideoMetadataCachePersistence? _persistence;
+  Timer? _persistDebounce;
+  final Map<String, ResolvedVideoMedia> _cache = <String, ResolvedVideoMedia>{};
+  final Map<String, Future<ResolvedVideoMedia>> _inFlightMeta =
+      <String, Future<ResolvedVideoMedia>>{};
+  final Map<String, Future<ResolvedVideoMedia>> _inFlightStream =
+      <String, Future<ResolvedVideoMedia>>{};
+
+  String? _biliCookieHeader;
+  Future<String?>? _biliCookieFuture;
+
+  /// Returns a cached snapshot immediately if available, or `null`.
+  ResolvedVideoMedia? peekCached(String sourceUrl) => _cache[sourceUrl];
+
+  /// Hydrates cached metadata from [VideoMetadataCachePersistence] at startup.
+  Future<void> initialize() async {
+    final p = _persistence;
+    if (p == null) return;
+    try {
+      final loaded = await p.loadAll();
+      for (final entry in loaded.entries) {
+        if (entry.value.kind != ResolvedMediaKind.unavailable) {
+          _cache.putIfAbsent(entry.key, () => entry.value);
+        }
+      }
+      while (_cache.length > _maxCacheEntries) {
+        _cache.remove(_cache.keys.first);
+      }
+    } catch (_) {
+      // Corrupt or missing cache starts clean.
+    }
+  }
+
+  /// Resolves lightweight metadata (and playable stream when [resolveStream]
+  /// is true) for [share].
+  Future<ResolvedVideoMedia> resolve(
+    ProjectedVideoShare share, {
+    bool resolveStream = false,
+    ForumCancellation? cancellation,
+  }) async {
+    if (cancellation?.isCancelled ?? false) {
+      throw const VideoResolutionCancelledException();
+    }
+    final key = share.cacheKey;
+    // Direct video URL needs zero extra resolution.
+    if (share.directStreamUrl != null &&
+        share.platformHint == VideoPlatform.directVideo) {
+      final direct = ResolvedVideoMedia(
+        sourceUrl: key,
+        canonicalUrl: share.directStreamUrl!,
+        platform: ResolvedVideoPlatform.directVideo,
+        kind: ResolvedMediaKind.video,
+        resolvedAt: _clock(),
+        title: share.fallbackTitle ?? '直链视频',
+        coverUrl: share.thumbnailUrl,
+        streamUrl: share.directStreamUrl,
+      );
+      _putCache(key, direct);
+      return direct;
+    }
+
+    final cached = _cache[key];
+    if (cached != null && cached.kind != ResolvedMediaKind.unavailable) {
+      if (!resolveStream && cached.isMetadataFresh) return cached;
+      if (resolveStream &&
+          (cached.kind != ResolvedMediaKind.video || cached.isStreamFresh)) {
+        return cached;
+      }
+    }
+
+    final map = resolveStream ? _inFlightStream : _inFlightMeta;
+    final existing = map[key];
+    if (existing != null) {
+      return existing;
+    }
+
+    final future = _resolveUncached(
+      share,
+      resolveStream: resolveStream,
+      cachedMeta: cached,
+      cancellation: cancellation,
+    );
+    map[key] = future;
+    try {
+      final result = await future;
+      if (result.kind != ResolvedMediaKind.unavailable) {
+        _putCache(key, result);
+      }
+      return result;
+    } finally {
+      if (identical(map[key], future)) {
+        unawaited(map.remove(key));
+      }
+    }
+  }
+
+  Future<ResolvedVideoMedia> _resolveUncached(
+    ProjectedVideoShare share, {
+    required bool resolveStream,
+    required ResolvedVideoMedia? cachedMeta,
+    required ForumCancellation? cancellation,
+  }) async {
+    switch (share.share.kind) {
+      case VideoShareKind.bilibiliVideo || VideoShareKind.bilibiliShort:
+        return _resolveBilibili(
+          share,
+          resolveStream: resolveStream,
+          cachedMeta: cachedMeta,
+          cancellation: cancellation,
+        );
+      case VideoShareKind.douyinVideo || VideoShareKind.douyinShort:
+        return _resolveDouyin(share, cancellation: cancellation);
+      case VideoShareKind.xiaohongshuNote:
+        return _resolveXiaohongshu(share, cancellation: cancellation);
+    }
+  }
+
+  Future<ResolvedVideoMedia> _resolveBilibili(
+    ProjectedVideoShare share, {
+    required bool resolveStream,
+    required ResolvedVideoMedia? cachedMeta,
+    required ForumCancellation? cancellation,
+  }) async {
+    final sourceUrl = share.cacheKey;
+    var canonicalUri = share.share.uri;
+    var bvid = share.share.videoId?.startsWith('BV') == true
+        ? share.share.videoId
+        : null;
+    var aid = share.share.videoId?.startsWith('av') == true
+        ? share.share.videoId!.substring(2)
+        : null;
+
+    if (bvid == null &&
+        aid == null &&
+        share.share.kind == VideoShareKind.bilibiliShort) {
+      final hop = await _resolveRedirectOnce(
+        share.share.uri,
+        userAgent: desktopUserAgent,
+        cancellation: cancellation,
+      );
+      if (hop != null) {
+        canonicalUri = hop;
+        bvid = _bvidInUrl.firstMatch(hop.toString())?.group(1);
+        aid = _aidInUrl.firstMatch(hop.path)?.group(1);
+      }
+    }
+
+    if (bvid == null && aid == null) {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: canonicalUri.toString(),
+        platform: ResolvedVideoPlatform.bilibili,
+        kind: ResolvedMediaKind.unavailable,
+        resolvedAt: _clock(),
+        title: share.fallbackTitle ?? 'Bilibili 链接',
+        noteReason: '未能解析视频编号（可能为直播/专栏/动态链接）',
+      );
+    }
+
+    // 1. Fetch public view API for metadata + cid + dimension (with buvid3
+    // cookie + m.bilibili.com SSR fallback when api.bilibili.com throttles
+    // or blocks unauthenticated requests).
+    final biliCookie = await _ensureBiliCookie(cancellation);
+    final apiHeaders = <String, String>{
+      'User-Agent': desktopUserAgent,
+      'Referer': 'https://www.bilibili.com/',
+      'Origin': 'https://www.bilibili.com',
+      'Accept': 'application/json, text/plain, */*',
+      'Accept-Language': 'zh-CN,zh;q=0.9',
+      'Cookie': ?biliCookie,
+    };
+    final viewUri = bvid != null
+        ? Uri.https('api.bilibili.com', '/x/web-interface/view', {'bvid': bvid})
+        : Uri.https('api.bilibili.com', '/x/web-interface/view', {'aid': aid!});
+    Map<String, Object?>? data;
+    try {
+      final viewResp = await _transport.get(
+        viewUri,
+        headers: apiHeaders,
+        cancellation: cancellation,
+      );
+      final viewJson = _tryDecodeJsonMap(viewResp.body);
+      final rawData = viewJson?['data'];
+      if (viewJson != null &&
+          viewJson['code'] == 0 &&
+          rawData is Map<String, Object?>) {
+        data = rawData;
+      }
+    } on VideoResolutionCancelledException {
+      rethrow;
+    } catch (_) {
+      // Fall through to mobile SSR fallback below.
+    }
+
+    String? ssrStreamUrl;
+    if (data == null && bvid != null) {
+      final ssr = await _resolveBilibiliMobileSsr(
+        bvid,
+        cancellation: cancellation,
+      );
+      if (ssr != null) {
+        data = ssr.viewInfo;
+        ssrStreamUrl = ssr.streamUrl;
+      }
+    }
+
+    if (data == null) {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: bvid != null
+            ? 'https://www.bilibili.com/video/$bvid'
+            : canonicalUri.toString(),
+        platform: ResolvedVideoPlatform.bilibili,
+        kind: ResolvedMediaKind.unavailable,
+        resolvedAt: _clock(),
+        title: share.fallbackTitle ?? bvid ?? 'Bilibili 视频',
+        mediaId: bvid ?? (aid != null ? 'av$aid' : null),
+        noteReason: '视频暂不可用或触发站点风控，可重试或原站打开',
+      );
+    }
+
+    final resolvedBvid = (data['bvid'] as String?) ?? bvid;
+    final cid = _resolveBiliCid(data, canonicalUri.queryParameters['p']);
+    final title = (data['title'] as String?)?.trim();
+    final owner = data['owner'] is Map<String, Object?>
+        ? (data['owner']! as Map<String, Object?>)['name'] as String?
+        : null;
+    final rawPic = (data['pic'] as String?)?.trim();
+    final coverUrl = rawPic == null || rawPic.isEmpty
+        ? null
+        : rawPic.startsWith('http://')
+        ? rawPic.replaceFirst('http://', 'https://')
+        : rawPic;
+    final duration = (data['duration'] as num?)?.toInt();
+    final dim = data['dimension'] is Map<String, Object?>
+        ? data['dimension']! as Map<String, Object?>
+        : null;
+    final rotate = (dim?['rotate'] as num?)?.toInt() ?? 0;
+    final rawW = (dim?['width'] as num?)?.toInt();
+    final rawH = (dim?['height'] as num?)?.toInt();
+    final width = (rotate == 90 || rotate == 270) ? rawH : rawW;
+    final height = (rotate == 90 || rotate == 270) ? rawW : rawH;
+    final canonicalUrl = resolvedBvid != null
+        ? 'https://www.bilibili.com/video/$resolvedBvid'
+        : canonicalUri.toString();
+
+    String? streamUrl = cachedMeta?.isStreamFresh == true
+        ? cachedMeta!.streamUrl
+        : ssrStreamUrl;
+    var streamHeaders = const <String, String>{
+      'User-Agent': desktopUserAgent,
+      'Referer': 'https://www.bilibili.com/',
+    };
+
+    if (resolveStream &&
+        streamUrl == null &&
+        resolvedBvid != null &&
+        cid != null) {
+      for (final params in <Map<String, String>>[
+        {
+          'bvid': resolvedBvid,
+          'cid': cid.toString(),
+          'qn': '64',
+          'fnval': '1',
+          'platform': 'html5',
+          'high_quality': '1',
+        },
+        {
+          'bvid': resolvedBvid,
+          'cid': cid.toString(),
+          'qn': '32',
+          'fnval': '1',
+          'platform': 'html5',
+        },
+      ]) {
+        try {
+          final playUri = Uri.https(
+            'api.bilibili.com',
+            '/x/player/playurl',
+            params,
+          );
+          final playResp = await _transport.get(
+            playUri,
+            headers: apiHeaders,
+            cancellation: cancellation,
+          );
+          final playJson = _tryDecodeJsonMap(playResp.body);
+          final pData = playJson?['data'];
+          if (pData is Map<String, Object?>) {
+            final durl = pData['durl'];
+            if (durl is List<Object?> && durl.isNotEmpty) {
+              final first = durl.first;
+              if (first is Map<String, Object?>) {
+                final u = first['url'] as String?;
+                if (u != null && u.isNotEmpty) {
+                  streamUrl = u;
+                  break;
+                }
+              }
+            }
+          }
+        } on VideoResolutionCancelledException {
+          rethrow;
+        } catch (_) {
+          // Try next fallback quality / mobile SSR.
+        }
+      }
+
+      if (streamUrl == null) {
+        final ssr = await _resolveBilibiliMobileSsr(
+          resolvedBvid,
+          cancellation: cancellation,
+        );
+        if (ssr?.streamUrl != null) {
+          streamUrl = ssr!.streamUrl;
+          streamHeaders = const <String, String>{
+            'User-Agent': mobileUserAgent,
+            'Referer': 'https://m.bilibili.com/',
+          };
+        }
+      }
+    }
+
+    return ResolvedVideoMedia(
+      sourceUrl: sourceUrl,
+      canonicalUrl: canonicalUrl,
+      platform: ResolvedVideoPlatform.bilibili,
+      kind: ResolvedMediaKind.video,
+      resolvedAt: _clock(),
+      title: (title != null && title.isNotEmpty) ? title : share.fallbackTitle,
+      author: owner ?? share.fallbackAuthor,
+      coverUrl: coverUrl,
+      durationSeconds: duration,
+      width: width,
+      height: height,
+      streamUrl: streamUrl,
+      streamHeaders: streamHeaders,
+      mediaId: resolvedBvid,
+    );
+  }
+
+  Future<String?> _ensureBiliCookie(ForumCancellation? cancellation) async {
+    if (_biliCookieHeader != null) return _biliCookieHeader;
+    final pending = _biliCookieFuture;
+    if (pending != null) return pending;
+    final future = () async {
+      try {
+        final resp = await _transport.get(
+          Uri.https('api.bilibili.com', '/x/frontend/finger/spi'),
+          headers: const <String, String>{
+            'User-Agent': desktopUserAgent,
+            'Referer': 'https://www.bilibili.com/',
+          },
+          cancellation: cancellation,
+        );
+        final jsonMap = _tryDecodeJsonMap(resp.body);
+        final d = jsonMap?['data'];
+        if (d is Map<String, Object?>) {
+          final b3 = d['b_3'] as String?;
+          final b4 = d['b_4'] as String?;
+          if (b3 != null && b3.isNotEmpty) {
+            _biliCookieHeader = (b4 != null && b4.isNotEmpty)
+                ? 'buvid3=$b3; buvid4=$b4'
+                : 'buvid3=$b3';
+          }
+        }
+      } on VideoResolutionCancelledException {
+        rethrow;
+      } catch (_) {
+        // Best-effort; proceed without cookie.
+      }
+      return _biliCookieHeader;
+    }();
+    _biliCookieFuture = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_biliCookieFuture, future)) {
+        _biliCookieFuture = null;
+      }
+    }
+  }
+
+  Future<({Map<String, Object?> viewInfo, String? streamUrl})?>
+  _resolveBilibiliMobileSsr(
+    String bvid, {
+    required ForumCancellation? cancellation,
+  }) async {
+    try {
+      final resp = await _transport.get(
+        Uri.https('m.bilibili.com', '/video/$bvid'),
+        headers: const <String, String>{
+          'User-Agent': mobileUserAgent,
+          'Accept-Language': 'zh-CN,zh;q=0.9',
+        },
+        cancellation: cancellation,
+      );
+      final state = extractInitialStateJson(resp.body);
+      final video = state?['video'];
+      if (video is! Map<String, Object?>) return null;
+      final viewInfo = video['viewInfo'];
+      if (viewInfo is! Map<String, Object?> ||
+          (viewInfo['title'] as String?)?.trim().isEmpty != false) {
+        return null;
+      }
+      String? streamUrl;
+      final playUrlInfo = video['playUrlInfo'];
+      if (playUrlInfo is List<Object?> && playUrlInfo.isNotEmpty) {
+        final first = playUrlInfo.first;
+        if (first is Map<String, Object?>) {
+          final u = first['url'] as String?;
+          if (u != null && u.isNotEmpty) {
+            streamUrl = u;
+          }
+        }
+      }
+      return (viewInfo: viewInfo, streamUrl: streamUrl);
+    } on VideoResolutionCancelledException {
+      rethrow;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  int? _resolveBiliCid(Map<String, Object?> data, String? pParam) {
+    final pageIndex = int.tryParse(pParam ?? '') ?? 1;
+    final pages = data['pages'];
+    if (pages is List<Object?> && pageIndex >= 1 && pageIndex <= pages.length) {
+      final entry = pages[pageIndex - 1];
+      if (entry is Map<String, Object?> && entry['cid'] is num) {
+        return (entry['cid']! as num).toInt();
+      }
+    }
+    final cid = data['cid'];
+    return cid is num ? cid.toInt() : null;
+  }
+
+  Future<ResolvedVideoMedia> _resolveDouyin(
+    ProjectedVideoShare share, {
+    required ForumCancellation? cancellation,
+  }) async {
+    final sourceUrl = share.cacheKey;
+    var canonicalUri = share.share.uri;
+    var awemeId = share.share.videoId;
+    var isImagePost = false;
+
+    if (awemeId == null && share.share.kind == VideoShareKind.douyinShort) {
+      final hop = await _resolveRedirectOnce(
+        share.share.uri,
+        userAgent: mobileUserAgent,
+        cancellation: cancellation,
+      );
+      if (hop != null) {
+        canonicalUri = hop;
+        final path = hop.path.toLowerCase();
+        if (path.contains('/note/') || path.contains('/slides/')) {
+          isImagePost = true;
+        }
+        awemeId = _douyinIdInUrl.firstMatch(hop.path)?.group(1);
+      }
+    }
+
+    if (awemeId == null) {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: canonicalUri.toString(),
+        platform: ResolvedVideoPlatform.douyin,
+        kind: isImagePost
+            ? ResolvedMediaKind.imageNote
+            : ResolvedMediaKind.unavailable,
+        resolvedAt: _clock(),
+        title: share.fallbackTitle ?? '抖音分享',
+        author: share.fallbackAuthor,
+        noteReason: isImagePost ? '该分享为抖音图文/图集，非视频' : '未能解析抖音作品 ID',
+      );
+    }
+
+    final cleanCanonical = isImagePost
+        ? 'https://www.douyin.com/note/$awemeId'
+        : 'https://www.douyin.com/video/$awemeId';
+
+    // Query Douyin mobile feed endpoints (primary + fallback host), no cookies.
+    const hosts = <String>['api5-normal-c-hl.amemv.com', 'aweme.snssdk.com'];
+    Map<String, Object?>? aweme;
+    for (final host in hosts) {
+      final feedUri = Uri.https(host, '/aweme/v1/feed/', {
+        'aweme_id': awemeId,
+        'aid': '1128',
+      });
+      try {
+        final resp = await _transport.get(
+          feedUri,
+          headers: const <String, String>{
+            'User-Agent': mobileUserAgent,
+            'Accept-Language': 'zh-CN,zh;q=0.9',
+          },
+          cancellation: cancellation,
+        );
+        final jsonMap = _tryDecodeJsonMap(resp.body);
+        final list = jsonMap?['aweme_list'];
+        if (list is List<Object?>) {
+          for (final item in list) {
+            if (item is Map<String, Object?> &&
+                item['aweme_id']?.toString() == awemeId) {
+              aweme = item;
+              break;
+            }
+          }
+        }
+        if (aweme != null) break;
+      } on VideoResolutionCancelledException {
+        rethrow;
+      } catch (_) {
+        // Fall through to backup host.
+      }
+    }
+    if (aweme == null) {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: cleanCanonical,
+        platform: ResolvedVideoPlatform.douyin,
+        kind: isImagePost
+            ? ResolvedMediaKind.imageNote
+            : ResolvedMediaKind.unavailable,
+        resolvedAt: _clock(),
+        title: share.fallbackTitle ?? '抖音短视频',
+        author: share.fallbackAuthor,
+        mediaId: awemeId,
+        noteReason: isImagePost ? '抖音图文作品' : '视频暂不可用或需原站查看',
+      );
+    }
+
+    final awemeType = (aweme['aweme_type'] as num?)?.toInt();
+    final images = aweme['images'];
+    final hasImageAlbum =
+        isImagePost ||
+        awemeType == 68 ||
+        (images is List<Object?> && images.isNotEmpty);
+
+    final desc = (aweme['desc'] as String?)?.trim();
+    final authorMap = aweme['author'] is Map<String, Object?>
+        ? aweme['author']! as Map<String, Object?>
+        : null;
+    final nickname = (authorMap?['nickname'] as String?)?.trim();
+
+    if (hasImageAlbum) {
+      String? firstImg;
+      if (images is List<Object?> && images.isNotEmpty) {
+        final first = images.first;
+        if (first is Map<String, Object?>) {
+          final urls = first['url_list'];
+          if (urls is List<Object?> && urls.isNotEmpty && urls.last is String) {
+            firstImg = urls.last! as String;
+          }
+        }
+      }
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: 'https://www.douyin.com/note/$awemeId',
+        platform: ResolvedVideoPlatform.douyin,
+        kind: ResolvedMediaKind.imageNote,
+        resolvedAt: _clock(),
+        title: (desc != null && desc.isNotEmpty) ? desc : share.fallbackTitle,
+        author: nickname ?? share.fallbackAuthor,
+        coverUrl: firstImg,
+        mediaId: awemeId,
+        noteReason: '抖音图文/图集作品，非视频',
+      );
+    }
+
+    final video = aweme['video'] is Map<String, Object?>
+        ? aweme['video']! as Map<String, Object?>
+        : const <String, Object?>{};
+    final durationMs = (video['duration'] as num?)?.toInt();
+    final durationSec = durationMs == null ? null : (durationMs / 1000).round();
+    final width = (video['width'] as num?)?.toInt();
+    final height = (video['height'] as num?)?.toInt();
+    final coverUrl =
+        _firstUrlListEntry(video['origin_cover']) ??
+        _firstUrlListEntry(video['cover']);
+    final streamUrl = _pickBestDouyinStream(video);
+
+    return ResolvedVideoMedia(
+      sourceUrl: sourceUrl,
+      canonicalUrl: cleanCanonical,
+      platform: ResolvedVideoPlatform.douyin,
+      kind: streamUrl != null
+          ? ResolvedMediaKind.video
+          : ResolvedMediaKind.unavailable,
+      resolvedAt: _clock(),
+      title: (desc != null && desc.isNotEmpty) ? desc : share.fallbackTitle,
+      author: nickname ?? share.fallbackAuthor,
+      coverUrl: coverUrl,
+      durationSeconds: durationSec,
+      width: width,
+      height: height,
+      streamUrl: streamUrl,
+      streamHeaders: const <String, String>{'User-Agent': mobileUserAgent},
+      mediaId: awemeId,
+      noteReason: streamUrl == null ? '未提取到可播放视频流' : null,
+    );
+  }
+
+  String? _pickBestDouyinStream(Map<String, Object?> video) {
+    // Prefer H.264 highest-bitrate stream for broadest hardware/software codec
+    // support across Android MediaCodec and Linux FFmpeg/VAAPI; fall back to
+    // play_addr_h264 / play_addr / highest bit_rate entry.
+    final bitRates = video['bit_rate'];
+    if (bitRates is List<Object?> && bitRates.isNotEmpty) {
+      final parsed = <({int bitrate, bool isH265, String url})>[];
+      for (final item in bitRates) {
+        if (item is! Map<String, Object?>) continue;
+        final url = _firstUrlListEntry(item['play_addr']);
+        if (url == null) continue;
+        final br = (item['bit_rate'] as num?)?.toInt() ?? 0;
+        final isH265 = (item['is_h265'] as num?)?.toInt() == 1;
+        parsed.add((bitrate: br, isH265: isH265, url: _dewatermarkDouyin(url)));
+      }
+      final h264 = parsed.where((e) => !e.isH265).toList()
+        ..sort((a, b) => b.bitrate.compareTo(a.bitrate));
+      if (h264.isNotEmpty) return h264.first.url;
+      final h264Addr = _firstUrlListEntry(video['play_addr_h264']);
+      if (h264Addr != null) return _dewatermarkDouyin(h264Addr);
+      parsed.sort((a, b) => b.bitrate.compareTo(a.bitrate));
+      if (parsed.isNotEmpty) return parsed.first.url;
+    }
+
+    final fallback =
+        _firstUrlListEntry(video['play_addr_h264']) ??
+        _firstUrlListEntry(video['play_addr']);
+    return fallback == null ? null : _dewatermarkDouyin(fallback);
+  }
+
+  String _dewatermarkDouyin(String url) => url
+      .replaceFirst('/playwm/', '/play/')
+      .replaceFirst('ratio=720p', 'ratio=1080p');
+
+  Future<ResolvedVideoMedia> _resolveXiaohongshu(
+    ProjectedVideoShare share, {
+    required ForumCancellation? cancellation,
+  }) async {
+    final sourceUrl = share.cacheKey;
+    var landingUri = share.share.uri;
+
+    if (share.share.uri.host == 'xhslink.com' ||
+        share.share.uri.host == 'xhslink.cn') {
+      final hop = await _resolveRedirectOnce(
+        share.share.uri,
+        userAgent: mobileUserAgent,
+        cancellation: cancellation,
+      );
+      if (hop != null) {
+        landingUri = hop;
+      }
+    }
+
+    // Check query param hint `type=normal` vs `type=video` when present.
+    final typeHint = landingUri.queryParameters['type']?.toLowerCase();
+
+    // Build a multi-UA + path fallback ladder:
+    // 1. Mobile Chrome on landing URL (standard mobile H5 SSR with __INITIAL_STATE__)
+    // 2. iPhone Safari on landing URL (bypasses Android-specific sec walls on some IPs)
+    // 3. Direct short-link follow with Safari UA (refreshes fresh xsec_token if first hop was flagged)
+    // 4. `/explore/` <-> `/discovery/item/` path mirror with Safari UA
+    final candidates = <({Uri uri, String ua})>[
+      (uri: landingUri, ua: mobileUserAgent),
+      (uri: landingUri, ua: iosSafariUserAgent),
+      if (share.share.uri.host == 'xhslink.com' ||
+          share.share.uri.host == 'xhslink.cn')
+        (uri: share.share.uri, ua: iosSafariUserAgent),
+      if (landingUri.path.startsWith('/explore/'))
+        (
+          uri: landingUri.replace(
+            path: landingUri.path.replaceFirst('/explore/', '/discovery/item/'),
+          ),
+          ua: iosSafariUserAgent,
+        ),
+    ];
+
+    var lastHtml = '';
+    Map<String, Object?>? stateJson;
+    Map<String, Object?>? noteData;
+
+    for (final attempt in candidates) {
+      final resp = await _transport.get(
+        attempt.uri,
+        headers: <String, String>{
+          'User-Agent': attempt.ua,
+          'Accept':
+              'text/html,application/xhtml+xml,application/xml;q=0.9,'
+              'image/avif,image/webp,*/*;q=0.8',
+          'Accept-Language': 'zh-CN,zh;q=0.9',
+          'Upgrade-Insecure-Requests': '1',
+        },
+        cancellation: cancellation,
+      );
+      lastHtml = resp.body;
+      final parsedState = extractInitialStateJson(resp.body);
+      if (parsedState != null) {
+        final parsedNote = _findXhsNoteData(parsedState);
+        if (parsedNote != null) {
+          stateJson = parsedState;
+          noteData = parsedNote;
+          break;
+        }
+      }
+      // Even without __INITIAL_STATE__, check if og:video is directly embedded.
+      if (_ogVideoRe.hasMatch(resp.body)) {
+        break;
+      }
+    }
+
+    // Fallback to OpenGraph meta tags (og:video / og:image / og:title) when
+    // __INITIAL_STATE__ is absent or redirected on login-gated paths.
+    if (stateJson == null || noteData == null) {
+      final ogVid = _ogVideoRe.firstMatch(lastHtml)?.group(1)?.trim();
+      final ogImg = _ogImageRe.firstMatch(lastHtml)?.group(1)?.trim();
+      final ogTitle = _ogTitleRe.firstMatch(lastHtml)?.group(1)?.trim();
+      final ogType = _ogTypeRe.firstMatch(lastHtml)?.group(1)?.toLowerCase();
+      if (ogVid != null && ogVid.startsWith('http')) {
+        final normalizedStream = ogVid.startsWith('http://')
+            ? ogVid.replaceFirst('http://', 'https://')
+            : ogVid;
+        final normalizedCover = ogImg != null && ogImg.startsWith('http://')
+            ? ogImg.replaceFirst('http://', 'https://')
+            : ogImg;
+        return ResolvedVideoMedia(
+          sourceUrl: sourceUrl,
+          canonicalUrl: _cleanXhsCanonical(landingUri),
+          platform: ResolvedVideoPlatform.xiaohongshu,
+          kind: ResolvedMediaKind.video,
+          resolvedAt: _clock(),
+          title: (ogTitle != null && ogTitle.isNotEmpty)
+              ? ogTitle.replaceFirst(RegExp(r'\s*[-－—]\s*小红书$'), '').trim()
+              : (share.fallbackTitle ?? '小红书视频'),
+          coverUrl: normalizedCover,
+          streamUrl: normalizedStream,
+          streamHeaders: const <String, String>{
+            'User-Agent': mobileUserAgent,
+            'Referer': 'https://www.xiaohongshu.com/',
+          },
+        );
+      }
+      final isNormal =
+          typeHint == 'normal' ||
+          (ogType != null && !ogType.contains('video') && ogImg != null);
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: _cleanXhsCanonical(landingUri),
+        platform: ResolvedVideoPlatform.xiaohongshu,
+        kind: isNormal
+            ? ResolvedMediaKind.imageNote
+            : ResolvedMediaKind.unavailable,
+        resolvedAt: _clock(),
+        title: (ogTitle != null && ogTitle.isNotEmpty)
+            ? ogTitle.replaceFirst(RegExp(r'\s*[-－—]\s*小红书$'), '').trim()
+            : (share.fallbackTitle ?? '小红书笔记'),
+        coverUrl: ogImg != null && ogImg.startsWith('http://')
+            ? ogImg.replaceFirst('http://', 'https://')
+            : ogImg,
+        noteReason: isNormal ? '小红书图文笔记，非视频' : '页面触发登录校验，可重试或点击原站打开',
+      );
+    }
+    final noteType = (noteData['type'] as String?)?.toLowerCase() ?? typeHint;
+    final title = (noteData['title'] as String?)?.trim();
+    final desc = (noteData['desc'] as String?)?.trim();
+    final displayTitle = (title != null && title.isNotEmpty)
+        ? title
+        : (desc != null && desc.isNotEmpty)
+        ? desc.split('\n').first.trim()
+        : share.fallbackTitle;
+    final user = noteData['user'] is Map<String, Object?>
+        ? noteData['user']! as Map<String, Object?>
+        : null;
+    final author =
+        (user?['nickName'] as String?)?.trim() ??
+        (user?['nickname'] as String?)?.trim();
+    final noteId = noteData['noteId'] as String?;
+
+    String? coverUrl;
+    int? width;
+    int? height;
+    final imageList = noteData['imageList'];
+    if (imageList is List<Object?> && imageList.isNotEmpty) {
+      final first = imageList.first;
+      if (first is Map<String, Object?>) {
+        final rawCover =
+            (first['url'] as String?) ?? (first['urlDefault'] as String?);
+        if (rawCover != null && rawCover.isNotEmpty) {
+          coverUrl = rawCover.startsWith('http://')
+              ? rawCover.replaceFirst('http://', 'https://')
+              : rawCover;
+        }
+        width = (first['width'] as num?)?.toInt();
+        height = (first['height'] as num?)?.toInt();
+      }
+    }
+
+    if (noteType != 'video') {
+      return ResolvedVideoMedia(
+        sourceUrl: sourceUrl,
+        canonicalUrl: _cleanXhsCanonical(landingUri, noteId: noteId),
+        platform: ResolvedVideoPlatform.xiaohongshu,
+        kind: ResolvedMediaKind.imageNote,
+        resolvedAt: _clock(),
+        title: displayTitle ?? '小红书图文笔记',
+        author: author,
+        coverUrl: coverUrl,
+        width: width,
+        height: height,
+        mediaId: noteId,
+        noteReason: '小红书图文笔记，非视频',
+      );
+    }
+
+    final video = noteData['video'] is Map<String, Object?>
+        ? noteData['video']! as Map<String, Object?>
+        : null;
+    final capa = video?['capa'] is Map<String, Object?>
+        ? video!['capa']! as Map<String, Object?>
+        : null;
+    final duration = (capa?['duration'] as num?)?.toInt();
+    final media = video?['media'] is Map<String, Object?>
+        ? video!['media']! as Map<String, Object?>
+        : null;
+    final stream = media?['stream'] is Map<String, Object?>
+        ? media!['stream']! as Map<String, Object?>
+        : null;
+
+    final candidatesUrls = <String>[];
+    void addStreamUrl(String? raw) {
+      if (raw == null || raw.isEmpty) return;
+      final https = raw.startsWith('http://')
+          ? raw.replaceFirst('http://', 'https://')
+          : raw;
+      if (!candidatesUrls.contains(https)) {
+        candidatesUrls.add(https);
+      }
+    }
+
+    for (final codec in const <String>['h264', 'h265']) {
+      final list = stream?[codec];
+      if (list is List<Object?> && list.isNotEmpty) {
+        for (final item in list) {
+          if (item is! Map<String, Object?>) continue;
+          final master = item['masterUrl'] as String?;
+          if (master != null && master.isNotEmpty) {
+            addStreamUrl(master);
+            width ??= (item['width'] as num?)?.toInt();
+            height ??= (item['height'] as num?)?.toInt();
+          }
+          final backups = item['backupUrls'];
+          if (backups is List<Object?>) {
+            for (final b in backups) {
+              if (b is String && b.isNotEmpty) {
+                addStreamUrl(b);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Also fallback to consumer.originVideoKey direct CDN URL if stream list is empty.
+    if (candidatesUrls.isEmpty) {
+      final consumer = video?['consumer'] is Map<String, Object?>
+          ? video!['consumer']! as Map<String, Object?>
+          : null;
+      final originKey = consumer?['originVideoKey'] as String?;
+      if (originKey != null && originKey.isNotEmpty) {
+        addStreamUrl('https://sns-video-bd.xhscdn.com/$originKey');
+      }
+    }
+
+    final streamUrl = candidatesUrls.isNotEmpty ? candidatesUrls.first : null;
+    final backupUrls = candidatesUrls.length > 1
+        ? List<String>.unmodifiable(candidatesUrls.sublist(1))
+        : const <String>[];
+
+    return ResolvedVideoMedia(
+      sourceUrl: sourceUrl,
+      canonicalUrl: _cleanXhsCanonical(landingUri, noteId: noteId),
+      platform: ResolvedVideoPlatform.xiaohongshu,
+      kind: streamUrl != null
+          ? ResolvedMediaKind.video
+          : ResolvedMediaKind.unavailable,
+      resolvedAt: _clock(),
+      title: displayTitle ?? '小红书视频',
+      author: author,
+      coverUrl: coverUrl,
+      durationSeconds: duration,
+      width: width,
+      height: height,
+      streamUrl: streamUrl,
+      backupStreamUrls: backupUrls,
+      streamHeaders: const <String, String>{
+        'User-Agent': mobileUserAgent,
+        'Referer': 'https://www.xiaohongshu.com/',
+      },
+      mediaId: noteId,
+      noteReason: streamUrl == null ? '未提取到可播放视频流' : null,
+    );
+  }
+
+  /// Extracts `window.__INITIAL_STATE__ = {...}` using brace depth matching
+  /// so nested objects or `</script>` tags never truncate early, and replaces
+  /// JS `undefined` literals with JSON `null`.
+  static Map<String, Object?>? extractInitialStateJson(String html) {
+    const marker = 'window.__INITIAL_STATE__';
+    final markerIdx = html.indexOf(marker);
+    if (markerIdx < 0) return null;
+    final braceStart = html.indexOf('{', markerIdx + marker.length);
+    if (braceStart < 0) return null;
+
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+    var end = -1;
+    for (var i = braceStart; i < html.length; i++) {
+      final ch = html.codeUnitAt(i);
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch == 0x5C /* \ */ ) {
+          escaped = true;
+        } else if (ch == 0x22 /* " */ ) {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch == 0x22 /* " */ ) {
+        inString = true;
+      } else if (ch == 0x7B /* { */ ) {
+        depth++;
+      } else if (ch == 0x7D /* } */ ) {
+        depth--;
+        if (depth == 0) {
+          end = i + 1;
+          break;
+        }
+      }
+    }
+    if (end < 0) return null;
+
+    final rawJson = html
+        .substring(braceStart, end)
+        .replaceAllMapped(RegExp(r':\s*undefined(?=[,}\]])'), (_) => ':null')
+        .replaceAllMapped(
+          RegExp(r'([\[,])\s*undefined(?=[,\]])'),
+          (m) => '${m[1]}null',
+        );
+    return _tryDecodeJsonMap(rawJson);
+  }
+
+  static Map<String, Object?>? _findXhsNoteData(Map<String, Object?> state) {
+    final outer = state['noteData'];
+    if (outer is Map<String, Object?>) {
+      final data = outer['data'];
+      if (data is Map<String, Object?> &&
+          data['noteData'] is Map<String, Object?>) {
+        return data['noteData']! as Map<String, Object?>;
+      }
+      if (outer['noteId'] != null) return outer;
+    }
+    final note = state['note'];
+    if (note is Map<String, Object?>) {
+      final detailMap = note['noteDetailMap'];
+      if (detailMap is Map<String, Object?> && detailMap.isNotEmpty) {
+        final first = detailMap.values.first;
+        if (first is Map<String, Object?> &&
+            first['note'] is Map<String, Object?>) {
+          return first['note']! as Map<String, Object?>;
+        }
+      }
+    }
+    return null;
+  }
+
+  String _cleanXhsCanonical(Uri uri, {String? noteId}) {
+    if (noteId != null && noteId.isNotEmpty) {
+      return 'https://www.xiaohongshu.com/discovery/item/$noteId';
+    }
+    return uri.replace(query: '').toString().replaceFirst(RegExp(r'\?$'), '');
+  }
+
+  Future<Uri?> _resolveRedirectOnce(
+    Uri uri, {
+    required String userAgent,
+    required ForumCancellation? cancellation,
+  }) async {
+    final resp = await _transport.get(
+      uri,
+      headers: <String, String>{
+        'User-Agent': userAgent,
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+      },
+      followRedirects: false,
+      cancellation: cancellation,
+    );
+    final loc = resp.location;
+    if (loc != null && loc.isNotEmpty) {
+      return uri.resolve(loc);
+    }
+    return Uri.tryParse(resp.finalUrl);
+  }
+
+  static String? _firstUrlListEntry(Object? holder) {
+    if (holder is! Map<String, Object?>) return null;
+    final list = holder['url_list'];
+    if (list is! List<Object?> || list.isEmpty) return null;
+    for (final entry in list) {
+      if (entry is String && entry.startsWith('http')) {
+        return entry;
+      }
+    }
+    return null;
+  }
+
+  static Map<String, Object?>? _tryDecodeJsonMap(String body) {
+    if (body.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(body);
+      return decoded is Map<String, Object?> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _putCache(String key, ResolvedVideoMedia value) {
+    _cache.remove(key);
+    _cache[key] = value;
+    while (_cache.length > _maxCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+    _schedulePersist();
+  }
+
+  void _schedulePersist() {
+    final p = _persistence;
+    if (p == null) return;
+    _persistDebounce?.cancel();
+    _persistDebounce = Timer(const Duration(milliseconds: 600), () {
+      final snapshot = Map<String, ResolvedVideoMedia>.of(_cache);
+      unawaited(p.saveAll(snapshot).catchError((_) {}));
+    });
+  }
+
+  void dispose() {
+    _persistDebounce?.cancel();
+    _persistDebounce = null;
+    final p = _persistence;
+    if (p != null && _cache.isNotEmpty) {
+      unawaited(
+        p
+            .saveAll(Map<String, ResolvedVideoMedia>.of(_cache))
+            .catchError((_) {}),
+      );
+    }
+    _cache.clear();
+    _inFlightMeta.clear();
+    _inFlightStream.clear();
+    _transport.close();
+  }
+}

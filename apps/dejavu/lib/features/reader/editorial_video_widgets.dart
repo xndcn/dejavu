@@ -1,0 +1,3597 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:discuz7_adapter/discuz7_adapter.dart';
+import 'package:extended_image/extended_image.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/services.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/forum_image_store.dart';
+import '../gallery/image_progress.dart';
+import 'post_image.dart' show ImageReflowAnchorHost;
+import 'post_image_layout.dart';
+import 'video_player_backend.dart';
+
+/// Maximum tiles visible before a merged video contact-sheet folds at the 6th
+/// tile with a `+N` darkroom overlay.
+const int kMaxFoldedVideoGroupItems = 6;
+
+/// Reader-scoped environment wiring on-demand video metadata/stream
+/// resolution, single-player coordination, persistent cover disk cache, and
+/// external URL fallback.
+final class ReaderVideoEnvironment {
+  const ReaderVideoEnvironment({
+    required this.resolver,
+    required this.coordinator,
+    required this.onOpenExternalUrl,
+    this.imageStore,
+    this.sessionFactory = _defaultSessionFactory,
+    this.autoResolveMetadata = true,
+  });
+
+  final VideoMediaResolver resolver;
+  final ReaderVideoPlaybackCoordinator coordinator;
+  final ValueChanged<String> onOpenExternalUrl;
+  final ForumImageStore? imageStore;
+  final EditorialVideoSessionFactory sessionFactory;
+  final bool autoResolveMetadata;
+
+  static EditorialVideoSession _defaultSessionFactory(
+    Uri uri,
+    Map<String, String> headers,
+  ) => VideoPlayerEditorialSession(uri, headers);
+}
+
+/// Formats video duration in seconds as `MM:SS` or `H:MM:SS`.
+String formatVideoDuration(int? seconds) {
+  if (seconds == null || seconds <= 0) return '播放';
+  final d = Duration(seconds: seconds);
+  final hours = d.inHours;
+  final mins = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+  final secs = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+  if (hours > 0) return '$hours:$mins:$secs';
+  return '$mins:$secs';
+}
+
+String _formatPlaybackDuration(Duration d) {
+  final safe = d.isNegative ? Duration.zero : d;
+  final hours = safe.inHours;
+  final mins = safe.inMinutes.remainder(60).toString().padLeft(2, '0');
+  final secs = safe.inSeconds.remainder(60).toString().padLeft(2, '0');
+  if (hours > 0) return '$hours:$mins:$secs';
+  return '$mins:$secs';
+}
+
+String _platformLabel(ProjectedVideoShare share, ResolvedVideoMedia? resolved) {
+  if (resolved != null) {
+    return switch (resolved.platform) {
+      ResolvedVideoPlatform.bilibili => 'BILIBILI',
+      ResolvedVideoPlatform.douyin => 'DOUYIN',
+      ResolvedVideoPlatform.xiaohongshu => 'XIAOHONGSHU',
+      ResolvedVideoPlatform.directVideo => 'VIDEO',
+    };
+  }
+  return switch (share.share.kind) {
+    VideoShareKind.bilibiliVideo || VideoShareKind.bilibiliShort => 'BILIBILI',
+    VideoShareKind.douyinVideo || VideoShareKind.douyinShort => 'DOUYIN',
+    VideoShareKind.xiaohongshuNote => 'XIAOHONGSHU',
+  };
+}
+
+String _shortPlatformTag(
+  ProjectedVideoShare share,
+  ResolvedVideoMedia? resolved,
+) {
+  if (resolved != null) {
+    return switch (resolved.platform) {
+      ResolvedVideoPlatform.bilibili => 'B站',
+      ResolvedVideoPlatform.douyin => '抖音',
+      ResolvedVideoPlatform.xiaohongshu => '小红书',
+      ResolvedVideoPlatform.directVideo => '视频',
+    };
+  }
+  return switch (share.share.kind) {
+    VideoShareKind.bilibiliVideo || VideoShareKind.bilibiliShort => 'B站',
+    VideoShareKind.douyinVideo || VideoShareKind.douyinShort => '抖音',
+    VideoShareKind.xiaohongshuNote => '小红书',
+  };
+}
+
+/// Default assumed aspect ratio before silent metadata resolution returns true
+/// dimensions. Short-video platforms default to 9:16 portrait; Bilibili /
+/// direct streams default to 16:9 landscape to minimize reflow.
+double defaultAspectRatioForShare(ProjectedVideoShare share) =>
+    switch (share.share.kind) {
+      VideoShareKind.douyinShort => 9 / 16,
+      VideoShareKind.xiaohongshuNote => 3 / 4,
+      VideoShareKind.douyinVideo => 9 / 16,
+      VideoShareKind.bilibiliVideo || VideoShareKind.bilibiliShort => 16 / 9,
+    };
+
+/// Renders a single B1-B editorial video card (inline cinema stage with
+/// bottom-right play pill, desktop 9:16 dual-column layout, in-card raw share
+/// text drawer, honest non-video degradation, and fullscreen darkroom upgrade).
+class EditorialVideoCard extends StatefulWidget {
+  const EditorialVideoCard({
+    required this.share,
+    required this.playerKey,
+    required this.environment,
+    required this.dimImagesInDarkMode,
+    this.initialResolved,
+    this.topLeftBadge,
+    this.showCloseDockButton = false,
+    this.onCloseDock,
+    this.autoStartPlayback = false,
+    super.key,
+  });
+
+  final ProjectedVideoShare share;
+  final String playerKey;
+  final ReaderVideoEnvironment environment;
+  final bool dimImagesInDarkMode;
+  final ResolvedVideoMedia? initialResolved;
+  final String? topLeftBadge;
+  final bool showCloseDockButton;
+  final VoidCallback? onCloseDock;
+  final bool autoStartPlayback;
+
+  @override
+  State<EditorialVideoCard> createState() => _EditorialVideoCardState();
+}
+
+class _EditorialVideoCardState extends State<EditorialVideoCard> {
+  final _rootKey = GlobalKey();
+  final _endKey = GlobalKey();
+  ResolvedVideoMedia? _resolved;
+  bool _resolvingMeta = false;
+  bool _resolvingPlay = false;
+  String? _playError;
+  bool _rawDrawerOpen = false;
+  bool _copiedRaw = false;
+  VideoCancellationToken? _metaCancel;
+  VideoCancellationToken? _playCancel;
+  ScrollPosition? _scrollPosition;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolved =
+        widget.initialResolved ??
+        widget.environment.resolver.peekCached(widget.share.cacheKey);
+    widget.environment.coordinator.addListener(_onCoordinatorChanged);
+    if (_resolved == null && widget.environment.autoResolveMetadata) {
+      unawaited(_loadMetadataSilently());
+    }
+    if (widget.autoStartPlayback) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_startInlinePlayback());
+      });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextPos = Scrollable.maybeOf(context)?.position;
+    if (nextPos != _scrollPosition) {
+      _scrollPosition?.removeListener(_onScrollCheckVisibility);
+      _scrollPosition = nextPos;
+      _scrollPosition?.addListener(_onScrollCheckVisibility);
+    }
+  }
+
+  @override
+  void didUpdateWidget(EditorialVideoCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.environment.coordinator != widget.environment.coordinator) {
+      oldWidget.environment.coordinator.removeListener(_onCoordinatorChanged);
+      widget.environment.coordinator.addListener(_onCoordinatorChanged);
+    }
+    if (oldWidget.share.cacheKey != widget.share.cacheKey ||
+        oldWidget.playerKey != widget.playerKey) {
+      _metaCancel?.cancel();
+      _playCancel?.cancel();
+      _playError = null;
+      _resolvingPlay = false;
+      _rawDrawerOpen = false;
+      _resolved =
+          widget.initialResolved ??
+          widget.environment.resolver.peekCached(widget.share.cacheKey);
+      if (_resolved == null && widget.environment.autoResolveMetadata) {
+        unawaited(_loadMetadataSilently());
+      }
+      if (widget.autoStartPlayback) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_startInlinePlayback());
+        });
+      }
+    } else if (widget.initialResolved != null &&
+        widget.initialResolved != _resolved) {
+      _resolved = widget.initialResolved;
+    }
+  }
+
+  @override
+  void dispose() {
+    _metaCancel?.cancel();
+    _playCancel?.cancel();
+    _scrollPosition?.removeListener(_onScrollCheckVisibility);
+    widget.environment.coordinator.removeListener(_onCoordinatorChanged);
+    if (widget.environment.coordinator.isActive(widget.playerKey) &&
+        !widget.environment.coordinator.hasFullscreen) {
+      final keyToStop = widget.playerKey;
+      final coord = widget.environment.coordinator;
+      scheduleMicrotask(() => unawaited(coord.stop(keyToStop)));
+    }
+    super.dispose();
+  }
+
+  void _onCoordinatorChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Auto-pauses inline playback if the card scrolls completely out of the
+  /// reading viewport so offscreen audio never leaks while reading further.
+  void _onScrollCheckVisibility() {
+    final coord = widget.environment.coordinator;
+    if (!coord.isActive(widget.playerKey) || coord.hasFullscreen) return;
+    final session = coord.activeSession;
+    if (session == null || !session.state.value.playing) return;
+    final box = _rootKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final bottom = top + box.size.height;
+    final screenH = MediaQuery.sizeOf(context).height;
+    if (bottom < -24 || top > screenH + 24) {
+      unawaited(session.pause());
+    }
+  }
+
+  void _preserveAboveViewport() {
+    final endBox = _endKey.currentContext?.findRenderObject();
+    if (endBox is! RenderBox || !endBox.attached || !endBox.hasSize) return;
+    final viewport = RenderAbstractViewport.maybeOf(endBox);
+    if (viewport == null) return;
+    final before = endBox.localToGlobal(Offset.zero, ancestor: viewport).dy;
+    if (before > 0) return;
+    for (
+      RenderObject? parent = endBox.parent;
+      parent != null && parent != viewport;
+      parent = parent.parent
+    ) {
+      if (parent case final ImageReflowAnchorHost host) {
+        host.preserveImageAnchor(endBox);
+        return;
+      }
+    }
+  }
+
+  Future<void> _loadMetadataSilently() async {
+    if (_resolvingMeta) return;
+    _metaCancel?.cancel();
+    final cancel = VideoCancellationToken();
+    _metaCancel = cancel;
+    if (mounted) setState(() => _resolvingMeta = true);
+    try {
+      final result = await widget.environment.resolver.resolve(
+        widget.share,
+        resolveStream: false,
+        cancellation: cancel,
+      );
+      if (!mounted || cancel.isCancelled) return;
+      _preserveAboveViewport();
+      setState(() {
+        _resolved = result;
+        _resolvingMeta = false;
+      });
+    } on VideoResolutionCancelledException {
+      // Silently aborted on dispose / switch.
+    } catch (_) {
+      if (!mounted || cancel.isCancelled) return;
+      setState(() => _resolvingMeta = false);
+    }
+  }
+
+  Future<void> _startInlinePlayback({bool immediateSurface = true}) async {
+    if (_resolvingPlay) return;
+    _playCancel?.cancel();
+    final cancel = VideoCancellationToken();
+    _playCancel = cancel;
+    setState(() {
+      _resolvingPlay = true;
+      _playError = null;
+    });
+
+    final existingMedia = _resolved;
+    final hasFreshStream = existingMedia != null && existingMedia.isStreamFresh;
+    DeferredEditorialVideoSession? deferred;
+
+    if (immediateSurface) {
+      deferred = DeferredEditorialVideoSession(
+        initialAspectRatio: _effectiveAspectRatio,
+        initialStageLabel: hasFreshStream ? '连接视频流' : '解析视频流',
+      );
+      await widget.environment.coordinator.activate(widget.playerKey, deferred);
+    }
+
+    try {
+      final media = await widget.environment.resolver.resolve(
+        widget.share,
+        resolveStream: true,
+        cancellation: cancel,
+      );
+      if (!mounted ||
+          cancel.isCancelled ||
+          (deferred != null && deferred.isDisposed)) {
+        return;
+      }
+      _preserveAboveViewport();
+      setState(() => _resolved = media);
+
+      if (media.kind == ResolvedMediaKind.imageNote) {
+        if (deferred != null) {
+          await widget.environment.coordinator.stop(widget.playerKey);
+        }
+        if (mounted) setState(() => _resolvingPlay = false);
+        widget.environment.onOpenExternalUrl(media.canonicalUrl);
+        return;
+      }
+
+      final candidateUris = <Uri>[
+        for (final raw in media.candidateStreamUrls) ?Uri.tryParse(raw),
+      ];
+      if (!media.isPlayableVideo || candidateUris.isEmpty) {
+        final msg = media.noteReason ?? '暂无法直连播放，请点击原站打开';
+        deferred?.reportError(msg);
+        if (mounted) {
+          setState(() {
+            _resolvingPlay = false;
+            _playError = msg;
+          });
+        }
+        return;
+      }
+
+      EditorialVideoSession? initializedSession;
+      Object? lastError;
+      for (var i = 0; i < candidateUris.length; i++) {
+        if (!mounted ||
+            cancel.isCancelled ||
+            (deferred != null && deferred.isDisposed) ||
+            !widget.environment.coordinator.isActive(widget.playerKey)) {
+          return;
+        }
+        final attemptUri = candidateUris[i];
+        final stageLabel = i == 0
+            ? '连接视频流'
+            : '切换备用节点 (${i + 1}/${candidateUris.length})';
+        deferred?.reportStage(stageLabel);
+        final attempt = widget.environment.sessionFactory(
+          attemptUri,
+          media.streamHeaders,
+        );
+        try {
+          await attempt.initialize();
+          if (!mounted ||
+              cancel.isCancelled ||
+              (deferred != null && deferred.isDisposed) ||
+              !widget.environment.coordinator.isActive(widget.playerKey)) {
+            unawaited(attempt.dispose());
+            return;
+          }
+          initializedSession = attempt;
+          break;
+        } catch (err) {
+          lastError = err;
+          unawaited(attempt.dispose());
+        }
+      }
+
+      if (initializedSession == null) {
+        throw lastError ?? StateError('All stream candidates failed');
+      }
+
+      if (deferred != null) {
+        deferred.attach(initializedSession);
+      } else {
+        await widget.environment.coordinator.activate(
+          widget.playerKey,
+          initializedSession,
+        );
+      }
+      await initializedSession.play();
+      if (mounted) {
+        setState(() => _resolvingPlay = false);
+      }
+    } on VideoResolutionCancelledException {
+      if (mounted) setState(() => _resolvingPlay = false);
+    } catch (_) {
+      const msg = '视频流加载失败，可重试或原站打开';
+      deferred?.reportError(msg);
+      if (mounted) {
+        setState(() {
+          _resolvingPlay = false;
+          _playError = msg;
+        });
+      }
+    }
+  }
+
+  Future<void> _openFullscreen() async {
+    final coord = widget.environment.coordinator;
+    if (!coord.isActive(widget.playerKey)) {
+      // Enter the unified player immediately (deferred session) and push
+      // fullscreen darkroom without waiting for stream init, so loading happens
+      // once inside the fullscreen player surface itself.
+      unawaited(_startInlinePlayback(immediateSurface: true));
+    }
+    if (!mounted || !coord.isActive(widget.playerKey)) return;
+    final session = coord.activeSession;
+    if (session == null) return;
+    final media = _resolved;
+    final coverUrl = media?.coverUrl ?? widget.share.thumbnailUrl;
+    final backdrop = (coverUrl != null && coverUrl.isNotEmpty)
+        ? _VideoPosterBackdrop(
+            coverUrl: coverUrl,
+            platform: _platformLabel(widget.share, media),
+            dimInDarkMode: widget.dimImagesInDarkMode,
+            imageStore: widget.environment.imageStore,
+          )
+        : null;
+    final aspect = session.state.value.aspectRatio > 0.1
+        ? session.state.value.aspectRatio
+        : (media?.aspectRatio ?? defaultAspectRatioForShare(widget.share));
+    coord.setFullscreenKey(widget.playerKey);
+    try {
+      await Navigator.of(context, rootNavigator: true).push<void>(
+        PageRouteBuilder<void>(
+          opaque: false,
+          barrierDismissible: false,
+          pageBuilder: (_, _, _) => EditorialVideoDarkroomPage(
+            session: session,
+            platformLabel: _platformLabel(widget.share, media),
+            title: _displayTitle,
+            aspectRatio: aspect,
+            canonicalUrl: media?.canonicalUrl ?? widget.share.cacheKey,
+            posterBackdrop: backdrop,
+            onOpenExternalUrl: widget.environment.onOpenExternalUrl,
+          ),
+          transitionsBuilder: (_, anim, _, child) =>
+              FadeTransition(opacity: anim, child: child),
+        ),
+      );
+    } finally {
+      if (coord.fullscreenKey == widget.playerKey) {
+        coord.setFullscreenKey(null);
+      }
+    }
+  }
+
+  String get _displayTitle {
+    final rTitle = _resolved?.title?.trim();
+    if (rTitle != null && rTitle.isNotEmpty) return rTitle;
+    final fTitle = widget.share.fallbackTitle?.trim();
+    if (fTitle != null && fTitle.isNotEmpty) return fTitle;
+    final id = _resolved?.mediaId ?? widget.share.share.videoId;
+    if (id != null && id.isNotEmpty) {
+      return '${_platformLabel(widget.share, _resolved)} · $id';
+    }
+    return widget.share.cacheKey;
+  }
+
+  String? get _displayAuthor {
+    final r = _resolved?.author?.trim();
+    if (r != null && r.isNotEmpty) return r;
+    final f = widget.share.fallbackAuthor?.trim();
+    if (f != null && f.isNotEmpty) return f;
+    return null;
+  }
+
+  double get _effectiveAspectRatio =>
+      _resolved?.aspectRatio ?? defaultAspectRatioForShare(widget.share);
+
+  bool get _isPortrait => _effectiveAspectRatio < 0.95;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final media = _resolved;
+
+    // Honest degradation when resolved destination is an image note (non-video)
+    if (media != null && media.kind == ResolvedMediaKind.imageNote) {
+      return _buildNonVideoNoteCard(context, tokens, type, media);
+    }
+
+    final isPlayingHere =
+        widget.environment.coordinator.isActive(widget.playerKey) &&
+        widget.environment.coordinator.activeSession != null &&
+        !widget.environment.coordinator.hasFullscreen;
+
+    return SelectionContainer.disabled(
+      child: KeyedSubtree(
+        key: _rootKey,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isDesktopPortraitSplit =
+                _isPortrait && constraints.maxWidth >= 460;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _EditorialMediaSurface(
+                  radius: DejavuThemeTokens.rMd,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (isDesktopPortraitSplit)
+                        _buildPortraitSplitDesktop(
+                          context,
+                          tokens,
+                          type,
+                          isPlayingHere: isPlayingHere,
+                        )
+                      else ...[
+                        _buildStageBox(
+                          context,
+                          tokens,
+                          type,
+                          isPlayingHere: isPlayingHere,
+                          portraitCompact: _isPortrait,
+                        ),
+                        Divider(
+                          height: 1,
+                          thickness: 1,
+                          color: tokens.borderSubtle,
+                        ),
+                        _buildFooterBar(context, tokens, type),
+                      ],
+                      if (_rawDrawerOpen)
+                        _buildRawShareDrawer(context, tokens, type),
+                    ],
+                  ),
+                ),
+                SizedBox(key: _endKey, height: 0),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPortraitSplitDesktop(
+    BuildContext context,
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    required bool isPlayingHere,
+  }) {
+    final author = _displayAuthor;
+    final platform = _platformLabel(widget.share, _resolved);
+    final ratioLabel = _effectiveAspectRatio <= 0.65 ? '9:16 竖屏' : '3:4 竖屏';
+    return SizedBox(
+      height: 348,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 210,
+            child: _buildStageContent(
+              context,
+              tokens,
+              type,
+              isPlayingHere: isPlayingHere,
+              compactControls: true,
+            ),
+          ),
+          VerticalDivider(width: 1, thickness: 1, color: tokens.borderSubtle),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        platform,
+                        style: type.microCaps.copyWith(
+                          fontSize: 10,
+                          color: tokens.accentPrimary,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        ratioLabel,
+                        style: type.metaMono.copyWith(
+                          fontSize: 10.5,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _displayTitle,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: type.uiLabel.copyWith(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      height: 1.4,
+                    ),
+                  ),
+                  if (author != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      '@$author',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.metaMono.copyWith(
+                        fontSize: 11.5,
+                        color: tokens.inkSecondary,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Divider(height: 1, thickness: 1, color: tokens.borderSubtle),
+                  const SizedBox(height: 8),
+                  Text(
+                    _playError ??
+                        (_resolvingMeta
+                            ? '正在静默补齐封面与画幅…'
+                            : _resolved?.noteReason ??
+                                  (_resolved?.durationSeconds != null
+                                      ? '时长 ${formatVideoDuration(_resolved!.durationSeconds)} · 应用内直播'
+                                      : '应用内直连播放')),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: type.metaMono.copyWith(
+                      fontSize: 11,
+                      color: _playError != null
+                          ? tokens.semanticDanger
+                          : tokens.inkMuted,
+                    ),
+                  ),
+                  const Spacer(),
+                  Divider(height: 1, thickness: 1, color: tokens.borderSubtle),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      _InlineActionChip(
+                        icon: isPlayingHere
+                            ? FLucideIcons.square
+                            : FLucideIcons.play,
+                        label: isPlayingHere ? '停止' : '原位播放',
+                        emphasized: true,
+                        onTap: () {
+                          if (isPlayingHere) {
+                            unawaited(
+                              widget.environment.coordinator.stop(
+                                widget.playerKey,
+                              ),
+                            );
+                          } else {
+                            unawaited(_startInlinePlayback());
+                          }
+                        },
+                      ),
+                      const Spacer(),
+                      _buildActionIcons(tokens, type),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStageBox(
+    BuildContext context,
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    required bool isPlayingHere,
+    required bool portraitCompact,
+  }) {
+    if (portraitCompact) {
+      // Portrait compact card: letterbox the natural 9:16 poster/player inside
+      // the full-width dark frame, while anchoring the bottom-right play pill
+      // and overlays to the outer frame corner (matching landscape cards).
+      return SizedBox(
+        height: 336,
+        child: _buildStageContent(
+          context,
+          tokens,
+          type,
+          isPlayingHere: isPlayingHere,
+          compactControls: true,
+          frameAspectRatio: _effectiveAspectRatio.clamp(0.5, 0.9),
+        ),
+      );
+    }
+    return AspectRatio(
+      aspectRatio: _effectiveAspectRatio.clamp(1.2, 2.2),
+      child: _buildStageContent(
+        context,
+        tokens,
+        type,
+        isPlayingHere: isPlayingHere,
+        compactControls: false,
+      ),
+    );
+  }
+
+  Widget _buildStageContent(
+    BuildContext context,
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    required bool isPlayingHere,
+    required bool compactControls,
+    double? frameAspectRatio,
+  }) {
+    final coverUrl = _resolved?.coverUrl ?? widget.share.thumbnailUrl;
+    final durationLabel = formatVideoDuration(_resolved?.durationSeconds);
+
+    Widget buildPosterLayer({required bool showTransferProgress}) =>
+        _VideoPosterBackdrop(
+          coverUrl: coverUrl,
+          platform: _platformLabel(widget.share, _resolved),
+          dimInDarkMode: widget.dimImagesInDarkMode,
+          imageStore: widget.environment.imageStore,
+          showTransferProgress: showTransferProgress,
+          resolvingMetadata: showTransferProgress && _resolvingMeta,
+        );
+
+    if (isPlayingHere) {
+      Widget? backdrop;
+      if (coverUrl != null && coverUrl.isNotEmpty) {
+        backdrop = buildPosterLayer(showTransferProgress: false);
+        if (frameAspectRatio != null) {
+          backdrop = ColoredBox(
+            color: DejavuThemeTokens.xuanQi.bgCanvas,
+            child: Center(
+              child: AspectRatio(
+                aspectRatio: frameAspectRatio,
+                child: backdrop,
+              ),
+            ),
+          );
+        }
+      }
+      final playerSurface = _InlineVideoPlayerSurface(
+        session: widget.environment.coordinator.activeSession!,
+        compact: compactControls,
+        posterBackdrop: backdrop,
+        onStop: () {
+          _playCancel?.cancel();
+          unawaited(widget.environment.coordinator.stop(widget.playerKey));
+          if (mounted && _resolvingPlay) {
+            setState(() => _resolvingPlay = false);
+          }
+        },
+        onFullscreen: () => unawaited(_openFullscreen()),
+      );
+      if (frameAspectRatio != null) {
+        return ColoredBox(
+          color: DejavuThemeTokens.xuanQi.bgCanvas,
+          child: playerSurface,
+        );
+      }
+      return playerSurface;
+    }
+
+    Widget posterLayer = buildPosterLayer(showTransferProgress: true);
+    if (frameAspectRatio != null) {
+      posterLayer = ColoredBox(
+        color: DejavuThemeTokens.xuanQi.bgCanvas,
+        child: Center(
+          child: AspectRatio(aspectRatio: frameAspectRatio, child: posterLayer),
+        ),
+      );
+    }
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        key: ValueKey('video_stage_${widget.playerKey}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => unawaited(_startInlinePlayback()),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            posterLayer,
+            // Subtle bottom gradient so the bottom-right play pill stays
+            // crisp on bright posters while leaving center frame 100% open.
+            const Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 54,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.bottomCenter,
+                      end: Alignment.topCenter,
+                      colors: [Color(0xB8070709), Color(0x00070709)],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (widget.topLeftBadge != null)
+              Positioned(
+                left: 8,
+                top: 8,
+                child: _OverlayMicroBadge(label: widget.topLeftBadge!),
+              ),
+            // B1-B Bottom-Right Compact Play + Duration Pill anchored to the
+            // outer card frame corner (consistent across landscape & portrait).
+            Positioned(
+              right: 9,
+              bottom: 9,
+              child: _BottomRightPlayPill(
+                key: ValueKey('video_play_pill_${widget.playerKey}'),
+                durationLabel: durationLabel,
+                loading: false,
+                mini: false,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFooterBar(
+    BuildContext context,
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+  ) {
+    final author = _displayAuthor;
+    final platform = _platformLabel(widget.share, _resolved);
+    final subParts = <String>[
+      if (author != null) '@$author',
+      ?_resolved?.mediaId,
+      ?_playError,
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      platform,
+                      style: type.microCaps.copyWith(
+                        fontSize: 10,
+                        color: tokens.accentPrimary,
+                      ),
+                    ),
+                    if (subParts.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          subParts.join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.metaMono.copyWith(
+                            fontSize: 10.5,
+                            color: _playError != null
+                                ? tokens.semanticDanger
+                                : tokens.inkMuted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _displayTitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.uiLabel.copyWith(
+                    fontWeight: FontWeight.w600,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _buildActionIcons(tokens, type),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActionIcons(DejavuThemeTokens tokens, DejavuTypography type) {
+    final hasRaw = (widget.share.rawShareText?.trim().isNotEmpty ?? false);
+    final canonical = _resolved?.canonicalUrl ?? widget.share.cacheKey;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (hasRaw)
+          _CardCompactIconButton(
+            key: ValueKey('video_raw_toggle_${widget.playerKey}'),
+            icon: FLucideIcons.quote,
+            label: '口令',
+            tooltip: '查看或收起原始分享口令',
+            active: _rawDrawerOpen,
+            onTap: () => setState(() => _rawDrawerOpen = !_rawDrawerOpen),
+          ),
+        _CardCompactIconButton(
+          key: ValueKey('video_fullscreen_${widget.playerKey}'),
+          icon: FLucideIcons.maximize2,
+          tooltip: '全屏暗房播放',
+          onTap: () => unawaited(_openFullscreen()),
+        ),
+        _CardCompactIconButton(
+          key: ValueKey('video_open_ext_${widget.playerKey}'),
+          icon: FLucideIcons.externalLink,
+          tooltip: '在原站打开',
+          onTap: () => widget.environment.onOpenExternalUrl(canonical),
+        ),
+        if (widget.showCloseDockButton && widget.onCloseDock != null)
+          _CardCompactIconButton(
+            key: ValueKey('video_close_dock_${widget.playerKey}'),
+            icon: FLucideIcons.x,
+            tooltip: '收起放映槽',
+            onTap: () {
+              unawaited(widget.environment.coordinator.stop(widget.playerKey));
+              widget.onCloseDock!();
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildRawShareDrawer(
+    BuildContext context,
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+  ) {
+    final raw = widget.share.rawShareText?.trim() ?? widget.share.cacheKey;
+    return Container(
+      key: ValueKey('video_raw_drawer_${widget.playerKey}'),
+      decoration: BoxDecoration(
+        color: tokens.bgSubtle,
+        border: Border(top: BorderSide(color: tokens.borderSubtle)),
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                'ORIGINAL SHARE TEXT · 原始分享口令',
+                style: type.microCaps.copyWith(
+                  fontSize: 9.5,
+                  color: tokens.inkMuted,
+                ),
+              ),
+              const Spacer(),
+              _CardCompactIconButton(
+                icon: _copiedRaw ? FLucideIcons.check : FLucideIcons.copy,
+                label: _copiedRaw ? '已复制' : '复制',
+                tooltip: '复制原始分享口令',
+                onTap: () {
+                  unawaited(Clipboard.setData(ClipboardData(text: raw)));
+                  setState(() => _copiedRaw = true);
+                  Future<void>.delayed(const Duration(milliseconds: 1400), () {
+                    if (mounted) setState(() => _copiedRaw = false);
+                  });
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          SelectableText(
+            raw,
+            style: type.metaMono.copyWith(
+              fontSize: 11,
+              color: tokens.inkSecondary,
+              height: 1.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNonVideoNoteCard(
+    BuildContext context,
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    ResolvedVideoMedia media,
+  ) {
+    final hasRaw = (widget.share.rawShareText?.trim().isNotEmpty ?? false);
+    return SelectionContainer.disabled(
+      child: _EditorialMediaSurface(
+        key: ValueKey('video_nonvideo_${widget.playerKey}'),
+        radius: DejavuThemeTokens.rMd,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              onTap: () =>
+                  widget.environment.onOpenExternalUrl(media.canonicalUrl),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rSm,
+                      ),
+                      child: SizedBox(
+                        width: 52,
+                        height: 52,
+                        child: _VideoPosterBackdrop(
+                          coverUrl: media.coverUrl,
+                          platform: _platformLabel(widget.share, media),
+                          dimInDarkMode: widget.dimImagesInDarkMode,
+                          imageStore: widget.environment.imageStore,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 11),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                _platformLabel(widget.share, media),
+                                style: type.microCaps.copyWith(
+                                  fontSize: 10,
+                                  color: tokens.inkSecondary,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.semanticWarningSoft,
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(
+                                    color: tokens.semanticWarningBorder,
+                                  ),
+                                ),
+                                child: Text(
+                                  '图文笔记 · 非视频',
+                                  style: type.uiLabel.copyWith(
+                                    fontSize: 10,
+                                    color: tokens.semanticWarning,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            _displayTitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: type.uiLabel.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (media.noteReason != null) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              media.noteReason!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: type.metaMono.copyWith(
+                                fontSize: 10.5,
+                                color: tokens.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    if (hasRaw)
+                      _CardCompactIconButton(
+                        key: ValueKey('video_raw_toggle_${widget.playerKey}'),
+                        icon: FLucideIcons.quote,
+                        label: '口令',
+                        tooltip: '查看或收起原始分享口令',
+                        active: _rawDrawerOpen,
+                        onTap: () =>
+                            setState(() => _rawDrawerOpen = !_rawDrawerOpen),
+                      ),
+                    _CardCompactIconButton(
+                      icon: FLucideIcons.externalLink,
+                      tooltip: '在原站打开',
+                      onTap: () => widget.environment.onOpenExternalUrl(
+                        media.canonicalUrl,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_rawDrawerOpen) _buildRawShareDrawer(context, tokens, type),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+enum _VideoGroupDisplayMode { foldedPlate, unfoldedPlate, expandedColumn }
+
+/// Renders 2+ consecutive video shares using the exact mixed-orientation
+/// contact-sheet geometry from `post_image_layout.dart` (3-up closed-form
+/// asymmetric solver + Knuth-Plass DP justified rows), paired with the
+/// B1-B lifted playback stage above the plate and a header bar matching
+/// `PostImageRun`.
+class EditorialVideoRun extends StatefulWidget {
+  const EditorialVideoRun({
+    required this.shares,
+    required this.groupKey,
+    required this.environment,
+    required this.dimImagesInDarkMode,
+    super.key,
+  }) : assert(shares.length >= 2);
+
+  final List<ProjectedVideoShare> shares;
+  final String groupKey;
+  final ReaderVideoEnvironment environment;
+  final bool dimImagesInDarkMode;
+
+  @override
+  State<EditorialVideoRun> createState() => _EditorialVideoRunState();
+}
+
+class _EditorialVideoRunState extends State<EditorialVideoRun> {
+  final _endKey = GlobalKey();
+  late List<ResolvedVideoMedia?> _resolved;
+  final List<VideoCancellationToken> _cancels = <VideoCancellationToken>[];
+  _VideoGroupDisplayMode _mode = _VideoGroupDisplayMode.foldedPlate;
+  int? _dockedIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _initAndResolve();
+  }
+
+  @override
+  void didUpdateWidget(EditorialVideoRun oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_sameShares(oldWidget.shares, widget.shares)) {
+      _cancelAll();
+      _dockedIndex = null;
+      _mode = _VideoGroupDisplayMode.foldedPlate;
+      _initAndResolve();
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelAll();
+    super.dispose();
+  }
+
+  bool _sameShares(List<ProjectedVideoShare> a, List<ProjectedVideoShare> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].cacheKey != b[i].cacheKey) return false;
+    }
+    return true;
+  }
+
+  void _cancelAll() {
+    for (final c in _cancels) {
+      c.cancel();
+    }
+    _cancels.clear();
+  }
+
+  void _preserveAboveViewport() {
+    final endBox = _endKey.currentContext?.findRenderObject();
+    if (endBox is! RenderBox || !endBox.attached || !endBox.hasSize) return;
+    final viewport = RenderAbstractViewport.maybeOf(endBox);
+    if (viewport == null) return;
+    final before = endBox.localToGlobal(Offset.zero, ancestor: viewport).dy;
+    if (before > 0) return;
+    for (
+      RenderObject? parent = endBox.parent;
+      parent != null && parent != viewport;
+      parent = parent.parent
+    ) {
+      if (parent case final ImageReflowAnchorHost host) {
+        host.preserveImageAnchor(endBox);
+        return;
+      }
+    }
+  }
+
+  void _initAndResolve() {
+    _resolved = List<ResolvedVideoMedia?>.generate(
+      widget.shares.length,
+      (i) => widget.environment.resolver.peekCached(widget.shares[i].cacheKey),
+    );
+    if (!widget.environment.autoResolveMetadata) return;
+    for (var i = 0; i < widget.shares.length; i++) {
+      if (_resolved[i] != null) continue;
+      final cancel = VideoCancellationToken();
+      _cancels.add(cancel);
+      unawaited(_resolveOne(i, cancel));
+    }
+  }
+
+  Future<void> _resolveOne(int index, VideoCancellationToken cancel) async {
+    try {
+      final result = await widget.environment.resolver.resolve(
+        widget.shares[index],
+        resolveStream: false,
+        cancellation: cancel,
+      );
+      if (!mounted || cancel.isCancelled || index >= _resolved.length) return;
+      _preserveAboveViewport();
+      setState(() {
+        _resolved[index] = result;
+      });
+    } on VideoResolutionCancelledException {
+      // Aborted on dispose.
+    } catch (_) {
+      // Keep fallback metadata on network error.
+    }
+  }
+
+  double _ratioAt(int index) =>
+      _resolved[index]?.aspectRatio ??
+      defaultAspectRatioForShare(widget.shares[index]);
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final total = widget.shares.length;
+    final isExpandedColumn = _mode == _VideoGroupDisplayMode.expandedColumn;
+    final hasOverflow = total > kMaxFoldedVideoGroupItems;
+    final foldedCount =
+        !isExpandedColumn &&
+            _mode == _VideoGroupDisplayMode.foldedPlate &&
+            hasOverflow
+        ? total - kMaxFoldedVideoGroupItems
+        : 0;
+    final canRefold =
+        !isExpandedColumn &&
+        _mode == _VideoGroupDisplayMode.unfoldedPlate &&
+        hasOverflow;
+
+    var landscapeCount = 0;
+    var portraitCount = 0;
+    for (var i = 0; i < total; i++) {
+      final r = _ratioAt(i);
+      if (r >= 1.12) {
+        landscapeCount++;
+      } else if (r <= 0.90) {
+        portraitCount++;
+      }
+    }
+    final orientSuffix = (landscapeCount > 0 && portraitCount > 0)
+        ? ' · $landscapeCount横$portraitCount竖'
+        : (portraitCount == total ? ' · 竖屏' : '');
+    final statusText = isExpandedColumn
+        ? '已逐条展开 · $total 条视频'
+        : (foldedCount > 0
+              ? '视频组 · $total 条$orientSuffix · 已折起 $foldedCount 条'
+              : '视频组 · $total 条$orientSuffix');
+
+    return SelectionContainer.disabled(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _VideoGroupHeaderBar(
+            groupKey: widget.groupKey,
+            statusText: statusText,
+            isExpandedColumn: isExpandedColumn,
+            canRefold: canRefold,
+            foldedCount: foldedCount,
+            totalCount: total,
+            onExpandColumn: () {
+              _preserveAboveViewport();
+              setState(() {
+                _dockedIndex = null;
+                _mode = _VideoGroupDisplayMode.expandedColumn;
+              });
+            },
+            onCollapseToPlate: () {
+              _preserveAboveViewport();
+              setState(() {
+                _mode = _VideoGroupDisplayMode.foldedPlate;
+              });
+            },
+            onRefoldToCap: () {
+              _preserveAboveViewport();
+              setState(() {
+                _mode = _VideoGroupDisplayMode.foldedPlate;
+              });
+            },
+          ),
+          const SizedBox(height: 8),
+          if (isExpandedColumn)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < total; i++) ...[
+                  if (i > 0) const SizedBox(height: 12),
+                  EditorialVideoCard(
+                    key: ValueKey('video_exp_${widget.groupKey}_$i'),
+                    share: widget.shares[i],
+                    playerKey: '${widget.groupKey}_$i',
+                    environment: widget.environment,
+                    dimImagesInDarkMode: widget.dimImagesInDarkMode,
+                    initialResolved: _resolved[i],
+                    topLeftBadge: '${i + 1} / $total',
+                  ),
+                ],
+              ],
+            )
+          else ...[
+            if (_dockedIndex case final activeIdx?
+                when activeIdx >= 0 && activeIdx < total) ...[
+              EditorialVideoCard(
+                key: ValueKey('video_dock_${widget.groupKey}_$activeIdx'),
+                share: widget.shares[activeIdx],
+                playerKey: '${widget.groupKey}_dock_$activeIdx',
+                environment: widget.environment,
+                dimImagesInDarkMode: widget.dimImagesInDarkMode,
+                initialResolved: _resolved[activeIdx],
+                topLeftBadge: '正在播放 · ${activeIdx + 1}/$total',
+                showCloseDockButton: true,
+                autoStartPlayback: true,
+                onCloseDock: () {
+                  _preserveAboveViewport();
+                  setState(() => _dockedIndex = null);
+                },
+              ),
+              const SizedBox(height: 8),
+            ],
+            _buildContactSheetPlate(
+              context,
+              tokens,
+              type,
+              visibleCount: foldedCount > 0 ? kMaxFoldedVideoGroupItems : total,
+              foldedCount: foldedCount,
+            ),
+          ],
+          SizedBox(key: _endKey, height: 0),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildContactSheetPlate(
+    BuildContext context,
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    required int visibleCount,
+    required int foldedCount,
+  }) {
+    final total = widget.shares.length;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.isFinite && constraints.maxWidth > 0
+            ? constraints.maxWidth
+            : 320.0;
+        final inputs = List<ImageLayoutInput>.generate(
+          visibleCount,
+          (i) => ImageLayoutInput(index: i, aspectRatio: _ratioAt(i)),
+          growable: false,
+        );
+        final layout = visibleCount == 3
+            ? solveThreeUpLayout(inputs, containerWidth: width)
+            : solveJustifiedLayout(inputs, containerWidth: width);
+
+        final radius = BorderRadius.circular(DejavuThemeTokens.rSm);
+        return Container(
+          key: ValueKey('video_plate_${widget.groupKey}'),
+          width: layout.width,
+          height: layout.height,
+          decoration: BoxDecoration(
+            color: tokens.bgCanvas,
+            borderRadius: radius,
+          ),
+          foregroundDecoration: BoxDecoration(
+            border: Border.all(color: tokens.borderSubtle),
+            borderRadius: radius,
+          ),
+          child: ClipRRect(
+            borderRadius: radius,
+            child: Stack(
+              children: [
+                for (final tile in layout.tiles)
+                  _buildPlateTile(
+                    context,
+                    tokens,
+                    type,
+                    tile: tile,
+                    total: total,
+                    isFoldMaskTile:
+                        foldedCount > 0 && tile.index == visibleCount - 1,
+                    foldedCount: foldedCount,
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPlateTile(
+    BuildContext context,
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    required ImageTileRect tile,
+    required int total,
+    required bool isFoldMaskTile,
+    required int foldedCount,
+  }) {
+    final idx = tile.index;
+    final share = widget.shares[idx];
+    final resolved = _resolved[idx];
+    final isDocked = _dockedIndex == idx;
+    final isNote = resolved?.kind == ResolvedMediaKind.imageNote;
+    final coverUrl = resolved?.coverUrl ?? share.thumbnailUrl;
+    final durationLabel = isNote
+        ? '图文'
+        : formatVideoDuration(resolved?.durationSeconds);
+    final title = resolved?.title ?? share.fallbackTitle;
+    final showTitle = tile.width >= 185 && title != null && title.isNotEmpty;
+
+    return Positioned(
+      left: tile.left,
+      top: tile.top,
+      width: tile.width,
+      height: tile.height,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          key: ValueKey('video_tile_${widget.groupKey}_$idx'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            if (isFoldMaskTile) {
+              _preserveAboveViewport();
+              setState(() => _mode = _VideoGroupDisplayMode.unfoldedPlate);
+              return;
+            }
+            if (isNote && resolved != null) {
+              widget.environment.onOpenExternalUrl(resolved.canonicalUrl);
+              return;
+            }
+            _preserveAboveViewport();
+            setState(() => _dockedIndex = idx);
+          },
+          child: DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: isDocked
+                ? BoxDecoration(
+                    border: Border.all(color: tokens.accentPrimary, width: 2),
+                  )
+                : const BoxDecoration(),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _VideoPosterBackdrop(
+                  coverUrl: coverUrl,
+                  platform: _platformLabel(share, resolved),
+                  dimInDarkMode: widget.dimImagesInDarkMode,
+                  imageStore: widget.environment.imageStore,
+                  showTransferProgress: true,
+                  resolvingMetadata: resolved == null,
+                ),
+                const Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 46,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
+                          colors: [Color(0xBF070709), Color(0x00070709)],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 6,
+                  top: 6,
+                  child: _OverlayMicroBadge(
+                    label:
+                        '${idx + 1}/$total · ${_shortPlatformTag(share, resolved)}',
+                  ),
+                ),
+                if (showTitle)
+                  Positioned(
+                    left: 8,
+                    right: tile.width < 220 ? 68 : 82,
+                    bottom: 8,
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.uiLabel.copyWith(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: DejavuThemeTokens.xuanQi.inkPrimary,
+                        shadows: const [
+                          Shadow(color: Color(0xCC000000), blurRadius: 4),
+                        ],
+                      ),
+                    ),
+                  ),
+                // Bottom-Right Play + Duration Pill
+                Positioned(
+                  right: 7,
+                  bottom: 7,
+                  child: _BottomRightPlayPill(
+                    durationLabel: durationLabel,
+                    loading: false,
+                    mini: tile.width < 220,
+                    isNote: isNote,
+                  ),
+                ),
+                if (isFoldMaskTile)
+                  ColoredBox(
+                    color: DejavuThemeTokens.xuanQi.bgCanvas.withValues(
+                      alpha: 0.68,
+                    ),
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '+$foldedCount',
+                              style: type.metaMono.copyWith(
+                                color: DejavuThemeTokens.xuanQi.inkPrimary,
+                                fontSize: 20,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '展开余下视频',
+                              style: type.uiLabel.copyWith(
+                                color: DejavuThemeTokens.xuanQi.inkPrimary
+                                    .withValues(alpha: 0.9),
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Fullscreen darkroom video player (matching `ImageGalleryPage` aesthetics:
+/// xuanQi dark backdrop, natural aspect ratio framing, tap-to-hide/reveal
+/// chrome, auto-landscape orientation on mobile for landscape videos,
+/// Space/Arrow/M/Esc shortcuts, 3-layer buffer/play scrub track, transfer
+/// speed readout, double-tap ±10s skip, and external open).
+class EditorialVideoDarkroomPage extends StatefulWidget {
+  const EditorialVideoDarkroomPage({
+    required this.session,
+    required this.platformLabel,
+    required this.title,
+    required this.aspectRatio,
+    required this.canonicalUrl,
+    required this.onOpenExternalUrl,
+    this.posterBackdrop,
+    this.orientationHandler,
+    super.key,
+  });
+
+  final EditorialVideoSession session;
+  final String platformLabel;
+  final String title;
+  final double aspectRatio;
+  final String canonicalUrl;
+  final ValueChanged<String> onOpenExternalUrl;
+  final Widget? posterBackdrop;
+
+  /// Optional override for testing orientation lock/restore without platform
+  /// channels. Defaults to [SystemChrome.setPreferredOrientations].
+  final Future<void> Function(List<DeviceOrientation> orientations)?
+  orientationHandler;
+
+  @override
+  State<EditorialVideoDarkroomPage> createState() =>
+      _EditorialVideoDarkroomPageState();
+}
+
+class _EditorialVideoDarkroomPageState
+    extends State<EditorialVideoDarkroomPage> {
+  final _focusNode = FocusNode();
+  bool _chromeVisible = true;
+  bool _lockedLandscape = false;
+
+  bool get _isMobilePlatform {
+    if (kIsWeb) return false;
+    return Platform.isAndroid || Platform.isIOS;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.session.state.addListener(_onSessionStateChanged);
+    _applyLandscapeIfNeeded();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.session.state.removeListener(_onSessionStateChanged);
+    _restoreOrientation();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _onSessionStateChanged() {
+    if (!_lockedLandscape) {
+      _applyLandscapeIfNeeded();
+    }
+  }
+
+  void _applyLandscapeIfNeeded() {
+    if (_lockedLandscape) return;
+    if (!_isMobilePlatform && widget.orientationHandler == null) return;
+    final snapRatio = widget.session.state.value.aspectRatio;
+    final effectiveRatio = snapRatio > 0.1 ? snapRatio : widget.aspectRatio;
+    if (effectiveRatio < 1.05) return;
+    _lockedLandscape = true;
+    final setOrientations =
+        widget.orientationHandler ?? SystemChrome.setPreferredOrientations;
+    unawaited(
+      setOrientations(const <DeviceOrientation>[
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]),
+    );
+    if (_isMobilePlatform) {
+      unawaited(
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
+      );
+    }
+  }
+
+  void _restoreOrientation() {
+    if (!_lockedLandscape) return;
+    _lockedLandscape = false;
+    final setOrientations =
+        widget.orientationHandler ?? SystemChrome.setPreferredOrientations;
+    unawaited(setOrientations(const <DeviceOrientation>[]));
+    if (_isMobilePlatform) {
+      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    }
+  }
+
+  void _seekRelative(Duration delta) {
+    final snap = widget.session.state.value;
+    if (snap.duration <= Duration.zero) return;
+    final nextMs = (snap.position + delta).inMilliseconds.clamp(
+      0,
+      snap.duration.inMilliseconds,
+    );
+    unawaited(widget.session.seekTo(Duration(milliseconds: nextMs)));
+  }
+
+  KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape) {
+      Navigator.of(context).maybePop();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.keyK) {
+      final playing = widget.session.state.value.playing;
+      unawaited(playing ? widget.session.pause() : widget.session.play());
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.keyJ) {
+      _seekRelative(const Duration(seconds: -5));
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight ||
+        key == LogicalKeyboardKey.keyL) {
+      _seekRelative(const Duration(seconds: 5));
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyM) {
+      final muted = widget.session.state.value.isMuted;
+      unawaited(widget.session.setVolume(muted ? 1.0 : 0.0));
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = DejavuThemeTokens.xuanQi;
+    final type = DejavuTypography.of(context);
+    return Focus(
+      focusNode: _focusNode,
+      autofocus: true,
+      onKeyEvent: _handleKey,
+      child: Material(
+        color: dark.scrimGallery,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Center(
+              child: ValueListenableBuilder<VideoPlaybackSnapshot>(
+                valueListenable: widget.session.state,
+                builder: (context, snap, _) {
+                  final ratio = snap.aspectRatio > 0.1
+                      ? snap.aspectRatio
+                      : widget.aspectRatio;
+                  return AspectRatio(
+                    aspectRatio: ratio.clamp(0.45, 2.4),
+                    child: _InlineVideoPlayerSurface(
+                      session: widget.session,
+                      compact: false,
+                      posterBackdrop: widget.posterBackdrop,
+                      showFullscreenButton: false,
+                      isFullscreenDarkroom: true,
+                      onStop: () => Navigator.of(context).maybePop(),
+                      onFullscreen: () {},
+                      onChromeVisibilityChanged: (visible) {
+                        if (mounted && _chromeVisible != visible) {
+                          setState(() => _chromeVisible = visible);
+                        }
+                      },
+                    ),
+                  );
+                },
+              ),
+            ),
+            // Floating darkroom header bar synced with player chrome visibility
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: IgnorePointer(
+                ignoring: !_chromeVisible,
+                child: ExcludeSemantics(
+                  excluding: !_chromeVisible,
+                  child: AnimatedOpacity(
+                    duration: DejavuMotion.micro(context),
+                    opacity: _chromeVisible ? 1.0 : 0.0,
+                    child: DecoratedBox(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Color(0xE8070709),
+                            Color(0xA6070709),
+                            Color(0x00070709),
+                          ],
+                          stops: [0.0, 0.65, 1.0],
+                        ),
+                      ),
+                      child: SafeArea(
+                        bottom: false,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+                          child: Row(
+                            children: [
+                              _PlayerIconAction(
+                                icon: FLucideIcons.chevronLeft,
+                                tooltip: '退出全屏',
+                                onTap: () => Navigator.of(context).maybePop(),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                widget.platformLabel,
+                                style: type.microCaps.copyWith(
+                                  fontSize: 10.5,
+                                  color: dark.accentPrimary,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  widget.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: type.uiLabel.copyWith(
+                                    color: dark.inkPrimary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              _DarkroomPillButton(
+                                icon: FLucideIcons.externalLink,
+                                label: '原站打开',
+                                onTap: () => widget.onOpenExternalUrl(
+                                  widget.canonicalUrl,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InlineVideoPlayerSurface extends StatefulWidget {
+  const _InlineVideoPlayerSurface({
+    required this.session,
+    required this.compact,
+    required this.onStop,
+    required this.onFullscreen,
+    this.posterBackdrop,
+    this.showFullscreenButton = true,
+    this.isFullscreenDarkroom = false,
+    this.onChromeVisibilityChanged,
+  });
+
+  final EditorialVideoSession session;
+  final bool compact;
+  final VoidCallback onStop;
+  final VoidCallback onFullscreen;
+  final Widget? posterBackdrop;
+  final bool showFullscreenButton;
+  final bool isFullscreenDarkroom;
+  final ValueChanged<bool>? onChromeVisibilityChanged;
+
+  @override
+  State<_InlineVideoPlayerSurface> createState() =>
+      _InlineVideoPlayerSurfaceState();
+}
+
+class _InlineVideoPlayerSurfaceState extends State<_InlineVideoPlayerSurface> {
+  static const _speeds = <double>[0.75, 1.0, 1.25, 1.5, 2.0];
+  static const _autoHideDelay = Duration(seconds: 3);
+
+  bool _controlsVisible = true;
+  bool _scrubbing = false;
+  double? _scrubFraction;
+  Offset? _lastDoubleTapLocalPos;
+  String? _gestureFeedback;
+  Timer? _autoHideTimer;
+  Timer? _feedbackTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.session.state.addListener(_onPlaybackStateChanged);
+    _scheduleAutoHideIfPlaying();
+  }
+
+  @override
+  void didUpdateWidget(_InlineVideoPlayerSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session != widget.session) {
+      oldWidget.session.state.removeListener(_onPlaybackStateChanged);
+      widget.session.state.addListener(_onPlaybackStateChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    _autoHideTimer?.cancel();
+    _feedbackTimer?.cancel();
+    widget.session.state.removeListener(_onPlaybackStateChanged);
+    super.dispose();
+  }
+
+  void _onPlaybackStateChanged() {
+    final snap = widget.session.state.value;
+    // Never hide controls while paused, errored, or completed (industry rule:
+    // paused viewers are mid-decision and should not need an extra tap).
+    if (!snap.playing || snap.hasError || snap.completed) {
+      _autoHideTimer?.cancel();
+      _autoHideTimer = null;
+    } else if (_controlsVisible && !_scrubbing && _autoHideTimer == null) {
+      _scheduleAutoHideIfPlaying();
+    }
+  }
+
+  void _setControlsVisible(bool visible, {bool scheduleHide = true}) {
+    _autoHideTimer?.cancel();
+    _autoHideTimer = null;
+    if (_controlsVisible != visible) {
+      setState(() => _controlsVisible = visible);
+      widget.onChromeVisibilityChanged?.call(visible);
+    }
+    if (visible && scheduleHide) {
+      _scheduleAutoHideIfPlaying();
+    }
+  }
+
+  void _scheduleAutoHideIfPlaying() {
+    _autoHideTimer?.cancel();
+    _autoHideTimer = null;
+    final snap = widget.session.state.value;
+    if (!_controlsVisible ||
+        _scrubbing ||
+        !snap.playing ||
+        snap.hasError ||
+        snap.completed) {
+      return;
+    }
+    _autoHideTimer = Timer(_autoHideDelay, () {
+      if (!mounted) return;
+      final cur = widget.session.state.value;
+      if (cur.playing && !_scrubbing && !cur.hasError && !cur.completed) {
+        _setControlsVisible(false, scheduleHide: false);
+      }
+    });
+  }
+
+  void _showGestureHint(String label) {
+    _feedbackTimer?.cancel();
+    setState(() => _gestureFeedback = label);
+    _feedbackTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) setState(() => _gestureFeedback = null);
+    });
+  }
+
+  void _toggleControls() {
+    _setControlsVisible(!_controlsVisible);
+  }
+
+  void _hideControlsExplicitly() {
+    _setControlsVisible(false, scheduleHide: false);
+  }
+
+  void _togglePlayPause(VideoPlaybackSnapshot snap) {
+    if (snap.playing) {
+      unawaited(widget.session.pause());
+      _setControlsVisible(true, scheduleHide: false);
+    } else {
+      if (snap.completed) {
+        unawaited(widget.session.seekTo(Duration.zero));
+      }
+      unawaited(widget.session.play());
+      _setControlsVisible(true, scheduleHide: true);
+    }
+  }
+
+  void _seekRelative(VideoPlaybackSnapshot snap, Duration delta) {
+    if (snap.duration <= Duration.zero) return;
+    final nextMs = (snap.position + delta).inMilliseconds.clamp(
+      0,
+      snap.duration.inMilliseconds,
+    );
+    unawaited(widget.session.seekTo(Duration(milliseconds: nextMs)));
+    final sec = delta.inSeconds;
+    _showGestureHint(sec < 0 ? '« ${sec.abs()}s' : '+${sec}s »');
+    _scheduleAutoHideIfPlaying();
+  }
+
+  void _handleDoubleTap(VideoPlaybackSnapshot snap, double width) {
+    final dx = _lastDoubleTapLocalPos?.dx;
+    if (dx == null || width <= 0 || snap.duration <= Duration.zero) {
+      _togglePlayPause(snap);
+      return;
+    }
+    final frac = dx / width;
+    if (frac < 0.30) {
+      _seekRelative(snap, const Duration(seconds: -10));
+    } else if (frac > 0.70) {
+      _seekRelative(snap, const Duration(seconds: 10));
+    } else {
+      _togglePlayPause(snap);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = DejavuThemeTokens.xuanQi;
+    final type = DejavuTypography.of(context);
+    return ValueListenableBuilder<VideoPlaybackSnapshot>(
+      valueListenable: widget.session.state,
+      builder: (context, snap, _) {
+        final durationMs = math.max(1, snap.duration.inMilliseconds);
+        final liveProgress = (snap.position.inMilliseconds / durationMs).clamp(
+          0.0,
+          1.0,
+        );
+        final shownProgress = _scrubbing
+            ? (_scrubFraction ?? liveProgress)
+            : liveProgress;
+        final bufferedProgress = snap.bufferedFraction.clamp(
+          shownProgress,
+          1.0,
+        );
+        final shownPosition = _scrubbing && snap.duration > Duration.zero
+            ? Duration(
+                milliseconds: (snap.duration.inMilliseconds * shownProgress)
+                    .round(),
+              )
+            : snap.position;
+        final speedLabel =
+            snap.playbackSpeed == snap.playbackSpeed.roundToDouble()
+            ? '${snap.playbackSpeed.toStringAsFixed(1)}×'
+            : '${snap.playbackSpeed}×';
+        final transferSpeed = formatTransferSpeed(snap.downloadBytesPerSecond);
+        // Only display a deterministic progress bar & percentage when we have
+        // a real measurable fraction (e.g. actual buffering progress);
+        // indeterminate phases keep a clean spinner without fake percentages.
+        final loadingProg = snap.loadingProgress?.clamp(0.0, 1.0);
+        final loadingPct = loadingProg != null
+            ? (loadingProg * 100).round()
+            : null;
+        final stageText =
+            snap.loadingStageLabel ?? (!snap.initialized ? '加载视频' : '缓冲中');
+        final showBufferOverlay = !snap.initialized || snap.buffering;
+        final showCenterTransport =
+            _controlsVisible &&
+            !showBufferOverlay &&
+            !snap.hasError &&
+            !_scrubbing;
+
+        return ColoredBox(
+          color: dark.bgCanvas,
+          child: LayoutBuilder(
+            builder: (context, surfaceBox) {
+              final surfaceWidth = surfaceBox.maxWidth;
+              final isTight = widget.compact || surfaceWidth < 360;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  // 0. Keep poster softly dimmed behind player while stream
+                  //    initializes so there is zero black flash on play tap.
+                  if (!snap.initialized && widget.posterBackdrop != null)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: Opacity(
+                          opacity: 0.45,
+                          child: widget.posterBackdrop!,
+                        ),
+                      ),
+                    ),
+                  // 1. Video frame with industry-standard tap zones:
+                  //    single-tap toggles controls; double-tap left/right 30%
+                  //    skips ±10s, center toggles play/pause.
+                  Positioned.fill(
+                    child: GestureDetector(
+                      key: const ValueKey('video_player_tap_canvas'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _toggleControls,
+                      onDoubleTapDown: (d) =>
+                          _lastDoubleTapLocalPos = d.localPosition,
+                      onDoubleTap: () => _handleDoubleTap(snap, surfaceWidth),
+                      child: widget.session.buildVideoSurface(context),
+                    ),
+                  ),
+                  // 2. Center transport triad (skip -10s / play-pause / skip +10s)
+                  //    when controls are visible and stream is ready.
+                  if (showCenterTransport)
+                    Center(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (!isTight && snap.duration > Duration.zero) ...[
+                            _CenterTransportCircle(
+                              icon: FLucideIcons.rotateCcw,
+                              label: '10',
+                              tooltip: '后退 10 秒',
+                              size: 40,
+                              onTap: () => _seekRelative(
+                                snap,
+                                const Duration(seconds: -10),
+                              ),
+                            ),
+                            const SizedBox(width: 24),
+                          ],
+                          _CenterTransportCircle(
+                            key: const ValueKey('video_center_play_btn'),
+                            icon: snap.completed
+                                ? FLucideIcons.rotateCcw
+                                : (snap.playing
+                                      ? FLucideIcons.pause
+                                      : FLucideIcons.play),
+                            tooltip: snap.playing ? '暂停' : '播放',
+                            size: isTight ? 46 : 52,
+                            emphasized: true,
+                            onTap: () => _togglePlayPause(snap),
+                          ),
+                          if (!isTight && snap.duration > Duration.zero) ...[
+                            const SizedBox(width: 24),
+                            _CenterTransportCircle(
+                              icon: FLucideIcons.rotateCw,
+                              label: '10',
+                              tooltip: '快进 10 秒',
+                              size: 40,
+                              onTap: () => _seekRelative(
+                                snap,
+                                const Duration(seconds: 10),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  // 3. Scrubbing timecode HUD (legible above thumb while dragging)
+                  if (_scrubbing && snap.duration > Duration.zero)
+                    IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: dark.bgCanvas.withValues(alpha: 0.84),
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rPill,
+                            ),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.18),
+                            ),
+                          ),
+                          child: Text(
+                            '${_formatPlaybackDuration(shownPosition)} / ${_formatPlaybackDuration(snap.duration)}',
+                            style: type.metaMono.copyWith(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: dark.inkPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  // 4. Transient double-tap skip feedback pill
+                  if (_gestureFeedback != null && !_scrubbing)
+                    IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: dark.bgCanvas.withValues(alpha: 0.80),
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rPill,
+                            ),
+                          ),
+                          child: Text(
+                            _gestureFeedback!,
+                            style: type.metaMono.copyWith(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: dark.inkPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  // 5. Unified loading & buffering HUD: clean spinner during
+                  //    indeterminate stages; deterministic percentage + progress
+                  //    bar only when real buffer progress is known.
+                  if (showBufferOverlay && !snap.hasError)
+                    IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          key: const ValueKey('video_buffering_pill'),
+                          constraints: const BoxConstraints(maxWidth: 240),
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: loadingProg != null ? 8 : 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: dark.bgCanvas.withValues(alpha: 0.84),
+                            borderRadius: BorderRadius.circular(
+                              loadingProg != null
+                                  ? 10
+                                  : DejavuThemeTokens.rPill,
+                            ),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.16),
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SizedBox(
+                                    width: 13,
+                                    height: 13,
+                                    child: CircularProgressIndicator(
+                                      value: loadingProg,
+                                      strokeWidth: 1.8,
+                                      color: dark.accentPrimary,
+                                      backgroundColor: loadingProg != null
+                                          ? Colors.white.withValues(alpha: 0.20)
+                                          : null,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      [
+                                        stageText,
+                                        if (loadingPct != null &&
+                                            loadingPct > 0)
+                                          '$loadingPct%',
+                                        if (transferSpeed.isNotEmpty)
+                                          transferSpeed,
+                                      ].join(' · '),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: type.metaMono.copyWith(
+                                        fontSize: 11,
+                                        color: dark.inkPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (loadingProg != null) ...[
+                                const SizedBox(height: 6),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(2),
+                                  child: SizedBox(
+                                    height: 2.5,
+                                    width: 120,
+                                    child: LinearProgressIndicator(
+                                      key: const ValueKey(
+                                        'video_loading_linear_progress',
+                                      ),
+                                      value: loadingProg,
+                                      color: dark.accentPrimary,
+                                      backgroundColor: Colors.white.withValues(
+                                        alpha: 0.22,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  // 6. Playback error banner
+                  if (snap.hasError)
+                    Center(
+                      child: Container(
+                        margin: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: dark.bgSurface.withValues(alpha: 0.92),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: dark.semanticDangerBorder),
+                        ),
+                        child: Text(
+                          snap.errorMessage!,
+                          textAlign: TextAlign.center,
+                          style: type.metaMono.copyWith(
+                            fontSize: 11,
+                            color: dark.semanticDanger,
+                          ),
+                        ),
+                      ),
+                    ),
+                  // 7. Inline top bar: live transfer speed pill (left) + hide / stop (right)
+                  if (!widget.isFullscreenDarkroom)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: 0,
+                      child: IgnorePointer(
+                        ignoring: !_controlsVisible,
+                        child: ExcludeSemantics(
+                          excluding: !_controlsVisible,
+                          child: AnimatedOpacity(
+                            duration: DejavuMotion.micro(context),
+                            opacity: _controlsVisible ? 1.0 : 0.0,
+                            child: DecoratedBox(
+                              decoration: const BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Color(0xCC070709),
+                                    Color(0x00070709),
+                                  ],
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
+                                child: Row(
+                                  children: [
+                                    if (transferSpeed.isNotEmpty)
+                                      Container(
+                                        key: const ValueKey(
+                                          'video_speed_badge',
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: dark.bgCanvas.withValues(
+                                            alpha: 0.65,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            4,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          transferSpeed,
+                                          style: type.metaMono.copyWith(
+                                            fontSize: 10,
+                                            color: dark.inkSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                    const Spacer(),
+                                    _DarkroomPillButton(
+                                      key: const ValueKey(
+                                        'video_hide_controls_btn',
+                                      ),
+                                      icon: FLucideIcons.eyeOff,
+                                      label: isTight ? null : '隐藏',
+                                      tooltip: '隐藏播放控件（点击画面重新显示）',
+                                      onTap: _hideControlsExplicitly,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    _DarkroomPillButton(
+                                      icon: FLucideIcons.x,
+                                      label: isTight ? null : '停止',
+                                      tooltip: '停止播放',
+                                      onTap: widget.onStop,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  // 8. Bottom control dock: 44px-hit-target 3-layer scrub bar
+                  //    (bg / buffered / played + active thumb) + compact bottom row.
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: IgnorePointer(
+                      ignoring: !_controlsVisible,
+                      child: ExcludeSemantics(
+                        excluding: !_controlsVisible,
+                        child: AnimatedOpacity(
+                          duration: DejavuMotion.micro(context),
+                          opacity: _controlsVisible ? 1.0 : 0.0,
+                          child: DecoratedBox(
+                            decoration: const BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.bottomCenter,
+                                end: Alignment.topCenter,
+                                colors: [
+                                  Color(0xEC070709),
+                                  Color(0xA8070709),
+                                  Color(0x00070709),
+                                ],
+                                stops: [0.0, 0.62, 1.0],
+                              ),
+                            ),
+                            child: SafeArea(
+                              top: false,
+                              left: widget.isFullscreenDarkroom,
+                              right: widget.isFullscreenDarkroom,
+                              bottom: widget.isFullscreenDarkroom,
+                              child: Padding(
+                                padding: EdgeInsets.fromLTRB(
+                                  10,
+                                  widget.isFullscreenDarkroom ? 18 : 10,
+                                  10,
+                                  widget.isFullscreenDarkroom ? 10 : 6,
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    // Scrub bar with generous touch target (32-40px)
+                                    LayoutBuilder(
+                                      builder: (context, barConstraints) {
+                                        final barW = math.max(
+                                          1.0,
+                                          barConstraints.maxWidth,
+                                        );
+                                        void updateScrub(double dx) {
+                                          setState(() {
+                                            _scrubbing = true;
+                                            _scrubFraction = (dx / barW).clamp(
+                                              0.0,
+                                              1.0,
+                                            );
+                                          });
+                                        }
+
+                                        void commitScrub() {
+                                          final frac = _scrubFraction;
+                                          setState(() {
+                                            _scrubbing = false;
+                                            _scrubFraction = null;
+                                          });
+                                          if (frac != null &&
+                                              snap.duration > Duration.zero) {
+                                            unawaited(
+                                              widget.session.seekTo(
+                                                Duration(
+                                                  milliseconds:
+                                                      (snap
+                                                                  .duration
+                                                                  .inMilliseconds *
+                                                              frac)
+                                                          .round(),
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                          _scheduleAutoHideIfPlaying();
+                                        }
+
+                                        final trackHeight = _scrubbing
+                                            ? 5.0
+                                            : 3.0;
+                                        final thumbSize = _scrubbing
+                                            ? 14.0
+                                            : 10.0;
+                                        return GestureDetector(
+                                          behavior: HitTestBehavior.opaque,
+                                          onTapDown: (d) {
+                                            if (snap.duration <=
+                                                Duration.zero) {
+                                              return;
+                                            }
+                                            final frac =
+                                                (d.localPosition.dx / barW)
+                                                    .clamp(0.0, 1.0);
+                                            unawaited(
+                                              widget.session.seekTo(
+                                                Duration(
+                                                  milliseconds:
+                                                      (snap
+                                                                  .duration
+                                                                  .inMilliseconds *
+                                                              frac)
+                                                          .round(),
+                                                ),
+                                              ),
+                                            );
+                                            _scheduleAutoHideIfPlaying();
+                                          },
+                                          onHorizontalDragStart: (d) {
+                                            _autoHideTimer?.cancel();
+                                            updateScrub(d.localPosition.dx);
+                                          },
+                                          onHorizontalDragUpdate: (d) =>
+                                              updateScrub(d.localPosition.dx),
+                                          onHorizontalDragEnd: (_) =>
+                                              commitScrub(),
+                                          child: SizedBox(
+                                            height: widget.isFullscreenDarkroom
+                                                ? 36
+                                                : 28,
+                                            child: Center(
+                                              child: SizedBox(
+                                                height: trackHeight,
+                                                child: Stack(
+                                                  clipBehavior: Clip.none,
+                                                  alignment:
+                                                      Alignment.centerLeft,
+                                                  children: [
+                                                    // Track background
+                                                    ClipRRect(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            2,
+                                                          ),
+                                                      child: ColoredBox(
+                                                        color: Colors.white
+                                                            .withValues(
+                                                              alpha: 0.22,
+                                                            ),
+                                                        child:
+                                                            const SizedBox.expand(),
+                                                      ),
+                                                    ),
+                                                    // Buffered progress track
+                                                    if (bufferedProgress > 0)
+                                                      FractionallySizedBox(
+                                                        key: const ValueKey(
+                                                          'video_buffered_bar',
+                                                        ),
+                                                        widthFactor:
+                                                            bufferedProgress,
+                                                        child: ClipRRect(
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                2,
+                                                              ),
+                                                          child: ColoredBox(
+                                                            color: Colors.white
+                                                                .withValues(
+                                                                  alpha: 0.48,
+                                                                ),
+                                                            child:
+                                                                const SizedBox.expand(),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    // Played progress track
+                                                    FractionallySizedBox(
+                                                      widthFactor:
+                                                          shownProgress,
+                                                      child: ClipRRect(
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              2,
+                                                            ),
+                                                        child: ColoredBox(
+                                                          color: dark
+                                                              .accentPrimary,
+                                                          child:
+                                                              const SizedBox.expand(),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    // Scrub thumb dot
+                                                    Positioned(
+                                                      left:
+                                                          (barW *
+                                                              shownProgress) -
+                                                          thumbSize / 2,
+                                                      child: Container(
+                                                        width: thumbSize,
+                                                        height: thumbSize,
+                                                        decoration: BoxDecoration(
+                                                          color:
+                                                              dark.inkPrimary,
+                                                          shape:
+                                                              BoxShape.circle,
+                                                          border: Border.all(
+                                                            color: dark
+                                                                .accentPrimary,
+                                                            width: 1.5,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                    Row(
+                                      children: [
+                                        _PlayerIconAction(
+                                          icon: snap.playing
+                                              ? FLucideIcons.pause
+                                              : FLucideIcons.play,
+                                          tooltip: snap.playing ? '暂停' : '播放',
+                                          onTap: () => _togglePlayPause(snap),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Flexible(
+                                          child: Text(
+                                            '${_formatPlaybackDuration(shownPosition)} / ${_formatPlaybackDuration(snap.duration)}'
+                                            '${(!isTight && transferSpeed.isNotEmpty) ? ' · $transferSpeed' : ''}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: type.metaMono.copyWith(
+                                              fontSize: 10.5,
+                                              color: dark.inkPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                        const Spacer(),
+                                        if (widget.isFullscreenDarkroom) ...[
+                                          _DarkroomPillButton(
+                                            key: const ValueKey(
+                                              'video_hide_controls_btn',
+                                            ),
+                                            icon: FLucideIcons.eyeOff,
+                                            label: isTight ? null : '隐藏',
+                                            tooltip: '隐藏播放控件（点击画面重新显示）',
+                                            onTap: _hideControlsExplicitly,
+                                          ),
+                                          const SizedBox(width: 5),
+                                        ],
+                                        _DarkroomPillButton(
+                                          label: speedLabel,
+                                          tooltip: '切换倍速',
+                                          onTap: () {
+                                            final idx = _speeds.indexOf(
+                                              snap.playbackSpeed,
+                                            );
+                                            final next =
+                                                _speeds[(idx + 1) %
+                                                    _speeds.length];
+                                            unawaited(
+                                              widget.session.setPlaybackSpeed(
+                                                next,
+                                              ),
+                                            );
+                                            _scheduleAutoHideIfPlaying();
+                                          },
+                                        ),
+                                        const SizedBox(width: 4),
+                                        _PlayerIconAction(
+                                          icon: snap.isMuted
+                                              ? FLucideIcons.volumeX
+                                              : FLucideIcons.volume2,
+                                          tooltip: snap.isMuted ? '取消静音' : '静音',
+                                          onTap: () {
+                                            unawaited(
+                                              widget.session.setVolume(
+                                                snap.isMuted ? 1.0 : 0.0,
+                                              ),
+                                            );
+                                            _scheduleAutoHideIfPlaying();
+                                          },
+                                        ),
+                                        if (widget.showFullscreenButton) ...[
+                                          const SizedBox(width: 2),
+                                          _PlayerIconAction(
+                                            key: const ValueKey(
+                                              'video_fullscreen_btn',
+                                            ),
+                                            icon: FLucideIcons.maximize2,
+                                            tooltip: '全屏播放',
+                                            onTap: widget.onFullscreen,
+                                          ),
+                                        ] else if (widget
+                                            .isFullscreenDarkroom) ...[
+                                          const SizedBox(width: 2),
+                                          _PlayerIconAction(
+                                            icon: FLucideIcons.minimize2,
+                                            tooltip: '退出全屏',
+                                            onTap: widget.onStop,
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // 9. Quiet 2px bottom hairline progress + buffer bar when
+                  //    controls are hidden (YouTube/Bilibili standard).
+                  if (!_controlsVisible)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: 2,
+                      child: IgnorePointer(
+                        child: Stack(
+                          children: [
+                            ColoredBox(
+                              color: Colors.white.withValues(alpha: 0.16),
+                              child: const SizedBox.expand(),
+                            ),
+                            if (bufferedProgress > 0)
+                              FractionallySizedBox(
+                                widthFactor: bufferedProgress,
+                                child: ColoredBox(
+                                  color: Colors.white.withValues(alpha: 0.44),
+                                  child: const SizedBox.expand(),
+                                ),
+                              ),
+                            FractionallySizedBox(
+                              widthFactor: shownProgress,
+                              child: ColoredBox(
+                                color: dark.accentPrimary,
+                                child: const SizedBox.expand(),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _CenterTransportCircle extends StatelessWidget {
+  const _CenterTransportCircle({
+    required this.icon,
+    required this.tooltip,
+    required this.size,
+    required this.onTap,
+    this.label,
+    this.emphasized = false,
+    super.key,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final double size;
+  final VoidCallback onTap;
+  final String? label;
+  final bool emphasized;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = DejavuThemeTokens.xuanQi;
+    final type = DejavuTypography.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: dark.bgCanvas.withValues(alpha: emphasized ? 0.68 : 0.54),
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: Colors.white.withValues(alpha: emphasized ? 0.24 : 0.14),
+            ),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: emphasized ? 20 : 15, color: dark.inkPrimary),
+              if (label != null)
+                Text(
+                  label!,
+                  style: type.metaMono.copyWith(
+                    fontSize: 9,
+                    color: dark.inkSecondary,
+                    height: 1.0,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PlayerIconAction extends StatelessWidget {
+  const _PlayerIconAction({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    super.key,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = DejavuThemeTokens.xuanQi;
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox(
+          width: 32,
+          height: 32,
+          child: Center(child: Icon(icon, size: 16, color: dark.inkPrimary)),
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomRightPlayPill extends StatelessWidget {
+  const _BottomRightPlayPill({
+    required this.durationLabel,
+    required this.loading,
+    required this.mini,
+    this.isNote = false,
+    super.key,
+  });
+
+  final String durationLabel;
+  final bool loading;
+  final bool mini;
+  final bool isNote;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = DejavuThemeTokens.xuanQi;
+    final type = DejavuTypography.of(context);
+    return Container(
+      height: mini ? 24 : 28,
+      padding: EdgeInsets.symmetric(horizontal: mini ? 7 : 9),
+      decoration: BoxDecoration(
+        color: dark.bgCanvas.withValues(alpha: 0.80),
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.26)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (loading)
+            SizedBox(
+              width: mini ? 10 : 11,
+              height: mini ? 10 : 11,
+              child: CircularProgressIndicator(
+                strokeWidth: 1.6,
+                color: dark.accentPrimary,
+              ),
+            )
+          else
+            Icon(
+              isNote ? FLucideIcons.image : FLucideIcons.play,
+              size: mini ? 10 : 11,
+              color: dark.accentPrimary,
+            ),
+          const SizedBox(width: 5),
+          Text(
+            durationLabel,
+            style: type.metaMono.copyWith(
+              fontSize: mini ? 10 : 11,
+              color: dark.inkPrimary,
+              fontWeight: FontWeight.w500,
+              height: 1.1,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VideoPosterBackdrop extends StatefulWidget {
+  const _VideoPosterBackdrop({
+    required this.coverUrl,
+    required this.platform,
+    required this.dimInDarkMode,
+    this.imageStore,
+    this.showTransferProgress = false,
+    this.resolvingMetadata = false,
+  });
+
+  final String? coverUrl;
+  final String platform;
+  final bool dimInDarkMode;
+  final ForumImageStore? imageStore;
+  final bool showTransferProgress;
+  final bool resolvingMetadata;
+
+  @override
+  State<_VideoPosterBackdrop> createState() => _VideoPosterBackdropState();
+}
+
+class _VideoPosterBackdropState extends State<_VideoPosterBackdrop> {
+  @override
+  void initState() {
+    super.initState();
+    _ensureStoreFetch();
+  }
+
+  @override
+  void didUpdateWidget(_VideoPosterBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.coverUrl != widget.coverUrl ||
+        oldWidget.imageStore != widget.imageStore ||
+        oldWidget.platform != widget.platform) {
+      _ensureStoreFetch();
+    }
+  }
+
+  Uri? _refererForPlatform() => switch (widget.platform) {
+    'BILIBILI' => Uri.parse('https://www.bilibili.com/'),
+    'XIAOHONGSHU' => Uri.parse('https://www.xiaohongshu.com/'),
+    _ => null,
+  };
+
+  void _ensureStoreFetch() {
+    final store = widget.imageStore;
+    final url = widget.coverUrl;
+    if (store == null ||
+        store.directory == null ||
+        url == null ||
+        url.isEmpty) {
+      return;
+    }
+    final source = ForumImageSource(url, referer: _refererForPlatform());
+    store.register(source);
+    if (store.cached(url) == null) {
+      unawaited(store.ensureFullImage(source, priority: ImagePriority.visible));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final placeholder = ColoredBox(
+      color: tokens.bgSubtle,
+      child: Center(
+        child: Icon(
+          FLucideIcons.clapperboard,
+          size: 26,
+          color: tokens.inkMuted.withValues(alpha: 0.45),
+        ),
+      ),
+    );
+    final url = widget.coverUrl;
+    final store = widget.imageStore;
+
+    // Path 1: Persistent disk cache + real byte progress via ForumImageStore
+    if (store != null &&
+        store.directory != null &&
+        url != null &&
+        url.isNotEmpty) {
+      return ValueListenableBuilder<ImageTransfer>(
+        valueListenable: store.watch(url),
+        builder: (context, transfer, _) {
+          final file = transfer.file;
+          Widget visual;
+          if (file != null) {
+            visual = Image.file(
+              file,
+              fit: BoxFit.cover,
+              cacheWidth: 720,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => placeholder,
+            );
+            if (tokens.isDark && widget.dimInDarkMode) {
+              visual = ColorFiltered(
+                colorFilter: DejavuThemeTokens.darkPhotoFilter,
+                child: visual,
+              );
+            }
+          } else {
+            visual = placeholder;
+          }
+
+          final showBar =
+              widget.showTransferProgress &&
+              file == null &&
+              (transfer.pending || widget.resolvingMetadata);
+          final pct = file == null ? imagePercent(transfer.fraction) : null;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              visual,
+              if (showBar)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 2,
+                  child: ImageProgress(
+                    key: const ValueKey('video_cover_progress_bar'),
+                    fraction: transfer.fraction,
+                    animating:
+                        transfer.phase == ImageTransferPhase.loading ||
+                        widget.resolvingMetadata,
+                  ),
+                ),
+              if (widget.showTransferProgress && pct != null)
+                Positioned(
+                  left: 8,
+                  bottom: 9,
+                  child: Container(
+                    key: const ValueKey('video_cover_progress_pct'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: DejavuThemeTokens.xuanQi.bgCanvas.withValues(
+                        alpha: 0.72,
+                      ),
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rXs,
+                      ),
+                    ),
+                    child: Text(
+                      '封面 $pct',
+                      style: type.metaMono.copyWith(
+                        fontSize: 10,
+                        color: DejavuThemeTokens.xuanQi.inkPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      );
+    }
+
+    // Path 2: No cover URL yet (still resolving metadata) or test fallback without disk store
+    if (url == null || url.isEmpty) {
+      if (!widget.showTransferProgress || !widget.resolvingMetadata) {
+        return placeholder;
+      }
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          placeholder,
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 2,
+            child: ImageProgress(
+              key: ValueKey('video_cover_progress_bar'),
+              animating: true,
+            ),
+          ),
+        ],
+      );
+    }
+
+    final headers = switch (widget.platform) {
+      'BILIBILI' => const <String, String>{
+        'Referer': 'https://www.bilibili.com/',
+        'User-Agent': VideoMediaResolver.desktopUserAgent,
+      },
+      'XIAOHONGSHU' => const <String, String>{
+        'Referer': 'https://www.xiaohongshu.com/',
+        'User-Agent': VideoMediaResolver.mobileUserAgent,
+      },
+      _ => const <String, String>{
+        'User-Agent': VideoMediaResolver.mobileUserAgent,
+      },
+    };
+    Widget image = ExtendedImage.network(
+      url,
+      headers: headers,
+      fit: BoxFit.cover,
+      cache: true,
+      cacheWidth: 720,
+      clearMemoryCacheIfFailed: true,
+      loadStateChanged: (state) {
+        if (state.extendedImageLoadState == LoadState.failed) {
+          return placeholder;
+        }
+        if (state.extendedImageLoadState == LoadState.loading) {
+          final event = state.loadingProgress;
+          final total = event?.expectedTotalBytes;
+          final frac = total != null && total > 0
+              ? (event!.cumulativeBytesLoaded / total).clamp(0.0, 1.0)
+              : null;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              placeholder,
+              if (widget.showTransferProgress)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 2,
+                  child: ImageProgress(
+                    key: const ValueKey('video_cover_progress_bar'),
+                    fraction: frac,
+                    animating: true,
+                  ),
+                ),
+            ],
+          );
+        }
+        return null;
+      },
+    );
+    if (tokens.isDark && widget.dimInDarkMode) {
+      image = ColorFiltered(
+        colorFilter: DejavuThemeTokens.darkPhotoFilter,
+        child: image,
+      );
+    }
+    return image;
+  }
+}
+
+class _OverlayMicroBadge extends StatelessWidget {
+  const _OverlayMicroBadge({required this.label});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = DejavuThemeTokens.xuanQi;
+    final type = DejavuTypography.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: dark.bgCanvas.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+      ),
+      child: Text(
+        label,
+        style: type.metaMono.copyWith(
+          fontSize: 9.5,
+          color: dark.inkPrimary,
+          height: 1.2,
+        ),
+      ),
+    );
+  }
+}
+
+class _DarkroomPillButton extends StatelessWidget {
+  const _DarkroomPillButton({
+    this.icon,
+    this.label,
+    this.tooltip,
+    required this.onTap,
+    super.key,
+  });
+
+  final IconData? icon;
+  final String? label;
+  final String? tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = DejavuThemeTokens.xuanQi;
+    final type = DejavuTypography.of(context);
+    final button = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: label != null ? 8 : 6,
+          vertical: 4,
+        ),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) Icon(icon, size: 12, color: dark.inkPrimary),
+            if (icon != null && label != null) const SizedBox(width: 4),
+            if (label != null)
+              Text(
+                label!,
+                style: type.metaMono.copyWith(
+                  fontSize: 10.5,
+                  color: dark.inkPrimary,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (tooltip == null) return button;
+    return Tooltip(message: tooltip!, child: button);
+  }
+}
+
+class _CardCompactIconButton extends StatefulWidget {
+  const _CardCompactIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.label,
+    this.active = false,
+    super.key,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final String? label;
+  final bool active;
+
+  @override
+  State<_CardCompactIconButton> createState() => _CardCompactIconButtonState();
+}
+
+class _CardCompactIconButtonState extends State<_CardCompactIconButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final fg = widget.active
+        ? tokens.accentPrimary
+        : (_hover ? tokens.inkPrimary : tokens.inkSecondary);
+    final bg = widget.active
+        ? tokens.accentPrimarySoft
+        : (_hover ? tokens.bgSubtle : Colors.transparent);
+    final border = widget.active
+        ? tokens.accentPrimaryBorder
+        : (_hover ? tokens.borderSubtle : Colors.transparent);
+
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            height: 26,
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.label != null ? 7 : 6,
+            ),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: border),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(widget.icon, size: 13, color: fg),
+                if (widget.label != null) ...[
+                  const SizedBox(width: 4),
+                  Text(
+                    widget.label!,
+                    style: type.uiLabel.copyWith(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: fg,
+                      height: 1.1,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EditorialMediaSurface extends StatefulWidget {
+  const _EditorialMediaSurface({
+    required this.child,
+    required this.radius,
+    super.key,
+  });
+
+  final Widget child;
+  final double radius;
+
+  @override
+  State<_EditorialMediaSurface> createState() => _EditorialMediaSurfaceState();
+}
+
+class _EditorialMediaSurfaceState extends State<_EditorialMediaSurface> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final radius = BorderRadius.circular(widget.radius);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: AnimatedContainer(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : DejavuMotion.micro(context),
+        curve: DejavuMotion.microCurve,
+        decoration: BoxDecoration(
+          color: tokens.bgSurface,
+          borderRadius: radius,
+          boxShadow: [
+            if (!tokens.isDark)
+              BoxShadow(
+                color: tokens.floatingShadowColor,
+                blurRadius: 14,
+                offset: const Offset(0, 4),
+              ),
+          ],
+        ),
+        foregroundDecoration: BoxDecoration(
+          border: Border.all(
+            color: _hover ? tokens.borderStrong : tokens.borderSubtle,
+          ),
+          borderRadius: radius,
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: Stack(
+            children: [
+              widget.child,
+              if (tokens.isDark)
+                Positioned(
+                  top: 0,
+                  left: 1,
+                  right: 1,
+                  height: 1,
+                  child: IgnorePointer(
+                    child: ColoredBox(color: tokens.floatingTopHighlight),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VideoGroupHeaderBar extends StatelessWidget {
+  const _VideoGroupHeaderBar({
+    required this.groupKey,
+    required this.statusText,
+    required this.isExpandedColumn,
+    required this.canRefold,
+    required this.foldedCount,
+    required this.totalCount,
+    required this.onExpandColumn,
+    required this.onCollapseToPlate,
+    required this.onRefoldToCap,
+  });
+
+  final String groupKey;
+  final String statusText;
+  final bool isExpandedColumn;
+  final bool canRefold;
+  final int foldedCount;
+  final int totalCount;
+  final VoidCallback onExpandColumn;
+  final VoidCallback onCollapseToPlate;
+  final VoidCallback onRefoldToCap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final surfaceBg = tokens.bgSubtle;
+    final metaInk = adaptForumColor(
+      tokens.inkSecondary,
+      surfaceBg,
+      minContrast: 4.6,
+    );
+
+    final lead = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 5,
+          height: 5,
+          decoration: BoxDecoration(
+            color: isExpandedColumn
+                ? tokens.accentPrimary
+                : tokens.borderStrong,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            statusText,
+            style: type.metaMono.copyWith(
+              fontSize: 11,
+              color: metaInk,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      ],
+    );
+
+    final actions = <Widget>[
+      if (canRefold)
+        _InlineActionChip(
+          key: ValueKey('video_group_refold_$groupKey'),
+          icon: FLucideIcons.chevronUp,
+          label: '折回 $kMaxFoldedVideoGroupItems 条',
+          emphasized: false,
+          onTap: onRefoldToCap,
+        ),
+      if (isExpandedColumn)
+        _InlineActionChip(
+          key: ValueKey('video_group_collapse_$groupKey'),
+          icon: FLucideIcons.layoutGrid,
+          label: '收起为视频组',
+          emphasized: true,
+          onTap: onCollapseToPlate,
+        )
+      else
+        _InlineActionChip(
+          key: ValueKey('video_group_expand_$groupKey'),
+          icon: FLucideIcons.rows2,
+          label: foldedCount > 0 ? '逐条展开 ($totalCount)' : '逐条展开',
+          emphasized: false,
+          onTap: onExpandColumn,
+        ),
+    ];
+
+    return Container(
+      key: ValueKey('video_group_header_$groupKey'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: surfaceBg,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        border: Border.all(
+          color: isExpandedColumn
+              ? tokens.accentPrimaryBorder
+              : tokens.borderSubtle,
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final tight =
+              constraints.maxWidth < 340 ||
+              MediaQuery.textScalerOf(context).scale(1.0) > 1.25;
+          if (tight) {
+            return Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                lead,
+                Wrap(spacing: 6, runSpacing: 6, children: actions),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: lead),
+              const SizedBox(width: 8),
+              Wrap(spacing: 6, runSpacing: 6, children: actions),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _InlineActionChip extends StatefulWidget {
+  const _InlineActionChip({
+    required this.icon,
+    required this.label,
+    required this.emphasized,
+    required this.onTap,
+    super.key,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool emphasized;
+  final VoidCallback onTap;
+
+  @override
+  State<_InlineActionChip> createState() => _InlineActionChipState();
+}
+
+class _InlineActionChipState extends State<_InlineActionChip> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final desktop = DejavuMotion.isDesktopPlatform();
+    final bg = widget.emphasized
+        ? tokens.accentPrimarySoft
+        : (_hovered ? tokens.bgActive : tokens.bgSurface);
+    final effectiveBg = Color.alphaBlend(bg, tokens.bgSubtle);
+    final fg = widget.emphasized
+        ? adaptForumColor(tokens.accentPrimary, effectiveBg, minContrast: 4.6)
+        : adaptForumColor(tokens.inkPrimary, effectiveBg, minContrast: 4.6);
+    final border = widget.emphasized
+        ? tokens.accentPrimaryBorder
+        : (_hovered ? tokens.borderStrong : tokens.borderSubtle);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          constraints: BoxConstraints(minHeight: desktop ? 26 : 30),
+          padding: EdgeInsets.symmetric(
+            horizontal: desktop ? 9 : 10,
+            vertical: desktop ? 4 : 5,
+          ),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: border),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(widget.icon, size: 12, color: fg),
+              const SizedBox(width: 5),
+              Text(
+                widget.label,
+                style: type.uiLabel.copyWith(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  color: fg,
+                  height: 1.2,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

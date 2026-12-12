@@ -29,6 +29,7 @@ import '../gallery/image_gallery_page.dart';
 import '../profile/member_dossier_sheet.dart';
 import '../search/contextual_find_bar.dart';
 import 'content_view.dart';
+import 'editorial_video_widgets.dart';
 import 'highlight_widgets.dart';
 import 'post_attachment.dart';
 import 'post_image.dart';
@@ -37,6 +38,7 @@ import 'reader_sheets.dart';
 import 'reply_ribbon.dart';
 import 'thread_minimap_model.dart';
 import 'thread_minimap_scrubber.dart';
+import 'video_player_backend.dart';
 
 enum _ReaderViewFilterMode { all, op, author, saved }
 
@@ -80,6 +82,7 @@ class ReaderKeyboardHandle {
   bool Function()? handleHighlightEscape;
   VoidCallback? openFindBar;
   bool Function()? handleFindBarEscape;
+  bool Function()? handleVideoEscape;
   Future<void> Function(String postId, {bool isAiCitation})? locatePost;
   Future<({String title, String boardId, List<Post> posts})> Function({
     LlmCancelToken? cancelToken,
@@ -114,6 +117,7 @@ class ThreadReaderPane extends ConsumerStatefulWidget {
     this.onOpenCollections,
     this.imageWidgetBuilder,
     this.galleryImageBuilder,
+    this.videoSessionFactory,
   });
 
   final ThreadSelection selection;
@@ -129,6 +133,7 @@ class ThreadReaderPane extends ConsumerStatefulWidget {
   final ValueChanged<CollectionsLaunchIntent>? onOpenCollections;
   final ContentImageWidgetBuilder? imageWidgetBuilder;
   final GalleryImageWidgetBuilder? galleryImageBuilder;
+  final EditorialVideoSessionFactory? videoSessionFactory;
   @override
   ConsumerState<ThreadReaderPane> createState() => _ThreadReaderPaneState();
 }
@@ -244,6 +249,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   late final ActiveReadFlusher _readFlusher;
   late final ReaderKeyboardHandle _keyboardHandle;
   late final Prefetcher _prefetcher;
+  final ReaderVideoPlaybackCoordinator _videoCoordinator =
+      ReaderVideoPlaybackCoordinator();
 
   String _title = '';
   String _boardId = '';
@@ -1366,6 +1373,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     return false;
   }
 
+  bool _handleVideoEscape() {
+    if (_videoCoordinator.activeKey != null) {
+      unawaited(_videoCoordinator.stop());
+      return true;
+    }
+    return false;
+  }
+
   void _handleMinimapSelectHighlight(
     LocalPostNote note,
     LocalPostHighlight highlight,
@@ -1964,6 +1979,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         unawaited(_readCachedOriginalPoster());
         unawaited(_loadAllLocalCachedPagesForMinimap());
       }
+      unawaited(_videoCoordinator.stop());
       _postKeys.clear();
       _lastVisiblePostId = null;
       _lastVisibleSortKey = null;
@@ -2062,6 +2078,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _readingPosition.dispose();
     _scrollController.dispose();
     _listController.dispose();
+    _videoCoordinator.dispose();
     super.dispose();
   }
 
@@ -2098,6 +2115,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         _minimapKey.currentState?.cancelActiveScrub() ?? false;
     _keyboardHandle.openFindBar = _openFindBar;
     _keyboardHandle.handleFindBarEscape = _handleFindBarEscape;
+    _keyboardHandle.handleVideoEscape = _handleVideoEscape;
     _keyboardHandle.locatePost = locatePost;
     _keyboardHandle.loadAllPosts = loadAllPosts;
     _keyboardHandle.currentSnapshot = () => (
@@ -2124,6 +2142,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _keyboardHandle.cancelMinimapScrub = null;
     _keyboardHandle.openFindBar = null;
     _keyboardHandle.handleFindBarEscape = null;
+    _keyboardHandle.handleVideoEscape = null;
     _keyboardHandle.locatePost = null;
     _keyboardHandle.loadAllPosts = null;
     _keyboardHandle.currentSnapshot = null;
@@ -3660,6 +3679,17 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       mode: autoFullImageMode,
       referer: adapter.threadWebUri(threadId),
     );
+    final videoEnvironment = ReaderVideoEnvironment(
+      resolver: deps.videoMediaResolver,
+      coordinator: _videoCoordinator,
+      imageStore: deps.imageStore,
+      onOpenExternalUrl: (url) => unawaited(
+        launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
+      ),
+      sessionFactory:
+          widget.videoSessionFactory ??
+          (uri, headers) => VideoPlayerEditorialSession(uri, headers),
+    );
     if (_initialLoading && allPosts.isEmpty) {
       return _buildSkeletonCanvas(tokens, type);
     }
@@ -4061,6 +4091,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         mergeConsecutiveImages: mergeConsecutiveImages,
                         imageEnvironment: imageEnvironment,
                         attachmentEnvironment: attachmentEnvironment,
+                        videoEnvironment: videoEnvironment,
                         imageFloor: floorActions,
                         replyImageFloor: (target) =>
                             _imageFloorActions(target, aiEnabled),
@@ -4300,6 +4331,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         mergeConsecutiveImages: mergeConsecutiveImages,
                         imageEnvironment: imageEnvironment,
                         attachmentEnvironment: attachmentEnvironment,
+                        videoEnvironment: videoEnvironment,
                         imageFloor: floorActions,
                         replyImageFloor: (target) =>
                             _imageFloorActions(target, aiEnabled),

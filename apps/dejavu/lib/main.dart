@@ -9,9 +9,11 @@ import 'core/app.dart';
 import 'core/providers.dart';
 import 'core/settings_state.dart';
 import 'core/window_chrome.dart';
+import 'features/reader/video_player_backend.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  registerEditorialVideoPlayerBackend();
   final deps = await AppDependencies.createProduction();
   final originalFlutter = FlutterError.onError;
   FlutterError.onError = (details) {

@@ -582,7 +582,9 @@ final class ForumImageStore {
                   ? referer.toString()
                   : base.toString()
             else if (forumCdn)
-              HttpHeaders.refererHeader: '${uri.origin}/forum/',
+              HttpHeaders.refererHeader: '${uri.origin}/forum/'
+            else if (referer != null)
+              HttpHeaders.refererHeader: referer.toString(),
             if (cookie != null && cookie.isNotEmpty)
               HttpHeaders.cookieHeader: cookie,
           },

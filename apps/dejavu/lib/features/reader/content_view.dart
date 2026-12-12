@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show SelectionStatus;
@@ -15,6 +16,7 @@ import '../../core/settings_state.dart';
 import 'highlight_widgets.dart';
 import 'forum_link_card.dart';
 import 'collapsible_quote_body.dart';
+import 'editorial_video_widgets.dart';
 import 'reply_ribbon.dart';
 import 'post_attachment.dart';
 import 'post_image.dart';
@@ -73,6 +75,7 @@ class PostContentView extends StatelessWidget {
     this.imageTagPrefix,
     this.imageEnvironment,
     this.attachmentEnvironment,
+    this.videoEnvironment,
     this.imageFloor,
     this.replyImageFloor,
     this.highlights = const <LocalPostHighlight>[],
@@ -113,6 +116,7 @@ class PostContentView extends StatelessWidget {
 
   final ReaderImageEnvironment? imageEnvironment;
   final ReaderAttachmentEnvironment? attachmentEnvironment;
+  final ReaderVideoEnvironment? videoEnvironment;
   final ImageFloorActions? imageFloor;
   final ImageFloorActions Function(Post target)? replyImageFloor;
   final List<LocalPostHighlight> highlights;
@@ -192,6 +196,26 @@ class PostContentView extends StatelessWidget {
         continue;
       }
 
+      // Group consecutive pure-share video blocks (both EmbedBlocks and
+      // visually denoised share-only TextBlocks) into an adaptive B1-B
+      // contact-sheet video run matching PostImageRun.
+      if (!isInsideQuote && videoEnvironment != null) {
+        final pureRun = _tryCollectPureVideoRun(
+          blocks,
+          i,
+          ribbonBlockCount: ribbonBlockCount,
+          anchoredByBlock: anchored.byBlock,
+        );
+        if (pureRun != null) {
+          if (children.isNotEmpty) {
+            children.add(SizedBox(height: type.blockSpacing));
+          }
+          children.add(_buildVideoShareCollection(pureRun.shares, i));
+          i = pureRun.nextIndex;
+          continue;
+        }
+      }
+
       if (children.isNotEmpty) {
         children.add(
           SizedBox(
@@ -226,6 +250,29 @@ class PostContentView extends StatelessWidget {
                   standaloneLink.displayText,
                 ),
               );
+            } else if (!isInsideQuote &&
+                videoEnvironment != null &&
+                blockHighlights.isEmpty) {
+              final proj = VideoShareRecognizer.projectTextBlock(
+                block,
+                blockIndex: i,
+              );
+              if (proj != null) {
+                if (!proj.strippedAll && proj.remainingLines.isNotEmpty) {
+                  final commentaryBlock = TextBlock(<Inline>[
+                    TextRun(proj.remainingLines.join('\n')),
+                  ], align: block.align);
+                  children.add(
+                    _buildTextBlock(context, commentaryBlock, i, const []),
+                  );
+                  children.add(SizedBox(height: type.blockSpacing));
+                }
+                children.add(_buildVideoShareCollection(proj.shares, i));
+              } else {
+                children.add(
+                  _buildTextBlock(context, block, i, blockHighlights),
+                );
+              }
             } else {
               children.add(_buildTextBlock(context, block, i, blockHighlights));
             }
@@ -253,12 +300,19 @@ class PostContentView extends StatelessWidget {
             ),
           );
         case EmbedBlock():
-          children.add(
-            _SmartVideoEmbedCard(
-              block: block,
-              onOpen: () => _launchUrl(block.url),
-            ),
-          );
+          final projected = !isInsideQuote && videoEnvironment != null
+              ? VideoShareRecognizer.projectEmbedBlock(block, blockIndex: i)
+              : null;
+          if (projected != null) {
+            children.add(_buildVideoShareCollection([projected], i));
+          } else {
+            children.add(
+              _SmartVideoEmbedCard(
+                block: block,
+                onOpen: () => _launchUrl(block.url),
+              ),
+            );
+          }
         case NoticeBlock():
           children.add(_NoticeBlockView(block: block));
         case FallbackBlock():
@@ -292,6 +346,103 @@ class PostContentView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: children,
+    );
+  }
+
+  ({List<ProjectedVideoShare> shares, int nextIndex})? _tryCollectPureVideoRun(
+    List<Block> blocks,
+    int startIndex, {
+    required int ribbonBlockCount,
+    required Map<int, List<AnchoredHighlight>> anchoredByBlock,
+  }) {
+    final shares = <ProjectedVideoShare>[];
+    final seen = <String>{};
+    var cursor = startIndex;
+
+    while (cursor < blocks.length) {
+      final b = blocks[cursor];
+      if (b is EmbedBlock) {
+        final proj = VideoShareRecognizer.projectEmbedBlock(
+          b,
+          blockIndex: cursor,
+        );
+        if (proj == null) break;
+        if (seen.add(proj.cacheKey)) shares.add(proj);
+        cursor++;
+        continue;
+      }
+      if (b is TextBlock &&
+          cursor >= ribbonBlockCount &&
+          (anchoredByBlock[cursor]?.isEmpty ?? true)) {
+        final proj = VideoShareRecognizer.projectTextBlock(
+          b,
+          blockIndex: cursor,
+        );
+        if (proj != null && proj.strippedAll) {
+          for (final s in proj.shares) {
+            if (seen.add(s.cacheKey)) shares.add(s);
+          }
+          cursor++;
+          // Absorb an immediately following standalone Xiaohongshu tail block
+          // (split across `<br/>\n`) into the preceding share's rawShareText.
+          if (cursor < blocks.length &&
+              blocks[cursor] is TextBlock &&
+              shares.isNotEmpty &&
+              shares.last.share.kind == VideoShareKind.xiaohongshuNote &&
+              VideoShareRecognizer.isStandaloneXiaohongshuTailBlock(
+                blocks[cursor] as TextBlock,
+              )) {
+            final tailText = Content(<Block>[
+              blocks[cursor],
+            ]).plainText().trim();
+            final prev = shares.removeLast();
+            shares.add(
+              ProjectedVideoShare(
+                share: prev.share,
+                sourceBlockIndex: prev.sourceBlockIndex,
+                fallbackTitle: prev.fallbackTitle,
+                fallbackAuthor: prev.fallbackAuthor,
+                rawShareText: prev.rawShareText == null
+                    ? tailText
+                    : '${prev.rawShareText}\n$tailText',
+                platformHint: prev.platformHint,
+                directStreamUrl: prev.directStreamUrl,
+                thumbnailUrl: prev.thumbnailUrl,
+              ),
+            );
+            cursor++;
+          }
+          continue;
+        }
+      }
+      break;
+    }
+
+    if (shares.isEmpty) return null;
+    return (shares: shares, nextIndex: cursor);
+  }
+
+  Widget _buildVideoShareCollection(
+    List<ProjectedVideoShare> shares,
+    int startBlockIndex,
+  ) {
+    final env = videoEnvironment!;
+    final baseKey = 'video_${postId}_$startBlockIndex';
+    if (shares.length == 1) {
+      return EditorialVideoCard(
+        key: ValueKey('video_card_$baseKey'),
+        share: shares.single,
+        playerKey: baseKey,
+        environment: env,
+        dimImagesInDarkMode: dimImagesInDarkMode,
+      );
+    }
+    return EditorialVideoRun(
+      key: ValueKey('video_run_$baseKey'),
+      shares: shares,
+      groupKey: baseKey,
+      environment: env,
+      dimImagesInDarkMode: dimImagesInDarkMode,
     );
   }
 
