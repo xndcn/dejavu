@@ -103,8 +103,13 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       _enterHomeOnce();
     }
 
+    final visibleIds = ref.read(visibleRootBoardIdsProvider);
+    final preferredRoot = visibleIds.isNotEmpty
+        ? visibleIds.first
+        : ref.read(activeParentBoardProvider);
     final cachedBoard = repo.cachedEntryBoard(
-      ref.read(activeParentBoardProvider),
+      preferredRoot,
+      allowedRootIds: visibleIds.isNotEmpty ? visibleIds.toSet() : null,
     );
     unawaited(
       cachedBoard.then((id) {

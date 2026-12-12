@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:discuz7_adapter/discuz7_adapter.dart'
     show DiscuzForumLinkParser;
 import 'package:flutter/services.dart';
@@ -256,7 +257,26 @@ Future<bool> openResolvedForumLinkWithContainer(
         }
       }
 
+      // If this thread belongs to a root board currently hidden by the user,
+      // route safely into the C1 peek drawer (showing the hidden-board strip
+      // with one-tap "重新启用") instead of silently mutating subscriptions.
+      var forcePeekForHiddenBoard = false;
       if (mode == ForumLinkOpenMode.direct) {
+        final knownBoardId =
+            cachedMeta?.boardId ??
+            (await container
+                    .read(forumRepositoryProvider)
+                    .cachedThread(target.threadId))
+                ?.boardId;
+        if (knownBoardId != null && knownBoardId.isNotEmpty) {
+          final isVisible = container.read(isBoardVisibleProvider);
+          if (!isVisible(knownBoardId)) {
+            forcePeekForHiddenBoard = true;
+          }
+        }
+      }
+
+      if (mode == ForumLinkOpenMode.direct && !forcePeekForHiddenBoard) {
         final selection = await buildThreadSelectionForLinkFromContainer(
           container,
           target,
@@ -404,6 +424,68 @@ Future<bool> openResolvedForumLinkWithContainer(
       return false;
 
     case BoardLinkTarget():
+      final catalog = container.read(boardCatalogProvider);
+      final siteId = container.read(forumRepositoryProvider).siteId;
+      final rootId = catalog.rootOf(target.boardId);
+      final isVisible = container.read(isBoardVisibleProvider);
+      if (!isVisible(target.boardId)) {
+        if (!context.mounted) return false;
+        final boardName = catalog.label(rootId);
+        final confirmed = await showEditorialAdaptiveSheet<bool>(
+          context: context,
+          builder: (sheetCtx, _) {
+            final tokens = DejavuThemeTokens.of(sheetCtx);
+            final type = DejavuTypography.of(sheetCtx);
+            return EditorialSheetContainer(
+              title: '版块当前已隐藏',
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Text(
+                      '「$boardName」当前已隐藏。是否重新启用该版块并前往浏览？',
+                      style: type.uiLabel.copyWith(
+                        fontSize: 13.5,
+                        height: 1.5,
+                        color: tokens.inkSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.end,
+                      children: <Widget>[
+                        EditorialButton(
+                          key: const Key('hidden_board_prompt_cancel'),
+                          label: '取消',
+                          variant: EditorialButtonVariant.subtle,
+                          compact: true,
+                          onPressed: () => Navigator.of(sheetCtx).pop(false),
+                        ),
+                        EditorialButton(
+                          key: const Key('hidden_board_prompt_enable'),
+                          label: '临时启用并前往',
+                          variant: EditorialButtonVariant.primary,
+                          compact: true,
+                          onPressed: () => Navigator.of(sheetCtx).pop(true),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+        if (confirmed != true) return false;
+        unawaited(HapticFeedback.selectionClick());
+        await container
+            .read(appSettingsProvider.notifier)
+            .setBoardEnabled(siteId, rootId, true, catalog);
+      }
       final sortMode = switch (target.mode) {
         'digest' => FeedSortMode.digest,
         'hot' => FeedSortMode.hot,
@@ -412,16 +494,21 @@ Future<bool> openResolvedForumLinkWithContainer(
       if (navHandle.openBoard != null) {
         navHandle.openBoard!(target.boardId, mode: sortMode);
       } else {
-        container.read(activeParentBoardProvider.notifier).set(target.boardId);
-        container.read(activeSubforumIdProvider.notifier).set(null);
-        container.read(activeSubforumNameProvider.notifier).set(null);
+        container.read(activeParentBoardProvider.notifier).set(rootId);
+        container
+            .read(activeSubforumIdProvider.notifier)
+            .set(rootId == target.boardId ? null : target.boardId);
+        container
+            .read(activeSubforumNameProvider.notifier)
+            .set(
+              rootId == target.boardId ? null : catalog.label(target.boardId),
+            );
         if (sortMode != null) {
           container.read(activeFeedModeProvider.notifier).set(sortMode);
         }
         container.read(activeNavTabProvider.notifier).set(0);
       }
       return true;
-
     case MemberLinkTarget():
       final uid = target.userId;
       if (uid != null && uid.isNotEmpty) {

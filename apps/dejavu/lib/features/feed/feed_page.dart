@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/ai_task_orchestrator.dart';
+import '../../core/board_visibility_sheet.dart';
 import '../../core/providers.dart';
 import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/ai_task_companion_widgets.dart';
@@ -130,6 +131,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   StreamSubscription<Set<String>>? _favIdsSub;
   StreamSubscription<Map<String, int>>? _noteCountsSub;
   late final FeedKeyboardHandle _keyboard;
+  final GlobalKey _boardManageBtnKey = GlobalKey();
 
   String? _nextSearchPath;
   int? _memberTopicCount;
@@ -1391,29 +1393,59 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     final trade = ref.watch(tradeExtensionProvider);
     final parentBoard = ref.watch(activeParentBoardProvider);
     final subforumName = ref.watch(activeSubforumNameProvider);
-    final roots = ref.watch(boardCatalogProvider).roots;
-    final boardTabs = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        for (final (index, board) in roots.indexed) ...[
-          if (index > 0) const SizedBox(width: 16),
-          _BoardTab(
-            label: parentBoard == board.id && subforumName != null
-                ? subforumName
-                : board.name,
-            active: parentBoard == board.id,
-            showCaret: parentBoard == board.id && _subforums.isNotEmpty,
-            onTap: () {
-              if (parentBoard == board.id && _subforums.isNotEmpty) {
-                unawaited(_openSubforumSheet(context));
-              } else {
-                _switchParentBoard(board.id);
-              }
-            },
-          ),
-        ],
-      ],
-    );
+    final roots = ref.watch(visibleRootBoardsProvider);
+    if (widget.memberTopics == null &&
+        _loadedBoardId.isNotEmpty &&
+        _effectiveBoardId != _loadedBoardId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.memberTopics != null) return;
+        final currentBoard = _effectiveBoardId;
+        if (currentBoard == _loadedBoardId) return;
+        _subforums = const <Board>[];
+        _stickyThreads = const <ThreadSummary>[];
+        _pinnedExpanded = false;
+        _velocityRanking = null;
+        _lastVelocitySampledAt = null;
+        final targetMode = ref.read(activeFeedModeProvider);
+        if (targetMode == FeedSortMode.latest &&
+            _restoreLatestSnapshot(currentBoard)) {
+          return;
+        }
+        unawaited(_reload(force: false, isStartup: false));
+      });
+    }
+    final isSingleBoard = roots.length == 1;
+    final boardTabs = isSingleBoard
+        ? _SingleBoardMastheadTitle(
+            key: const Key('feed_single_board_title'),
+            label: subforumName ?? roots.first.name,
+            showCaret: _subforums.isNotEmpty,
+            onTap: _subforums.isNotEmpty
+                ? () => unawaited(_openSubforumSheet(context))
+                : null,
+          )
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              for (final (index, board) in roots.indexed) ...[
+                if (index > 0) const SizedBox(width: 16),
+                _BoardTab(
+                  label: parentBoard == board.id && subforumName != null
+                      ? subforumName
+                      : board.name,
+                  active: parentBoard == board.id,
+                  showCaret: parentBoard == board.id && _subforums.isNotEmpty,
+                  onTap: () {
+                    if (parentBoard == board.id && _subforums.isNotEmpty) {
+                      unawaited(_openSubforumSheet(context));
+                    } else {
+                      _switchParentBoard(board.id);
+                    }
+                  },
+                ),
+              ],
+            ],
+          );
     final feedMode = ref.watch(activeFeedModeProvider);
     final isVelocity =
         widget.memberTopics == null && feedMode == FeedSortMode.velocity;
@@ -1521,58 +1553,98 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                         const SizedBox(width: 6),
                         Flexible(
                           flex: 0,
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                if (_stickyThreads.isNotEmpty) ...<Widget>[
-                                  _MastheadActionPill(
-                                    key: const Key('feed_pinned_toggle'),
-                                    icon: FLucideIcons.pin,
-                                    label: '置顶 ${_stickyThreads.length}',
-                                    active: _pinnedExpanded,
-                                    trailingIcon: _pinnedExpanded
-                                        ? FLucideIcons.chevronUp
-                                        : FLucideIcons.chevronDown,
-                                    onTap: () {
-                                      unawaited(
-                                        HapticFeedback.selectionClick(),
-                                      );
-                                      setState(
-                                        () =>
-                                            _pinnedExpanded = !_pinnedExpanded,
-                                      );
-                                    },
+                          child: LayoutBuilder(
+                            builder: (ctx, _) {
+                              final screenW = MediaQuery.sizeOf(ctx).width;
+                              final maxPillW = widget.isWide
+                                  ? 240.0
+                                  : (screenW < 360 ? 116.0 : 168.0);
+                              return ConstrainedBox(
+                                constraints: BoxConstraints(maxWidth: maxPillW),
+                                child: SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      if (_stickyThreads
+                                          .isNotEmpty) ...<Widget>[
+                                        _MastheadActionPill(
+                                          key: const Key('feed_pinned_toggle'),
+                                          icon: FLucideIcons.pin,
+                                          label: '置顶 ${_stickyThreads.length}',
+                                          active: _pinnedExpanded,
+                                          trailingIcon: _pinnedExpanded
+                                              ? FLucideIcons.chevronUp
+                                              : FLucideIcons.chevronDown,
+                                          onTap: () {
+                                            unawaited(
+                                              HapticFeedback.selectionClick(),
+                                            );
+                                            setState(
+                                              () => _pinnedExpanded =
+                                                  !_pinnedExpanded,
+                                            );
+                                          },
+                                        ),
+                                        const SizedBox(width: 6),
+                                      ],
+                                      _unreadToggle(unreadOnly, tokens),
+                                      if (ref.read(forumAdapterProvider)
+                                          is WritableForumAdapter) ...<Widget>[
+                                        const SizedBox(width: 6),
+                                        Tooltip(
+                                          message: '发布新主题 (Shift+N)',
+                                          child: _MastheadActionPill(
+                                            key: const Key(
+                                              'feed_new_thread_button',
+                                            ),
+                                            icon: FLucideIcons.penLine,
+                                            label: '发帖',
+                                            active: false,
+                                            onTap: () {
+                                              unawaited(
+                                                HapticFeedback.selectionClick(),
+                                              );
+                                              unawaited(
+                                                _openNewThreadComposer(),
+                                              );
+                                            },
+                                          ),
+                                        ),
+                                      ],
+                                    ],
                                   ),
-                                  const SizedBox(width: 6),
-                                ],
-                                _unreadToggle(unreadOnly, tokens),
-                                if (ref.read(forumAdapterProvider)
-                                    is WritableForumAdapter) ...<Widget>[
-                                  const SizedBox(width: 6),
-                                  Tooltip(
-                                    message: '发布新主题 (Shift+N)',
-                                    child: _MastheadActionPill(
-                                      key: const Key('feed_new_thread_button'),
-                                      icon: FLucideIcons.penLine,
-                                      label: '发帖',
-                                      active: false,
-                                      onTap: () {
-                                        unawaited(
-                                          HapticFeedback.selectionClick(),
-                                        );
-                                        unawaited(_openNewThreadComposer());
-                                      },
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
+                                ),
+                              );
+                            },
                           ),
                         ),
+                        if (ref.watch(boardCatalogProvider).roots.length >
+                            1) ...<Widget>[
+                          const SizedBox(width: 4),
+                          _MastheadIconButton(
+                            key: const Key('feed_board_manage_button'),
+                            anchorKey: _boardManageBtnKey,
+                            icon: FLucideIcons.slidersHorizontal,
+                            tooltip: '管理可见版块与默认首版',
+                            onTap: () {
+                              unawaited(HapticFeedback.selectionClick());
+                              final anchor = widget.isWide
+                                  ? editorialAnchorRectFromContext(
+                                      _boardManageBtnKey.currentContext,
+                                    )
+                                  : null;
+                              unawaited(
+                                BoardVisibilityManager.open(
+                                  context,
+                                  anchorRect: anchor,
+                                ),
+                              );
+                            },
+                          ),
+                        ],
                         if (!widget.isWide) ...<Widget>[
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 4),
                           EditorialSearchAnchorButton(
                             buttonKey: const Key('feed_search_anchor_btn'),
                             tooltip: '统一搜索',
@@ -2621,6 +2693,93 @@ class _BoardTab extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SingleBoardMastheadTitle extends StatelessWidget {
+  const _SingleBoardMastheadTitle({
+    required this.label,
+    required this.showCaret,
+    this.onTap,
+    super.key,
+  });
+
+  final String label;
+  final bool showCaret;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            label,
+            style: type.sectionHeading.copyWith(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: tokens.inkPrimary,
+            ),
+          ),
+          if (showCaret) ...<Widget>[
+            const SizedBox(width: 4),
+            Icon(
+              FLucideIcons.chevronDown,
+              size: 14,
+              color: tokens.accentPrimary,
+            ),
+          ],
+        ],
+      ),
+    );
+    if (onTap == null) return content;
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: content,
+    );
+  }
+}
+
+class _MastheadIconButton extends StatelessWidget {
+  const _MastheadIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.anchorKey,
+    super.key,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final GlobalKey? anchorKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: anchorKey,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+          child: SizedBox(
+            width: 32,
+            height: 32,
+            child: Center(
+              child: Icon(icon, size: 15, color: tokens.inkSecondary),
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -69,11 +69,13 @@ class ForumResearchAgent {
   /// Stage 2 per-thread catchup cards (concurrency 2, cached, validated).
   Future<LivingArtifact> runDailyCatchup({
     String? dateKey,
+    List<String>? boardIds,
     LlmCancelToken? cancelToken,
     ProgressCallback? onProgress,
     void Function(CatchupEdition partialEdition)? onEditionUpdate,
   }) => _catchupPipeline.runDailyCatchup(
     dateKey: dateKey,
+    boardIds: boardIds,
     cancelToken: cancelToken,
     onProgress: onProgress,
     onEditionUpdate: onEditionUpdate,
@@ -84,11 +86,13 @@ class ForumResearchAgent {
     required String dateKey,
     required String editionId,
     required String cardId,
+    String? boardId,
     LlmCancelToken? cancelToken,
   }) => _catchupPipeline.regenerateCatchupCard(
     dateKey: dateKey,
     editionId: editionId,
     cardId: cardId,
+    boardId: boardId,
     cancelToken: cancelToken,
   );
 
@@ -97,18 +101,22 @@ class ForumResearchAgent {
   Future<LivingArtifact?> discardCatchupEdition({
     required String dateKey,
     required String editionId,
+    String? boardId,
   }) => _catchupPipeline.discardCatchupEdition(
     dateKey: dateKey,
     editionId: editionId,
+    boardId: boardId,
   );
 
   /// Runs the frozen past-day "日终回顾" pipeline (§4.2, D4, D6).
   Future<LivingArtifact> runDayRecap({
     required String dateKey,
+    List<String>? boardIds,
     LlmCancelToken? cancelToken,
     ProgressCallback? onProgress,
   }) => _catchupPipeline.runDayRecap(
     dateKey: dateKey,
+    boardIds: boardIds,
     cancelToken: cancelToken,
     onProgress: onProgress,
   );
@@ -269,6 +277,7 @@ class ForumResearchAgent {
     LivingArtifact? attachToArtifact,
     bool includeRemoteForum = false,
     bool webSearchEnabled = false,
+    List<String>? scopedBoardIds,
     String? sessionIdOverride,
     LlmCancelToken? cancelToken,
     StepLedgerCallback? onLedger,
@@ -329,12 +338,21 @@ class ForumResearchAgent {
       }
     }
 
+    final effectiveScopedBoards =
+        (scopedBoardIds != null && scopedBoardIds.isNotEmpty)
+        ? scopedBoardIds
+        : forum.visibleBoardIds;
+    final boardScopeHint =
+        (effectiveScopedBoards != null && effectiveScopedBoards.isNotEmpty)
+        ? '\n\n【当前限定版块范围】\n'
+              'Scoped boards: ${effectiveScopedBoards.map((id) => '$id (${forum.catalog.label(id)})').join(', ')}。'
+              '查询 `v_threads` / `v_posts` / `forum_sync` 时请优先限定在上述版块（含其子版）范围内，避免混入未订阅或非目标版块的帖子。'
+        : '';
     final scopeGuard = includeRemoteForum
         ? '\n\n【当前检索范围：本地知识库 + 4D4Y 全站远端】\n'
-              '本地缓存不足时允许调用 `forum_sync(action="search_remote"|"fetch_thread"|"fetch_author")` 向 4D4Y 站点补充检索与抽读原帖。'
+              '本地缓存不足时允许调用 `forum_sync(action="search_remote"|"fetch_thread"|"fetch_author")` 向 4D4Y 站点补充检索与抽读原帖。$boardScopeHint'
         : '\n\n【当前检索范围：仅本地缓存与个人笔记（零站内远端请求）】\n'
-              '本轮未开放 `forum_sync` 工具，请仅使用 `sql` 与 `sh` 检索本地缓存正文/主题、`/me/` 朱批划线/笔记/收藏/足迹、历史日报与单帖摘要。严禁编造未检索到的远端帖子；若本地资料不足以完整回答，请在结尾如实说明本地覆盖范围，并提示用户可勾选「含 4D4Y 全站搜索」补充查证。';
-
+              '本轮未开放 `forum_sync` 工具，请仅使用 `sql` 与 `sh` 检索本地缓存正文/主题、`/me/` 朱批划线/笔记/收藏/足迹、历史日报与单帖摘要。严禁编造未检索到的远端帖子；若本地资料不足以完整回答，请在结尾如实说明本地覆盖范围，并提示用户可勾选「含 4D4Y 全站搜索」补充查证。$boardScopeHint';
     final messages = <LlmMessage>[];
     if (baseSession != null &&
         (baseSession.qaTurns.isNotEmpty ||
@@ -373,6 +391,7 @@ class ForumResearchAgent {
       focus: ForumVfsFocus(
         taskTitle: includeRemoteForum ? 'AI 搜索（含 4D4Y 全站）' : 'AI 搜索（本地知识库）',
         dateKey: localDateKey(nowLocal),
+        scopedBoardIds: effectiveScopedBoards,
       ),
     );
 

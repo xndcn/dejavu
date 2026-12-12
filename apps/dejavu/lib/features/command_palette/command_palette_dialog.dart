@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 
+import '../../core/board_visibility_sheet.dart';
 import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
 import '../feed/feed_page.dart';
@@ -134,7 +135,14 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     final hasSelection = ref.read(selectedThreadProvider) != null;
     final feedHandle = ref.read(feedKeyboardHandleProvider);
     final readerHandle = ref.read(readerKeyboardHandleProvider);
-
+    final catalog = ref.read(boardCatalogProvider);
+    final siteId = catalog.siteId;
+    final visibleRoots = ref.read(visibleRootBoardsProvider);
+    final visibleRootIds = <String>{for (final b in visibleRoots) b.id};
+    final hiddenRoots = <Board>[
+      for (final b in catalog.roots)
+        if (!visibleRootIds.contains(b.id)) b,
+    ];
     return <PaletteCommand>[
       PaletteCommand(
         id: 'act_unified_search',
@@ -145,7 +153,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         shortcutHint: 'Ctrl+Shift+F',
         onRun: () => ref.read(globalSearchLauncherProvider).openSearch?.call(),
       ),
-      for (final (index, board) in ref.read(boardCatalogProvider).roots.indexed)
+      for (final (index, board) in visibleRoots.indexed)
         PaletteCommand(
           id: 'nav_board_${board.id}',
           group: '导航',
@@ -155,6 +163,17 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           shortcutHint: index < 2 ? '${index + 1}' : null,
           onRun: () => openWorkspaceBoard(ref, board.id),
         ),
+      PaletteCommand(
+        id: 'act_manage_boards',
+        group: '导航',
+        title: '管理可见版块与默认首版',
+        keywords: 'board 版块 隐藏 订阅 顺序 默认 首版 discovery buysell',
+        icon: FLucideIcons.slidersHorizontal,
+        onRun: () {
+          final navContext = Navigator.of(context).context;
+          unawaited(BoardVisibilityManager.open(navContext));
+        },
+      ),
       PaletteCommand(
         id: 'nav_daily',
         group: 'AI 情报',
@@ -409,6 +428,23 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           onRun: () => readerHandle.jumpLastPage?.call(),
         ),
       ],
+      for (final board in hiddenRoots)
+        PaletteCommand(
+          id: 'restore_board_${board.id}',
+          group: '已隐藏版块',
+          title: '重新启用 ${board.name}（已隐藏）',
+          keywords:
+              '${board.name} fid${board.id} ${board.subtitle ?? ''} 隐藏 恢复 启用 hidden restore',
+          icon: FLucideIcons.eyeOff,
+          onRun: () {
+            unawaited(() async {
+              await ref
+                  .read(appSettingsProvider.notifier)
+                  .setBoardEnabled(siteId, board.id, true, catalog);
+              openWorkspaceBoard(ref, board.id);
+            }());
+          },
+        ),
     ];
   }
 

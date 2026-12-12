@@ -38,18 +38,57 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
 
   Future<void> _loadCoverData() async {
     final repo = ref.read(forumRepositoryProvider);
+    final catalog = ref.read(boardCatalogProvider);
+    final visibleIds = ref.read(visibleRootBoardIdsProvider);
+    final visibleSet = visibleIds.toSet();
+    final primaryBoardId = visibleIds.firstOrNull;
     final livingStore = ref.read(livingArtifactStoreProvider);
     final recapStore = ref.read(dailyRecapStoreProvider);
-    final recent = await repo.loadRecentReadEntries(limit: 3);
+    final rawRecent = await repo.loadRecentReadEntries(limit: 12);
+    final recent = rawRecent
+        .where(
+          (e) =>
+              visibleSet.isEmpty ||
+              e.boardId.isEmpty ||
+              visibleSet.contains(catalog.rootOf(e.boardId)),
+        )
+        .take(3)
+        .toList(growable: false);
     final now = DateTime.now();
     final todayKey = localDateKey(now);
     final yesterdayKey = localDateKey(
       DateTime(now.year, now.month, now.day - 1),
     );
 
+    Future<LivingArtifact?> loadScopedDaily(String dateKey) async {
+      if (primaryBoardId != null && primaryBoardId.isNotEmpty) {
+        final scoped = await livingStore.loadDaily(
+          repo.siteId,
+          dateKey,
+          boardId: primaryBoardId,
+        );
+        if (scoped != null) return scoped;
+      }
+      for (final bid in visibleIds.skip(1)) {
+        final scoped = await livingStore.loadDaily(
+          repo.siteId,
+          dateKey,
+          boardId: bid,
+        );
+        if (scoped != null) return scoped;
+      }
+      final legacy = await livingStore.loadDaily(repo.siteId, dateKey);
+      if (legacy != null &&
+          primaryBoardId != null &&
+          primaryBoardId.isNotEmpty) {
+        return legacy.filterLegacyDailyForBoard(primaryBoardId, catalog);
+      }
+      return legacy;
+    }
+
     String? lead;
     var kicker = 'TODAY LIVE CHRONICLE';
-    final todayDaily = await livingStore.loadDaily(repo.siteId, todayKey);
+    final todayDaily = await loadScopedDaily(todayKey);
     final todayCatchup = todayDaily?.payload.catchup;
     if (todayCatchup != null && todayCatchup.editions.isNotEmpty) {
       final latest = todayCatchup.editions.last;
@@ -65,7 +104,7 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
       );
       kicker = 'TODAY LIVE CHRONICLE';
     } else {
-      final yDaily = await livingStore.loadDaily(repo.siteId, yesterdayKey);
+      final yDaily = await loadScopedDaily(yesterdayKey);
       final yDayRecap = yDaily?.payload.catchup?.recap;
       if (yDayRecap != null && yDayRecap.dayLine.isNotEmpty) {
         lead = yDayRecap.dayLine;
@@ -97,12 +136,20 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<List<String>>(visibleRootBoardIdsProvider, (prev, next) {
+      if (prev == null ||
+          prev.length != next.length ||
+          !Iterable<int>.generate(
+            prev.length,
+          ).every((i) => prev[i] == next[i])) {
+        _loadCoverData();
+      }
+    });
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final now = DateTime.now();
     final dateStr =
         '${now.year}年${now.month}月${now.day}日 · ${_weekdayZh(now.weekday)}';
-
     return ColoredBox(
       color: tokens.bgCanvas,
       child: Center(

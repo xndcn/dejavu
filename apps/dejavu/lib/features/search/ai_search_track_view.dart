@@ -52,6 +52,7 @@ class AiSearchTrackView extends ConsumerStatefulWidget {
     required this.onDismissSurface,
     required this.onUpdateDockedCitation,
     required this.dockedCitation,
+    this.scopedBoardIds,
     this.sourcesDrawerOpen = false,
     this.onToggleSourcesDrawer,
     this.externalNotice,
@@ -75,6 +76,7 @@ class AiSearchTrackView extends ConsumerStatefulWidget {
   final VoidCallback onDismissSurface;
   final ValueChanged<EditorialCitationData?> onUpdateDockedCitation;
   final EditorialCitationData? dockedCitation;
+  final List<String>? scopedBoardIds;
   final bool sourcesDrawerOpen;
   final ValueChanged<bool>? onToggleSourcesDrawer;
   final String? externalNotice;
@@ -95,12 +97,24 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
 
   static final RegExp _citedKeyRegex = RegExp(r'\[(T\d+|P\d+|W\d+)\]');
 
-  static const List<({String label, String prompt})> _starterPrompts =
-      <({String label, String prompt})>[
-        (label: '跨帖口碑', prompt: '总结最近坛友对 Mac Mini M4 与静音 NAS 方案的真实口碑与避坑点'),
-        (label: '个人笔记回溯', prompt: '回顾我近期收藏、划线批注与阅读足迹里关注最多的硬件与讨论主题'),
-        (label: '版块行情', prompt: '梳理最近 Buy & Sell 交易区热门数码与镜头设备的真实成交价与成色参考'),
-      ];
+  static const List<({String label, String prompt, bool tradeOnly})>
+  _allStarterPrompts = <({String label, String prompt, bool tradeOnly})>[
+    (
+      label: '跨帖口碑',
+      prompt: '总结最近坛友对 Mac Mini M4 与静音 NAS 方案的真实口碑与避坑点',
+      tradeOnly: false,
+    ),
+    (
+      label: '个人笔记回溯',
+      prompt: '回顾我近期收藏、划线批注与阅读足迹里关注最多的硬件与讨论主题',
+      tradeOnly: false,
+    ),
+    (
+      label: '版块行情',
+      prompt: '梳理最近 Buy & Sell 交易区热门数码与镜头设备的真实成交价与成色参考',
+      tradeOnly: true,
+    ),
+  ];
 
   @override
   void initState() {
@@ -153,6 +167,7 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
           question: q,
           existingSession: widget.activeSession,
           includeRemoteForum: includeRemote,
+          scopedBoardIds: widget.scopedBoardIds,
           effort: _effectiveEffort(settings),
           providerBuilder: widget.providerBuilder,
         );
@@ -936,6 +951,18 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
 
   Widget _buildEmptyState(DejavuThemeTokens tokens, DejavuTypography type) {
     final remoteOn = widget.includeRemote;
+    final catalog = ref.watch(boardCatalogProvider);
+    final tradeActive = ref.watch(tradeExtensionEffectiveProvider);
+    final scoped = widget.scopedBoardIds;
+    final tradeInScope =
+        tradeActive &&
+        (scoped == null ||
+            scoped.isEmpty ||
+            scoped.any((id) => catalog.supports(TradeExtension.id, id)));
+    final starterPrompts = <({String label, String prompt, bool tradeOnly})>[
+      for (final p in _allStarterPrompts)
+        if (!p.tradeOnly || tradeInScope) p,
+    ];
     return Column(
       key: const Key('ai_search_empty_state'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -991,15 +1018,15 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
           ),
         ),
         const SizedBox(height: 8),
-        for (var i = 0; i < _starterPrompts.length; i++)
+        for (var i = 0; i < starterPrompts.length; i++)
           Padding(
             padding: const EdgeInsets.only(bottom: 7),
             child: InkWell(
               key: Key('ai_search_starter_$i'),
               borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              onTap: () => _submitQuestion(_starterPrompts[i].prompt),
+              onTap: () => _submitQuestion(starterPrompts[i].prompt),
               onLongPress: () {
-                widget.draftController.text = _starterPrompts[i].prompt;
+                widget.draftController.text = starterPrompts[i].prompt;
                 widget.draftFocus.requestFocus();
               },
               child: Container(
@@ -1027,7 +1054,7 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
                         border: Border.all(color: tokens.accentAiBorder),
                       ),
                       child: Text(
-                        _starterPrompts[i].label,
+                        starterPrompts[i].label,
                         style: type.metaMono.copyWith(
                           fontSize: 10,
                           color: tokens.accentAi,
@@ -1038,8 +1065,7 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        _starterPrompts[i].prompt,
-                        maxLines: 2,
+                        starterPrompts[i].prompt,
                         overflow: TextOverflow.ellipsis,
                         style: type.uiLabel.copyWith(
                           fontSize: 12.5,

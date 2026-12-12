@@ -11,6 +11,7 @@ class ForumAgentContext extends AgentForumContext {
     required this.repository,
     required this.intelligenceSource,
     this.profileStatsStore,
+    this.visibleBoardIds,
     this.currentThreadId,
     this.currentThreadPosts = const <Post>[],
     this.currentPostIdsBySequence = const <int, String>{},
@@ -19,6 +20,8 @@ class ForumAgentContext extends AgentForumContext {
   final ForumRepository repository;
   final ForumIntelligenceSource intelligenceSource;
   final ProfileStatsStore? profileStatsStore;
+  @override
+  final List<String>? visibleBoardIds;
   @override
   final String? currentThreadId;
 
@@ -33,7 +36,6 @@ class ForumAgentContext extends AgentForumContext {
 
   @override
   BoardCatalog get catalog => repository.catalog;
-
   @override
   Future<({ThreadSummary? meta, List<Post> posts, bool fromCache})> peekThread(
     String threadId, {
@@ -106,7 +108,10 @@ class ForumAgentContext extends AgentForumContext {
   }) async {
     cancelToken?.check();
     final clampedHours = hours.clamp(1, 336);
-    final allowedBoards = catalog.intelligenceBoardIds;
+    final allowedBoards =
+        (visibleBoardIds != null && visibleBoardIds!.isNotEmpty)
+        ? visibleBoardIds!
+        : catalog.intelligenceBoardIds;
     final trimmedBoard = boardId.trim();
     final resolvedBoard = trimmedBoard.isEmpty || trimmedBoard == 'all'
         ? null
@@ -304,7 +309,10 @@ class ForumAgentContext extends AgentForumContext {
     LlmCancelToken? cancelToken,
   }) async {
     cancelToken?.check();
-    final allowedBoards = catalog.intelligenceBoardIds;
+    final allowedBoards =
+        (visibleBoardIds != null && visibleBoardIds!.isNotEmpty)
+        ? visibleBoardIds!
+        : catalog.intelligenceBoardIds;
     final trimmed = boardId?.trim() ?? '';
     final targetBoards = trimmed.isEmpty || trimmed.toLowerCase() == 'all'
         ? allowedBoards

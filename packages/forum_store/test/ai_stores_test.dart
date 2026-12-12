@@ -1,5 +1,6 @@
 import 'package:ai_core/ai_core.dart';
 import 'package:drift/native.dart';
+import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:test/test.dart';
 
@@ -385,6 +386,51 @@ void main() {
       expect(c.editions.single.topics.single.headline, '新能源讨论');
       expect(c.recap?.dayLine, '全天看硬件');
       expect(c.recap?.quietReads.single.threadId, 'q1');
+    },
+  );
+
+  test(
+    'DriftLivingArtifactStore isolates per-board daily artifacts by boardId alongside legacy daily',
+    () async {
+      final store = DriftLivingArtifactStore(db);
+      final dArt = LivingArtifact(
+        siteId: '4d4y',
+        id: LivingArtifact.dailyId('2026-12-11', boardId: '2'),
+        kind: LivingArtifactKind.daily,
+        dateKey: '2026-12-11',
+        title: '2026-12-11 · Discovery 日报',
+        brief: 'D版追平',
+        boardScope: BoardScope.only(const <String>['2']),
+        createdAtMs: 1000,
+        updatedAtMs: 2000,
+      );
+      final bsArt = LivingArtifact(
+        siteId: '4d4y',
+        id: LivingArtifact.dailyId('2026-12-11', boardId: '6'),
+        kind: LivingArtifactKind.daily,
+        dateKey: '2026-12-11',
+        title: '2026-12-11 · Buy & Sell 日报',
+        brief: 'BS版追平',
+        boardScope: BoardScope.only(const <String>['6']),
+        createdAtMs: 1000,
+        updatedAtMs: 3000,
+      );
+      await store.save(dArt);
+      await store.save(bsArt);
+
+      final loadedD = await store.loadDaily('4d4y', '2026-12-11', boardId: '2');
+      final loadedBs = await store.loadDaily(
+        '4d4y',
+        '2026-12-11',
+        boardId: '6',
+      );
+      final loadedLegacy = await store.loadDaily('4d4y', '2026-12-11');
+
+      expect(loadedD?.brief, 'D版追平');
+      expect(loadedD?.boardScope.ids, const <String>{'2'});
+      expect(loadedBs?.brief, 'BS版追平');
+      expect(loadedBs?.boardScope.ids, const <String>{'6'});
+      expect(loadedLegacy, isNull);
     },
   );
 }

@@ -31,9 +31,11 @@ class _MemStore implements LivingArtifactStore {
       items['$siteId|$id'];
 
   @override
-  Future<LivingArtifact?> loadDaily(String siteId, String dateKey) =>
-      load(siteId, LivingArtifact.dailyId(dateKey));
-
+  Future<LivingArtifact?> loadDaily(
+    String siteId,
+    String dateKey, {
+    String? boardId,
+  }) => load(siteId, LivingArtifact.dailyId(dateKey, boardId: boardId));
   @override
   Future<void> save(LivingArtifact artifact) async {
     items['${artifact.siteId}|${artifact.id}'] = artifact;
@@ -999,4 +1001,257 @@ void main() {
       expect(regen.payload.catchup!.editions.single.cards.single.status, 'ok');
     },
   );
+
+  group('Per-board Plan C catchup isolation & legacy compatibility', () {
+    test(
+      'LivingArtifact.dailyId, parseDailyId, and filterLegacyDailyForBoard round-trip',
+      () {
+        expect(LivingArtifact.dailyId('2026-12-11'), 'daily:2026-12-11');
+        expect(
+          LivingArtifact.dailyId('2026-12-11', boardId: '2'),
+          'daily:2026-12-11:b:2',
+        );
+        expect(LivingArtifact.parseDailyId('daily:2026-12-11'), (
+          dateKey: '2026-12-11',
+          boardId: null,
+        ));
+        expect(LivingArtifact.parseDailyId('daily:2026-12-11:b:6'), (
+          dateKey: '2026-12-11',
+          boardId: '6',
+        ));
+
+        final catalog = BoardCatalog('4d4y', const <Board>[
+          Board(id: '2', name: 'Discovery'),
+          Board(id: '6', name: 'Buy & Sell'),
+        ]);
+        const legacy = LivingArtifact(
+          siteId: '4d4y',
+          id: 'daily:2026-12-10',
+          kind: LivingArtifactKind.daily,
+          dateKey: '2026-12-10',
+          title: '2026-12-10 日报',
+          payload: LivingArtifactPayload(
+            catchup: DailyCatchupPayload(
+              editions: <CatchupEdition>[
+                CatchupEdition(
+                  id: 'ed1',
+                  fromMs: 1000,
+                  toMs: 2000,
+                  createdAtMs: 2000,
+                  kind: 'normal',
+                  cards: <CatchupCard>[
+                    CatchupCard(
+                      id: 'c_d',
+                      threadId: 't_d',
+                      boardId: '2',
+                      title: 'D版讨论',
+                      fromFloor: 1,
+                      toFloor: 10,
+                      windowReplies: 9,
+                      status: 'ok',
+                      gist: 'D版要点',
+                    ),
+                    CatchupCard(
+                      id: 'c_bs',
+                      threadId: 't_bs',
+                      boardId: '6',
+                      title: '出镜头',
+                      fromFloor: 1,
+                      toFloor: 5,
+                      windowReplies: 4,
+                      status: 'ok',
+                      gist: 'BS行情',
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          createdAtMs: 1000,
+          updatedAtMs: 2000,
+        );
+
+        final onlyD = legacy.filterLegacyDailyForBoard('2', catalog);
+        expect(onlyD, isNotNull);
+        expect(onlyD!.payload.catchup!.editions.single.cards.single.id, 'c_d');
+
+        final onlyBs = legacy.filterLegacyDailyForBoard('6', catalog);
+        expect(onlyBs, isNotNull);
+        expect(
+          onlyBs!.payload.catchup!.editions.single.cards.single.id,
+          'c_bs',
+        );
+      },
+    );
+
+    test(
+      'runDailyCatchup(boardIds: [2]) syncs & filters ONLY fid=2 without touching fid=6',
+      () async {
+        final store = _MemStore();
+        final ledger = _MemLedger();
+        final base = DateTime(2026, 12, 11, 9, 0);
+        final forum = _FakeForum(
+          activeThreads: <ThreadSummary>[
+            _t(
+              't_d1',
+              boardId: '2',
+              title: 'Discovery 热帖',
+              createdDate: base,
+              lastPostAt: DateTime(2026, 12, 11, 13, 0),
+              replyCount: 40,
+            ),
+            _t(
+              't_bs1',
+              boardId: '6',
+              title: 'Buy & Sell 二手挂价',
+              createdDate: base,
+              lastPostAt: DateTime(2026, 12, 11, 13, 5),
+              replyCount: 45,
+            ),
+          ],
+          postsByTid: <String, List<Post>>{
+            't_d1': _makePosts('t_d1', count: 5, baseTime: base),
+            't_bs1': _makePosts('t_bs1', count: 5, baseTime: base),
+          },
+        );
+        final provider = _FakeProvider(
+          (m, _) async => LlmChunk(text: _validCardJson(1, 5)),
+        );
+        final agent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: provider,
+            usageLedger: ledger,
+            model: 'm',
+            clock: () => now,
+          ),
+          store: store,
+          forum: forum,
+          clock: () => now,
+        );
+
+        final art = await agent.runDailyCatchup(boardIds: const <String>['2']);
+        expect(forum.syncedBoards, const <String>['2']);
+        expect(art.id, 'daily:2026-12-11:b:2');
+        expect(art.boardScope.ids, const <String>{'2'});
+        final ed = art.payload.catchup!.editions.single;
+        expect(ed.cards.map((c) => c.threadId).toList(), const <String>[
+          't_d1',
+        ]);
+        expect(
+          await store.loadDaily('4d4y', '2026-12-11', boardId: '6'),
+          isNull,
+        );
+      },
+    );
+
+    test(
+      'runDayRecap(boardIds: [6]) isolates footprints and missed candidates to fid=6',
+      () async {
+        final store = _MemStore();
+        final ledger = _MemLedger();
+        const pastDate = '2026-11-20';
+        final dayWin = dayWindowMsForDateKey(pastDate);
+        final base = DateTime.fromMillisecondsSinceEpoch(
+          dayWin.startMs + 3600000,
+          isUtc: true,
+        );
+        final forum = _FakeForum(
+          footprints: <AgentDailyFootprintDetail>[
+            AgentDailyFootprintDetail(
+              threadId: 'fp_d',
+              boardId: '2',
+              title: 'D版足迹',
+              firstOpenedAtMs: dayWin.startMs + 3600000,
+              lastOpenedAtMs: dayWin.startMs + 3700000,
+              lastReplyCountSeen: 1,
+              currentReplyCount: 10,
+            ),
+            AgentDailyFootprintDetail(
+              threadId: 'fp_bs',
+              boardId: '6',
+              title: 'BS版足迹',
+              firstOpenedAtMs: dayWin.startMs + 7200000,
+              lastOpenedAtMs: dayWin.startMs + 7300000,
+              lastReplyCountSeen: 1,
+              currentReplyCount: 10,
+            ),
+          ],
+          activeThreads: <ThreadSummary>[
+            _t(
+              'm_d',
+              boardId: '2',
+              title: 'D版错过帖',
+              createdDate: base,
+              lastPostAt: base.add(const Duration(hours: 2)),
+              replyCount: 50,
+            ),
+            _t(
+              'm_bs',
+              boardId: '6',
+              title: 'BS版错过帖',
+              createdDate: base,
+              lastPostAt: base.add(const Duration(hours: 2)),
+              replyCount: 25,
+            ),
+          ],
+          postsByTid: <String, List<Post>>{
+            'fp_d': _makePosts('fp_d', count: 6, baseTime: base),
+            'fp_bs': _makePosts('fp_bs', count: 6, baseTime: base),
+            'm_bs': _makePosts('m_bs', count: 4, baseTime: base),
+          },
+        );
+        String? capturedUserPrompt;
+        final provider = _FakeProvider((msgs, _) async {
+          capturedUserPrompt = msgs.last.content;
+          return LlmChunk(
+            text: jsonEncode(<String, Object?>{
+              'day_line': '仅交易版回顾',
+              'read_updates': <Object?>[
+                <String, Object?>{
+                  'ref': 'R1',
+                  'after': '新增实拍成色说明',
+                  'jump_to': 3,
+                },
+              ],
+              'missed': <Object?>[
+                <String, Object?>{
+                  'ref': 'M1',
+                  'angle': '二手好价',
+                  'gist': '箱说全低价出',
+                  'jump_to': 1,
+                },
+              ],
+              'tomorrow': <Object?>[],
+            }),
+          );
+        });
+        final agent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: provider,
+            usageLedger: ledger,
+            model: 'm',
+            clock: () => now,
+          ),
+          store: store,
+          forum: forum,
+          clock: () => now,
+        );
+
+        final art = await agent.runDayRecap(
+          dateKey: pastDate,
+          boardIds: const <String>['6'],
+        );
+        expect(art.id, 'daily:$pastDate:b:6');
+        expect(capturedUserPrompt, isNot(contains('D版足迹')));
+        expect(capturedUserPrompt, isNot(contains('D版错过帖')));
+        expect(capturedUserPrompt, contains('BS版足迹'));
+        expect(capturedUserPrompt, contains('BS版错过帖'));
+        expect(
+          art.payload.catchup!.recap!.readUpdates.single.threadId,
+          'fp_bs',
+        );
+        expect(art.payload.catchup!.recap!.missed.single.threadId, 'm_bs');
+      },
+    );
+  });
 }

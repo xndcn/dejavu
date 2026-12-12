@@ -209,7 +209,23 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     _aiDraftCtrl.addListener(_onAiDraftChanged);
     _track = args.initialTrack;
     _localCategory = args.initialLocalCategory;
-    _boardFilter = args.initialBoardId;
+    final visibleRoots = ref.read(visibleRootBoardsProvider);
+    final visibleIds = <String>[for (final b in visibleRoots) b.id];
+    if (args.initialBoardId != null && args.initialBoardId!.isNotEmpty) {
+      _boardFilter = args.initialBoardId;
+    } else if (visibleIds.length == 1) {
+      _boardFilter = visibleIds.first;
+    } else if (visibleIds.length >= 2) {
+      final activeTab = ref.read(activeNavTabProvider);
+      final activeParent = ref.read(activeParentBoardProvider);
+      if (activeTab == 0 && visibleIds.contains(activeParent)) {
+        _boardFilter = activeParent;
+      } else {
+        _boardFilter = null;
+      }
+    } else {
+      _boardFilter = null;
+    }
     _remoteType = args.initialRemoteType;
     final savedIncludeRemote = ref
         .read(appSettingsProvider)
@@ -351,11 +367,33 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     super.dispose();
   }
 
+  Set<String> _allowedBoardIdsForFilter(String? boardFilter) {
+    final catalog = ref.read(boardCatalogProvider);
+    final visibleRoots = ref.read(visibleRootBoardsProvider);
+    final rootsToExpand = (boardFilter != null && boardFilter.isNotEmpty)
+        ? <String>[boardFilter]
+        : <String>[for (final b in visibleRoots) b.id];
+    return <String>{
+      for (final root in rootsToExpand) ...<String>[
+        root,
+        for (final child in catalog.children(root)) child.id,
+      ],
+    };
+  }
+
+  List<String> _scopedBoardIdsForAi() {
+    if (_boardFilter != null && _boardFilter!.isNotEmpty) {
+      return <String>[_boardFilter!];
+    }
+    return ref.read(visibleRootBoardIdsProvider);
+  }
+
   Future<void> _loadRecent() async {
     try {
+      final allowed = _allowedBoardIdsForFilter(_boardFilter);
       final recent = await ref
           .read(unifiedLocalSearchStoreProvider)
-          .loadRecentLocal(limit: 8);
+          .loadRecentLocal(limit: 8, allowedBoardIds: allowed);
       if (mounted) setState(() => _recentLocal = recent);
     } catch (_) {}
   }
@@ -431,9 +469,15 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     }
     setState(() => _localLoading = true);
     try {
+      final allowed = _allowedBoardIdsForFilter(_boardFilter);
       final res = await ref
           .read(unifiedLocalSearchStoreProvider)
-          .searchAll(trimmed, category: _localCategory, boardId: _boardFilter);
+          .searchAll(
+            trimmed,
+            category: _localCategory,
+            boardId: null,
+            allowedBoardIds: allowed,
+          );
       if (!mounted || gen != _localGeneration) return;
       setState(() {
         _localResult = res;
@@ -485,15 +529,26 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         cancellation: cancel,
       );
       if (!mounted || cancel.isCancelled) return;
+      final allowed = _allowedBoardIdsForFilter(_boardFilter);
+      final catalog = ref.read(boardCatalogProvider);
+      bool remoteBoardAllowed(String bid) {
+        if (allowed.isEmpty || bid.isEmpty) return true;
+        return allowed.contains(bid) || allowed.contains(catalog.rootOf(bid));
+      }
+
       setState(() {
         _remotePage = page;
         if (page.searchType == ForumSearchType.fulltext ||
             page.postHits.isNotEmpty) {
-          _remotePostHits.addAll(page.postHits);
+          _remotePostHits.addAll(
+            page.postHits.where((h) => remoteBoardAllowed(h.boardId)),
+          );
         } else {
           final seen = _remoteThreads.map((t) => t.id).toSet();
           for (final item in page.items) {
-            if (seen.add(item.id)) _remoteThreads.add(item);
+            if (remoteBoardAllowed(item.boardId) && seen.add(item.id)) {
+              _remoteThreads.add(item);
+            }
           }
         }
         _remoteLoading = false;
@@ -651,6 +706,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
           question: q,
           existingSession: _aiActiveSession,
           includeRemoteForum: includeRemote,
+          scopedBoardIds: _scopedBoardIdsForAi(),
           effort: settings.llmReasoningEffort,
           providerBuilder: widget.providerBuilder,
         );
@@ -759,11 +815,12 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         return;
       }
       if (hit.artifactKind == 'daily') {
-        final dateKey = hit.artifactId!.startsWith('daily:')
-            ? hit.artifactId!.substring('daily:'.length)
-            : null;
-        if (dateKey != null && dateKey.isNotEmpty) {
-          ref.read(selectedHubDateProvider.notifier).set(dateKey);
+        final parsed = LivingArtifact.parseDailyId(hit.artifactId!);
+        if (parsed != null && parsed.dateKey.isNotEmpty) {
+          ref.read(selectedHubDateProvider.notifier).set(parsed.dateKey);
+          if (parsed.boardId != null && parsed.boardId!.isNotEmpty) {
+            ref.read(selectedHubBoardIdProvider.notifier).set(parsed.boardId!);
+          }
         }
       }
       ref.read(activeNavTabProvider.notifier).set(1);
@@ -1006,7 +1063,8 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                   supportsRemote: supportsRemote,
                 ),
               ),
-            ] else if (_track == UnifiedSearchTrack.ai)
+            ] else if (_track == UnifiedSearchTrack.ai) ...<Widget>[
+              _buildBoardScopeStrip(tokens, type, accentAi: true),
               Expanded(
                 child: AiSearchTrackView(
                   draftController: _aiDraftCtrl,
@@ -1014,6 +1072,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                   activeSession: _aiActiveSession,
                   history: _aiHistory,
                   includeRemote: _aiIncludeRemote,
+                  scopedBoardIds: _scopedBoardIdsForAi(),
                   externalNotice: _aiStartNotice,
                   onDismissExternalNotice: () =>
                       setState(() => _aiStartNotice = null),
@@ -1042,8 +1101,8 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                   isDialog: widget.isDialog,
                   providerBuilder: widget.providerBuilder,
                 ),
-              )
-            else ...<Widget>[
+              ),
+            ] else ...<Widget>[
               _buildRemoteFilterBar(tokens, type),
               Expanded(child: _buildRemoteBody(tokens, type, query: q)),
             ],
@@ -1064,7 +1123,14 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     final phase = aiRunning
         ? mapAiRunPhase(aiTask?.ledger?.phase ?? AiRunPhase.tooling)
         : EditorialAiProgressPhase.idle;
-    final scopeSummary = _aiIncludeRemote ? '本地知识库 + 4D4Y 全站' : '仅本地缓存与笔记';
+    final catalog = ref.watch(boardCatalogProvider);
+    final visibleRoots = ref.watch(visibleRootBoardsProvider);
+    final boardScopeTag = _boardFilter != null && _boardFilter!.isNotEmpty
+        ? catalog.label(_boardFilter!)
+        : (visibleRoots.length == 1 ? visibleRoots.first.name : '全部已订阅');
+    final scopeSummary = _aiIncludeRemote
+        ? '$boardScopeTag · 本地知识库 + 4D4Y 全站'
+        : '$boardScopeTag · 仅本地缓存与笔记';
     return Stack(
       key: const Key('unified_search_ai_header'),
       children: <Widget>[
@@ -1578,6 +1644,129 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     );
   }
 
+  void _setBoardFilter(String? nextBoardId) {
+    if (_boardFilter == nextBoardId) return;
+    unawaited(HapticFeedback.selectionClick());
+    setState(() => _boardFilter = nextBoardId);
+    unawaited(_loadRecent());
+    if (_queryCtrl.text.trim().isNotEmpty) {
+      unawaited(_runLocalSearch(_queryCtrl.text));
+    }
+  }
+
+  Widget _buildBoardScopeStrip(
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    bool accentAi = false,
+  }) {
+    final visibleRoots = ref.watch(visibleRootBoardsProvider);
+    if (visibleRoots.isEmpty) return const SizedBox.shrink();
+    final activeFg = accentAi ? tokens.accentAi : tokens.accentPrimary;
+    final activeBg = accentAi ? tokens.accentAiSoft : tokens.accentPrimarySoft;
+    final activeBorder = accentAi
+        ? tokens.accentAiBorder
+        : tokens.accentPrimaryBorder;
+
+    if (visibleRoots.length == 1) {
+      final only = visibleRoots.first;
+      return Container(
+        key: const Key('search_single_board_scope_badge'),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: tokens.bgCanvas,
+          border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(FLucideIcons.newspaper, size: 12, color: tokens.inkMuted),
+            const SizedBox(width: 6),
+            Text(
+              '搜索范围：${only.name}',
+              style: type.metaMono.copyWith(
+                fontSize: 11,
+                color: tokens.inkSecondary,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    Widget scopeChip({
+      required Key key,
+      required String label,
+      required bool active,
+      required VoidCallback onTap,
+    }) {
+      return Material(
+        color: active ? activeBg : tokens.bgSubtle,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        child: InkWell(
+          key: key,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              border: Border.all(
+                color: active ? activeBorder : tokens.borderSubtle,
+              ),
+            ),
+            child: Text(
+              label,
+              maxLines: 1,
+              style: type.uiLabel.copyWith(
+                fontSize: 11,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                color: active ? activeFg : tokens.inkSecondary,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      key: const Key('search_board_scope_bar'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: tokens.bgCanvas,
+        border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: <Widget>[
+            Text(
+              '版块',
+              style: type.metaMono.copyWith(
+                fontSize: 10.5,
+                color: tokens.inkMuted,
+              ),
+            ),
+            const SizedBox(width: 8),
+            for (final board in visibleRoots) ...<Widget>[
+              scopeChip(
+                key: ValueKey<String>('search_scope_board_${board.id}'),
+                label: board.name,
+                active: _boardFilter == board.id,
+                onTap: () => _setBoardFilter(board.id),
+              ),
+              const SizedBox(width: 6),
+            ],
+            scopeChip(
+              key: const Key('search_scope_board_all'),
+              label: '全部已订阅',
+              active: _boardFilter == null,
+              onTap: () => _setBoardFilter(null),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildLocalScopeBar(DejavuThemeTokens tokens, DejavuTypography type) {
     const items = <(LocalSearchCategory, String)>[
       (LocalSearchCategory.all, '全部'),
@@ -1589,79 +1778,92 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       (LocalSearchCategory.ai, 'AI'),
     ];
     final hasQuery = _queryCtrl.text.trim().isNotEmpty;
-    return Container(
-      decoration: BoxDecoration(
-        color: tokens.bgSurface,
-        border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
-      ),
-      height: 42,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        itemCount: items.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 6),
-        itemBuilder: (context, index) {
-          final (cat, label) = items[index];
-          final active = _localCategory == cat;
-          final isAi = cat == LocalSearchCategory.ai;
-          final count = hasQuery ? (_localResult?.countFor(cat) ?? 0) : null;
-          final activeFg = isAi ? tokens.accentAi : tokens.accentPrimary;
-          final activeBg = isAi
-              ? tokens.accentAiSoft
-              : tokens.accentPrimarySoft;
-          final activeBorder = isAi
-              ? tokens.accentAiBorder
-              : tokens.accentPrimaryBorder;
-          return Material(
-            color: active ? activeBg : tokens.bgCanvas,
-            borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-            child: InkWell(
-              key: Key('local_scope_${cat.name}'),
-              onTap: () {
-                if (_localCategory == cat) return;
-                unawaited(HapticFeedback.selectionClick());
-                setState(() => _localCategory = cat);
-                if (hasQuery) unawaited(_runLocalSearch(_queryCtrl.text));
-              },
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _buildBoardScopeStrip(tokens, type),
+        Container(
+          decoration: BoxDecoration(
+            color: tokens.bgSurface,
+            border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+          ),
+          height: 42,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            itemCount: items.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 6),
+            itemBuilder: (context, index) {
+              final (cat, label) = items[index];
+              final active = _localCategory == cat;
+              final isAi = cat == LocalSearchCategory.ai;
+              final count = hasQuery
+                  ? (_localResult?.countFor(cat) ?? 0)
+                  : null;
+              final activeFg = isAi ? tokens.accentAi : tokens.accentPrimary;
+              final activeBg = isAi
+                  ? tokens.accentAiSoft
+                  : tokens.accentPrimarySoft;
+              final activeBorder = isAi
+                  ? tokens.accentAiBorder
+                  : tokens.accentPrimaryBorder;
+              return Material(
+                color: active ? activeBg : tokens.bgCanvas,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+                child: InkWell(
+                  key: Key('local_scope_${cat.name}'),
+                  onTap: () {
+                    if (_localCategory == cat) return;
+                    unawaited(HapticFeedback.selectionClick());
+                    setState(() => _localCategory = cat);
+                    if (hasQuery) unawaited(_runLocalSearch(_queryCtrl.text));
+                  },
                   borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-                  border: Border.all(
-                    color: active ? activeBorder : tokens.borderSubtle,
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      label,
-                      style: type.uiLabel.copyWith(
-                        fontSize: 11.5,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                        color: active ? activeFg : tokens.inkSecondary,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rPill,
+                      ),
+                      border: Border.all(
+                        color: active ? activeBorder : tokens.borderSubtle,
                       ),
                     ),
-                    if (count != null) ...<Widget>[
-                      const SizedBox(width: 4),
-                      Text(
-                        '$count',
-                        style: type.metaMono.copyWith(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          color: active ? activeFg : tokens.inkMuted,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          label,
+                          style: type.uiLabel.copyWith(
+                            fontSize: 11.5,
+                            fontWeight: active
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: active ? activeFg : tokens.inkSecondary,
+                          ),
                         ),
-                      ),
-                    ],
-                  ],
+                        if (count != null) ...<Widget>[
+                          const SizedBox(width: 4),
+                          Text(
+                            '$count',
+                            style: type.metaMono.copyWith(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: active ? activeFg : tokens.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          );
-        },
-      ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
@@ -1670,15 +1872,17 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     DejavuTypography type,
   ) {
     final catalog = ref.watch(boardCatalogProvider);
+    final visibleRoots = ref.watch(visibleRootBoardsProvider);
+    final hasMultiBoardFilter = visibleRoots.length > 1 && _boardFilter != null;
     final activeFilterCount =
-        (_boardFilter != null ? 1 : 0) +
+        (hasMultiBoardFilter ? 1 : 0) +
         (_remoteDays > 0 ? 1 : 0) +
         (_remoteFilter == ForumSearchFilter.digest ? 1 : 0);
 
     String filterSummaryLabel() {
       if (activeFilterCount == 0) return '全部筛选';
       if (activeFilterCount == 1) {
-        if (_boardFilter != null) return catalog.label(_boardFilter!);
+        if (hasMultiBoardFilter) return catalog.label(_boardFilter!);
         if (_remoteDays > 0) return _remoteDaysLabel(_remoteDays);
         return '仅精华';
       }
@@ -1837,8 +2041,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   }
 
   void _resetRemoteFilters() {
+    final visibleRoots = ref.read(visibleRootBoardsProvider);
     setState(() {
-      _boardFilter = null;
+      _boardFilter = visibleRoots.length == 1 ? visibleRoots.first.id : null;
       _remoteDays = 0;
       _remoteFilter = ForumSearchFilter.all;
     });
@@ -2002,7 +2207,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     final anchorRect = editorialAnchorRectFromContext(
       _remoteFilterBtnKey.currentContext,
     );
-    final roots = ref.read(boardCatalogProvider).roots;
+    final roots = ref.read(visibleRootBoardsProvider);
 
     Widget buildBody(VoidCallback close) {
       return StatefulBuilder(
@@ -2226,7 +2431,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                     triggerRemote();
                   },
                 ),
-                if (roots.isNotEmpty) ...<Widget>[
+                if (roots.length > 1) ...<Widget>[
                   const SizedBox(height: 8),
                   Divider(height: 1, color: tokens.borderSubtle),
                   const SizedBox(height: 8),
@@ -2240,7 +2445,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                   const SizedBox(height: 4),
                   radioRow(
                     key: const Key('remote_filter_board_all'),
-                    label: '全部版块',
+                    label: '全部已订阅',
                     selected: _boardFilter == null,
                     onTap: () {
                       setState(() => _boardFilter = null);

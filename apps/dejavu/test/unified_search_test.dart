@@ -417,7 +417,13 @@ void main() {
       expect(find.byKey(const Key('search_hit_post_75010001')), findsOneWidget);
       expect(find.byKey(const Key('search_hit_note_75010001')), findsOneWidget);
 
-      // 2. Scroll to bottom explicit handoff card -> 4D4Y remote search (`search.php`) title track.
+      // 2. Expand to all subscribed boards (since default inherits active board '2' while the remote stub returns a fid=6 Buy & Sell thread), then hand off to 4D4Y remote search (`search.php`) title track.
+      await tester.tap(find.byKey(const Key('search_scope_board_all')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
       final handoffFinder = find.byKey(
         const Key('unified_search_handoff_remote_btn'),
       );

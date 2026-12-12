@@ -476,6 +476,12 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     if (task.targetRoute.dateKey != null) {
       ref.read(selectedHubDateProvider.notifier).set(task.targetRoute.dateKey!);
     }
+    if (task.targetRoute.boardId != null &&
+        task.targetRoute.boardId!.isNotEmpty) {
+      ref
+          .read(selectedHubBoardIdProvider.notifier)
+          .set(task.targetRoute.boardId!);
+    }
     ref.read(activeNavTabProvider.notifier).set(1);
     ref
         .read(aiTaskOrchestratorProvider.notifier)

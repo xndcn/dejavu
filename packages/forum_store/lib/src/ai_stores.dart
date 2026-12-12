@@ -975,9 +975,11 @@ class DriftLivingArtifactStore implements LivingArtifactStore {
   }
 
   @override
-  Future<LivingArtifact?> loadDaily(String siteId, String dateKey) =>
-      load(siteId, LivingArtifact.dailyId(dateKey));
-
+  Future<LivingArtifact?> loadDaily(
+    String siteId,
+    String dateKey, {
+    String? boardId,
+  }) => load(siteId, LivingArtifact.dailyId(dateKey, boardId: boardId));
   @override
   Future<List<LivingArtifact>> listByKind(
     String siteId,

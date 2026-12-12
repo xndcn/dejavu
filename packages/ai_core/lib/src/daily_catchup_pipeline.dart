@@ -56,6 +56,7 @@ final class DailyCatchupPipeline {
   /// Today's manual "追平" pipeline (§4.1).
   Future<LivingArtifact> runDailyCatchup({
     String? dateKey,
+    List<String>? boardIds,
     LlmCancelToken? cancelToken,
     ProgressCallback? onProgress,
     void Function(CatchupEdition partialEdition)? onEditionUpdate,
@@ -65,7 +66,16 @@ final class DailyCatchupPipeline {
 
     final nowLocal = clock().toLocal();
     final targetDate = dateKey ?? localDateKey(nowLocal);
-    final artifactId = LivingArtifact.dailyId(targetDate);
+    final boards = (boardIds != null && boardIds.isNotEmpty)
+        ? boardIds
+        : forum.catalog.intelligenceBoardIds;
+    final scopedBoardId = (boardIds != null && boardIds.length == 1)
+        ? boardIds.first
+        : null;
+    final artifactId = LivingArtifact.dailyId(
+      targetDate,
+      boardId: scopedBoardId,
+    );
     final existing = await store.load(forum.siteId, artifactId);
     final prevCatchup =
         existing?.payload.catchup ?? const DailyCatchupPayload();
@@ -85,9 +95,12 @@ final class DailyCatchupPipeline {
       isUtc: true,
     ).toLocal();
 
+    final boardTitleSuffix = scopedBoardId != null
+        ? ' · ${forum.catalog.label(scopedBoardId)}'
+        : '';
     final runTrace = _newRunTrace(
       feature: AiFeature.dailyChronicle,
-      title: '今日追平 · ${_hm(nowLocal)}',
+      title: '今日追平$boardTitleSuffix · ${_hm(nowLocal)}',
     );
     final editionId = 'catchup_${targetDate}_${window.toMs}';
     var totalPromptTokens = 0;
@@ -99,21 +112,25 @@ final class DailyCatchupPipeline {
       // ── Stage 0 · Sync & Filter (Zero Token) ────────────────────────────
       final stage0Watch = Stopwatch()..start();
       final stage0Started = DateTime.now().toUtc();
-      final boards = forum.catalog.intelligenceBoardIds;
       final syncedBoards = <String>[];
       var boardsDone = 0;
       final sinceUtc = DateTime.fromMillisecondsSinceEpoch(
         window.fromMs,
         isUtc: true,
       );
+      final singleBoardLabel = boards.length == 1
+          ? forum.catalog.label(boards.first)
+          : null;
 
       onProgress?.call(
         AiStageProgress(
           stepIndex: 1,
           totalSteps: 3,
           fraction: 0.05,
-          title: '同步版块',
-          detail: '同步版块 0/${boards.length}',
+          title: singleBoardLabel != null ? '同步 $singleBoardLabel' : '同步版块',
+          detail: singleBoardLabel != null
+              ? '同步 $singleBoardLabel 0/1'
+              : '同步版块 0/${boards.length}',
         ),
       );
 
@@ -142,8 +159,10 @@ final class DailyCatchupPipeline {
               fraction: boards.isEmpty
                   ? 0.25
                   : 0.05 + 0.20 * (boardsDone / boards.length),
-              title: '同步版块',
-              detail: '同步版块 $boardsDone/${boards.length}',
+              title: singleBoardLabel != null ? '同步 $singleBoardLabel' : '同步版块',
+              detail: singleBoardLabel != null
+                  ? '同步 $singleBoardLabel $boardsDone/${boards.length}'
+                  : '同步版块 $boardsDone/${boards.length}',
             ),
           );
         }
@@ -167,15 +186,28 @@ final class DailyCatchupPipeline {
         toMs: queryUpperMs,
         todayStartMs: window.todayStartMs,
       );
+      final allowedRootSet = <String>{
+        for (final b in boards) forum.catalog.rootOf(b),
+      };
+      final queryBoardIds = <String>{
+        for (final b in boards) ...<String>[
+          b,
+          for (final child in forum.catalog.children(b)) child.id,
+        ],
+      }.toList();
       final activeThreads =
           (await forum.loadThreadsActiveInWindow(
-                boardIds: boards,
+                boardIds: queryBoardIds,
                 fromMs: syncedWindow.fromMs,
                 toMs: syncedWindow.toMs,
               ))
               .where(
                 (t) =>
                     isActiveInWindow(t, syncedWindow) &&
+                    (allowedRootSet.isEmpty ||
+                        allowedRootSet.contains(
+                          forum.catalog.rootOf(t.boardId),
+                        )) &&
                     !_isStaffAnnouncementThread(t, forum.catalog),
               )
               .toList();
@@ -270,9 +302,10 @@ final class DailyCatchupPipeline {
           effectiveToMs,
           isUtc: true,
         ).toLocal();
+        final boardScopeLabel = singleBoardLabel ?? '情报版块';
         final statusLine = candidates.isEmpty
-            ? '${_hm(fromLocal)}–${_hm(toLocal)} · 情报版块无新回复'
-            : '${_hm(fromLocal)}–${_hm(toLocal)} · 仅 ${candidates.length} 帖有少量新回复，未达追平门槛';
+            ? '${_hm(fromLocal)}–${_hm(toLocal)} · $boardScopeLabel无新回复'
+            : '${_hm(fromLocal)}–${_hm(toLocal)} · $boardScopeLabel仅 ${candidates.length} 帖有少量新回复，未达追平门槛';
         final quietEdition = CatchupEdition(
           id: editionId,
           fromMs: finalWindow.fromMs,
@@ -290,6 +323,7 @@ final class DailyCatchupPipeline {
           existing: existing,
           prevCatchup: prevCatchup,
           targetDate: targetDate,
+          scopedBoardId: scopedBoardId,
           edition: quietEdition,
         );
         onProgress?.call(
@@ -553,6 +587,7 @@ final class DailyCatchupPipeline {
           existing: existing,
           prevCatchup: prevCatchup,
           targetDate: targetDate,
+          scopedBoardId: scopedBoardId,
           edition: partialEdition,
         );
         runTrace.finish(
@@ -583,6 +618,7 @@ final class DailyCatchupPipeline {
         existing: existing,
         prevCatchup: prevCatchup,
         targetDate: targetDate,
+        scopedBoardId: scopedBoardId,
         edition: finalEdition,
       );
       onProgress?.call(
@@ -615,11 +651,12 @@ final class DailyCatchupPipeline {
     required String dateKey,
     required String editionId,
     required String cardId,
+    String? boardId,
     LlmCancelToken? cancelToken,
   }) async {
     final token = cancelToken ?? LlmCancelToken();
     token.check();
-    final artifactId = LivingArtifact.dailyId(dateKey);
+    final artifactId = LivingArtifact.dailyId(dateKey, boardId: boardId);
     final existing = await store.load(forum.siteId, artifactId);
     final catchup = existing?.payload.catchup;
     if (existing == null || catchup == null) {
@@ -724,8 +761,9 @@ final class DailyCatchupPipeline {
   Future<LivingArtifact?> discardCatchupEdition({
     required String dateKey,
     required String editionId,
+    String? boardId,
   }) async {
-    final artifactId = LivingArtifact.dailyId(dateKey);
+    final artifactId = LivingArtifact.dailyId(dateKey, boardId: boardId);
     final existing = await store.load(forum.siteId, artifactId);
     final catchup = existing?.payload.catchup;
     if (existing == null || catchup == null) return existing;
@@ -745,6 +783,7 @@ final class DailyCatchupPipeline {
   /// Past-day frozen "日终回顾" pipeline (§4.2, §3.6, D4, D6).
   Future<LivingArtifact> runDayRecap({
     required String dateKey,
+    List<String>? boardIds,
     LlmCancelToken? cancelToken,
     ProgressCallback? onProgress,
   }) async {
@@ -765,17 +804,25 @@ final class DailyCatchupPipeline {
     final daysAgo = nowLocal.difference(dayStartLocal).inDays;
     final allowNetwork = daysAgo <= kRecapNetworkLookbackDays;
 
-    final artifactId = LivingArtifact.dailyId(dateKey);
+    final scopedBoardId = (boardIds != null && boardIds.length == 1)
+        ? boardIds.first
+        : null;
+    final allowedRoots = (boardIds != null && boardIds.isNotEmpty)
+        ? <String>{for (final b in boardIds) forum.catalog.rootOf(b)}
+        : null;
+    final artifactId = LivingArtifact.dailyId(dateKey, boardId: scopedBoardId);
     final existing = await store.load(forum.siteId, artifactId);
     final prevCatchup =
         existing?.payload.catchup ?? const DailyCatchupPayload();
     final cardSeenIds = prevCatchup.cardSeenThreadIds;
 
+    final boardTitleSuffix = scopedBoardId != null
+        ? ' · ${forum.catalog.label(scopedBoardId)}'
+        : '';
     final runTrace = _newRunTrace(
       feature: AiFeature.dailyRecap,
-      title: '$dateKey 日终回顾',
+      title: '$dateKey$boardTitleSuffix 日终回顾',
     );
-
     try {
       // ── Stage 0 · Zero-Token Collection ─────────────────────────────────
       final stage0Watch = Stopwatch()..start();
@@ -790,8 +837,15 @@ final class DailyCatchupPipeline {
         ),
       );
 
+      final rawFootprints = await forum.loadDailyFootprintDetails(dateKey);
       final footprints = List<AgentDailyFootprintDetail>.of(
-        await forum.loadDailyFootprintDetails(dateKey),
+        allowedRoots == null
+            ? rawFootprints
+            : rawFootprints.where(
+                (f) =>
+                    f.boardId.isNotEmpty &&
+                    allowedRoots.contains(forum.catalog.rootOf(f.boardId)),
+              ),
       )..sort((a, b) => a.firstOpenedAtMs.compareTo(b.firstOpenedAtMs));
       if (footprints.isEmpty) {
         throw StateError('$dateKey 没有阅读足迹，无法生成日终回顾');
@@ -799,11 +853,20 @@ final class DailyCatchupPipeline {
 
       final fpMeta = await forum.readingFootprint(dateKey, minReplyDelta: 0);
       final readThreadIds = footprints.map((f) => f.threadId).toSet();
-      final footprintBoardIds = footprints
-          .map((f) => f.boardId)
-          .where((b) => b.isNotEmpty)
-          .toSet()
-          .toList();
+      final footprintBoardIds = allowedRoots != null
+          ? <String>{
+              for (final b in boardIds!) ...<String>[
+                b,
+                for (final child in forum.catalog.children(b)) child.id,
+              ],
+              for (final f in footprints)
+                if (f.boardId.isNotEmpty) f.boardId,
+            }.toList()
+          : footprints
+                .map((f) => f.boardId)
+                .where((b) => b.isNotEmpty)
+                .toSet()
+                .toList();
 
       // 24h read rhythm histogram
       final hourly = List<int>.filled(24, 0);
@@ -1244,8 +1307,13 @@ final class DailyCatchupPipeline {
         id: artifactId,
         kind: LivingArtifactKind.daily,
         dateKey: dateKey,
-        title: '$dateKey 日报',
+        title: scopedBoardId != null
+            ? '$dateKey · ${forum.catalog.label(scopedBoardId)} 日报'
+            : '$dateKey 日报',
         brief: recap.dayLine,
+        boardScope: scopedBoardId != null
+            ? BoardScope.only(<String>[scopedBoardId])
+            : (existing?.boardScope ?? const BoardScope.all()),
         watermarkMs: existing?.watermarkMs ?? 0,
         unreadDeltaCount: existing?.unreadDeltaCount ?? 0,
         payload: (existing?.payload ?? const LivingArtifactPayload()).copyWith(
@@ -1731,6 +1799,7 @@ final class DailyCatchupPipeline {
     required LivingArtifact? existing,
     required DailyCatchupPayload prevCatchup,
     required String targetDate,
+    required String? scopedBoardId,
     required CatchupEdition edition,
   }) async {
     final nextEditions = <CatchupEdition>[...prevCatchup.editions, edition]
@@ -1741,11 +1810,16 @@ final class DailyCatchupPipeline {
         : '精读 ${edition.cards.length} 帖 · 候选 ${edition.candidateCount} 帖';
     final artifact = LivingArtifact(
       siteId: forum.siteId,
-      id: LivingArtifact.dailyId(targetDate),
+      id: LivingArtifact.dailyId(targetDate, boardId: scopedBoardId),
       kind: LivingArtifactKind.daily,
       dateKey: targetDate,
-      title: '$targetDate 日报',
+      title: scopedBoardId != null
+          ? '$targetDate · ${forum.catalog.label(scopedBoardId)} 日报'
+          : '$targetDate 日报',
       brief: brief,
+      boardScope: scopedBoardId != null
+          ? BoardScope.only(<String>[scopedBoardId])
+          : (existing?.boardScope ?? const BoardScope.all()),
       watermarkMs: edition.toMs,
       unreadDeltaCount: nextEditions
           .where((e) => e.toMs > nextCatchup.seenUpToMs)

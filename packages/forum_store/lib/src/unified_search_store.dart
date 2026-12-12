@@ -181,6 +181,7 @@ class UnifiedLocalSearchStore {
     String rawQuery, {
     LocalSearchCategory category = LocalSearchCategory.all,
     String? boardId,
+    Set<String>? allowedBoardIds,
     int perCategoryLimit = 25,
   }) async {
     final trimmed = rawQuery.trim();
@@ -222,12 +223,34 @@ class UnifiedLocalSearchStore {
       ],
     );
 
-    final posts = results[0];
-    final threads = results[1];
-    final notes = results[2];
-    final favorites = results[3];
-    final footprints = results[4];
-    final aiHits = results[5];
+    final effectiveAllowed =
+        (allowedBoardIds != null && allowedBoardIds.isNotEmpty)
+        ? allowedBoardIds
+        : null;
+
+    bool hitAllowed(UnifiedLocalHit hit) {
+      if (effectiveAllowed == null) return true;
+      if (hit.boardId.isEmpty) {
+        // Non-board-scoped AI artifacts (e.g. adHocQa or legacy daily) remain
+        // visible unless explicitly tied to a hidden board.
+        if (hit.artifactId != null && hit.artifactId!.startsWith('daily:')) {
+          final marker = hit.artifactId!.indexOf(':b:');
+          if (marker >= 0) {
+            final bid = hit.artifactId!.substring(marker + 3).trim();
+            if (bid.isNotEmpty) return effectiveAllowed.contains(bid);
+          }
+        }
+        return true;
+      }
+      return effectiveAllowed.contains(hit.boardId);
+    }
+
+    final posts = results[0].where(hitAllowed).toList(growable: false);
+    final threads = results[1].where(hitAllowed).toList(growable: false);
+    final notes = results[2].where(hitAllowed).toList(growable: false);
+    final favorites = results[3].where(hitAllowed).toList(growable: false);
+    final footprints = results[4].where(hitAllowed).toList(growable: false);
+    final aiHits = results[5].where(hitAllowed).toList(growable: false);
 
     final allHits = <UnifiedLocalHit>[
       ...posts,
@@ -357,8 +380,14 @@ class UnifiedLocalSearchStore {
   }
 
   /// Recent local items for the zero-query state (recent footprint + recent notes).
-  Future<List<UnifiedLocalHit>> loadRecentLocal({int limit = 8}) async {
+  Future<List<UnifiedLocalHit>> loadRecentLocal({
+    int limit = 8,
+    Set<String>? allowedBoardIds,
+  }) async {
     final hits = <UnifiedLocalHit>[];
+    final fetchLimit = (allowedBoardIds != null && allowedBoardIds.isNotEmpty)
+        ? limit * 4
+        : limit;
     final fpRows = await db
         .customSelect(
           'SELECT r.thread_id, r.last_opened_at_ms, r.last_read_post_id, '
@@ -371,11 +400,18 @@ class UnifiedLocalSearchStore {
           'LIMIT ?',
           variables: <Variable<Object>>[
             Variable.withString(siteId),
-            Variable.withInt(limit),
+            Variable.withInt(fetchLimit),
           ],
         )
         .get();
     for (final row in fpRows) {
+      final bid = row.readNullable<String>('board_id') ?? '';
+      if (allowedBoardIds != null &&
+          allowedBoardIds.isNotEmpty &&
+          bid.isNotEmpty &&
+          !allowedBoardIds.contains(bid)) {
+        continue;
+      }
       final tid = row.read<String>('thread_id');
       final title = row.readNullable<String>('title') ?? '帖子 #$tid';
       final replies = row.readNullable<int>('reply_count') ?? 0;
@@ -386,13 +422,14 @@ class UnifiedLocalSearchStore {
           title: title,
           snippet: '最近阅读 · $replies 条回复',
           authorName: row.readNullable<String>('author_name') ?? '',
-          boardId: row.readNullable<String>('board_id') ?? '',
+          boardId: bid,
           timestampMs: row.read<int>('last_opened_at_ms'),
           threadId: tid,
           postId: row.readNullable<String>('last_read_post_id'),
           metaLabel: '最近足迹',
         ),
       );
+      if (hits.length >= limit) break;
     }
     return hits;
   }

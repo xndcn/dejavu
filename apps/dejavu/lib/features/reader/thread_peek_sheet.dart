@@ -677,6 +677,18 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
 
     final boardId = _page?.boardId ?? _activeCachedMeta?.boardId;
     final boardLabel = catalog.label(boardId);
+    final visibleRootIds = ref.watch(visibleRootBoardIdsProvider);
+    final hiddenRootId =
+        (boardId != null &&
+            boardId.isNotEmpty &&
+            !isBoardIdVisible(
+              boardId,
+              catalog: catalog,
+              visibleRootIds: visibleRootIds,
+            ))
+        ? catalog.rootOf(boardId)
+        : null;
+    final siteId = ref.watch(forumRepositoryProvider).siteId;
     final title = _page?.title.isNotEmpty == true
         ? _page!.title
         : (_activeCachedMeta?.title.isNotEmpty == true
@@ -852,6 +864,78 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
             ],
           ),
         ),
+
+        if (hiddenRootId != null)
+          Container(
+            key: const Key('thread_peek_hidden_board_banner'),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: tokens.softTint(tokens.semanticWarning),
+              border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+            ),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  FLucideIcons.eyeOff,
+                  size: 13.5,
+                  color: tokens.semanticWarning,
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    '来自已隐藏版块「${catalog.label(hiddenRootId)}」· 临时查看',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: type.uiLabel.copyWith(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: tokens.semanticWarning,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                InkWell(
+                  key: const Key('thread_peek_reenable_board_btn'),
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                  onTap: () {
+                    unawaited(HapticFeedback.selectionClick());
+                    unawaited(
+                      ref
+                          .read(appSettingsProvider.notifier)
+                          .setBoardEnabled(siteId, hiddenRootId, true, catalog),
+                    );
+                  },
+                  child: Container(
+                    constraints: BoxConstraints(
+                      minHeight: widget.isWide ? 32 : 40,
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: tokens.bgSurface,
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rSm,
+                      ),
+                      border: Border.all(
+                        color: tokens.softBorder(tokens.semanticWarning),
+                      ),
+                    ),
+                    child: Text(
+                      '重新启用',
+                      style: type.uiLabel.copyWith(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.semanticWarning,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
 
         // Landing status bar
         Container(

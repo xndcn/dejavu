@@ -50,8 +50,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   final Set<String> _datesWithFootprint = <String>{};
   LivingArtifact? _dailyArtifact;
   bool _todayHasUnseen = false;
-
-  // Snapshot of `seenUpToMs` BEFORE this page visit advances it (for divider).
+  final Map<String, bool> _boardHasUnseenToday = <String, bool>{};
+  bool _showingLegacyCompat = false;
   int _preOpenSeenUpToMs = 0;
   int _localActiveCount = 0;
   PastDayLocalStats _pastDayLocalStats = const PastDayLocalStats(
@@ -75,15 +75,24 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
 
   String? _localNotice;
   String? _loadedDateKey;
+  String? _loadedBoardId;
   int _loadEpoch = 0;
   String get _selectedDate {
     final stored = ref.read(selectedHubDateProvider);
     return _dates.contains(stored) ? stored : _dates.first;
   }
 
+  String get _selectedBoardId {
+    final visible = ref.read(visibleRootBoardsProvider);
+    final stored = ref.read(selectedHubBoardIdProvider);
+    if (visible.any((b) => b.id == stored)) return stored;
+    return visible.firstOrNull?.id ??
+        ref.read(boardCatalogProvider).roots.firstOrNull?.id ??
+        '';
+  }
+
   bool get _isToday => _selectedDate == _dates.first;
   String get _siteId => ref.read(forumRepositoryProvider).siteId;
-
   @override
   void initState() {
     super.initState();
@@ -124,6 +133,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             navTab: 1,
             onThreadRoute: false,
             hubDateKey: _selectedDate,
+            hubBoardId: _selectedBoardId,
           ),
         );
   }
@@ -209,11 +219,35 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   // ── Zero-Token, Zero-Network Local Loading ────────────────────────────────
 
   Future<void> _loadInitialData() async {
+    await _reloadFootprintDatesForBoard(_selectedBoardId);
+    if (!mounted) return;
+    await _loadDateState(
+      _selectedDate,
+      boardId: _selectedBoardId,
+      resetPreOpenSeen: true,
+    );
+  }
+
+  Future<void> _reloadFootprintDatesForBoard(String boardId) async {
     final repo = ref.read(forumRepositoryProvider);
+    final catalog = ref.read(boardCatalogProvider);
+    final targetRoot = boardId.isEmpty ? '' : catalog.rootOf(boardId);
     final footprintDates = <String>{};
     for (final d in _dates.skip(1)) {
       final reads = await repo.loadDailyReads(d);
-      if (reads.isNotEmpty) footprintDates.add(d);
+      if (reads.isEmpty) continue;
+      if (targetRoot.isEmpty) {
+        footprintDates.add(d);
+        continue;
+      }
+      for (final r in reads) {
+        final meta = await repo.cachedThread(r.threadId);
+        final bid = meta?.boardId ?? '';
+        if (bid.isNotEmpty && catalog.rootOf(bid) == targetRoot) {
+          footprintDates.add(d);
+          break;
+        }
+      }
     }
     if (!mounted) return;
     setState(() {
@@ -221,33 +255,79 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         ..clear()
         ..addAll(footprintDates);
     });
-    await _loadDateState(_selectedDate, resetPreOpenSeen: true);
+  }
+
+  Future<({LivingArtifact? artifact, bool isLegacyCompat})>
+  _loadDailyWithLegacyCompat(
+    LivingArtifactStore store,
+    String dateKey,
+    String boardId,
+    BoardCatalog catalog,
+  ) async {
+    final scoped = await store.loadDaily(
+      _siteId,
+      dateKey,
+      boardId: boardId.isEmpty ? null : boardId,
+    );
+    if (scoped != null) {
+      return (artifact: scoped, isLegacyCompat: false);
+    }
+    if (boardId.isEmpty) {
+      return (artifact: null, isLegacyCompat: false);
+    }
+    final legacy = await store.loadDaily(_siteId, dateKey);
+    if (legacy == null) {
+      return (artifact: null, isLegacyCompat: false);
+    }
+    final filtered = legacy.filterLegacyDailyForBoard(boardId, catalog);
+    return (artifact: filtered, isLegacyCompat: filtered != null);
+  }
+
+  List<String> _boardSubtreeIds(String boardId, BoardCatalog catalog) {
+    if (boardId.isEmpty) return catalog.intelligenceBoardIds;
+    return <String>{
+      boardId,
+      for (final child in catalog.children(boardId)) child.id,
+    }.toList(growable: false);
   }
 
   Future<void> _loadDateState(
     String dateKey, {
+    String? boardId,
     required bool resetPreOpenSeen,
   }) async {
     final epoch = ++_loadEpoch;
+    final activeBoardId = boardId ?? _selectedBoardId;
     final repo = ref.read(forumRepositoryProvider);
     final store = ref.read(livingArtifactStoreProvider);
     final catalog = ref.read(boardCatalogProvider);
-    final daily = await store.loadDaily(_siteId, dateKey);
+    final visibleRoots = ref.read(visibleRootBoardsProvider);
+    final loaded = await _loadDailyWithLegacyCompat(
+      store,
+      dateKey,
+      activeBoardId,
+      catalog,
+    );
+    final daily = loaded.artifact;
+    final isLegacyCompat = loaded.isLegacyCompat;
     final isToday = dateKey == _dates.first;
 
-    // Also compute whether today has unseen editions for the date ruler dot.
-    final todayArtifact = isToday
-        ? daily
-        : await store.loadDaily(_siteId, _dates.first);
-    final todayCatchup = todayArtifact?.payload.catchup;
-    final todayUnseen = todayCatchup?.hasUnseenEditions ?? false;
+    // Compute per-board unseen indicator dots for today.
+    final unseenByBoard = <String, bool>{};
+    for (final b in visibleRoots) {
+      final art = (isToday && b.id == activeBoardId)
+          ? daily
+          : await store.loadDaily(_siteId, _dates.first, boardId: b.id);
+      unseenByBoard[b.id] = art?.payload.catchup?.hasUnseenEditions ?? false;
+    }
+    final todayUnseen = unseenByBoard[activeBoardId] ?? false;
 
     final catchup = daily?.payload.catchup;
     final preOpenSeen = resetPreOpenSeen
         ? (catchup?.seenUpToMs ?? 0)
         : _preOpenSeenUpToMs;
 
-    // Zero-network local count for today's catchup bar.
+    // Zero-network local count for today's catchup bar scoped strictly to this board.
     var localCount = 0;
     if (isToday) {
       final win = computeCatchupWindow(
@@ -255,19 +335,22 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         lastEditionToMs: catchup?.lastEditionToMs,
       );
       localCount = await repo.countLocalActiveThreadsInWindow(
-        boardIds: catalog.intelligenceBoardIds,
+        boardIds: _boardSubtreeIds(activeBoardId, catalog),
         fromMs: win.fromMs,
         toMs: win.toMs,
       );
     }
 
-    // Zero-network local stats for past day.
+    // Zero-network local stats for past day scoped strictly to this board subtree.
     var pastStats = const PastDayLocalStats(
       footprints: <AgentDailyFootprintDetail>[],
       afterActivityCount: 0,
       sameBoardActiveCount: 0,
     );
     if (!isToday) {
+      final targetRoot = activeBoardId.isEmpty
+          ? ''
+          : catalog.rootOf(activeBoardId);
       final readRows = await repo.loadDailyReads(dateKey);
       final footprints = <AgentDailyFootprintDetail>[];
       final boardIds = <String>{};
@@ -276,6 +359,10 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       for (final row in readRows) {
         final meta = await repo.cachedThread(row.threadId);
         final bid = meta?.boardId ?? '';
+        if (targetRoot.isNotEmpty &&
+            (bid.isEmpty || catalog.rootOf(bid) != targetRoot)) {
+          continue;
+        }
         if (bid.isNotEmpty) boardIds.add(bid);
         readTids.add(row.threadId);
         if (meta != null &&
@@ -300,8 +387,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       var sameBoardCount = 0;
       if (boardIds.isNotEmpty) {
         final dayWin = dayWindowMsForDateKey(dateKey);
+        final queryIds = _boardSubtreeIds(activeBoardId, catalog);
         final activeInBoards = await repo.loadThreadsActiveInWindow(
-          boardIds: boardIds.toList(),
+          boardIds: queryIds,
           fromMs: dayWin.startMs,
           toMs: dayWin.endMs,
         );
@@ -360,11 +448,16 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
 
     setState(() {
       _dailyArtifact = daily;
+      _showingLegacyCompat = isLegacyCompat;
       _loadedDateKey = dateKey;
+      _loadedBoardId = activeBoardId;
       _preOpenSeenUpToMs = preOpenSeen;
       _localActiveCount = localCount;
       _pastDayLocalStats = pastStats;
       _todayHasUnseen = todayUnseen;
+      _boardHasUnseenToday
+        ..clear()
+        ..addAll(unseenByBoard);
       _currentMaxFloorByTid
         ..clear()
         ..addAll(maxFloorByTid);
@@ -379,27 +472,58 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     });
 
     // Decision D2: advance `seenUpToMs` ONLY after this page actually displays
-    // an unseen edition (`toMs > seenUpToMs`).
+    // an unseen edition (`toMs > seenUpToMs`) of a native per-board artifact.
     final latestToMs = catchup?.lastEditionToMs;
     if (isToday &&
         latestToMs != null &&
         latestToMs > (catchup?.seenUpToMs ?? 0)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _selectedDate != dateKey) return;
-        unawaited(_advanceSeenCursor(dateKey, latestToMs));
+        if (!mounted ||
+            _selectedDate != dateKey ||
+            _selectedBoardId != activeBoardId) {
+          return;
+        }
+        unawaited(
+          _advanceSeenCursor(
+            dateKey,
+            isLegacyCompat ? '' : activeBoardId,
+            latestToMs,
+          ),
+        );
       });
     }
   }
 
-  Future<void> _advanceSeenCursor(String dateKey, int toMs) async {
+  Future<void> _advanceSeenCursor(
+    String dateKey,
+    String boardId,
+    int toMs,
+  ) async {
     final updated = await ref
         .read(aiTaskOrchestratorProvider.notifier)
-        .markDailySeenUpTo(dateKey, toMs);
+        .markDailySeenUpTo(
+          dateKey,
+          toMs,
+          boardId: boardId.isEmpty ? null : boardId,
+        );
     if (!mounted || updated == null) return;
-    if (_selectedDate == dateKey) {
+    final displayBoardId = _selectedBoardId;
+    if (_selectedDate == dateKey &&
+        (boardId.isEmpty || displayBoardId == boardId)) {
+      final stillUnseen = updated.payload.catchup?.hasUnseenEditions ?? false;
+      final displayArtifact = boardId.isEmpty && displayBoardId.isNotEmpty
+          ? (updated.filterLegacyDailyForBoard(
+                  displayBoardId,
+                  ref.read(boardCatalogProvider),
+                ) ??
+                updated)
+          : updated;
       setState(() {
-        _dailyArtifact = updated;
-        _todayHasUnseen = updated.payload.catchup?.hasUnseenEditions ?? false;
+        _dailyArtifact = displayArtifact;
+        _todayHasUnseen = stillUnseen;
+        if (displayBoardId.isNotEmpty) {
+          _boardHasUnseenToday[displayBoardId] = stillUnseen;
+        }
       });
     }
   }
@@ -416,19 +540,48 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       _bodyScrollController.jumpTo(0);
     }
     _syncViewContext();
-    await _loadDateState(dateKey, resetPreOpenSeen: true);
+    await _loadDateState(
+      dateKey,
+      boardId: _selectedBoardId,
+      resetPreOpenSeen: true,
+    );
+  }
+
+  Future<void> _selectBoard(String boardId) async {
+    if (boardId == _selectedBoardId && _loadedBoardId == boardId) return;
+    unawaited(HapticFeedback.selectionClick());
+    ref.read(selectedHubBoardIdProvider.notifier).set(boardId);
+    _focusedCardId = null;
+    _localNotice = null;
+    if (_compactChromeCollapsed) {
+      setState(() => _compactChromeCollapsed = false);
+    }
+    _lastScrollOffset = 0;
+    if (_bodyScrollController.hasClients) {
+      _bodyScrollController.jumpTo(0);
+    }
+    _syncViewContext();
+    await _reloadFootprintDatesForBoard(boardId);
+    if (!mounted) return;
+    await _loadDateState(
+      _selectedDate,
+      boardId: boardId,
+      resetPreOpenSeen: true,
+    );
   }
 
   // ── Actions ───────────────────────────────────────────────────────────────
 
   Future<void> _triggerDailyRun() async {
     final targetDate = _selectedDate;
+    final targetBoardId = _selectedBoardId;
     final isToday = _isToday;
     final res = ref
         .read(aiTaskOrchestratorProvider.notifier)
         .startDailyRun(
           dateKey: targetDate,
           isToday: isToday,
+          boardId: targetBoardId.isEmpty ? null : targetBoardId,
           providerBuilder: widget.providerBuilder,
         );
     if (res.status == AiTaskStartStatus.unconfigured ||
@@ -440,15 +593,29 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   }
 
   Future<void> _toggleCardDismissed(CatchupCard card) async {
+    final boardId = _showingLegacyCompat
+        ? null
+        : (_selectedBoardId.isEmpty ? null : _selectedBoardId);
     final updated = await ref
         .read(aiTaskOrchestratorProvider.notifier)
-        .toggleCardDismissed(_selectedDate, card.id);
+        .toggleCardDismissed(_selectedDate, card.id, boardId: boardId);
     if (!mounted || updated == null) return;
-    setState(() => _dailyArtifact = updated);
+    setState(() {
+      _dailyArtifact = _showingLegacyCompat
+          ? updated.filterLegacyDailyForBoard(
+                  _selectedBoardId,
+                  ref.read(boardCatalogProvider),
+                ) ??
+                updated
+          : updated;
+    });
   }
 
   Future<void> _regenerateCard(CatchupEdition edition, CatchupCard card) async {
     if (_regeneratingCardIds.contains(card.id)) return;
+    final boardId = _showingLegacyCompat
+        ? null
+        : (_selectedBoardId.isEmpty ? null : _selectedBoardId);
     setState(() {
       _regeneratingCardIds.add(card.id);
       _localNotice = null;
@@ -460,11 +627,18 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             dateKey: _selectedDate,
             editionId: edition.id,
             cardId: card.id,
+            boardId: boardId,
             providerBuilder: widget.providerBuilder,
           );
       if (!mounted) return;
       setState(() {
-        _dailyArtifact = updated;
+        _dailyArtifact = _showingLegacyCompat
+            ? updated.filterLegacyDailyForBoard(
+                    _selectedBoardId,
+                    ref.read(boardCatalogProvider),
+                  ) ??
+                  updated
+            : updated;
         _invalidatedCardIds.remove(card.id);
       });
     } catch (e) {
@@ -478,12 +652,19 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   }
 
   Future<void> _discardPartialEdition(String editionId) async {
+    final boardId = _showingLegacyCompat
+        ? null
+        : (_selectedBoardId.isEmpty ? null : _selectedBoardId);
     final updated = await ref
         .read(aiTaskOrchestratorProvider.notifier)
-        .discardCatchupEdition(_selectedDate, editionId);
+        .discardCatchupEdition(_selectedDate, editionId, boardId: boardId);
     if (!mounted) return;
     setState(() => _dailyArtifact = updated);
-    await _loadDateState(_selectedDate, resetPreOpenSeen: false);
+    await _loadDateState(
+      _selectedDate,
+      boardId: _selectedBoardId,
+      resetPreOpenSeen: false,
+    );
   }
 
   void _jumpToCardFloor(CatchupCard card, int floor, String? postId) {
@@ -537,7 +718,11 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
 
   void _openGlobalAiSearch() {
     unawaited(HapticFeedback.selectionClick());
-    ref.read(globalSearchLauncherProvider).openSearch?.call(startInAi: true);
+    final bid = _selectedBoardId;
+    ref
+        .read(globalSearchLauncherProvider)
+        .openSearch
+        ?.call(startInAi: true, boardId: bid.isEmpty ? null : bid);
   }
 
   void _openOutputLimitSettings() {
@@ -590,31 +775,62 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final catalog = ref.watch(boardCatalogProvider);
+    final visibleRoots = ref.watch(visibleRootBoardsProvider);
     final devMode = ref.watch(debugVisibleProvider);
 
     final selectedDateRaw = ref.watch(selectedHubDateProvider);
     final selectedDate = _dates.contains(selectedDateRaw)
         ? selectedDateRaw
         : _dates.first;
+    final selectedBoardRaw = ref.watch(selectedHubBoardIdProvider);
+    final selectedBoardId = visibleRoots.any((b) => b.id == selectedBoardRaw)
+        ? selectedBoardRaw
+        : (visibleRoots.firstOrNull?.id ?? '');
     final isToday = selectedDate == _dates.first;
 
-    if (_loadedDateKey != null && _loadedDateKey != selectedDate) {
+    if ((_loadedDateKey != null && _loadedDateKey != selectedDate) ||
+        (_loadedBoardId != null && _loadedBoardId != selectedBoardId)) {
+      final boardChanged = _loadedBoardId != selectedBoardId;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _loadedDateKey != selectedDate) {
-          unawaited(_loadDateState(selectedDate, resetPreOpenSeen: true));
+        if (!mounted) return;
+        if (_loadedDateKey != selectedDate ||
+            _loadedBoardId != selectedBoardId) {
+          unawaited(() async {
+            if (boardChanged) {
+              await _reloadFootprintDatesForBoard(selectedBoardId);
+            }
+            if (!mounted) return;
+            await _loadDateState(
+              selectedDate,
+              boardId: selectedBoardId,
+              resetPreOpenSeen: true,
+            );
+          }());
         }
       });
     }
 
     final orchestratorState = ref.watch(aiTaskOrchestratorProvider);
-    final dailyTaskId = AiTaskOrchestrator.dailyKey(selectedDate);
+    final scopedDailyTaskId = AiTaskOrchestrator.dailyKey(
+      selectedDate,
+      boardId: selectedBoardId.isEmpty ? null : selectedBoardId,
+    );
+    final legacyDailyTaskId = AiTaskOrchestrator.dailyKey(selectedDate);
+    final scopedDailyTask = orchestratorState.tasks[scopedDailyTaskId];
+    final dailyTaskId = scopedDailyTask != null
+        ? scopedDailyTaskId
+        : (orchestratorState.tasks[legacyDailyTaskId] != null
+              ? legacyDailyTaskId
+              : scopedDailyTaskId);
     final dailyTask = orchestratorState.tasks[dailyTaskId];
     final running = dailyTask?.isRunning ?? false;
 
-    // Reload from store whenever this date's task finishes OR updates its saved
+    // Reload from store whenever this date+board task finishes OR updates its saved
     // resultArtifact (including Stage 2 cancel -> partial edition saved).
     ref.listen<AiManagedTask?>(
-      aiTaskOrchestratorProvider.select((s) => s.tasks[dailyTaskId]),
+      aiTaskOrchestratorProvider.select(
+        (s) => s.tasks[scopedDailyTaskId] ?? s.tasks[legacyDailyTaskId],
+      ),
       (prev, next) {
         if (!mounted || next == null) return;
         final finishedNormally =
@@ -623,7 +839,13 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             next.resultArtifact != null &&
             !identical(prev?.resultArtifact, next.resultArtifact);
         if (finishedNormally || artifactUpdated) {
-          unawaited(_loadDateState(selectedDate, resetPreOpenSeen: false));
+          unawaited(
+            _loadDateState(
+              selectedDate,
+              boardId: selectedBoardId,
+              resetPreOpenSeen: false,
+            ),
+          );
         }
       },
     );
@@ -633,7 +855,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     final editions = catchup?.editions ?? const <CatchupEdition>[];
     final latestEdition = editions.isNotEmpty ? editions.last : null;
     final dayRecap = catchup?.recap;
-
+    final showBoardTabs = visibleRoots.length >= 2;
+    final effectiveLastEditionToMs = catchup?.lastEditionToMs;
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -655,6 +878,15 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                 latestEdition: latestEdition,
                 recap: dayRecap,
               ),
+              if (showBoardTabs)
+                _buildBoardEyebrowStrip(
+                  tokens,
+                  type,
+                  roots: visibleRoots,
+                  selectedBoardId: selectedBoardId,
+                  orchestratorState: orchestratorState,
+                  selectedDate: selectedDate,
+                ),
               if (isCompact)
                 AnimatedSize(
                   duration: MediaQuery.disableAnimationsOf(context)
@@ -679,7 +911,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                 type,
                                 running: running,
                                 stageProgress: dailyTask?.stageProgress,
-                                lastEditionToMs: catchup?.lastEditionToMs,
+                                lastEditionToMs: effectiveLastEditionToMs,
                                 dailyTaskId: dailyTaskId,
                               ),
                           ],
@@ -721,7 +953,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                           const <String>{},
                                       preOpenSeenUpToMs: _preOpenSeenUpToMs,
                                       localActiveCount: _localActiveCount,
-                                      lastEditionToMs: catchup?.lastEditionToMs,
+                                      lastEditionToMs: effectiveLastEditionToMs,
                                       showCatchupBar: true,
                                       stickyCatchupBarExternallyRendered:
                                           isCompact,
@@ -868,7 +1100,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                   key: const Key('daily_catchup_trigger_btn'),
                   label: '追平',
                   icon: FLucideIcons.sparkles,
-                  variant: EditorialButtonVariant.primary,
+                  variant: EditorialButtonVariant.ai,
                   compact: true,
                   onPressed: _triggerDailyRun,
                 ),
@@ -1137,6 +1369,98 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                   ),
                 ],
               ),
+      ),
+    );
+  }
+
+  Widget _buildBoardEyebrowStrip(
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    required List<Board> roots,
+    required String selectedBoardId,
+    required AiOrchestratorState orchestratorState,
+    required String selectedDate,
+  }) {
+    return Container(
+      key: const Key('hub_board_eyebrow_tabs'),
+      decoration: BoxDecoration(
+        color: tokens.bgSurface,
+        border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Row(
+          children: <Widget>[
+            for (final (index, board) in roots.indexed) ...<Widget>[
+              if (index > 0) const SizedBox(width: 20),
+              () {
+                final active = board.id == selectedBoardId;
+                final task =
+                    orchestratorState.tasks[AiTaskOrchestrator.dailyKey(
+                      selectedDate,
+                      boardId: board.id,
+                    )];
+                final boardRunning = task?.isRunning ?? false;
+                final boardUnseen =
+                    _isToday && (_boardHasUnseenToday[board.id] ?? false);
+                return InkWell(
+                  key: ValueKey<String>('hub_board_tab_${board.id}'),
+                  onTap: () => unawaited(_selectBoard(board.id)),
+                  child: Container(
+                    padding: const EdgeInsets.only(top: 9, bottom: 8),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(
+                          color: active ? tokens.accentAi : Colors.transparent,
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          board.name,
+                          style: type.uiLabel.copyWith(
+                            fontSize: 13,
+                            fontWeight: active
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            color: active ? tokens.inkPrimary : tokens.inkMuted,
+                          ),
+                        ),
+                        if (boardRunning) ...<Widget>[
+                          const SizedBox(width: 6),
+                          AiStatusBreathingDot(
+                            key: ValueKey<String>(
+                              'hub_board_running_${board.id}',
+                            ),
+                            running: true,
+                            size: 5.5,
+                          ),
+                        ] else if (boardUnseen) ...<Widget>[
+                          const SizedBox(width: 6),
+                          Container(
+                            key: ValueKey<String>(
+                              'hub_board_unseen_${board.id}',
+                            ),
+                            width: 5.5,
+                            height: 5.5,
+                            decoration: BoxDecoration(
+                              color: tokens.accentAi,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                );
+              }(),
+            ],
+          ],
+        ),
       ),
     );
   }

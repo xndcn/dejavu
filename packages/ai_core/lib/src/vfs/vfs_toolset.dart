@@ -113,7 +113,7 @@ class DejavuVfsToolset {
   }
 
   String _boardCatalogSummary() {
-    final boards = forum.catalog.boards.toList();
+    final boards = vfs.visibleBoards;
     if (boards.isEmpty) return '当前无已注册版块';
     return boards.map((b) => '${b.id}=${b.name}').join('、');
   }

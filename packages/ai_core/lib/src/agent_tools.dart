@@ -443,7 +443,11 @@ abstract class AgentForumContext {
   String get siteId;
   BoardCatalog get catalog;
 
-  /// Optional current thread context (set during Thread QA / Thread Summary).
+  /// Optional user-configured visible root board IDs for this session.
+  /// When non-null and non-empty, VFS projections (`/VFS.md`, `/boards/`) and
+  /// board-scoped tools restrict their catalog view to these boards and their
+  /// subforums.
+  List<String>? get visibleBoardIds => null;
   String? get currentThreadId;
   List<Post> get currentThreadPosts;
   Map<int, String> get currentPostIdsBySequence;

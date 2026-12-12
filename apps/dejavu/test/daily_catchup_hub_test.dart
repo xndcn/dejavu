@@ -197,7 +197,7 @@ void main() {
         await tester.binding.setSurfaceSize(null);
       });
 
-      final now = DateTime.now();
+      final now = DateTime(2026, 12, 11, 18, 0);
       final todayKey = localDateKey(now);
       final yesterday = DateTime(now.year, now.month, now.day - 1, 14, 0);
       final yesterdayKey = localDateKey(yesterday);
@@ -495,6 +495,7 @@ void main() {
                   onOpenThread: (sel) => opened = sel,
                   onOpenSettings: () {},
                   providerBuilder: (_) => llm,
+                  clock: () => now,
                 ),
               ),
             ),
@@ -713,6 +714,7 @@ void main() {
                     onOpenThread: (_) {},
                     onOpenSettings: () {},
                     providerBuilder: (_) => llm,
+                    clock: () => now,
                   ),
                 ),
               ),

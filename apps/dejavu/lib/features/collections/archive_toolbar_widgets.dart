@@ -253,11 +253,11 @@ class EditorialArchiveFilterMenuBody extends StatelessWidget {
     required this.onSelectBoard,
     required this.hasActiveFilters,
     required this.onReset,
+    this.isBoardHidden,
     this.resetButtonKey = const Key('collections_filter_reset_btn'),
     this.allBoardsKey = const Key('collections_filter_board_all'),
     this.boardKeyPrefix = 'collections_filter_board_',
   });
-
   final String sectionTitle;
   final List<({Key key, String label, bool selected, VoidCallback onTap})>
   statusOptions;
@@ -266,6 +266,7 @@ class EditorialArchiveFilterMenuBody extends StatelessWidget {
   final ValueChanged<String?> onSelectBoard;
   final bool hasActiveFilters;
   final VoidCallback onReset;
+  final bool Function(String boardId)? isBoardHidden;
   final Key resetButtonKey;
   final Key allBoardsKey;
   final String boardKeyPrefix;
@@ -278,6 +279,7 @@ class EditorialArchiveFilterMenuBody extends StatelessWidget {
     Widget buildRadioRow({
       Key? key,
       required String label,
+      String? secondaryTag,
       String? trailingCount,
       required bool selected,
       required VoidCallback onTap,
@@ -295,15 +297,35 @@ class EditorialArchiveFilterMenuBody extends StatelessWidget {
           child: Row(
             children: <Widget>[
               Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: type.uiLabel.copyWith(
-                    fontSize: 12.5,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                    color: selected ? tokens.accentPrimary : tokens.inkPrimary,
-                  ),
+                child: Row(
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.uiLabel.copyWith(
+                          fontSize: 12.5,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: selected
+                              ? tokens.accentPrimary
+                              : tokens.inkPrimary,
+                        ),
+                      ),
+                    ),
+                    if (secondaryTag != null) ...<Widget>[
+                      const SizedBox(width: 6),
+                      Text(
+                        secondaryTag,
+                        style: type.metaMono.copyWith(
+                          fontSize: 10,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
               if (trailingCount != null) ...<Widget>[
@@ -401,6 +423,9 @@ class EditorialArchiveFilterMenuBody extends StatelessWidget {
                   buildRadioRow(
                     key: ValueKey<String>('$boardKeyPrefix${b.boardId}'),
                     label: b.boardName,
+                    secondaryTag: (isBoardHidden?.call(b.boardId) ?? false)
+                        ? '已隐藏'
+                        : null,
                     trailingCount: '${b.count}',
                     selected: selectedBoardId == b.boardId,
                     onTap: () => onSelectBoard(

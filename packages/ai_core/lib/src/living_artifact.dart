@@ -737,7 +737,93 @@ final class LivingArtifact {
 
   int? get watermarkMaxTid => payload.watermarkMaxTid;
 
-  static String dailyId(String dateKey) => 'daily:$dateKey';
+  static String dailyId(String dateKey, {String? boardId}) {
+    final clean = boardId?.trim() ?? '';
+    if (clean.isEmpty) return 'daily:$dateKey';
+    return 'daily:$dateKey:b:$clean';
+  }
+
+  /// Parses `daily:<dateKey>` and `daily:<dateKey>:b:<boardId>` identifiers.
+  static ({String dateKey, String? boardId})? parseDailyId(String id) {
+    if (!id.startsWith('daily:')) return null;
+    final rest = id.substring('daily:'.length);
+    if (rest.isEmpty) return null;
+    final marker = rest.indexOf(':b:');
+    if (marker < 0) return (dateKey: rest, boardId: null);
+    final dateKey = rest.substring(0, marker);
+    final boardId = rest.substring(marker + 3).trim();
+    if (dateKey.isEmpty) return null;
+    return (dateKey: dateKey, boardId: boardId.isEmpty ? null : boardId);
+  }
+
+  /// Filters a legacy unified `daily:<dateKey>` artifact down to a read-only
+  /// view for a single root [boardId] (including its child subforums via
+  /// [catalog.rootOf]). Returns `null` if the legacy artifact contains no
+  /// entries belonging to [boardId].
+  LivingArtifact? filterLegacyDailyForBoard(
+    String boardId,
+    BoardCatalog catalog,
+  ) {
+    final targetRoot = catalog.rootOf(boardId);
+    bool matchesBoard(String bid) {
+      if (bid.isEmpty) return false;
+      return catalog.rootOf(bid) == targetRoot;
+    }
+
+    final catchup = payload.catchup;
+    final filteredEditions = <CatchupEdition>[];
+    if (catchup != null) {
+      for (final ed in catchup.editions) {
+        final cards = ed.cards
+            .where((c) => matchesBoard(c.boardId))
+            .toList(growable: false);
+        final rest = ed.rest
+            .where((r) => matchesBoard(r.boardId))
+            .toList(growable: false);
+        if (cards.isEmpty && rest.isEmpty) continue;
+        final validTids = <String>{
+          for (final c in cards) c.threadId,
+          for (final r in rest) r.threadId,
+        };
+        final topics = <CatchupTopic>[
+          for (final tp in ed.topics)
+            if (tp.threadIds.where(validTids.contains).length >= 2)
+              tp.copyWith(
+                threadIds: tp.threadIds.where(validTids.contains).toList(),
+              ),
+        ];
+        filteredEditions.add(
+          ed.copyWith(
+            cards: cards,
+            rest: rest,
+            topics: topics,
+            syncedBoardIds: <String>[boardId],
+          ),
+        );
+      }
+    }
+
+    final legacyRecap = catchup?.recap;
+    final keepRecap =
+        legacyRecap != null &&
+        (legacyRecap.footprintBoardIds.isEmpty ||
+            legacyRecap.footprintBoardIds.any(matchesBoard));
+    final hasLegacyTimeline = payload.timelineEntries.isNotEmpty;
+    if (filteredEditions.isEmpty && !keepRecap && !hasLegacyTimeline) {
+      return null;
+    }
+
+    final nextCatchup = catchup?.copyWith(
+      editions: filteredEditions,
+      recap: keepRecap ? legacyRecap : null,
+      clearRecap: !keepRecap,
+    );
+    return copyWith(
+      boardScope: BoardScope.only(<String>[boardId]),
+      payload: payload.copyWith(catchup: nextCatchup),
+    );
+  }
+
   static String memberProfileId(String userId) => 'member:$userId';
 
   LivingArtifact copyWith({
@@ -777,8 +863,11 @@ final class LivingArtifact {
 abstract interface class LivingArtifactStore {
   Future<LivingArtifact?> load(String siteId, String id);
 
-  Future<LivingArtifact?> loadDaily(String siteId, String dateKey) =>
-      load(siteId, LivingArtifact.dailyId(dateKey));
+  Future<LivingArtifact?> loadDaily(
+    String siteId,
+    String dateKey, {
+    String? boardId,
+  }) => load(siteId, LivingArtifact.dailyId(dateKey, boardId: boardId));
 
   Future<List<LivingArtifact>> listByKind(
     String siteId,

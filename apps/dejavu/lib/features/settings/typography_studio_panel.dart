@@ -4,8 +4,10 @@ import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
+import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/board_visibility_sheet.dart';
 import '../../core/network_policy_monitor.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
@@ -1180,40 +1182,83 @@ class _BehaviorAndExtensionsBody extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 18),
-          Text('版块扩展', style: type.microCaps),
-          const SizedBox(height: 8),
-          DejavuSurface(
-            padding: const EdgeInsets.all(16),
-            child: MergeSemantics(
-              child: Row(
+          Builder(
+            builder: (context) {
+              BoardCatalog? catalog;
+              List<String>? visibleIds;
+              try {
+                catalog = ref.watch(boardCatalogProvider);
+                visibleIds = ref.watch(visibleRootBoardIdsProvider);
+              } on Object {
+                // Isolated settings widget tests may mount without forum DI.
+              }
+              final showBoardVisibility =
+                  catalog != null && catalog.roots.length > 1;
+              final tradeBoardVisible = catalog == null || visibleIds == null
+                  ? true
+                  : visibleIds.any(
+                      (id) => catalog!.supports(TradeExtension.id, id),
+                    );
+              final dormant =
+                  settings.tradeExtensionEnabled && !tradeBoardVisible;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text('交易版块扩展', style: type.uiLabel),
-                        const SizedBox(height: 4),
-                        Text(
-                          '在交易版显示价格标记、验机估价和行情简报',
-                          style: type.metaMono.copyWith(
-                            color: tokens.inkSecondary,
+                  if (showBoardVisibility) ...<Widget>[
+                    Text('版块显示与顺序', style: type.microCaps),
+                    const SizedBox(height: 8),
+                    const DejavuSurface(
+                      key: Key('settings_board_visibility_card'),
+                      padding: EdgeInsets.all(16),
+                      child: BoardVisibilityPanel(),
+                    ),
+                    const SizedBox(height: 18),
+                  ],
+                  Text('版块扩展', style: type.microCaps),
+                  const SizedBox(height: 8),
+                  DejavuSurface(
+                    padding: const EdgeInsets.all(16),
+                    child: MergeSemantics(
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text('交易版块扩展', style: type.uiLabel),
+                                const SizedBox(height: 4),
+                                Text(
+                                  dormant
+                                      ? '已随 Buy & Sell 隐藏自动休眠（历史估价摘要保留）'
+                                      : '在交易版显示价格标记、验机估价和行情简报',
+                                  key: dormant
+                                      ? const Key(
+                                          'trade_extension_dormant_hint',
+                                        )
+                                      : null,
+                                  style: type.metaMono.copyWith(
+                                    color: tokens.inkSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 12),
+                          EditorialSwitch(
+                            key: const ValueKey('trade_extension_switch'),
+                            value: settings.tradeExtensionEnabled,
+                            activeColor: tokens.accentPrimary,
+                            onChanged: ref
+                                .read(appSettingsProvider.notifier)
+                                .setTradeExtensionEnabled,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  EditorialSwitch(
-                    key: const ValueKey('trade_extension_switch'),
-                    value: settings.tradeExtensionEnabled,
-                    activeColor: tokens.accentPrimary,
-                    onChanged: ref
-                        .read(appSettingsProvider.notifier)
-                        .setTradeExtensionEnabled,
-                  ),
                 ],
-              ),
-            ),
+              );
+            },
           ),
         ],
       ),

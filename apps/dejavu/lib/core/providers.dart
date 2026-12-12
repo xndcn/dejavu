@@ -374,12 +374,58 @@ final forumRepositoryProvider = Provider<ForumRepository>(
 final boardCatalogProvider = Provider<BoardCatalog>(
   (ref) => ref.watch(forumRepositoryProvider).catalog,
 );
+final visibleRootBoardsProvider = Provider<List<Board>>((ref) {
+  final catalog = ref.watch(boardCatalogProvider);
+  final siteId = catalog.siteId;
+  ref.watch(appSettingsProvider.select((s) => s.enabledRootBoardsBySite));
+  final settings = ref.read(appSettingsProvider);
+  return settings.resolveVisibleRootBoards(catalog, siteId);
+});
+
+final visibleRootBoardIdsProvider = Provider<List<String>>(
+  (ref) => ref
+      .watch(visibleRootBoardsProvider)
+      .map((b) => b.id)
+      .toList(growable: false),
+);
+
+/// Returns whether [boardId] (including subforums mapped via `catalog.rootOf`)
+/// belongs to the user's currently visible root boards.
+bool isBoardIdVisible(
+  String? boardId, {
+  required BoardCatalog catalog,
+  required List<String> visibleRootIds,
+}) {
+  if (boardId == null || boardId.isEmpty) return true;
+  final root = catalog.rootOf(boardId);
+  return visibleRootIds.contains(root);
+}
+
+final isBoardVisibleProvider = Provider<bool Function(String? boardId)>((ref) {
+  final catalog = ref.watch(boardCatalogProvider);
+  final visibleIds = ref.watch(visibleRootBoardIdsProvider);
+  return (boardId) =>
+      isBoardIdVisible(boardId, catalog: catalog, visibleRootIds: visibleIds);
+});
+
+/// Whether the Trade extension is effectively active: requires BOTH the user's
+/// `tradeExtensionEnabled` preference AND at least one visible trade-capable
+/// root board. Hiding Buy & Sell puts Trade into silent dormancy without
+/// mutating the persisted preference.
+final tradeExtensionEffectiveProvider = Provider<bool>((ref) {
+  final catalog = ref.watch(boardCatalogProvider);
+  final visibleIds = ref.watch(visibleRootBoardIdsProvider);
+  final prefEnabled = ref.watch(
+    appSettingsProvider.select((s) => s.tradeExtensionEnabled),
+  );
+  return prefEnabled &&
+      visibleIds.any((id) => catalog.supports(TradeExtension.id, id));
+});
+
 final tradeExtensionProvider = Provider<TradeExtension>(
   (ref) => TradeExtension(
     ref.watch(boardCatalogProvider),
-    enabled: ref.watch(
-      appSettingsProvider.select((s) => s.tradeExtensionEnabled),
-    ),
+    enabled: ref.watch(tradeExtensionEffectiveProvider),
   ),
 );
 
@@ -645,7 +691,21 @@ class _IntStateNotifier extends Notifier<int> {
 
 class _StringStateNotifier extends Notifier<String> {
   @override
-  String build() => ref.watch(boardCatalogProvider).roots.firstOrNull?.id ?? '';
+  String build() {
+    final visible = ref.read(visibleRootBoardsProvider);
+    ref.listen<List<Board>>(visibleRootBoardsProvider, (_, next) {
+      if (next.isEmpty) return;
+      if (!next.any((b) => b.id == state)) {
+        state = next.first.id;
+        ref.read(activeSubforumIdProvider.notifier).set(null);
+        ref.read(activeSubforumNameProvider.notifier).set(null);
+      }
+    });
+    return visible.firstOrNull?.id ??
+        ref.read(boardCatalogProvider).roots.firstOrNull?.id ??
+        '';
+  }
+
   void set(String value) => state = value;
 }
 

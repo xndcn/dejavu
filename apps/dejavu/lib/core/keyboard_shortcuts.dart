@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../features/ai_studio/ai_task_companion_widgets.dart';
 import '../features/feed/feed_page.dart';
 import '../features/reader/thread_reader_pane.dart';
+import 'board_visibility_sheet.dart';
 import 'providers.dart';
 
 /// Returns true if an [EditableText] currently owns primary keyboard focus.
@@ -144,6 +145,7 @@ class _DejavuKeyboardShortcutsLayerState
         onWorkspace &&
         !EditorialEffortSelector.hasActivePopover &&
         !DesktopTitleBarAiPill.hasActivePopover &&
+        !BoardVisibilityManager.hasActivePopover &&
         !isEditableTextFocused() &&
         ref.read(activeNavTabProvider) == 0 &&
         ref.read(selectedThreadProvider) != null &&
@@ -157,6 +159,9 @@ class _DejavuKeyboardShortcutsLayerState
     // Esc strict peel-back order:
     // 1. Floating popovers (Effort / Desktop AI Queue) -> Minimap scrub -> HUD -> Modal -> Input unfocus -> Hub -> AI Pane -> Thread.
     if (key == LogicalKeyboardKey.escape) {
+      if (BoardVisibilityManager.dismissActivePopover()) {
+        return true;
+      }
       if (DesktopTitleBarAiPill.dismissActivePopover()) {
         return true;
       }
@@ -257,6 +262,7 @@ class _DejavuKeyboardShortcutsLayerState
     if (onWorkspace &&
         !EditorialEffortSelector.hasActivePopover &&
         !DesktopTitleBarAiPill.hasActivePopover &&
+        !BoardVisibilityManager.hasActivePopover &&
         (key == LogicalKeyboardKey.question ||
             (shift && key == LogicalKeyboardKey.slash))) {
       if (!modalOpen || (widget.isCheatsheetOpen?.call() ?? false)) {
@@ -270,7 +276,8 @@ class _DejavuKeyboardShortcutsLayerState
     if (!onWorkspace ||
         modalOpen ||
         EditorialEffortSelector.hasActivePopover ||
-        DesktopTitleBarAiPill.hasActivePopover) {
+        DesktopTitleBarAiPill.hasActivePopover ||
+        BoardVisibilityManager.hasActivePopover) {
       return false;
     }
 
@@ -300,7 +307,7 @@ class _DejavuKeyboardShortcutsLayerState
         return true;
       }
       if (digit == 1 || digit == 2) {
-        final roots = ref.read(boardCatalogProvider).roots;
+        final roots = ref.read(visibleRootBoardsProvider);
         final index = digit - 1;
         if (index >= roots.length) return false;
         openWorkspaceBoard(ref, roots[index].id);

@@ -68,6 +68,7 @@ final class ForumVfsFocus {
     this.currentMemberId,
     this.candidatesTsv,
     this.extraContextMd,
+    this.scopedBoardIds,
   });
 
   final String? taskTitle;
@@ -76,6 +77,10 @@ final class ForumVfsFocus {
   final String? currentMemberId;
   final String? candidatesTsv;
   final String? extraContextMd;
+
+  /// Optional explicit board IDs narrowing this session's VFS view (e.g.
+  /// unified AI search scoped to one board or user's visible subscriptions).
+  final List<String>? scopedBoardIds;
 }
 
 /// Pure-Dart lazy virtual filesystem projecting [AgentForumContext] into
@@ -162,11 +167,33 @@ class ForumVfs extends VfsBackend {
   String? get _effectiveCurrentThreadId =>
       focus.currentThreadId ?? forum.currentThreadId;
 
-  /// Generates `/VFS.md` dynamically using the active site's board catalog.
+  /// Returns boards allowed under the active `focus.scopedBoardIds` or
+  /// `forum.visibleBoardIds` constraint (including child subforums of allowed
+  /// roots). Falls back to all catalog boards when unconstrained.
+  List<Board> get visibleBoards {
+    final explicit = focus.scopedBoardIds;
+    final filter = (explicit != null && explicit.isNotEmpty)
+        ? explicit
+        : forum.visibleBoardIds;
+    final all = forum.catalog.boards.toList();
+    if (filter == null || filter.isEmpty) return all;
+    final allowedRoots = <String>{
+      for (final id in filter) forum.catalog.rootOf(id),
+    };
+    final allowedDirect = filter.toSet();
+    final matched = all
+        .where(
+          (b) =>
+              allowedDirect.contains(b.id) ||
+              allowedRoots.contains(forum.catalog.rootOf(b.id)),
+        )
+        .toList();
+    return matched.isEmpty ? all : matched;
+  }
+
+  /// Generates `/VFS.md` dynamically using the active site's allowed board scope.
   String renderVfsGuide() {
-    final boards = forum.catalog.boards
-        .map((b) => '${b.id}=${b.name}')
-        .join(', ');
+    final boards = visibleBoards.map((b) => '${b.id}=${b.name}').join(', ');
     return '''
 ---
 name: dejavu-forum-vfs
@@ -492,10 +519,29 @@ name: dejavu-forum-vfs
       if (focus.currentMemberId != null && focus.currentMemberId!.isNotEmpty) {
         buf.writeln('current_member_id: ${focus.currentMemberId}');
       }
+      final scopedIds = focus.scopedBoardIds ?? forum.visibleBoardIds;
+      if (scopedIds != null && scopedIds.isNotEmpty) {
+        final desc = scopedIds
+            .map((id) => '$id (${forum.catalog.label(id)})')
+            .join(', ');
+        buf.writeln('scoped_boards: $desc');
+      }
       buf
         ..writeln('---')
         ..writeln()
         ..writeln('# Active Session Context');
+      if (scopedIds != null && scopedIds.isNotEmpty) {
+        final desc = scopedIds
+            .map((id) => '$id (${forum.catalog.label(id)})')
+            .join(', ');
+        buf
+          ..writeln()
+          ..writeln('Scoped boards: $desc')
+          ..writeln(
+            'When querying `v_threads`, `v_posts`, or calling `forum_sync`, '
+            'prioritize threads within these scoped boards unless the user explicitly asks otherwise.',
+          );
+      }
       if (focus.extraContextMd != null && focus.extraContextMd!.isNotEmpty) {
         buf
           ..writeln()
@@ -523,7 +569,7 @@ name: dejavu-forum-vfs
 
   Board? _findBoard(String rawId) {
     final resolved = forum.catalog.resolveBoardId(rawId) ?? rawId;
-    for (final b in forum.catalog.boards) {
+    for (final b in visibleBoards) {
       if (b.id == resolved) return b;
     }
     return null;
@@ -572,7 +618,7 @@ name: dejavu-forum-vfs
           path: '/boards/index.tsv',
           type: VfsNodeType.file,
         ),
-        for (final b in forum.catalog.boards)
+        for (final b in visibleBoards)
           VfsEntry(
             name: b.id,
             path: '/boards/${b.id}',
@@ -605,7 +651,7 @@ name: dejavu-forum-vfs
   Future<String> _readBoards(List<String> segs, String norm) async {
     if (segs.length == 2 && segs[1] == 'index.tsv') {
       final buf = StringBuffer()..writeln('fid\tname\tsubtitle');
-      for (final b in forum.catalog.boards) {
+      for (final b in visibleBoards) {
         buf.writeln(
           '${b.id}\t${_tsvCell(b.name)}\t${_tsvCell(b.subtitle ?? '')}',
         );

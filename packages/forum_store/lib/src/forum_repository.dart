@@ -201,13 +201,27 @@ class ForumRepository {
     await persistCatalog?.call();
   }
 
-  Future<String?> cachedEntryBoard(String preferred) async {
-    if (await hasCachedThreadList(preferred)) return preferred;
+  Future<String?> cachedEntryBoard(
+    String preferred, {
+    Set<String>? allowedRootIds,
+  }) async {
+    bool isAllowed(String boardId) {
+      if (allowedRootIds == null || allowedRootIds.isEmpty) return true;
+      return allowedRootIds.contains(catalog.rootOf(boardId));
+    }
+
+    if (isAllowed(preferred) && await hasCachedThreadList(preferred)) {
+      return preferred;
+    }
     final query = db.select(db.threadMetaTable)
       ..where((t) => t.siteId.equals(siteId) & t.listPage.equals(1))
       ..orderBy([(t) => OrderingTerm.desc(t.listFetchedAtMs)])
-      ..limit(1);
-    return (await query.getSingleOrNull())?.boardId;
+      ..limit(allowedRootIds == null ? 1 : 50);
+    final rows = await query.get();
+    for (final row in rows) {
+      if (isAllowed(row.boardId)) return row.boardId;
+    }
+    return null;
   }
 
   static DateTime _defaultClock() => DateTime.now().toUtc();

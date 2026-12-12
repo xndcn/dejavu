@@ -635,6 +635,7 @@ final class AiActiveViewContext {
     this.activeThreadId,
     this.threadStudioOpen = false,
     this.hubDateKey,
+    this.hubBoardId,
   });
 
   final int navTab;
@@ -642,6 +643,7 @@ final class AiActiveViewContext {
   final String? activeThreadId;
   final bool threadStudioOpen;
   final String? hubDateKey;
+  final String? hubBoardId;
 
   AiActiveViewContext copyWith({
     int? navTab,
@@ -650,6 +652,7 @@ final class AiActiveViewContext {
     bool clearActiveThreadId = false,
     bool? threadStudioOpen,
     String? hubDateKey,
+    String? hubBoardId,
   }) => AiActiveViewContext(
     navTab: navTab ?? this.navTab,
     onThreadRoute: onThreadRoute ?? this.onThreadRoute,
@@ -658,6 +661,7 @@ final class AiActiveViewContext {
         : (activeThreadId ?? this.activeThreadId),
     threadStudioOpen: threadStudioOpen ?? this.threadStudioOpen,
     hubDateKey: hubDateKey ?? this.hubDateKey,
+    hubBoardId: hubBoardId ?? this.hubBoardId,
   );
 }
 
@@ -673,6 +677,33 @@ final selectedHubDateProvider =
     NotifierProvider<_SelectedHubDateNotifier, String>(
       _SelectedHubDateNotifier.new,
       name: 'selectedHubDateProvider',
+    );
+
+/// Persisted active board tab in AI Daily Intelligence Hub.
+/// Defaults to the first visible root board and auto-recovers if the selected
+/// board is later hidden by the user.
+class _SelectedHubBoardIdNotifier extends Notifier<String> {
+  @override
+  String build() {
+    final visible = ref.read(visibleRootBoardsProvider);
+    ref.listen<List<Board>>(visibleRootBoardsProvider, (_, next) {
+      if (next.isEmpty) return;
+      if (!next.any((b) => b.id == state)) {
+        state = next.first.id;
+      }
+    });
+    return visible.firstOrNull?.id ??
+        ref.read(boardCatalogProvider).roots.firstOrNull?.id ??
+        '';
+  }
+
+  void set(String boardId) => state = boardId;
+}
+
+final selectedHubBoardIdProvider =
+    NotifierProvider<_SelectedHubBoardIdNotifier, String>(
+      _SelectedHubBoardIdNotifier.new,
+      name: 'selectedHubBoardIdProvider',
     );
 
 /// Keeps track of whether the mobile thread AI sheet is currently open so
@@ -727,7 +758,8 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   static const String _kNotifPermRequestedKey =
       'dejavu.ai.notif_permission_requested';
 
-  static String dailyKey(String dateKey) => 'daily:$dateKey';
+  static String dailyKey(String dateKey, {String? boardId}) =>
+      LivingArtifact.dailyId(dateKey, boardId: boardId);
   static String artifactQaKey(String artifactId) => 'artifact_qa:$artifactId';
   static String get globalQaKey => 'global_qa';
   static String threadSummaryKey(String threadId) => 'thread_summary:$threadId';
@@ -792,6 +824,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       activeThreadId: context.activeThreadId ?? _viewContext.activeThreadId,
       threadStudioOpen: context.threadStudioOpen,
       hubDateKey: context.hubDateKey ?? _viewContext.hubDateKey,
+      hubBoardId: context.hubBoardId ?? _viewContext.hubBoardId,
     );
     _clearUnreadMatchingView();
   }
@@ -855,8 +888,14 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     if (v.onThreadRoute || v.navTab != 1) return false;
     if (task.kind.isDailyTask) {
       final currentDate = v.hubDateKey ?? ref.read(selectedHubDateProvider);
-      return task.targetRoute.dateKey == null ||
+      final dateMatches =
+          task.targetRoute.dateKey == null ||
           currentDate == task.targetRoute.dateKey;
+      final currentBoard = v.hubBoardId ?? ref.read(selectedHubBoardIdProvider);
+      final boardMatches =
+          task.targetRoute.boardId == null ||
+          currentBoard == task.targetRoute.boardId;
+      return dateMatches && boardMatches;
     }
     if (task.kind == AiTaskKind.artifactQa) {
       if (task.targetRoute.dateKey != null) {
@@ -1068,7 +1107,9 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     if (trimmed.isEmpty) return null;
     final now = _nowMs;
     if (trimmed.startsWith('daily:')) {
-      final dateKey = trimmed.substring('daily:'.length);
+      final parsed = LivingArtifact.parseDailyId(trimmed);
+      final dateKey = parsed?.dateKey ?? '';
+      final boardId = parsed?.boardId;
       return AiManagedTask(
         id: trimmed,
         kind: AiTaskKind.dailyDelta,
@@ -1076,6 +1117,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         shortTitle: '社区日报',
         targetRoute: AiTaskTargetRoute(
           dateKey: dateKey.isEmpty ? null : dateKey,
+          boardId: boardId,
         ),
         status: AiTaskStatus.completed,
         startedAtMs: now,
@@ -1112,15 +1154,16 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     }
     if (trimmed.startsWith('artifact_qa:')) {
       final artId = trimmed.substring('artifact_qa:'.length);
-      final dateKey = artId.startsWith('daily:')
-          ? artId.substring('daily:'.length)
-          : null;
+      final parsed = LivingArtifact.parseDailyId(artId);
       return AiManagedTask(
         id: trimmed,
         kind: AiTaskKind.artifactQa,
         title: '日报追问',
         shortTitle: '日报追问',
-        targetRoute: AiTaskTargetRoute(dateKey: dateKey),
+        targetRoute: AiTaskTargetRoute(
+          dateKey: parsed?.dateKey,
+          boardId: parsed?.boardId,
+        ),
         status: AiTaskStatus.completed,
         startedAtMs: now,
         updatedAtMs: now,
@@ -1235,8 +1278,11 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   ForumResearchAgent _buildResearchAgent(
     AppSettings settings, {
     required LlmProvider provider,
+    List<String>? visibleBoardIds,
   }) {
     final repo = ref.read(forumRepositoryProvider);
+    final effectiveVisible =
+        visibleBoardIds ?? ref.read(visibleRootBoardIdsProvider);
     final intelSource = ForumIntelligenceSource(
       repo,
       ref.read(summaryStoreProvider),
@@ -1248,6 +1294,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       repository: repo,
       intelligenceSource: intelSource,
       profileStatsStore: ref.read(profileStatsStoreProvider),
+      visibleBoardIds: effectiveVisible,
     );
     return ForumResearchAgent(
       request: EditorialRequest(
@@ -1473,10 +1520,14 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   AiTaskStartResult startDailyRun({
     required String dateKey,
     required bool isToday,
+    String? boardId,
     LlmReasoningEffort? effort,
     LlmProviderBuilder? providerBuilder,
   }) {
-    final taskId = dailyKey(dateKey);
+    final cleanBoardId = boardId?.trim().isNotEmpty == true
+        ? boardId!.trim()
+        : null;
+    final taskId = dailyKey(dateKey, boardId: cleanBoardId);
     final slot = _checkSlotAndDedup(taskId);
     if (slot.status != AiTaskStartStatus.started) return slot;
 
@@ -1495,18 +1546,32 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       );
     }
 
-    final title = isToday ? '今日追平' : '$dateKey 日终回顾';
-    final shortTitle = isToday ? '今日追平' : '${dateKey.substring(5)} 回顾';
+    final catalog = ref.read(boardCatalogProvider);
+    final boardLabel = cleanBoardId != null
+        ? catalog.label(cleanBoardId)
+        : null;
+    final title = isToday
+        ? (boardLabel != null ? '今日追平 · $boardLabel' : '今日追平')
+        : (boardLabel != null
+              ? '$dateKey · $boardLabel 日终回顾'
+              : '$dateKey 日终回顾');
+    final shortTitle = isToday
+        ? (boardLabel != null ? '追平 $boardLabel' : '今日追平')
+        : '${dateKey.substring(5)} 回顾';
+    final targetBoardIds = cleanBoardId != null ? <String>[cleanBoardId] : null;
     final task = _createInitialTask(
       id: taskId,
       kind: isToday ? AiTaskKind.dailyDelta : AiTaskKind.dailyHistorical,
       title: title,
       shortTitle: shortTitle,
-      targetRoute: AiTaskTargetRoute(dateKey: dateKey),
+      targetRoute: AiTaskTargetRoute(dateKey: dateKey, boardId: cleanBoardId),
       effort: effectiveEffort,
-      initialHeadline: isToday ? '正在同步版块…' : '正在整理当日足迹…',
+      initialHeadline: isToday
+          ? (boardLabel != null ? '正在同步 $boardLabel…' : '正在同步版块…')
+          : '正在整理当日足迹…',
       replayPayload: AiTaskReplayPayload(
         dateKey: dateKey,
+        boardId: cleanBoardId,
         effort: effectiveEffort,
       ),
     );
@@ -1518,12 +1583,14 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         final result = isToday
             ? await agent.runDailyCatchup(
                 dateKey: dateKey,
+                boardIds: targetBoardIds,
                 cancelToken: runtime.cancelToken,
                 onProgress: (p) => _onStageProgress(taskId, p),
                 onEditionUpdate: (ed) => _onCatchupEditionUpdate(taskId, ed),
               )
             : await agent.runDayRecap(
                 dateKey: dateKey,
+                boardIds: targetBoardIds,
                 cancelToken: runtime.cancelToken,
                 onProgress: (p) => _onStageProgress(taskId, p),
               );
@@ -1538,6 +1605,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     required String dateKey,
     required String editionId,
     required String cardId,
+    String? boardId,
     LlmCancelToken? cancelToken,
     LlmReasoningEffort? effort,
     LlmProviderBuilder? providerBuilder,
@@ -1559,6 +1627,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         dateKey: dateKey,
         editionId: editionId,
         cardId: cardId,
+        boardId: boardId,
         cancelToken: cancelToken,
       );
     } finally {
@@ -1568,11 +1637,19 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
 
   /// Decision D2: advances `seenUpToMs` ONLY when the Daily page actually renders
   /// an edition with `toMs > seenUpToMs`. Never touches `read_state` or `daily_read_log`.
-  Future<LivingArtifact?> markDailySeenUpTo(String dateKey, int toMs) async {
+  Future<LivingArtifact?> markDailySeenUpTo(
+    String dateKey,
+    int toMs, {
+    String? boardId,
+  }) async {
     if (toMs <= 0) return null;
     final repo = ref.read(forumRepositoryProvider);
     final store = ref.read(livingArtifactStoreProvider);
-    final existing = await store.loadDaily(repo.siteId, dateKey);
+    final existing = await store.loadDaily(
+      repo.siteId,
+      dateKey,
+      boardId: boardId,
+    );
     final catchup = existing?.payload.catchup;
     if (existing == null || catchup == null) return existing;
     if (toMs <= catchup.seenUpToMs) return existing;
@@ -1590,11 +1667,16 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   /// Decision D5: toggles "已追平" on a card without modifying `read_state` or `daily_read_log`.
   Future<LivingArtifact?> toggleCardDismissed(
     String dateKey,
-    String cardId,
-  ) async {
+    String cardId, {
+    String? boardId,
+  }) async {
     final repo = ref.read(forumRepositoryProvider);
     final store = ref.read(livingArtifactStoreProvider);
-    final existing = await store.loadDaily(repo.siteId, dateKey);
+    final existing = await store.loadDaily(
+      repo.siteId,
+      dateKey,
+      boardId: boardId,
+    );
     final catchup = existing?.payload.catchup;
     if (existing == null || catchup == null) return existing;
     final nextDismissed = Set<String>.of(catchup.dismissedCardIds);
@@ -1613,11 +1695,16 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   /// Discards a partial edition so `lastEditionToMs` rolls back cleanly (§4.1 step 5).
   Future<LivingArtifact?> discardCatchupEdition(
     String dateKey,
-    String editionId,
-  ) async {
+    String editionId, {
+    String? boardId,
+  }) async {
     final repo = ref.read(forumRepositoryProvider);
     final store = ref.read(livingArtifactStoreProvider);
-    final existing = await store.loadDaily(repo.siteId, dateKey);
+    final existing = await store.loadDaily(
+      repo.siteId,
+      dateKey,
+      boardId: boardId,
+    );
     final catchup = existing?.payload.catchup;
     if (existing == null || catchup == null) return existing;
     final remaining = catchup.editions.where((e) => e.id != editionId).toList();
@@ -1637,6 +1724,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     required String question,
     LivingArtifact? existingSession,
     required bool includeRemoteForum,
+    List<String>? scopedBoardIds,
     LlmReasoningEffort? effort,
     LlmProviderBuilder? providerBuilder,
   }) {
@@ -1663,8 +1751,14 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       );
     }
 
+    final effectiveScope = (scopedBoardIds != null && scopedBoardIds.isNotEmpty)
+        ? scopedBoardIds
+        : ref.read(visibleRootBoardIdsProvider);
     final sessionId = existingSession?.id ?? 'qa:$_nowMs';
-    final route = AiTaskTargetRoute(searchArtifactId: sessionId);
+    final route = AiTaskTargetRoute(
+      searchArtifactId: sessionId,
+      boardId: effectiveScope.length == 1 ? effectiveScope.first : null,
+    );
     final task = _createInitialTask(
       id: taskId,
       kind: AiTaskKind.globalQa,
@@ -1679,6 +1773,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       replayPayload: AiTaskReplayPayload(
         question: q,
         searchArtifactId: sessionId,
+        boardId: effectiveScope.length == 1 ? effectiveScope.first : null,
         includeRemoteForum: includeRemoteForum,
         effort: effectiveEffort,
       ),
@@ -1687,13 +1782,18 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       task: task,
       provider: provider,
       runner: (runtime) async {
-        final agent = _buildResearchAgent(settings, provider: provider);
+        final agent = _buildResearchAgent(
+          settings,
+          provider: provider,
+          visibleBoardIds: effectiveScope,
+        );
         final webOn = settings.toWebSearchConfig().isEnabled;
         final updated = await agent.askForumGlobal(
           question: q,
           existingSession: existingSession,
           includeRemoteForum: includeRemoteForum,
           webSearchEnabled: webOn,
+          scopedBoardIds: effectiveScope,
           sessionIdOverride: sessionId,
           cancelToken: runtime.cancelToken,
           onLedger: (s) => _onLedger(taskId, s, effectiveEffort),
@@ -1703,7 +1803,10 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         _completeTask(
           taskId,
           resultArtifact: updated,
-          updatedRoute: AiTaskTargetRoute(searchArtifactId: updated.id),
+          updatedRoute: AiTaskTargetRoute(
+            searchArtifactId: updated.id,
+            boardId: effectiveScope.length == 1 ? effectiveScope.first : null,
+          ),
         );
       },
     );
@@ -2373,6 +2476,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         return startDailyRun(
           dateKey: payload.dateKey ?? localDateKey(DateTime.now()),
           isToday: true,
+          boardId: payload.boardId ?? task.targetRoute.boardId,
           effort: payload.effort,
           providerBuilder: providerBuilder,
         );
@@ -2380,13 +2484,18 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         return startDailyRun(
           dateKey: payload.dateKey ?? localDateKey(DateTime.now()),
           isToday: false,
+          boardId: payload.boardId ?? task.targetRoute.boardId,
           effort: payload.effort,
           providerBuilder: providerBuilder,
         );
       case AiTaskKind.artifactQa:
         LivingArtifact? target;
         if (payload.dateKey != null && payload.dateKey!.isNotEmpty) {
-          target = await artifactStore.loadDaily(siteId, payload.dateKey!);
+          target = await artifactStore.loadDaily(
+            siteId,
+            payload.dateKey!,
+            boardId: payload.boardId ?? task.targetRoute.boardId,
+          );
         }
         return startHubQuestion(
           question: payload.question ?? '',

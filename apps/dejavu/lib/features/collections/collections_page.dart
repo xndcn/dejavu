@@ -1730,6 +1730,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                 ],
             boardCounts: _favBoardCounts,
             selectedBoardId: _selectedFavBoardId,
+            isBoardHidden: (bid) => !ref.read(isBoardVisibleProvider)(bid),
             onSelectBoard: (bid) {
               setState(() => _selectedFavBoardId = bid);
               setLocal(() {});
@@ -1812,6 +1813,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                 ],
             boardCounts: _noteBoardCounts,
             selectedBoardId: _selectedNoteBoardId,
+            isBoardHidden: (bid) => !ref.read(isBoardVisibleProvider)(bid),
             onSelectBoard: (bid) {
               setState(() => _selectedNoteBoardId = bid);
               setLocal(() {});

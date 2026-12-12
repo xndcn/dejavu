@@ -150,3 +150,8 @@
 - [`tool/bench_vfs_agent.dart`](../../tool/bench_vfs_agent.dart) 支持：
   - `--dry-run`：零网络离线校验语料库、16 题基准探针与 5 工具 Schema + `/VFS.md` 固定开销；
   - `--base-url` / `--model` / `--api-key`（或环境变量 `DEJAVU_BENCH_*`）：连接任意 OpenAI 兼容模型跑真实 LLM 回归评测，输出 Markdown 与 JSON 详细报告。
+
+## 7. 版块可见性与范围感知投影（方案 C）
+
+- [AgentForumContext](../../packages/ai_core/lib/src/agent_tools.dart) 新增可选 `visibleBoardIds`，[ForumVfsFocus](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 新增可选 `scopedBoardIds`，App 层 [ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 与 `ForumResearchAgent.askForumGlobal` 透传当前可见订阅版块或统一搜索选定版块。
+- `ForumVfs.visibleBoards` 按 `scopedBoardIds ?? visibleBoardIds`（含其子版）统一过滤 `/VFS.md` 顶部 `Boards` 清单、`/boards/index.tsv`、`/boards/` 目录列表与 [DejavuVfsToolset](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 工具说明变量 `board_list`，并在 `/current/context.md` 与系统提示词中注入 `Scoped boards: ...` 范围指引，避免已隐藏或非当前版块帖子渗入 AI 检索回答。

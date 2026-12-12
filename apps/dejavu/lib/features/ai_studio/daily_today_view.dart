@@ -219,7 +219,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
             key: const Key('daily_catchup_trigger_btn'),
             label: '追平',
             icon: FLucideIcons.sparkles,
-            variant: EditorialButtonVariant.primary,
+            variant: EditorialButtonVariant.ai,
             compact: true,
             onPressed: widget.onTriggerCatchup,
           ),

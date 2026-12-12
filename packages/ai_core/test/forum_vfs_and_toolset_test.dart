@@ -193,6 +193,36 @@ void main() {
       expect(threadsFind.ok, isFalse);
       expect(threadsFind.stderr, contains('Refused broad recursive'));
     });
+
+    test(
+      'ForumVfs restricts /VFS.md, /boards/index.tsv, and /current/context.md to scopedBoardIds',
+      () async {
+        final scopedVfs = ForumVfs(
+          forum: forum,
+          citations: AiCitationCollector(),
+          focus: const ForumVfsFocus(
+            taskTitle: 'AI 搜索（仅 Discovery）',
+            dateKey: '2026-12-11',
+            scopedBoardIds: <String>['2'],
+          ),
+          clock: () => DateTime.utc(2026, 12, 11, 12),
+        );
+        final guide = await scopedVfs.readFile('/VFS.md');
+        expect(guide, contains('2=Discovery'));
+        expect(guide, isNot(contains('Buy & Sell')));
+
+        final boardsTsv = await scopedVfs.readFile('/boards/index.tsv');
+        expect(boardsTsv, contains('2\tDiscovery'));
+        expect(boardsTsv, isNot(contains('Buy & Sell')));
+
+        final boardDirs = await scopedVfs.listDir('/boards');
+        expect(boardDirs.any((e) => e.name == '2'), isTrue);
+        expect(boardDirs.any((e) => e.name == '6'), isFalse);
+
+        final ctxMd = await scopedVfs.readFile('/current/context.md');
+        expect(ctxMd, contains('Scoped boards: 2 (Discovery)'));
+      },
+    );
   });
 
   group('DejavuVfsToolset (sql, sh, forum_sync) & PromptRegistry integration', () {

@@ -309,6 +309,7 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                 ],
             boardCounts: _boardCounts,
             selectedBoardId: _selectedBoardId,
+            isBoardHidden: (bid) => !ref.read(isBoardVisibleProvider)(bid),
             onSelectBoard: (bid) {
               setState(() => _selectedBoardId = bid);
               setLocal(() {});

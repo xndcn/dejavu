@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:ai_core/ai_core.dart';
+import 'package:forum_core/forum_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -180,6 +181,7 @@ class AppSettings {
     this.lastExternalAiPackage = '',
     this.lastExternalAiName = '',
     this.aiSearchIncludeRemote = false,
+    this.enabledRootBoardsBySite = const <String, List<String>>{},
     this.apiKey = '',
     this.secretFallbackMode = SecretFallbackMode.secure,
     this.secureStorageFailed = false,
@@ -224,6 +226,7 @@ class AppSettings {
   final String lastExternalAiPackage;
   final String lastExternalAiName;
   final bool aiSearchIncludeRemote;
+  final Map<String, List<String>> enabledRootBoardsBySite;
 
   final String apiKey;
   final SecretFallbackMode secretFallbackMode;
@@ -240,6 +243,34 @@ class AppSettings {
       baseUrl,
       model,
     )];
+  }
+
+  /// Resolves the ordered list of visible root boards for [siteId].
+  ///
+  /// Filters out unknown IDs, deduplicates while preserving user order, and
+  /// always falls back to [catalog.roots] so the returned list is never empty
+  /// when [catalog.roots] is non-empty.
+  List<Board> resolveVisibleRootBoards(BoardCatalog catalog, String siteId) {
+    final roots = catalog.roots;
+    if (roots.isEmpty) return const <Board>[];
+    final configured = enabledRootBoardsBySite[siteId];
+    if (configured == null || configured.isEmpty) {
+      return List<Board>.unmodifiable(roots);
+    }
+    final byId = <String, Board>{for (final b in roots) b.id: b};
+    final resolved = <Board>[];
+    final seen = <String>{};
+    for (final raw in configured) {
+      final id = raw.trim();
+      final board = byId[id];
+      if (board != null && seen.add(id)) {
+        resolved.add(board);
+      }
+    }
+    if (resolved.isEmpty) {
+      return List<Board>.unmodifiable(roots);
+    }
+    return List<Board>.unmodifiable(resolved);
   }
 
   AiBudgetConfig toBudgetConfig() => AiBudgetConfig(
@@ -300,6 +331,7 @@ class AppSettings {
     String? lastExternalAiPackage,
     String? lastExternalAiName,
     bool? aiSearchIncludeRemote,
+    Map<String, List<String>>? enabledRootBoardsBySite,
     String? apiKey,
     SecretFallbackMode? secretFallbackMode,
     bool? secureStorageFailed,
@@ -358,6 +390,8 @@ class AppSettings {
       lastExternalAiName: lastExternalAiName ?? this.lastExternalAiName,
       aiSearchIncludeRemote:
           aiSearchIncludeRemote ?? this.aiSearchIncludeRemote,
+      enabledRootBoardsBySite:
+          enabledRootBoardsBySite ?? this.enabledRootBoardsBySite,
       apiKey: apiKey ?? this.apiKey,
       secretFallbackMode: secretFallbackMode ?? this.secretFallbackMode,
       secureStorageFailed: secureStorageFailed ?? this.secureStorageFailed,
@@ -384,6 +418,41 @@ class AppSettingsController extends Notifier<AppSettings> {
   static const String negotiatedProtocolsPrefKey = 'llmNegotiatedProtocols';
   static const Duration negotiatedProtocolTtl = Duration(days: 14);
   static const int maxNegotiatedProtocolEntries = 32;
+  static const String enabledRootBoardsPrefKey = 'enabledRootBoardsBySite';
+
+  static Map<String, List<String>> readEnabledRootBoards(
+    SharedPreferences prefs,
+  ) {
+    final raw = prefs.getString(enabledRootBoardsPrefKey);
+    if (raw == null || raw.isEmpty) {
+      return const <String, List<String>>{};
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) {
+        return const <String, List<String>>{};
+      }
+      final result = <String, List<String>>{};
+      for (final entry in decoded.entries) {
+        final v = entry.value;
+        if (v is! List) continue;
+        final ids = <String>[];
+        final seen = <String>{};
+        for (final item in v) {
+          final id = item?.toString().trim() ?? '';
+          if (id.isNotEmpty && seen.add(id)) {
+            ids.add(id);
+          }
+        }
+        if (ids.isNotEmpty) {
+          result[entry.key] = List<String>.unmodifiable(ids);
+        }
+      }
+      return Map<String, List<String>>.unmodifiable(result);
+    } catch (_) {
+      return const <String, List<String>>{};
+    }
+  }
 
   static Map<String, ({LlmResolvedProtocol protocol, int ts})>
   _readNegotiatedEntriesRaw(SharedPreferences prefs, {DateTime? now}) {
@@ -608,6 +677,7 @@ class AppSettingsController extends Notifier<AppSettings> {
       lastExternalAiPackage: prefs.getString('lastExternalAiPackage') ?? '',
       lastExternalAiName: prefs.getString('lastExternalAiName') ?? '',
       aiSearchIncludeRemote: prefs.getBool('aiSearchIncludeRemote') ?? false,
+      enabledRootBoardsBySite: readEnabledRootBoards(prefs),
     );
   }
 
@@ -839,6 +909,73 @@ class AppSettingsController extends Notifier<AppSettings> {
     if (state.aiSearchIncludeRemote == enabled) return;
     state = state.copyWith(aiSearchIncludeRemote: enabled);
     await prefs.setBool('aiSearchIncludeRemote', enabled);
+  }
+
+  Future<void> _persistEnabledRootBoards(
+    Map<String, List<String>> nextMap,
+  ) async {
+    final encoded = <String, List<String>>{
+      for (final e in nextMap.entries) e.key: List<String>.of(e.value),
+    };
+    await prefs.setString(enabledRootBoardsPrefKey, jsonEncode(encoded));
+  }
+
+  /// Enables or disables a root board for [siteId].
+  ///
+  /// Refuses to disable the last remaining enabled root board and returns
+  /// `false` so callers can provide gentle haptic/visual feedback.
+  Future<bool> setBoardEnabled(
+    String siteId,
+    String boardId,
+    bool enabled,
+    BoardCatalog catalog,
+  ) async {
+    final roots = catalog.roots;
+    if (roots.isEmpty) return false;
+    final validIds = <String>{for (final b in roots) b.id};
+    if (!validIds.contains(boardId)) return false;
+    final current = state
+        .resolveVisibleRootBoards(catalog, siteId)
+        .map((b) => b.id)
+        .toList();
+    if (enabled) {
+      if (current.contains(boardId)) return true;
+      current.add(boardId);
+    } else {
+      if (!current.contains(boardId)) return true;
+      if (current.length <= 1) return false;
+      current.remove(boardId);
+    }
+    final nextMap = Map<String, List<String>>.of(state.enabledRootBoardsBySite)
+      ..[siteId] = List<String>.unmodifiable(current);
+    final frozen = Map<String, List<String>>.unmodifiable(nextMap);
+    state = state.copyWith(enabledRootBoardsBySite: frozen);
+    await _persistEnabledRootBoards(frozen);
+    return true;
+  }
+
+  /// Persists a new ordering of enabled root boards for [siteId].
+  /// The first board becomes the cold-start default entry board.
+  Future<void> reorderEnabledBoards(
+    String siteId,
+    List<String> orderedIds,
+    BoardCatalog catalog,
+  ) async {
+    final validIds = <String>{for (final b in catalog.roots) b.id};
+    final cleaned = <String>[];
+    final seen = <String>{};
+    for (final raw in orderedIds) {
+      final id = raw.trim();
+      if (validIds.contains(id) && seen.add(id)) {
+        cleaned.add(id);
+      }
+    }
+    if (cleaned.isEmpty) return;
+    final nextMap = Map<String, List<String>>.of(state.enabledRootBoardsBySite)
+      ..[siteId] = List<String>.unmodifiable(cleaned);
+    final frozen = Map<String, List<String>>.unmodifiable(nextMap);
+    state = state.copyWith(enabledRootBoardsBySite: frozen);
+    await _persistEnabledRootBoards(frozen);
   }
 
   Future<void> updatePaneWidths({double? masterWidth, double? aiWidth}) async {
