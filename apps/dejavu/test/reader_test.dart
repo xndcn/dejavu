@@ -2293,7 +2293,12 @@ void main() {
       });
       await settleImageFrames(tester);
       expect(tester.getSize(slot).height, 480);
-      final expand = find.textContaining('展开长图 ·');
+      final expand = find.text('展开长图');
+      expect(find.textContaining('×'), findsNothing);
+      expect(
+        find.byKey(const Key('reader_tall_image_aperture_rail')),
+        findsOneWidget,
+      );
       final loadOriginal = find.text('加载原图');
       expect(
         tester.getRect(expand).overlaps(tester.getRect(loadOriginal)),
@@ -2314,6 +2319,224 @@ void main() {
       expect(tester.getTopLeft(after).dy, closeTo(before, .5));
       expect(tester.getSize(slot).height, 480);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  test('computeTallImageParallax scales travel cap with viewport height', () {
+    // Short mobile viewport (600px) -> cap = 600 * 0.24 = 144px
+    final mobile = computeTallImageParallax(
+      expandedHeight: 2400,
+      slotHeight: 480,
+      viewportHeight: 600,
+      slotTopInViewport: -200,
+    );
+    expect(mobile.maxTravel, closeTo(144, 0.01));
+    expect(mobile.offset, closeTo(-144 * mobile.progress, 0.01));
+    expect(mobile.offset, lessThan(0));
+
+    // Tall desktop viewport (1000px) -> cap = 1000 * 0.24 = 240px
+    final desktop = computeTallImageParallax(
+      expandedHeight: 2400,
+      slotHeight: 480,
+      viewportHeight: 1000,
+      slotTopInViewport: -200,
+    );
+    expect(desktop.maxTravel, closeTo(240, 0.01));
+    expect(desktop.maxTravel, greaterThan(mobile.maxTravel));
+
+    // Very tall monitor (1600px) clamps at upper ceiling 260px
+    final ultraTall = computeTallImageParallax(
+      expandedHeight: 2400,
+      slotHeight: 480,
+      viewportHeight: 1600,
+      slotTopInViewport: -200,
+    );
+    expect(ultraTall.maxTravel, closeTo(260, 0.01));
+
+    // Modest tall image (680px -> excess 200px) caps at 60% of excess (120px)
+    final modest = computeTallImageParallax(
+      expandedHeight: 680,
+      slotHeight: 480,
+      viewportHeight: 1000,
+      slotTopInViewport: 0,
+    );
+    expect(modest.maxTravel, closeTo(120, 0.01));
+
+    // Forward reveal direction: as slot moves upward through viewport, offset
+    // becomes monotonically more negative (peeking further down the image).
+    final entering = computeTallImageParallax(
+      expandedHeight: 1400,
+      slotHeight: 480,
+      viewportHeight: 800,
+      slotTopInViewport: 720,
+    );
+    final centered = computeTallImageParallax(
+      expandedHeight: 1400,
+      slotHeight: 480,
+      viewportHeight: 800,
+      slotTopInViewport: 160,
+    );
+    final exiting = computeTallImageParallax(
+      expandedHeight: 1400,
+      slotHeight: 480,
+      viewportHeight: 800,
+      slotTopInViewport: -360,
+    );
+    expect(entering.offset, closeTo(0, 0.01));
+    expect(centered.offset, lessThan(entering.offset));
+    expect(exiting.offset, lessThan(centered.offset));
+    expect(centered.alignmentY, greaterThan(-1.0));
+    expect(exiting.alignmentY, greaterThan(centered.alignmentY));
+    expect(centered.visibleStartFraction, greaterThan(0));
+    expect(centered.visibleSpanFraction, closeTo(480 / 1400, 1e-4));
+
+    // Image already visible at initial scrollOffset == 0 stays anchored at top
+    // edge (offset == 0) until user actually scrolls down.
+    final aboveFoldAtRest = computeTallImageParallax(
+      expandedHeight: 1800,
+      slotHeight: 480,
+      viewportHeight: 800,
+      slotTopInViewport: 240,
+      scrollOffset: 0,
+    );
+    expect(aboveFoldAtRest.offset, closeTo(0, 0.01));
+    final aboveFoldAfterScroll = computeTallImageParallax(
+      expandedHeight: 1800,
+      slotHeight: 480,
+      viewportHeight: 800,
+      slotTopInViewport: 40,
+      scrollOffset: 200,
+    );
+    expect(aboveFoldAfterScroll.offset, lessThan(-20));
+
+    // Disabled (reduced motion) locks at top edge with zero travel.
+    final reducedMotion = computeTallImageParallax(
+      expandedHeight: 1400,
+      slotHeight: 480,
+      viewportHeight: 800,
+      slotTopInViewport: 100,
+      enabled: false,
+    );
+    expect(reducedMotion.offset, 0);
+    expect(reducedMotion.maxTravel, 0);
+    expect(reducedMotion.alignmentY, -1.0);
+  });
+
+  testWidgets(
+    'collapsed tall image applies paint-phase forward parallax and respects reduced motion',
+    (tester) async {
+      const source = ForumImageSource('https://cdn.test/parallax_tall.jpg');
+      final fixture = await createImageFixture(tester);
+      final network = NetworkPolicyMonitor(changes: const Stream.empty());
+      addTearDown(network.dispose);
+      final environment = testImageEnvironment(fixture, network);
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+
+      await tester.runAsync(() async {
+        fixture.http.reply(source.fullUrl, await photoBytes(360, 1440));
+        final cached = await fixture.store.ensureFullImage(source);
+        await warmPhoto(fixture.store.provider(cached!, width: 384));
+      });
+
+      Widget buildSubject({required bool disableAnimations}) => MaterialApp(
+        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
+        home: MediaQuery(
+          data: MediaQueryData(
+            size: const Size(400, 700),
+            disableAnimations: disableAnimations,
+          ),
+          child: Scaffold(
+            body: SingleChildScrollView(
+              controller: scroll,
+              child: Column(
+                children: [
+                  const SizedBox(height: 600),
+                  SizedBox(
+                    width: 360,
+                    child: PostImage(
+                      key: const ValueKey('parallax_tall'),
+                      block: ImageBlock(
+                        url: source.fullUrl,
+                        width: 360,
+                        height: 1440,
+                      ),
+                      heroTag: 'hero_parallax_tall',
+                      postId: 'p1',
+                      onTap: () {},
+                      dimImagesInDarkMode: false,
+                      environment: environment,
+                    ),
+                  ),
+                  const SizedBox(height: 900),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(buildSubject(disableAnimations: false));
+      await settleImageFrames(tester);
+      expect(find.text('展开长图'), findsOneWidget);
+      expect(find.textContaining('×'), findsNothing);
+      expect(
+        find.byKey(const Key('reader_tall_image_aperture_rail')),
+        findsOneWidget,
+      );
+      final slot = find
+          .descendant(
+            of: find.byType(PostImage),
+            matching: find.byType(ClipRRect),
+          )
+          .first;
+      final inner = find
+          .descendant(
+            of: find.byKey(const Key('reader_tall_image_parallax_flow')),
+            matching: find.byType(Image),
+          )
+          .first;
+
+      // When entering from bottom, inner image top matches slot top (offset 0).
+      scroll.jumpTo(50);
+      await tester.pump();
+      final enteringDelta =
+          tester.getTopLeft(inner).dy - tester.getTopLeft(slot).dy;
+      expect(enteringDelta, closeTo(0, 0.5));
+
+      // Scroll further down so the slot traverses the viewport -> forward peek
+      // shifts inner image upward (negative delta relative to slot top).
+      scroll.jumpTo(550);
+      await tester.pump();
+      final midDelta = tester.getTopLeft(inner).dy - tester.getTopLeft(slot).dy;
+      expect(midDelta, lessThan(-20));
+
+      // Tapping expand unfolds smoothly back to delta = 0 at full height.
+      await tester.tap(find.text('展开长图'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(slot).height, 1440);
+      expect(
+        tester.getTopLeft(inner).dy - tester.getTopLeft(slot).dy,
+        closeTo(0, 0.5),
+      );
+      expect(
+        find.byKey(const Key('reader_tall_image_aperture_rail')),
+        findsNothing,
+      );
+
+      // Scroll down to reveal the bottom collapse footer, tap it, and verify
+      // disableAnimations locks parallax at 0.
+      scroll.jumpTo(1550);
+      await tester.pump();
+      await tester.tap(find.text('收起长图'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(buildSubject(disableAnimations: true));
+      scroll.jumpTo(550);
+      await tester.pump();
+      expect(
+        tester.getTopLeft(inner).dy - tester.getTopLeft(slot).dy,
+        closeTo(0, 0.5),
+      );
     },
   );
 
@@ -2815,7 +3038,7 @@ void main() {
         );
         expect(filters, findsNWidgets(count));
         expect(
-          find.ancestor(of: find.textContaining('展开长图 ·'), matching: filters),
+          find.ancestor(of: find.text('展开长图'), matching: filters),
           findsNothing,
         );
       }
@@ -3102,7 +3325,7 @@ void main() {
 
       // Verify OP hero + tall image clamp + video card + code + file + notice + fallback
       expect(find.text('实测 ThinkPad 与双模键盘深度评测'), findsOneWidget);
-      expect(find.textContaining('展开长图 ·'), findsOneWidget);
+      expect(find.text('展开长图'), findsOneWidget);
       expect(find.text('BILIBILI'), findsOneWidget);
       expect(find.text('BV1xx411c7mD'), findsOneWidget);
       expect(find.text('benchmark.csv'), findsOneWidget);
@@ -3539,7 +3762,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('图组 · 2 张'), findsNWidgets(2));
-        expect(find.textContaining('展开长图 ·'), findsOneWidget);
+        expect(find.text('展开长图'), findsOneWidget);
         expect(find.textContaining('全景'), findsNothing);
 
         // Verify strict vertical ordering: group A -> ultra-tall -> ultra-wide -> group B.
