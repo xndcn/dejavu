@@ -666,7 +666,10 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
               padding: EdgeInsets.symmetric(vertical: running ? 3 : 2),
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final compact = constraints.maxWidth < 260;
+                  final textScale = MediaQuery.textScalerOf(context).scale(1);
+                  final compact =
+                      constraints.maxWidth < 260 ||
+                      (constraints.maxWidth < 360 && textScale > 1.25);
                   final toggleHint = canToggleTimeline
                       ? Row(
                           mainAxisSize: MainAxisSize.min,

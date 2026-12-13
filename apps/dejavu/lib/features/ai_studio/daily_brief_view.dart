@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:forui/forui.dart';
@@ -9,8 +7,8 @@ final RegExp _briefInlineTokenRegex = RegExp(r'\[(T\d+)(?:#(\d+)楼?)?\]');
 
 /// Renders a v6.0 hybrid front-page [CatchupBriefEdition]:
 /// 1. Pulse ("一句气象", Plan A)
-/// 2. Follow strip ("追更条", Plan B — concise updates + quiet follows collapsed)
-/// 3. Narrative Lead Stories ("跨帖短报 × 头条深读", Plan A + C)
+/// 2. Follow strip ("追更条", Plan B — concise updates + quiet follows cleanly separated)
+/// 3. Narrative Lead Stories ("跨帖短报 × 头条深读", Plan A + C, showing explicit source thread context)
 /// 4. Single-line Quick Scan ("单行速览", Plan A)
 /// 5. Serendipity ("破茧一隅", Plan A — anti-filter-bubble slot)
 class DailyBriefEditionView extends StatelessWidget {
@@ -18,7 +16,6 @@ class DailyBriefEditionView extends StatelessWidget {
     required this.brief,
     required this.boardLabel,
     required this.onOpenThreadFloor,
-    this.onPreviewFloor,
     super.key,
   });
 
@@ -32,8 +29,13 @@ class DailyBriefEditionView extends StatelessWidget {
     String? postId,
   )
   onOpenThreadFloor;
-  final Future<String?> Function(String threadId, int floor, String? postId)?
-  onPreviewFloor;
+
+  static String _shortTitle(String title, {int maxRunes = 14}) {
+    final clean = title.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final runes = clean.runes.toList();
+    if (runes.length <= maxRunes) return clean;
+    return '${String.fromCharCodes(runes.take(maxRunes))}…';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -74,8 +76,8 @@ class DailyBriefEditionView extends StatelessWidget {
                     color: tokens.inkPrimary,
                   ),
                   threadRefs: brief.threadRefs,
+                  showThreadContext: brief.threadRefs.length > 1,
                   onOpenThreadFloor: onOpenThreadFloor,
-                  onPreviewFloor: onPreviewFloor,
                 ),
               ],
             ),
@@ -113,54 +115,97 @@ class DailyBriefEditionView extends StatelessWidget {
                 if (brief.quietFollowRefs.isNotEmpty) ...<Widget>[
                   if (brief.followUpdates.isNotEmpty)
                     Divider(height: 1, color: tokens.borderSubtle),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
-                        Text(
-                          '暂无实质更新：',
-                          style: type.metaMono.copyWith(
-                            fontSize: 11,
-                            color: tokens.inkMuted,
+                  Material(
+                    key: const Key('daily_brief_quiet_follows'),
+                    color: tokens.bgSubtle.withValues(alpha: 0.65),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          Text(
+                            '暂无实质更新 (${brief.quietFollowRefs.length})',
+                            style: type.metaMono.copyWith(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: tokens.inkMuted,
+                            ),
                           ),
-                        ),
-                        for (final q in brief.quietFollowRefs)
-                          InkWell(
-                            onTap: () => onOpenThreadFloor(
-                              q.threadId,
-                              q.title,
-                              q.boardId,
-                              null,
-                              null,
-                            ),
-                            borderRadius: BorderRadius.circular(
-                              DejavuThemeTokens.rXs,
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 5,
+                          const SizedBox(height: 6),
+                          for (
+                            var qi = 0;
+                            qi < brief.quietFollowRefs.length;
+                            qi++
+                          ) ...<Widget>[
+                            if (qi > 0)
+                              Divider(
+                                height: 1,
+                                color: tokens.borderSubtle.withValues(
+                                  alpha: 0.7,
+                                ),
                               ),
-                              child: Text(
-                                q.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: type.uiLabel.copyWith(
-                                  fontSize: 12,
-                                  color: tokens.inkSecondary,
-                                  decoration: TextDecoration.underline,
-                                  decorationColor: tokens.borderSubtle,
+                            InkWell(
+                              key: Key(
+                                'brief_quiet_follow_${brief.quietFollowRefs[qi].threadId}',
+                              ),
+                              onTap: () => onOpenThreadFloor(
+                                brief.quietFollowRefs[qi].threadId,
+                                brief.quietFollowRefs[qi].title,
+                                brief.quietFollowRefs[qi].boardId,
+                                null,
+                                null,
+                              ),
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rXs,
+                              ),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minHeight: 40,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 2,
+                                    vertical: 10,
+                                  ),
+                                  child: Row(
+                                    children: <Widget>[
+                                      Container(
+                                        width: 4,
+                                        height: 4,
+                                        decoration: BoxDecoration(
+                                          color: tokens.inkMuted.withValues(
+                                            alpha: 0.65,
+                                          ),
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          brief.quietFollowRefs[qi].title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: type.uiLabel.copyWith(
+                                            fontSize: 12.5,
+                                            height: 1.35,
+                                            color: tokens.inkSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Icon(
+                                        FLucideIcons.chevronRight,
+                                        size: 13,
+                                        color: tokens.inkMuted,
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                      ],
+                          ],
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -282,19 +327,25 @@ class DailyBriefEditionView extends StatelessWidget {
                     ),
                     threadRefs: brief.threadRefs,
                     onOpenThreadFloor: onOpenThreadFloor,
-                    onPreviewFloor: onPreviewFloor,
                   ),
                 ],
               ),
             ),
             const SizedBox(width: 8),
-            Text(
-              '#${item.jumpFloor} ↗',
-              style: type.metaMono.copyWith(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: tokens.accentPrimary,
-              ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  '#${item.jumpFloor}',
+                  style: type.metaMono.copyWith(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.accentPrimary,
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Icon(FLucideIcons.eye, size: 12, color: tokens.accentPrimary),
+              ],
             ),
           ],
         ),
@@ -308,6 +359,18 @@ class DailyBriefEditionView extends StatelessWidget {
     BriefLeadStory story,
     int index,
   ) {
+    final isMultiThread =
+        story.threadIds.length > 1 || story.threadRefs.length > 1;
+    final seenSourceIds = <String>{};
+    final sourceRefs = <BriefThreadRef>[
+      for (final ref in story.threadRefs)
+        if (brief.threadRefs[ref] case final m?
+            when seenSourceIds.add(m.threadId))
+          m,
+      for (final tid in story.threadIds)
+        for (final m in brief.threadRefs.values)
+          if (m.threadId == tid && seenSourceIds.add(m.threadId)) m,
+    ];
     return Container(
       key: Key('brief_lead_$index'),
       padding: const EdgeInsets.all(14),
@@ -369,6 +432,70 @@ class DailyBriefEditionView extends StatelessWidget {
               ),
             ],
           ),
+          if (sourceRefs.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 5,
+              children: <Widget>[
+                for (final src in sourceRefs)
+                  Material(
+                    color: tokens.bgSubtle,
+                    clipBehavior: Clip.antiAlias,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rXs,
+                      ),
+                      side: BorderSide(color: tokens.borderSubtle),
+                    ),
+                    child: InkWell(
+                      key: Key('brief_lead_source_${index}_${src.threadId}'),
+                      onTap: () => onOpenThreadFloor(
+                        src.threadId,
+                        src.title,
+                        src.boardId,
+                        null,
+                        null,
+                      ),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 34),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                '¶ ${src.ref}',
+                                style: type.metaMono.copyWith(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: tokens.accentPrimary,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  _shortTitle(src.title, maxRunes: 18),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: type.uiLabel.copyWith(
+                                    fontSize: 11.5,
+                                    color: tokens.inkSecondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 8),
           _BriefCitedText(
             text: story.prose,
@@ -378,8 +505,8 @@ class DailyBriefEditionView extends StatelessWidget {
               color: tokens.inkPrimary,
             ),
             threadRefs: brief.threadRefs,
+            showThreadContext: isMultiThread,
             onOpenThreadFloor: onOpenThreadFloor,
-            onPreviewFloor: onPreviewFloor,
           ),
           if (story.takeaway.isNotEmpty) ...<Widget>[
             const SizedBox(height: 8),
@@ -435,8 +562,8 @@ class DailyBriefEditionView extends StatelessWidget {
                         color: tokens.inkSecondary,
                       ),
                       threadRefs: brief.threadRefs,
+                      showThreadContext: isMultiThread,
                       onOpenThreadFloor: onOpenThreadFloor,
-                      onPreviewFloor: onPreviewFloor,
                     ),
                   ],
                 ],
@@ -445,62 +572,110 @@ class DailyBriefEditionView extends StatelessWidget {
           ],
           if (story.picks.isNotEmpty) ...<Widget>[
             const SizedBox(height: 10),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                for (final pk in story.picks)
-                  Material(
-                    color: tokens.bgSubtle,
-                    clipBehavior: Clip.antiAlias,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rPill,
-                      ),
-                      side: BorderSide(color: tokens.borderSubtle),
-                    ),
-                    child: InkWell(
-                      key: Key(
-                        'brief_lead_pick_${pk.threadId}_${pk.jumpFloor}',
-                      ),
-                      onTap: () => onOpenThreadFloor(
-                        pk.threadId,
-                        pk.title,
-                        pk.boardId,
-                        pk.jumpFloor,
-                        pk.jumpPostId,
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
+                for (var pi = 0; pi < story.picks.length; pi++) ...<Widget>[
+                  if (pi > 0) const SizedBox(height: 6),
+                  () {
+                    final pk = story.picks[pi];
+                    final showDistinctTitle =
+                        pk.title.trim().isNotEmpty &&
+                        pk.title.trim() != pk.label.trim();
+                    return Material(
+                      color: tokens.bgSubtle,
+                      clipBehavior: Clip.antiAlias,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(
+                          DejavuThemeTokens.rSm,
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Flexible(
-                              child: Text(
-                                '${pk.label} · #${pk.jumpFloor}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: type.metaMono.copyWith(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: tokens.accentPrimary,
+                        side: BorderSide(color: tokens.borderSubtle),
+                      ),
+                      child: InkWell(
+                        key: Key(
+                          'brief_lead_pick_${pk.threadId}_${pk.jumpFloor}',
+                        ),
+                        onTap: () => onOpenThreadFloor(
+                          pk.threadId,
+                          pk.title,
+                          pk.boardId,
+                          pk.jumpFloor,
+                          pk.jumpPostId,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: <Widget>[
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5.5,
+                                  vertical: 1.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.accentPrimarySoft,
+                                  borderRadius: BorderRadius.circular(
+                                    DejavuThemeTokens.rXs,
+                                  ),
+                                ),
+                                child: Text(
+                                  '${pk.ref} #${pk.jumpFloor}',
+                                  style: type.metaMono.copyWith(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: tokens.accentPrimary,
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 3),
-                            Icon(
-                              FLucideIcons.arrowUpRight,
-                              size: 11,
-                              color: tokens.accentPrimary,
-                            ),
-                          ],
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text(
+                                      pk.title.trim().isNotEmpty
+                                          ? pk.title
+                                          : pk.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: type.uiLabel.copyWith(
+                                        fontSize: 12.2,
+                                        fontWeight: FontWeight.w600,
+                                        color: tokens.inkPrimary,
+                                      ),
+                                    ),
+                                    if (showDistinctTitle &&
+                                        pk.label.trim().isNotEmpty) ...<Widget>[
+                                      const SizedBox(height: 1),
+                                      Text(
+                                        pk.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: type.metaMono.copyWith(
+                                          fontSize: 10.5,
+                                          color: tokens.inkMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Icon(
+                                FLucideIcons.eye,
+                                size: 13,
+                                color: tokens.accentPrimary,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  ),
+                    );
+                  }(),
+                ],
               ],
             ),
           ],
@@ -556,7 +731,6 @@ class DailyBriefEditionView extends StatelessWidget {
                 ),
                 threadRefs: brief.threadRefs,
                 onOpenThreadFloor: onOpenThreadFloor,
-                onPreviewFloor: onPreviewFloor,
               ),
             ),
             const SizedBox(width: 6),
@@ -637,7 +811,6 @@ class DailyBriefEditionView extends StatelessWidget {
                 ),
                 threadRefs: brief.threadRefs,
                 onOpenThreadFloor: onOpenThreadFloor,
-                onPreviewFloor: onPreviewFloor,
               ),
               if (item.whyOutside.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 5),
@@ -695,12 +868,13 @@ class _BriefCitedText extends StatelessWidget {
     required this.baseStyle,
     required this.threadRefs,
     required this.onOpenThreadFloor,
-    this.onPreviewFloor,
+    this.showThreadContext = false,
   });
 
   final String text;
   final TextStyle baseStyle;
   final Map<String, BriefThreadRef> threadRefs;
+  final bool showThreadContext;
   final void Function(
     String threadId,
     String title,
@@ -709,8 +883,6 @@ class _BriefCitedText extends StatelessWidget {
     String? postId,
   )
   onOpenThreadFloor;
-  final Future<String?> Function(String threadId, int floor, String? postId)?
-  onPreviewFloor;
 
   @override
   Widget build(BuildContext context) {
@@ -731,26 +903,33 @@ class _BriefCitedText extends StatelessWidget {
       if (meta == null) {
         spans.add(TextSpan(text: m[0]!));
       } else {
-        final label = floor != null ? '#$floor' : ref;
         final pid = floor != null ? meta.postIdByFloor[floor] : null;
+        final code = floor != null ? '$ref#$floor' : '¶ $ref';
+        final shortCtx = showThreadContext
+            ? DailyBriefEditionView._shortTitle(meta.title, maxRunes: 10)
+            : null;
         spans.add(
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: _BriefFloorChip(
-                label: label,
-                threadId: meta.threadId,
-                floor: floor,
-                postId: pid,
-                onJump: () => onOpenThreadFloor(
+              child: AiCitationChip(
+                label: floor != null ? '#$floor' : ref,
+                voice: EditorialCitationVoice.thread,
+                code: showThreadContext
+                    ? code
+                    : (floor != null ? '#$floor' : '¶ $ref'),
+                contextLabel: shortCtx,
+                previewTooltip: floor != null
+                    ? '${meta.title} · #$floor（点击速览）'
+                    : '${meta.title}（点击速览）',
+                onTap: () => onOpenThreadFloor(
                   meta.threadId,
                   meta.title,
                   meta.boardId,
                   floor,
                   pid,
                 ),
-                onPreview: floor != null ? onPreviewFloor : null,
               ),
             ),
           ),
@@ -762,100 +941,5 @@ class _BriefCitedText extends StatelessWidget {
       spans.add(TextSpan(text: text.substring(cursor)));
     }
     return Text.rich(TextSpan(style: baseStyle, children: spans));
-  }
-}
-
-class _BriefFloorChip extends StatelessWidget {
-  const _BriefFloorChip({
-    required this.label,
-    required this.threadId,
-    required this.floor,
-    required this.postId,
-    required this.onJump,
-    this.onPreview,
-  });
-
-  final String label;
-  final String threadId;
-  final int? floor;
-  final String? postId;
-  final VoidCallback onJump;
-  final Future<String?> Function(String threadId, int floor, String? postId)?
-  onPreview;
-
-  Future<void> _showPreview(BuildContext context) async {
-    if (onPreview == null || floor == null) return;
-    final previewText = await onPreview!(threadId, floor!, postId);
-    if (!context.mounted) return;
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    await showEditorialAdaptiveSheet<void>(
-      context: context,
-      builder: (ctx, isDialog) => EditorialSheetContainer(
-        isDialog: isDialog,
-        title: '#$floor 原楼摘录',
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Text(
-                previewText?.isNotEmpty == true
-                    ? previewText!
-                    : '原楼未缓存本地正文，点击下方直接前往阅读。',
-                style: type.readingBody.copyWith(
-                  fontSize: 14,
-                  height: 1.6,
-                  color: tokens.inkPrimary,
-                ),
-              ),
-              const SizedBox(height: 14),
-              Align(
-                alignment: Alignment.centerRight,
-                child: EditorialButton(
-                  label: '跳至 #$floor',
-                  icon: FLucideIcons.arrowUpRight,
-                  variant: EditorialButtonVariant.primary,
-                  compact: true,
-                  onPressed: () {
-                    Navigator.of(ctx).pop();
-                    onJump();
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    return Material(
-      color: tokens.accentPrimarySoft,
-      borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onJump,
-        onLongPress: (onPreview != null && floor != null)
-            ? () => unawaited(_showPreview(context))
-            : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          child: Text(
-            label,
-            style: type.metaMono.copyWith(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w700,
-              color: tokens.accentPrimary,
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }

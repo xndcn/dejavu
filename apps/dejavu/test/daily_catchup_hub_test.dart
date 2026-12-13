@@ -19,9 +19,9 @@ import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _CountingAdapter implements ForumAdapter {
+class _CountingAdapter implements ForumAdapter, ForumLinkResolver {
   int networkCalls = 0;
-
+  final Map<String, ThreadPage> threadPages = <String, ThreadPage>{};
   @override
   String get siteId => '4d4y';
   @override
@@ -64,6 +64,8 @@ class _CountingAdapter implements ForumAdapter {
     ForumCancellation? cancellation,
   }) async {
     networkCalls++;
+    final stub = threadPages[threadId];
+    if (stub != null) return stub;
     return ThreadPage(
       threadId: threadId,
       title: 'T',
@@ -77,6 +79,19 @@ class _CountingAdapter implements ForumAdapter {
   @override
   Uri threadWebUri(String threadId, {String? postId}) =>
       Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=$threadId');
+  @override
+  ForumLinkTarget? resolveForumLink(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || !uri.host.contains('4d4y.com')) return null;
+    final tid = uri.queryParameters['tid'];
+    if (tid == null || tid.isEmpty) return null;
+    return ThreadLinkTarget(
+      threadId: tid,
+      canonicalUri: uri,
+      postId: uri.queryParameters['pid'],
+    );
+  }
+
   @override
   Uri? avatarUri(String userId) => null;
   @override
@@ -549,14 +564,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('catchup_card_t_tp_a:2-9')), findsOneWidget);
 
-      // Floor chip jump on t_follow opens reader at pid_follow_8
+      // Floor chip tap opens C1 Thread Peek drawer first (no abrupt jump),
+      // and confirming "完整阅读 →" promotes to reader at pid_follow_8.
       final chip = find.byKey(const Key('floor_chip_t_follow_8')).first;
       await tester.ensureVisible(chip);
       await tester.tap(chip);
-      await tester.pumpAndSettle();
+      await _settle(tester);
+      expect(opened, isNull);
+      expect(
+        find.byKey(const Key('thread_peek_desktop_drawer')),
+        findsOneWidget,
+      );
+      final enterFull = find.byKey(const Key('thread_peek_enter_full_btn'));
+      await tester.ensureVisible(enterFull);
+      await tester.tap(enterFull);
+      await _settle(tester);
       expect(opened?.threadId, 't_follow');
       expect(opened?.locator, const ContainingPost('pid_follow_8'));
-
       // Dismiss ("已追平") & Undo: MUST NOT modify read_state or daily_read_log (D5)!
       final dismissBtn = find.byKey(
         const Key('catchup_card_dismiss_t_follow:6-10'),
@@ -918,21 +942,32 @@ void main() {
         findsOneWidget,
       );
 
-      // 4. Compact width tap on #5 opens preview sheet instead of jumping directly.
+      // 4. Compact width tap on #5 opens C1 Thread Peek sheet directly (no double-modal trap),
+      // then tapping "完整阅读 →" enters full reader at pid_5; long press opens quick excerpt preview.
       final chip = find.byKey(const Key('floor_chip_t_op_read_5')).first;
       await tester.ensureVisible(chip);
       await tester.pumpAndSettle();
       await tester.tap(chip);
       await _settle(tester);
       expect(opened, isNull);
-      expect(find.text('#5 原楼摘录'), findsOneWidget);
-      expect(find.textContaining('原楼实测摘录'), findsOneWidget);
-      await tester.tap(find.text('跳至 #5'));
-      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('thread_peek_enter_full_btn')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('thread_peek_enter_full_btn')));
+      await _settle(tester);
       expect(opened?.threadId, 't_op_read');
       expect(opened?.locator, const ContainingPost('pid_5'));
-
-      // 5. Tapping card title opens the thread directly at recommended floor.
+      // Long press on #5 opens cached excerpt sheet with "速览 #5" action.
+      opened = null;
+      await tester.longPress(chip);
+      await _settle(tester);
+      expect(find.text('#5 原楼摘录'), findsOneWidget);
+      expect(find.textContaining('原楼实测摘录'), findsOneWidget);
+      expect(find.text('速览 #5'), findsOneWidget);
+      Navigator.of(tester.element(find.text('#5 原楼摘录'))).pop();
+      await _settle(tester);
+      // 5. Tapping card title opens C1 Thread Peek first, then promotes to full thread.
       opened = null;
       await tester.ensureVisible(
         find.byKey(const Key('catchup_card_title_t_op_read:2-6')),
@@ -940,7 +975,10 @@ void main() {
       await tester.tap(
         find.byKey(const Key('catchup_card_title_t_op_read:2-6')),
       );
-      await tester.pumpAndSettle();
+      await _settle(tester);
+      expect(opened, isNull);
+      await tester.tap(find.byKey(const Key('thread_peek_enter_full_btn')));
+      await _settle(tester);
       expect(opened?.threadId, 't_op_read');
     },
   );
@@ -1025,6 +1063,20 @@ void main() {
                         update: '有楼分享接入网盘检索经验 [T1#8]',
                         jumpFloor: 8,
                         jumpPostId: 'pid_8',
+                      ),
+                    ],
+                    quietFollowRefs: <BriefThreadRef>[
+                      BriefThreadRef(
+                        ref: 'T5',
+                        threadId: 't_quiet_1',
+                        boardId: '2',
+                        title: '静默追更帖甲：NAS 静音机箱挑选',
+                      ),
+                      BriefThreadRef(
+                        ref: 'T6',
+                        threadId: 't_quiet_2',
+                        boardId: '2',
+                        title: '静默追更帖乙：Type-C 扩展坞实测',
                       ),
                     ],
                     leadStories: <BriefLeadStory>[
@@ -1234,27 +1286,93 @@ void main() {
 
       // Latest brief edition expanded on top, older edition auto-collapsed to single row
       expect(find.byKey(const Key('daily_brief_pulse')), findsOneWidget);
+      expect(
+        find.byKey(const Key('daily_brief_quiet_follows')),
+        findsOneWidget,
+      );
+      expect(find.text('暂无实质更新 (2)'), findsOneWidget);
+      expect(
+        find.byKey(const Key('brief_quiet_follow_t_quiet_1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('brief_quiet_follow_t_quiet_2')),
+        findsOneWidget,
+      );
+      // Verify quiet follow items sit on separate stacked rows (first item below header)
+      final quietHeaderRect = tester.getRect(find.text('暂无实质更新 (2)'));
+      final quietRow1Rect = tester.getRect(
+        find.byKey(const Key('brief_quiet_follow_t_quiet_1')),
+      );
+      final quietRow2Rect = tester.getRect(
+        find.byKey(const Key('brief_quiet_follow_t_quiet_2')),
+      );
+      expect(quietRow1Rect.top, greaterThanOrEqualTo(quietHeaderRect.bottom));
+      expect(quietRow2Rect.top, greaterThanOrEqualTo(quietRow1Rect.bottom));
+
+      // Cross-thread lead story explicitly labels source threads + pick thread title
       expect(find.text('Muse 从助手走向移动开发台'), findsOneWidget);
+      expect(
+        find.byKey(const Key('brief_lead_source_0_t_follow_1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('brief_lead_source_0_t_lead_2')),
+        findsOneWidget,
+      );
+      expect(find.text('Muse 产品讨论'), findsWidgets);
       expect(find.text('离职手机被公司远程格式化'), findsOneWidget);
       expect(
         find.byKey(const Key('catchup_edition_collapsed_ed_brief_1')),
         findsOneWidget,
       );
 
-      // Tap lead pick jumps directly to thread floor
+      // Tap lead pick opens C1 Thread Peek drawer first (does NOT abruptly leave Daily),
+      // then tapping "完整阅读 →" enters the thread at pid_lead_1.
       final leadPick = find.byKey(const Key('brief_lead_pick_t_lead_2_1'));
       await tester.ensureVisible(leadPick);
       await tester.tap(leadPick);
-      await tester.pumpAndSettle();
+      await _settle(tester);
+      expect(opened, isNull);
+      expect(
+        find.byKey(const Key('thread_peek_desktop_drawer')),
+        findsOneWidget,
+      );
+      final promoteBtn = find.byKey(const Key('thread_peek_enter_full_btn'));
+      await tester.ensureVisible(promoteBtn);
+      await tester.tap(promoteBtn);
+      await _settle(tester);
       expect(opened?.threadId, 't_lead_2');
       expect(opened?.locator, const ContainingPost('pid_lead_1'));
+      // Reply count must NOT be fabricated as 0 when thread meta is uncached.
+      expect(opened?.replyCount, isNot(0));
 
-      // Switch to yesterday -> verify journal + closure + serendipity + accept semi-auto dream proposal
+      // Verify quiet-follow touch target height >= 40dp.
+      expect(
+        tester
+            .getRect(find.byKey(const Key('brief_quiet_follow_t_quiet_1')))
+            .height,
+        greaterThanOrEqualTo(40),
+      );
+
+      // Switch to yesterday -> verify journal + closure + serendipity + recap peek sourceLabel with #floor + accept semi-auto dream proposal
       await tester.tap(find.byKey(Key('date_ruler_$yestKey')));
       await _settle(tester);
       expect(find.text('从自动化到离线阅读'), findsOneWidget);
       expect(find.text('楼主更新'), findsOneWidget);
       expect(find.text('破茧惊喜'), findsOneWidget);
+      // Tap recap action -> opens C1 Thread Peek with floor context in sourceLabel
+      opened = null;
+      final recapMissedChip = find.text('从 #1 读起');
+      await tester.ensureVisible(recapMissedChip);
+      await tester.tap(recapMissedChip);
+      await _settle(tester);
+      expect(opened, isNull);
+      expect(find.textContaining('昨日回顾 · #1'), findsOneWidget);
+      Navigator.of(
+        tester.element(find.byKey(const Key('thread_peek_desktop_drawer'))),
+      ).pop();
+      await _settle(tester);
       final acceptBtn = find.byKey(const Key('dream_proposal_accept_dream_1'));
       await tester.ensureVisible(acceptBtn);
       await tester.tap(acceptBtn);
@@ -1299,6 +1417,10 @@ void main() {
         );
         await _settle(tester);
         expect(tester.takeException(), isNull);
+        // Also audit Yesterday Recap view at 320dp × 1.5x.
+        await tester.tap(find.byKey(Key('date_ruler_$yestKey')));
+        await _settle(tester);
+        expect(tester.takeException(), isNull);
       }
 
       // Expanded Desktop 1280dp: right rail brief metrics + Desktop Dialog framing
@@ -1326,6 +1448,356 @@ void main() {
       expect(find.text('✦ 阅读记忆档案'), findsOneWidget);
       expect(find.byTooltip('关闭 (Esc)'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Live EditorialLiveStepLedger at 320dp × 1.5x and nested ThreadPeekSheet link respects inner threadId/locator',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 760));
+      final env = await _setupEnv();
+      addTearDown(() async {
+        env.deps.scheduler.close();
+        await tester.runAsync(env.db.close);
+        if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        await tester.binding.setSurfaceSize(null);
+      });
+
+      // 1. Live EditorialLiveStepLedger at 320dp × 1.5x (should stack cleanly without overflow).
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 760),
+            textScaler: TextScaler.linear(1.5),
+          ),
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: Padding(
+                padding: const EdgeInsets.all(12),
+                child: EditorialLiveStepLedger(
+                  phase: EditorialAiProgressPhase.tooling,
+                  headline: '生成今日混合情报简报',
+                  effortLabel: '深度',
+                  elapsedMs: 12400,
+                  steps: const <EditorialLiveStep>[
+                    EditorialLiveStep(
+                      id: 'stage_1',
+                      title: '同步目标版块最新帖子与回复',
+                      status: EditorialStepStatus.done,
+                      durationMs: 2100,
+                    ),
+                    EditorialLiveStep(
+                      id: 'stage_2',
+                      title: '撰写跨帖头条深读与单行速览',
+                      detail: '已读取 6 帖上下文',
+                      status: EditorialStepStatus.running,
+                    ),
+                  ],
+                  onStop: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.text('撰写跨帖头条深读与单行速览'), findsOneWidget);
+      expect(find.textContaining('2.1s'), findsOneWidget);
+      expect(find.textContaining('思考：深度'), findsOneWidget);
+
+      // 2. Nested link inside ThreadPeekSheet opened from Daily must NOT inherit outer postId/title.
+      final now = DateTime(2026, 4, 17, 14, 0);
+      final todayKey = localDateKey(now);
+      final t1Ms = DateTime(2026, 4, 17, 10, 0).toUtc().millisecondsSinceEpoch;
+      final nestedLinkUrl =
+          'https://www.4d4y.com/forum/viewthread.php?tid=t_nested_2&pid=pid_nested_9#pidpid_nested_9';
+      env.adapter.threadPages['t_outer_1'] = ThreadPage(
+        threadId: 't_outer_1',
+        title: '外层日报来源帖',
+        boardId: '2',
+        page: 1,
+        totalPages: 1,
+        posts: <Post>[
+          Post(
+            id: 'pid_outer_1',
+            authorId: 'u1',
+            authorName: 'alice',
+            rawHtml: nestedLinkUrl,
+            postedAt: DateTime.fromMillisecondsSinceEpoch(t1Ms, isUtc: true),
+            sortKey: 1,
+            floor: 1,
+            content: Content(<Block>[
+              TextBlock(<Inline>[TextRun(nestedLinkUrl, href: nestedLinkUrl)]),
+            ]),
+            contentHash: 'h_outer_1',
+          ),
+        ],
+      );
+      env.adapter.threadPages['t_nested_2'] = ThreadPage(
+        threadId: 't_nested_2',
+        title: '内嵌真实目标帖',
+        boardId: '6',
+        page: 1,
+        totalPages: 1,
+        posts: <Post>[
+          Post(
+            id: 'pid_nested_9',
+            authorId: 'u2',
+            authorName: 'bob',
+            rawHtml: '内嵌帖实测内容',
+            postedAt: DateTime.fromMillisecondsSinceEpoch(
+              t1Ms + 1000,
+              isUtc: true,
+            ),
+            sortKey: 1,
+            floor: 1,
+            content: Content(<Block>[
+              TextBlock(const <Inline>[TextRun('内嵌帖实测内容')]),
+            ]),
+            contentHash: 'h_nested_9',
+          ),
+        ],
+      );
+      await tester.runAsync(() async {
+        await env.db
+            .into(env.db.postCacheTable)
+            .insertOnConflictUpdate(
+              PostCacheTableCompanion.insert(
+                siteId: '4d4y',
+                threadId: 't_outer_1',
+                postId: 'pid_outer_1',
+                sortKey: 1,
+                floor: const Value<int>(1),
+                authorId: 'u1',
+                authorName: 'alice',
+                postedAtMs: t1Ms,
+                contentJson: ContentCodec.encode(
+                  Content(<Block>[
+                    TextBlock(<Inline>[
+                      TextRun(nestedLinkUrl, href: nestedLinkUrl),
+                    ]),
+                  ]),
+                ),
+                plainText: const Value<String>('参见另一帖 内嵌目标帖'),
+                rawHtml: '参见另一帖 内嵌目标帖',
+                contentHash: 'h_outer_1',
+                parserVersion: 1,
+                fetchedAtMs: t1Ms,
+              ),
+            );
+        await env.db
+            .into(env.db.threadPageTable)
+            .insertOnConflictUpdate(
+              ThreadPageTableCompanion.insert(
+                siteId: '4d4y',
+                threadId: 't_outer_1',
+                page: 1,
+                firstSortKey: 1,
+                lastSortKey: 1,
+                postCount: 1,
+                fetchedAtMs: t1Ms,
+              ),
+            );
+        await env.db
+            .into(env.db.threadMetaTable)
+            .insertOnConflictUpdate(
+              ThreadMetaTableCompanion.insert(
+                siteId: '4d4y',
+                threadId: 't_outer_1',
+                boardId: '2',
+                title: '外层日报来源帖',
+                authorId: 'u1',
+                authorName: 'alice',
+                createdDateMs: t1Ms,
+                lastPostAtMs: t1Ms,
+                lastPosterName: 'alice',
+                replyCount: const Value<int>(18),
+                viewCount: const Value<int>(300),
+                totalPages: const Value<int>(1),
+                fetchedAtMs: t1Ms,
+              ),
+            );
+        await env.db
+            .into(env.db.postCacheTable)
+            .insertOnConflictUpdate(
+              PostCacheTableCompanion.insert(
+                siteId: '4d4y',
+                threadId: 't_nested_2',
+                postId: 'pid_nested_9',
+                sortKey: 1,
+                floor: const Value<int>(1),
+                authorId: 'u2',
+                authorName: 'bob',
+                postedAtMs: t1Ms + 1000,
+                contentJson: ContentCodec.encode(
+                  Content(<Block>[
+                    TextBlock(const <Inline>[TextRun('内嵌帖实测内容')]),
+                  ]),
+                ),
+                plainText: const Value<String>('内嵌帖实测内容'),
+                rawHtml: '内嵌帖实测内容',
+                contentHash: 'h_nested_9',
+                parserVersion: 1,
+                fetchedAtMs: t1Ms + 1000,
+              ),
+            );
+        await env.db
+            .into(env.db.threadPageTable)
+            .insertOnConflictUpdate(
+              ThreadPageTableCompanion.insert(
+                siteId: '4d4y',
+                threadId: 't_nested_2',
+                page: 1,
+                firstSortKey: 1,
+                lastSortKey: 1,
+                postCount: 1,
+                fetchedAtMs: t1Ms + 1000,
+              ),
+            );
+        await env.db
+            .into(env.db.threadMetaTable)
+            .insertOnConflictUpdate(
+              ThreadMetaTableCompanion.insert(
+                siteId: '4d4y',
+                threadId: 't_nested_2',
+                boardId: '6',
+                title: '内嵌真实目标帖',
+                authorId: 'u2',
+                authorName: 'bob',
+                createdDateMs: t1Ms + 1000,
+                lastPostAtMs: t1Ms + 1000,
+                lastPosterName: 'bob',
+                replyCount: const Value<int>(42),
+                viewCount: const Value<int>(800),
+                totalPages: const Value<int>(1),
+                fetchedAtMs: t1Ms + 1000,
+              ),
+            );
+      });
+
+      final livingStore = DriftLivingArtifactStore(env.db);
+      await livingStore.save(
+        LivingArtifact(
+          siteId: '4d4y',
+          id: LivingArtifact.dailyId(todayKey, boardId: '2'),
+          kind: LivingArtifactKind.daily,
+          dateKey: todayKey,
+          title: '$todayKey · Discovery 日报',
+          boardScope: BoardScope.only(const <String>['2']),
+          payload: LivingArtifactPayload(
+            catchup: DailyCatchupPayload(
+              editions: <CatchupEdition>[
+                CatchupEdition(
+                  id: 'ed_nested',
+                  fromMs: t1Ms,
+                  toMs: t1Ms + 60000,
+                  createdAtMs: t1Ms + 60000,
+                  kind: 'brief',
+                  candidateCount: 1,
+                  brief: const CatchupBriefEdition(
+                    pulse: '测试外层速览 [T1#1]',
+                    leadStories: <BriefLeadStory>[
+                      BriefLeadStory(
+                        kicker: '测试',
+                        headline: '外层日报头条',
+                        tag: '实测',
+                        prose: '点击进入外层速览 [T1#1]',
+                        threadIds: <String>['t_outer_1'],
+                        threadRefs: <String>['T1'],
+                        picks: <BriefLeadPick>[
+                          BriefLeadPick(
+                            ref: 'T1',
+                            threadId: 't_outer_1',
+                            title: '外层日报来源帖',
+                            boardId: '2',
+                            label: '外层楼层',
+                            jumpFloor: 1,
+                            jumpPostId: 'pid_outer_1',
+                          ),
+                        ],
+                      ),
+                    ],
+                    threadRefs: <String, BriefThreadRef>{
+                      'T1': BriefThreadRef(
+                        ref: 'T1',
+                        threadId: 't_outer_1',
+                        title: '外层日报来源帖',
+                        boardId: '2',
+                        postIdByFloor: <int, String>{1: 'pid_outer_1'},
+                      ),
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          createdAtMs: t1Ms,
+          updatedAtMs: t1Ms + 60000,
+        ),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(env.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: env.prefs,
+              initialSecretStore: env.deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      ThreadSelection? opened;
+      await tester.binding.setSurfaceSize(const Size(1280, 860));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: IntelligenceHubPage(
+                onOpenThread: (s) => opened = s,
+                onOpenSettings: () {},
+                clock: () => now,
+              ),
+            ),
+          ),
+        ),
+      );
+      await _settle(tester);
+
+      // Open outer peek sheet from lead pick (outer postId = pid_outer_1, replyCount = 18).
+      final outerPick = find.byKey(const Key('brief_lead_pick_t_outer_1_1'));
+      await tester.ensureVisible(outerPick);
+      await tester.tap(outerPick);
+      await _settle(tester);
+      expect(opened, isNull);
+      expect(
+        find.byKey(const Key('thread_peek_desktop_drawer')),
+        findsOneWidget,
+      );
+
+      // Tap standalone nested forum link card inside the outer peek sheet -> pushes in-place peek for t_nested_2!
+      final nestedCard = find.text('内嵌真实目标帖').first;
+      await tester.ensureVisible(nestedCard);
+      await tester.tap(nestedCard);
+      await _settle(tester);
+      expect(find.text('内嵌帖实测内容'), findsOneWidget);
+      // Promote nested peek -> MUST open t_nested_2 at pid_nested_9 with replyCount 42 (NOT pid_outer_1 / 0)!
+      await tester.tap(find.byKey(const Key('thread_peek_enter_full_btn')));
+      await _settle(tester);
+      expect(opened?.threadId, 't_nested_2');
+      expect(opened?.locator, const ContainingPost('pid_nested_9'));
+      expect(opened?.replyCount, 42);
+      expect(opened?.boardId, '6');
     },
   );
 }

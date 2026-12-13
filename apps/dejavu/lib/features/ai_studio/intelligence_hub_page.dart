@@ -7,13 +7,17 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/ai_task_orchestrator.dart';
+import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
 import '../debug/debug_ai_run_inspector.dart';
+import '../reader/thread_peek_sheet.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
+import 'ai_studio_ui_bridge.dart';
 import 'ai_task_companion_widgets.dart';
 import 'daily_rail_panel.dart';
 import 'daily_recap_view.dart';
@@ -672,34 +676,119 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   }
 
   void _jumpToCardFloor(CatchupCard card, int floor, String? postId) {
-    _openThreadById(
+    _peekDailyThread(
       card.threadId,
       title: card.title,
       boardId: card.boardId,
+      floor: floor,
       postId: postId,
+      sourceLabel: '追平卡 #$floor',
     );
   }
 
-  void _openThreadById(
+  void _peekDailyThread(
     String threadId, {
     String? title,
     String? boardId,
+    int? floor,
     String? postId,
+    String sourceLabel = 'AI 日报',
   }) {
-    final hasPost = postId != null && postId.isNotEmpty;
-    final locator = hasPost
-        ? ContainingPost(postId)
-        : threadTitleLocator(ref, null);
-    widget.onOpenThread(
-      ThreadSelection(
-        threadId: threadId,
-        locator: locator,
-        initialTitle: title,
+    unawaited(HapticFeedback.selectionClick());
+    unawaited(
+      _openDailyThreadPeek(
+        threadId,
+        title: title,
         boardId: boardId,
-        returnToDaily: true,
-        spotlightOnEnter: hasPost,
-        spotlightIsAi: false,
+        floor: floor,
+        postId: postId,
+        sourceLabel: sourceLabel,
       ),
+    );
+  }
+
+  Future<void> _openDailyThreadPeek(
+    String threadId, {
+    String? title,
+    String? boardId,
+    int? floor,
+    String? postId,
+    String sourceLabel = 'AI 日报',
+  }) async {
+    final cleanPostId = postId?.trim().isNotEmpty == true
+        ? postId!.trim()
+        : null;
+    final uri = ref
+        .read(forumAdapterProvider)
+        .threadWebUri(threadId, postId: cleanPostId);
+    final target = ThreadLinkTarget(
+      threadId: threadId,
+      canonicalUri: uri,
+      postId: cleanPostId,
+    );
+    CachedThreadLinkMeta? realMeta;
+    try {
+      final map = await ref
+          .read(forumRepositoryProvider)
+          .loadCachedThreadLinkMetas(<String>[threadId]);
+      realMeta = map[threadId];
+    } catch (_) {}
+    if (!mounted) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    await showThreadPeekSheet(
+      context,
+      target: target,
+      sourceLabel: floor != null ? '$sourceLabel · #$floor' : sourceLabel,
+      cachedMeta: realMeta,
+      onOpenNestedUrl: (sheetCtx, url, dismissPeek) async {
+        final resolved = resolveActiveForumLinkFromContainer(
+          container,
+          url,
+          allowEmbeddedUrl: true,
+        );
+        if (resolved == null) return;
+        dismissPeek();
+        if (!mounted) return;
+        await openResolvedForumLinkWithContainer(
+          context,
+          container,
+          resolved,
+          mode: ForumLinkOpenMode.peek,
+          sourceLabel: '日报速览',
+          onOpenThreadOverride: (selection) {
+            widget.onOpenThread(
+              ThreadSelection(
+                threadId: selection.threadId,
+                locator: selection.locator,
+                initialTitle: selection.initialTitle,
+                boardId: selection.boardId,
+                replyCount: selection.replyCount,
+                filterAuthorId: selection.filterAuthorId,
+                returnToDaily: true,
+                spotlightOnEnter: selection.spotlightOnEnter,
+                spotlightIsAi: false,
+              ),
+            );
+          },
+        );
+      },
+      onEnterFullThread: (selection) {
+        final isOriginalThread = selection.threadId == threadId;
+        widget.onOpenThread(
+          ThreadSelection(
+            threadId: selection.threadId,
+            locator: selection.locator,
+            initialTitle:
+                selection.initialTitle ?? (isOriginalThread ? title : null),
+            boardId: selection.boardId ?? (isOriginalThread ? boardId : null),
+            replyCount: selection.replyCount,
+            filterAuthorId: selection.filterAuthorId,
+            returnToDaily: true,
+            spotlightOnEnter: selection.spotlightOnEnter,
+            spotlightIsAi: false,
+          ),
+        );
+      },
     );
   }
 
@@ -968,6 +1057,18 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                 type,
                 isCompact: isCompact,
                 isExpanded: isExpanded,
+                hairlinePhase: running
+                    ? mapAiRunPhase(
+                        dailyTask?.ledger?.phase ?? AiRunPhase.tooling,
+                      )
+                    : switch (dailyTask?.status) {
+                        AiTaskStatus.completed =>
+                          EditorialAiProgressPhase.completed,
+                        AiTaskStatus.failed => EditorialAiProgressPhase.failed,
+                        AiTaskStatus.cancelled =>
+                          EditorialAiProgressPhase.cancelled,
+                        _ => EditorialAiProgressPhase.idle,
+                      },
                 aiSearchRunning: aiSearchTask?.isRunning ?? false,
                 aiSearchUnread: aiSearchTask?.unreadCompleted ?? false,
                 latestEdition: latestEdition,
@@ -1005,7 +1106,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                 tokens,
                                 type,
                                 running: running,
-                                stageProgress: dailyTask?.stageProgress,
+                                dailyTask: dailyTask,
                                 lastEditionToMs: effectiveLastEditionToMs,
                                 dailyTaskId: dailyTaskId,
                               ),
@@ -1057,6 +1158,14 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                           isCompact,
                                       running: running,
                                       stageProgress: dailyTask?.stageProgress,
+                                      stepLedger: dailyTask?.ledger,
+                                      elapsedMs: dailyTask == null
+                                          ? 0
+                                          : dailyTask.liveElapsedMs(
+                                              DateTime.now()
+                                                  .toUtc()
+                                                  .millisecondsSinceEpoch,
+                                            ),
                                       streamingEdition:
                                           dailyTask?.streamingCatchupEdition,
                                       legacyEntries:
@@ -1081,18 +1190,21 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                           _discardPartialEdition,
                                       onJumpFloor: _jumpToCardFloor,
                                       onOpenThread: (tid, title, bid) =>
-                                          _openThreadById(
+                                          _peekDailyThread(
                                             tid,
                                             title: title,
                                             boardId: bid,
+                                            sourceLabel: '今日追平',
                                           ),
                                       onOpenThreadFloor:
                                           (tid, title, bid, floor, pid) =>
-                                              _openThreadById(
+                                              _peekDailyThread(
                                                 tid,
                                                 title: title,
                                                 boardId: bid,
+                                                floor: floor,
                                                 postId: pid,
+                                                sourceLabel: '今日追平',
                                               ),
                                       onToggleDismiss: _toggleCardDismissed,
                                       onRegenerateCard: (card) {
@@ -1156,7 +1268,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     DejavuThemeTokens tokens,
     DejavuTypography type, {
     required bool running,
-    required AiStageProgress? stageProgress,
+    required AiManagedTask? dailyTask,
     required int? lastEditionToMs,
     required String dailyTaskId,
   }) {
@@ -1165,6 +1277,20 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
     }
 
+    final stageProgress = dailyTask?.stageProgress;
+    final snap = dailyTask?.ledger;
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final liveSteps = snap != null && snap.steps.isNotEmpty
+        ? mapAiStepEntries(snap.steps)
+        : <EditorialLiveStep>[
+            EditorialLiveStep(
+              id: 'stage_${stageProgress?.stepIndex ?? 1}',
+              title: stageProgress?.title ?? '正在同步版块',
+              detail: stageProgress?.detail ?? '准备追平窗口…',
+              status: EditorialStepStatus.running,
+            ),
+          ];
+
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       decoration: BoxDecoration(
@@ -1172,13 +1298,17 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
       ),
       child: running
-          ? EditorialStageProgressCard(
+          ? EditorialLiveStepLedger(
               key: const Key('daily_catchup_progress_card'),
-              stepIndex: stageProgress?.stepIndex ?? 1,
-              totalSteps: stageProgress?.totalSteps ?? 3,
-              fraction: stageProgress?.fraction ?? 0.08,
-              title: stageProgress?.title ?? '正在同步版块',
-              detail: stageProgress?.detail ?? '准备追平窗口…',
+              phase: snap != null
+                  ? mapAiRunPhase(snap.phase)
+                  : EditorialAiProgressPhase.tooling,
+              headline: snap?.headline?.trim().isNotEmpty == true
+                  ? snap!.headline!
+                  : (stageProgress?.title ?? '正在同步版块'),
+              steps: liveSteps,
+              elapsedMs: dailyTask?.liveElapsedMs(nowMs) ?? 0,
+              effortLabel: snap?.effortLabel,
               onStop: () => ref
                   .read(aiTaskOrchestratorProvider.notifier)
                   .cancel(dailyTaskId),
@@ -1242,6 +1372,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     DejavuTypography type, {
     required bool isCompact,
     required bool isExpanded,
+    required EditorialAiProgressPhase hairlinePhase,
     required bool aiSearchRunning,
     required bool aiSearchUnread,
     required CatchupEdition? latestEdition,
@@ -1249,132 +1380,255 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   }) {
     return SafeArea(
       bottom: false,
-      child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: isCompact ? 12 : 16,
-          vertical: isCompact ? 8 : 10,
-        ),
-        decoration: BoxDecoration(
-          color: tokens.bgSurface,
-          border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
-        ),
-        child: isCompact
-            ? Row(
-                children: <Widget>[
-                  Container(
-                    width: 22,
-                    height: 22,
-                    decoration: BoxDecoration(
-                      color: tokens.accentAiSoft,
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rSm,
-                      ),
-                      border: Border.all(color: tokens.accentAiBorder),
-                    ),
-                    child: Icon(
-                      FLucideIcons.sparkles,
-                      size: 12,
-                      color: tokens.accentAi,
-                    ),
-                  ),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      '✦ AI 日报',
-                      key: const Key('hub_masthead_title'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: type.sectionHeading.copyWith(fontSize: 15),
-                    ),
-                  ),
-                  Tooltip(
-                    message: '阅读记忆档案',
-                    child: Material(
-                      color: tokens.bgSubtle,
-                      clipBehavior: Clip.antiAlias,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rSm,
-                        ),
-                        side: BorderSide(color: tokens.borderSubtle),
-                      ),
-                      child: InkWell(
-                        key: const Key('hub_reader_memory_btn'),
-                        onTap: _openReaderMemorySheet,
-                        child: SizedBox(
-                          width: 38,
-                          height: 36,
-                          child: Center(
-                            child: Icon(
-                              FLucideIcons.bookMarked,
-                              size: 15,
-                              color: tokens.inkSecondary,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  if (latestEdition != null || recap != null) ...<Widget>[
-                    Tooltip(
-                      message: '本期依据',
-                      child: Material(
-                        color: tokens.bgSubtle,
-                        clipBehavior: Clip.antiAlias,
-                        shape: RoundedRectangleBorder(
+      child: Stack(
+        children: <Widget>[
+          Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: isCompact ? 12 : 16,
+              vertical: isCompact ? 8 : 10,
+            ),
+            decoration: BoxDecoration(
+              color: tokens.bgSurface,
+              border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+            ),
+            child: isCompact
+                ? Row(
+                    children: <Widget>[
+                      Container(
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          color: tokens.accentAiSoft,
                           borderRadius: BorderRadius.circular(
                             DejavuThemeTokens.rSm,
                           ),
-                          side: BorderSide(color: tokens.borderSubtle),
+                          border: Border.all(color: tokens.accentAiBorder),
                         ),
-                        child: InkWell(
-                          key: const Key('hub_rail_sheet_btn'),
-                          onTap: () => _openRailSheet(
-                            latestEdition,
-                            recap,
-                            preferRecap:
-                                !_isToday && _pastDayTab == _PastDayTab.recap,
+                        child: Icon(
+                          FLucideIcons.sparkles,
+                          size: 12,
+                          color: tokens.accentAi,
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          '✦ AI 日报',
+                          key: const Key('hub_masthead_title'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.sectionHeading.copyWith(fontSize: 15),
+                        ),
+                      ),
+                      Tooltip(
+                        message: '阅读记忆档案',
+                        child: Material(
+                          color: tokens.bgSubtle,
+                          clipBehavior: Clip.antiAlias,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rSm,
+                            ),
+                            side: BorderSide(color: tokens.borderSubtle),
                           ),
-                          child: SizedBox(
-                            width: 38,
-                            height: 36,
-                            child: Center(
-                              child: Icon(
-                                FLucideIcons.fileText,
-                                size: 15,
-                                color: tokens.inkSecondary,
+                          child: InkWell(
+                            key: const Key('hub_reader_memory_btn'),
+                            onTap: _openReaderMemorySheet,
+                            child: SizedBox(
+                              width: 38,
+                              height: 36,
+                              child: Center(
+                                child: Icon(
+                                  FLucideIcons.bookMarked,
+                                  size: 15,
+                                  color: tokens.inkSecondary,
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  Builder(
-                    builder: (btnCtx) {
-                      final tightCompact =
-                          MediaQuery.sizeOf(btnCtx).width < 360 ||
-                          MediaQuery.textScalerOf(btnCtx).scale(1) > 1.25;
-                      return Material(
-                        color: tokens.accentAiSoft,
-                        clipBehavior: Clip.antiAlias,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rSm,
+                      const SizedBox(width: 6),
+                      if (latestEdition != null || recap != null) ...<Widget>[
+                        Tooltip(
+                          message: '本期依据',
+                          child: Material(
+                            color: tokens.bgSubtle,
+                            clipBehavior: Clip.antiAlias,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rSm,
+                              ),
+                              side: BorderSide(color: tokens.borderSubtle),
+                            ),
+                            child: InkWell(
+                              key: const Key('hub_rail_sheet_btn'),
+                              onTap: () => _openRailSheet(
+                                latestEdition,
+                                recap,
+                                preferRecap:
+                                    !_isToday &&
+                                    _pastDayTab == _PastDayTab.recap,
+                              ),
+                              child: SizedBox(
+                                width: 38,
+                                height: 36,
+                                child: Center(
+                                  child: Icon(
+                                    FLucideIcons.fileText,
+                                    size: 15,
+                                    color: tokens.inkSecondary,
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
-                          side: BorderSide(color: tokens.accentAiBorder),
                         ),
-                        child: InkWell(
-                          key: const Key('hub_goto_ai_search_btn'),
-                          onTap: _openGlobalAiSearch,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(minHeight: 36),
-                            child: Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: tightCompact ? 8 : 9,
-                                vertical: 6,
+                        const SizedBox(width: 6),
+                      ],
+                      Builder(
+                        builder: (btnCtx) {
+                          final tightCompact =
+                              MediaQuery.sizeOf(btnCtx).width < 360 ||
+                              MediaQuery.textScalerOf(btnCtx).scale(1) > 1.25;
+                          return Material(
+                            color: tokens.accentAiSoft,
+                            clipBehavior: Clip.antiAlias,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rSm,
+                              ),
+                              side: BorderSide(color: tokens.accentAiBorder),
+                            ),
+                            child: InkWell(
+                              key: const Key('hub_goto_ai_search_btn'),
+                              onTap: _openGlobalAiSearch,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minHeight: 36,
+                                ),
+                                child: Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: tightCompact ? 8 : 9,
+                                    vertical: 6,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      if (aiSearchRunning ||
+                                          aiSearchUnread) ...<Widget>[
+                                        AiStatusBreathingDot(
+                                          running: aiSearchRunning,
+                                          size: 5.5,
+                                        ),
+                                        const SizedBox(width: 4),
+                                      ] else ...<Widget>[
+                                        Icon(
+                                          FLucideIcons.sparkles,
+                                          size: 12,
+                                          color: tokens.accentAi,
+                                        ),
+                                        const SizedBox(width: 4),
+                                      ],
+                                      Text(
+                                        tightCompact ? '搜索' : 'AI 搜索 ↗',
+                                        style: type.uiLabel.copyWith(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: tokens.accentAi,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  )
+                : Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Container(
+                            width: 24,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              color: tokens.accentAiSoft,
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rSm,
+                              ),
+                              border: Border.all(color: tokens.accentAiBorder),
+                            ),
+                            child: Icon(
+                              FLucideIcons.sparkles,
+                              size: 13,
+                              color: tokens.accentAi,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '✦ AI 日报',
+                            key: const Key('hub_masthead_title'),
+                            style: type.sectionHeading.copyWith(fontSize: 15.5),
+                          ),
+                        ],
+                      ),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          EditorialButton(
+                            key: const Key('hub_reader_memory_btn'),
+                            label: '阅读记忆',
+                            icon: FLucideIcons.bookMarked,
+                            compact: true,
+                            variant: EditorialButtonVariant.subtle,
+                            onPressed: _openReaderMemorySheet,
+                          ),
+                          if (!isExpanded &&
+                              (latestEdition != null || recap != null))
+                            EditorialButton(
+                              key: const Key('hub_rail_sheet_btn'),
+                              label: '本期依据',
+                              icon: FLucideIcons.fileText,
+                              compact: true,
+                              variant: EditorialButtonVariant.subtle,
+                              onPressed: () => _openRailSheet(
+                                latestEdition,
+                                recap,
+                                preferRecap:
+                                    !_isToday &&
+                                    _pastDayTab == _PastDayTab.recap,
+                              ),
+                            ),
+                          InkWell(
+                            key: const Key('hub_goto_ai_search_btn'),
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rSm,
+                            ),
+                            onTap: _openGlobalAiSearch,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.accentAiSoft,
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rSm,
+                                ),
+                                border: Border.all(
+                                  color: tokens.accentAiBorder,
+                                ),
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -1385,17 +1639,17 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                       running: aiSearchRunning,
                                       size: 5.5,
                                     ),
-                                    const SizedBox(width: 4),
+                                    const SizedBox(width: 5),
                                   ] else ...<Widget>[
                                     Icon(
                                       FLucideIcons.sparkles,
-                                      size: 12,
+                                      size: 12.5,
                                       color: tokens.accentAi,
                                     ),
-                                    const SizedBox(width: 4),
+                                    const SizedBox(width: 5),
                                   ],
                                   Text(
-                                    tightCompact ? '搜索' : 'AI 搜索 ↗',
+                                    '✦ AI 搜索 ↗',
                                     style: type.uiLabel.copyWith(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600,
@@ -1406,125 +1660,19 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                               ),
                             ),
                           ),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              )
-            : Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: <Widget>[
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Container(
-                        width: 24,
-                        height: 24,
-                        decoration: BoxDecoration(
-                          color: tokens.accentAiSoft,
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rSm,
-                          ),
-                          border: Border.all(color: tokens.accentAiBorder),
-                        ),
-                        child: Icon(
-                          FLucideIcons.sparkles,
-                          size: 13,
-                          color: tokens.accentAi,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '✦ AI 日报',
-                        key: const Key('hub_masthead_title'),
-                        style: type.sectionHeading.copyWith(fontSize: 15.5),
+                        ],
                       ),
                     ],
                   ),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: <Widget>[
-                      EditorialButton(
-                        key: const Key('hub_reader_memory_btn'),
-                        label: '阅读记忆',
-                        icon: FLucideIcons.bookMarked,
-                        compact: true,
-                        variant: EditorialButtonVariant.subtle,
-                        onPressed: _openReaderMemorySheet,
-                      ),
-                      if (!isExpanded &&
-                          (latestEdition != null || recap != null))
-                        EditorialButton(
-                          key: const Key('hub_rail_sheet_btn'),
-                          label: '本期依据',
-                          icon: FLucideIcons.fileText,
-                          compact: true,
-                          variant: EditorialButtonVariant.subtle,
-                          onPressed: () => _openRailSheet(
-                            latestEdition,
-                            recap,
-                            preferRecap:
-                                !_isToday && _pastDayTab == _PastDayTab.recap,
-                          ),
-                        ),
-                      InkWell(
-                        key: const Key('hub_goto_ai_search_btn'),
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rSm,
-                        ),
-                        onTap: _openGlobalAiSearch,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.accentAiSoft,
-                            borderRadius: BorderRadius.circular(
-                              DejavuThemeTokens.rSm,
-                            ),
-                            border: Border.all(color: tokens.accentAiBorder),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              if (aiSearchRunning ||
-                                  aiSearchUnread) ...<Widget>[
-                                AiStatusBreathingDot(
-                                  running: aiSearchRunning,
-                                  size: 5.5,
-                                ),
-                                const SizedBox(width: 5),
-                              ] else ...<Widget>[
-                                Icon(
-                                  FLucideIcons.sparkles,
-                                  size: 12.5,
-                                  color: tokens.accentAi,
-                                ),
-                                const SizedBox(width: 5),
-                              ],
-                              Text(
-                                '✦ AI 搜索 ↗',
-                                style: type.uiLabel.copyWith(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: tokens.accentAi,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 2,
+            child: EditorialAiHairline(phase: hairlinePhase),
+          ),
+        ],
       ),
     );
   }
@@ -1816,10 +1964,20 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         onStopCatchup: () {},
         onDiscardPartialEdition: _discardPartialEdition,
         onJumpFloor: _jumpToCardFloor,
-        onOpenThread: (tid, title, bid) =>
-            _openThreadById(tid, title: title, boardId: bid),
-        onOpenThreadFloor: (tid, title, bid, floor, pid) =>
-            _openThreadById(tid, title: title, boardId: bid, postId: pid),
+        onOpenThread: (tid, title, bid) => _peekDailyThread(
+          tid,
+          title: title,
+          boardId: bid,
+          sourceLabel: '历史追平',
+        ),
+        onOpenThreadFloor: (tid, title, bid, floor, pid) => _peekDailyThread(
+          tid,
+          title: title,
+          boardId: bid,
+          floor: floor,
+          postId: pid,
+          sourceLabel: '历史追平',
+        ),
         onToggleDismiss: _toggleCardDismissed,
         onRegenerateCard: null,
         onPreviewFloor: _previewFloorText,
@@ -1846,13 +2004,25 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             localStats: _pastDayLocalStats,
             running: running,
             stageProgress: dailyTask?.stageProgress,
+            stepLedger: dailyTask?.ledger,
+            elapsedMs: dailyTask == null
+                ? 0
+                : dailyTask.liveElapsedMs(
+                    DateTime.now().toUtc().millisecondsSinceEpoch,
+                  ),
             boardLabel: catalog.label,
             onGenerateRecap: _triggerDailyRun,
             onStopRecap: () => ref
                 .read(aiTaskOrchestratorProvider.notifier)
                 .cancel(dailyTaskId),
-            onJumpThread: (tid, title, bid, pid) =>
-                _openThreadById(tid, title: title, boardId: bid, postId: pid),
+            onJumpThread: (tid, title, bid, floor, pid) => _peekDailyThread(
+              tid,
+              title: title,
+              boardId: bid,
+              floor: floor,
+              postId: pid,
+              sourceLabel: '昨日回顾',
+            ),
             onResolveDreamProposal: (pid, accept) =>
                 unawaited(_resolveDreamProposal(pid, accept)),
           )
@@ -1883,10 +2053,21 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             onStopCatchup: () {},
             onDiscardPartialEdition: _discardPartialEdition,
             onJumpFloor: _jumpToCardFloor,
-            onOpenThread: (tid, title, bid) =>
-                _openThreadById(tid, title: title, boardId: bid),
+            onOpenThread: (tid, title, bid) => _peekDailyThread(
+              tid,
+              title: title,
+              boardId: bid,
+              sourceLabel: '历史追平',
+            ),
             onOpenThreadFloor: (tid, title, bid, floor, pid) =>
-                _openThreadById(tid, title: title, boardId: bid, postId: pid),
+                _peekDailyThread(
+                  tid,
+                  title: title,
+                  boardId: bid,
+                  floor: floor,
+                  postId: pid,
+                  sourceLabel: '历史追平',
+                ),
             onToggleDismiss: _toggleCardDismissed,
             onRegenerateCard: null,
             onPreviewFloor: _previewFloorText,

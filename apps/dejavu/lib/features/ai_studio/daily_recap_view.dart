@@ -5,7 +5,8 @@ import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Zero-token local summary shown on a past day before "生成回顾" is tapped (§8.3).
+import 'ai_studio_ui_bridge.dart';
+
 final class PastDayLocalStats {
   const PastDayLocalStats({
     required this.footprints,
@@ -26,6 +27,8 @@ class DailyRecapView extends StatelessWidget {
     required this.localStats,
     required this.running,
     required this.stageProgress,
+    this.stepLedger,
+    this.elapsedMs = 0,
     required this.boardLabel,
     required this.onGenerateRecap,
     required this.onStopRecap,
@@ -39,6 +42,8 @@ class DailyRecapView extends StatelessWidget {
   final PastDayLocalStats localStats;
   final bool running;
   final AiStageProgress? stageProgress;
+  final AiStepLedgerSnapshot? stepLedger;
+  final int elapsedMs;
   final String Function(String boardId) boardLabel;
   final VoidCallback onGenerateRecap;
   final VoidCallback onStopRecap;
@@ -46,6 +51,7 @@ class DailyRecapView extends StatelessWidget {
     String threadId,
     String title,
     String boardId,
+    int? floor,
     String? postId,
   )
   onJumpThread;
@@ -119,21 +125,42 @@ class DailyRecapView extends StatelessWidget {
     return _buildFrozenRecap(context, tokens, type, recap!);
   }
 
+  Widget _buildRunningLedger(String fallbackTitle) {
+    final p = stageProgress;
+    final snap = stepLedger;
+    final steps = snap != null && snap.steps.isNotEmpty
+        ? mapAiStepEntries(snap.steps)
+        : <EditorialLiveStep>[
+            EditorialLiveStep(
+              id: 'stage_${p?.stepIndex ?? 1}',
+              title: p?.title ?? fallbackTitle,
+              detail: p?.detail,
+              status: EditorialStepStatus.running,
+            ),
+          ];
+    final headline = snap?.headline?.trim().isNotEmpty == true
+        ? snap!.headline!
+        : (p?.title ?? fallbackTitle);
+    return EditorialLiveStepLedger(
+      key: const Key('daily_recap_progress_card'),
+      phase: snap != null
+          ? mapAiRunPhase(snap.phase)
+          : EditorialAiProgressPhase.tooling,
+      headline: headline,
+      steps: steps,
+      elapsedMs: elapsedMs > 0 ? elapsedMs : (snap?.elapsedMs ?? 0),
+      effortLabel: snap?.effortLabel,
+      onStop: onStopRecap,
+    );
+  }
+
   Widget _buildUngenerated(DejavuThemeTokens tokens, DejavuTypography type) {
     return Column(
       key: Key('daily_recap_ungenerated_$dateKey'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         if (running) ...<Widget>[
-          EditorialStageProgressCard(
-            key: const Key('daily_recap_progress_card'),
-            stepIndex: stageProgress?.stepIndex ?? 1,
-            totalSteps: stageProgress?.totalSteps ?? 2,
-            fraction: stageProgress?.fraction ?? 0.2,
-            title: stageProgress?.title ?? '整理当日足迹',
-            detail: stageProgress?.detail,
-            onStop: onStopRecap,
-          ),
+          _buildRunningLedger('整理当日足迹'),
           const SizedBox(height: 16),
         ] else ...<Widget>[
           Container(
@@ -194,6 +221,7 @@ class DailyRecapView extends StatelessWidget {
                     localStats.footprints[i].threadId,
                     localStats.footprints[i].title,
                     localStats.footprints[i].boardId,
+                    null,
                     localStats.footprints[i].lastReadPostId,
                   ),
                   child: Padding(
@@ -254,15 +282,7 @@ class DailyRecapView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         if (running) ...<Widget>[
-          EditorialStageProgressCard(
-            key: const Key('daily_recap_progress_card'),
-            stepIndex: stageProgress?.stepIndex ?? 1,
-            totalSteps: stageProgress?.totalSteps ?? 2,
-            fraction: stageProgress?.fraction ?? 0.3,
-            title: stageProgress?.title ?? '正在重新生成回顾',
-            detail: stageProgress?.detail,
-            onStop: onStopRecap,
-          ),
+          _buildRunningLedger('正在重新生成回顾'),
           const SizedBox(height: 16),
         ],
 
@@ -334,6 +354,7 @@ class DailyRecapView extends StatelessWidget {
                         color: tokens.inkPrimary,
                       ),
                       recap: recap,
+                      showThreadContext: true,
                       onJumpThread: onJumpThread,
                     ),
                   ],
@@ -378,12 +399,13 @@ class DailyRecapView extends StatelessWidget {
                       recap.quietReads[i].threadId,
                       recap.quietReads[i].title,
                       recap.quietReads[i].boardId,
+                      recap.quietReads[i].readCursorFloor,
                       recap.quietReads[i].lastReadPostId,
                     ),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
-                        vertical: 8,
+                        vertical: 10,
                       ),
                       child: Row(
                         children: <Widget>[
@@ -451,7 +473,13 @@ class DailyRecapView extends StatelessWidget {
                       final pid = t.jumpToFloor != null
                           ? t.postIdByFloor[t.jumpToFloor!]
                           : null;
-                      onJumpThread(t.threadId, t.title, t.boardId, pid);
+                      onJumpThread(
+                        t.threadId,
+                        t.title,
+                        t.boardId,
+                        t.jumpToFloor,
+                        pid,
+                      );
                     },
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -701,6 +729,7 @@ class DailyRecapView extends StatelessWidget {
                 item.threadId,
                 item.title,
                 item.boardId,
+                jumpFloor,
                 jumpPostId,
               ),
             ),
@@ -822,6 +851,7 @@ class DailyRecapView extends StatelessWidget {
                 item.threadId,
                 item.title,
                 item.boardId,
+                jumpFloor,
                 jumpPostId,
               ),
             ),
@@ -1066,19 +1096,21 @@ class _RecapInlineCitedText extends StatelessWidget {
     required this.baseStyle,
     required this.recap,
     required this.onJumpThread,
+    this.showThreadContext = false,
   });
 
   final String text;
   final TextStyle baseStyle;
   final DayRecap recap;
+  final bool showThreadContext;
   final void Function(
     String threadId,
     String title,
     String boardId,
+    int? floor,
     String? postId,
   )
   onJumpThread;
-
   ({String threadId, String title, String boardId, String? postId})?
   _resolveRef(String ref, int? floor) {
     for (final u in recap.readUpdates) {
@@ -1131,7 +1163,6 @@ class _RecapInlineCitedText extends StatelessWidget {
       return Text(text, style: baseStyle);
     }
     final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
     final spans = <InlineSpan>[];
     var cursor = 0;
     for (final m in matches) {
@@ -1143,7 +1174,9 @@ class _RecapInlineCitedText extends StatelessWidget {
       final ref = m[1]!.toUpperCase();
       final floor = m[2] != null ? int.tryParse(m[2]!) : null;
       final target = _resolveRef(ref, floor);
-      final label = floor != null ? '#$floor' : ref;
+      final code = floor != null
+          ? (showThreadContext ? '$ref#$floor' : '#$floor')
+          : '¶ $ref';
       if (target == null) {
         spans.add(
           TextSpan(
@@ -1152,41 +1185,32 @@ class _RecapInlineCitedText extends StatelessWidget {
           ),
         );
       } else {
+        final cleanTitle = target.title.replaceAll(RegExp(r'\s+'), ' ').trim();
+        final runes = cleanTitle.runes.toList();
+        final shortCtx = showThreadContext
+            ? (runes.length <= 10
+                  ? cleanTitle
+                  : '${String.fromCharCodes(runes.take(10))}…')
+            : null;
         spans.add(
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: Material(
-                color: tokens.accentPrimarySoft,
-                clipBehavior: Clip.antiAlias,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-                  side: BorderSide(
-                    color: tokens.accentPrimary.withValues(alpha: 0.35),
-                  ),
-                ),
-                child: InkWell(
-                  onTap: () => onJumpThread(
-                    target.threadId,
-                    target.title,
-                    target.boardId,
-                    target.postId,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5.5,
-                      vertical: 1.5,
-                    ),
-                    child: Text(
-                      label,
-                      style: type.metaMono.copyWith(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.accentPrimary,
-                      ),
-                    ),
-                  ),
+              child: AiCitationChip(
+                label: floor != null ? '#$floor' : ref,
+                voice: EditorialCitationVoice.thread,
+                code: code,
+                contextLabel: shortCtx,
+                previewTooltip: floor != null
+                    ? '${target.title} · #$floor（点击速览）'
+                    : '${target.title}（点击速览）',
+                onTap: () => onJumpThread(
+                  target.threadId,
+                  target.title,
+                  target.boardId,
+                  floor,
+                  target.postId,
                 ),
               ),
             ),

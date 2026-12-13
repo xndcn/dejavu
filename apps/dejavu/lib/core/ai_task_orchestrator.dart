@@ -742,6 +742,7 @@ final class _ActiveTaskRuntime {
   final LlmCancelToken cancelToken;
   final AiTextBuffer streamBuffer;
   final Set<String> skippedTools;
+  final Map<String, int> stepStartedAtMs = <String, int>{};
   LlmProvider? provider;
 
   void dispose() {
@@ -2720,11 +2721,72 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     final existing = state.tasks[taskId];
     if (existing == null || !existing.isRunning) return;
     final now = _nowMs;
+    final elapsedMs = existing.liveElapsedMs(now);
+    final runtime = _runtimes[taskId];
+    final prevSteps = existing.ledger?.steps ?? const <AiStepEntry>[];
+    final stepId = 'stage_${progress.stepIndex}';
+    final isFinalizing = progress.fraction >= 1.0;
+    final updatedSteps = <AiStepEntry>[];
+    var matched = false;
+    for (final s in prevSteps) {
+      if (s.id == stepId) {
+        matched = true;
+        final startedAt = runtime?.stepStartedAtMs[s.id];
+        updatedSteps.add(
+          s.copyWith(
+            title: progress.title,
+            detail: progress.detail,
+            status: isFinalizing ? AiStepStatus.done : AiStepStatus.running,
+            durationMs: isFinalizing && startedAt != null
+                ? (now - startedAt).clamp(0, 3600000)
+                : s.durationMs,
+          ),
+        );
+      } else if (s.status == AiStepStatus.running) {
+        final startedAt = runtime?.stepStartedAtMs[s.id];
+        updatedSteps.add(
+          s.copyWith(
+            status: AiStepStatus.done,
+            durationMs: startedAt != null
+                ? (now - startedAt).clamp(0, 3600000)
+                : s.durationMs,
+          ),
+        );
+      } else {
+        updatedSteps.add(s);
+      }
+    }
+    if (!matched) {
+      runtime?.stepStartedAtMs[stepId] = now;
+      updatedSteps.add(
+        AiStepEntry(
+          id: stepId,
+          phase: AiRunPhase.tooling,
+          title: progress.title,
+          detail: progress.detail,
+          status: isFinalizing ? AiStepStatus.done : AiStepStatus.running,
+          durationMs: isFinalizing ? 0 : null,
+        ),
+      );
+    }
+    final nextLedger = AiStepLedgerSnapshot(
+      phase: isFinalizing ? AiRunPhase.completed : AiRunPhase.tooling,
+      steps: updatedSteps,
+      elapsedMs: elapsedMs,
+      headline: progress.title,
+      effortLabel:
+          existing.ledger?.effortLabel ??
+          (existing.effort == LlmReasoningEffort.auto
+              ? null
+              : existing.effort.shortLabel),
+      fraction: progress.fraction,
+    );
     final next = Map<String, AiManagedTask>.of(state.tasks);
     next[taskId] = existing.copyWith(
       stageProgress: progress,
+      ledger: nextLedger,
       updatedAtMs: now,
-      elapsedMs: existing.liveElapsedMs(now),
+      elapsedMs: elapsedMs,
     );
     state = state.copyWith(tasks: next);
     _pushBackgroundProgressIfNeeded();
@@ -2798,6 +2860,33 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     final existing = state.tasks[taskId];
     if (existing == null) return;
     final now = _nowMs;
+    final elapsedMs = existing.liveElapsedMs(now);
+    final runtime = _runtimes[taskId];
+    final finalizedLedger = existing.ledger == null
+        ? null
+        : AiStepLedgerSnapshot(
+            phase: AiRunPhase.completed,
+            steps: <AiStepEntry>[
+              for (final s in existing.ledger!.steps)
+                if (s.status == AiStepStatus.running)
+                  s.copyWith(
+                    status: AiStepStatus.done,
+                    durationMs: runtime?.stepStartedAtMs[s.id] != null
+                        ? (now - runtime!.stepStartedAtMs[s.id]!).clamp(
+                            0,
+                            3600000,
+                          )
+                        : s.durationMs,
+                  )
+                else
+                  s,
+            ],
+            elapsedMs: elapsedMs,
+            headline: existing.ledger!.headline,
+            receiptSummary: existing.ledger!.receiptSummary,
+            effortLabel: existing.ledger!.effortLabel,
+            fraction: 1.0,
+          );
     final finalRoute = updatedRoute ?? existing.targetRoute;
     final completedTask = existing.copyWith(
       title: updatedTitle ?? existing.title,
@@ -2806,8 +2895,9 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           : existing.shortTitle,
       targetRoute: finalRoute,
       status: AiTaskStatus.completed,
+      ledger: finalizedLedger,
       updatedAtMs: now,
-      elapsedMs: existing.liveElapsedMs(now),
+      elapsedMs: elapsedMs,
       streamedText: '',
       clearStreamingCatchupEdition: true,
       resultArtifact: resultArtifact,
@@ -2859,11 +2949,36 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     final existing = state.tasks[taskId];
     if (existing == null || existing.status.isTerminal) return;
     final now = _nowMs;
+    final elapsedMs = existing.liveElapsedMs(now);
+    final terminalPhase = status == AiTaskStatus.cancelled
+        ? AiRunPhase.cancelled
+        : AiRunPhase.failed;
+    final terminalStepStatus = status == AiTaskStatus.cancelled
+        ? AiStepStatus.skipped
+        : AiStepStatus.failed;
+    final finalizedLedger = existing.ledger == null
+        ? null
+        : AiStepLedgerSnapshot(
+            phase: terminalPhase,
+            steps: <AiStepEntry>[
+              for (final s in existing.ledger!.steps)
+                if (s.status == AiStepStatus.running)
+                  s.copyWith(status: terminalStepStatus)
+                else
+                  s,
+            ],
+            elapsedMs: elapsedMs,
+            headline: existing.ledger!.headline,
+            receiptSummary: existing.ledger!.receiptSummary,
+            effortLabel: existing.ledger!.effortLabel,
+            fraction: existing.ledger!.fraction,
+          );
     final next = Map<String, AiManagedTask>.of(state.tasks);
     next[taskId] = existing.copyWith(
       status: status,
+      ledger: finalizedLedger,
       updatedAtMs: now,
-      elapsedMs: existing.liveElapsedMs(now),
+      elapsedMs: elapsedMs,
       error: error,
       outputLimitError: outputLimitError,
       budgetExceeded: budgetExceeded,

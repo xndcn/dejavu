@@ -733,11 +733,9 @@ class _FloorChipState extends State<_FloorChip> {
         widget.floor,
         widget.postId,
       );
-      _loadedPreview = text?.isNotEmpty == true
-          ? text!
-          : '原楼未缓存本地正文，点击跳转阅读器加载。';
+      _loadedPreview = text?.isNotEmpty == true ? text! : '原楼未缓存本地正文，点击速览加载。';
     } catch (_) {
-      _loadedPreview = '原楼未缓存本地正文，点击跳转阅读器加载。';
+      _loadedPreview = '原楼未缓存本地正文，点击速览加载。';
     } finally {
       _loadingPreview = false;
       _overlayEntry?.markNeedsBuild();
@@ -825,7 +823,7 @@ class _FloorChipState extends State<_FloorChip> {
                           ),
                           const Spacer(),
                           Text(
-                            '点击跳楼',
+                            '点击速览',
                             style: type.metaMono.copyWith(
                               fontSize: 10,
                               color: tokens.inkMuted,
@@ -888,8 +886,8 @@ class _FloorChipState extends State<_FloorChip> {
               Align(
                 alignment: Alignment.centerRight,
                 child: EditorialButton(
-                  label: '跳至 #${widget.floor}',
-                  icon: FLucideIcons.arrowUpRight,
+                  label: '速览 #${widget.floor}',
+                  icon: FLucideIcons.eye,
                   variant: EditorialButtonVariant.primary,
                   compact: true,
                   onPressed: () {
@@ -909,8 +907,6 @@ class _FloorChipState extends State<_FloorChip> {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final isCompactWidth =
-        MediaQuery.sizeOf(context).width < DejavuThemeTokens.mediumBreakpoint;
     return CompositedTransformTarget(
       link: _link,
       child: MouseRegion(
@@ -920,14 +916,11 @@ class _FloorChipState extends State<_FloorChip> {
           key: Key('floor_chip_${widget.threadId}_${widget.floor}'),
           onTap: () {
             _removeOverlay();
-            if (isCompactWidth && widget.onPreview != null) {
-              unawaited(_showPreviewSheet(context));
-            } else {
-              widget.onJump();
-            }
+            widget.onJump();
           },
-          onLongPress: () => _showPreviewSheet(context),
-          borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+          onLongPress: widget.onPreview != null
+              ? () => _showPreviewSheet(context)
+              : null,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.5),
             decoration: BoxDecoration(

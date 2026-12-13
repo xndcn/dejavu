@@ -3,8 +3,9 @@ import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'daily_catchup_card.dart';
+import 'ai_studio_ui_bridge.dart';
 import 'daily_brief_view.dart';
+import 'daily_catchup_card.dart';
 import 'daily_topic_group.dart';
 import 'markdown_editorial_view.dart';
 
@@ -19,6 +20,8 @@ class DailyTodayView extends StatefulWidget {
     required this.showCatchupBar,
     required this.running,
     required this.stageProgress,
+    this.stepLedger,
+    this.elapsedMs = 0,
     required this.streamingEdition,
     required this.legacyEntries,
     required this.focusedCardId,
@@ -52,6 +55,8 @@ class DailyTodayView extends StatefulWidget {
   final bool showCatchupBar;
   final bool running;
   final AiStageProgress? stageProgress;
+  final AiStepLedgerSnapshot? stepLedger;
+  final int elapsedMs;
   final CatchupEdition? streamingEdition;
   final List<TimelineDeltaEntry> legacyEntries;
   final String? focusedCardId;
@@ -196,17 +201,34 @@ class _DailyTodayViewState extends State<DailyTodayView> {
   ) {
     if (widget.running) {
       final p = widget.stageProgress;
-      return EditorialStageProgressCard(
+      final snap = widget.stepLedger;
+      final steps = snap != null && snap.steps.isNotEmpty
+          ? mapAiStepEntries(snap.steps)
+          : <EditorialLiveStep>[
+              EditorialLiveStep(
+                id: 'stage_${p?.stepIndex ?? 1}',
+                title: p?.title ?? '正在同步版块',
+                detail: p?.detail ?? '准备追平窗口…',
+                status: EditorialStepStatus.running,
+              ),
+            ];
+      final headline = snap?.headline?.trim().isNotEmpty == true
+          ? snap!.headline!
+          : (p?.title ?? '正在同步版块');
+      return EditorialLiveStepLedger(
         key: const Key('daily_catchup_progress_card'),
-        stepIndex: p?.stepIndex ?? 1,
-        totalSteps: p?.totalSteps ?? 3,
-        fraction: p?.fraction ?? 0.08,
-        title: p?.title ?? '正在同步版块',
-        detail: p?.detail ?? '准备追平窗口…',
+        phase: snap != null
+            ? mapAiRunPhase(snap.phase)
+            : EditorialAiProgressPhase.tooling,
+        headline: headline,
+        steps: steps,
+        elapsedMs: widget.elapsedMs > 0
+            ? widget.elapsedMs
+            : (snap?.elapsedMs ?? 0),
+        effortLabel: snap?.effortLabel,
         onStop: widget.onStopCatchup,
       );
     }
-
     final String statusText;
     if (widget.lastEditionToMs == null) {
       statusText = widget.localActiveCount > 0
@@ -555,7 +577,6 @@ class _DailyTodayViewState extends State<DailyTodayView> {
                 widget.onOpenThread(tid, title, bid);
               }
             },
-            onPreviewFloor: widget.onPreviewFloor,
           ),
 
         // 1. Following ("你在追的")
