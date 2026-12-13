@@ -887,4 +887,86 @@ void main() {
       expect(find.text('老帖正文内容'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'post containing single-quote trailing text run renders without throwing RangeError',
+    (WidgetTester tester) async {
+      final page = ThreadPage(
+        threadId: '3480353',
+        title: '引号包裹外链回归',
+        boardId: '2',
+        page: 1,
+        totalPages: 1,
+        posts: <Post>[
+          Post(
+            id: '75019320',
+            sortKey: 75019320,
+            floor: 1,
+            authorName: 'hello_srf',
+            authorId: '880954',
+            postedAt: DateTime.utc(2026, 12, 12, 2, 53),
+            rawHtml: '',
+            contentHash: 'quote-run-regression',
+            content: Content(<Block>[
+              TextBlock(const <Inline>[
+                TextRun('" 吐槽 '),
+                TextRun(
+                  'https://meta.appinn.net/t/topic/97413',
+                  href: 'https://meta.appinn.net/t/topic/97413',
+                ),
+                TextRun(' "'),
+              ]),
+            ]),
+          ),
+        ],
+      );
+      final adapter = _LinkTestAdapter(<String, ThreadPage>{'3480353': page});
+      final deps = await _createDeps(adapter);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(deps.database.close);
+        deps.scheduler.close();
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: deps.prefs,
+                initialSecretStore: MemorySecretStore(),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: const Scaffold(
+              body: ThreadReaderPane(
+                selection: ThreadSelection(
+                  threadId: '3480353',
+                  locator: PageNumber(1),
+                  boardId: '2',
+                ),
+                isWide: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('吐槽'), findsOneWidget);
+      expect(
+        find.textContaining('https://meta.appinn.net/t/topic/97413'),
+        findsOneWidget,
+      );
+    },
+  );
 }

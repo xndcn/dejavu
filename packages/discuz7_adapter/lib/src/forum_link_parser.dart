@@ -264,9 +264,10 @@ abstract final class DiscuzForumLinkParser {
     var trimmed = raw.trim();
     if (trimmed.isEmpty) return null;
     // Strip wrapping angle brackets / quotes common when pasting links.
-    if ((trimmed.startsWith('<') && trimmed.endsWith('>')) ||
-        (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-        (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+    if (trimmed.length >= 2 &&
+        ((trimmed.startsWith('<') && trimmed.endsWith('>')) ||
+            (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+            (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
       trimmed = trimmed.substring(1, trimmed.length - 1).trim();
     }
     if (trimmed.isEmpty) return null;

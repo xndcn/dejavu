@@ -78,7 +78,7 @@
 ## 站内链接解析（`ForumLinkResolver`）
 
 - [forum_link.dart](../../packages/forum_core/lib/src/forum_link.dart) 定义纯 Dart `ForumLinkTarget` 密封值族（`ThreadLinkTarget` / `PostOnlyLinkTarget` / `BoardLinkTarget` / `MemberLinkTarget`）与可选契约 `ForumLinkResolver`。
-- [DiscuzForumLinkParser](../../packages/discuz7_adapter/lib/src/forum_link_parser.dart)（由 `Discuz7Adapter.resolveForumLink` 暴露）统一解析 `viewthread.php`（`tid`/`page`/`pid`/`#pid`/`#post_`/`#postmessage_`/`authorid`）、`redirect.php`（`findpost`/`lastpost`/`newpost`）、`gotopost.php`、伪静态 `thread-*.html`/`forum-*.html`、`forumdisplay.php`（含 `digest`/`hot`）与 `space.php`（`uid`/`username`），容错 GBK 百分号查询参数与尾部标点及 `./` 相对路径，并提供 `parseLoose` 从粘贴分享文本中提取首个站内 URL；将 `4d4y.com` 与历史旧域名 `hi-pda.com`/`hipda.com` 归一至当前站点 `baseUri`，拒绝外站链接与不支持端点（如 `pm.php`/`attachment.php`）。[回归测试](../../packages/discuz7_adapter/test/forum_link_parser_test.dart)
+- [DiscuzForumLinkParser](../../packages/discuz7_adapter/lib/src/forum_link_parser.dart)（由 `Discuz7Adapter.resolveForumLink` 暴露）统一解析 `viewthread.php`（`tid`/`page`/`pid`/`#pid`/`#post_`/`#postmessage_`/`authorid`）、`redirect.php`（`findpost`/`lastpost`/`newpost`）、`gotopost.php`、伪静态 `thread-*.html`/`forum-*.html`、`forumdisplay.php`（含 `digest`/`hot`）与 `space.php`（`uid`/`username`），容错 GBK 百分号查询参数、单字符引号/尖括号文本、尾部标点及 `./` 相对路径，并提供 `parseLoose` 从粘贴分享文本中提取首个站内 URL；将 `4d4y.com` 与历史旧域名 `hi-pda.com`/`hipda.com` 归一至当前站点 `baseUri`，拒绝外站链接与不支持端点（如 `pm.php`/`attachment.php`）。[回归测试](../../packages/discuz7_adapter/test/forum_link_parser_test.dart)
 
 ## 我的发言与帖子编辑（`MyActivityForumAdapter` & `EditableForumAdapter`）
 

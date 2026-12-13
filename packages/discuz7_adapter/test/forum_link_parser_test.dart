@@ -129,6 +129,16 @@ void main() {
         );
         expect(DiscuzForumLinkParser.parse('追觅 吸尘器'), isNull);
         expect(DiscuzForumLinkParser.parse(''), isNull);
+        // Single-character quote/bracket runs (e.g. trailing ` "` after a link)
+        // must return null rather than throwing RangeError in substring.
+        expect(DiscuzForumLinkParser.parse('"'), isNull);
+        expect(DiscuzForumLinkParser.parse(' "'), isNull);
+        expect(DiscuzForumLinkParser.parse("'"), isNull);
+        expect(DiscuzForumLinkParser.parse('""'), isNull);
+        expect(DiscuzForumLinkParser.parse("''"), isNull);
+        expect(DiscuzForumLinkParser.parse('<>'), isNull);
+        expect(DiscuzForumLinkParser.parse('<'), isNull);
+        expect(DiscuzForumLinkParser.parse('>'), isNull);
       },
     );
 
