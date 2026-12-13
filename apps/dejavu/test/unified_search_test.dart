@@ -739,8 +739,16 @@ void main() {
       expect(find.text('主题'), findsWidgets);
       expect(find.text('笔记'), findsWidgets);
 
-      // Activate highlighted local hit via Enter.
+      // Enter in local search box runs local search & unfocuses without jumping to a hit.
       await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      expect(opened, isNull);
+      // Explicit tap on a local hit opens the thread.
+      await tester.tap(find.byKey(const Key('search_hit_post_75010001')));
       await tester.pump();
       expect(opened?.threadId, '3479812');
       expect(tester.takeException(), isNull);
@@ -1183,6 +1191,214 @@ void main() {
       }
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
+    },
+  );
+
+  testWidgets(
+    'Mobile full-screen search keeps search route on stack so Back from opened thread returns to search with query & results preserved',
+    (tester) async {
+      final h = await createHarness();
+      tester.view.physicalSize = const Size(412, 840);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(h.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: h.prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+        ],
+      );
+      addTearDown(h.deps.database.close);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        container.dispose();
+        await tester.pump(const Duration(milliseconds: 50));
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const DejavuApp(
+            initialLocation: '/',
+            enableWindowControls: false,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // Open mobile full-screen search via top-bar search button.
+      container.read(globalSearchLauncherProvider).openSearch?.call();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('unified_search_input')), findsOneWidget);
+
+      // Search locally and verify Enter does NOT jump directly to a thread.
+      await tester.enterText(
+        find.byKey(const Key('unified_search_input')),
+        '咖啡机',
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('search_hit_post_75010001')), findsOneWidget);
+
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      // Still on search page, not navigated to thread.
+      expect(find.byKey(const Key('unified_search_input')), findsOneWidget);
+      expect(find.byKey(const Key('search_hit_post_75010001')), findsOneWidget);
+
+      // Tap a local hit -> opens ThreadReaderPane.
+      await tester.tap(find.byKey(const Key('search_hit_post_75010001')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const Key('unified_search_input')), findsNothing);
+      expect(find.byTooltip('返回'), findsOneWidget);
+
+      // Tap Back in reader -> returns to search page with query & hits intact.
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('unified_search_input')), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('unified_search_input')))
+            .controller!
+            .text,
+        '咖啡机',
+      );
+      expect(find.byKey(const Key('search_hit_post_75010001')), findsOneWidget);
+
+      // Also verify remote search -> tap thread -> Back returns to remote search results.
+      await tester.tap(find.byKey(const Key('search_scope_board_all')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('unified_track_remote')));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('remote_thread_3478904')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('remote_thread_3478904')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const Key('remote_thread_3478904')), findsNothing);
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('remote_thread_3478904')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 200));
+    },
+  );
+
+  testWidgets(
+    'Desktop search modal: Enter in search box does not jump, ArrowDown selects hit then Enter opens and dismisses modal',
+    (tester) async {
+      final h = await createHarness();
+      tester.view.physicalSize = const Size(1280, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(h.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: h.prefs,
+              initialSecretStore: MemorySecretStore(),
+            ),
+          ),
+        ],
+      );
+      addTearDown(h.deps.database.close);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        container.dispose();
+        await tester.pump(const Duration(milliseconds: 50));
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const DejavuApp(
+            initialLocation: '/',
+            enableWindowControls: false,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // Open desktop Unified Search modal via `/`.
+      await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const Key('unified_search_input')), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const Key('unified_search_input')),
+        '咖啡机',
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('search_hit_post_75010001')), findsOneWidget);
+
+      // Enter in the search box does NOT jump directly; modal stays open.
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('unified_search_input')), findsOneWidget);
+      expect(container.read(selectedThreadProvider), isNull);
+      expect(find.text('立即检索'), findsOneWidget);
+
+      // ArrowDown explicitly selects first hit and updates hint to 打开选中; Enter then opens it and closes modal.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(find.text('打开选中'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('unified_search_input')), findsNothing);
+      expect(container.read(selectedThreadProvider)?.threadId, '3479812');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 200));
     },
   );
 }

@@ -76,10 +76,10 @@ class UnifiedSearchSurface extends ConsumerStatefulWidget {
   final bool isDialog;
   final LlmProviderBuilder? providerBuilder;
 
-  /// Opens the Three-Track Unified Search surface adaptively:
+  /// Creates the adaptive [Route] for [UnifiedSearchSurface]:
   /// - Desktop (`>= 760px`): centered 740px editorial modal dialog (no width jump)
   /// - Mobile (`< 760px`): full-screen editorial route
-  static Future<void> open(
+  static Route<void> createRoute(
     BuildContext context, {
     required ValueChanged<ThreadSelection> onOpenThread,
     UnifiedSearchLaunchArgs launchArgs = const UnifiedSearchLaunchArgs(),
@@ -88,7 +88,7 @@ class UnifiedSearchSurface extends ConsumerStatefulWidget {
     final isWide =
         MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
     if (isWide) {
-      return showDialog<void>(
+      return DialogRoute<void>(
         context: context,
         barrierColor: Colors.black.withValues(alpha: 0.45),
         builder: (_) => Dialog(
@@ -117,18 +117,33 @@ class UnifiedSearchSurface extends ConsumerStatefulWidget {
         ),
       );
     }
-    return Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
-          body: SafeArea(
-            child: UnifiedSearchSurface(
-              onOpenThread: onOpenThread,
-              launchArgs: launchArgs,
-              isDialog: false,
-              providerBuilder: providerBuilder,
-            ),
+    return MaterialPageRoute<void>(
+      builder: (_) => Scaffold(
+        body: SafeArea(
+          child: UnifiedSearchSurface(
+            onOpenThread: onOpenThread,
+            launchArgs: launchArgs,
+            isDialog: false,
+            providerBuilder: providerBuilder,
           ),
         ),
+      ),
+    );
+  }
+
+  /// Opens the Three-Track Unified Search surface adaptively.
+  static Future<void> open(
+    BuildContext context, {
+    required ValueChanged<ThreadSelection> onOpenThread,
+    UnifiedSearchLaunchArgs launchArgs = const UnifiedSearchLaunchArgs(),
+    LlmProviderBuilder? providerBuilder,
+  }) {
+    return Navigator.of(context).push<void>(
+      createRoute(
+        context,
+        onOpenThread: onOpenThread,
+        launchArgs: launchArgs,
+        providerBuilder: providerBuilder,
       ),
     );
   }
@@ -141,7 +156,7 @@ class UnifiedSearchSurface extends ConsumerStatefulWidget {
 class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   late final TextEditingController _queryCtrl;
   final FocusNode _inputFocus = FocusNode();
-
+  final FocusNode _surfaceFocus = FocusNode();
   // Micro-plan A3 AI Search state (single input dock, zero double-input).
   late final TextEditingController _aiDraftCtrl;
   final FocusNode _aiDraftFocus = FocusNode();
@@ -180,7 +195,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   final List<ForumSearchPostHit> _remotePostHits = <ForumSearchPostHit>[];
   LlmCancelToken? _remoteCancel;
   String? _resolvingPid;
-  int _selectedLocalIdx = 0;
+  int? _selectedLocalIdx;
   final GlobalKey _remoteFilterBtnKey = GlobalKey();
   final GlobalKey _remoteSortBtnKey = GlobalKey();
   Map<String, ReadProgress> _remoteReadStates = const <String, ReadProgress>{};
@@ -207,6 +222,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       text: args.initialTrack == UnifiedSearchTrack.ai ? args.initialQuery : '',
     );
     _aiDraftCtrl.addListener(_onAiDraftChanged);
+    _inputFocus.addListener(_onInputFocusChanged);
     _track = args.initialTrack;
     _localCategory = args.initialLocalCategory;
     final visibleRoots = ref.read(visibleRootBoardsProvider);
@@ -346,6 +362,12 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     }
   }
 
+  void _onInputFocusChanged() {
+    if (mounted && _track == UnifiedSearchTrack.local) {
+      setState(() {});
+    }
+  }
+
   @override
   void dispose() {
     // NEVER cancel AiTaskOrchestrator AI search tasks here — tasks run in background!
@@ -355,6 +377,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       handle.handleEscape = null;
     }
     _aiDraftCtrl.removeListener(_onAiDraftChanged);
+    _inputFocus.removeListener(_onInputFocusChanged);
     _localDebounce?.cancel();
     _remoteReadSub?.cancel();
     _remoteSummarySub?.cancel();
@@ -362,6 +385,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     _remoteCancel?.cancel();
     _queryCtrl.dispose();
     _inputFocus.dispose();
+    _surfaceFocus.dispose();
     _aiDraftCtrl.dispose();
     _aiDraftFocus.dispose();
     super.dispose();
@@ -399,7 +423,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   }
 
   void _onQueryChanged(String value) {
-    setState(() => _selectedLocalIdx = 0);
+    setState(() => _selectedLocalIdx = null);
     _syncPastedForumLink(value);
     _localDebounce?.cancel();
     _localDebounce = Timer(const Duration(milliseconds: 90), () {
@@ -439,13 +463,19 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     final meta = _pastedLinkMeta;
     final container = ProviderScope.containerOf(context, listen: false);
     final nav = Navigator.of(context);
-    final parentContext = nav.context;
     final onOpenThread = widget.onOpenThread;
-    // Always dismiss the search sheet/dialog cleanly before routing or opening
-    // C1 peek so Esc layering, mobile routes, and full-thread promotion never collide.
-    nav.pop();
+    final keepRouteOnThreadJump =
+        !widget.isDialog && target is! BoardLinkTarget;
+    // On desktop modal dialog or board-jump, dismiss the search overlay cleanly
+    // before routing so Esc layering and workspace navigation never collide.
+    // On mobile full-screen search route, keep search mounted on the stack when
+    // jumping to a thread/member so Back returns to the search page & results.
+    final targetContext = keepRouteOnThreadJump ? context : nav.context;
+    if (!keepRouteOnThreadJump) {
+      nav.pop();
+    }
     await openResolvedForumLinkWithContainer(
-      parentContext,
+      targetContext,
       container,
       target,
       mode: mode,
@@ -482,7 +512,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       setState(() {
         _localResult = res;
         _localLoading = false;
-        _selectedLocalIdx = 0;
+        _selectedLocalIdx = null;
       });
     } catch (_) {
       if (!mounted || gen != _localGeneration) return;
@@ -770,6 +800,8 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
 
   bool _handleGlobalEscape() {
     if (!mounted) return false;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return false;
     if (_track == UnifiedSearchTrack.ai && _aiSourcesDrawerOpen) {
       setState(() => _aiSourcesDrawerOpen = false);
       return true;
@@ -834,7 +866,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         : (hit.page != null && hit.page! > 1
               ? PageNumber(hit.page!)
               : const PageNumber(1));
-    nav.pop();
+    if (widget.isDialog) {
+      nav.pop();
+    }
     widget.onOpenThread(
       ThreadSelection(
         threadId: tid,
@@ -847,7 +881,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
 
   void _openRemoteThread(ThreadSummary thread, {bool openReplies = false}) {
     unawaited(HapticFeedback.selectionClick());
-    Navigator.of(context).pop();
+    if (widget.isDialog) {
+      Navigator.of(context).pop();
+    }
     widget.onOpenThread(
       ThreadSelection(
         threadId: thread.id,
@@ -869,7 +905,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   Future<void> _openRemotePostHit(ForumSearchPostHit hit) async {
     unawaited(HapticFeedback.selectionClick());
     if (hit.threadId != null && hit.threadId!.isNotEmpty) {
-      Navigator.of(context).pop();
+      if (widget.isDialog) {
+        Navigator.of(context).pop();
+      }
       widget.onOpenThread(
         ThreadSelection(
           threadId: hit.threadId!,
@@ -888,7 +926,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       if (!mounted) return;
       setState(() => _resolvingPid = null);
       if (resolved != null && resolved.threadId.isNotEmpty) {
-        Navigator.of(context).pop();
+        if (widget.isDialog) {
+          Navigator.of(context).pop();
+        }
         widget.onOpenThread(
           ThreadSelection(
             threadId: resolved.threadId,
@@ -954,19 +994,29 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     if (_track != UnifiedSearchTrack.local) return;
     final items = _visibleLocalHits();
     if (items.isEmpty) return;
+    if (!_surfaceFocus.hasPrimaryFocus) {
+      _surfaceFocus.requestFocus();
+    }
     setState(() {
-      _selectedLocalIdx = (_selectedLocalIdx + delta).clamp(
-        0,
-        items.length - 1,
-      );
+      final cur = _selectedLocalIdx;
+      if (cur == null) {
+        _selectedLocalIdx = delta >= 0 ? 0 : items.length - 1;
+      } else {
+        _selectedLocalIdx = (cur + delta).clamp(0, items.length - 1);
+      }
     });
   }
 
+  void _activateSelectedLocalHit() {
+    if (_track != UnifiedSearchTrack.local) return;
+    final sel = _selectedLocalIdx;
+    if (sel == null) return;
+    final items = _visibleLocalHits();
+    if (sel < 0 || sel >= items.length) return;
+    _openLocalHit(items[sel]);
+  }
+
   void _activateCurrentOrSubmit() {
-    if (_pastedForumLink != null) {
-      unawaited(_openPastedForumLink(mode: ForumLinkOpenMode.direct));
-      return;
-    }
     if (_track == UnifiedSearchTrack.remote) {
       if (ref.read(forumAdapterProvider) is SearchForumAdapter &&
           _queryCtrl.text.trim().isNotEmpty) {
@@ -974,15 +1024,10 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       }
       return;
     }
-    final items = _visibleLocalHits();
-    if (items.isNotEmpty) {
-      final idx = _selectedLocalIdx.clamp(0, items.length - 1);
-      _openLocalHit(items[idx]);
-      return;
-    }
-    if (_queryCtrl.text.trim().isNotEmpty &&
-        ref.read(forumAdapterProvider) is SearchForumAdapter) {
-      _jumpToRemoteWithCurrentQuery();
+    if (_track == UnifiedSearchTrack.local) {
+      _localDebounce?.cancel();
+      unawaited(_runLocalSearch(_queryCtrl.text));
+      _surfaceFocus.requestFocus();
     }
   }
 
@@ -1026,89 +1071,97 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
             _moveLocalSelection(1),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
             _moveLocalSelection(-1),
+        if (!_inputFocus.hasFocus && _selectedLocalIdx != null)
+          const SingleActivator(LogicalKeyboardKey.enter):
+              _activateSelectedLocalHit,
         const SingleActivator(LogicalKeyboardKey.escape): _handleEscapeKey,
       },
-      child: ColoredBox(
-        color: tokens.bgCanvas,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            if (_track == UnifiedSearchTrack.ai)
-              _buildAiHeaderBar(
-                tokens,
-                type,
-                aiTask: aiTask,
-                aiRunning: aiRunning,
-              )
-            else
-              _buildHeaderBar(tokens, type, supportsRemote: supportsRemote),
-            if (_track != UnifiedSearchTrack.ai && _pastedForumLink != null)
-              _buildPastedForumLinkBanner(tokens, type, _pastedForumLink!),
-            _buildTrackTabs(
-              tokens,
-              type,
-              localCount: localCount,
-              remoteCount: remoteCount,
-              supportsRemote: supportsRemote,
-              aiRunning: aiRunning,
-              aiUnread: aiUnread,
-            ),
-            if (_track == UnifiedSearchTrack.local) ...<Widget>[
-              _buildLocalScopeBar(tokens, type),
-              Expanded(
-                child: _buildLocalBody(
+      child: Focus(
+        focusNode: _surfaceFocus,
+        child: ColoredBox(
+          color: tokens.bgCanvas,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              if (_track == UnifiedSearchTrack.ai)
+                _buildAiHeaderBar(
                   tokens,
                   type,
-                  query: q,
-                  supportsRemote: supportsRemote,
-                ),
+                  aiTask: aiTask,
+                  aiRunning: aiRunning,
+                )
+              else
+                _buildHeaderBar(tokens, type, supportsRemote: supportsRemote),
+              if (_track != UnifiedSearchTrack.ai && _pastedForumLink != null)
+                _buildPastedForumLinkBanner(tokens, type, _pastedForumLink!),
+              _buildTrackTabs(
+                tokens,
+                type,
+                localCount: localCount,
+                remoteCount: remoteCount,
+                supportsRemote: supportsRemote,
+                aiRunning: aiRunning,
+                aiUnread: aiUnread,
               ),
-            ] else if (_track == UnifiedSearchTrack.ai) ...<Widget>[
-              _buildBoardScopeStrip(tokens, type, accentAi: true),
-              Expanded(
-                child: AiSearchTrackView(
-                  draftController: _aiDraftCtrl,
-                  draftFocus: _aiDraftFocus,
-                  activeSession: _aiActiveSession,
-                  history: _aiHistory,
-                  includeRemote: _aiIncludeRemote,
-                  scopedBoardIds: _scopedBoardIdsForAi(),
-                  externalNotice: _aiStartNotice,
-                  onDismissExternalNotice: () =>
-                      setState(() => _aiStartNotice = null),
-                  onToggleIncludeRemote: _setAiIncludeRemote,
-                  onSelectHistorySession: (art) {
-                    setState(() {
-                      _aiActiveSession = art;
-                      _aiDockedCitation = null;
-                      _aiSourcesDrawerOpen = false;
-                      _aiStartNotice = null;
-                    });
-                    _syncAiSearchSheetVisibility();
-                  },
-                  onDeleteHistorySession: (art) =>
-                      unawaited(_deleteAiHistorySession(art)),
-                  onClearHistory: () => unawaited(_clearAiHistory()),
-                  onNewSession: _startNewAiSession,
-                  onOpenThread: widget.onOpenThread,
-                  onDismissSurface: () => Navigator.of(context).pop(),
-                  dockedCitation: _aiDockedCitation,
-                  onUpdateDockedCitation: (c) =>
-                      setState(() => _aiDockedCitation = c),
-                  sourcesDrawerOpen: _aiSourcesDrawerOpen,
-                  onToggleSourcesDrawer: (open) =>
-                      setState(() => _aiSourcesDrawerOpen = open),
-                  isDialog: widget.isDialog,
-                  providerBuilder: widget.providerBuilder,
+              if (_track == UnifiedSearchTrack.local) ...<Widget>[
+                _buildLocalScopeBar(tokens, type),
+                Expanded(
+                  child: _buildLocalBody(
+                    tokens,
+                    type,
+                    query: q,
+                    supportsRemote: supportsRemote,
+                  ),
                 ),
-              ),
-            ] else ...<Widget>[
-              _buildRemoteFilterBar(tokens, type),
-              Expanded(child: _buildRemoteBody(tokens, type, query: q)),
+              ] else if (_track == UnifiedSearchTrack.ai) ...<Widget>[
+                _buildBoardScopeStrip(tokens, type, accentAi: true),
+                Expanded(
+                  child: AiSearchTrackView(
+                    draftController: _aiDraftCtrl,
+                    draftFocus: _aiDraftFocus,
+                    activeSession: _aiActiveSession,
+                    history: _aiHistory,
+                    includeRemote: _aiIncludeRemote,
+                    scopedBoardIds: _scopedBoardIdsForAi(),
+                    externalNotice: _aiStartNotice,
+                    onDismissExternalNotice: () =>
+                        setState(() => _aiStartNotice = null),
+                    onToggleIncludeRemote: _setAiIncludeRemote,
+                    onSelectHistorySession: (art) {
+                      setState(() {
+                        _aiActiveSession = art;
+                        _aiDockedCitation = null;
+                        _aiSourcesDrawerOpen = false;
+                        _aiStartNotice = null;
+                      });
+                      _syncAiSearchSheetVisibility();
+                    },
+                    onDeleteHistorySession: (art) =>
+                        unawaited(_deleteAiHistorySession(art)),
+                    onClearHistory: () => unawaited(_clearAiHistory()),
+                    onNewSession: _startNewAiSession,
+                    onOpenThread: widget.onOpenThread,
+                    onDismissSurface: widget.isDialog
+                        ? () => Navigator.of(context).pop()
+                        : () {},
+                    dockedCitation: _aiDockedCitation,
+                    onUpdateDockedCitation: (c) =>
+                        setState(() => _aiDockedCitation = c),
+                    sourcesDrawerOpen: _aiSourcesDrawerOpen,
+                    onToggleSourcesDrawer: (open) =>
+                        setState(() => _aiSourcesDrawerOpen = open),
+                    isDialog: widget.isDialog,
+                    providerBuilder: widget.providerBuilder,
+                  ),
+                ),
+              ] else ...<Widget>[
+                _buildRemoteFilterBar(tokens, type),
+                Expanded(child: _buildRemoteBody(tokens, type, query: q)),
+              ],
+              if (widget.isDialog)
+                _buildDesktopFooter(tokens, type, aiRunning: aiRunning),
             ],
-            if (widget.isDialog)
-              _buildDesktopFooter(tokens, type, aiRunning: aiRunning),
-          ],
+          ),
         ),
       ),
     );
@@ -1405,7 +1458,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                 ),
               ),
               Text(
-                'Enter 直达',
+                '点击直达',
                 style: type.metaMono.copyWith(
                   fontSize: 10.5,
                   color: tokens.accentPrimary,
@@ -1465,7 +1518,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
           onPressed: () =>
               unawaited(_openPastedForumLink(mode: ForumLinkOpenMode.direct)),
           child: Text(
-            stackActions ? '直达 ↵' : '直达打开 ↵',
+            stackActions ? '直达' : '直达打开',
             style: type.uiLabel.copyWith(
               fontSize: 12,
               fontWeight: FontWeight.w600,
@@ -2665,7 +2718,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
           onTrailingTap: () {
             setState(() {
               _localCategory = cat;
-              _selectedLocalIdx = 0;
+              _selectedLocalIdx = null;
             });
             unawaited(_runLocalSearch(query));
           },
@@ -3506,7 +3559,8 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     required bool aiRunning,
   }) {
     final enterHint = switch (_track) {
-      UnifiedSearchTrack.local => '打开命中',
+      UnifiedSearchTrack.local =>
+        (!_inputFocus.hasFocus && _selectedLocalIdx != null) ? '打开选中' : '立即检索',
       UnifiedSearchTrack.ai => '发送提问',
       UnifiedSearchTrack.remote => '发起 search.php',
     };

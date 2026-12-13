@@ -429,8 +429,14 @@ void main() {
         findsOneWidget,
       );
 
-      // Submit (Enter) opens directly into the thread at page 2.
+      // Submit (Enter) in search box does NOT jump directly; user taps explicit button.
       await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(searchOpened, isNull);
+      await tester.tap(
+        find.byKey(const Key('unified_search_forum_link_open_btn')),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
       expect(searchOpened?.threadId, '3475706');

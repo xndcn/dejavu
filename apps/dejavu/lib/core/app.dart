@@ -126,9 +126,10 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
   bool _cheatsheetOpen = false;
   bool _unifiedSearchOpen = false;
   int _unifiedSearchOpenGen = 0;
+  Route<void>? _unifiedSearchRoute;
+  Route<dynamic>? _topNonPopupRoute;
   late final GlobalSearchLauncher _searchLauncher;
   late final ForumLinkNavigationHandle _linkNavHandle;
-
   void _openCommandPalette() {
     if (widget.onOpenCommandPalette != null) {
       widget.onOpenCommandPalette!();
@@ -161,7 +162,9 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     final nav = _rootNavKey.currentState;
     final navContext = _rootNavKey.currentContext;
     if (nav == null || navContext == null) return;
+    final searchOnTop = _unifiedSearchRoute?.isCurrent ?? false;
     if (_unifiedSearchOpen &&
+        searchOnTop &&
         initialQuery.isEmpty &&
         !startInAi &&
         !startInRemote &&
@@ -169,7 +172,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
       nav.maybePop();
       return;
     }
-    if (_unifiedSearchOpen) {
+    if (_unifiedSearchOpen && searchOnTop) {
       nav.pop();
     }
     final openGen = ++_unifiedSearchOpenGen;
@@ -179,23 +182,92 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         : (startInRemote
               ? UnifiedSearchTrack.remote
               : UnifiedSearchTrack.local);
+    final launchArgs = UnifiedSearchLaunchArgs(
+      initialQuery: initialQuery,
+      initialTrack: initialTrack,
+      initialLocalCategory: initialCategory,
+      initialBoardId: boardId,
+      initialIncludeRemote: initialIncludeRemote,
+      initialAiArtifactId: initialAiArtifactId,
+    );
+    final route = UnifiedSearchSurface.createRoute(
+      navContext,
+      onOpenThread: _openThreadFromSearch,
+      launchArgs: launchArgs,
+    );
+    _unifiedSearchRoute = route;
     unawaited(
-      UnifiedSearchSurface.open(
-        navContext,
-        launchArgs: UnifiedSearchLaunchArgs(
-          initialQuery: initialQuery,
-          initialTrack: initialTrack,
-          initialLocalCategory: initialCategory,
-          initialBoardId: boardId,
-          initialIncludeRemote: initialIncludeRemote,
-          initialAiArtifactId: initialAiArtifactId,
-        ),
-        onOpenThread: _openThreadFromSearch,
-      ).whenComplete(() {
+      nav.push<void>(route).whenComplete(() {
         if (_unifiedSearchOpenGen == openGen) {
           _unifiedSearchOpen = false;
+          _unifiedSearchRoute = null;
         }
       }),
+    );
+  }
+
+  void _pushMobileThread(ThreadSelection selection) {
+    final nav = _rootNavKey.currentState;
+    if (nav != null && (_unifiedSearchRoute?.isActive ?? false)) {
+      // Push directly onto the root Navigator above the active mobile search
+      // route so pressing Back returns cleanly to the preserved search page
+      // (including nested thread -> thread hops started from search).
+      unawaited(
+        nav.push<void>(
+          MaterialPageRoute<void>(
+            settings: RouteSettings(
+              name: 'thread',
+              arguments: selection.threadId,
+            ),
+            builder: (ctx) => _buildMobileThreadRoute(ctx, selection),
+          ),
+        ),
+      );
+      return;
+    }
+    unawaited(_router.push('/thread/${selection.threadId}', extra: selection));
+  }
+
+  Widget _buildMobileThreadRoute(
+    BuildContext context,
+    ThreadSelection selection,
+  ) {
+    return HudRouteBackScope(
+      child: Scaffold(
+        body: ThreadReaderPane(
+          selection: selection,
+          isWide: false,
+          onOpenMemberTopics: (source) =>
+              _openMemberTopics(source, inDesktopPane: false),
+          onOpenAppearanceSettings: (tab) =>
+              _openMobileAppearanceSettings(context, tab),
+          onOpenCollections: (intent) =>
+              _openMobileCollections(context, intent),
+          onBack: () {
+            final nav = Navigator.of(context);
+            if (nav.canPop()) {
+              nav.pop();
+            } else if (_router.canPop()) {
+              _router.pop();
+            } else {
+              _router.go('/');
+            }
+          },
+          onOpenAiSummary: () => _openMobileAiSheet(context, selection),
+          onOpenAiQa: () => _openMobileAiSheet(
+            context,
+            selection,
+            initialTab: AiStudioTab.qa,
+          ),
+          onAskFloor: (post) => _openMobileAiSheet(
+            context,
+            selection,
+            initialTab: AiStudioTab.qa,
+            focusedPost: post,
+          ),
+          onOpenThread: _pushMobileThread,
+        ),
+      ),
     );
   }
 
@@ -210,9 +282,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
       ref.read(selectedThreadProvider.notifier).select(selection);
       ref.read(activeNavTabProvider.notifier).set(0);
     } else {
-      unawaited(
-        _router.push('/thread/${selection.threadId}', extra: selection),
-      );
+      _pushMobileThread(selection);
     }
   }
 
@@ -232,9 +302,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
       ref.read(selectedThreadProvider.notifier).select(selection);
       ref.read(activeNavTabProvider.notifier).set(0);
     } else {
-      unawaited(
-        _router.push('/thread/${selection.threadId}', extra: selection),
-      );
+      _pushMobileThread(selection);
     }
   }
 
@@ -294,12 +362,29 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     onTopRouteChanged: _handleTopRouteChanged,
   );
 
+  String? _activeMobileThreadId() {
+    final top = _topNonPopupRoute;
+    if (top != null) {
+      if (top.settings.name == 'thread' && top.settings.arguments is String) {
+        return top.settings.arguments! as String;
+      }
+      if (top.settings.name != 'thread') {
+        return null;
+      }
+    }
+    final location = _currentRouteLocation();
+    if (location.startsWith('/thread/')) {
+      return location.substring('/thread/'.length);
+    }
+    return null;
+  }
+
   void _handleTopRouteChanged(Route<dynamic> topRoute) {
     if (!mounted) return;
     if (topRoute is PopupRoute) return;
-    final location = _currentRouteLocation();
-    final onThread = location.startsWith('/thread/');
-    final threadId = onThread ? location.substring('/thread/'.length) : null;
+    _topNonPopupRoute = topRoute;
+    final threadId = _activeMobileThreadId();
+    final onThread = threadId != null;
     ref
         .read(aiTaskOrchestratorProvider.notifier)
         .setThreadRouteState(
@@ -311,7 +396,10 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
   }
 
   bool _hasModalOverlay() {
-    if (_paletteOpen || _cheatsheetOpen || _unifiedSearchOpen) return true;
+    if (_paletteOpen || _cheatsheetOpen) return true;
+    if (_unifiedSearchOpen && (_unifiedSearchRoute?.isCurrent ?? false)) {
+      return true;
+    }
     return _rootNavKey.currentState?.canPop() ?? false;
   }
 
@@ -333,6 +421,10 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
 
   void _returnToWorkspace() {
     _dismissTopModals();
+    final nav = _rootNavKey.currentState;
+    if (nav != null) {
+      nav.popUntil((route) => route.isFirst);
+    }
     while (_router.canPop()) {
       _router.pop();
     }
@@ -367,9 +459,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
               ref.read(activeNavTabProvider.notifier).set(0);
               ref.read(selectedThreadProvider.notifier).select(selection);
             } else {
-              unawaited(
-                _router.push('/thread/${selection.threadId}', extra: selection),
-              );
+              _pushMobileThread(selection);
             }
           },
           onOpenSettings: () {
@@ -407,8 +497,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
             );
         ref.read(aiSidePaneOpenProvider.notifier).set(true);
       } else {
-        final currentPath = _currentRouteLocation();
-        final alreadyOnThread = currentPath == '/thread/$tid';
+        final alreadyOnThread = _activeMobileThreadId() == tid;
         final sheetAlreadyOpen =
             ref.read(mobileThreadAiSheetOpenProvider) == tid;
         final mobileSelection = ThreadSelection(
@@ -451,7 +540,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                   startInQa: task.targetRoute.openQaTab,
                 ),
               );
-          unawaited(_router.push('/thread/$tid', extra: mobileSelection));
+          _pushMobileThread(mobileSelection);
         }
       }
       return;
@@ -576,44 +665,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
             final selection = extra is ThreadSelection
                 ? extra
                 : ThreadSelection(threadId: id, locator: const PageNumber(1));
-            return HudRouteBackScope(
-              child: Scaffold(
-                body: ThreadReaderPane(
-                  selection: selection,
-                  isWide: false,
-                  onOpenMemberTopics: (source) =>
-                      _openMemberTopics(source, inDesktopPane: false),
-                  onOpenAppearanceSettings: (tab) =>
-                      _openMobileAppearanceSettings(context, tab),
-                  onOpenCollections: (intent) =>
-                      _openMobileCollections(context, intent),
-                  onBack: () {
-                    if (_router.canPop()) {
-                      _router.pop();
-                    } else {
-                      _router.go('/');
-                    }
-                  },
-                  onOpenAiSummary: () => _openMobileAiSheet(context, selection),
-                  onOpenAiQa: () => _openMobileAiSheet(
-                    context,
-                    selection,
-                    initialTab: AiStudioTab.qa,
-                  ),
-                  onAskFloor: (post) => _openMobileAiSheet(
-                    context,
-                    selection,
-                    initialTab: AiStudioTab.qa,
-                    focusedPost: post,
-                  ),
-                  onOpenThread: (next) {
-                    unawaited(
-                      _router.push('/thread/${next.threadId}', extra: next),
-                    );
-                  },
-                ),
-              ),
-            );
+            return _buildMobileThreadRoute(context, selection);
           },
         ),
       ],
@@ -718,9 +770,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
               ref.read(aiSidePaneOpenProvider.notifier).set(true);
             }
           } else {
-            unawaited(
-              _router.push('/thread/${selection.threadId}', extra: selection),
-            );
+            _pushMobileThread(selection);
           }
         },
       );
@@ -765,11 +815,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
           builder: (routeCtx) => Scaffold(
             body: CollectionsPage(
               onBack: () => Navigator.of(routeCtx).maybePop(),
-              onOpenThread: (next) {
-                unawaited(
-                  _router.push('/thread/${next.threadId}', extra: next),
-                );
-              },
+              onOpenThread: _pushMobileThread,
             ),
           ),
         ),
@@ -787,6 +833,30 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
               ctx,
               member: member,
               onBack: desktopNav.pop,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    final nav = _rootNavKey.currentState;
+    if (nav != null && (_unifiedSearchRoute?.isActive ?? false)) {
+      unawaited(
+        nav.push<void>(
+          MaterialPageRoute<void>(
+            builder: (ctx) => Scaffold(
+              body: _feedPane(
+                false,
+                member: member,
+                onBack: () {
+                  final localNav = Navigator.of(ctx);
+                  if (localNav.canPop()) {
+                    localNav.pop();
+                  } else {
+                    _router.go('/');
+                  }
+                },
+              ),
             ),
           ),
         ),
@@ -1088,7 +1158,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                               },
                               onOpenSettings: () {
                                 Navigator.of(ctx).pop();
-                                if (_router.canPop()) _router.pop();
+                                _returnToWorkspace();
                                 ref
                                     .read(meWorkspaceSectionProvider.notifier)
                                     .set(MeWorkspaceSection.ai);
@@ -1129,16 +1199,13 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         if (ref.read(mobileThreadAiSheetOpenProvider) == selection.threadId) {
           ref.read(mobileThreadAiSheetOpenProvider.notifier).set(null);
         }
-        final location = _currentRouteLocation();
-        final onThread = location.startsWith('/thread/');
-        final topThreadId = onThread
-            ? location.substring('/thread/'.length)
-            : selection.threadId;
+        final activeTid = _activeMobileThreadId();
+        final onThread = activeTid != null;
         ref
             .read(aiTaskOrchestratorProvider.notifier)
             .setThreadRouteState(
               onThreadRoute: onThread,
-              mobileThreadId: topThreadId,
+              mobileThreadId: activeTid ?? selection.threadId,
               sheetOpen: false,
             );
       }),
