@@ -512,6 +512,35 @@ void main() {
     expect(deltaMid, lessThan(deltaTop - 10));
     await snap('02_xuanPaper_parallax_mid');
 
+    // 2b. Scrub the right-edge breathing rail downward to browse deep into the
+    // tall image (tests live accent thumb + % whisper readout + Mode B handoff)
+    final firstScrubber = find.descendant(
+      of: firstPostImage,
+      matching: find.byKey(const Key('reader_tall_image_rail_scrubber')),
+    );
+    expect(firstScrubber, findsOneWidget);
+    final scrubRect = tester.getRect(firstScrubber);
+    final scrubGesture = await tester.startGesture(
+      Offset(scrubRect.center.dx, scrubRect.top + 30),
+    );
+    await scrubGesture.moveBy(const Offset(0, 220));
+    await settle(220);
+    final deltaScrubbing =
+        tester.getTopLeft(firstInner).dy - tester.getTopLeft(firstSlot).dy;
+    debugPrint('TALL_WT_DELTA_SCRUB:$deltaScrubbing');
+    expect(deltaScrubbing, lessThan(deltaMid - 200));
+    await snap('02b_xuanPaper_rail_scrubbing_active');
+    await scrubGesture.up();
+    await settle(250);
+    // Mode B incremental handoff: continuing to scroll down smoothly extends
+    // from the scrubbed position instead of snapping back.
+    await tester.drag(scrollView, const Offset(0, -60));
+    await settle(250);
+    final deltaAfterHandoff =
+        tester.getTopLeft(firstInner).dy - tester.getTopLeft(firstSlot).dy;
+    debugPrint('TALL_WT_DELTA_HANDOFF:$deltaAfterHandoff');
+    expect(deltaAfterHandoff, lessThan(deltaScrubbing));
+
     // Verify no overlap between "展开长图" and "加载原图" if both visible
     final expandBtn = find
         .descendant(of: firstPostImage, matching: find.text('展开长图'))
@@ -526,8 +555,6 @@ void main() {
         isFalse,
       );
     }
-
-    // 3. Tap image body -> Hero flight opens ImageGalleryPage cleanly, then pop back
     final tapPoint = tester.getTopLeft(firstSlot) + const Offset(80, 120);
     await tester.tapAt(tapPoint);
     await settle(500);

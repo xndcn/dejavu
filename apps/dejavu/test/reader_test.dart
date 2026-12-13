@@ -2422,6 +2422,53 @@ void main() {
     expect(reducedMotion.alignmentY, -1.0);
   });
 
+  test(
+    'computeTallImageHandoffOffset continues smoothly from scrubbed position',
+    () {
+      // User scrubbed to -620px when parallax was -60px.
+      // Continuing to scroll down moves parallax to -110px (delta = -50px) ->
+      // image smoothly continues to -670px without snapping back.
+      expect(
+        computeTallImageHandoffOffset(
+          handoffBaseOffset: -620,
+          handoffParallaxAnchor: -60,
+          currentParallaxOffset: -110,
+          excess: 960,
+        ),
+        closeTo(-670, 0.01),
+      );
+      // Scrolling up reverses delta (+40px) -> -580px.
+      expect(
+        computeTallImageHandoffOffset(
+          handoffBaseOffset: -620,
+          handoffParallaxAnchor: -60,
+          currentParallaxOffset: -20,
+          excess: 960,
+        ),
+        closeTo(-580, 0.01),
+      );
+      // Clamped strictly within [-excess, 0].
+      expect(
+        computeTallImageHandoffOffset(
+          handoffBaseOffset: -940,
+          handoffParallaxAnchor: -60,
+          currentParallaxOffset: -140,
+          excess: 960,
+        ),
+        closeTo(-960, 0.01),
+      );
+      expect(
+        computeTallImageHandoffOffset(
+          handoffBaseOffset: -10,
+          handoffParallaxAnchor: -80,
+          currentParallaxOffset: 0,
+          excess: 960,
+        ),
+        closeTo(0, 0.01),
+      );
+    },
+  );
+
   testWidgets(
     'collapsed tall image applies paint-phase forward parallax and respects reduced motion',
     (tester) async {
@@ -2511,6 +2558,34 @@ void main() {
       final midDelta = tester.getTopLeft(inner).dy - tester.getTopLeft(slot).dy;
       expect(midDelta, lessThan(-20));
 
+      // Dragging the right-edge scrubber scrolls the tall image across its
+      // full 0..100% range without moving the outer scroll position, and Mode B
+      // incremental handoff continues smoothly from the scrubbed position when
+      // the user resumes page scrolling.
+      final scrubber = find.byKey(const Key('reader_tall_image_rail_scrubber'));
+      expect(scrubber, findsOneWidget);
+      final scrollBeforeDrag = scroll.offset;
+      final scrubRect = tester.getRect(scrubber);
+      final gesture = await tester.startGesture(
+        Offset(scrubRect.center.dx, scrubRect.top + 30),
+      );
+      await gesture.moveBy(const Offset(0, 220));
+      await tester.pump();
+      final scrubbedDelta =
+          tester.getTopLeft(inner).dy - tester.getTopLeft(slot).dy;
+      expect(scrubbedDelta, lessThan(-400));
+      expect(scroll.offset, closeTo(scrollBeforeDrag, 0.5));
+      await gesture.up();
+      await tester.pump();
+
+      // Resume scrolling down: Mode B handoff continues from scrubbedDelta
+      // rather than snapping back to midDelta.
+      scroll.jumpTo(650);
+      await tester.pump();
+      final handoffDelta =
+          tester.getTopLeft(inner).dy - tester.getTopLeft(slot).dy;
+      expect(handoffDelta, lessThan(scrubbedDelta - 5));
+
       // Tapping expand unfolds smoothly back to delta = 0 at full height.
       await tester.tap(find.text('展开长图'));
       await tester.pumpAndSettle();
@@ -2537,6 +2612,8 @@ void main() {
         tester.getTopLeft(inner).dy - tester.getTopLeft(slot).dy,
         closeTo(0, 0.5),
       );
+      // Let the 620ms scroll-breath timer settle cleanly before test teardown.
+      await tester.pump(const Duration(milliseconds: 700));
     },
   );
 

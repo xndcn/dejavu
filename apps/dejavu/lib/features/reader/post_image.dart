@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -150,14 +151,135 @@ computeTallImageParallax({
   );
 }
 
-class _PostImageState extends State<PostImage>
-    with SingleTickerProviderStateMixin {
+/// Pure helper for Mode B (incremental handoff): after a user scrubs the
+/// edge rail and releases at [handoffBaseOffset] (while the underlying
+/// viewport parallax was [handoffParallaxAnchor]), subsequent scrolling
+/// smoothly adds `(currentParallaxOffset - handoffParallaxAnchor)` clamped to
+/// `[-excess, 0]` so the image never snaps back.
+@visibleForTesting
+double computeTallImageHandoffOffset({
+  required double handoffBaseOffset,
+  required double handoffParallaxAnchor,
+  required double currentParallaxOffset,
+  required double excess,
+}) {
+  if (excess <= 0.5) return 0.0;
+  final delta = currentParallaxOffset - handoffParallaxAnchor;
+  return (handoffBaseOffset + delta).clamp(-excess, 0.0).toDouble();
+}
+
+/// Lightweight paint-only state for the interactive right-edge breathing rail
+/// on collapsed tall images. Lives outside `setState` so 60/120fps scrubbing
+/// and scroll-wake animations trigger zero widget rebuilds.
+class _TallImageScrubController extends ChangeNotifier {
+  bool dragging = false;
+  bool hovered = false;
+  bool scrolling = false;
+  bool manualActive = false;
+  double manualOffset = 0.0;
+  double handoffAnchorParallax = 0.0;
+  double handoffBaseOffset = 0.0;
+  int _lastEdgeHit = 0; // -1 = top, 1 = bottom, 0 = middle
+
+  void beginDrag(double initialOffset) {
+    dragging = true;
+    manualActive = true;
+    manualOffset = initialOffset;
+    _lastEdgeHit = 0;
+    notifyListeners();
+  }
+
+  void updateDrag(double nextOffset, double excess) {
+    final clamped = nextOffset.clamp(-excess, 0.0).toDouble();
+    final edge = clamped >= -0.5 ? -1 : (clamped <= -excess + 0.5 ? 1 : 0);
+    if (edge != 0 && edge != _lastEdgeHit) {
+      _lastEdgeHit = edge;
+      unawaited(HapticFeedback.selectionClick());
+    } else if (edge == 0) {
+      _lastEdgeHit = 0;
+    }
+    if ((clamped - manualOffset).abs() < 0.05) return;
+    manualOffset = clamped;
+    notifyListeners();
+  }
+
+  void endDrag(double currentParallaxOffset) {
+    if (!dragging) return;
+    dragging = false;
+    handoffAnchorParallax = currentParallaxOffset;
+    handoffBaseOffset = manualOffset;
+    notifyListeners();
+  }
+
+  void setHovered(bool value) {
+    if (hovered == value) return;
+    hovered = value;
+    notifyListeners();
+  }
+
+  void setScrolling(bool value) {
+    if (scrolling == value) return;
+    scrolling = value;
+    notifyListeners();
+  }
+
+  void clearManual() {
+    final changed =
+        dragging ||
+        manualActive ||
+        manualOffset != 0.0 ||
+        handoffAnchorParallax != 0.0 ||
+        handoffBaseOffset != 0.0;
+    dragging = false;
+    manualActive = false;
+    manualOffset = 0.0;
+    handoffAnchorParallax = 0.0;
+    handoffBaseOffset = 0.0;
+    _lastEdgeHit = 0;
+    if (changed) notifyListeners();
+  }
+
+  double resolveEffectiveOffset({
+    required double parallaxOffset,
+    required double excess,
+    required bool offscreen,
+  }) {
+    if (excess <= 0.5) return 0.0;
+    if (dragging) return manualOffset.clamp(-excess, 0.0).toDouble();
+    if (manualActive && offscreen) {
+      // Reset quietly once the entire image scrolls offscreen so returning
+      // later greets the user with clean parallax again.
+      manualActive = false;
+      manualOffset = 0.0;
+      handoffAnchorParallax = 0.0;
+      handoffBaseOffset = 0.0;
+      return parallaxOffset;
+    }
+    if (manualActive) {
+      return computeTallImageHandoffOffset(
+        handoffBaseOffset: handoffBaseOffset,
+        handoffParallaxAnchor: handoffAnchorParallax,
+        currentParallaxOffset: parallaxOffset,
+        excess: excess,
+      );
+    }
+    return parallaxOffset;
+  }
+}
+
+class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
   final _slot = GlobalKey();
   final _end = GlobalKey();
   final _previewPixels = GlobalKey();
   final _originalPixels = GlobalKey();
+  final _scrub = _TallImageScrubController();
   late final AnimationController _expandController;
   late final CurvedAnimation _expandAnimation;
+  late final AnimationController _railEmphasisController;
+  late final CurvedAnimation _railEmphasis;
+  late final AnimationController _railBreathController;
+  late final CurvedAnimation _railBreath;
+  Timer? _scrollBreathTimer;
   late ForumImageSource _source;
   ValueListenable<ImageTransfer>? _full, _thumb;
   ScrollPosition? _position;
@@ -171,7 +293,11 @@ class _PostImageState extends State<PostImage>
   double _width = 0;
   double _parallaxOffsetAtExpand = 0;
   double _lastParallaxOffset = 0;
+  bool _grabbedThumb = false;
+  double _dragStartLocalY = 0;
+  double _dragStartThumbTop = 0;
   Listenable? _parallaxRepaint;
+  Listenable? _chromeRepaint;
   ForumImageStore? get _store => widget.environment?.store;
   ImageTransfer? get _transfer => _full?.value;
 
@@ -186,8 +312,80 @@ class _PostImageState extends State<PostImage>
       parent: _expandController,
       curve: DejavuMotion.standardCurve,
     );
-    _parallaxRepaint = _expandAnimation;
+    _railEmphasisController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 170),
+    );
+    _railEmphasis = CurvedAnimation(
+      parent: _railEmphasisController,
+      curve: Curves.easeOutCubic,
+    );
+    _railBreathController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+    );
+    _railBreath = CurvedAnimation(
+      parent: _railBreathController,
+      curve: Curves.easeOutCubic,
+    );
+    _rebuildRepaintListenables();
     _bind();
+  }
+
+  void _rebuildRepaintListenables() {
+    final pos = _position;
+    _parallaxRepaint = pos == null
+        ? Listenable.merge([_expandAnimation, _scrub])
+        : Listenable.merge([pos, _expandAnimation, _scrub]);
+    _chromeRepaint = pos == null
+        ? Listenable.merge([
+            _expandAnimation,
+            _scrub,
+            _railEmphasis,
+            _railBreath,
+          ])
+        : Listenable.merge([
+            pos,
+            _expandAnimation,
+            _scrub,
+            _railEmphasis,
+            _railBreath,
+          ]);
+  }
+
+  void _onScrollActivity() {
+    _scheduleVisibility();
+    if (_expanded || _expandedHeight <= PostImage.maxInlineHeight) return;
+    final disable = mounted && MediaQuery.disableAnimationsOf(context);
+    _scrub.setScrolling(true);
+    if (disable) {
+      _railBreathController.value = 1.0;
+    } else if (_railBreathController.status != AnimationStatus.forward &&
+        _railBreathController.value < 1.0) {
+      unawaited(_railBreathController.forward());
+    }
+    _scrollBreathTimer?.cancel();
+    _scrollBreathTimer = Timer(const Duration(milliseconds: 620), () {
+      if (!mounted) return;
+      _scrub.setScrolling(false);
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _railBreathController.value = 0.0;
+      } else {
+        unawaited(_railBreathController.reverse());
+      }
+    });
+  }
+
+  void _syncRailEmphasis() {
+    final active = _scrub.hovered || _scrub.dragging;
+    final disable = mounted && MediaQuery.disableAnimationsOf(context);
+    if (disable) {
+      _railEmphasisController.value = active ? 1.0 : 0.0;
+    } else if (active) {
+      unawaited(_railEmphasisController.forward());
+    } else {
+      unawaited(_railEmphasisController.reverse());
+    }
   }
 
   void _bind() {
@@ -230,11 +428,9 @@ class _PostImageState extends State<PostImage>
     super.didChangeDependencies();
     final position = Scrollable.maybeOf(context)?.position;
     if (position != _position) {
-      _position?.removeListener(_scheduleVisibility);
-      _position = position?..addListener(_scheduleVisibility);
-      _parallaxRepaint = position == null
-          ? _expandAnimation
-          : Listenable.merge([position, _expandAnimation]);
+      _position?.removeListener(_onScrollActivity);
+      _position = position?..addListener(_onScrollActivity);
+      _rebuildRepaintListenables();
     }
     _scheduleVisibility();
   }
@@ -254,7 +450,10 @@ class _PostImageState extends State<PostImage>
       _info = null;
       _attemptedPreview = _decodeFailed = _expanded = _visible = false;
       _parallaxOffsetAtExpand = _lastParallaxOffset = 0;
+      _scrub.clearManual();
       _expandController.value = 0;
+      _railEmphasisController.value = 0;
+      _railBreathController.value = 0;
       _bind();
     }
     _scheduleVisibility();
@@ -262,8 +461,14 @@ class _PostImageState extends State<PostImage>
 
   @override
   void dispose() {
+    _scrollBreathTimer?.cancel();
     _unbind(widget.environment);
-    _position?.removeListener(_scheduleVisibility);
+    _position?.removeListener(_onScrollActivity);
+    _scrub.dispose();
+    _railBreath.dispose();
+    _railBreathController.dispose();
+    _railEmphasis.dispose();
+    _railEmphasisController.dispose();
     _expandAnimation.dispose();
     _expandController.dispose();
     super.dispose();
@@ -411,13 +616,6 @@ class _PostImageState extends State<PostImage>
 
   void _toggle() {
     final duration = imageTransitionDuration(context);
-    final currentParallax = _resolveSlotParallax(
-      slotKey: _slot,
-      position: _position,
-      expandedHeight: _expandedHeight,
-      slotHeight: PostImage.maxInlineHeight,
-      enabled: !MediaQuery.disableAnimationsOf(context),
-    );
     if (_expanded) {
       final position = _position;
       final box = _slot.currentContext?.findRenderObject();
@@ -440,6 +638,7 @@ class _PostImageState extends State<PostImage>
         }
       }
       _parallaxOffsetAtExpand = 0;
+      _scrub.clearManual();
       if (duration == Duration.zero) {
         _expandController.value = 0;
       } else {
@@ -447,7 +646,9 @@ class _PostImageState extends State<PostImage>
         unawaited(_expandController.reverse());
       }
     } else {
-      _parallaxOffsetAtExpand = currentParallax.offset;
+      _parallaxOffsetAtExpand = _lastParallaxOffset;
+      _scrub.clearManual();
+      _syncRailEmphasis();
       if (duration == Duration.zero) {
         _expandController.value = 1;
       } else {
@@ -459,6 +660,88 @@ class _PostImageState extends State<PostImage>
       _animateExpansion = true;
       _expanded = !_expanded;
     });
+  }
+
+  ({double thumbHeight, double availableTravel, double excess}) _railGeometry({
+    required double trackHeight,
+    required double slotHeight,
+  }) {
+    final excess = math.max(0.0, _expandedHeight - slotHeight);
+    final visibleSpan = (slotHeight / math.max(_expandedHeight, slotHeight))
+        .clamp(0.0, 1.0);
+    final thumbHeight = math.max(24.0, trackHeight * visibleSpan);
+    final availableTravel = math.max(1.0, trackHeight - thumbHeight);
+    return (
+      thumbHeight: thumbHeight,
+      availableTravel: availableTravel,
+      excess: excess,
+    );
+  }
+
+  void _handleRailDragStart(
+    DragStartDetails details, {
+    required double trackHeight,
+    required double slotHeight,
+  }) {
+    final geo = _railGeometry(trackHeight: trackHeight, slotHeight: slotHeight);
+    if (geo.excess <= 0.5) return;
+    unawaited(HapticFeedback.selectionClick());
+    final currentPct = (-_lastParallaxOffset / geo.excess).clamp(0.0, 1.0);
+    final currentThumbTop = geo.availableTravel * currentPct;
+    final localY = details.localPosition.dy;
+    _scrub.beginDrag(_lastParallaxOffset);
+    _syncRailEmphasis();
+    if (localY >= currentThumbTop - 10 &&
+        localY <= currentThumbTop + geo.thumbHeight + 10) {
+      // Grabbed the thumb directly: relative drag with zero jump.
+      _grabbedThumb = true;
+      _dragStartLocalY = localY;
+      _dragStartThumbTop = currentThumbTop;
+    } else {
+      // Touched empty track: jump thumb center to finger immediately.
+      _grabbedThumb = false;
+      final pct = ((localY - geo.thumbHeight * 0.5) / geo.availableTravel)
+          .clamp(0.0, 1.0);
+      _scrub.updateDrag(-(pct * geo.excess), geo.excess);
+    }
+  }
+
+  void _handleRailDragUpdate(
+    DragUpdateDetails details, {
+    required double trackHeight,
+    required double slotHeight,
+  }) {
+    if (!_scrub.dragging) return;
+    final geo = _railGeometry(trackHeight: trackHeight, slotHeight: slotHeight);
+    if (geo.excess <= 0.5) return;
+    final localY = details.localPosition.dy;
+    final double pct;
+    if (_grabbedThumb) {
+      final nextTop = (_dragStartThumbTop + (localY - _dragStartLocalY)).clamp(
+        0.0,
+        geo.availableTravel,
+      );
+      pct = nextTop / geo.availableTravel;
+    } else {
+      pct = ((localY - geo.thumbHeight * 0.5) / geo.availableTravel).clamp(
+        0.0,
+        1.0,
+      );
+    }
+    _scrub.updateDrag(-(pct * geo.excess), geo.excess);
+  }
+
+  void _handleRailDragEnd({required double slotHeight}) {
+    if (!_scrub.dragging) return;
+    final metrics = _resolveSlotParallax(
+      slotKey: _slot,
+      position: _position,
+      expandedHeight: _expandedHeight,
+      slotHeight: slotHeight,
+      enabled: !MediaQuery.disableAnimationsOf(context),
+    );
+    _scrub.endDrag(metrics.offset);
+    _syncRailEmphasis();
   }
 
   void _loadFull() {
@@ -696,19 +979,30 @@ class _PostImageState extends State<PostImage>
                                     painter: _TallImageParallaxChromePainter(
                                       slotKey: _slot,
                                       position: _position,
+                                      scrub: _scrub,
                                       expandedHeight: _expandedHeight,
                                       parallaxEnabled:
                                           !MediaQuery.disableAnimationsOf(
                                             context,
                                           ),
                                       expandAnimation: _expandAnimation,
+                                      railEmphasis: _railEmphasis,
+                                      railBreath: _railBreath,
                                       railInk: tokens.photoOverlayInk,
+                                      accentColor: tokens.accentPrimary,
                                       scrimColor: tokens.photoOverlayBackground,
+                                      readoutStyle: DejavuTypography.of(context)
+                                          .metaMono
+                                          .copyWith(
+                                            color: tokens.photoOverlayInk,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                       bottomClearance:
                                           (showOriginal || showProgress)
                                           ? 46.0
                                           : 14.0,
-                                      repaint: _parallaxRepaint,
+                                      repaint: _chromeRepaint,
                                     ),
                                   ),
                                 ),
@@ -754,6 +1048,65 @@ class _PostImageState extends State<PostImage>
                                   ),
                                 ),
                               ),
+                              if (widget.builder == null)
+                                Positioned(
+                                  right: 0,
+                                  top: _TallImageParallaxChromePainter.topInset,
+                                  bottom: (showOriginal || showProgress)
+                                      ? 46.0
+                                      : 14.0,
+                                  width: desktop ? 26.0 : 34.0,
+                                  child: MouseRegion(
+                                    cursor: SystemMouseCursors.resizeUpDown,
+                                    onEnter: (_) {
+                                      _scrub.setHovered(true);
+                                      _syncRailEmphasis();
+                                    },
+                                    onExit: (_) {
+                                      _scrub.setHovered(false);
+                                      _syncRailEmphasis();
+                                    },
+                                    child: GestureDetector(
+                                      key: const Key(
+                                        'reader_tall_image_rail_scrubber',
+                                      ),
+                                      behavior: HitTestBehavior.opaque,
+                                      onVerticalDragStart: (d) =>
+                                          _handleRailDragStart(
+                                            d,
+                                            trackHeight:
+                                                height -
+                                                _TallImageParallaxChromePainter
+                                                    .topInset -
+                                                ((showOriginal || showProgress)
+                                                    ? 46.0
+                                                    : 14.0),
+                                            slotHeight: height,
+                                          ),
+                                      onVerticalDragUpdate: (d) =>
+                                          _handleRailDragUpdate(
+                                            d,
+                                            trackHeight:
+                                                height -
+                                                _TallImageParallaxChromePainter
+                                                    .topInset -
+                                                ((showOriginal || showProgress)
+                                                    ? 46.0
+                                                    : 14.0),
+                                            slotHeight: height,
+                                          ),
+                                      onVerticalDragEnd: (_) =>
+                                          _handleRailDragEnd(
+                                            slotHeight: height,
+                                          ),
+                                      onVerticalDragCancel: () =>
+                                          _handleRailDragEnd(
+                                            slotHeight: height,
+                                          ),
+                                      child: const SizedBox.expand(),
+                                    ),
+                                  ),
+                                ),
                             ],
                             if (failed)
                               Center(
@@ -920,6 +1273,7 @@ class _PostImageState extends State<PostImage>
             delegate: _TallImageParallaxFlowDelegate(
               slotKey: _slot,
               position: _position,
+              scrub: _scrub,
               expandedHeight: _expandedHeight,
               collapsed: collapsed,
               parallaxEnabled: !disableAnimations,
@@ -1064,6 +1418,7 @@ class _TallImageParallaxFlowDelegate extends FlowDelegate {
   _TallImageParallaxFlowDelegate({
     required this.slotKey,
     required this.position,
+    required this.scrub,
     required this.expandedHeight,
     required this.collapsed,
     required this.parallaxEnabled,
@@ -1075,6 +1430,7 @@ class _TallImageParallaxFlowDelegate extends FlowDelegate {
 
   final GlobalKey slotKey;
   final ScrollPosition? position;
+  final _TallImageScrubController scrub;
   final double expandedHeight;
   final bool collapsed;
   final bool parallaxEnabled;
@@ -1096,19 +1452,25 @@ class _TallImageParallaxFlowDelegate extends FlowDelegate {
     if (context.childCount == 0) return;
     final double offset;
     if (collapsed) {
-      final metrics = _resolveSlotParallax(
+      final resolved = _resolveSlotParallaxState(
         slotKey: slotKey,
         position: position,
         expandedHeight: expandedHeight,
         slotHeight: context.size.height,
         enabled: parallaxEnabled,
       );
+      final excess = math.max(0.0, expandedHeight - context.size.height);
+      final effective = scrub.resolveEffectiveOffset(
+        parallaxOffset: resolved.metrics.offset,
+        excess: excess,
+        offscreen: resolved.offscreen,
+      );
       // When collapsing back from expanded state, ease into the target
       // parallax offset instead of snapping on frame 0.
       final collapseFactor = 1.0 - expandAnimation.value;
-      offset = metrics.offset * collapseFactor;
+      offset = effective * collapseFactor;
     } else if (expandAnimation.value < 1.0 && expandStartOffset != 0) {
-      // Smoothly unfold from the paused parallax frame toward the full top edge.
+      // Smoothly unfold from the paused parallax/scrub frame toward top edge.
       offset = expandStartOffset * (1.0 - expandAnimation.value);
     } else {
       offset = 0;
@@ -1121,6 +1483,7 @@ class _TallImageParallaxFlowDelegate extends FlowDelegate {
   bool shouldRepaint(_TallImageParallaxFlowDelegate oldDelegate) =>
       slotKey != oldDelegate.slotKey ||
       position != oldDelegate.position ||
+      scrub != oldDelegate.scrub ||
       expandedHeight != oldDelegate.expandedHeight ||
       collapsed != oldDelegate.collapsed ||
       parallaxEnabled != oldDelegate.parallaxEnabled ||
@@ -1128,45 +1491,69 @@ class _TallImageParallaxFlowDelegate extends FlowDelegate {
       expandAnimation != oldDelegate.expandAnimation;
 }
 
-/// Paints the quiet optical micro-gauge on the right edge (showing the exact
-/// visible slice of the tall image) and a soft top edge feather once the image
-/// has scrolled past its top border.
+/// Paints the quiet edge-flush breathing rail on collapsed tall images:
+/// - Resting: `2.5px` thumb only (trackless ghost look, ~48% opacity) so white
+///   screenshots stay completely unpolluted.
+/// - Scrolling: breathes up to ~84% opacity.
+/// - Hover / Drag: swells smoothly to `4.5px`, fades in a restrained frosted
+///   track, illuminates the thumb with [accentColor] while dragging, and shows
+///   a compact percentage whisper readout alongside the thumb.
 class _TallImageParallaxChromePainter extends CustomPainter {
   _TallImageParallaxChromePainter({
     required this.slotKey,
     required this.position,
+    required this.scrub,
     required this.expandedHeight,
     required this.parallaxEnabled,
     required this.expandAnimation,
+    required this.railEmphasis,
+    required this.railBreath,
     required this.railInk,
+    required this.accentColor,
     required this.scrimColor,
+    required this.readoutStyle,
     required this.bottomClearance,
     super.repaint,
   });
 
+  static const double topInset = 12.0;
+  static const double restWidth = 2.5;
+  static const double activeWidth = 4.5;
+  static const double rightInset = 4.0;
+
   final GlobalKey slotKey;
   final ScrollPosition? position;
+  final _TallImageScrubController scrub;
   final double expandedHeight;
   final bool parallaxEnabled;
   final Animation<double> expandAnimation;
+  final Animation<double> railEmphasis;
+  final Animation<double> railBreath;
   final Color railInk;
+  final Color accentColor;
   final Color scrimColor;
+  final TextStyle readoutStyle;
   final double bottomClearance;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final metrics = _resolveSlotParallax(
+    final resolved = _resolveSlotParallaxState(
       slotKey: slotKey,
       position: position,
       expandedHeight: expandedHeight,
       slotHeight: size.height,
       enabled: parallaxEnabled,
     );
+    final excess = math.max(0.0, expandedHeight - size.height);
+    final rawOffset = scrub.resolveEffectiveOffset(
+      parallaxOffset: resolved.metrics.offset,
+      excess: excess,
+      offscreen: resolved.offscreen,
+    );
     final collapseFactor = 1.0 - expandAnimation.value;
-    final effectiveOffset = metrics.offset * collapseFactor;
-    final effectiveStartFraction =
-        metrics.visibleStartFraction * collapseFactor;
+    final effectiveOffset = rawOffset * collapseFactor;
+
     if (effectiveOffset < -6.0) {
       final strength = ((-effectiveOffset - 6.0) / 36.0).clamp(0.0, 1.0);
       const featherHeight = 32.0;
@@ -1176,77 +1563,187 @@ class _TallImageParallaxChromePainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            scrimColor.withValues(alpha: 0.42 * strength),
+            scrimColor.withValues(alpha: 0.40 * strength),
             scrimColor.withValues(alpha: 0),
           ],
         ).createShader(topRect);
       canvas.drawRect(topRect, paint);
     }
 
-    const trackWidth = 3.0;
-    const rightInset = 8.0;
-    const topInset = 12.0;
     final trackHeight = size.height - topInset - bottomClearance;
     if (trackHeight < 40) return;
 
-    final trackRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(
-        size.width - rightInset - trackWidth,
-        topInset,
-        trackWidth,
-        trackHeight,
-      ),
-      const Radius.circular(trackWidth / 2),
-    );
+    final emphasis = railEmphasis.value.clamp(0.0, 1.0);
+    final breath = railBreath.value.clamp(0.0, 1.0);
+    final width = restWidth + (activeWidth - restWidth) * emphasis;
+    final opacity = (0.48 + 0.36 * breath + 0.52 * emphasis).clamp(0.0, 1.0);
+    final rightX = size.width - rightInset - width;
 
-    // Subtle dark backing halo keeps the 3px gauge crisp on bright screenshots.
-    canvas.drawRRect(
-      trackRect.inflate(1.0),
-      Paint()..color = scrimColor.withValues(alpha: 0.44),
-    );
-    canvas.drawRRect(
-      trackRect,
-      Paint()..color = railInk.withValues(alpha: 0.30),
-    );
+    // Ghost track: completely invisible at rest (0.0); smoothly fades in on
+    // hover or drag so users can see the full 0%..100% scrubbing runway.
+    if (emphasis > 0.01) {
+      final trackRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          rightX - 1.5,
+          topInset - 1.5,
+          width + 3.0,
+          trackHeight + 3.0,
+        ),
+        Radius.circular((width + 3.0) / 2),
+      );
+      canvas.drawRRect(
+        trackRect,
+        Paint()..color = scrimColor.withValues(alpha: 0.36 * emphasis),
+      );
+      canvas.drawRRect(
+        trackRect,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.6
+          ..color = railInk.withValues(alpha: 0.16 * emphasis),
+      );
+    }
 
-    final thumbHeight = math.max(
-      14.0,
-      trackHeight * metrics.visibleSpanFraction,
-    );
+    final visibleSpan = (size.height / math.max(expandedHeight, size.height))
+        .clamp(0.0, 1.0);
+    final thumbHeight = math.max(24.0, trackHeight * visibleSpan);
     final availableTravel = math.max(0.0, trackHeight - thumbHeight);
-    final maxStart = math.max(1e-6, 1.0 - metrics.visibleSpanFraction);
-    final thumbTop =
-        topInset +
-        availableTravel * (effectiveStartFraction / maxStart).clamp(0.0, 1.0);
+    final scrubPct = excess > 0.5
+        ? (-effectiveOffset / excess).clamp(0.0, 1.0)
+        : 0.0;
+    final thumbTop = topInset + availableTravel * scrubPct;
     final thumbRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(
-        size.width - rightInset - trackWidth,
-        thumbTop,
-        trackWidth,
-        thumbHeight,
-      ),
-      const Radius.circular(trackWidth / 2),
+      Rect.fromLTWH(rightX, thumbTop, width, thumbHeight),
+      Radius.circular(width / 2),
     );
+
+    // Hairline shadow outline ensures legibility on pure white screenshots
+    // without drawing a heavy black bar.
     canvas.drawRRect(
-      thumbRect.inflate(0.5),
-      Paint()..color = scrimColor.withValues(alpha: 0.28),
+      thumbRect.inflate(0.65),
+      Paint()..color = scrimColor.withValues(alpha: 0.32 * opacity),
     );
-    canvas.drawRRect(
-      thumbRect,
-      Paint()..color = railInk.withValues(alpha: 0.94),
-    );
+    final thumbColor = scrub.dragging
+        ? accentColor.withValues(alpha: 0.96)
+        : railInk.withValues(alpha: 0.92 * opacity);
+    canvas.drawRRect(thumbRect, Paint()..color = thumbColor);
+
+    // Compact percentage whisper pill appears only while actively scrubbing.
+    if (scrub.dragging) {
+      final label = '${(scrubPct * 100).round()}%';
+      final painter = TextPainter(
+        text: TextSpan(text: label, style: readoutStyle),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      const padH = 7.0;
+      const padV = 3.0;
+      final pillW = painter.width + padH * 2;
+      final pillH = painter.height + padV * 2;
+      final pillLeft = math.max(8.0, rightX - 10.0 - pillW);
+      final pillTop = (thumbTop + thumbHeight * 0.5 - pillH * 0.5).clamp(
+        topInset,
+        size.height - bottomClearance - pillH,
+      );
+      final pillRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(pillLeft, pillTop, pillW, pillH),
+        Radius.circular(pillH / 2),
+      );
+      canvas.drawRRect(
+        pillRect,
+        Paint()..color = scrimColor.withValues(alpha: 0.90),
+      );
+      canvas.drawRRect(
+        pillRect,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.8
+          ..color = railInk.withValues(alpha: 0.22),
+      );
+      painter.paint(canvas, Offset(pillLeft + padH, pillTop + padV));
+    }
   }
 
   @override
   bool shouldRepaint(_TallImageParallaxChromePainter oldDelegate) =>
       slotKey != oldDelegate.slotKey ||
       position != oldDelegate.position ||
+      scrub != oldDelegate.scrub ||
       expandedHeight != oldDelegate.expandedHeight ||
       parallaxEnabled != oldDelegate.parallaxEnabled ||
       expandAnimation != oldDelegate.expandAnimation ||
+      railEmphasis != oldDelegate.railEmphasis ||
+      railBreath != oldDelegate.railBreath ||
       railInk != oldDelegate.railInk ||
+      accentColor != oldDelegate.accentColor ||
       scrimColor != oldDelegate.scrimColor ||
+      readoutStyle != oldDelegate.readoutStyle ||
       bottomClearance != oldDelegate.bottomClearance;
+}
+
+({
+  ({
+    double progress,
+    double maxTravel,
+    double offset,
+    double alignmentY,
+    double visibleStartFraction,
+    double visibleSpanFraction,
+  })
+  metrics,
+  bool offscreen,
+})
+_resolveSlotParallaxState({
+  required GlobalKey slotKey,
+  required ScrollPosition? position,
+  required double expandedHeight,
+  required double slotHeight,
+  required bool enabled,
+}) {
+  final box = slotKey.currentContext?.findRenderObject();
+  if (box is! RenderBox || !box.attached || !box.hasSize) {
+    return (
+      metrics: computeTallImageParallax(
+        expandedHeight: expandedHeight,
+        slotHeight: slotHeight,
+        viewportHeight: 0,
+        slotTopInViewport: 0,
+        enabled: false,
+      ),
+      offscreen: false,
+    );
+  }
+  final RenderObject? viewport = RenderAbstractViewport.maybeOf(box);
+  if (viewport is! RenderBox || !viewport.attached || !viewport.hasSize) {
+    return (
+      metrics: computeTallImageParallax(
+        expandedHeight: expandedHeight,
+        slotHeight: slotHeight,
+        viewportHeight: 0,
+        slotTopInViewport: 0,
+        enabled: false,
+      ),
+      offscreen: false,
+    );
+  }
+  final topLeft = box.localToGlobal(Offset.zero, ancestor: viewport);
+  final viewportHeight = viewport.size.height;
+  final offscreen =
+      topLeft.dy + slotHeight < -10.0 || topLeft.dy > viewportHeight + 10.0;
+  final scrollOffset = position != null && position.hasPixels
+      ? math.max(0.0, position.pixels - position.minScrollExtent)
+      : null;
+  return (
+    metrics: computeTallImageParallax(
+      expandedHeight: expandedHeight,
+      slotHeight: slotHeight,
+      viewportHeight: viewportHeight,
+      slotTopInViewport: topLeft.dy,
+      scrollOffset: scrollOffset,
+      enabled: enabled,
+    ),
+    offscreen: offscreen,
+  );
 }
 
 ({
@@ -1263,40 +1760,13 @@ _resolveSlotParallax({
   required double expandedHeight,
   required double slotHeight,
   required bool enabled,
-}) {
-  final box = slotKey.currentContext?.findRenderObject();
-  if (box is! RenderBox || !box.attached || !box.hasSize) {
-    return computeTallImageParallax(
-      expandedHeight: expandedHeight,
-      slotHeight: slotHeight,
-      viewportHeight: 0,
-      slotTopInViewport: 0,
-      enabled: false,
-    );
-  }
-  final RenderObject? viewport = RenderAbstractViewport.maybeOf(box);
-  if (viewport is! RenderBox || !viewport.attached || !viewport.hasSize) {
-    return computeTallImageParallax(
-      expandedHeight: expandedHeight,
-      slotHeight: slotHeight,
-      viewportHeight: 0,
-      slotTopInViewport: 0,
-      enabled: false,
-    );
-  }
-  final topLeft = box.localToGlobal(Offset.zero, ancestor: viewport);
-  final scrollOffset = position != null && position.hasPixels
-      ? math.max(0.0, position.pixels - position.minScrollExtent)
-      : null;
-  return computeTallImageParallax(
-    expandedHeight: expandedHeight,
-    slotHeight: slotHeight,
-    viewportHeight: viewport.size.height,
-    slotTopInViewport: topLeft.dy,
-    scrollOffset: scrollOffset,
-    enabled: enabled,
-  );
-}
+}) => _resolveSlotParallaxState(
+  slotKey: slotKey,
+  position: position,
+  expandedHeight: expandedHeight,
+  slotHeight: slotHeight,
+  enabled: enabled,
+).metrics;
 
 /// A slot can scroll into view when preceding content reflows without a
 /// ScrollPosition notification. Paint catches that change as well.
