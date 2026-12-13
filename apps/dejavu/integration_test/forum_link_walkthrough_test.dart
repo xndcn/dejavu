@@ -105,6 +105,30 @@ class _ForumLinkWalkthroughAdapter implements ForumAdapter, ForumLinkResolver {
                       'https://www.hi-pda.com/forum/viewthread.php?tid=2849673',
                 ),
               ]),
+              // Plan B: inline bare forum links (cached + uncached) mixed with prose
+              TextBlock(const <Inline>[
+                TextRun('论坛里之前的帖子是这个'),
+                TextRun(
+                  'https://www.4d4y.com/forum/viewthread.php?tid=3475706',
+                  href: 'https://www.4d4y.com/forum/viewthread.php?tid=3475706',
+                ),
+                TextRun('，未缓存参考：'),
+                TextRun(
+                  'https://www.4d4y.com/forum/viewthread.php?tid=2849673&page=2',
+                  href:
+                      'https://www.4d4y.com/forum/viewthread.php?tid=2849673&page=2',
+                ),
+              ]),
+              QuoteBlock(<Block>[
+                TextBlock(const <Inline>[
+                  TextRun('引用里的行内链：'),
+                  TextRun(
+                    'https://www.4d4y.com/forum/viewthread.php?tid=3475706',
+                    href:
+                        'https://www.4d4y.com/forum/viewthread.php?tid=3475706',
+                  ),
+                ]),
+              ], authorName: 'quoted_op'),
             ]),
           ),
         ],
@@ -386,9 +410,19 @@ void main() {
     expect(adapter.fetchedThreadIds, <String>['3480137']);
     expect(find.text('站内主题'), findsAtLeastNWidgets(2));
     expect(find.text('有哪些让你好感度差的品牌(必须是用过的)？'), findsAtLeastNWidgets(1));
+    // Verify Plan B inline bare forum links (cached + uncached + inside quote)
+    expect(
+      find.textContaining('¶ 有哪些让你好感度差的品牌(必须是用过的)？'),
+      findsAtLeastNWidgets(1),
+    );
+    expect(find.textContaining('¶ 站内主题 #2849673 · 第2页'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'https://www.4d4y.com/forum/viewthread.php?tid=3475706',
+      ),
+      findsNothing,
+    );
     await snap('01_reader_citation_cards');
-
-    // 2. Tap client tag ("每日地板") next to timestamp -> C1 peek opens for 2849673
     await tester.tap(
       find.byKey(const ValueKey<String>('floor_client_tag_75013197')),
     );

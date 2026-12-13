@@ -488,6 +488,7 @@ class PostContentView extends StatelessWidget {
               }
             },
             onOpenUrl: onOpenUrl,
+            forumLinkEnvironment: forumLinkEnvironment,
             onOpenPostInBrowser: onOpenReplyInBrowser == null
                 ? null
                 : () => onOpenReplyInBrowser!(target.id),
@@ -512,6 +513,70 @@ class PostContentView extends StatelessWidget {
     );
   }
 
+  static final RegExp _leadingWs = RegExp(r'^[\s\u00A0]+');
+  static final RegExp _trailingWs = RegExp(r'[\s\u00A0]+$');
+
+  static bool _looksLikeBareForumUrlText(String text) {
+    final trimmed = text.trim().toLowerCase();
+    if (trimmed.isEmpty || RegExp(r'\s').hasMatch(trimmed)) return false;
+    return trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('//') ||
+        trimmed.startsWith('www.4d4y.com') ||
+        trimmed.startsWith('4d4y.com') ||
+        trimmed.startsWith('www.hi-pda.com') ||
+        trimmed.startsWith('hi-pda.com') ||
+        trimmed.startsWith('www.hipda.com') ||
+        trimmed.startsWith('hipda.com') ||
+        trimmed.startsWith('viewthread.php') ||
+        trimmed.startsWith('redirect.php') ||
+        trimmed.startsWith('gotopost.php') ||
+        trimmed.startsWith('forumdisplay.php') ||
+        trimmed.startsWith('space.php') ||
+        trimmed.startsWith('thread-') ||
+        trimmed.startsWith('forum-') ||
+        trimmed.startsWith('/forum/') ||
+        trimmed.startsWith('./');
+  }
+
+  static String _formatInlineForumLinkLabel(
+    ForumLinkTarget target, {
+    required String Function(String? boardId) boardLabel,
+    CachedThreadLinkMeta? cachedMeta,
+  }) {
+    switch (target) {
+      case ThreadLinkTarget():
+        final title = cachedMeta?.title.trim();
+        final base = (title != null && title.isNotEmpty)
+            ? title
+            : '站内主题 #${target.threadId}';
+        final suffix = target.postId != null
+            ? ' · #pid${target.postId}'
+            : target.lastPage
+            ? ' · 末页'
+            : (target.page != null && target.page! > 1)
+            ? ' · 第${target.page}页'
+            : '';
+        return '¶ $base$suffix';
+      case PostOnlyLinkTarget():
+        return '¶ 站内楼层 #pid${target.postId}';
+      case BoardLinkTarget():
+        final label = boardLabel(target.boardId);
+        final modeText = switch (target.mode) {
+          'digest' => ' · 精华',
+          'hot' => ' · 热门',
+          _ => '',
+        };
+        return '¶ $label$modeText';
+      case MemberLinkTarget():
+        final name = target.username?.trim();
+        if (name != null && name.isNotEmpty) {
+          return '¶ @$name';
+        }
+        return '¶ 成员 UID ${target.userId}';
+    }
+  }
+
   ({ForumLinkTarget target, String rawUrl, String displayText})?
   _extractStandaloneForumLink(TextBlock block) {
     final env = forumLinkEnvironment;
@@ -530,27 +595,7 @@ class PostContentView extends StatelessWidget {
     if (target == null) return null;
     // Only upgrade bare URL links (or standalone thread URLs whose visible text
     // is the URL itself) so inline prose anchor sentences stay editorial prose.
-    final trimmedText = only.text.trim().toLowerCase();
-    final looksLikeBareUrl =
-        trimmedText.startsWith('http://') ||
-        trimmedText.startsWith('https://') ||
-        trimmedText.startsWith('//') ||
-        trimmedText.startsWith('www.4d4y.com') ||
-        trimmedText.startsWith('4d4y.com') ||
-        trimmedText.startsWith('www.hi-pda.com') ||
-        trimmedText.startsWith('hi-pda.com') ||
-        trimmedText.startsWith('www.hipda.com') ||
-        trimmedText.startsWith('hipda.com') ||
-        trimmedText.startsWith('viewthread.php') ||
-        trimmedText.startsWith('redirect.php') ||
-        trimmedText.startsWith('gotopost.php') ||
-        trimmedText.startsWith('forumdisplay.php') ||
-        trimmedText.startsWith('space.php') ||
-        trimmedText.startsWith('thread-') ||
-        trimmedText.startsWith('forum-') ||
-        trimmedText.startsWith('/forum/') ||
-        trimmedText.startsWith('./');
-    if (!looksLikeBareUrl) return null;
+    if (!_looksLikeBareForumUrlText(only.text)) return null;
     return (target: target, rawUrl: candidate, displayText: only.text.trim());
   }
 
@@ -631,34 +676,97 @@ class PostContentView extends StatelessWidget {
       BlockAlign.end => TextAlign.end,
     };
 
-    Widget textWidget = _ManagedInlineRichText(
-      postId: postId,
-      blockIndex: blockIndex,
-      canonicalBlockText: textBlockRawPlainText(block),
-      selectionTracker: isInsideQuote ? null : selectionTracker,
-      inlines: block.inlines,
-      baseStyle: blockStyle,
-      textAlign: textAlign,
-      isInsideQuote: isInsideQuote,
-      imageWidgetBuilder: imageWidgetBuilder,
-      singleLine: isInsideQuote && isReplyBlock(block),
-      blockHighlights: blockHighlights,
-      expandedHighlightId: expandedHighlightId,
-      onTapHighlight: onTapHighlight,
-      searchHighlightQuery: searchHighlightQuery,
-      isActiveSearchMatchFloor: isActiveSearchMatchFloor,
-      describeReference: (reference) => (
-        label: replyFloorLabel(
-          reference.label,
-          floor: _isSameThread(reference.threadId)
-              ? replyTargets?.loaded[reference.postId]?.floor
-              : null,
-          preserveText: true,
+    final linkEnv = forumLinkEnvironment;
+    final hasInlineBareForumLinks =
+        linkEnv != null &&
+        block.inlines.any((inline) {
+          if (inline is! TextRun || inline.size == TextSize.small) return false;
+          final candidate = inline.href ?? inline.text.trim();
+          if (candidate.isEmpty || !_looksLikeBareForumUrlText(inline.text)) {
+            return false;
+          }
+          return linkEnv.resolveLink(candidate) != null;
+        });
+
+    Widget buildRichText(Map<String, CachedThreadLinkMeta>? cachedMetas) {
+      return _ManagedInlineRichText(
+        postId: postId,
+        blockIndex: blockIndex,
+        canonicalBlockText: textBlockRawPlainText(block),
+        selectionTracker: isInsideQuote ? null : selectionTracker,
+        inlines: block.inlines,
+        baseStyle: blockStyle,
+        textAlign: textAlign,
+        isInsideQuote: isInsideQuote,
+        imageWidgetBuilder: imageWidgetBuilder,
+        singleLine: isInsideQuote && isReplyBlock(block),
+        blockHighlights: blockHighlights,
+        expandedHighlightId: expandedHighlightId,
+        onTapHighlight: onTapHighlight,
+        searchHighlightQuery: searchHighlightQuery,
+        isActiveSearchMatchFloor: isActiveSearchMatchFloor,
+        describeReference: (reference) => (
+          label: replyFloorLabel(
+            reference.label,
+            floor: _isSameThread(reference.threadId)
+                ? replyTargets?.loaded[reference.postId]?.floor
+                : null,
+            preserveText: true,
+          ),
+          onTap: _locateAction(reference.postId, reference.threadId),
         ),
-        onTap: _locateAction(reference.postId, reference.threadId),
-      ),
-      onLaunchUrl: _launchUrl,
-    );
+        describeInlineForumLink: hasInlineBareForumLinks
+            ? (run, prevInline) {
+                if (run.size == TextSize.small ||
+                    !_looksLikeBareForumUrlText(run.text)) {
+                  return null;
+                }
+                final candidate = run.href ?? run.text.trim();
+                if (candidate.isEmpty) return null;
+                final target = linkEnv.resolveLink(candidate);
+                if (target == null) return null;
+                final meta = (target is ThreadLinkTarget && cachedMetas != null)
+                    ? cachedMetas[target.threadId]
+                    : null;
+                final rawLead = _leadingWs.stringMatch(run.text) ?? '';
+                final trail = _trailingWs.stringMatch(run.text) ?? '';
+                // Add a thin breathing space before `¶` when directly glued to
+                // preceding non-whitespace prose (e.g. `帖子是这个https://...`).
+                final needsLeadSpace =
+                    rawLead.isEmpty &&
+                    prevInline != null &&
+                    !(prevInline is TextRun &&
+                        (prevInline.text.isEmpty ||
+                            RegExp(
+                              r'[\s\u00A0(（\[【《「『“‘：:]$',
+                            ).hasMatch(prevInline.text)));
+                final formatted = _formatInlineForumLinkLabel(
+                  target,
+                  boardLabel: linkEnv.boardLabel,
+                  cachedMeta: meta,
+                );
+                return (
+                  lead: needsLeadSpace ? ' ' : rawLead,
+                  label: formatted,
+                  trail: trail,
+                  onTap: () => linkEnv.onPeekLink(target, meta),
+                );
+              }
+            : null,
+        onLaunchUrl: _launchUrl,
+      );
+    }
+
+    Widget textWidget =
+        hasInlineBareForumLinks && linkEnv.cachedThreadMetas != null
+        ? FutureBuilder<Map<String, CachedThreadLinkMeta>>(
+            key: ValueKey<String>(
+              'inline_forum_link_meta_${postId}_$blockIndex',
+            ),
+            future: linkEnv.cachedThreadMetas,
+            builder: (_, snapshot) => buildRichText(snapshot.data),
+          )
+        : buildRichText(null);
     if (block.list != null) {
       final indent = (block.list!.level.clamp(0, 4) * 16.0) + 4.0;
       textWidget = Padding(
@@ -1272,6 +1380,7 @@ class _ManagedInlineRichText extends StatefulWidget {
     required this.describeReference,
     required this.singleLine,
     required this.onLaunchUrl,
+    this.describeInlineForumLink,
     this.selectionTracker,
     this.imageWidgetBuilder,
     this.blockHighlights = const <AnchoredHighlight>[],
@@ -1290,6 +1399,9 @@ class _ManagedInlineRichText extends StatefulWidget {
   final bool isInsideQuote;
   final ({String label, VoidCallback? onTap}) Function(PostRefInline)
   describeReference;
+  final ({String lead, String label, String trail, VoidCallback onTap})?
+  Function(TextRun run, Inline? prevInline)?
+  describeInlineForumLink;
   final bool singleLine;
   final ValueChanged<String> onLaunchUrl;
   final HighlightSelectionTracker? selectionTracker;
@@ -1418,17 +1530,59 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
     final segments = <HighlightRenderSpanSegment>[];
     var canonCursor = 0;
     var renderCursor = 0;
+    Inline? prevInline;
 
     for (final inline in widget.inlines) {
       if (inline is EmojiInline) {
         spans.add(_buildInlineSpan(inline, tokens, type));
         // WidgetSpan occupies 1 U+FFFC code unit in RenderParagraph, 0 in canonical text.
         renderCursor += 1;
+        prevInline = inline;
+        continue;
+      }
+      final rawText = _plainTextOfInline(inline);
+      final inlineForumLink = inline is TextRun
+          ? widget.describeInlineForumLink?.call(inline, prevInline)
+          : null;
+      if (inlineForumLink != null) {
+        final parts = _buildStyledTextSpanParts(
+          inline,
+          tokens,
+          type,
+          prevInline: prevInline,
+        );
+        final linkStart = renderCursor;
+        if (inlineForumLink.lead.isNotEmpty) {
+          spans.add(TextSpan(text: inlineForumLink.lead));
+          renderCursor += inlineForumLink.lead.length;
+        }
+        spans.add(
+          TextSpan(
+            text: inlineForumLink.label,
+            style: parts.style,
+            recognizer: _newTap(inlineForumLink.onTap),
+            mouseCursor: SystemMouseCursors.click,
+          ),
+        );
+        renderCursor += inlineForumLink.label.length;
+        if (inlineForumLink.trail.isNotEmpty) {
+          spans.add(TextSpan(text: inlineForumLink.trail));
+          renderCursor += inlineForumLink.trail.length;
+        }
+        if (rawText.isNotEmpty) {
+          segments.add((
+            renderStart: linkStart,
+            renderEnd: renderCursor,
+            canonicalStart: canonCursor,
+            canonicalEnd: canonCursor + rawText.length,
+          ));
+        }
+        canonCursor += rawText.length;
+        prevInline = inline;
         continue;
       }
       final span = _buildInlineSpan(inline, tokens, type);
       spans.add(span);
-      final rawText = _plainTextOfInline(inline);
       final renderedLen = span is TextSpan ? (span.text?.length ?? 0) : 1;
       if (rawText.isNotEmpty) {
         segments.add((
@@ -1440,6 +1594,7 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
       }
       canonCursor += rawText.length;
       renderCursor += renderedLen;
+      prevInline = inline;
     }
     return (spans: spans, segments: segments);
   }
@@ -1454,6 +1609,7 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
     final segments = <HighlightRenderSpanSegment>[];
     var cursor = 0;
     var renderCursor = 0;
+    Inline? prevInline;
 
     final searchRanges = searchTerms.isEmpty
         ? const <({int start, int end})>[]
@@ -1462,6 +1618,7 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
       if (inline is EmojiInline) {
         spans.add(_buildInlineSpan(inline, tokens, type));
         renderCursor += 1;
+        prevInline = inline;
         continue;
       }
 
@@ -1470,9 +1627,21 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
       final runEnd = cursor + rawText.length;
       cursor = runEnd;
 
-      if (rawText.isEmpty) continue;
+      if (rawText.isEmpty) {
+        prevInline = inline;
+        continue;
+      }
 
-      final base = _buildStyledTextSpanParts(inline, tokens, type);
+      final inlineForumLink = inline is TextRun
+          ? widget.describeInlineForumLink?.call(inline, prevInline)
+          : null;
+      final base = _buildStyledTextSpanParts(
+        inline,
+        tokens,
+        type,
+        prevInline: prevInline,
+      );
+      prevInline = inline;
       // Collect split points within [runStart, runEnd].
       final cuts = <int>{runStart, runEnd};
       for (final ah in widget.blockHighlights) {
@@ -1488,6 +1657,38 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
         if (sr.end > runStart && sr.end < runEnd) cuts.add(sr.end);
       }
       final sortedCuts = cuts.toList()..sort();
+
+      if (inlineForumLink != null && sortedCuts.length == 2) {
+        final covering = _primaryCoveringHighlight(runStart, runEnd);
+        final isSearchHit = _isCoveredBySearch(searchRanges, runStart, runEnd);
+        if (covering == null && !isSearchHit) {
+          final linkStart = renderCursor;
+          if (inlineForumLink.lead.isNotEmpty) {
+            spans.add(TextSpan(text: inlineForumLink.lead));
+            renderCursor += inlineForumLink.lead.length;
+          }
+          spans.add(
+            TextSpan(
+              text: inlineForumLink.label,
+              style: base.style,
+              recognizer: _newTap(inlineForumLink.onTap),
+              mouseCursor: SystemMouseCursors.click,
+            ),
+          );
+          renderCursor += inlineForumLink.label.length;
+          if (inlineForumLink.trail.isNotEmpty) {
+            spans.add(TextSpan(text: inlineForumLink.trail));
+            renderCursor += inlineForumLink.trail.length;
+          }
+          segments.add((
+            renderStart: linkStart,
+            renderEnd: renderCursor,
+            canonicalStart: runStart,
+            canonicalEnd: runEnd,
+          ));
+          continue;
+        }
+      }
 
       for (var ci = 0; ci < sortedCuts.length - 1; ci++) {
         final segStart = sortedCuts[ci];
@@ -1696,11 +1897,17 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
   _buildStyledTextSpanParts(
     Inline inline,
     DejavuThemeTokens tokens,
-    DejavuTypography type,
-  ) {
+    DejavuTypography type, {
+    Inline? prevInline,
+  }) {
     final baseStyle = widget.baseStyle;
     switch (inline) {
       case TextRun():
+        final inlineForumLink = widget.describeInlineForumLink?.call(
+          inline,
+          prevInline,
+        );
+        final isLink = inline.href != null || inlineForumLink != null;
         final hasBold = (inline.marks & Marks.bold) != 0;
         final hasItalic = (inline.marks & Marks.italic) != 0;
         final hasUnderline = (inline.marks & Marks.underline) != 0;
@@ -1708,7 +1915,7 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
         final hasCode = (inline.marks & Marks.code) != 0;
         final hasSupOrSub = (inline.marks & (Marks.sup | Marks.sub)) != 0;
         final decorations = <TextDecoration>[
-          if (hasUnderline || inline.href != null) TextDecoration.underline,
+          if (hasUnderline || isLink) TextDecoration.underline,
           if (hasStrike) TextDecoration.lineThrough,
         ];
         final fontScale = switch (inline.size) {
@@ -1718,7 +1925,7 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
           TextSize.xLarge => 1.30,
         };
         Color? color;
-        if (inline.href != null) {
+        if (isLink) {
           color = tokens.accentPrimary;
         } else if (inline.color != null) {
           color = adaptForumColor(
@@ -1732,7 +1939,11 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
               (baseStyle.fontSize ?? 15.5) *
               fontScale *
               (hasSupOrSub ? 0.8 : 1.0),
-          fontWeight: hasBold ? FontWeight.w600 : baseStyle.fontWeight,
+          fontWeight: hasBold
+              ? FontWeight.w600
+              : (inlineForumLink != null
+                    ? FontWeight.w500
+                    : baseStyle.fontWeight),
           fontStyle: hasItalic ? FontStyle.italic : baseStyle.fontStyle,
           decoration: decorations.isEmpty
               ? null
@@ -1743,10 +1954,12 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
         );
         return (
           style: style,
-          onTap: inline.href == null
-              ? null
-              : () => widget.onLaunchUrl(inline.href!),
-          mouseCursor: inline.href == null ? null : SystemMouseCursors.click,
+          onTap: inlineForumLink != null
+              ? inlineForumLink.onTap
+              : (inline.href == null
+                    ? null
+                    : () => widget.onLaunchUrl(inline.href!)),
+          mouseCursor: isLink ? SystemMouseCursors.click : null,
         );
       case PostRefInline():
         final (label: _, :onTap) = widget.describeReference(inline);
@@ -1789,64 +2002,14 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
     final baseStyle = widget.baseStyle;
     switch (inline) {
       case TextRun():
-        final hasBold = (inline.marks & Marks.bold) != 0;
-        final hasItalic = (inline.marks & Marks.italic) != 0;
-        final hasUnderline = (inline.marks & Marks.underline) != 0;
-        final hasStrike = (inline.marks & Marks.strike) != 0;
-        final hasCode = (inline.marks & Marks.code) != 0;
-        final hasSupOrSub = (inline.marks & (Marks.sup | Marks.sub)) != 0;
-
-        final decorations = <TextDecoration>[
-          if (hasUnderline || inline.href != null) TextDecoration.underline,
-          if (hasStrike) TextDecoration.lineThrough,
-        ];
-
-        final fontScale = switch (inline.size) {
-          TextSize.small => 0.86,
-          TextSize.normal => 1.0,
-          TextSize.large => 1.15,
-          TextSize.xLarge => 1.30,
-        };
-
-        Color? color;
-        if (inline.href != null) {
-          color = tokens.accentPrimary;
-        } else if (inline.color != null) {
-          color = adaptForumColor(
-            Color(inline.color!),
-            widget.isInsideQuote ? tokens.bgSubtle : tokens.bgCanvas,
-          );
-        }
-
-        final style = baseStyle.copyWith(
-          fontFamily: hasCode ? DejavuFonts.mono : baseStyle.fontFamily,
-          fontSize:
-              (baseStyle.fontSize ?? 15.5) *
-              fontScale *
-              (hasSupOrSub ? 0.8 : 1.0),
-          fontWeight: hasBold ? FontWeight.w600 : baseStyle.fontWeight,
-          fontStyle: hasItalic ? FontStyle.italic : baseStyle.fontStyle,
-          decoration: decorations.isEmpty
-              ? null
-              : TextDecoration.combine(decorations),
-          decorationColor: color?.withValues(alpha: 0.65),
-          color: color,
-          backgroundColor: hasCode ? tokens.bgSubtle : null,
-        );
-
-        TapGestureRecognizer? recognizer;
-        if (inline.href != null) {
-          recognizer = TapGestureRecognizer()
-            ..onTap = () => widget.onLaunchUrl(inline.href!);
-          _recognizers.add(recognizer);
-        }
-
+        final parts = _buildStyledTextSpanParts(inline, tokens, type);
+        final recognizer = parts.onTap == null ? null : _newTap(parts.onTap!);
         return TextSpan(
           text: inline.text,
-          style: style,
+          style: parts.style,
           recognizer: recognizer,
+          mouseCursor: parts.mouseCursor,
         );
-
       case EmojiInline():
         return WidgetSpan(
           alignment: PlaceholderAlignment.middle,

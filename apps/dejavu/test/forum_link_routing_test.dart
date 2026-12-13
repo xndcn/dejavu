@@ -9,6 +9,7 @@ import 'package:dejavu/features/search/unified_search_sheet.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forum_core/forum_core.dart';
@@ -681,6 +682,203 @@ void main() {
       expect(promoted?.threadId, '3475706');
       expect(promoted?.locator, const ContainingPost('74921001'));
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Plan B: inline bare forum links render cached title or compact ¶ #tid label with click cursor, open C1 peek, and preserve custom anchor prose',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final sourcePage = ThreadPage(
+        threadId: '3480087',
+        title: '行内站内链接验证帖',
+        boardId: '2',
+        page: 1,
+        totalPages: 1,
+        posts: <Post>[
+          Post(
+            id: '75011782',
+            sortKey: 4,
+            floor: 4,
+            authorName: 'alice',
+            authorId: '10',
+            postedAt: DateTime.utc(2026, 12, 10, 4, 34),
+            content: Content(<Block>[
+              // Inline bare cached thread link (mirrors real post 3480087#75011782)
+              TextBlock(const <Inline>[
+                TextRun('论坛里之前的帖子是这个'),
+                TextRun(
+                  'https://www.4d4y.com/forum/viewthread.php?tid=3465431',
+                  href: 'https://www.4d4y.com/forum/viewthread.php?tid=3465431',
+                ),
+              ]),
+              // Inline bare uncached thread link with page + leading/trailing space + custom anchor text
+              TextBlock(const <Inline>[
+                TextRun('另见'),
+                TextRun(
+                  ' https://www.4d4y.com/forum/viewthread.php?tid=3499999&page=2 ',
+                  href:
+                      'https://www.4d4y.com/forum/viewthread.php?tid=3499999&page=2',
+                ),
+                TextRun('以及'),
+                TextRun(
+                  '自定义锚文本',
+                  href: 'https://www.4d4y.com/forum/viewthread.php?tid=3465431',
+                ),
+                TextRun('和'),
+                TextRun(
+                  'https://www.4d4y.com/forum/viewthread.php?tid=3465431 附带说明',
+                  href: 'https://www.4d4y.com/forum/viewthread.php?tid=3465431',
+                ),
+              ]),
+              // Quoted inline bare cached thread link
+              QuoteBlock(<Block>[
+                TextBlock(const <Inline>[
+                  TextRun('引文里的老帖：'),
+                  TextRun(
+                    'https://www.4d4y.com/forum/viewthread.php?tid=3465431',
+                    href:
+                        'https://www.4d4y.com/forum/viewthread.php?tid=3465431',
+                  ),
+                ]),
+              ], authorName: 'quoted_user'),
+            ]),
+            rawHtml: '<p>raw</p>',
+            contentHash: 'h_inline',
+          ),
+        ],
+      );
+      final cachedTargetPage = ThreadPage(
+        threadId: '3465431',
+        title: '之前的老帖标题',
+        boardId: '2',
+        page: 1,
+        totalPages: 1,
+        posts: <Post>[
+          Post(
+            id: '74800001',
+            sortKey: 1,
+            floor: 1,
+            authorName: 'op_user',
+            authorId: '20',
+            postedAt: DateTime.utc(2026, 11, 1, 10, 0),
+            content: Content(<Block>[
+              TextBlock(const <Inline>[TextRun('老帖正文内容')]),
+            ]),
+            rawHtml: '<p>old</p>',
+            contentHash: 'h_old',
+          ),
+        ],
+      );
+
+      final adapter = _LinkTestAdapter(<String, ThreadPage>{
+        '3480087': sourcePage,
+        '3465431': cachedTargetPage,
+      });
+      final deps = await _createDeps(adapter);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(deps.database.close);
+        deps.scheduler.close();
+      });
+
+      // Seed local cache only for 3465431; leave 3499999 uncached.
+      await deps.repository.refreshThreadPage('3465431', const PageNumber(1));
+      adapter.fetchedThreadIds.clear();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: deps.prefs,
+                initialSecretStore: MemorySecretStore(),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: const Scaffold(
+              body: ThreadReaderPane(
+                selection: ThreadSelection(
+                  threadId: '3480087',
+                  locator: PageNumber(1),
+                  boardId: '2',
+                ),
+                isWide: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+
+      // Zero extra network requests for referenced threads during render.
+      expect(adapter.fetchedThreadIds, <String>['3480087']);
+
+      // Locate rendered RichText spans for the two paragraphs.
+      final richTexts = tester.widgetList<RichText>(find.byType(RichText));
+      final cachedLinkSpans = <TextSpan>[];
+      TextSpan? uncachedLinkSpan;
+      TextSpan? customAnchorSpan;
+      TextSpan? proseWithUrlPrefixSpan;
+      void walk(InlineSpan span) {
+        if (span is TextSpan) {
+          if (span.text == '¶ 之前的老帖标题') cachedLinkSpans.add(span);
+          if (span.text == '¶ 站内主题 #3499999 · 第2页') {
+            uncachedLinkSpan = span;
+          }
+          if (span.text == '自定义锚文本') customAnchorSpan = span;
+          if (span.text ==
+              'https://www.4d4y.com/forum/viewthread.php?tid=3465431 附带说明') {
+            proseWithUrlPrefixSpan = span;
+          }
+          span.children?.forEach(walk);
+        }
+      }
+
+      for (final rt in richTexts) {
+        walk(rt.text);
+      }
+
+      // One in prose + one inside QuoteBlock; unstyled breathing space sits in
+      // a separate un-underlined TextSpan before `¶` when glued to prose.
+      expect(cachedLinkSpans.length, 2);
+      final cachedLinkSpan = cachedLinkSpans.first;
+      expect(cachedLinkSpan.mouseCursor, SystemMouseCursors.click);
+      expect(cachedLinkSpan.recognizer, isNotNull);
+      expect(find.textContaining('论坛里之前的帖子是这个 ¶ 之前的老帖标题'), findsOneWidget);
+      expect(
+        find.textContaining('另见 ¶ 站内主题 #3499999 · 第2页 以及'),
+        findsOneWidget,
+      );
+      expect(uncachedLinkSpan, isNotNull);
+      expect(uncachedLinkSpan!.mouseCursor, SystemMouseCursors.click);
+      expect(customAnchorSpan, isNotNull);
+      expect(customAnchorSpan!.mouseCursor, SystemMouseCursors.click);
+      // Anchor whose visible text has extra prose after URL must NOT be rewritten.
+      expect(proseWithUrlPrefixSpan, isNotNull);
+      expect(proseWithUrlPrefixSpan!.mouseCursor, SystemMouseCursors.click);
+      // Invoking the inline link recognizer opens the C1 peek drawer.
+      (cachedLinkSpan.recognizer! as TapGestureRecognizer).onTap!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(
+        find.byKey(const Key('thread_peek_desktop_drawer')),
+        findsOneWidget,
+      );
+      expect(find.text('之前的老帖标题'), findsOneWidget);
+      expect(find.text('老帖正文内容'), findsOneWidget);
     },
   );
 }

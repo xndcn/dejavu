@@ -194,20 +194,27 @@ class _ReaderPageIndex {
     if (_scannedLinkMetas) return _cachedLinkMetas;
     _scannedLinkMetas = true;
     final ids = <String>{};
-    for (final post in posts) {
-      if (post.isDeleted) continue;
-      for (final block in post.content.blocks) {
-        if (block is! TextBlock) continue;
-        for (final inline in block.inlines) {
-          if (inline is! TextRun) continue;
-          final url = inline.href ?? inline.text.trim();
-          if (url.isEmpty) continue;
-          final target = resolveLink(url);
-          if (target is ThreadLinkTarget) {
-            ids.add(target.threadId);
+    void collectBlocks(List<Block> blocks) {
+      for (final block in blocks) {
+        if (block is TextBlock) {
+          for (final inline in block.inlines) {
+            if (inline is! TextRun) continue;
+            final url = inline.href ?? inline.text.trim();
+            if (url.isEmpty) continue;
+            final target = resolveLink(url);
+            if (target is ThreadLinkTarget) {
+              ids.add(target.threadId);
+            }
           }
+        } else if (block is QuoteBlock) {
+          collectBlocks(block.blocks);
         }
       }
+    }
+
+    for (final post in posts) {
+      if (post.isDeleted) continue;
+      collectBlocks(post.content.blocks);
     }
     if (ids.isEmpty) return null;
     return _cachedLinkMetas = repository

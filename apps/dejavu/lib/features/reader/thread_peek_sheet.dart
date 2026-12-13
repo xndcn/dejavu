@@ -340,6 +340,8 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
   StreamSubscription<ThreadPage>? _sub;
   LlmCancelToken? _cancel;
   int _loadGen = 0;
+  Future<Map<String, CachedThreadLinkMeta>>? _previewLinkMetasFuture;
+  int? _previewLinkMetasIdentity;
 
   String get _heroSessionPrefix =>
       'peek_${widget.sessionId}_${_activeTarget.threadId}_';
@@ -500,6 +502,8 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
             emissionCount++;
             setState(() {
               _page = page;
+              _previewLinkMetasFuture = null;
+              _previewLinkMetasIdentity = null;
               _loading = false;
               _error = null;
               _fromCache = emissionCount == 1 && hasLocalPage;
@@ -1215,6 +1219,70 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
     final opAuthorId = page.posts.firstOrNull?.floor == 1
         ? page.posts.first.authorId
         : null;
+    final catalog = ref.read(boardCatalogProvider);
+    ForumLinkTarget? resolveLink(String rawUrl) => adapter is ForumLinkResolver
+        ? (adapter as ForumLinkResolver).resolveForumLink(rawUrl)
+        : null;
+    final pageIdentity = identityHashCode(page);
+    if (_previewLinkMetasIdentity != pageIdentity) {
+      _previewLinkMetasIdentity = pageIdentity;
+      final ids = <String>{};
+      void collectBlocks(List<Block> blocks) {
+        for (final block in blocks) {
+          if (block is TextBlock) {
+            for (final inline in block.inlines) {
+              if (inline is! TextRun) continue;
+              final url = inline.href ?? inline.text.trim();
+              if (url.isEmpty) continue;
+              final target = resolveLink(url);
+              if (target is ThreadLinkTarget) ids.add(target.threadId);
+            }
+          } else if (block is QuoteBlock) {
+            collectBlocks(block.blocks);
+          }
+        }
+      }
+
+      for (final post in previewPosts) {
+        collectBlocks(post.content.blocks);
+      }
+      _previewLinkMetasFuture = ids.isEmpty
+          ? null
+          : ref
+                .read(forumRepositoryProvider)
+                .loadCachedThreadLinkMetas(ids)
+                .catchError(
+                  (Object _) => const <String, CachedThreadLinkMeta>{},
+                );
+    }
+    final ReaderForumLinkEnvironment peekLinkEnv = (
+      resolveLink: resolveLink,
+      cachedThreadMetas: _previewLinkMetasFuture,
+      boardLabel: catalog.label,
+      onPeekLink: (target, meta) =>
+          unawaited(_handleNestedUrl(target.canonicalUri.toString())),
+      onOpenLinkDirect: (target, meta) {
+        if (target is ThreadLinkTarget) {
+          widget.onEnterFullThread(
+            ThreadSelection(
+              threadId: target.threadId,
+              locator: target.postId != null
+                  ? ContainingPost(target.postId!)
+                  : target.lastPage
+                  ? const LastPage()
+                  : PageNumber(target.page ?? 1),
+              initialTitle: meta?.title,
+              boardId: meta?.boardId,
+              replyCount: meta?.replyCount,
+              filterAuthorId: target.authorId,
+              spotlightOnEnter: target.postId != null,
+            ),
+          );
+          return;
+        }
+        unawaited(_handleNestedUrl(target.canonicalUri.toString()));
+      },
+    );
 
     return SelectionArea(
       child: ListView.separated(
@@ -1370,6 +1438,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
                   },
                   onOpenImage: (tag, _) => _openGallery(tag, previewPosts),
                   onOpenUrl: (url) => unawaited(_handleNestedUrl(url)),
+                  forumLinkEnvironment: peekLinkEnv,
                 ),
               ],
             ),
